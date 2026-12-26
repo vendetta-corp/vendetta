@@ -23,6 +23,7 @@ mod cards;
 mod common;
 mod declared;
 mod launch;
+mod log;
 mod marks;
 mod messages;
 mod overview;
@@ -37,6 +38,7 @@ pub use cards::*;
 pub use common::*;
 pub use declared::*;
 pub use launch::*;
+pub use log::*;
 pub use marks::*;
 pub use messages::*;
 pub use overview::*;
@@ -140,6 +142,7 @@ pub(crate) const WIRE_SOURCES: &[(&str, &str)] = &[
     ("session.rs", include_str!("session.rs")),
     ("launch.rs", include_str!("launch.rs")),
     ("overview.rs", include_str!("overview.rs")),
+    ("log.rs", include_str!("log.rs")),
 ];
 
 #[cfg(test)]

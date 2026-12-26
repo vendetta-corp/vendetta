@@ -217,7 +217,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
         mark: 0,
     };
     let part = desk.claude.log_part(&whole).unwrap().unwrap();
-    part::keep(&mut keeper.log(), &chat.id, &desk.transcript(), part).unwrap();
+    part::keep(&mut keeper.log(), &chat.id, part.records, None).unwrap();
     assert_eq!(rows(&keeper).len(), both.len());
     assert_eq!(kinds(&rows(&keeper)), kinds(&both));
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
@@ -365,6 +365,99 @@ fn a_transcript_written_anew_is_read_from_its_start() {
     assert_eq!(texts.len(), 8);
     assert_eq!(texts[0], format!("{MARK} do one"));
     assert_eq!(texts[4], format!("{MARK} do another"));
+}
+
+/// What a reader before this one left out: a prompt typed while Claude worked, here in the first
+/// of several parts.
+#[test]
+fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
+    let desk = Desk::new("log-again");
+    let _entered = desk.instance.enter();
+    let mut typed = desk.record("typed", "user", "", json!(""));
+    typed["type"] = json!("attachment");
+    typed["attachment"] = json!({"type": "queued_command", "commandMode": "prompt",
+        "origin": {"kind": "human"}, "prompt": format!("{MARK} typed")});
+    let long = desk.record(
+        "long",
+        "assistant",
+        "tool_use",
+        json!([{"type": "text", "text": "x".repeat(1_200_000)}]),
+    );
+    desk.write(&desk.turn("one"));
+    desk.write(&[typed, long]);
+    desk.write(&desk.turn("two"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let expected = rows(&keeper);
+    assert_eq!(expected.len(), 10);
+
+    // As the earlier reader left it: the prompt a notice with no words, or not there at all.
+    let path = desk.transcript();
+    let path = path.to_string_lossy();
+    for there in [true, false] {
+        keeper.log().delete_conversation("claude", SESSION).unwrap();
+        keeper.chats.clear();
+        keeper.read.clear();
+        let target = keeper.targets[&key()].clone();
+        let chat = keeper.chat(&key(), &target, None).unwrap();
+        let old = |row: &Row| {
+            let mut entry = part::again(row.clone());
+            if entry.source.id == "typed" {
+                entry.kind = Kind::Notice;
+                entry.content.text.clear();
+                entry.content.data = Some(json!({"what": "told"}).to_string());
+            }
+            entry
+        };
+        let mut entries: Vec<_> = expected.iter().map(old).collect();
+        entries.retain(|entry| there || entry.source.id != "typed");
+        let whole = LogRead {
+            session: session(&key(), Some(&desk.transcript())),
+            offset: 0,
+            mark: 0,
+        };
+        let mut part = desk.claude.log_part(&whole).unwrap().unwrap();
+        while part.more {
+            let next = LogRead {
+                offset: part.to,
+                mark: part.mark,
+                ..whole.clone()
+            };
+            part = desk.claude.log_part(&next).unwrap().unwrap();
+        }
+        let to = ReadTo {
+            offset: part.to.cast_signed(),
+            mark: part.mark.wrapping_sub(1).cast_signed(),
+        };
+        keeper
+            .log()
+            .append(&chat, &entries, Some((&path, to)))
+            .unwrap();
+        let lacking = check::wordless(&keeper.log(), &chat).unwrap();
+        assert_eq!(lacking, i64::from(there));
+
+        // Cut short, it starts over; what is saved is only the end.
+        assert!(keeper.read_on(&desk.claude, &key()).unwrap());
+        assert_eq!(keeper.log().read_to(&chat, &path).unwrap(), to);
+        drop(keeper);
+        keeper = desk.keeper();
+        desk.read(&mut keeper);
+        let told = |rows: &[Row]| -> Vec<_> {
+            rows.iter()
+                .map(|row| (row.n, row.kind, row.text.clone(), row.data.clone()))
+                .collect()
+        };
+        assert_eq!(told(&rows(&keeper)), told(&expected));
+        assert_eq!(check::wordless(&keeper.log(), &chat).unwrap(), 0);
+        assert!(keeper.again.is_empty());
+        let at = keeper.log().position().unwrap();
+        keeper.read.clear();
+        desk.read(&mut keeper);
+        assert_eq!(keeper.log().position().unwrap(), at, "read again only once");
+    }
+    keeper.check(&desk.claude, &key()).unwrap();
+    assert!(keeper.differing.is_empty());
+    assert_eq!(keeper.wordless[&key()], 0);
 }
 
 /// The keeper's own steps, over a harness's socket: what the history lists is read, a deleted
@@ -540,4 +633,189 @@ fn a_chat_that_cannot_be_read_is_not_said_to_be_gone() {
     fs::write(&path, bytes).unwrap();
     let log = Log::open(folder.path(), room).unwrap();
     assert!(copier::known(&log, &asked).is_err());
+}
+
+/// Whether a chat deleted while its computer was off was used since: anything said to it counts,
+/// whoever said it, and nothing that comes by itself. The same of what the log has read, and of
+/// what it has yet to.
+#[test]
+fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
+    const DELETED: &str = "2026-10-13T18:00:00.000Z";
+    const LATER: &str = "2026-10-13T18:00:01.000Z";
+    let asked_ms = chrono::DateTime::parse_from_rfc3339(DELETED).unwrap();
+    let asked_ms = asked_ms.timestamp_millis();
+    let shape = Desk::new("log-used-shapes");
+    let user = |text: &str| shape.record("later", "user", "", json!(text));
+    let with = |mut record: Value, more: Value| {
+        let more = more.as_object().unwrap().clone();
+        record.as_object_mut().unwrap().extend(more);
+        record
+    };
+    let by_vendetta = json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}});
+    let model = "<command-name>/model</command-name>\n<command-args>opus</command-args>";
+    let result = |more: Value| {
+        let content = json!([{"type": "tool_result", "tool_use_id": "asked", "content": "Blue"}]);
+        with(shape.record("later", "user", "", content), more)
+    };
+    let steered = "The user sent a new message while you were working:\nAnd the tests";
+    let queued = |mode: &str| {
+        let queued = json!({"type": "queued_command", "prompt": "And that", "commandMode": mode});
+        json!({"type": "attachment", "attachment": queued})
+    };
+    let system = |subtype: &str, content: &str| json!({"type": "system", "subtype": subtype, "content": content, "message": null});
+    let peer = |handback: bool| {
+        let origin = json!({"kind": "peer", "from": "a1", "handback": handback});
+        with(
+            user("From another session"),
+            json!({"isMeta": true, "origin": origin}),
+        )
+    };
+    let line = |line: &str| user(&format!("{line}\nGo on"));
+    let cases = [
+        ("the owner's prompt", true, user("Go on")),
+        (
+            "a schedule's",
+            true,
+            line("Vendetta: from the schedule \"Nightly\"."),
+        ),
+        (
+            "a teammate's",
+            true,
+            line("Vendetta: from the agent \"Lead\"."),
+        ),
+        (
+            "a prompt by Vendetta's app",
+            true,
+            with(user("Go on"), by_vendetta.clone()),
+        ),
+        (
+            "one sent into a turn",
+            true,
+            shape.record(
+                "later",
+                "user",
+                "",
+                json!([{"type": "tool_result", "tool_use_id": "asked", "content": "Blue"},
+                    {"type": "text", "text": steered}]),
+            ),
+        ),
+        (
+            "one typed into a turn",
+            true,
+            with(user(""), queued("prompt")),
+        ),
+        (
+            "a skill",
+            true,
+            user(
+                "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the diff</command-args>",
+            ),
+        ),
+        ("a command", true, user(model)),
+        (
+            "a command by Vendetta's app",
+            true,
+            with(user(model), by_vendetta.clone()),
+        ),
+        (
+            "a command kept as a system line",
+            true,
+            with(
+                user(""),
+                system("local_command", "<command-name>/rename</command-name>"),
+            ),
+        ),
+        ("a shell line", true, user("<bash-input>ls</bash-input>")),
+        (
+            "an answer to a question",
+            true,
+            result(json!({"toolUseResult": {"answers": {"Which?": "Blue"}}})),
+        ),
+        ("another session's message", true, peer(false)),
+        (
+            "Vendetta's own command",
+            false,
+            with(
+                user(
+                    "<command-name>/reload-plugins</command-name>\n<command-args>--force</command-args>",
+                ),
+                by_vendetta,
+            ),
+        ),
+        (
+            "a shell line's output",
+            false,
+            user("<bash-stdout>a.txt</bash-stdout>"),
+        ),
+        (
+            "a command's output",
+            false,
+            with(
+                user(""),
+                system(
+                    "local_command",
+                    "<local-command-stdout>Done</local-command-stdout>",
+                ),
+            ),
+        ),
+        (
+            "a finished task's notice",
+            false,
+            user("<task-notification><tool-use-id>asked</tool-use-id></task-notification>"),
+        ),
+        (
+            "one that came in a turn",
+            false,
+            with(user(""), queued("task-notification")),
+        ),
+        ("a subagent's report", false, peer(true)),
+        (
+            "a compaction's summary",
+            false,
+            with(user("So far"), json!({"isCompactSummary": true})),
+        ),
+        ("a tool's result", false, result(json!({}))),
+        (
+            "a stopped turn",
+            false,
+            shape.record(
+                "later",
+                "user",
+                "",
+                json!([{"type": "text", "text": "[Request interrupted by user]"}]),
+            ),
+        ),
+        (
+            "the end of a turn",
+            false,
+            shape.record(
+                "later",
+                "assistant",
+                "end_turn",
+                json!([{"type": "text", "text": "Done"}]),
+            ),
+        ),
+        (
+            "how long it took",
+            false,
+            with(user(""), system("turn_duration", "")),
+        ),
+    ];
+    for (no, (what, counts, mut record)) in cases.into_iter().enumerate() {
+        let desk = Desk::new(&format!("log-used-{no}"));
+        let _entered = desk.instance.enter();
+        desk.write(&desk.turn("before"));
+        let ask =
+            json!([{"type": "tool_use", "id": "asked", "name": "AskUserQuestion", "input": {}}]);
+        desk.write(&[desk.record("ask", "assistant", "tool_use", ask)]);
+        let mut keeper = desk.keeper();
+        desk.read(&mut keeper);
+        let told = || used::told(&desk.claude, &key(), asked_ms).unwrap();
+        assert_eq!(told(), Some(false), "before {what}");
+        record["timestamp"] = json!(LATER);
+        desk.write(&[record]);
+        assert_eq!(told(), Some(counts), "{what}, in the transcript");
+        desk.read(&mut keeper);
+        assert_eq!(told(), Some(counts), "{what}, in the log");
+    }
 }

@@ -437,11 +437,12 @@ fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Re
             one.refused = true;
         }
     })?;
-    let text: String =
-        format!("An agent you deleted while its computer was off is still there. {reason}.")
-            .chars()
-            .take(300)
-            .collect();
+    let mut reason = reason.chars();
+    let first = reason.next().map(|first| first.to_ascii_lowercase());
+    let reason: String = first.into_iter().chain(reason).take(200).collect();
+    let text = format!(
+        "Not deleted: {reason}. It is an agent you deleted while its computer was off; delete it again to remove it."
+    );
     alert(link.clone(), text, || {});
     Ok(())
 }

@@ -515,6 +515,9 @@ impl Control {
         {
             project = name.clone();
         }
+        let carried =
+            vendetta_agents::agents::session_profiles::carried(agent.pid, &identity.start)
+                .unwrap_or_default();
         let mut described = vendetta_protocol::rpc::agents::Described {
             id: id.to_owned(),
             provider: agent.provider.to_string(),
@@ -539,10 +542,8 @@ impl Control {
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),
             managed: false,
-            launch_token: vendetta_agents::agents::session_profiles::process_marker(
-                agent.pid,
-                &identity.start,
-            ),
+            launch_token: carried.profile,
+            chat: carried.chat,
             server_key: identity.server.clone(),
             source: agent.source.clone(),
             question_pending: agent.question_pending,

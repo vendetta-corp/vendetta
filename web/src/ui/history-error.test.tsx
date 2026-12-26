@@ -43,3 +43,14 @@ test("a chat's preview never says an unread one has no messages", async () => {
   expect(preview.getByText("Couldn't load this chat's history.")).toBeInTheDocument();
   expect(preview.queryByText(/No messages yet/)).toBeNull();
 });
+
+test("a chat without its agent, or whose history is gone, says which, never that it is empty", async () => {
+  await openApp("#/topic/t10");
+  const chat = within(screen.getByRole("main", { name: "Watering plan" }));
+  for (const [state, words] of [["unconnected", "Not connected to its agent"], ["missing", "History not found"]]) {
+    await mock(`/history?topic=t10&state=${state}`);
+    await chat.findByText(words);
+    expect(chat.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(chat.queryByText("No messages yet")).toBeNull();
+  }
+});

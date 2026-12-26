@@ -386,7 +386,7 @@ pub struct DeleteAgent {
     /// while a process runs it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
-    /// How long ago the owner asked, when its computer was off then: refused once it got a message since.
+    /// How long ago the owner asked, when its computer was off then: refused if anything was said to it since, whoever said it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_ms_ago: Option<i64>,
 }

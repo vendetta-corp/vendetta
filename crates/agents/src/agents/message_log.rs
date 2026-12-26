@@ -13,6 +13,7 @@ mod part;
 pub mod reading;
 #[cfg(test)]
 mod tests;
+mod used;
 
 use crate::agents::{harness_link, history, history::Recorded as _};
 use anyhow::Result;
@@ -54,6 +55,7 @@ const HISTORY_GONE: &str = "history_gone";
 type Key = (String, String);
 
 pub use copier::{changed, linked};
+pub use used::told_since;
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("log")
@@ -88,19 +90,6 @@ pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
     *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
     NOTED.1.notify_all();
     done
-}
-
-/// Whether the log has a message to `conversation` from after `at_ms`; not when it is not open.
-pub fn messaged_since(conversation: &str, at_ms: i64) -> bool {
-    let Some((harness, session)) = conversation_identity(conversation) else {
-        return false;
-    };
-    let Some(log) = copier::opened_log() else {
-        return false;
-    };
-    let messages = copier::lock(&log).messages_after(harness, session, at_ms);
-    // A command, such as `/model`, is none.
-    messages.is_ok_and(|messages| messages.iter().any(|row| !check::is_command(row)))
 }
 
 type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
@@ -240,6 +229,15 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some((metadata.len(), metadata.modified().ok()))
 }
 
+/// A transcript being read again, by a reader that knows more forms than the one before. Only its
+/// end is saved, with the rows in their order: cut short, it starts over.
+struct Again {
+    path: PathBuf,
+    to: ReadTo,
+    /// Its records so far.
+    order: Vec<Source>,
+}
+
 struct Keeper {
     /// Its copier reads it too, a batch at a time.
     log: Arc<Mutex<Log>>,
@@ -255,6 +253,10 @@ struct Keeper {
     checked: HashMap<Key, Instant>,
     /// Those told to differ, until they agree again.
     differing: HashSet<Key>,
+    /// How many records without their words were told of.
+    wordless: HashMap<Key, i64>,
+    /// Those being read again from their start.
+    again: HashMap<Key, Again>,
     /// Harnesses with no log yet.
     without: HashSet<String>,
     /// Until every transcript was read to its end once; whether one could not be, and how much was.
@@ -288,6 +290,8 @@ impl Keeper {
             checks: BTreeMap::new(),
             checked: HashMap::new(),
             differing: HashSet::new(),
+            wordless: HashMap::new(),
+            again: HashMap::new(),
             without: HashSet::new(),
             reading: true,
             failed: false,
@@ -460,7 +464,10 @@ impl Keeper {
             self.read_to_end(key, before);
             return Ok(false);
         }
+        let mut again = self.again.remove(key);
+        again.take_if(|again| there.is_none_or(|(path, _)| path != again.path));
         let last = match (known, there) {
+            _ if let Some(again) = &again => again.to,
             (Some(chat), Some((path, _))) => {
                 self.log().read_to(&chat.id, &path.to_string_lossy())?
             }
@@ -472,7 +479,7 @@ impl Keeper {
             offset,
             mark: last.mark.cast_unsigned(),
         };
-        let part = match harness.log_part(&read) {
+        let mut part = match harness.log_part(&read) {
             Ok(Some(part)) => part,
             Ok(None) => {
                 self.read_to_end(key, before);
@@ -503,7 +510,36 @@ impl Keeper {
         self.bytes += to - part.from;
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
-        part::keep(&mut self.log(), &chat, &path, part)?;
+        let read_to = ReadTo {
+            offset: to.cast_signed(),
+            mark: part.mark.cast_signed(),
+        };
+        let records = std::mem::take(&mut part.records);
+        if part.again || again.is_some() {
+            let mut order = again.map(|again| again.order).unwrap_or_default();
+            if part.from == 0 {
+                order.clear();
+            }
+            order.extend(records.iter().map(|record| Source {
+                id: record.source.clone(),
+                part: record.part.into(),
+            }));
+            part::keep(&mut self.log(), &chat, records, None)?;
+            if more {
+                let again = Again {
+                    path: path.clone(),
+                    to: read_to,
+                    order,
+                };
+                self.again.insert(key.clone(), again);
+            } else {
+                let read_to = (&*path.to_string_lossy(), read_to);
+                self.log().put_in_order(&chat, &order, read_to)?;
+            }
+        } else {
+            let read_to = (&*path.to_string_lossy(), read_to);
+            part::keep(&mut self.log(), &chat, records, Some(read_to))?;
+        }
         if there.is_none()
             && let Some(target) = self.targets.get_mut(key)
         {
@@ -644,6 +680,8 @@ impl Keeper {
         self.checked.remove(key);
         self.read.remove(key);
         self.differing.remove(key);
+        self.wordless.remove(key);
+        self.again.remove(key);
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);
@@ -664,6 +702,13 @@ impl Keeper {
         let Some(path) = &target.path else {
             return Ok(());
         };
+        let wordless = check::wordless(&self.log(), &chat.id)?;
+        if self.wordless.insert(key.clone(), wordless).unwrap_or(0) != wordless {
+            eprintln!(
+                "Message log: chat {} lacks the words of {wordless} records",
+                chat.id
+            );
+        }
         // Only while both have read the same: it is compared after the next change otherwise.
         let same = |keeper: &Self| {
             let now = stamp(path);

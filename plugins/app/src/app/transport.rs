@@ -1251,6 +1251,32 @@ impl Transport for App {
         });
     }
 
+    fn history_missing(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_missing);
+    }
+
+    fn chats_named(
+        &mut self,
+        bound: &[crate::router::names::Bound],
+        joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        self.hub.lock().chats_named(bound, joined)?;
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn agents_listed(&mut self, agents: &[crate::router::Agent]) {
+        let now = std::time::Instant::now();
+        let mut state = self.hub.lock();
+        state.agents_listed(agents, now);
+        let differing = state.daily_check(agents, now);
+        drop(state);
+        self.hub.changed.notify_all();
+        if let Some(differing) = differing {
+            eprintln!("app: {differing}");
+        }
+    }
+
     fn history_read(&mut self, destination: &Destination) {
         self.with_histories(destination, State::set_history_read);
     }
@@ -1386,3 +1412,4 @@ impl Transport for App {
 mod alerts;
 mod chats;
 mod history;
+pub(super) use history::entry_message;

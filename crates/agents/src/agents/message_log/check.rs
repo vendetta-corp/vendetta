@@ -92,6 +92,11 @@ pub(super) fn compare(log: &Log, chat: &str, apps: &[HistoryEntry]) -> Result<Op
     Ok(None)
 }
 
+/// How many of the chat's records should have words in the log and have none.
+pub(super) fn wordless(log: &Log, chat: &str) -> Result<i64> {
+    log.wordless(chat, &["told", "too_long", "unreadable", "unknown_form"])
+}
+
 /// What the apps draw of the history, oldest first; a final reply its harness wrote twice, once.
 fn given(apps: &[HistoryEntry]) -> Vec<Drawn> {
     let mut records = HashSet::new();
@@ -123,7 +128,9 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
         for row in page.rows.into_iter().rev() {
             if !after.as_ref().is_some_and(takes_back)
                 && matches!(row.kind, Kind::Message | Kind::Reply | Kind::Thinking)
-                && !is_command(&row)
+                && !is(&row, |data| {
+                    data["command"] == true || data["unshown"] == true
+                })
             {
                 found.extend(Drawn::of(row.kind, &row.text));
             }
@@ -135,10 +142,6 @@ fn drawn(log: &Log, chat: &str, wanted: usize) -> Result<Vec<Drawn>> {
     }
     found.reverse();
     Ok(found)
-}
-
-pub(super) fn is_command(row: &Row) -> bool {
-    is(row, |data| data["command"] == true)
 }
 
 fn is(row: &Row, what: impl Fn(&Value) -> bool) -> bool {

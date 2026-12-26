@@ -299,8 +299,8 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         || "the owner is told".into(),
         || {
             let alerts = b.call("alerts", json!({})).to_string();
-            let told = |why: &str| alerts.contains(&format!("is still there. {why}"));
-            (told("It is kept") && told("It was used again")).then_some(())
+            let told = |why: &str| alerts.contains(&format!("Not deleted: {why}"));
+            (told("it is kept") && told("it was used after that.")).then_some(())
         },
     );
     assert!(!copies.holds("goes-while-off"));

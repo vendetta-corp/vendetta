@@ -2,19 +2,19 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
-use std::path::Path;
-use vendetta_harness::wire::{Asks, LogPart, LogSaid};
+use vendetta_harness::wire::{Asks, LogRecord, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
 
-/// Writes what `part` says into `chat`, and with it how far the transcript was read.
-pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Result<()> {
-    let to = ReadTo {
-        offset: part.to.cast_signed(),
-        mark: part.mark.cast_signed(),
-    };
-    let mut entries: Vec<Entry> = Vec::with_capacity(part.records.len());
-    for record in part.records {
+/// Writes `records` into `chat`, and with them how far the transcript was read.
+pub(super) fn keep(
+    log: &mut Log,
+    chat: &str,
+    records: Vec<LogRecord>,
+    read_to: Option<(&str, ReadTo)>,
+) -> Result<()> {
+    let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
+    for record in records {
         let source = Source {
             id: record.source,
             part: record.part.into(),
@@ -57,7 +57,7 @@ pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Res
             said => entries.push(entry(source, record.ts_ms, said)),
         }
     }
-    log.append(chat, &entries, Some((&path.to_string_lossy(), to)))
+    log.append(chat, &entries, read_to)
 }
 
 /// A tool call's data once it ended.
@@ -72,7 +72,7 @@ fn end(data: &mut Option<String>, failed: bool, at_ms: i64) {
 }
 
 /// A tool call's row, to be written again with its end.
-fn again(row: Row) -> Entry {
+pub(super) fn again(row: Row) -> Entry {
     Entry {
         source: row.source.expect("it was found by its source"),
         kind: row.kind,
@@ -99,7 +99,11 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             text,
             images,
             command,
+            unshown,
         } => {
+            if unshown {
+                data.insert("unshown".into(), true.into());
+            }
             if command {
                 data.insert("command".into(), true.into());
             } else if let Some(origin) = vendetta_protocol::prompt_lines::read(&text) {
@@ -139,7 +143,8 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
                 None => Kind::Tool,
             }
         }
-        LogSaid::Notice { what } => {
+        LogSaid::Notice { what, text } => {
+            content.text = text;
             data.insert("what".into(), json!(what));
             Kind::Notice
         }

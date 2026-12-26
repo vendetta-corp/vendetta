@@ -3,7 +3,7 @@
 use crate::{Log, chat_no, next_rev, read::rows, types::*};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, fs, path::Path};
+use std::{collections::HashMap, fmt::Write, fs, path::Path};
 
 impl Log {
     /// Adds `chat`, or describes it anew. A deleted one stays deleted; a new one with a deleted
@@ -124,16 +124,72 @@ impl Log {
         for entry in entries {
             write_entry(&writing, &folder, no, entry)?;
         }
-        if let Some((path, to)) = read_to {
-            writing
-                .prepare_cached(
-                    "INSERT INTO session_file (chat, path, read_to, mark) VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3, mark = ?4",
-                )?
-                .execute((no, path, to.offset, to.mark))?;
+        if let Some(read_to) = read_to {
+            note_read(&writing, no, read_to)?;
         }
         Ok(writing.commit()?)
     }
+
+    /// Puts the rows into the order their session file, read again to its end, has them in
+    /// (`order`), and notes how far that was. Rows it does not name stay behind the one before
+    /// them. Only for taking in what an earlier reader left out: a row's place is else its own
+    /// for good.
+    pub fn put_in_order(
+        &mut self,
+        chat: &str,
+        order: &[Source],
+        read_to: (&str, ReadTo),
+    ) -> Result<()> {
+        let no = chat_no(&self.db, chat)?;
+        let mut places = HashMap::new();
+        for (place, source) in order.iter().enumerate() {
+            places.entry(source).or_insert(place + 1);
+        }
+        let writing = self.begin()?;
+        let mut rows = Vec::new();
+        {
+            let mut all = writing.prepare_cached(
+                "SELECT key, n, source, part FROM row WHERE chat = ?1 AND n IS NOT NULL ORDER BY n",
+            )?;
+            let mut all = all.query([no])?;
+            let mut place = 0;
+            while let Some(row) = all.next()? {
+                let (key, n): (i64, i64) = (row.get(0)?, row.get(1)?);
+                if let Some(id) = row.get(2)? {
+                    let part = row.get(3)?;
+                    place = places.get(&Source { id, part }).copied().unwrap_or(place);
+                }
+                rows.push((place, key, n));
+            }
+        }
+        rows.sort_by_key(|(place, ..)| *place);
+        let moved: Vec<(i64, i64)> = (1..)
+            .zip(&rows)
+            .filter(|(to, (_, _, n))| to != n)
+            .map(|(to, (_, key, _))| (*key, to))
+            .collect();
+        for (key, _) in &moved {
+            writing
+                .prepare_cached("UPDATE row SET n = NULL WHERE chat = ?1 AND key = ?2")?
+                .execute((no, key))?;
+        }
+        for (key, to) in &moved {
+            writing
+                .prepare_cached("UPDATE row SET n = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
+                .execute((no, key, to, next_rev(&writing)?))?;
+        }
+        note_read(&writing, no, read_to)?;
+        Ok(writing.commit()?)
+    }
+}
+
+fn note_read(db: &Connection, no: i64, (path, to): (&str, ReadTo)) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO session_file (chat, path, read_to, mark) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3, mark = ?4",
+    )?
+    .execute((no, path, to.offset, to.mark))?;
+    Ok(())
 }
 
 fn write_entry(db: &Connection, folder: &Path, no: i64, entry: &Entry) -> Result<()> {

@@ -219,6 +219,9 @@ pub enum OriginKind {
     Person,
     /// A supervised plugin, through `plugin_prompt`: `name` is its label.
     Plugin,
+    /// Relayed from another worker or a sandbox's host, where no agent sent
+    /// it and nothing says the owner did: a script, or a plugin by itself.
+    Unconfirmed,
 }
 
 impl Origin {

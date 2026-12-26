@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    Command, HiddenInput, LogOnly, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
@@ -565,12 +565,8 @@ impl Plugin for Claude {
 
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
         reminder_content(value)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|block| block["type"] == "image")
-            .filter_map(|block| read_image(block).ok())
-            .collect()
+            .map(content_images)
+            .unwrap_or_default()
     }
 
     fn asks(&self, name: &str) -> Option<Asks> {
@@ -591,6 +587,14 @@ impl Plugin for Claude {
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
         call_inputs(value)
+    }
+
+    fn log_only(&self, value: &Value) -> Option<LogOnly> {
+        log_only(value)
+    }
+
+    fn holds_words(&self, value: &Value) -> bool {
+        holds_words(value)
     }
 
     fn steered_prompts(&self, value: &Value) -> Vec<String> {
@@ -859,17 +863,17 @@ fn steered(value: &Value) -> Vec<String> {
     if !tool_result(value) {
         return Vec::new();
     }
-    value["message"]["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    // Tagged input, such as another session's message, is not a prompt.
+    let prompts = steered_texts(value).filter(|text| !text.is_empty() && !text.starts_with('<'));
+    prompts.map(str::to_owned).collect()
+}
+
+fn steered_texts(value: &Value) -> impl Iterator<Item = &str> {
+    let blocks = value["message"]["content"].as_array().into_iter().flatten();
+    blocks
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
         .map(str::trim)
-        // Tagged input, such as another session's message, is not a prompt.
-        .filter(|text| !text.is_empty() && !text.starts_with('<'))
-        .map(str::to_owned)
-        .collect()
 }
 
 fn tool_block(block: &Value) -> bool {
@@ -1037,6 +1041,140 @@ fn own_command(value: &Value) -> bool {
     reminder_content(value)
         .and_then(Value::as_str)
         .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
+}
+
+/// Tags of what Claude Code writes in a user's place, and nobody said.
+const UNSAID: &[&str] = &[
+    "<bash-stderr>",
+    "<bash-stdout>",
+    "<command-",
+    "<local-command-",
+    "<system-reminder>",
+    "<task-notification>",
+];
+
+/// Whether anybody said `text`.
+fn is_said(text: &str) -> bool {
+    let text = text.trim_start();
+    !text.is_empty() && !UNSAID.iter().any(|tag| text.starts_with(tag))
+}
+
+/// What Claude keeps in forms history passes over: a shell line (`!ls`), a command that needs no
+/// agent, a prompt that begins with a tag or came while it worked, and another session's message;
+/// and the command Vendetta has it load its mod with.
+fn log_only(value: &Value) -> Option<LogOnly> {
+    if !root(value) {
+        return None;
+    }
+    let told = |origin: &Value, content: &Value| {
+        // A subagent hands its report back as a message: a finished task's notice.
+        (origin["handback"] != true).then(|| LogOnly::Told(content_text(content)))
+    };
+    if value["type"] == "attachment" {
+        let queued = &value["attachment"];
+        let origin = &queued["origin"];
+        let prompt = &queued["prompt"];
+        return if queued["type"] != "queued_command" || queued["commandMode"] != "prompt" {
+            None
+        } else if origin["kind"] == "peer" {
+            told(origin, prompt)
+        } else {
+            Some(LogOnly::Prompt {
+                text: content_text(prompt),
+                images: content_images(prompt),
+            })
+        };
+    }
+    if value["type"] == "system" {
+        let text = value["content"].as_str()?;
+        let command = value["subtype"] == "local_command" && text.starts_with("<command-name>");
+        return command.then(|| LogOnly::Command(text.to_owned()));
+    }
+    let origin = &value["origin"];
+    if value["type"] == "user" && origin["kind"] == "peer" {
+        return told(origin, &value["message"]["content"]);
+    }
+    if tool_result(value) {
+        let tagged = steered_texts(value).filter(|text| text.starts_with('<') && is_said(text));
+        let tagged: Vec<_> = tagged.collect();
+        let text = tagged.join("\n");
+        return if tagged.is_empty() {
+            None
+        } else if tagged
+            .iter()
+            .any(|text| text.starts_with("<pasted_content"))
+        {
+            Some(LogOnly::Prompt {
+                text,
+                images: Vec::new(),
+            })
+        } else {
+            Some(LogOnly::Told(text))
+        };
+    }
+    let content = reminder_content(value)?;
+    let text = content_text(content);
+    if text.starts_with("<bash-input>") {
+        return Some(LogOnly::Command(text));
+    }
+    if text.starts_with('<') && is_said(&text) {
+        return Some(LogOnly::Prompt {
+            text,
+            images: content_images(content),
+        });
+    }
+    let reload = origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>");
+    reload.then_some(LogOnly::Reload)
+}
+
+/// The words of a message's content.
+fn content_text(content: &Value) -> String {
+    let text = match content {
+        Value::String(text) => text.clone(),
+        content => (content.as_array().into_iter().flatten())
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    text.trim().to_owned()
+}
+
+fn content_images(content: &Value) -> Vec<MessageImage> {
+    (content.as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "image")
+        .filter_map(|block| read_image(block).ok())
+        .collect()
+}
+
+/// Whether a record nothing was taken from looks like somebody's words: a user's text, or what
+/// has a sender.
+fn holds_words(value: &Value) -> bool {
+    if !root(value) || value["isMeta"] == true || value["isCompactSummary"] == true {
+        return false;
+    }
+    let by = |of: &Value| {
+        let origin = &of["origin"];
+        let mode = of["commandMode"].as_str();
+        // A subagent's report is a finished task's notice.
+        origin["handback"] != true
+            && (of["humanTurn"] == true
+                || mode.is_some_and(|mode| mode != "task-notification")
+                || matches!(origin["kind"].as_str(), Some("human" | "peer")))
+    };
+    let content = &value["message"]["content"];
+    // Also in blocks of a kind that is not known.
+    let user = value["type"] == "user"
+        && match content {
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                let text = block["text"].as_str();
+                let text = text.map(|text| text.strip_prefix(STEERED).unwrap_or(text));
+                !tool_block(block) && text.is_none_or(is_said)
+            }),
+            content => content.as_str().is_some_and(is_said),
+        };
+    user || value["type"] != "assistant" && (by(value) || by(&value["attachment"]))
 }
 
 /// The line Claude writes where its turn was interrupted: a block, as typed text is not.

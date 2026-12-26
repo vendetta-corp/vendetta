@@ -124,11 +124,13 @@ impl Harness for Echo {
             to: read.offset + 1,
             mark: read.mark,
             more: true,
+            again: true,
             records: vec![
                 record(LogSaid::Prompt {
                     text: "do it".into(),
                     images: Vec::new(),
                     command: false,
+                    unshown: true,
                 }),
                 record(LogSaid::Call {
                     name: "Ask".into(),
@@ -141,7 +143,8 @@ impl Harness for Echo {
                     answer: Some("yes".into()),
                 }),
                 record(LogSaid::Notice {
-                    what: Noted::SentBack,
+                    what: Noted::Told,
+                    text: "told".into(),
                 }),
             ],
         }))
