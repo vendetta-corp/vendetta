@@ -14,7 +14,7 @@ use super::history::{history_prompt, history_response, history_thinking};
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted};
-use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
+use crate::{HiddenInput, NotYet, OtherForm, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
@@ -190,26 +190,31 @@ fn said(
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
-    if let Some(only) = provider.log_only(value) {
-        said.push(match only {
-            LogOnly::Command(text) => LogSaid::Prompt {
+    let others = provider.other_forms(value);
+    if !others.is_empty() {
+        said.extend(others.into_iter().map(|other| match other {
+            OtherForm::Command(text) => LogSaid::Prompt {
                 text,
                 images: Vec::new(),
                 command: true,
                 unshown: true,
             },
-            LogOnly::Prompt { text, images } => LogSaid::Prompt {
+            OtherForm::Prompt {
+                text,
+                images,
+                shown,
+            } => LogSaid::Prompt {
                 text,
                 images,
                 command: false,
-                unshown: true,
+                unshown: !shown,
             },
-            LogOnly::Told(text) => LogSaid::Notice {
+            OtherForm::Told(text) => LogSaid::Notice {
                 what: Noted::Told,
                 text,
             },
-            LogOnly::Reload => noted(Noted::Reloaded),
-        });
+            OtherForm::Reload => noted(Noted::Reloaded),
+        }));
     } else if provider.is_links_continuation(value) {
         said.push(noted(Noted::SentBack));
     } else if provider.is_continuation(value) {

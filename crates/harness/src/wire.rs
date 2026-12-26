@@ -207,7 +207,7 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
-        /// History leaves it out, for the form it is stored in.
+        /// History leaves it out: a command, or words that may be the harness's own.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unshown: bool,
     },
