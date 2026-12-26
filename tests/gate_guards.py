@@ -13,6 +13,8 @@ Run: python3 tests/gate_guards.py
 """
 
 import contextlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -729,14 +731,15 @@ jq -r "$2" {root}/$file
 """)
         (root / 'gh').chmod(0o755)
 
-        def asked(*jobs, newest=7, workflow='after-merge', event='push'):
+        def asked(*jobs, newest=7, workflow='after-merge', event='push', status='completed', ended='failure'):
             (root / 'asked').unlink(missing_ok=True)
             (root / 'jobs').write_text(json.dumps({'jobs': [{'id': 100 + at, 'name': name, 'conclusion': conclusion}
                                                             for at, (name, conclusion, _) in enumerate(jobs)]}))
             for at, (*_, message) in enumerate(jobs):
                 (root / str(100 + at)).write_text(json.dumps([{'message': message}] if message else []))
             (root / 'run').write_text(json.dumps({'workflow_id': 5, 'head_branch': 'a&b', 'path': f'.github/workflows/{workflow}.yml'}))
-            (root / 'newest').write_text(json.dumps({'workflow_runs': [{'id': newest, 'event': event}, {'id': 7, 'event': 'push'}]}))
+            (root / 'newest').write_text(json.dumps({'workflow_runs': [
+                {'id': newest, 'event': event, 'status': status, 'conclusion': ended}, {'id': 7, 'event': 'push', 'status': 'completed'}]}))
             done = subprocess.run([ROOT / '.github/scripts/ask-again', '7'], capture_output=True, text=True,
                                   env={**os.environ, 'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root}:{os.environ["PATH"]}'})
             check('ask-again ends well', done.returncode == 0, done)
@@ -745,11 +748,55 @@ jq -r "$2" {root}/$file
         check('a run red only for want of a Mac asks again', asked(mac, other, result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
         check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
         check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
-        check('not one a newer run follows', asked(mac, result, newest=8) == '')
+        check('not one a newer run that ended follows', asked(mac, result, newest=8) == '')
+        for status in ('pending', 'in_progress'):
+            check(f'one whose newer run is {status} asks', asked(mac, result, newest=8, status=status, ended=None) != '')
+        check('and one whose newer run never ran', asked(mac, result, newest=8, ended='cancelled') != '')
         check('its branch is named whole', 'branch=a%26b' in (root / 'listed').read_text())
         check("a fork's pull request is no newer run", asked(mac, result, newest=8, event='pull_request') != '')
         check('nor is another release', asked(mac, result, newest=8, workflow='release') != '')
         check('not one cancelled before a job began', asked(other) == '')
+
+
+def cache_cases():
+    """Which caches go (.github/scripts/drop-old-caches), on made-up ones."""
+    loader = importlib.machinery.SourceFileLoader('drop_old_caches', str(ROOT / '.github/scripts/drop-old-caches'))
+    drop = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(sys, 'dont_write_bytecode', True):
+        loader.exec_module(drop)
+    at = lambda clock: f'2026-01-02T{clock}:00Z'
+
+    def cache(key, made, ref='refs/heads/main', read='01:00', version='v'):
+        return {'id': 1, 'key': key, 'ref': ref, 'version': version, 'created_at': at(made)[:-1] + '.5Z',
+                'last_accessed_at': at(read), 'size_in_bytes': 1}
+
+    def run(made, event='push', branch='main', base='main'):
+        return {'id': 5, 'created_at': at(made), 'event': event, 'head_branch': branch,
+                'pull_requests': [{'base': {'ref': base}}] if event == 'pull_request' else []}
+
+    def goes(caches, *runs, closed=True, stays=False):
+        pull = lambda number: {'state': 'closed' if closed else 'open', 'head': {'ref': 'mine'}}
+        return [each['key'] for each, _, kept in drop.choose(caches, runs, pull, drop.when(at('12:00'))) if bool(kept) == stays]
+    name = 'v0-rust-gate-Linux-x64-e55c3c94-'
+    old, new = cache(name + 'aaaaaaaa', '02:00'), cache(name + 'bbbbbbbb', '10:00')
+    check('of two copies the older goes', goes([old, new]) == goes([new, old]) == [old['key']])
+    check('a run begun before the newer was saved keeps it', goes([old, new], run('09:59')) == []
+          and goes([old, new], run('09:59', 'pull_request', 'mine')) == [])
+    check('one begun later does not', goes([old, new], run('10:01'), run('10:01', 'pull_request', 'mine')) == [old['key']])
+    check('unless it may have an older lock', goes([old, new], run('11:00', 'workflow_dispatch', 'mine')) == []
+          and goes([old, new], run('11:00', 'pull_request', 'mine', 'stack')) == [])
+    check('one just read stays', goes([{**old, 'last_accessed_at': at('11:50')}, new]) == [])
+    check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
+    others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
+              cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
+    check('another cache, environment or version is not a copy', goes([new, *others]) == [])
+    pull = cache(name + 'dddddddd', '11:00', 'refs/pull/3/merge')
+    check("a pull request's is no newer copy, and goes once that is closed", goes([new, pull]) == [pull['key']]
+          and goes([new, pull], closed=False) == [])
+    check('not while its last run goes on', goes([pull], run('11:00', 'pull_request', 'mine')) == [])
+    branch = cache(name + 'eeeeeeee', '11:00', 'refs/heads/a/b')
+    check("a branch's goes, not while a run of it goes on", goes([branch]) == [branch['key']]
+          and goes([branch], run('11:00', 'workflow_dispatch', 'a/b')) == [])
 
 
 def tools_cases():
@@ -809,6 +856,7 @@ def main():
     spec_cases()
     last_green_cases()
     ask_again_cases()
+    cache_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()

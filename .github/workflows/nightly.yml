@@ -36,7 +36,7 @@ permissions:
 # One run per branch, apart from after-merge.yml's: a group holds one waiting run, so a shared one let each
 # branch's dispatch cancel another branch's waiting run.
 concurrency:
-  group: nightly-${{ github.workflow }}-${{ github.ref }}
+  group: nightly-${{ github.workflow }}-${{ github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always

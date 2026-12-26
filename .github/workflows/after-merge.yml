@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
   actions: read
-# A group holds one waiting run, the newest.
+# A group holds one waiting run, the newest. One asked for again (ask-again.yml) has a group of its own, as do
+# its nightly.yml and build.yml: it neither waits for the newer run nor takes the place of the one waiting.
 concurrency:
-  group: after-merge-${{ github.ref }}
+  group: after-merge-${{ github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always

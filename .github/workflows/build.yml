@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ inputs.tag || github.ref }}
+  group: build-${{ github.workflow }}-${{ inputs.tag || github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag }}
