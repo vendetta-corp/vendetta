@@ -37,7 +37,7 @@ pub enum Block {
         callout: Option<Callout>,
         blocks: Vec<Block>,
     },
-    /// Items with no blank line between them; a list whose items stand apart is a list for each.
+    /// Items with no blank line between them; after one, a new list goes on.
     List {
         items: Vec<BlockItem>,
     },

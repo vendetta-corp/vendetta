@@ -85,8 +85,9 @@ enum Level {
     List {
         /// The number the last item was written with, and the one it shows.
         number: Option<(u64, u64)>,
-        apart: bool,
         items: Vec<BlockItem>,
+        /// The items that stand apart from the one before, after a blank line.
+        apart: Vec<usize>,
     },
     Item(BlockItem),
 }
@@ -210,13 +211,15 @@ impl<'a> Reader<'a> {
                 }
             }
             Some(Level::List { apart, items, .. }) => {
-                if apart {
-                    for item in items {
-                        self.add(Block::List { items: vec![item] });
-                    }
-                } else {
+                let mut items = items.into_iter();
+                let mut from = 0;
+                for to in apart {
+                    let items = items.by_ref().take(to - from).collect();
                     self.add(Block::List { items });
+                    from = to;
                 }
+                let items = items.collect();
+                self.add(Block::List { items });
             }
             None => {}
         }
@@ -243,6 +246,13 @@ impl<'a> Reader<'a> {
             }
             _ => "•".to_owned(),
         };
+        if let Some(Level::List { items, apart, .. }) = self.levels.last_mut()
+            && self.deeper == 0
+            && !items.is_empty()
+            && after_blank(self.text, at)
+        {
+            apart.push(items.len());
+        }
         Level::Item(BlockItem {
             marker,
             checked: None,
@@ -283,22 +293,12 @@ impl<'a> Reader<'a> {
 
     fn start(&mut self, tag: Tag<'a>, range: Range<usize>) {
         match tag {
-            Tag::Paragraph => {
-                self.paragraph();
-                // Only a list whose items stand apart has paragraphs in them.
-                if self.deeper == 0
-                    && let [.., Level::List { apart, .. }, Level::Item(_)] =
-                        self.levels.as_mut_slice()
-                {
-                    *apart = true;
-                }
-            }
-            Tag::Heading { .. } | Tag::HtmlBlock => self.paragraph(),
+            Tag::Paragraph | Tag::Heading { .. } | Tag::HtmlBlock => self.paragraph(),
             Tag::BlockQuote(kind) => self.enter(Level::Quote(kind.map(callout), Vec::new())),
             Tag::List(_) => self.enter(Level::List {
                 number: None,
-                apart: false,
                 items: Vec::new(),
+                apart: Vec::new(),
             }),
             Tag::Item => {
                 let item = self.item(range.start);
@@ -593,6 +593,13 @@ impl<'a> Reader<'a> {
         }
         self.push(&source[at..range.end], false);
     }
+}
+
+/// Whether the line before the one at `at` is blank, in its quote if it is in one.
+fn after_blank(text: &str, at: usize) -> bool {
+    let above = text[..at].rfind('\n').map_or("", |end| &text[..end]);
+    let line = &above[above.rfind('\n').map_or(0, |start| start + 1)..];
+    line.trim_matches(['>', ' ', '\t']).is_empty()
 }
 
 fn callout(kind: BlockQuoteKind) -> Callout {

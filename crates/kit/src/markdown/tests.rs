@@ -402,6 +402,21 @@ fn list_numbers_are_as_written() {
     }
 }
 
+#[test]
+fn items_part_only_where_a_blank_line_is() {
+    let sizes = |text: &str| -> Vec<usize> {
+        let count = |block: &Block| match block {
+            Block::List { items } => items.len(),
+            _ => 0,
+        };
+        blocks(text).iter().map(count).collect()
+    };
+    assert_eq!(sizes("- a\n- b\n- c"), [3]);
+    assert_eq!(sizes("- a\n- b\n- c\n\n-"), [3, 1]);
+    assert_eq!(sizes("- a\n- b\n\n- c\n- d"), [2, 2]);
+    assert_eq!(sizes("1. a\n\n   b\n2. c"), [2]);
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

@@ -70,7 +70,7 @@
   {"text": "1. Sloppy:\n   ```sh\ncargo build\n   ```\n2. Next.",
    "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "Sloppy:"}]}, {"type": "code", "language": "sh", "text": "cargo build"}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "Next."}]}]}]}]},
   {"text": "- first\n\n  second paragraph\n- next",
-   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "first"}]}, {"type": "paragraph", "runs": [{"text": "second paragraph"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "next"}]}]}]}]},
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "first"}]}, {"type": "paragraph", "runs": [{"text": "second paragraph"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "next"}]}]}]}]},
   {"text": "| a | b |\n|---|---|\n| `x \\| y` | z |",
    "blocks": [{"type": "table", "header": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "x | y", "code": true}], [{"text": "z"}]]]}]},
   {"text": "a | b\n--- | ---\n1 | 2\n\nafter",
@@ -186,5 +186,9 @@
   {"text": "See [the log][1].\n\n[1]: https://a.io/log\n[2]: https://a.io/b",
    "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "the log", "link": "https://a.io/log"}, {"text": "."}]}, {"type": "paragraph", "runs": [{"text": "[2]: "}, {"text": "https://a.io/b", "link": "https://a.io/b"}]}]},
   {"text": "1. yes\n3. no\n4. later",
-   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "yes"}]}]}, {"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "no"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "later"}]}]}]}]}
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "yes"}]}]}, {"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "no"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "later"}]}]}]}]},
+  {"text": "- a\n- b\n- c\n\n-",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": []}]}]},
+  {"text": "1. a\n\n   b\n2. c\n\n3. d",
+   "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "d"}]}]}]}]}
 ]
