@@ -21,8 +21,6 @@ pub const ROOTFS: &str = "rootfs.raw";
 pub const KERNEL: &str = "vmlinuz";
 pub const INITRD: &str = "initrd.img";
 const META: &str = "meta.json";
-/// The extension of a disk while its filesystem is made.
-pub(crate) const PARTIAL: &str = "partial";
 
 /// The labels CI puts on the images (`integrations/sandbox/Dockerfile`).
 const SOURCES_LABEL: &str = "dev.vendetta.sources";
@@ -326,9 +324,18 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     parts(a).cmp(&parts(b))
 }
 
+/// Where the disk of `path` is while its filesystem is made.
+pub(crate) fn aside(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        ".{}.making",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
 /// A sparse ext4 of `size` at `path`, its root owned by `owner`, filled from
-/// `tar` when given (owners and modes as the tar has them). Made beside it, so
-/// what is at `path` is whole, however this ends.
+/// `tar` when given (owners and modes as the tar has them). Made aside and
+/// moved in whole: a disk at `path` is one mke2fs finished. One maker at a
+/// time, its caller's to see to.
 pub(crate) fn make_ext4(
     path: &Path,
     size: u64,
@@ -337,14 +344,15 @@ pub(crate) fn make_ext4(
     label: &str,
 ) -> Result<()> {
     ensure!(size >= 1 << 20, "A disk under 1 MiB");
+    ensure!(!path.exists(), "{} exists", path.display());
     use std::os::unix::fs::OpenOptionsExt;
-    let partial = path.with_extension(PARTIAL);
-    let _ = std::fs::remove_file(&partial);
+    let aside = aside(path);
+    let _ = std::fs::remove_file(&aside);
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&partial)
+        .open(&aside)
         .with_context(|| format!("Making {}", path.display()))?;
     file.set_len(size)?;
     drop(file);
@@ -367,11 +375,12 @@ pub(crate) fn make_ext4(
         args.push("-d".into());
         args.push(tar.into());
     }
-    args.push(partial.clone().into());
-    let made = run("mke2fs", &args, WHOLE_IMAGE)
-        .and_then(|_| std::fs::rename(&partial, path).context("Putting it in place"));
+    args.push(aside.clone().into());
+    let made = run("mke2fs", &args, WHOLE_IMAGE).and_then(|_| {
+        std::fs::rename(&aside, path).with_context(|| format!("Making {}", path.display()))
+    });
     if made.is_err() {
-        let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_file(&aside);
     }
     made
 }

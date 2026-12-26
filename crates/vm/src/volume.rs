@@ -4,7 +4,7 @@
 
 use crate::{
     budget::Budget,
-    image::{PARTIAL, make_ext4, private_dir},
+    image::{aside, make_ext4, private_dir},
     layout::Layout,
     util::write_file,
 };
@@ -40,7 +40,7 @@ pub fn create(
     crate::disk::check_name(name)?;
     let lock = budget.lock(layout)?;
     let path = layout.volume(name);
-    if path.exists() {
+    if path.try_exists()? {
         return Ok(());
     }
     budget.check(&lock, layout, 1 << 20)?;
@@ -64,7 +64,11 @@ pub fn create(
 /// Its labels, `None` when there is no such volume.
 pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, String>>> {
     crate::disk::check_name(name)?;
-    if !layout.volume(name).exists() {
+    let path = layout.volume(name);
+    if !path
+        .try_exists()
+        .with_context(|| format!("Looking for {}", path.display()))?
+    {
         return Ok(None);
     }
     match std::fs::read(layout.volume_labels(name)) {
@@ -78,8 +82,9 @@ pub fn remove(layout: &Layout, name: &str) -> Result<()> {
     crate::disk::check_name(name)?;
     let _lock = crate::budget::lock(layout)?;
     let volume = layout.volume(name);
-    let partial = volume.with_extension(PARTIAL);
-    for path in [volume, partial, layout.volume_labels(name)] {
+    // A maker that was killed left the second.
+    let half = aside(&volume);
+    for path in [volume, half, layout.volume_labels(name)] {
         match std::fs::remove_file(&path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 return Err(error).with_context(|| format!("Removing {}", path.display()));

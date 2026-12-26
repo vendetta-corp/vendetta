@@ -83,10 +83,19 @@ pub fn write(path: &Path, seed: &Seed) -> Result<()> {
             link: None,
         }],
     )?;
+    let partial = path.with_extension("partial");
     let tar = path.with_extension("tar");
-    let made = crate::util::write_file(&tar, &archive, 0o600)
-        .and_then(|()| crate::image::make_ext4(path, SIZE, (0, 0), Some(&tar), SERIAL));
+    let _ = std::fs::remove_file(&partial);
+    let made = (|| -> Result<()> {
+        crate::util::write_file(&tar, &archive, 0o600)?;
+        crate::image::make_ext4(&partial, SIZE, (0, 0), Some(&tar), SERIAL)?;
+        std::fs::rename(&partial, path)?;
+        Ok(())
+    })();
     let _ = std::fs::remove_file(&tar);
+    if made.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
     made.with_context(|| format!("Writing the seed {}", path.display()))
 }
 

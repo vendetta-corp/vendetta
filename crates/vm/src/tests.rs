@@ -340,28 +340,11 @@ fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
     )
     .unwrap();
     assert_eq!(stat(&path, "/"), (0o755, 1000, 1000));
-    // What a cut call left is no volume, and goes with the one of its name.
-    let partial = path.with_extension(image::PARTIAL);
-    std::fs::rename(&path, &partial).unwrap();
-    assert_eq!(
-        volume::labels(&world.layout, "groceries-claude").unwrap(),
-        None
-    );
-    let make = || {
-        volume::create(
-            &world.layout,
-            &ROOMY,
-            "groceries-claude",
-            &[],
-            (0, 0),
-            1 << 30,
-        )
-    };
-    make().unwrap();
-    assert!(!partial.exists());
-    assert_eq!(stat(&path, "/"), (0o755, 0, 0));
-    std::fs::write(&partial, "").unwrap();
+    // What a maker that was killed left goes with the volume of its name.
+    let half = image::aside(&path);
+    std::fs::write(&half, "").unwrap();
     volume::remove(&world.layout, "groceries-claude").unwrap();
+    assert!(!half.exists());
     assert_eq!(
         volume::labels(&world.layout, "groceries-claude").unwrap(),
         None

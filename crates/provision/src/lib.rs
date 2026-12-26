@@ -929,13 +929,10 @@ fn answered<C: DerefMut<Target = Child>>(
         let _ = (&mut stdout).take(max_stdout).read_to_end(&mut text);
         text
     });
-    let err = child.stderr.take().map(|mut stderr| {
-        vendetta_instance::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
-            text
-        })
-    });
+    let err = child
+        .stderr
+        .take()
+        .map(|mut stderr| vendetta_instance::spawn(move || tail(&mut stderr, 1 << 20)));
     let Some(status) = wait(&mut child, Instant::now() + deadline)? else {
         drop(child);
         bail!(
@@ -954,6 +951,25 @@ fn answered<C: DerefMut<Target = Child>>(
             .map(|err| String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned())
             .unwrap_or_default(),
     })
+}
+
+/// All of `from` read, its last `most` bytes kept: an error's own words come last.
+pub fn tail(from: &mut impl Read, most: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => text.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+        if text.len() > 2 * most {
+            text.drain(..text.len() - most);
+        }
+    }
+    text.drain(..text.len().saturating_sub(most));
+    text
 }
 
 /// The end of what a command killed past its deadline printed: its readers
