@@ -8,7 +8,7 @@ it asks Claude, reads idle in the same process, and takes a prompt. Then one tha
 cannot ask either: the session stays unknown, is left alone while its prompt holds
 unsent text, and once cleared is restarted by the worker, its conversation going on;
 so is one whose Mod goes silent, in a worktree it went into too, but not before the transcript
-shows that the subagent it last named ended, and not
+shows that the subagent it last named ended, and the subagent and the shell started since, and not
 one started by hand in a terminal, whose chat is told, and which the owner's restart brings back.
 """
 import json
@@ -33,12 +33,27 @@ PROMPTS = FIRST, ASKED, RESTARTED, WORKING, MOVED, SILENT, BY_HAND = tuple(
     f'SYNTHETIC {name} PROMPT about the owned fixture'
     for name in ('FIRST', 'ASKED', 'RESTARTED', 'WORKING', 'MOVED', 'SILENT', 'BY HAND'))
 SUBAGENT = 'SYNTHETIC SUBAGENT TASK of the owned fixture'
+LATER = 'SYNTHETIC LATER TASK of the owned fixture'
 UNSENT = 'half a thought'
 TITLE_ASK = 'Write a title of 3 to 6 words'
 # What each prompt's request held, by prompt.
 seen = {}
 # Set once the subagent may answer.
 subagent_ends = threading.Event()
+# The same for the one started as the first ended, and once that turn answered.
+later_ends = threading.Event()
+later_started = threading.Event()
+# The file the shell started with it waits for.
+shell_ends = []
+
+
+def subagent(call, prompt, request):
+    tools = {tool['name'] for tool in request.get('tools', [])}
+    spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
+    assert spawn, f'Claude offers no subagent tool: {sorted(tools)}'
+    return anthropic_model.tool(call, spawn, {
+        'description': 'Owned subagent', 'prompt': prompt,
+        'subagent_type': 'general-purpose', 'run_in_background': True})
 
 
 def reply(text, request):
@@ -47,17 +62,21 @@ def reply(text, request):
     first = json.dumps(next((m for m in request.get('messages', []) if m['role'] == 'user'), ''))
     if SUBAGENT in first:
         return anthropic_model.held('The subagent is done.', subagent_ends)
+    if LATER in first:
+        return anthropic_model.held('The later one is done.', later_ends)
     newest = max(PROMPTS, key=text.rfind)
     if newest not in text:
         return 'ok'
     seen[newest] = text
     if newest == WORKING and SUBAGENT not in text:
-        tools = {tool['name'] for tool in request.get('tools', [])}
-        spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
-        assert spawn, f'Claude offers no subagent tool: {sorted(tools)}'
-        return anthropic_model.tool('toolu_unknown_subagent', spawn, {
-            'description': 'Owned subagent', 'prompt': SUBAGENT,
-            'subagent_type': 'general-purpose', 'run_in_background': True})
+        return subagent('toolu_unknown_subagent', SUBAGENT, request)
+    if newest == WORKING and 'The subagent is done.' in text:
+        if 'toolu_unknown_later' not in text:
+            return [subagent('toolu_unknown_later', LATER, request),
+                    anthropic_model.tool('toolu_unknown_shell', 'Bash', {
+                        'command': f'until [ -e {shell_ends[0]} ]; do sleep 0.2; done',
+                        'description': 'Owned shell', 'run_in_background': True})]
+        later_started.set()
     if newest == MOVED and 'toolu_unknown_worktree' not in text:
         return anthropic_model.tool('toolu_unknown_worktree', 'EnterWorktree', {'name': 'owned'})
     return newest.replace('PROMPT', 'REPLY')
@@ -79,7 +98,7 @@ def main():
             'projects': {str(project): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         (config / 'settings.json').write_text(json.dumps({
-            'permissions': {'disableAutoMode': 'disable', 'allow': ['Agent', 'Task', 'EnterWorktree']}}))
+            'permissions': {'disableAutoMode': 'disable', 'allow': ['Agent', 'Task', 'Bash', 'EnterWorktree']}}))
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         subprocess.run(['git', '-C', str(project), '-c', 'user.name=Owned', '-c', 'user.email=owned@example.invalid',
                         'commit', '-q', '--allow-empty', '-m', 'Owned'], check=True, env=git_env.clean())
@@ -199,12 +218,23 @@ def main():
             assert listed('unknown')['pid'] == working['pid'] == fresh['pid'], listed()
             print('PASS the subagent a silent Mod last named holds the restart')
 
-            # It ends while the Mod says nothing: the transcript tells.
+            # It ends while the Mod says nothing, and Claude starts more: the transcript tells.
+            def replaced():
+                return soon(lambda: (a := listed()) and a['pid'] != fresh['pid'], timeout=8)
+
+            shell_ends.append(root / 'shell-ends')
             subagent_ends.set()
+            assert later_started.wait(60), f'Its end started nothing:\n{screen()}'
+            assert not replaced(), 'Restarted over a subagent and a shell started since'
+            later_ends.set()
+            assert not replaced(), 'Restarted over a shell started since'
+            print('PASS so do the subagent and the shell started while it was silent, each until it ends')
+
+            shell_ends[0].touch()
             again = restarted_from(fresh)
             assert again['conversation_key'] == before['conversation_key'], (before, again)
             quiet.unlink()
-            print('PASS once the transcript shows its end, the session is restarted')
+            print('PASS once the transcript shows their ends, the session is restarted')
 
             moving = ask(MOVED)
             assert moving['cwd'] != before['cwd'], f'It did not go to its worktree: {moving}\n{screen()}'
