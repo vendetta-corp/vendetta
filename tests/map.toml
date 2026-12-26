@@ -2770,6 +2770,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 
 [quarantine]
 # Load flakes, each with its issue: CHECK = "#N". Nightly still runs them.
+"python3 tests/tmux_chats.py" = "#364"
 
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"
