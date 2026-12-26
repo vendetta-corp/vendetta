@@ -402,6 +402,8 @@ class StandIn:
                 'full': {'command': COMMAND, 'description': 'Clear the seed trays'}, 'whole': True}
 
     def history(self, id):
+        # Asked for by the id of its history entry too.
+        id = id.removeprefix('history-')
         if id == 'archive-1':
             return [{'owner': n % 2 == 1, 'text': f'Note {n:03}', 'ts_ms': 1_700_000_000_000 + n * 1000,
                      'key': n} for n in range(1, NOTES + 1)]
