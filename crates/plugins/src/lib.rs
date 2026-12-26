@@ -32,7 +32,7 @@ pub use manifest::{
     APP, LEASES, Manifest, SPEECH, shipped_alert_plugins, shipped_manifest, shipped_with_settings,
 };
 pub use supervision::{Elsewhere, HarnessHooks, LeaseGate, Supervised, Supervision};
-pub use supervisor::{Changes, Supervisor};
+pub use supervisor::{Changes, SHUTDOWN, Supervisor};
 
 #[cfg(test)]
 pub use config::parse_plugins;
