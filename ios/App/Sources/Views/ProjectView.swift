@@ -302,29 +302,6 @@ struct ProjectView: View {
     }
 }
 
-/// Marks an agent its project's vendetta.toml declares with an icon, and its pause or
-/// failure when `state`. Monochrome but for a failure.
-struct DeclaredMark: View {
-    var declared: WireDeclared?
-    var state = true
-
-    var body: some View {
-        if let declared {
-            let label = state ? declared.stateLabel : nil
-            HStack(spacing: 3) {
-                Image(systemName: "doc.badge.gearshape")
-                if let label { Text(label).lineLimit(1) }
-            }
-                .font(Quiet.Fonts.meta.weight(.medium))
-                .foregroundStyle(declared.failed != nil && state ? Quiet.alarmInk : Quiet.ink2)
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Declared in vendetta.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
-                .accessibilityIdentifier("declared-mark")
-        }
-    }
-}
-
 /// A declared agent with no chat yet: its name and state from its file, and
 /// Start while paused or failed, or Approve while it waits for approval.
 struct DeclaredAgentRow: View {

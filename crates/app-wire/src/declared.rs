@@ -20,7 +20,7 @@ pub struct Declared {
     pub paused: bool,
     /// Stopped while idle: a prompt, schedule, or team update starts it.
     pub idle_stopped: bool,
-    /// Why it failed: `crash_loop` or `start_uncertain`.
+    /// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
 }

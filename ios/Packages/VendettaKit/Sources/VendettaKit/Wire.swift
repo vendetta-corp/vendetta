@@ -1452,7 +1452,7 @@ public struct WireDeclared: Codable, Equatable, Sendable {
 	public let paused: Bool
 	/// Stopped while idle: a prompt, schedule, or team update starts it.
 	public let idle_stopped: Bool
-	/// Why it failed: `crash_loop` or `start_uncertain`.
+	/// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`.
 	public let failed: String?
 
 	public init(folder: String, worker: String?, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {

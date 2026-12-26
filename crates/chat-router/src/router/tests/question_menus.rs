@@ -1177,14 +1177,7 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
         harness.lock().cancellables,
         ["owner-message-1", "owner-message-2"]
     );
-    let mut press = rich_update(3, destination.clone());
-    press.message_id = None;
-    press.callback = Some(crate::Callback {
-        id: "callback-3".into(),
-        data: crate::CANCEL_WAITING.into(),
-        message_id: "owner-message-1".into(),
-    });
-    harness.lock().rich_updates.push(press);
+    super::outcomes::cancel(&harness, 3, destination.clone(), "owner-message-1");
     router.tick().unwrap();
     assert_eq!(
         harness.lock().input_deliveries.last(),
@@ -1204,6 +1197,114 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
     assert!(sent[0].contains("second held sentinel"));
     assert!(!sent.iter().any(|text| text.contains("first held sentinel")));
     assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
+}
+
+/// What the owner's message `sequence` last showed of its delivery.
+pub(super) fn last_delivery(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+) -> Option<crate::app_wire::Receipt> {
+    let id = format!("owner-message-{sequence}");
+    let harness = harness.lock();
+    let shown = harness.input_deliveries.iter().rev();
+    shown
+        .into_iter()
+        .find(|(message, _)| *message == id)
+        .expect("the message was shown waiting")
+        .1
+}
+
+#[test]
+fn a_held_message_stops_waiting_once_it_went() {
+    // Text whose receipt names no read to follow, and a photo, which has none.
+    let (_directory, harness, mut router, destination) = card_chat();
+    {
+        let mut h = harness.lock();
+        h.native_images.insert("live-a".into());
+        h.photos.insert("image".into(), image_bytes());
+    }
+    let mut text = rich_update(1, destination.clone());
+    text.text = Some("held sentinel".into());
+    let mut photo = rich_update(2, destination.clone());
+    photo.text = Some("held photo sentinel".into());
+    photo.photo = Some(vendetta_media::RemotePhoto {
+        id: "image".into(),
+        unique_id: "unique".into(),
+        size: Some(image_bytes().len() as u64),
+    });
+    harness.lock().rich_updates.extend([text, photo]);
+    router.tick().unwrap();
+    for sequence in [1, 2] {
+        assert_eq!(
+            last_delivery(&harness, sequence),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+    }
+    click(&harness, 3, destination, &button(&harness, "1"));
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(sent_prompts(&harness).len(), 1);
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "send_image")
+    );
+    // The text's delivery, then the photo's.
+    assert_eq!([1, 2].map(|at| last_delivery(&harness, at)), [None, None]);
+}
+
+#[test]
+fn a_message_no_longer_followed_stops_waiting() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    // One more than the router follows: the first is let go of.
+    for sequence in 1..=257 {
+        router.follow_prompt(
+            &destination,
+            &format!("owner-message-{sequence}"),
+            &json!({"prompt": format!("prompt-{sequence}"), "delivery": "waiting"}),
+        );
+    }
+    assert_eq!(last_delivery(&harness, 1), None);
+    for sequence in [2, 257] {
+        assert_eq!(
+            last_delivery(&harness, sequence),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+    }
+}
+
+#[test]
+fn a_held_message_refused_or_discarded_stops_waiting() {
+    let fates = [false, true].map(|discarded| {
+        let (_directory, harness, mut router, destination) = card_chat();
+        let mut message = rich_update(1, destination.clone());
+        message.text = Some("held sentinel".into());
+        harness.lock().rich_updates.push(message);
+        router.tick().unwrap();
+        assert_eq!(
+            last_delivery(&harness, 1),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+        if discarded {
+            // Another process has the conversation: what was held never goes.
+            harness.lock().agents[0]["process_key"] = json!("another-process");
+        } else {
+            harness.lock().input_receipt = Some(
+                json!({"id":"live-a","submitted":false,"rejected":true,"reason":"unavailable"}),
+            );
+            click(&harness, 2, destination, &button(&harness, "1"));
+        }
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        assert!(router.held_prompts.is_empty(), "discarded: {discarded}");
+        last_delivery(&harness, 1)
+    });
+    assert_eq!(fates, [None, Some(crate::app_wire::Receipt::Cancelled)]);
 }
 
 #[test]

@@ -594,7 +594,7 @@ impl Router {
         if !self.hold_input(update, &key, &agent.process_key, "16 messages already wait for what the agent asks. This one was not sent or held; answer the agent first.")? {
             return Ok(true);
         }
-        self.show_waiting(update)
+        self.show_held(update)
     }
 
     /// Shows a question's current page in the menu that was pressed, when it
