@@ -294,7 +294,11 @@ impl Keeper {
             self.next_look = now + LOOK;
             self.look(|target| target.live);
         }
-        if let Some(key) = self.queue.front().cloned() {
+        // Too little room: the transcripts wait, and deletions keep theirs.
+        let next = self.queue.front().cloned();
+        if let Some(key) = next
+            && self.log.has_room()?
+        {
             let harness = harness_link::link(&key.0);
             let more = match &harness {
                 Ok(harness) => self.read_on(harness.get(), &key)?,
@@ -308,10 +312,14 @@ impl Keeper {
                 self.queue.pop_front();
             }
         } else if let Some(key) = self.due_check(now) {
-            if let Ok(harness) = harness_link::link(&key.0) {
-                self.check(harness.get(), &key)?;
+            match harness_link::link(&key.0) {
+                Ok(harness) => self.check(harness.get(), &key)?,
+                // Its plugin is not running.
+                Err(_) => {
+                    self.checks.insert(key, now + CHECK);
+                }
             }
-        } else if self.reading {
+        } else if self.reading && self.queue.is_empty() {
             self.read_in()?;
         } else if now >= self.next_whole {
             self.next_whole = now + CHECK_WHOLE;
@@ -348,7 +356,8 @@ impl Keeper {
         let mut before = BTreeMap::new();
         let unread = history::unread();
         let entries = history::conversations(all);
-        if all && history::unread() == unread {
+        let whole = all && history::unread() == unread;
+        if whole {
             self.next_list_all = now + LIST_ALL;
             before = std::mem::take(&mut self.targets);
         } else if all {
@@ -375,7 +384,8 @@ impl Keeper {
             };
             self.targets.insert(key, target);
         }
-        if all {
+        // One missing from a listing that left some out may have been resumed.
+        if whole {
             self.delete_missed()?;
         }
         self.look(|_| true);
@@ -455,6 +465,7 @@ impl Keeper {
         };
         let chat = self.chat(key, &target, Some(&part.path))?;
         let (more, to) = (part.more, part.to);
+        let new = to > part.from;
         self.bytes += to - part.from;
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
@@ -473,6 +484,8 @@ impl Keeper {
                     self.read.remove(key);
                 }
             }
+        }
+        if new {
             let last = self.checked.get(key);
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
