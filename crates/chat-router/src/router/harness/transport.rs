@@ -486,6 +486,13 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        let shown = harness.input_deliveries.iter().rev();
+        let last = shown.clone().find(|(id, _)| id == message_id).cloned();
+        if delivery.is_none()
+            && last.is_some_and(|(_, last)| last != Some(crate::app_wire::Receipt::Waiting))
+        {
+            return Ok(false);
+        }
         harness.delivered_to = Some(destination.clone());
         harness.input_deliveries.push((message_id.into(), delivery));
         Ok(true)

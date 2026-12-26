@@ -626,11 +626,11 @@ fn cancel_withdraws_a_prompt_the_worker_holds_and_marks_it_cancelled() {
     router.receipts.due = true;
     router.tick().unwrap();
     assert_eq!(harness.lock().cancellables, ["owner-message-42"]);
-    // A message that does not wait cancels nothing.
+    // One nothing here follows cancels nothing.
     cancel(&harness, 43, destination.clone(), "owner-message-7");
     router.tick().unwrap();
     assert!(cancels(&harness).is_empty());
-    assert!(told(&harness, "no longer waiting"));
+    assert!(!told(&harness, "no longer waiting"));
     cancel(&harness, 44, destination.clone(), "owner-message-42");
     router.tick().unwrap();
     assert_eq!(cancels(&harness), [json!({"prompt":"p1"})]);
@@ -646,6 +646,7 @@ fn cancel_withdraws_a_prompt_the_worker_holds_and_marks_it_cancelled() {
     cancel(&harness, 45, destination, "owner-message-42");
     router.tick().unwrap();
     assert_eq!(cancels(&harness).len(), 1);
+    assert!(told(&harness, "no longer waiting"));
 }
 
 /// Issue 879: the message shows waiting, and nothing here follows it.
@@ -657,7 +658,9 @@ fn cancel_on_a_prompt_no_longer_followed_ends_its_wait() {
     let destination = router.state.topics[0].destination.clone().unwrap();
     cancel(&harness, 43, destination, "owner-message-42");
     router.tick().unwrap();
-    assert!(told(&harness, "no longer waiting"));
+    // Lost track of, it may still go: nothing says that it doesn't wait.
+    assert!(told(&harness, "may still be delivered"));
+    assert!(!told(&harness, "no longer waiting"));
     assert!(cancels(&harness).is_empty());
     assert_eq!(
         harness.lock().input_deliveries,
@@ -711,6 +714,9 @@ fn a_restarted_router_follows_what_waits_and_says_what_nobody_knows() {
             .count()
     };
     assert_eq!(said(&harness), 1);
+    // Its worker may have left, or its sandbox gone: that is all that is known.
+    let restarted = |value: &Value| value["text"].to_string().contains("restarted");
+    assert!(!harness.lock().sent.iter().any(restarted));
     cancel(&harness, 45, destination, "owner-message-42");
     router.tick().unwrap();
     assert_eq!(cancels(&harness), [json!({"prompt":"p1"})]);
@@ -833,6 +839,7 @@ fn send_now_stops_the_turn_for_a_waiting_prompt_only() {
     // A message that never waited, or another chat's, stops nothing.
     send_now(&harness, 43, destination.clone(), "owner-message-7");
     router.tick().unwrap();
+    assert!(told(&harness, "can't send it sooner"));
     assert_eq!(interrupts(&harness), 0);
     // The waiting one stops the running turn, once, so it goes next.
     send_now(&harness, 44, destination.clone(), "owner-message-42");

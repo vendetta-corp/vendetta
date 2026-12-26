@@ -209,6 +209,9 @@ fn not_withdrawn(reason: &str) -> &'static str {
     }
 }
 
+/// What Cancel says of a waiting message nothing here follows any more.
+const LOST_TRACK: &str = "Vendetta no longer knows what became of this message, so it can't cancel it. It may still be delivered: check the chat before sending again.";
+
 /// What a chat says of `count` messages that were waiting when their worker
 /// forgot them.
 fn unknown_fate(count: usize) -> String {
@@ -218,7 +221,7 @@ fn unknown_fate(count: usize) -> String {
     };
     let it = if count == 1 { "It" } else { "They" };
     format!(
-        "Vendetta restarted and no longer knows what became of {what}. {it} may still be delivered: check the chat before sending again."
+        "Vendetta no longer knows what became of {what}. {it} may still be delivered: check the chat before sending again."
     )
 }
 
@@ -269,7 +272,10 @@ impl Router {
             .waiting_prompt(&update.destination, &callback.message_id)
             .map(str::to_owned)
         else {
-            self.callback_refusal(update, "That message is no longer waiting.");
+            self.callback_refusal(
+                update,
+                "Vendetta isn't following that message in the agent's queue, so it can't send it sooner. If it still shows as queued, it may still be delivered.",
+            );
             return Ok(());
         };
         let Some(index) = self.state.topics.iter().position(|topic| {
@@ -374,10 +380,16 @@ impl Router {
                 return Ok(());
             }
             // Nothing would ever settle it: it stops waiting here.
-            let _ = self
+            let waited = self
                 .effect()?
-                .input_delivery(&update.destination, &message, None);
-            self.callback_notice(update, "That message is no longer waiting.");
+                .input_delivery(&update.destination, &message, None)
+                .unwrap_or(false);
+            let why = if waited {
+                LOST_TRACK
+            } else {
+                "That message is no longer waiting."
+            };
+            self.callback_notice(update, why);
             return Ok(());
         };
         match self.call("cancel_prompt", json!({"prompt": prompt})) {

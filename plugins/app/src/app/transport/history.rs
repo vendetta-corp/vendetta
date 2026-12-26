@@ -137,12 +137,12 @@ impl App {
             // A device without the message sees nothing of a dropped one: the chat says it.
             return Ok(delivery != Some(wire::Receipt::Dropped));
         };
-        if message.from != Sender::Owner || message.receipt == delivery {
-            return Ok(message.from == Sender::Owner);
-        }
         // Only a wait ends in not knowing: what is settled stays as it was told.
         if delivery.is_none() && message.receipt != Some(wire::Receipt::Waiting) {
-            return Ok(true);
+            return Ok(false);
+        }
+        if message.from != Sender::Owner || message.receipt == delivery {
+            return Ok(message.from == Sender::Owner);
         }
         message.receipt = delivery;
         // Cancel is offered only while it waits.

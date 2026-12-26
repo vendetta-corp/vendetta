@@ -867,7 +867,7 @@ impl Hub {
 }
 
 /// Why Send now or Cancel did nothing to a message nobody follows any more.
-const NOT_FOLLOWED: &str = "Vendetta restarted and no longer follows this message, so it can't be cancelled or sent sooner. It may still be delivered.";
+const NOT_FOLLOWED: &str = "Vendetta no longer follows this message, so it can't be cancelled or sent sooner. It may still be delivered.";
 
 /// Queues a press for the router, answered on `connection`.
 fn press_on(

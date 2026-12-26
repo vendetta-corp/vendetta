@@ -206,6 +206,8 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     );
     // Never offered on a message that does not wait.
     assert!(!app.input_cancellable(&destination, &mine).unwrap());
+    // Settled, it has no wait to end.
+    assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
 #[test]

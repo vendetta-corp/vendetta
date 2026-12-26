@@ -194,9 +194,14 @@ fn a_message_nobody_follows_after_a_restart_is_not_queued_and_the_chat_says_so()
         phone.cards().is_empty() && phone.heard("may still be delivered")
     });
     assert_eq!(phone.receipt("first"), None);
+    assert!(
+        !phone.heard("Vendetta restarted"),
+        "a guess, not what is known"
+    );
     // Cancel from a screen that still offers it says why it can't.
     phone.told.clear();
     phone.cancel("first");
     phone.until("why not", |phone| phone.heard("can't be cancelled"));
+    assert!(!phone.heard("Vendetta restarted"));
     assert_eq!(worker.called("send_message").len(), 1, "never sent again");
 }
