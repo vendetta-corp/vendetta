@@ -410,7 +410,7 @@ pub struct Declared {
     /// Stopped while idle: a prompt, schedule, or team update starts it.
     #[serde(default, deserialize_with = "crate::rpc::lenient")]
     pub idle_stopped: bool,
-    /// Why it failed: `crash_loop` or `start_uncertain`.
+    /// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`.
     #[serde(
         default,
         deserialize_with = "crate::rpc::lenient",

@@ -91,7 +91,8 @@ struct UiButton: View {
     var bar = false
     /// In the bar beside its icon buttons (Filter): its icon alone, as they are, where it has one.
     var iconOnly = false
-    var filter: ([String: [String]]) -> Void = { _ in }
+    /// Sets what a button that filters picks. Without a default, so no place that draws one can leave its press dead.
+    var filter: ([String: [String]]) -> Void
     @State private var confirming = false
     @State private var asking: UiAsking?
 

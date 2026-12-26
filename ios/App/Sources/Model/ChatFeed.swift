@@ -331,12 +331,12 @@ final class ChatFeed {
         if self.look != look { self.look = look }
     }
 
-    /// The change on its way to the chat, as its header's spinner names it
-    /// (`chat_row::look`'s mark); nil while none is.
-    private(set) var busy: String?
+    /// What its header shows after the name (`chat_row::look`'s mark): its failed start, or the
+    /// change on its way to the chat; nil while neither is.
+    private(set) var headMark: RowLook.Mark?
 
-    func showBusy(_ busy: String?) {
-        if self.busy != busy { self.busy = busy }
+    func showHead(_ mark: RowLook.Mark?) {
+        if headMark != mark { headMark = mark }
     }
 
     /// The chat's row menu, swipes and Stop, as the kit lists them: plain values

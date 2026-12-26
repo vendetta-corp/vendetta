@@ -140,6 +140,47 @@ extension AppModelTests {
         XCTAssertTrue(front)
     }
 
+    /// The phone's voice, reading nothing aloud and never done by itself: a simulator's may end at once.
+    private final class SilentVoice: AVSpeechSynthesizer {
+        var utterances: [AVSpeechUtterance] = []
+        var asked: [String] { utterances.map(\.speechString) }
+        override func speak(_ utterance: AVSpeechUtterance) { utterances.append(utterance) }
+    }
+
+    /// A reading the phone cancels ends, as one it finished does; what another reading or a new rate replaced ends nothing.
+    func testAReadingThePhoneCancelsEnds() async throws {
+        let rate = UserDefaults.standard.object(forKey: "speechRate")
+        defer { UserDefaults.standard.set(rate, forKey: "speechRate") }
+        let speaker = Speaker()
+        let phone = SilentVoice()
+        speaker.synthesizer = phone
+        var ends = 0
+        speaker.onFinish = { ends += 1 }
+        speaker.speak(id: "one", topic: nil, text: "First.")
+        speaker.speak(id: "two", topic: nil, text: "Second.")
+        speaker.cycleRate()
+        XCTAssertEqual(phone.asked, ["First.", "Second.", "Second."])
+        for replaced in phone.utterances.prefix(2) { speaker.speechSynthesizer(phone, didCancel: replaced) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(speaker.isSpeaking("two"))
+        XCTAssertEqual(ends, 0)
+        speaker.speechSynthesizer(phone, didCancel: phone.utterances[2])
+        let ended = await wait { !speaker.speaking }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(ends, 1)
+        // One a call cancels before its own notice comes again: it was not heard.
+        var asked = 0
+        speaker.onRefused = {
+            asked += 1
+            return true
+        }
+        speaker.speak(id: "three", topic: nil, text: "Third.")
+        speaker.speechSynthesizer(phone, didCancel: phone.utterances[3])
+        let refused = await wait { asked == 1 && !speaker.speaking }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(ends, 1)
+    }
+
     /// A reading a call stops is read again once the call has ended, not as the owner opens the app
     /// during it; one that stops with the headphones is read again at once.
     func testAReadingTheCallStoppedIsReadAfterIt() async throws {
@@ -147,10 +188,14 @@ extension AppModelTests {
         defer { done(model) }
         var free = false
         voice.soundIsFree = { free }
+        // Each reading has reached the phone's voice before the next thing happens to it: until then it waits to
+        // hear that there is no voice service.
+        let phone = SilentVoice()
+        model.speaker.synthesizer = phone
         _ = try await speak(model, voice, input)
         agent(socket, running: true)
         reply(socket, "The build is green.")
-        let reading = await wait { voice.phase == .speaking && model.speaker.speaking }
+        let reading = await wait { voice.phase == .speaking && model.speaker.speaking && phone.asked.count == 1 }
         XCTAssertTrue(reading)
         let first = voice.read
         func says(_ reason: UInt?, _ type: UInt = 1) {
@@ -162,12 +207,16 @@ extension AppModelTests {
         XCTAssertEqual(
             VoiceMode.Interruption([AVAudioSessionInterruptionTypeKey: UInt(1), AVAudioSessionInterruptionReasonKey: gone]), .routeGone)
         says(gone)
-        let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking }
+        let again = await wait { voice.read.count == first.count + 1 && model.speaker.speaking && phone.asked.count == 2 }
         XCTAssertTrue(again, "read again on the speaker")
         // A player that fails with no call about: the phone's voice reads on, and the line is not muted.
         free = true
         model.speaker.refused()
-        try await Task.sleep(for: .milliseconds(100))
+        let on = await wait { phone.asked.count == 3 }
+        XCTAssertTrue(on)
+        // The end of something it read before is not this reading's.
+        model.speaker.speechSynthesizer(phone, didFinish: AVSpeechUtterance(string: "Before."))
+        try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(voice.phase, .speaking)
         XCTAssertTrue(model.speaker.speaking)
         XCTAssertFalse(model.speaker.seekable)

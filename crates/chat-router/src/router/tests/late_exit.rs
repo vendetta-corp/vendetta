@@ -2,7 +2,7 @@
 
 use super::delivery_timeouts::age_pending_delivery;
 use super::expiry::backdate_fences;
-use super::question_menus::sent_prompts;
+use super::question_menus::{last_delivery, sent_prompts};
 use super::*;
 
 /// A chat whose agent was told to exit by `command` and still runs.
@@ -171,6 +171,70 @@ fn an_uncertain_last_answer_says_when_a_prompt_restores_the_conversation() {
     }
     assert_eq!(resume_calls(&harness).len(), 1);
     assert_eq!(sent_prompts(&harness), ["after it"]);
+}
+
+#[test]
+fn a_message_shown_waiting_for_the_exit_stops_waiting_once_it_went() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    let mut message = rich_update(11, router.state.topics[0].destination.clone().unwrap());
+    message.text = Some("waiting".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert_eq!(
+        last_delivery(&harness, 11),
+        Some(crate::app_wire::Receipt::Waiting)
+    );
+    exit(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["waiting"]);
+    assert_eq!(last_delivery(&harness, 11), None);
+}
+
+#[test]
+fn a_message_whose_restore_stays_unconfirmed_stops_waiting() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    say(&mut router, &harness, 11, "waiting");
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(last_delivery(&harness, 11), waiting);
+    exit(&harness);
+    {
+        let mut harness = harness.lock();
+        harness.fail_resume = true;
+        harness.resumed_agents = None;
+        // An owner's chat ends the wait with the refusal; without that, handing it over must.
+        harness.telegram = false;
+    }
+    let _ = router.tick();
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(sent_prompts(&harness).is_empty());
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(last_delivery(&harness, 11), None);
+}
+
+#[test]
+fn a_message_waiting_for_the_exit_is_cancelled_and_never_sent() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    for (sequence, text) in [(11, "one"), (12, "two")] {
+        say(&mut router, &harness, sequence, text);
+    }
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    super::outcomes::cancel(&harness, 13, destination, "owner-message-11");
+    router.tick().unwrap();
+    let cancelled = Some(crate::app_wire::Receipt::Cancelled);
+    assert_eq!(last_delivery(&harness, 11), cancelled);
+    exit(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["two"]);
+    assert_eq!(last_delivery(&harness, 11), cancelled);
+    assert_eq!(last_delivery(&harness, 12), None);
+    assert!(router.state.held_inputs.is_empty());
 }
 
 #[test]

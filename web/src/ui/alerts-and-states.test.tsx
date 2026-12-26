@@ -2,6 +2,7 @@
 // Where a reply shows in the chat's scroll, a card's height until Show more, a timer's size as it
 // ticks, and an alarm that rings only once: e2e/alerts-and-states.spec.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { failedStart, marksSay } from "./common";
 import { type Opened, all, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, strip, waitFor, within, showHistory } from "../test/app";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
@@ -218,6 +219,73 @@ test("makes a chat ephemeral from its row and its chat: and keeping it ends ephe
   await pick(user, "Not ephemeral");
   await poll(() => offers(user, "Training coach", "Not ephemeral"), (has) => expect(has).toBe(false));
   await toasted("Training coach is no longer ephemeral");
+});
+
+test("a kept, an ephemeral and a declared chat each say so by a mark on the row and in the header", async () => {
+  const { user } = await openApp();
+  const marks = (scope: Element) => all("[role=img][aria-label]", scope).map((m) => m.getAttribute("aria-label")).filter((l) => l !== null && /^(Kept|Ephemeral|Declared)/.test(l));
+  const top = (title: string) => row(title).querySelector(".row__top")!;
+  expect(marks(top("Training coach"))).toEqual([]);
+  await openRow(user, "Training coach");
+  await rightClick(user, row("Training coach"));
+  await pick(user, "Make ephemeral");
+  await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Ephemeral"]));
+  expect(marks(chatHead("Training coach"))).toEqual(["Ephemeral"]);
+  // The title's button lies over the header's marks, so its tooltip is the one that shows, and theirs would be read twice.
+  expect(all("[role=img][title]", top("Training coach")).length).toBeGreaterThan(0);
+  expect(all(".chat__name [role=img][title]", chatHead("Training coach"))).toEqual([]);
+  const tooltip = (name: string) => within(chatHead(name)).getByRole("button", { name }).title.split("\n").slice(1);
+  expect(tooltip("Training coach")).toEqual(["Ephemeral: deleted after a while idle"]);
+  await rightClick(user, row("Training coach"));
+  await pick(user, "Keep");
+  await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Kept"]));
+  expect(marks(chatHead("Training coach"))).toEqual(["Kept"]);
+  // A project file's agent, its own mark; the tooltip says what it means.
+  go("#/topic/t16");
+  await screen.findByRole("main", { name: "Billing lead" });
+  expect(marks(chatHead("Billing lead"))).toEqual(["Declared in vendetta.toml"]);
+  await waitFor(() => expect(marks(top("Billing lead"))).toEqual(["Declared in vendetta.toml"]));
+  expect(tooltip("Billing lead")).toEqual(["Declared in the project's vendetta.toml: never deleted automatically"]);
+  // Why it is stopped is in the mark's name, in both; a failed start is left to its warning.
+  go("#/topic/t17");
+  await screen.findByRole("main", { name: "Invoice API" });
+  expect(marks(chatHead("Invoice API"))).toEqual(["Declared in vendetta.toml, Paused"]);
+  await waitFor(() => expect(marks(top("Invoice API"))).toEqual(["Declared in vendetta.toml, Paused"]));
+  expect(tooltip("Invoice API")).toHaveLength(2);
+  go("#/topic/t18");
+  await screen.findByRole("main", { name: "Ledger tests" });
+  expect(marks(chatHead("Ledger tests"))).toEqual(["Declared in vendetta.toml"]);
+  const warning = "Failed to start: kept exiting";
+  expect(within(chatHead("Ledger tests")).getByLabelText(warning)).toBeInTheDocument();
+  await waitFor(() => expect(within(row("Ledger tests")).getByLabelText(warning)).toBeInTheDocument());
+  expect(tooltip("Ledger tests")).toEqual([warning, "Muted: no notifications but its alerts", "Declared in the project's vendetta.toml: never deleted automatically"]);
+});
+
+test("a declared agent's failed start stops warning in the header once it starts again", () => {
+  const declared = { folder: "/home/demo/billing", id: "tests", paused: false, idle_stopped: false, failed: "crash_loop" };
+  const start = { phase: "launching", since_ms: 0 } as const;
+  expect(failedStart({ declared })).toBe("Failed to start: kept exiting");
+  expect(failedStart({ declared, start })).toBeUndefined();
+  expect(marksSay({ kept: false, muted: false, ephemeral: false, declared })).toHaveLength(2);
+  expect(marksSay({ kept: false, muted: false, ephemeral: false, declared, start })).toEqual(["Declared in the project's vendetta.toml: never deleted automatically"]);
+});
+
+test("on a phone the declared, kept and ephemeral marks go under the name, which keeps its bell", async () => {
+  const marks = (scope: Element, line: string) => all(`${line} [role=img][aria-label]`, scope).map((m) => m.getAttribute("aria-label")!).filter((l) => /^(Muted|Kept|Ephemeral|Declared)/.test(l));
+  const lines = (scope: Element, name: string, below: string) => [marks(scope, name), marks(scope, below)];
+  const said = "Declared in vendetta.toml";
+  const { store } = await openApp("#/", { width: 320, height: 700 });
+  await waitFor(() => expect(lines(row("Ledger tests"), ".row__top", ".row__bottom")).toEqual([["Muted"], [said]]));
+  expect(lines(row("Training coach"), ".row__top", ".row__bottom")).toEqual([[], []]);
+  go("#/topic/t18");
+  await screen.findByRole("main", { name: "Ledger tests" });
+  expect(lines(chatHead("Ledger tests"), ".chat__name", ".place-marks")).toEqual([["Muted"], [said]]);
+  // A long right-to-left name is cut at its own end.
+  for (const name of [row("Ledger tests").querySelector(".row__title"), chatHead("Ledger tests").querySelector(".chat__about")]) expect(name).toHaveAttribute("dir", "auto");
+  go("#/topic/t7");
+  await screen.findByRole("main", { name: "Training coach" });
+  await store.keepAgent({ topic: "t7" }, true);
+  await waitFor(() => expect(lines(chatHead("Training coach"), ".chat__name", ".place-marks")).toEqual([[], ["Kept"]]));
 });
 
 test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async () => {

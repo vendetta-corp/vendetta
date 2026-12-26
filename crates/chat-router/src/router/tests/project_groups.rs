@@ -697,6 +697,7 @@ fn a_chat_that_changes_group_keeps_what_is_held_for_its_agent() {
         router.tick().unwrap();
     }
     assert_eq!(super::question_menus::sent_prompts(&harness), ["two"]);
+    assert_eq!(super::question_menus::last_delivery(&harness, 43), None);
 }
 
 /// A sandbox is its own project (owner, 2026-12-04). Its agents' chats that

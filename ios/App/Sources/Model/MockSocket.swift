@@ -137,6 +137,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             .split(separator: ",").map { (String($0), "failed") })
     /// Exited chats whose conversation can't continue (`MUX_ENDED=t-legacy,…`).
     nonisolated(unsafe) static var ended = Set((ProcessInfo.processInfo.environment["MUX_ENDED"] ?? "").split(separator: ",").map(String.init))
+    /// Chats of declared agents whose start failed, `crash_loop` (`MUX_START_FAILED=t-store,…`).
+    nonisolated(unsafe) static var startFailed = Set((ProcessInfo.processInfo.environment["MUX_START_FAILED"] ?? "").split(separator: ",").map(String.init))
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
     /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
     nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"
