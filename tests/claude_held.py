@@ -7,7 +7,8 @@ once. Mid-turn, while the model writes a long answer and while a tool runs, it
 shows above Claude's prompt, marked sent from Vendetta, within a second of its
 receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
-in its input, then read. Nothing touches the terminal.
+in its input, then read. One sent while a tool call is still being checked, for
+2 s here, is accepted too and joins that call's result. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -33,6 +34,11 @@ SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'
 STREAMING = 'SYNTHETIC PROMPT SENT WHILE STREAMING'
 TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
+CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
+MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
+CHECKED_ID = 'toolu_owned_checked'
+# The command Claude's own hook checks for 2 s, as auto mode's review does.
+CHECKED_COMMAND = 'python3 -c "print(12345)"'
 # The tool waits, at most a minute, for the test to open this gate, and the long answer streams
 # for at most 8 s, until STREAMED: each long enough for a prompt sent meanwhile to be seen
 # waiting, and no longer.
@@ -43,7 +49,7 @@ STREAMED = threading.Event()
 TOOL_ID = 'toolu_owned_sleep'
 # The Mod's band above the prompt.
 SENT = 'Sent from Vendetta'
-MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID)
+MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID, CHECKED, MEANWHILE, CHECKED_ID)
 # The markers each model request carried, with their counts, in order.
 requests = []
 lock = threading.Lock()
@@ -96,6 +102,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 delay = 8
             elif newest == TOOL:
                 tool = (TOOL_ID, 'Bash', {'command': SLEEP, 'description': 'Owned fixture wait'})
+            elif newest == CHECKED:
+                tool = (CHECKED_ID, 'Bash', {'command': CHECKED_COMMAND, 'description': 'Owned fixture check'})
             else:
                 answer = read(newest)
         message = {'id': 'msg_owned', 'type': 'message', 'role': 'assistant',
@@ -163,7 +171,13 @@ def main():
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
+        checking, checked = root / 'checking', root / 'checked'
+        check = root / 'check.sh'
+        check.write_text(f"grep -q 12345 || exit 0\ntouch '{checking}'\nsleep 2\ntouch '{checked}'\n")
+        (config / 'settings.json').write_text(json.dumps({
+            'permissions': {'allow': ['Bash(python3:*)']},
+            'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [
+                {'type': 'command', 'command': f'sh {check}'}]}]}}))
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
@@ -263,7 +277,19 @@ def main():
                 # Joined to the tool's result, the turn's next request, as a typed prompt is.
                 result = next(carried for carried in requests if TOOL_ID in carried)
                 assert DURING in result, f'The prompt sent during the tool did not join its result: {requests}'
-                for marker in (IDLE, STREAMING, DURING):
+            wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
+
+            send(CHECKED)
+            wait(checking.exists, lambda: f'The command was never checked:\n{screen()}')
+            start, received = send(MEANWHILE)
+            assert not checked.exists(), 'The check ended before the prompt was accepted'
+            print(f'during a check: accepted in {received - start:.2f}s')
+            joined(MEANWHILE, read(MEANWHILE))
+            was_read(MEANWHILE)
+            with lock:
+                result = next(carried for carried in requests if CHECKED_ID in carried)
+                assert MEANWHILE in result, f'The prompt sent during the check did not join its result: {requests}'
+                for marker in (IDLE, STREAMING, DURING, MEANWHILE):
                     assert max(carried.get(marker, 0) for carried in requests) == 1, \
                         f'{marker} was read more than once: {requests}'
         print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '

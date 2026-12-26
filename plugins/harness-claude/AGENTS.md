@@ -42,8 +42,8 @@ The owner's rules: change them only when asked; add new ones here.
 ## Status
 
 - An open permission dialog (root's or any subagent's) reads as an approval from
-  PermissionRequest until its call runs or ends, or its turn ends. A call auto mode runs reads
-  running.
+  PermissionRequest until its call runs or ends, or its turn ends. A call being checked,
+  reviewed or run reads running and takes prompts.
 - A Mod that handles PermissionRequest turns Claude's
   `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1` off: with it set, register no handler
   for that event; `session.state` waiting on a permission prompt tells of dialogs instead, until
