@@ -6,9 +6,9 @@
 # keep coming one always is, and no build would ever be whole. Each release is its own.
 set -euo pipefail
 api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
-# after-merge's `result` and its gate's `gate` only repeat the others.
+# after-merge's `result` and its gate's `gate` fail only for the others.
 bad=$(api "actions/runs/$1/jobs?per_page=100" --paginate \
-  --jq '.jobs[] | select((.name | IN("result", "gate / gate") | not) and (.conclusion | IN("success", "skipped") | not)) | "\(.id) \(.conclusion) \(.name)"')
+  --jq '.jobs[] | select((.conclusion | IN("success", "skipped") | not) and (.conclusion != "failure" or (.name | IN("result", "gate / gate") | not))) | "\(.id) \(.conclusion) \(.name)"')
 [ -n "$bad" ] || { echo "No job failed: the run was cancelled."; exit; }
 while read -r id conclusion name; do
   if [ "$conclusion" != cancelled ] || ! api "check-runs/$id/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
