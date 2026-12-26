@@ -352,8 +352,12 @@ pub(crate) mod tests {
         let _ = free.send(());
     }
 
+    /// So many answers, each asked for a wait after the last, take longer than a launch is
+    /// waited for without any.
+    const ANSWERS: usize = 2 * crate::backend::SILENT as usize;
+
     /// A worker whose launches never end by themselves, but for one whose place, asked by
-    /// `question`, answered it six times.
+    /// `question`, answered it [`ANSWERS`] times.
     fn launching(socket: &Path, entry: Value, question: Option<&'static str>) -> Arc<Mutex<Seen>> {
         let (free, held) = mpsc::channel();
         let held = std::sync::Mutex::new(held);
@@ -381,7 +385,7 @@ pub(crate) mod tests {
                         Ok(json!({"id": args["id"], "target": "a:b.c"}))
                     }
                     "agent_info" | "process_gone" if question == Some(method) => {
-                        if questions == 6 {
+                        if questions == ANSWERS {
                             free.send(()).unwrap();
                         }
                         Ok(json!({}))
@@ -406,80 +410,115 @@ pub(crate) mod tests {
         vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key)).is_some()
     }
 
-    /// A launch runs on while its place answers, and is given up where it hangs, or where
-    /// nobody can be asked.
+    /// Which launch, whose, and the question its place answers, if it does.
+    type Case = (&'static str, Launch, String, Option<&'static str>);
+    type Launch = fn(&Backend, Whom) -> Result<Value>;
+
+    fn resume(backend: &Backend, whom: Whom) -> Result<Value> {
+        let listed = json!({"conversation_key": whom.conversation});
+        let history = backend.call("list_history", listed)?;
+        backend.call("resume_agent", json!({"id": history["entries"][0]["id"]}))
+    }
+
+    fn master(backend: &Backend, whom: Whom) -> Result<Value> {
+        backend.start_master(Some(whom))
+    }
+
+    /// An agent on another worker, and one another person shares.
+    fn elsewhere() -> (String, String) {
+        let saved = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "saved");
+        let shared = vendetta_protocol::sandbox_key("groceries", &saved).unwrap();
+        (
+            vendetta_protocol::worker_key("00112233aabbccdd", &saved).unwrap(),
+            vendetta_protocol::peer_key("ana", &shared).unwrap(),
+        )
+    }
+
+    fn launched((method, launch, key, question): Case) {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("control.sock");
+        let entry = json!({"conversation_key": key, "process_key": key});
+        let seen = launching(&socket, entry, question);
+        let mut backend = connected(&socket);
+        let heartbeat = Arc::new(vendetta_protocol_rt::Heartbeat::new(
+            "router",
+            Duration::from_secs(3600),
+        ));
+        backend.watch(heartbeat.clone());
+        let began = Instant::now();
+        let launched = launch(&backend, Whom::from((key.as_str(), key.as_str())));
+        let what = format!("{method} of {key}, asked by {question:?}");
+        assert!(heartbeat.quiet() < Duration::from_secs(5), "{what}");
+        match launched {
+            Ok(receipt) => {
+                assert_eq!(receipt["target"], "a:b.c", "{what}");
+                assert!(question.is_some(), "{what}");
+            }
+            Err(error) => {
+                assert!(question.is_none(), "{what}: {error:#}");
+                assert!(vendetta_protocol_rt::uncertain(&error), "{what}: {error:#}");
+                assert!(began.elapsed() < Duration::from_secs(10), "{what}");
+            }
+        }
+        // One given up on holds up none after it.
+        backend.call("read_agent", json!({})).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.last().unwrap().0 != 0, question.is_none(), "{what}");
+        // It ran where its handle is known: nobody was asked for that first.
+        let launches = seen.iter().filter(|call| call.1 == method);
+        assert_eq!(
+            launches.map(|call| call.0).collect::<Vec<_>>(),
+            [0],
+            "{what}"
+        );
+    }
+
+    /// The wait is one a busy machine answers within too: a late answer is none.
     #[test]
     fn a_launch_is_waited_for_as_long_as_its_place_answers() {
         // SAFETY: each test runs in a process of its own, set before its threads.
+        unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ALIVE_MS", "250") };
+        let (workers, shared) = elsewhere();
+        let cases: [Case; 3] = [
+            (
+                "resume_agent",
+                resume,
+                workers.clone(),
+                Some("process_gone"),
+            ),
+            ("resume_agent", resume, shared, Some("agent_info")),
+            ("start_master", master, workers, Some("process_gone")),
+        ];
+        std::thread::scope(|scope| {
+            for case in cases {
+                scope.spawn(|| launched(case));
+            }
+        });
+    }
+
+    #[test]
+    fn a_launch_is_given_up_where_its_place_hangs_or_nobody_can_be_asked() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
         unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ALIVE_MS", "20") };
-        type Launch = fn(&Backend, Whom) -> Result<Value>;
-        let resume: Launch = |backend, whom| {
-            let listed = json!({"conversation_key": whom.conversation});
-            let history = backend.call("list_history", listed)?;
-            backend.call("resume_agent", json!({"id": history["entries"][0]["id"]}))
-        };
-        let master: Launch = |backend, whom| backend.start_master(Some(whom));
-        let saved = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "saved");
-        let workers = vendetta_protocol::worker_key("00112233aabbccdd", &saved).unwrap();
-        let shared = vendetta_protocol::sandbox_key("groceries", &saved).unwrap();
-        let shared = vendetta_protocol::peer_key("ana", &shared).unwrap();
-        let new: Launch =
-            |backend, _| backend.call("create_agent", json!({"project": "groceries"}));
-        // Which launch, whose, and the question its place answers, if it does.
-        type Case<'a> = (&'a str, Launch, &'a str, Option<&'static str>);
-        let cases: [Case<'_>; 8] = [
-            ("resume_agent", resume, &workers, Some("process_gone")),
-            ("resume_agent", resume, &shared, Some("agent_info")),
-            ("start_master", master, &workers, Some("process_gone")),
-            ("resume_agent", resume, &workers, None),
-            ("resume_agent", resume, &shared, None),
-            ("start_master", master, &workers, None),
+        let (workers, shared) = elsewhere();
+        let cases: [Case; 5] = [
+            ("resume_agent", resume, workers.clone(), None),
+            ("resume_agent", resume, shared, None),
+            ("start_master", master, workers, None),
             // Nobody to ask.
             (
                 "start_master",
                 |backend, _| backend.start_master(None),
-                "",
+                String::new(),
                 None,
             ),
-            ("create_agent", new, "", None),
+            (
+                "create_agent",
+                |backend, _| backend.call("create_agent", json!({"project": "groceries"})),
+                String::new(),
+                None,
+            ),
         ];
-        for (method, launch, key, question) in cases {
-            let directory = tempfile::tempdir().unwrap();
-            let socket = directory.path().join("control.sock");
-            let entry = json!({"conversation_key": key, "process_key": key});
-            let seen = launching(&socket, entry, question);
-            let mut backend = connected(&socket);
-            let heartbeat = Arc::new(vendetta_protocol_rt::Heartbeat::new(
-                "router",
-                Duration::from_secs(3600),
-            ));
-            backend.watch(heartbeat.clone());
-            let began = Instant::now();
-            let launched = launch(&backend, Whom::from((key, key)));
-            let what = format!("{method} of {key}, asked by {question:?}");
-            assert!(heartbeat.quiet() < Duration::from_secs(5), "{what}");
-            match launched {
-                Ok(receipt) => {
-                    assert_eq!(receipt["target"], "a:b.c", "{what}");
-                    assert!(question.is_some(), "{what}");
-                }
-                Err(error) => {
-                    assert!(question.is_none(), "{what}: {error:#}");
-                    assert!(vendetta_protocol_rt::uncertain(&error), "{what}: {error:#}");
-                    assert!(began.elapsed() < Duration::from_secs(10), "{what}");
-                }
-            }
-            // One given up on holds up none after it.
-            backend.call("read_agent", json!({})).unwrap();
-            let seen = seen.lock().unwrap();
-            assert_eq!(seen.last().unwrap().0 != 0, question.is_none(), "{what}");
-            // It ran where its handle is known: nobody was asked for that first.
-            let launches = seen.iter().filter(|call| call.1 == method);
-            assert_eq!(
-                launches.map(|call| call.0).collect::<Vec<_>>(),
-                [0],
-                "{what}"
-            );
-        }
+        cases.into_iter().for_each(launched);
     }
 }
