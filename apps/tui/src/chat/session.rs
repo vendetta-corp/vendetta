@@ -156,11 +156,11 @@ fn control() -> Result<vendetta_protocol_rt::Client> {
     vendetta_protocol_rt::Client::connect(&vendetta_protocol_rt::socket_path()?, "chooser")
 }
 
-/// How often, and how many times, a computer is asked whether it knows a
+/// How often, and for how long, a computer is asked whether it knows a
 /// device paired just now: the coordinator hands it on within seconds, and
 /// ten refusals in a minute would make every device wait.
 const SPREADS_EVERY: Duration = Duration::from_secs(3);
-const SPREAD_TRIES: usize = 4;
+const SPREADS_WITHIN: Duration = Duration::from_secs(12);
 
 /// The plan for the computer the owner named, which the link never leaves.
 fn plan_to(
@@ -184,9 +184,10 @@ fn plan_to(
         None => match plan_with(Ok(control), None)? {
             Plan::Ready(here) => {
                 let token = pair_here(&here)?;
-                for _ in 0..SPREAD_TRIES {
+                let paired = Instant::now();
+                loop {
                     std::thread::sleep(SPREADS_EVERY);
-                    if answers(&url, &token) {
+                    if answers(&url, &token) || paired.elapsed() >= SPREADS_WITHIN {
                         break;
                     }
                 }

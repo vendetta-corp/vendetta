@@ -323,7 +323,7 @@ def main():
         named.keys('2')
         named.until(lambda text: 'Chats  on this computer' in text and row_of(text, 'a-project'),
                     'Picking this computer did not connect Chats to it', 60_000)
-        named.keys('q')
+        named.keys('C-c')
         print('PASS --host names a computer, says it can\'t be reached, and offers the others to pick')
 
         def own_chooser(reached):
