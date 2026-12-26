@@ -207,6 +207,8 @@ def own(real):
     harness_home = root / 'h'
     harness_home.mkdir(mode=0o700)
     env['VENDETTA_TEST_HARNESS_HOME'] = str(harness_home)
+    # A message log that sets no room aside on the disk.
+    env['VENDETTA_TEST_LOG_ROOM'] = '0'
     # The slot locks stay shared with every other checkout, where tests/slot keeps them.
     env.setdefault('VENDETTA_SLOT_LOCKS', os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', 'vendetta-slots'))
     return root, env

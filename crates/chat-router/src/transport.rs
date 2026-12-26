@@ -481,6 +481,8 @@ pub struct ReplyDocument {
 /// The press an app sends for Send now on the owner's waiting message:
 /// the agent's turn stops, and what waits for it goes next.
 pub const SEND_NOW: &str = "n:now";
+/// Deletes the chat it is pressed for, which is over and whose computer is not known.
+pub const DELETE_OVER: &str = "x:over";
 
 /// The press an app sends to cancel the owner's message while it waits:
 /// never sent to the agent.

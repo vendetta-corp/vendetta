@@ -143,16 +143,11 @@ impl State {
                 computers::name(&worker, value);
             })?;
             named.worker = None;
-            let other = self
-                .state
-                .topics
-                .iter()
-                .enumerate()
-                .position(|(at, other)| {
-                    at != index
-                        && !gone.contains(&at)
-                        && other.conversation_key == named.conversation_key
-                });
+            let other = self.topics.iter().enumerate().position(|(at, other)| {
+                at != index
+                    && !gone.contains(&at)
+                    && other.conversation_key == named.conversation_key
+            });
             if let Some(other) = other {
                 let Some((kept, lost)) = self.choose(index, other, busy) else {
                     continue;
@@ -225,21 +220,12 @@ impl State {
             || !topic.progress.is_empty()
             || self.holds_input(&topic.conversation_key)
             || self
-                .state
                 .update
                 .as_ref()
                 .is_some_and(|update| here(&update.destination))
-            || self
-                .state
-                .notices
-                .iter()
-                .any(|notice| here(&notice.destination))
+            || self.notices.iter().any(|notice| here(&notice.destination))
             || self.spoken.iter().any(|send| here(&send.destination))
-            || self
-                .state
-                .waiting
-                .iter()
-                .any(|send| here(send.destination()))
+            || self.waiting.iter().any(|send| here(send.destination()))
     }
 
     /// What is kept beside the topics follows their keys: `of` has the worker of
@@ -263,15 +249,13 @@ impl State {
         for (destination, key) in lost {
             // A deleted topic may name the chat another holds.
             if self
-                .state
                 .topics
                 .iter()
                 .any(|topic| topic.destination.as_ref() == Some(&destination))
             {
                 continue;
             }
-            self.state
-                .history
+            self.history
                 .retain(|cursor| cursor.destination != destination);
             self.drop_idle_records(&destination, &key);
         }
@@ -307,6 +291,21 @@ impl State {
         };
         self.topics.iter().filter_map(bound).collect()
     }
+}
+
+/// What a chat needs whose computer is not known, `away` being those that can't be asked: it
+/// goes on by itself once every computer answers and one alone has it (`unnamed.rs`).
+pub fn unnamed_sentence(away: &[&str]) -> String {
+    if away.is_empty() {
+        return "Which computer this chat's agent runs on isn't known yet. Try again in a minute. \
+            If it still says so then, no single computer has its conversation: start a new chat"
+            .into();
+    }
+    format!(
+        "Which computer this chat's agent runs on isn't known, and {} can't be asked. This chat \
+         goes on by itself once each of them is back or removed from the coordinator",
+        away.join(", ")
+    )
 }
 
 /// The worker `topic`'s key names.

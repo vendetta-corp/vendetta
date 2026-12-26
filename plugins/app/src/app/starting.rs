@@ -40,6 +40,9 @@ pub(crate) struct LaunchRecord {
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_key: Option<String>,
+    /// The worker was asked to start it, and did not refuse.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
     /// Why the launch's receipt named no process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_error: Option<String>,

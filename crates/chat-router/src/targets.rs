@@ -320,7 +320,7 @@ impl Router {
                 .topics
                 .iter()
                 .position(|topic| topic.conversation_key == key && !topic.deleted);
-            if chat.is_some_and(|index| self.unnamed(index)) {
+            if chat.is_some_and(|index| self.unnamed(index)) && self.ended_already(key).is_none() {
                 return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
             }
             anyhow::bail!("Selected agent is no longer live");
@@ -373,8 +373,7 @@ impl Router {
         Some((format!("This chat's agent runs on {why}"), once))
     }
 
-    /// What a chat needs whose computer is not known ([`Self::unnamed`]): it goes on
-    /// by itself once every computer answers and one has it (`unnamed.rs`).
+    /// What a chat needs whose computer is not known ([`Self::unnamed`]).
     pub(super) fn unnamed_sentence(&self) -> String {
         let Ok(listed) = self.control.call("list_workers", json!({})) else {
             return UNCHECKED_WORKER.into();
@@ -386,22 +385,22 @@ impl Router {
             .filter(|worker| worker["state"] != "linked")
             .filter_map(|worker| worker["name"].as_str())
             .collect();
-        if !away.is_empty() {
-            return format!(
-                "Which computer this chat's agent runs on isn't known, and {} can't be asked. \
-                 This chat goes on by itself once each of them is back or removed from the \
-                 coordinator",
-                away.join(", ")
-            );
+        names::unnamed_sentence(&away)
+    }
+
+    /// Why the call `name` can't go: it acts on a conversation of `args` whose
+    /// computer is not known, and the worker it reaches would take that for its
+    /// own copy. A listing only looks for it.
+    pub(super) fn unnamed_target(&self, name: &str, args: &Value) -> Option<anyhow::Error> {
+        if name.starts_with("list_") || !self.transport.capabilities().away_from_worker {
+            return None;
         }
-        if self.looks_for_names() {
-            return "Vendetta is finding out which computer this chat's agent runs on. Try again \
-                in a minute"
-                .into();
-        }
-        "Which computer this chat's agent runs on isn't known: none has its conversation, or more \
-         than one. Start a new chat"
-            .into()
+        let several = args["agents"].as_array().into_iter().flatten();
+        let mut keys = several
+            .chain([&args["agent"], &args["conversation_key"]])
+            .filter_map(Value::as_str);
+        keys.any(|key| vendetta_protocol::worker_identity(key).is_none())
+            .then(|| sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into())
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {

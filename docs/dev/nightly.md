@@ -15,7 +15,8 @@ after the push (`--after`).
 ## Nightly
 
 `after-merge.yml` runs the Mac jobs and the nightly checks the gate left (`run.py --tier nightly
---after-gate`) for all merges since its last green run, one run at a time; a red one names them.
+--after-gate`) for all merges since its last green run, one run at a time; a red one names them. It also builds what a deploy
+installs (`build.yml`). Red only for want of a runner, it is run again (`ask-again.yml`).
 `nightly.yml` runs every check at 01:00 UTC. For a branch:
 `gh workflow run nightly.yml --ref BRANCH -f since=main` (or `paths`; `only` names jobs).
 

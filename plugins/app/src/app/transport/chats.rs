@@ -236,14 +236,7 @@ impl App {
             .retain(|chat| chat.topic.as_deref() != Some(topic.as_str()));
         state.save()?;
         state.forget_avatar(avatar.as_ref());
-        state.drop_messages(&topic);
-        state
-            .followed
-            .retain(|held| held.topic.as_ref() != Some(&topic));
-        state.tools.remove(&topic);
-        state.subagents.remove(&topic);
-        state.shown_pins.remove(&topic);
-        state.emit(json!({"type": "topic_deleted", "topic": topic}));
+        state.drop_topic(&topic);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -290,5 +283,18 @@ impl App {
         state.set_chats(chats);
         drop(state);
         self.hub.changed.notify_all();
+    }
+}
+
+impl State {
+    /// What is held of a chat that is deleted now, and the devices' chat.
+    pub(in crate::app) fn drop_topic(&mut self, topic: &str) {
+        self.drop_messages(topic);
+        self.followed
+            .retain(|held| held.topic.as_deref() != Some(topic));
+        self.tools.remove(topic);
+        self.subagents.remove(topic);
+        self.shown_pins.remove(topic);
+        self.emit(json!({"type": "topic_deleted", "topic": topic}));
     }
 }

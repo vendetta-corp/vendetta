@@ -1255,6 +1255,16 @@ impl Transport for App {
         self.with_histories(destination, State::set_history_missing);
     }
 
+    fn chats_named(
+        &mut self,
+        bound: &[crate::router::names::Bound],
+        joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        self.hub.lock().chats_named(bound, joined)?;
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
     fn agents_listed(&mut self, agents: &[crate::router::Agent]) {
         let now = std::time::Instant::now();
         let mut state = self.hub.lock();

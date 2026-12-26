@@ -485,6 +485,9 @@ impl Router {
             .callback
             .as_ref()
             .context("Missing deletion callback")?;
+        if callback.data == crate::DELETE_OVER {
+            return self.delete_over(update, &callback.id);
+        }
         let selected = self
             .delete_confirmations
             .iter()
@@ -546,6 +549,31 @@ impl Router {
                     && topic.pending.is_none()
             })
             .context("Deletion confirmation is stale; nothing was deleted")?;
+        self.delete_topic(index, update.sequence)
+    }
+
+    /// The app's Delete, confirmed there, of a chat whose computer is not known and which is
+    /// over: no worker has its conversation, so the chat goes alone.
+    fn delete_over(&mut self, update: &Incoming, callback: &str) -> Result<()> {
+        let index = self.state.topics.iter().position(|topic| {
+            topic.destination.as_ref() == Some(&update.destination)
+                && !topic.deleted
+                && !topic.superseded
+                && topic.pending.is_none()
+        });
+        let over = |index: &usize| {
+            let key = &self.state.topics[*index].conversation_key;
+            self.unnamed(*index) && self.ended_already(key).is_some()
+        };
+        let Some(index) = index.filter(over).filter(|_| update.authorized) else {
+            self.callback_refusal(
+                update,
+                "This chat isn't over any more. Nothing was deleted.",
+            );
+            return Ok(());
+        };
+        self.effect()?
+            .answer_callback(callback, "Deleting this chat.")?;
         self.delete_topic(index, update.sequence)
     }
 
@@ -683,6 +711,10 @@ impl Router {
                 None => {}
             }
             if self.unnamed(index) {
+                // Every computer that could have it said it is gone.
+                if self.ended_already(&key).is_some() {
+                    return Ok(Ok(None));
+                }
                 let sentence = self.unnamed_sentence();
                 return Ok(Err(format!("The agent was not ended. {sentence}.")));
             }

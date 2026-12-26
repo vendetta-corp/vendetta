@@ -20,9 +20,17 @@ fn listing(files: &[Value]) -> Value {
     json!({"files": files})
 }
 
+/// The files `worker`, "a", lists: the others', and its own in its test's
+/// folder. An agent another test runs in this checkout has its file listed too.
 fn files(worker: &Worker) -> Vec<Value> {
     let listing = worker.call("project_files", json!({}));
-    listing["files"].as_array().unwrap().clone()
+    let dir = worker.0.dir.canonicalize().unwrap();
+    let mut files = listing["files"].as_array().unwrap().clone();
+    files.retain(|file| {
+        let others = file["worker"].as_str().is_some_and(|name| name != "a");
+        others || std::path::Path::new(file["folder"].as_str().unwrap()).starts_with(&dir)
+    });
+    files
 }
 
 /// A trust dialog shows what will run, so nothing its worker says is lost on

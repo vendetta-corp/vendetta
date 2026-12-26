@@ -1,0 +1,495 @@
+//! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
+
+use super::*;
+use serde_json::{Value, json};
+use std::{io::Write, sync::Arc};
+use vendetta_harness::served::Served;
+use vendetta_harness_claude::Claude;
+use vendetta_instance::Instance;
+use vendetta_message_log::Row;
+
+const SESSION: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
+/// In every synthetic text, and in nothing printed.
+const MARK: &str = "MARKED-WORDS";
+
+struct Desk {
+    folder: tempfile::TempDir,
+    instance: Arc<Instance>,
+    claude: Served,
+}
+
+impl Desk {
+    fn new(name: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let instance = Instance::new(name);
+        instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        Self {
+            folder,
+            instance,
+            claude: Served::unguarded(&Claude),
+        }
+    }
+
+    fn transcript(&self) -> PathBuf {
+        self.folder.path().join(format!("{SESSION}.jsonl"))
+    }
+
+    fn write(&self, records: &[Value]) {
+        let mut file = fs::File::options();
+        let mut file = file
+            .create(true)
+            .append(true)
+            .open(self.transcript())
+            .unwrap();
+        for record in records {
+            writeln!(file, "{record}").unwrap();
+        }
+    }
+
+    fn record(&self, id: &str, role: &str, stop: &str, content: Value) -> Value {
+        json!({
+            "isSidechain": false, "type": role, "uuid": id, "parentUuid": null,
+            "timestamp": "2026-10-13T17:31:26.830Z",
+            "cwd": self.folder.path(), "sessionId": SESSION, "version": "2.1.226",
+            "message": {"id": format!("msg-{id}"), "type": "message", "role": role,
+                "content": content, "stop_reason": stop}
+        })
+    }
+
+    /// A turn with a prompt, thinking, a tool that failed, and a reply.
+    fn turn(&self, name: &str) -> Vec<Value> {
+        let id = |part: &str| format!("{name}-{part}");
+        vec![
+            self.record(
+                &id("prompt"),
+                "user",
+                "",
+                json!(format!("{MARK} do {name}")),
+            ),
+            self.record(
+                &id("think"),
+                "assistant",
+                "tool_use",
+                json!([{"type": "thinking", "thinking": format!("{MARK} think {name}")}]),
+            ),
+            self.record(
+                &id("call"),
+                "assistant",
+                "tool_use",
+                json!([{"type": "tool_use", "id": id("tool"), "name": "Bash",
+                    "input": {"command": format!("echo {MARK} {name}")}}]),
+            ),
+            self.record(
+                &id("result"),
+                "user",
+                "",
+                json!([{"type": "tool_result", "tool_use_id": id("tool"),
+                    "is_error": true, "content": "no"}]),
+            ),
+            self.record(
+                &id("reply"),
+                "assistant",
+                "end_turn",
+                json!([{"type": "text", "text": format!("{MARK} done {name}")}]),
+            ),
+        ]
+    }
+
+    /// A conversation the history lists, of the fixture harness; its transcript.
+    fn listed(&self) -> PathBuf {
+        let transcript = self.folder.path().join("listed.jsonl");
+        let lines = [
+            json!({"type": "session", "id": "listed", "cwd": self.folder.path()}),
+            json!({"type": "message", "id": "1", "message": {"role": "user", "content": MARK}}),
+            json!({"type": "message", "id": "2", "message": {"role": "assistant",
+            "content": [{"type": "text", "text": "done"}], "stopReason": "stop"}}),
+        ];
+        fs::write(&transcript, lines.map(|line| format!("{line}\n")).concat()).unwrap();
+        let listed = json!([{
+            "boot": vendetta_protocol_rt::process::boot_id(), "server": "", "pane": "%1", "tmux_session": "$1",
+            "provider": "fixture", "pid": u32::MAX, "process_start": "99", "session_id": "listed",
+            "state": "idle", "detail": "", "updated_ms": chrono::Utc::now().timestamp_millis(),
+            "title": "Listed", "project": "work", "tab": "", "cwd": self.folder.path(),
+            "session_file": transcript,
+        }]);
+        fs::create_dir_all(history::directory()).unwrap();
+        fs::write(
+            history::directory().join("journal.json"),
+            listed.to_string(),
+        )
+        .unwrap();
+        transcript
+    }
+
+    /// Everything listed there, read and compared.
+    fn until_idle(keeper: &mut Keeper) {
+        let steps = (0..20).take_while(|_| {
+            keeper.step().unwrap();
+            keeper.reading || !keeper.queue.is_empty() || !keeper.checks.is_empty()
+        });
+        assert!(steps.count() < 20, "it comes to rest");
+    }
+
+    /// A worker's keeper, just started, that knows the one conversation.
+    fn keeper(&self) -> Keeper {
+        let room = Room {
+            accept: 0,
+            delete: 0,
+        };
+        let mut keeper = Keeper::new(Log::open(&directory(), room).unwrap()).unwrap();
+        keeper.targets = self.targets_of(true);
+        keeper
+    }
+
+    fn targets_of(&self, live: bool) -> BTreeMap<Key, Target> {
+        let target = Target {
+            path: Some(self.transcript()),
+            project: "/project".into(),
+            title: "Title".into(),
+            updated_ms: 1,
+            live,
+        };
+        BTreeMap::from([(key(), target)])
+    }
+
+    fn read(&self, keeper: &mut Keeper) {
+        while keeper.read_on(&self.claude, &key()).unwrap() {}
+    }
+
+    fn apps(&self) -> Vec<vendetta_harness::wire::HistoryEntry> {
+        let read = check::whole(session(&key(), Some(&self.transcript())));
+        self.claude.history(&read).unwrap().unwrap()
+    }
+}
+
+fn key() -> Key {
+    ("claude".into(), SESSION.into())
+}
+
+fn rows(keeper: &Keeper) -> Vec<Row> {
+    let chat = &keeper.chats[&key()].id;
+    keeper.log.page(chat, None, 1000).unwrap().rows
+}
+
+fn kinds(rows: &[Row]) -> Vec<Kind> {
+    rows.iter().map(|row| row.kind).collect()
+}
+
+const TURN: [Kind; 4] = [Kind::Message, Kind::Thinking, Kind::Tool, Kind::Reply];
+
+#[test]
+fn a_transcript_is_read_on_after_a_restart_and_written_once() {
+    let desk = Desk::new("log-restart");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let before = fs::read(desk.transcript()).unwrap();
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let first = rows(&keeper);
+    assert_eq!(kinds(&first), TURN);
+    assert_eq!(first[0].text, format!("{MARK} do one"));
+    let tool: Value = serde_json::from_str(first[2].data.as_deref().unwrap()).unwrap();
+    assert_eq!(first[2].text, "Bash");
+    assert_eq!(tool["failed"], true);
+    assert_eq!(tool["input"]["command"], format!("echo {MARK} one"));
+    let chat = keeper.chats[&key()].clone();
+    assert_eq!(chat.title.as_deref(), Some("Title"));
+    let read_to = |keeper: &Keeper| {
+        let path = desk.transcript();
+        keeper.log.read_to(&chat.id, &path.to_string_lossy())
+    };
+    assert_eq!(read_to(&keeper).unwrap().offset, before.len() as i64);
+    drop(keeper);
+
+    // The next worker finds the chat again and reads only what is new.
+    desk.write(&desk.turn("two"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    assert_eq!(keeper.chats[&key()], chat);
+    let both = rows(&keeper);
+    assert_eq!(both[..4], first[..]);
+    assert_eq!(kinds(&both[4..]), TURN);
+
+    // Read again from its start, it adds nothing.
+    let whole = LogRead {
+        session: session(&key(), Some(&desk.transcript())),
+        offset: 0,
+        mark: 0,
+    };
+    let part = desk.claude.log_part(&whole).unwrap().unwrap();
+    part::keep(&mut keeper.log, &chat.id, &desk.transcript(), part).unwrap();
+    assert_eq!(rows(&keeper).len(), both.len());
+    assert_eq!(kinds(&rows(&keeper)), kinds(&both));
+    assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
+}
+
+#[test]
+fn a_question_has_its_answer_and_pictures_are_files() {
+    let desk = Desk::new("log-question");
+    let _entered = desk.instance.enter();
+    let mut answered = desk.record(
+        "answer",
+        "user",
+        "",
+        json!([{"type": "tool_result", "tool_use_id": "ask", "content": "Blue"}]),
+    );
+    answered["toolUseResult"] = json!({"questions": [], "answers": {"Which?": "Blue"}});
+    let picture = json!({"type": "image", "source":
+        {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+    desk.write(&[
+        desk.record(
+            "p",
+            "user",
+            "",
+            json!([{"type": "text", "text": "look"}, picture]),
+        ),
+        desk.record(
+            "q",
+            "assistant",
+            "tool_use",
+            json!([{"type": "tool_use", "id": "ask", "name": "AskUserQuestion",
+                "input": {"questions": [{"question": "Which?"}]}}]),
+        ),
+        answered,
+    ]);
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let rows = rows(&keeper);
+    assert_eq!(kinds(&rows), [Kind::Message, Kind::Question, Kind::Answer]);
+    assert_eq!(rows[2].about.as_ref(), Some(&rows[1].key));
+    assert_eq!(rows[2].text, "Blue");
+    assert_eq!(rows[0].files.len(), 1);
+}
+
+#[test]
+fn a_deleted_conversation_leaves_the_log_even_when_noted_before_a_crash() {
+    let desk = Desk::new("log-delete");
+    let _entered = desk.instance.enter();
+    let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
+    // Without a log nothing is noted, nor its folder made.
+    forget(std::slice::from_ref(&conversation));
+    assert!(!directory().exists());
+
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    drop(keeper);
+    // Its worker is gone before it deletes anything.
+    forget(&[conversation]);
+    let mut keeper = desk.keeper();
+    assert!(keeper.log.chat(&chat).is_ok());
+    keeper.delete_noted().unwrap();
+    assert!(matches!(keeper.log.chat(&chat), Err(Error::Gone)));
+    assert!(keeper.chats.is_empty() && keeper.targets.is_empty());
+    assert_eq!(fs::read_dir(notes()).unwrap().count(), 0);
+    assert!(desk.transcript().exists());
+    // Read in again it stays away, until its owner resumes it.
+    keeper.targets = desk.targets_of(false);
+    desk.read(&mut keeper);
+    assert!(keeper.chats.is_empty());
+    keeper.targets = desk.targets_of(true);
+    desk.read(&mut keeper);
+    assert_eq!(kinds(&rows(&keeper)), TURN);
+    keeper.delete(&key()).unwrap();
+    // No page of the log holds its words any longer.
+    drop(keeper);
+    for file in fs::read_dir(directory()).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                !bytes
+                    .windows(MARK.len())
+                    .any(|found| found == MARK.as_bytes())
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chat_whose_transcript_is_gone_says_so_once() {
+    let desk = Desk::new("log-gone");
+    let _entered = desk.instance.enter();
+    // Its folder is searched for the conversation.
+    desk.instance
+        .set_var("CLAUDE_CONFIG_DIR", desk.folder.path().join("claude"));
+    let mut keeper = desk.keeper();
+    keeper.targets.get_mut(&key()).unwrap().live = false;
+    desk.read(&mut keeper);
+    desk.read(&mut keeper);
+    let rows = rows(&keeper);
+    assert_eq!(kinds(&rows), [Kind::Notice]);
+    assert!(rows[0].data.as_deref().unwrap().contains(HISTORY_GONE));
+}
+
+#[test]
+fn the_log_agrees_with_the_apps_and_a_difference_shows_no_words() {
+    let desk = Desk::new("log-check");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    desk.write(&desk.turn("two"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    let chat = keeper.chats[&key()].id.clone();
+    let mut apps = desk.apps();
+    assert_eq!(apps.len(), 6);
+    assert_eq!(check::compare(&keeper.log, &chat, &apps).unwrap(), None);
+    keeper.check(&desk.claude, &key()).unwrap();
+    assert!(keeper.differing.is_empty());
+
+    // One the log has otherwise.
+    apps[4].text.push_str(" more");
+    let difference = check::compare(&keeper.log, &chat, &apps).unwrap().unwrap();
+    let said = difference.to_string();
+    assert!(said.starts_with("the newest 1 agree, then the apps get a thinking of"));
+    assert!(!said.contains(MARK));
+}
+
+#[test]
+fn a_transcript_written_anew_is_read_from_its_start() {
+    let desk = Desk::new("log-anew");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.keeper();
+    desk.read(&mut keeper);
+    fs::remove_file(desk.transcript()).unwrap();
+    // Longer than before, so only its mark tells.
+    desk.write(&desk.turn("another"));
+    desk.write(&desk.turn("one"));
+    desk.read(&mut keeper);
+    // What it had stays in its place; what is new follows.
+    let texts: Vec<String> = rows(&keeper).into_iter().map(|row| row.text).collect();
+    assert_eq!(texts.len(), 8);
+    assert_eq!(texts[0], format!("{MARK} do one"));
+    assert_eq!(texts[4], format!("{MARK} do another"));
+}
+
+/// The keeper's own steps, over a harness's socket: what the history lists is read, a deleted
+/// conversation goes with its words, and pictures a new database found go once all is read.
+#[test]
+fn it_reads_what_the_history_lists_until_it_is_deleted() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-steps");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let found = directory().join("files").join("a".repeat(64));
+    vendetta_safe_fs::write_private(&found, b"picture").unwrap();
+
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    let mut keeper = Keeper::new(Log::open(&directory(), room).unwrap()).unwrap();
+    assert!(found.exists());
+    Desk::until_idle(&mut keeper);
+    let key = ("fixture".to_owned(), "listed".to_owned());
+    let chat = keeper.chats[&key].clone();
+    assert_eq!(chat.title.as_deref(), Some("Listed"));
+    let page = keeper.log.page(&chat.id, None, 9).unwrap();
+    assert_eq!(kinds(&page.rows), [Kind::Message, Kind::Reply]);
+    assert!(keeper.checked.contains_key(&key) && keeper.differing.is_empty());
+    assert!(!found.exists());
+
+    // As a deletion does: its entry goes, and then what Vendetta holds of it.
+    fs::remove_file(history::directory().join("journal.json")).unwrap();
+    let conversation = vendetta_protocol::conversation_key("", "fixture", 1, "", "listed");
+    forget(&[conversation]);
+    keeper.step().unwrap();
+    assert!(matches!(keeper.log.chat(&chat.id), Err(Error::Gone)));
+    assert!(transcript.exists());
+}
+
+/// A full disk leaves the transcripts for later, so that deleting still has room; nothing is lost.
+#[test]
+fn a_full_disk_stops_the_reading_and_not_the_deleting() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-full");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let keeper = |accept: u64| {
+        let room = Room { accept, delete: 0 };
+        Keeper::new(Log::open(&directory(), room).unwrap()).unwrap()
+    };
+    desk.write(&desk.turn("one"));
+    let mut full = keeper(0);
+    full.targets = desk.targets_of(true);
+    desk.read(&mut full);
+    let known = full.chats[&key()].id.clone();
+    drop(full);
+
+    let mut full = keeper(u64::MAX);
+    for _ in 0..5 {
+        full.step().unwrap();
+    }
+    assert_eq!((full.queue.len(), full.chats.len()), (1, 1));
+    assert!(full.reading);
+    let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
+    forget(&[conversation]);
+    // Nothing is due, so it rests.
+    assert!(full.step().unwrap() > Duration::from_secs(1));
+    assert!(matches!(full.log.chat(&known), Err(Error::Gone)));
+    drop(full);
+
+    let mut roomy = keeper(0);
+    Desk::until_idle(&mut roomy);
+    let chat = &roomy.chats[&("fixture".to_owned(), "listed".to_owned())];
+    assert_eq!(roomy.log.page(&chat.id, None, 9).unwrap().rows.len(), 2);
+
+    // A later start, with nothing new, compares nothing again.
+    drop(roomy);
+    let mut again = keeper(0);
+    Desk::until_idle(&mut again);
+    assert!(again.checked.is_empty());
+    assert!(transcript.exists());
+}
+
+#[test]
+fn a_comparison_waits_for_its_harness() {
+    let desk = Desk::new("log-no-harness");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    let later = Instant::now() + LIST;
+    (keeper.next_list, keeper.next_look) = (later, later);
+    keeper.reading = false;
+    let key = ("nowhere".to_owned(), "one".to_owned());
+    keeper.checks.insert(key.clone(), Instant::now());
+    keeper.step().unwrap();
+    assert!(keeper.checks[&key] > Instant::now());
+    // The daily check of the database has its turn.
+    keeper.next_whole = Instant::now();
+    keeper.step().unwrap();
+    assert!(keeper.next_whole > Instant::now());
+    assert!(keeper.step().unwrap() > Duration::from_secs(1));
+}
+
+#[test]
+fn a_listing_with_a_journal_unread_deletes_no_chat() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-unread");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    Desk::until_idle(&mut keeper);
+    let journal = history::directory().join("journal.json");
+    let deleted = json!([{"agent": ["", "fixture", 1, ""], "session_id": "listed",
+        "deleted_ms": chrono::Utc::now().timestamp_millis()}]);
+    fs::write(
+        history::directory().join("deleted.json"),
+        deleted.to_string(),
+    )
+    .unwrap();
+    // Deleted, then resumed: a journal that cannot be read now may say so.
+    fs::write(&journal, "[").unwrap();
+    keeper.targets.clear();
+    keeper.next_list_all = Instant::now();
+    keeper.list(Instant::now()).unwrap();
+    assert_eq!(keeper.chats.len(), 1);
+    // A whole listing without it.
+    fs::remove_file(&journal).unwrap();
+    keeper.list(Instant::now()).unwrap();
+    assert!(keeper.chats.is_empty());
+    assert!(transcript.exists());
+}

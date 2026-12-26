@@ -410,6 +410,9 @@ fn still_runs(
     if let Some(key) = &launch.process_key {
         return Ok(ask("process_gone", json!({"process_key": key}))?["gone"] == false);
     }
+    if !launch.asked && launch.pane.is_none() {
+        return Ok(false);
+    }
     let chat = shared
         .hub
         .lock()
@@ -523,6 +526,7 @@ fn launch(
             if launches {
                 let mut state = shared.hub.lock();
                 launch.replaces = state.bound_conversation(topic);
+                launch.asked = true;
                 let _ = state.set_launch(topic, Some(launch.clone()));
             }
             if launches && arguments["place"] != record.choices["place"] {
@@ -565,8 +569,10 @@ fn launch(
     let receipt = match created {
         Ok(receipt) => receipt,
         Err(error) => {
+            let uncertain = vendetta_protocol_rt::uncertain(&error);
+            launch.asked &= uncertain;
             let _ = shared.hub.lock().set_launch(topic, Some(launch));
-            if vendetta_protocol_rt::uncertain(&error) {
+            if uncertain {
                 return Err(failed(
                     "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
                 ));
@@ -911,7 +917,9 @@ fn cancel_started(shared: &Shared, topic: &str) {
     let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
         return;
     };
-    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), run_time()) {
+    let deleted = target(shared, &key)
+        .and_then(|key| worker_call(shared, "delete_agent", json!({"agent": key}), run_time()));
+    if let Err(error) = deleted {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }
 }

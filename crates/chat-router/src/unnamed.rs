@@ -21,7 +21,7 @@ type Answer = Option<HashMap<String, String>>;
 
 #[derive(Default)]
 pub(super) struct Unnamed {
-    looked: Option<Instant>,
+    pub(super) looked: Option<Instant>,
     /// The workers out of reach as of the last look; none before the first.
     away: Option<HashSet<String>>,
     asking: Option<(Instant, Receiver<Answer>)>,
@@ -46,11 +46,6 @@ impl Router {
             && self
                 .unnamed_keys()
                 .contains(on_its_worker(&agent.conversation_key))
-    }
-
-    /// Whether the workers are being asked, or will be again though none is away.
-    pub(super) fn looks_for_names(&self) -> bool {
-        self.unnamed.asking.is_some() || self.unnamed.again.is_some()
     }
 
     /// Settles the chats that name no worker, before the `agents` listed get theirs.
