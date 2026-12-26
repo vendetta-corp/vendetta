@@ -2,12 +2,15 @@
 // goes on once that one is chosen again.
 import * as chat from "../../kit/chatState";
 import type { Message } from "../../kit/models";
+import { type ServerLink, hostOf, serverLink } from "../../kit/serverLink";
+import { pairing } from "../../kit/support";
+import { apart } from "../apart";
 import { allKept } from "../local";
-import { type Place, choose, here, placeHere } from "../servers";
+import { type Place, choose, here, placeAt, placeHere } from "../servers";
 import { type HeldSend, heldSends, persistence } from "../storage";
 import type { AppStore } from "../store";
 import { unfinishedWork } from "../unfinished";
-import { UNCONFIRMED } from "./types";
+import { UNCONFIRMED, routePath } from "./types";
 
 /** How long after it first went a send goes by itself: past a day its server forgets it had it, and would run it twice. */
 const KNOWN_MS = 23 * 60 * 60 * 1000;
@@ -23,6 +26,44 @@ export class ServersSlice {
   showServers(this: AppStore, open: boolean) {
     this.choosing = open;
     this.changed();
+  }
+
+  /**
+   * `#/at/HOST/ROUTE`, a link that says which server it is about. This page's own opens here, and another
+   * this browser is paired with in this tab, which stays no choice of the owner's. One it isn't paired
+   * with, and one with a pairing code, asks first.
+   */
+  serverLink(this: AppStore): boolean {
+    const link = apart ? serverLink(location.hash) : undefined;
+    if (!link) return false;
+    // The pairing page: loaded again, it is filled in from the link.
+    if (!this.hasCredentials) {
+      location.reload();
+      return true;
+    }
+    history.replaceState(null, "", "#/" + routePath(this.route));
+    const place = placeAt(link.host);
+    if (!place || link.code) {
+      this.asking = { ...link, place };
+      this.changed();
+    } else if (place.key !== here) void this.moveTo(place, { hash: link.hash, visit: "link" });
+    else location.hash = link.hash;
+    return true;
+  }
+
+  /** The owner's answer to a link that asks: nothing, to pair with its server, or to open the one paired already. */
+  answerLink(this: AppStore, answer?: "pair" | "open") {
+    const link = this.asking;
+    this.asking = undefined;
+    this.changed();
+    if (!link || !answer) return;
+    if (answer === "pair") void this.moveTo(undefined, { hash: link.at, next: link.code ? pairing(link.url, link.code) : undefined });
+    else if (link.place && link.place.key !== here) void this.moveTo(link.place, { hash: link.hash, visit: "link" });
+  }
+
+  /** What a web link opens on this page's own server, `#/ROUTE`; none for another server's link, or one that pairs. */
+  ownRoute(this: AppStore, link: ServerLink): string | undefined {
+    return !link.code && link.host === hostOf(this.server ?? "") ? link.hash : undefined;
   }
 
   /**

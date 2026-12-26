@@ -55,7 +55,7 @@ export class NavigationSlice {
    */
   openPush(this: AppStore, target: webPush.PushTarget) {
     const from = pushPlace();
-    const visit = () => void this.moveTo(from, { hash: webPush.pushLink(target), visit: true });
+    const visit = () => void this.moveTo(from, { hash: webPush.pushLink(target), visit: "notification" });
     // A server of another coordinator knows neither the chat nor its key.
     if (from && !this.sameFleet(from)) return visit();
     this.pendingPush = undefined;
@@ -377,7 +377,7 @@ export class NavigationSlice {
 
   /** The address that changed, as the screen shown. */
   followHash(this: AppStore) {
-    if (this.voiceLink() || this.conversationLink() || this.pushLink()) return;
+    if (this.voiceLink() || this.conversationLink() || this.pushLink() || this.serverLink()) return;
     const before = this.route;
     this.route = parseRoute(location.hash);
     this.cameFrom = wayBack();

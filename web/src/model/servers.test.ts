@@ -28,7 +28,8 @@ const HUB = "wss://hub.example/v1";
 let reloads = 0;
 
 /** A page load, in the same tab unless `tab` is new; `apart` as `vendetta-web` serves it. */
-async function page({ tab = false, apart = true } = {}) {
+async function page({ tab = false, apart = true, hash = "#/" } = {}) {
+  location.hash = hash;
   if (tab) vi.stubGlobal("sessionStorage", new Kept());
   vi.stubGlobal("document", { documentElement: { dataset: apart ? { apart: "" } : {} } });
   vi.resetModules();
@@ -47,7 +48,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", new Kept());
   vi.stubGlobal("sessionStorage", new Kept());
   vi.stubGlobal("indexedDB", new IDBFactory());
-  vi.stubGlobal("history", { replaceState() {} });
+  vi.stubGlobal("history", { replaceState: (_: unknown, __: string, url: string) => (location.hash = url.slice(url.indexOf("#"))) });
   vi.stubGlobal("location", { pathname: "/", reload: () => reloads++ });
 });
 
@@ -92,6 +93,48 @@ describe("the servers a page at its own address keeps", () => {
     vi.stubGlobal("sessionStorage", mine);
     expect((await page()).placeHere()?.key).toBe("a");
     expect((await page({ tab: true })).placeHere()?.key).toBe("b");
+  });
+
+  it("goes to the server a link is about, in that tab alone", async () => {
+    await pair("wss://attic.example/v1", "attic-token");
+    const servers = await hub("a");
+    const chosen = localStorage.getItem("vendetta.server");
+    const linked = await page({ tab: true, hash: "#/at/a.example/view/plan" });
+    expect(linked.placeHere()?.key).toBe("a");
+    expect(location.hash).toBe("#/view/plan");
+    expect(linked.visiting()).toBe("link");
+    expect(linked.visiting()).toBeUndefined();
+    expect(localStorage.getItem("vendetta.server")).toBe(chosen);
+    // A reload stays, and it is still the owner's to choose once its coordinator lists it no more.
+    servers.writeHere("endpoints", coordinatorOf());
+    expect((await page()).placeHere()?.key).toBe("a");
+    expect((await page({ tab: true })).placeHere()?.url).toBe(HUB);
+    // About the server the tab is on anyway, it says nothing.
+    expect((await page({ hash: "#/at/hub.example/" })).visiting()).toBeUndefined();
+  });
+
+  it("neither pairs nor goes anywhere for a link that needs the owner's word", async () => {
+    await pair("wss://attic.example/v1", "attic-token");
+    await hub();
+    for (const hash of ["#/at/other.example/view/plan", "#/at/other.example/pair/CODE", "#/at/attic.example/pair/CODE"]) {
+      const servers = await page({ tab: true, hash });
+      expect(servers.placeHere()?.url, hash).toBe(HUB);
+      expect(servers.reach()).not.toContain("wss://other.example/v1");
+      // The store asks, and takes it out of the address.
+      expect(location.hash).toBe(hash);
+      expect(servers.linked).toBeUndefined();
+    }
+  });
+
+  it("fills in the pairing page from a link, whose code leaves the address at once", async () => {
+    const servers = await page({ hash: "#/at/other.example/pair/CODE" });
+    expect(servers.linked).toMatchObject({ host: "other.example", code: "CODE" });
+    expect(location.hash).toBe("#/at/other.example/");
+    // Paired, the page opens what the link is about.
+    await page({ hash: "#/at/other.example/view/plan" });
+    (await page({ hash: location.hash })).credentials.save({ server: "wss://other.example/v1", token: "t" });
+    expect((await page({ hash: location.hash })).placeHere()?.url).toBe("wss://other.example/v1");
+    expect(location.hash).toBe("#/view/plan");
   });
 
   it("keeps each one's values and stores apart", async () => {

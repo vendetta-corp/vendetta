@@ -20,7 +20,7 @@ import { PageViewer } from "./ui/Pages";
 import { PageScreen } from "./ui/PageScreen";
 import { Pairing, Settings } from "./ui/Settings";
 import { Rail } from "./ui/Rail";
-import { ServersDialog } from "./ui/Servers";
+import { LinkDialog, ServersDialog } from "./ui/Servers";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -117,7 +117,12 @@ export function App() {
   });
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
-  const servers = choosing && <ServersDialog />;
+  const servers = (
+    <>
+      {choosing && <ServersDialog />}
+      <LinkDialog />
+    </>
+  );
 
   let screen;
   switch (route.kind) {

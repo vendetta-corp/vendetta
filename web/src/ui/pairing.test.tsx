@@ -8,10 +8,10 @@ const CODE = "ABCDEFGHJKLMNPQRSTUV";
 const LINK = `vendetta://pair?url=${encodeURIComponent("wss://other.example/v1")}&code=${CODE}`;
 
 /** The pairing screen of a page loaded with LINK, and what it pairs with. */
-async function open(apart: boolean, link = LINK) {
+async function open(apart: boolean, link = LINK, hash = "") {
   for (const { name } of [...document.documentElement.attributes]) document.documentElement.removeAttribute(name);
   if (apart) document.documentElement.dataset.apart = "";
-  history.replaceState(null, "", link ? `/?pair=${encodeURIComponent(link)}` : "/");
+  history.replaceState(null, "", (link ? `/?pair=${encodeURIComponent(link)}` : "/") + hash);
   for (const meta of document.head.querySelectorAll("meta[http-equiv]")) meta.remove();
   vi.resetModules();
   // As `main.tsx` does.
@@ -46,6 +46,24 @@ it("it names the server of a whole link typed in the code field, whatever the Se
   await userEvent.click(screen.getByLabelText("Pairing code or link"));
   await userEvent.paste(LINK.replace("other.example", "third.example"));
   expect(document.querySelector(".pairing__with")?.textContent).toContain("third.example");
+});
+
+it("a link of the web app says which server it is about, and waits for Pair", async () => {
+  const { paired } = await open(true, "", `#/at/other.example/pair/${CODE}`);
+  expect(await screen.findByText(/The link you opened is about/)).toHaveTextContent("about other.example, and this browser isn't paired with it yet");
+  expect(location.href).not.toContain(CODE);
+  expect(paired).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Pair" }));
+  expect(paired).toHaveBeenCalledExactlyOnceWith("wss://other.example/v1", CODE, expect.any(String));
+});
+
+it("a link to a page names its server, for which the code alone is asked", async () => {
+  const { paired } = await open(true, "", "#/at/other.example/view/plan");
+  await userEvent.type(await screen.findByLabelText("Pairing code or link"), CODE);
+  await userEvent.click(screen.getByRole("button", { name: "Pair" }));
+  expect(paired).toHaveBeenCalledExactlyOnceWith("wss://other.example/v1", CODE, expect.any(String));
+  // Kept, to be opened once paired.
+  expect(location.hash).toBe("#/at/other.example/view/plan");
 });
 
 it("a page its server serves pairs at once", async () => {

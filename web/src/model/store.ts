@@ -11,6 +11,7 @@ import { type ProjectFile } from "../kit/projectFiles";
 import { linkedReference } from "../kit/references";
 import * as kit from "../kit/rust";
 import { type SchedulerStatus } from "../kit/schedules";
+import type { ServerLink } from "../kit/serverLink";
 import { type HistoryEntry, type ProjectSession, type Resuming } from "../kit/support";
 import { readVisits } from "../kit/switcher";
 import { type TaskList } from "../kit/tasks";
@@ -30,7 +31,7 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { placeHere, pushesOn, visiting } from "./servers";
+import { type Place, placeHere, pushesOn, visiting } from "./servers";
 import { BlobCache, type FirstSent, credentials, heldSends, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
@@ -125,6 +126,8 @@ export class AppStore {
   misses = 0;
   /** The list of servers is open. */
   choosing = false;
+  /** A link about a server this page can't just open: one not paired with, or with a pairing code; `place` is it, once paired. */
+  asking?: ServerLink & { place?: Place };
   /** Another server was chosen: what is unsent is being kept, then the page loads on it. */
   leaving = false;
   /** Sends on their way when this server was left, to go again once it answers. @internal */
@@ -501,8 +504,10 @@ export class AppStore {
       this.conversationLink();
       this.pushLink();
       this.openLinkedReference();
+      if (this.hasCredentials) this.serverLink();
       if (this.route.kind === "command") this.enterCommand();
-      if (visiting()) this.showToast(`Now on ${placeHere()?.name}, where the notification came from`);
+      const visit = visiting();
+      if (visit) this.showToast(`Now on ${placeHere()?.name}, where the ${visit === "link" ? "link leads" : "notification came from"}`);
     });
     window.addEventListener("hashchange", () => {
       // A key took this address up already ([`catchUpRoute`]).

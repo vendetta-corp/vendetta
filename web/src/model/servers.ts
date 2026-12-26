@@ -3,6 +3,7 @@
 // and choosing loads the page again on that one's. A page a host serves has that host alone.
 import { type UseStore, createStore } from "idb-keyval";
 import type { PairingLink } from "../kit/support";
+import { type ServerLink, hostOf, serverLink } from "../kit/serverLink";
 import { apart } from "./apart";
 import { dropLocal, hasRoom, readLocal, writeEntry, writeLocal } from "./local";
 
@@ -55,8 +56,9 @@ const STORES = [
 const NEW = "new";
 /** The chosen server's key, in localStorage for the next tab and in sessionStorage for this one, which another tab's choice never moves. */
 const CHOSEN = "server";
-/** In sessionStorage: this tab shows another server than the owner chose, for a notification of its. */
+/** In sessionStorage: what brought this tab to another server than the owner chose. */
 const VISIT = "visit";
+export type Visit = "notification" | "link";
 
 const named = (key: string, name: string) => (key ? `${key}.${name}` : name);
 const pairings = () => readLocal<Pairing[]>("servers", []);
@@ -96,6 +98,9 @@ export function places(): Place[] {
   return all.sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
 }
 
+/** The server at `host`, of those the owner can choose. */
+export const placeAt = (host: string): Place | undefined => places().find((place) => hostOf(place.url) === host);
+
 function chosen(): string {
   const tab = tabs()?.getItem(CHOSEN);
   if (tab === NEW) return NEW;
@@ -103,9 +108,30 @@ function chosen(): string {
   return [tab, readLocal<string | null>(CHOSEN, null)].find((key) => key && keys.includes(key)) ?? keys[0] ?? NEW;
 }
 
+/**
+ * The server this page is on. A link to one this browser is paired with brings the tab to it, and leaves
+ * its route in the address. Any other link waits for the owner: the store asks (`serverLink`), or the
+ * pairing page is filled in from it.
+ */
+function start(link: ServerLink | undefined): string {
+  const key = chosen();
+  const place = link && !link.code ? placeAt(link.host) : undefined;
+  if (place) {
+    if (place.key !== key) {
+      remember(place);
+      setTab(VISIT, "link" satisfies Visit);
+    }
+    history.replaceState(null, "", location.pathname + link!.hash);
+  } else if (link?.code && key === NEW) history.replaceState(null, "", location.pathname + link.at);
+  return place?.key ?? key;
+}
+
+const link = apart ? serverLink(location.hash) : undefined;
 /** The key of the server this page is on; empty on a page a host serves. */
-export const here = apart ? chosen() : "";
-if (here && here !== NEW) tabs()?.setItem(CHOSEN, here);
+export const here = apart ? start(link) : "";
+if (here && here !== NEW) setTab(CHOSEN, here);
+/** The server a link asks this pairing page to pair with; its code is no longer in the address. */
+export const linked = here === NEW ? link : undefined;
 
 /** The server this page is on; none while it pairs, nor on a page a host serves. */
 export const placeHere = () => places().find((place) => place.key === here);
@@ -134,25 +160,30 @@ function setChosen(key: string, visit = false) {
   if (key !== NEW && !(visit && kept)) writeLocal(CHOSEN, key);
 }
 
-/** Whether this load shows a server for a notification of its, said once. */
-export function visiting(): boolean {
-  const visit = tabs()?.getItem(VISIT) != null;
+/** What brought this load to a server the owner did not choose, said once. */
+export function visiting(): Visit | undefined {
+  const visit = tabs()?.getItem(VISIT) as Visit | null | undefined;
   tabs()?.removeItem(VISIT);
-  return visit;
+  return visit ?? undefined;
+}
+
+/** Keeps a coordinator's computer as one chosen here, for when its coordinator lists it no more. */
+function remember({ key, name, url, pairing: { key: through } }: Place) {
+  if (key === through) return;
+  const used = (pairing: Pairing) => [...(pairing.used ?? []).filter((computer) => computer.key !== key), { key, name, url }];
+  writeLocal("servers", pairings().map((pairing) => (pairing.key === through ? { ...pairing, used: used(pairing) } : pairing)));
 }
 
 /**
- * Loads the page again on `place`, at `hash`; without one, to pair with another server. A `visit`, as
- * for a notification's chat, is this tab's alone: only the owner's own choice is kept as one.
+ * Loads the page again on `place`, at `hash`; without one, to pair with another server, `next` when the
+ * owner pressed Pair for it already. A `visit`, as for a notification's chat, is this tab's alone: only
+ * the owner's own choice is kept as one.
  */
-export function choose(place?: Place, { hash = "#/", visit = false }: { hash?: string; visit?: boolean } = {}) {
-  if (place && place.key !== place.pairing.key) {
-    const { key, name, url } = place;
-    const used = (pairing: Pairing) => [...(pairing.used ?? []).filter((computer) => computer.key !== key), { key, name, url }];
-    writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: used(pairing) } : pairing)));
-  }
-  setChosen(place?.key ?? NEW, visit);
-  if (visit) setTab(VISIT, "1");
+export function choose(place?: Place, { hash = "#/", visit, next }: { hash?: string; visit?: Visit; next?: PairingLink } = {}) {
+  if (place) remember(place);
+  setChosen(place?.key ?? NEW, !!visit);
+  if (visit) setTab(VISIT, visit);
+  if (next) setTab(NEXT, JSON.stringify(next));
   history.replaceState(null, "", location.pathname + hash);
   location.reload();
 }
