@@ -1062,7 +1062,7 @@ def missing_program(entry):
 # The jobs of .github/workflows/{ci,nightly}.yml, a group or two each.
 GROUPS = ('lint', 'rust', 'web', 'e2e', 'kit', 'vm', 'containers', 'desktop', 'other')
 # Into how many jobs nightly.yml splits all of a group's checks: a change's few go into fewer.
-SHARDS = {'other': 4, 'vm': 4}
+SHARDS = {'other': 4, 'vm': 4, 'containers': 2}
 
 
 def jobs(selected, config):

@@ -404,6 +404,7 @@ note = "Nightly: the in-process `fleet_tests::coordinator` covers invite, join, 
 [[test]]
 run = "python3 tests/coordinator_sandboxes.py"
 tier = "nightly"
+takes = 150
 paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "crates/people/src/people/sandboxes/route.rs", "crates/people/src/people/remote.rs", "tests/coordinator_sandboxes.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/base/src/link/**"]
 before = ["itest", "sandbox"]
 needs = "Docker"
@@ -779,6 +780,7 @@ needs = "omp"
 [[test]]
 run = "python3 tests/sharing_app.py"
 tier = "nightly"
+takes = 50
 paths = ["plugins/app/src/app_server/people.rs", "crates/chat-router/src/app_wire.rs", "crates/chat-router/src/receipts.rs", "crates/people/src/people/peers/**", "crates/people/src/people/remote.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
@@ -1457,6 +1459,7 @@ note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 [[test]]
 run = "python3 tests/sharing.py"
 tier = "nightly"
+takes = 80
 paths = ["crates/people/src/people/peers/**", "crates/people/src/people/sharing/**", "crates/people/src/people/connections.rs", "crates/people/src/people/remote.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "plugins/git-proxy/**", "crates/base/src/settings/claude.rs", "src/worker/mod.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
@@ -1510,6 +1513,7 @@ note = "How the nightly tests/person_sidebar.py reads a person's list, on the fr
 [[test]]
 run = "python3 tests/person_sidebar.py"
 tier = "nightly"
+takes = 200
 paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "web/src/test/personSidebar.ts", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
 before = ["itest", "sandbox", "web"]
 needs = "Podman, Chrome, and Node"
@@ -1520,6 +1524,7 @@ note = "A new person's sidebar in the real web client from their own endpoint: C
 [[test]]
 run = "python3 tests/sandboxes.py --runtime podman --people"
 tier = "nightly"
+takes = 60
 paths = ["tests/fixtures/podman_pause.py", "plugins/apps/**", "crates/agents/src/agents/harnesses.rs", "crates/people/src/people/person.rs", "crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/members/**", "crates/people/src/people/sharing/resolve.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "crates/people/src/people/remote.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/person.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest", "sandbox"]
 needs = "Podman"
@@ -1537,6 +1542,7 @@ note = "Sandboxes' logic on the fake provisioner (plugins/provision-fake): no im
 [[test]]
 run = "python3 tests/sandboxes.py"
 tier = "nightly"
+takes = 190
 paths = ["integrations/sandbox/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/engine.rs", "crates/people/src/people/sandboxes/stats.rs", "crates/people/src/people/sandboxes/attach.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/base/src/settings/sandboxes.rs", "tests/sandboxes.py"]
 before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand)"
@@ -1554,6 +1560,7 @@ note = "service_call at a sandbox: remote methods only, as host, uncertain on a 
 [[test]]
 run = "python3 tests/sandbox_projects.py"
 tier = "nightly"
+takes = 50
 paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/remote.rs", "crates/base/src/settings/sandboxes.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
@@ -1561,6 +1568,7 @@ needs = "Docker or Podman"
 [[test]]
 run = "python3 tests/sandboxes_ssh.py"
 tier = "nightly"
+takes = 270
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/projects/src/projects/placing.rs", "crates/people/src/people/admin/mod.rs", "tests/sandboxes_ssh.py", "crates/base/src/settings/sandboxes.rs"]
 before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice), and sshd for the owned box"
@@ -1606,6 +1614,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/sandboxes_attach.py"
 tier = "nightly"
+takes = 30
 paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sharing/methods.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/people/connections.rs", "tests/sandboxes_attach.py", "crates/base/src/settings/claude.rs", "crates/base/src/settings/sandboxes.rs", "src/worker/mod.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker (or Podman with --runtime podman) and sshd for the owned box"
