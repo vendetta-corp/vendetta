@@ -195,12 +195,16 @@ impl Router {
         others
     }
 
-    /// Worker `from`'s event, told to the others `policy::event` names: a
-    /// transcript's key wrapped as `from`'s.
+    /// Worker `from`'s event, told to the others `policy::event` names: a key
+    /// in it wrapped as `from`'s.
     pub fn event(&self, from: &str, event: Event) {
         let event = match event {
             Event::Transcript { process_key } => match worker_key(from, &process_key) {
                 Some(process_key) => Event::Transcript { process_key },
+                None => return,
+            },
+            Event::PersonNotes { conversation_key } => match worker_key(from, &conversation_key) {
+                Some(conversation_key) => Event::PersonNotes { conversation_key },
                 None => return,
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
@@ -360,7 +364,7 @@ impl Router {
         }
         // Asked by a router between its chats' messages.
         let timeout = match method {
-            "prompts" => LISTING_TIME,
+            "prompts" | "chat_people" | "person_notes" => LISTING_TIME,
             _ => BOUNDS.timeout(method, &args),
         };
         let mut result = passed(&mut lease, method, args, timeout)?;

@@ -564,7 +564,7 @@ impl Control {
         Ok(())
     }
 
-    pub(super) fn require_supervised(&self, name: &str) -> Result<()> {
+    pub(crate) fn require_supervised(&self, name: &str) -> Result<()> {
         ensure!(
             self.supervised.as_ref().is_some_and(|check| check()),
             "{name} is only available to plugins supervised by this worker"

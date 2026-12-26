@@ -221,6 +221,9 @@ pub fn open_with(
             "live" => Ok(json!({"activities": []})),
             "agent_notes" => Ok(json!({"notes":harness.notes})),
             "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
+            "person_notes" if harness.fail_person_notes.is_some() => {
+                bail!("{}", harness.fail_person_notes.unwrap())
+            }
             "person_notes" if args["conversation_key"] == "conversation-a" => {
                 Ok(json!({"notes":harness.person_notes}))
             }

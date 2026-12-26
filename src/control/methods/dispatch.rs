@@ -157,7 +157,16 @@ impl Control {
                 Err(error) => Err(error),
             }
         } else if self.depth == 1 && !self.local_only {
-            self.call_local_reply(name, arguments)
+            let told = if self.coordinator_link && self.linked_owner {
+                vendetta_people::people::peers::route::owners_worker(self, name, &arguments)
+            } else {
+                Ok(None)
+            };
+            match told {
+                Ok(Some(result)) => Ok(Reply::Value(result)),
+                Ok(None) => self.call_local_reply(name, arguments),
+                Err(error) => Err(error),
+            }
         } else {
             self.call_host_reply(name, arguments)
         };

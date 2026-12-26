@@ -1356,12 +1356,15 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names.
+socket names. For a chat another worker shares, the plugins of the owner's other workers
+call them too: they run on that worker, as its person, and that worker's `list_agents`,
+`list_history`, and `overview` entries there carry their `shares`. The worker of a host
+another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
-| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
-| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `chat_people {conversation_key}` | `{people: [{name, display_name, me?}]}`: the sharer, then each person the project is shared with; `me` on the person who asks, as the worker that keeps the notes knows them. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name, me?}, text, mentions: [{name, display_name, me?}]}]}`, oldest first; `id` increases. |
 | `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
@@ -2533,7 +2536,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts` and `cancel_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
-`secret_decide` for an approval card, also `WORKER/<id>`.
+`secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
+people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. A call that is only for a worker's own agents, such as

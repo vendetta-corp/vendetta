@@ -2160,7 +2160,14 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     router.set_inbox(inbox.clone());
     // Ana shares the chat with Bob.
     harness.lock().agents[0]["shares"] = json!([{"id": "s-1", "person": "bob", "name": "Bob"}]);
-    let person = |name: &str| json!({"name": name, "display_name": name.to_uppercase()});
+    // This person is Ana, as the worker that keeps the notes says.
+    let person = |name: &str| {
+        let mut person = json!({"name": name, "display_name": name.to_uppercase()});
+        if name == "ana" {
+            person["me"] = json!(true);
+        }
+        person
+    };
     let note = |id: u64, at_ms: i64, from: &str, text: &str, mentions: &[&str]| {
         json!({"id": id, "at_ms": at_ms, "from": person(from), "text": text,
             "mentions": mentions.iter().map(|name| person(name)).collect::<Vec<_>>()})
@@ -2241,6 +2248,56 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     router.tick().unwrap();
     assert_eq!(notes(&hub).len(), 4);
     assert!(receiver.try_recv().is_err());
+}
+
+/// The worker that keeps a chat's notes is away: they are asked for once, not
+/// at every tick, and again on news of the chat or once it is listed again.
+#[test]
+fn notes_that_cannot_be_read_are_not_asked_for_at_every_tick() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let shares = json!([{"id": "s-1", "person": "bob", "name": "Bob"}]);
+    let bob = json!({"name": "bob", "display_name": "Bob"});
+    let ana = json!({"name": "ana", "display_name": "Ana", "me": true});
+    let note = |id: u64| json!({"id": id, "at_ms": 1, "from": bob, "text": format!("Note {id}"), "mentions": [ana]});
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["shares"] = shares.clone();
+        harness.person_notes = vec![note(1)];
+        harness.fail_person_notes = Some("worker_unreachable: b is not linked");
+    }
+    let asked = || {
+        let harness = harness.lock();
+        let calls = harness.calls.iter();
+        calls.filter(|(name, _)| name == "person_notes").count()
+    };
+    let shown = || {
+        let messages = app_messages(&hub);
+        messages.iter().filter(|m| m.get("note").is_some()).count()
+    };
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    assert_eq!((asked(), shown()), (1, 0));
+
+    // News of the chat: its worker is there.
+    harness.lock().fail_person_notes = None;
+    inbox.push(vendetta_protocol::Event::PersonNotes {
+        conversation_key: "conversation-a".into(),
+    });
+    router.tick().unwrap();
+    assert_eq!((asked(), shown()), (2, 1));
+
+    // Gone from the listing with its worker, and back with a note written meanwhile.
+    for listed in [json!([]), shares] {
+        harness.lock().agents[0]["shares"] = listed;
+        inbox.push(vendetta_protocol::Event::Agents);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        harness.lock().person_notes = vec![note(1), note(2)];
+    }
+    assert_eq!((asked(), shown()), (3, 2));
 }
 
 #[test]

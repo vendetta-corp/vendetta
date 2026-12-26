@@ -228,6 +228,7 @@ pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
             | vendetta_protocol::Event::Live
             | vendetta_protocol::Event::Notifications
             | vendetta_protocol::Event::Notes
+            | vendetta_protocol::Event::PersonNotes { .. }
             | vendetta_protocol::Event::Prompts
             | vendetta_protocol::Event::Transcript { .. }
             | vendetta_protocol::Event::ProxyTargets

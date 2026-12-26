@@ -2,11 +2,13 @@
 //! for the people who see the chat, never the agent. The sharer's worker keeps
 //! them, one private file per conversation (`person-notes/`, 0600), bounded,
 //! never logged, and removes them with the chat. Nothing here reaches an agent:
-//! no prompt, transcript, or sandbox sees them. Who wrote a note is the worker's
-//! own person, or the person a link's socket names, never what a caller says.
+//! no prompt, transcript, or sandbox sees them. Who reads or wrote a note is the
+//! worker's own person, whichever of the owner's workers their app is on, or the
+//! person a link's socket names, never what a caller says.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -230,7 +232,9 @@ pub fn members(conversation_key: &str) -> Option<Vec<Member>> {
     Some(members)
 }
 
-fn member(members: &[Member], name: &str) -> wire::NotePerson {
+/// The person `name` as `reader` is shown them: themselves as `me`, since a
+/// worker that asks for them may know them by another name.
+fn member(members: &[Member], name: &str, reader: &str) -> wire::NotePerson {
     let display = members
         .iter()
         .find(|member| member.name == name)
@@ -238,20 +242,20 @@ fn member(members: &[Member], name: &str) -> wire::NotePerson {
     wire::NotePerson {
         name: name.to_owned(),
         display_name: display.to_owned(),
-        me: false,
+        me: name == reader,
     }
 }
 
-fn shown(members: &[Member], note: &Note) -> wire::PersonNote {
+fn shown(members: &[Member], note: &Note, reader: &str) -> wire::PersonNote {
     wire::PersonNote {
         id: note.id,
         at_ms: note.at_ms,
-        from: member(members, &note.from),
+        from: member(members, &note.from, reader),
         text: note.text.clone(),
         mentions: note
             .mentions
             .iter()
-            .map(|name| member(members, name))
+            .map(|name| member(members, name, reader))
             .collect(),
     }
 }
@@ -260,47 +264,81 @@ fn shared_members(conversation_key: &str) -> Result<Vec<Member>> {
     members(conversation_key).context("not_shared: only a shared chat has notes between people")
 }
 
+/// One call about a chat's notes, as asked.
+pub(super) enum Ask {
+    People(wire::ChatPeople),
+    List(wire::PersonNotes),
+    Add(wire::AddPersonNote),
+}
+
+impl Ask {
+    pub(super) fn read(method: &str, args: &Value) -> Result<Self> {
+        Ok(match method {
+            "chat_people" => Self::People(Deserialize::deserialize(args)?),
+            "person_notes" => Self::List(Deserialize::deserialize(args)?),
+            "add_person_note" => Self::Add(Deserialize::deserialize(args)?),
+            _ => bail!("Not a call about notes between people: {method}"),
+        })
+    }
+
+    pub(super) fn key(&self) -> &str {
+        match self {
+            Self::People(ask) => &ask.conversation_key,
+            Self::List(ask) => &ask.conversation_key,
+            Self::Add(ask) => &ask.conversation_key,
+        }
+    }
+
+    /// Its answer for one of this worker's own chats, to `person`, whom the
+    /// caller has checked: the worker's own, or a link's.
+    pub(super) fn answer(&self, person: &str) -> Result<Value> {
+        Ok(match self {
+            Self::People(ask) => serde_json::to_value(people(&ask.conversation_key, person)?)?,
+            Self::List(ask) => serde_json::to_value(list(&ask.conversation_key, person)?)?,
+            Self::Add(ask) => serde_json::to_value(add(ask, person)?)?,
+        })
+    }
+}
+
 /// `chat_people`: who sees one of this worker's shared chats.
-pub fn people(conversation_key: &str) -> Result<wire::ChatPeopleList> {
+fn people(conversation_key: &str, reader: &str) -> Result<wire::ChatPeopleList> {
     let members = shared_members(conversation_key)?;
     Ok(wire::ChatPeopleList {
         people: members
             .iter()
-            .map(|one| member(&members, &one.name))
+            .map(|one| member(&members, &one.name, reader))
             .collect(),
     })
 }
 
 /// `person_notes`: a shared chat's notes, oldest first.
-pub fn list(conversation_key: &str) -> Result<wire::NoteList> {
+fn list(conversation_key: &str, reader: &str) -> Result<wire::NoteList> {
     let members = shared_members(conversation_key)?;
     let notes = read(&directory(), conversation_key)?;
     Ok(wire::NoteList {
-        notes: notes.iter().map(|note| shown(&members, note)).collect(),
+        notes: notes
+            .iter()
+            .map(|note| shown(&members, note, reader))
+            .collect(),
     })
 }
 
-/// `add_person_note`: a note by `from`, which the caller has checked is the
-/// worker's own person or a link's.
-pub fn add(
-    conversation_key: &str,
-    from: &str,
-    text: &str,
-    mentions: &[String],
-) -> Result<wire::NoteAdded> {
+/// `add_person_note`: a note by `from`.
+fn add(note: &wire::AddPersonNote, from: &str) -> Result<wire::NoteAdded> {
+    let conversation_key = note.conversation_key.as_str();
     let members = shared_members(conversation_key)?;
     let note = add_in(
         &directory(),
         conversation_key,
         &members,
         from,
-        text,
-        mentions,
+        &note.text,
+        &note.mentions,
         chrono::Utc::now().timestamp_millis(),
     )?;
     publish(conversation_key);
     Ok(wire::NoteAdded {
-        note: shown(&members, &note),
+        note: shown(&members, &note, from),
     })
 }
 
@@ -426,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn listed_notes_carry_display_names() {
+    fn listed_notes_carry_display_names_and_say_who_reads_them() {
         let note = Note {
             id: 1,
             at_ms: 2,
@@ -434,14 +472,17 @@ mod tests {
             text: "hi".into(),
             mentions: names(&["bob", "gone"]),
         };
-        let value = serde_json::to_value(shown(&members(), &note)).unwrap();
+        let value = serde_json::to_value(shown(&members(), &note, "bob")).unwrap();
         assert_eq!(
             value["from"],
             serde_json::json!({"name": "ana", "display_name": "ANA"})
         );
         assert_eq!(
-            value["mentions"][1],
-            serde_json::json!({"name": "gone", "display_name": "gone"})
+            value["mentions"],
+            serde_json::json!([
+                {"name": "bob", "display_name": "BOB", "me": true},
+                {"name": "gone", "display_name": "gone"}
+            ])
         );
     }
 }

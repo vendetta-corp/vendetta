@@ -1252,6 +1252,9 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
             Event::Transcript {
                 process_key: process_key.to_owned(),
             },
+            Event::PersonNotes {
+                conversation_key: process_key.to_owned(),
+            },
             Event::Projects,
         ]
     };
