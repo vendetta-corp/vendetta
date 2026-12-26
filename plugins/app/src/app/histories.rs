@@ -305,8 +305,14 @@ impl State {
             && self.show_history_state(topic, Some(wire::TopicHistory::Retrying))
     }
 
-    /// Only the chats `waiting` have a history still to be read.
+    /// Only the chats `waiting` have a history still to be read, and each of them has: one last
+    /// said to have none, or to be gone, is looked for again.
     pub(crate) fn set_histories_waiting(&mut self, waiting: &HashSet<&str>) {
+        for topic in waiting {
+            if self.histories.state(topic).is_none() {
+                self.show_history_state(topic, Some(wire::TopicHistory::Retrying));
+            }
+        }
         let settled: Vec<String> = self
             .histories
             .unread
