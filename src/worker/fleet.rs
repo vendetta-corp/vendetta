@@ -1438,13 +1438,24 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     Ok(board)
 }
 
+/// The schedules an agent may read other workers' runs of, and when each was
+/// made, in Unix milliseconds: those listed here that do not prompt the Master.
+/// Nothing tells whose an unlisted one's runs were, nor one's from before it was made.
+fn open_schedules() -> Result<HashMap<String, i64>> {
+    let records = vendetta_scheduler::records()?.into_iter();
+    Ok(records
+        .filter(|record| !record.schedule.master)
+        .map(|record| (record.schedule.id, record.created_minute * 60_000))
+        .collect())
+}
+
 /// Schedules' past runs, each kept by the worker that ran it, oldest first, and
 /// the workers whose runs are missing.
 fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("schedule_history", args.clone())?;
-    let hidden = match control.is_owner()? {
-        true => Default::default(),
-        false => vendetta_scheduler::private()?,
+    let open = match control.is_owner()? {
+        true => None,
+        false => Some(open_schedules()?),
     };
     let asked = match link {
         Some(link) => asked(link, "schedule_history", args),
@@ -1456,7 +1467,12 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
     for (_, _, mut result) in asked.answered {
         clean(&mut result);
         let mut runs = result["history"].as_array().cloned().unwrap_or_default();
-        runs.retain(|run| !hidden.contains(text(run, "id")));
+        if let Some(open) = &open {
+            runs.retain(|run| {
+                let made = open.get(text(run, "id"));
+                made.is_some_and(|made| run["started_ms"].as_i64() >= Some(*made))
+            });
+        }
         extend(&mut listing, "history", runs);
     }
     let silent = asked.unanswered.into_iter().map(|worker| SilentWorker {

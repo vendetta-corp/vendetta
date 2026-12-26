@@ -589,39 +589,65 @@ fn other_workers_agents_tagged_with_this_ones_are_asked_about_once_these_are_con
 }
 
 #[test]
-fn agents_deleted_on_another_worker_before_one_that_is_not_are_named_with_their_reasons() {
-    for refused in [true, false] {
-        let flow = Flow::new();
-        let mut app = history_app();
-        flow.worker.answer("delete_agent", move |args| {
-            match args["agent"].as_str().unwrap() {
-                "k-a" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
-                "k-b" => Ok(json!({"deleted": true})),
-                _ if refused => Ok(json!({"deleted": false, "reason": "It is kept"})),
-                _ => Err("the link closed".into()),
-            }
-        });
-        let agents = [("k-a", "Alpha"), ("k-b", "Beta"), ("k-c", "Gamma")];
-        app.mode = Mode::DeleteElsewhere(
-            agents
-                .map(|(key, name)| on_another_worker(key, name))
-                .into(),
-        );
-        flow.key(&mut app, KeyCode::Enter);
-        settle_team(&mut app);
-        let failed = if refused {
-            "Gamma was not deleted: It is kept."
-        } else {
-            "Deleting Gamma failed: "
-        };
-        assert!(app.error.starts_with(failed), "{}", app.error);
-        assert!(
-            app.error
-                .ends_with(" Already deleted: Alpha, Beta. Alpha: Its turn may go on."),
-            "{}",
-            app.error
-        );
-    }
+fn agents_of_other_workers_that_are_not_deleted_are_all_named_and_the_others_go() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    flow.worker.answer("delete_agent", move |args| {
+        match args["agent"].as_str().unwrap() {
+            "k-a" => Ok(json!({"deleted": false, "reason": "It is kept"})),
+            "k-b" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
+            "k-c" => Err("the link closed".into()),
+            _ => Ok(json!({"deleted": true})),
+        }
+    });
+    let agents = [
+        ("k-a", "Alpha"),
+        ("k-b", "Beta"),
+        ("k-c", "Gamma"),
+        ("k-d", "Delta"),
+    ];
+    app.mode = Mode::DeleteElsewhere(
+        agents
+            .map(|(key, name)| on_another_worker(key, name))
+            .into(),
+    );
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    // Each asked once, whatever became of the one before it.
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        agents.map(|(key, _)| json!({"agent": key}))
+    );
+    assert_eq!(
+        app.error,
+        "Alpha was not deleted: It is kept. Deleting Gamma failed: the link closed. \
+         Check the tree before trying again. Deleted: Beta, Delta. Beta: Its turn may go on."
+    );
+}
+
+/// An agent's worker can take a while, or not answer at all: the chooser's
+/// other calls do not wait behind it.
+#[test]
+fn a_delete_on_another_worker_holds_no_other_call() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let (asked, deleting) = std::sync::mpsc::channel();
+    flow.worker.answer("delete_agent", move |_| {
+        asked.send(()).unwrap();
+        let _ = held.recv();
+        Ok(json!({"deleted": true}))
+    });
+    app.mode = Mode::DeleteElsewhere(vec![on_another_worker("k-a", "Alpha")]);
+    flow.key(&mut app, KeyCode::Enter);
+    deleting.recv().unwrap();
+    let (done, other) = std::sync::mpsc::channel();
+    let shared = crate::server::shared(flow.terminals.socket()).unwrap();
+    std::thread::spawn(move || done.send(shared.call("list_agents", json!({})).is_ok()));
+    assert_eq!(other.recv_timeout(Duration::from_secs(10)), Ok(true));
+    answer.send(()).unwrap();
+    settle_team(&mut app);
+    assert_eq!(app.notice, "Deleted 1 agent.");
 }
 
 #[test]
