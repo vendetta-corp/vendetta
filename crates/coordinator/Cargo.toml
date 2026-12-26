@@ -31,6 +31,7 @@ vendetta-people = { path = "../people" }
 vendetta-plugins = { path = "../plugins" }
 vendetta-projects = { path = "../projects" }
 vendetta-protocol = { path = "../protocol" }
+vendetta-message-log = { path = "../message-log" }
 vendetta-protocol-rt = { path = "../protocol-rt" }
 vendetta-scheduler = { path = "../scheduler" }
 vendetta-secrets = { path = "../secrets" }

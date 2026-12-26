@@ -165,10 +165,15 @@ impl Log {
     /// Up to `limit` chats deleted after change `rev`: what a follower may be told ahead of the
     /// rest, since dropping a chat twice changes nothing.
     pub fn gone(&self, rev: i64, limit: i64) -> Result<Vec<Gone>> {
-        let mut gone = self.db.prepare_cached(
-            "SELECT rev, id, harness, conversation FROM gone WHERE rev > ?1 ORDER BY rev LIMIT ?2",
-        )?;
-        let gone = gone.query_map((rev, limit), |row| {
+        self.gone_where("rev > ?2 ORDER BY rev", (limit, rev))
+    }
+
+    /// Of the deleted chats `which` names, up to the first parameter's.
+    pub(crate) fn gone_where(&self, which: &str, params: impl Params) -> Result<Vec<Gone>> {
+        let mut gone = self.db.prepare_cached(&format!(
+            "SELECT rev, id, harness, conversation FROM gone WHERE {which} LIMIT ?1"
+        ))?;
+        let gone = gone.query_map(params, |row| {
             Ok(Gone {
                 rev: row.get(0)?,
                 chat: row.get(1)?,

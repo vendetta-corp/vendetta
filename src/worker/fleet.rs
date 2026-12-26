@@ -2005,6 +2005,22 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     )
 }
 
+/// Leaves the owner's deletion of `key`, whose worker is not linked, with the
+/// coordinator; whether it took it.
+pub fn delete_later(key: &str, exited: bool) -> bool {
+    let Some(link) = link() else {
+        return false;
+    };
+    let asked = json!({"agent": key, "exited": exited});
+    match ask(&link, "fleet_delete_later", asked, CALL_TIME) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Fleet: a deletion for a worker that is off: {error:#}");
+            false
+        }
+    }
+}
+
 /// Another worker deleted one of its agents at this worker's call: the
 /// fleet's kept listings name it still, and that worker's event saying so
 /// may come after the answer, so they are asked again.

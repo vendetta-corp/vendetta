@@ -17,8 +17,8 @@ mod tests;
 mod types;
 mod write;
 
-pub use copy::{Copied, Want};
-pub use disk::Room;
+pub use copy::{Copied, Stands, Want};
+pub use disk::{Fill, Room, Watch};
 pub use types::*;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};

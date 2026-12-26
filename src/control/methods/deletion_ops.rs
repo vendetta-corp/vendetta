@@ -125,16 +125,34 @@ impl Control {
                     ));
                 }
             }
-            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted =
-                serde_json::from_value(crate::worker::fleet::agent_call(
-                    key,
-                    "delete_agent",
-                    serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
+            let answer = crate::worker::fleet::agent_call(
+                key,
+                "delete_agent",
+                serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
+                    agent: key.to_owned(),
+                    caller: None,
+                    exited,
+                })?,
+            );
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {
+                // Off: the coordinator deletes its copies now, and has that worker
+                // delete it once it is back. An agent's word is not kept that long.
+                Err(error)
+                    if caller.is_none()
+                        && error.to_string().starts_with("worker_unreachable")
+                        && crate::worker::fleet::delete_later(key, exited) =>
+                {
+                    vendetta_protocol::rpc::teams::AgentDeleted {
                         agent: key.to_owned(),
-                        caller: None,
-                        exited,
-                    })?,
-                )?)?;
+                        deleted: true,
+                        continues: Some(
+                            "Its computer is off, and deletes it once it is back".into(),
+                        ),
+                        ..Default::default()
+                    }
+                }
+                answer => serde_json::from_value(answer?)?,
+            };
             if deleted.deleted {
                 crate::worker::fleet::deleted_elsewhere();
             }

@@ -30,18 +30,22 @@ fn say(log: &mut Log, chat: &str, what: &str) {
 }
 
 impl Pair {
-    /// Copies in batches of `limit` changes, `batches` of them at most; what was refused.
-    fn copy(&mut self, limit: usize, batches: usize) -> Vec<Gone> {
-        let mut refused = Vec::new();
+    /// Copies in batches of `limit` changes, `batches` of them at most.
+    fn copy(&mut self, limit: usize, batches: usize) {
         for _ in 0..batches {
             let at = self.copy.stands().unwrap();
             let step = self.home.changes(at.as_ref(), limit, usize::MAX).unwrap();
-            refused.extend(self.copy.take(&step).unwrap());
+            self.copy.take(&step).unwrap();
             if !step.more {
                 break;
             }
         }
-        refused
+    }
+
+    /// The deleted chats it says its home may still have.
+    fn unsaid(&mut self) -> Vec<String> {
+        let gone = self.copy.answer(true).unwrap().gone;
+        gone.into_iter().map(|gone| gone.chat).collect()
     }
 
     fn same(&self) {
@@ -186,9 +190,8 @@ fn a_new_log_leaves_the_earlier_copy_and_what_was_deleted() {
     say(&mut pair.home, "b2", "read again");
     pair.copy.begin_anew().unwrap();
     assert_eq!(pair.copy.stands().unwrap(), None);
-    let refused = pair.copy(9, usize::MAX);
-    assert_eq!(refused.len(), 1);
-    assert_eq!(refused[0].chat, "a");
+    pair.copy(9, usize::MAX);
+    assert_eq!(pair.unsaid(), ["a"]);
     let ids = |log: &Log| -> Vec<String> {
         let chats = log.chats().unwrap().into_iter();
         chats.map(|chat| chat.id).collect()
@@ -251,13 +254,15 @@ fn a_conversation_dropped_for_its_home_comes_back_only_whole() {
     assert_eq!(pair.copy.log().chats().unwrap(), []);
     // Its home does not know yet.
     say(&mut pair.home, "a", "three");
-    assert_eq!(pair.copy(9, 1).len(), 1);
+    pair.copy(9, 1);
+    assert_eq!(pair.unsaid(), ["a", "echo:one"]);
     assert_eq!(pair.copy.log().chats().unwrap(), []);
     // It would not.
     pair.copy.take_again("echo", "one").unwrap();
     pair.home.resend("echo", "one").unwrap();
     pair.copy(2, usize::MAX);
     pair.same();
+    assert_eq!(pair.unsaid(), [] as [&str; 0]);
     // Now it would, and the owner's word came first again.
     pair.copy.delete_conversation("echo", "one").unwrap();
     pair.home.delete_conversation("echo", "one").unwrap();
@@ -275,7 +280,7 @@ fn files_follow_in_parts() {
     with.content.files = vec![picture(&bytes), picture(b"lost")];
     pair.home.append("a", &[with], None).unwrap();
     pair.copy(9, 1);
-    let wants = pair.copy.wants().unwrap();
+    let wants = pair.copy.answer(false).unwrap().wants;
     assert_eq!(wants.len(), 2);
     let row = pair.home.page("a", None, 1).unwrap().rows.pop().unwrap();
     let (hash, lost) = (&row.files[0].hash, &row.files[1].hash);
@@ -289,14 +294,14 @@ fn files_follow_in_parts() {
     pair.home.delete_chat("b").unwrap();
     pair.copy(9, 1);
     pair.reopen();
-    let wants = pair.copy.wants().unwrap();
+    let wants = pair.copy.answer(false).unwrap().wants;
     let have = wants.iter().find(|want| want.hash == *hash).unwrap().have;
     assert_eq!(have, 16);
     assert_eq!(pair.copy.log().file(hash).unwrap(), None);
     // Other bytes than its name says: from the beginning.
     pair.copy.add_file(hash, 16, Some(&[0; 14])).unwrap();
     assert_eq!(
-        pair.copy.wants().unwrap()[..]
+        pair.copy.answer(false).unwrap().wants[..]
             .iter()
             .map(|want| want.have)
             .max(),

@@ -1,0 +1,415 @@
+//! The copies of the workers' message logs, one database a worker, and the deletions that wait for
+//! a worker that is off (docs/dev/coordinator.md, "Message logs").
+//!
+//! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
+//! comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
+//! printed lines name workers and counts, never what a chat says: a batch that cannot be read is
+//! refused without the parser's words, which quote it.
+
+use super::{link::Link, serve::Coordinator};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, Room, Watch};
+use vendetta_protocol::{conversation_identity, rpc::teams::AgentDeleted, worker_identity};
+
+/// Below this much free no rows and files are taken, so the coordinator's own state still fits.
+/// Each copy sets a little aside for deleting.
+const ROOM: Room = Room {
+    accept: 2_000_000_000,
+    delete: 20_000_000,
+};
+/// How often the disk is looked at, while there is something to copy.
+const LOOK: Duration = Duration::from_secs(60);
+/// The most deletions that wait.
+const WAITING: usize = 8192;
+/// How long a worker has to delete one: it may have to stop the agent first.
+const DELETE: Duration = Duration::from_secs(120);
+
+/// A copy, once its worker or the owner needed it.
+type Open = Arc<Mutex<Option<Copied>>>;
+
+pub struct MessageLogs {
+    folder: PathBuf,
+    room: Room,
+    open: Mutex<HashMap<String, Open>>,
+    /// Saved in `deletions.json`.
+    waiting: Mutex<Vec<Deletion>>,
+    looked: Mutex<Option<Instant>>,
+}
+
+/// An agent the owner deleted while its worker was off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Deletion {
+    worker: String,
+    /// Its conversation, as its worker names it.
+    agent: String,
+    exited: bool,
+    /// The worker kept it, and has not sent its chat again yet.
+    #[serde(default)]
+    refused: bool,
+}
+
+impl Deletion {
+    fn conversation(&self) -> Option<(String, String)> {
+        let (harness, session) = conversation_identity(&self.agent)?;
+        Some((harness.to_owned(), session.to_owned()))
+    }
+
+    fn names(&self, gone: &Gone) -> bool {
+        self.conversation().is_some_and(|(harness, session)| {
+            gone.harness.as_deref() == Some(&harness)
+                && gone.conversation.as_deref() == Some(&session)
+        })
+    }
+}
+
+impl MessageLogs {
+    pub fn open(folder: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&folder)?;
+        let waiting = vendetta_protocol_rt::load_json(&deletions(&folder), super::MAX_STATE)?;
+        let room = match vendetta_instance::var("VENDETTA_TEST_LOG_ROOM") {
+            Ok(accept) => Room {
+                accept: accept.parse().unwrap_or(0),
+                delete: 0,
+            },
+            Err(_) => ROOM,
+        };
+        Ok(Self {
+            folder,
+            room,
+            open: Mutex::default(),
+            waiting: Mutex::new(waiting),
+            looked: Mutex::default(),
+        })
+    }
+
+    /// Runs `work` on `worker`'s copy. One that failed is opened anew by the next.
+    fn with<T>(
+        &self,
+        worker: &str,
+        work: impl FnOnce(&mut Copied) -> std::result::Result<T, Error>,
+    ) -> std::result::Result<T, Error> {
+        let open = lock(&self.open)
+            .entry(worker.to_owned())
+            .or_default()
+            .clone();
+        let mut open = lock(&open);
+        let copied = match &mut *open {
+            Some(copied) => copied,
+            none => none.insert(Copied::open(&self.folder.join(worker), self.room)?),
+        };
+        let done = work(copied);
+        if let Err(error) = &done
+            && !matches!(error, Error::NotNext | Error::DiskFull)
+        {
+            *open = None;
+        }
+        done
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Vec<Deletion>) -> T) -> Result<T> {
+        let mut waiting = lock(&self.waiting);
+        let mut next = waiting.clone();
+        let answer = change(&mut next);
+        if next != *waiting {
+            let raw = serde_json::to_vec(&next)?;
+            vendetta_protocol_rt::write_private(&deletions(&self.folder), &raw)?;
+            *waiting = next;
+        }
+        Ok(answer)
+    }
+
+    fn waiting(&self, worker: &str) -> Vec<Deletion> {
+        let waiting = lock(&self.waiting);
+        let own = waiting.iter().filter(|one| one.worker == worker);
+        own.cloned().collect()
+    }
+
+    /// Worker `id`'s own calls on its own copy.
+    pub fn call(&self, id: &str, method: &str, params: Value) -> Result<Value> {
+        let mut whole = false;
+        match method {
+            "log_at" => {
+                let params: At = read(params, method)?;
+                if !params.again.is_empty() {
+                    self.change(|waiting| {
+                        waiting.retain(|one| {
+                            !(one.worker == id
+                                && one.refused
+                                && one
+                                    .conversation()
+                                    .is_some_and(|named| params.again.contains(&named)))
+                        });
+                    })?;
+                }
+                whole = !params.heard;
+            }
+            "log_copy" => {
+                let params: Copy = read(params, method)?;
+                match self.with(id, |copied| copied.take(&params.changes)) {
+                    // The answer says where it stands, and that it is full.
+                    Err(Error::NotNext | Error::DiskFull) => {}
+                    taken => taken?,
+                }
+            }
+            "log_delete" => {
+                let params: Delete = read(params, method)?;
+                self.with(id, |copied| copied.delete(&params.gone))?;
+                return Ok(json!({}));
+            }
+            "log_file" => {
+                let params: File = read(params, method)?;
+                let bytes = params
+                    .data
+                    .map(|data| STANDARD.decode(data))
+                    .transpose()
+                    .map_err(|_| unread(method))?;
+                match self.with(id, |copied| {
+                    copied.add_file(&params.hash, params.offset, bytes.as_deref())
+                }) {
+                    Err(Error::DiskFull) => {}
+                    taken => taken?,
+                }
+                return Ok(json!({}));
+            }
+            "log_anew" => {
+                eprintln!(
+                    "Coordinator: worker {id}'s message log is another than before; a new copy begins"
+                );
+                self.with(id, Copied::begin_anew)?;
+                whole = true;
+            }
+            _ => bail!("Unknown method {method} on the coordinator's link"),
+        }
+        let mut stands = self.with(id, |copied| copied.answer(whole))?;
+        let waiting = self.waiting(id);
+        // Of those it is asked by itself (`linked`), and may keep them.
+        (stands.gone).retain(|gone| !waiting.iter().any(|one| one.names(gone)));
+        let refused = waiting.iter().filter(|one| one.refused);
+        stands.again = refused.filter_map(Deletion::conversation).collect();
+        Ok(serde_json::to_value(stands)?)
+    }
+
+    /// Whether the disk is to be looked at now.
+    fn look(&self) -> bool {
+        let mut looked = lock(&self.looked);
+        let due = looked.is_none_or(|at| at.elapsed() >= LOOK) && self.room.accept > 0;
+        if due {
+            *looked = Some(Instant::now());
+        }
+        due
+    }
+}
+
+#[derive(Deserialize)]
+struct At {
+    /// The conversations it sends again now, as it was asked to.
+    #[serde(default)]
+    again: Vec<(String, String)>,
+    /// It has heard already which chats were deleted here.
+    #[serde(default)]
+    heard: bool,
+}
+
+#[derive(Deserialize)]
+struct Copy {
+    changes: Changes,
+}
+
+#[derive(Deserialize)]
+struct Delete {
+    gone: Vec<Gone>,
+}
+
+#[derive(Deserialize)]
+struct File {
+    hash: String,
+    offset: u64,
+    /// None when its worker has it no more.
+    data: Option<String>,
+}
+
+fn read<T: DeserializeOwned>(params: Value, method: &str) -> Result<T> {
+    serde_json::from_value(params).map_err(|_| unread(method))
+}
+
+fn unread(method: &str) -> anyhow::Error {
+    anyhow!("{method}: its arguments could not be read")
+}
+
+fn deletions(folder: &Path) -> PathBuf {
+    folder.join("deletions.json")
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// A worker's `log_*` call.
+pub(super) fn call(
+    coordinator: &Coordinator,
+    id: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    if coordinator.message_logs.look() {
+        watch_disk(coordinator, id);
+    }
+    coordinator.message_logs.call(id, method, params)
+}
+
+/// Tells the owner, through worker `id`, once when the coordinator's disk gets low and once when
+/// the copies stop.
+fn watch_disk(coordinator: &Coordinator, id: &str) {
+    let logs = &coordinator.message_logs;
+    let watch = Watch::new(&logs.folder, logs.room.accept);
+    let (fill, free) = match watch.look() {
+        Ok(Some(news)) => news,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Coordinator: its disk could not be looked at: {error}");
+            return;
+        }
+    };
+    let Ok(link) = coordinator.router.link(id) else {
+        return;
+    };
+    let what = match fill {
+        Fill::Full => "Chats are not copied to it until there is room; the computers keep them.",
+        _ => "Copies of chats are kept there until you delete them.",
+    };
+    let free = free as f64 / 1e9;
+    let text = format!("The coordinator has {free:.1} GB of disk left. {what}");
+    alert(link, text, move || {
+        if let Err(error) = watch.told(fill) {
+            eprintln!("Coordinator: that its disk is low is not noted: {error}");
+        }
+    });
+}
+
+/// Alerts the owner through a worker, on a thread of its own: that worker may be waiting for an
+/// answer here. `then` runs once it did.
+fn alert(link: Arc<Link>, text: String, then: impl FnOnce() + Send + 'static) {
+    let spawned = vendetta_instance::Builder::new()
+        .name("coordinator alert".into())
+        .spawn(move || {
+            let alerted = link.lease().and_then(|mut lease| {
+                lease.call("alert", json!({ "text": text }), Duration::from_secs(20))
+            });
+            match alerted {
+                Ok(_) => then(),
+                Err(error) => eprintln!("Coordinator: an alert was not set: {error:#}"),
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Coordinator: an alert was not set: {error}");
+    }
+}
+
+/// `fleet_delete_later`: the owner deletes an agent whose worker is not linked. Its copies go now,
+/// and the worker deletes it once it links.
+pub(super) fn delete_later(coordinator: &Coordinator, params: &Value) -> Result<Value> {
+    let key = params["agent"].as_str().unwrap_or_default();
+    let (worker, agent) = worker_identity(key).context("It names no worker's agent")?;
+    let (harness, session) =
+        conversation_identity(agent).context("It names no agent's conversation")?;
+    ensure!(
+        coordinator.registry.is_owner_worker(worker),
+        "Its worker is not one of the owner's"
+    );
+    ensure!(
+        coordinator.router.link(worker).is_err(),
+        "Its worker is linked now"
+    );
+    let logs = &coordinator.message_logs;
+    ensure!(
+        lock(&logs.waiting).len() < WAITING,
+        "Too many deletions wait"
+    );
+    // One without a copy has nothing to delete, and is not to be given one.
+    if logs.folder.join(worker).is_dir() {
+        logs.with(worker, |copied| {
+            copied.delete_conversation(harness, session)
+        })?;
+    }
+    let deletion = Deletion {
+        worker: worker.to_owned(),
+        agent: agent.to_owned(),
+        exited: params["exited"] == true,
+        refused: false,
+    };
+    logs.change(|waiting| {
+        waiting.retain(|one| !(one.worker == deletion.worker && one.agent == deletion.agent));
+        waiting.push(deletion);
+    })?;
+    // It may have linked meanwhile, and been asked for those before.
+    if let Ok(link) = coordinator.router.link(worker) {
+        linked(&coordinator.message_logs, worker, link);
+    }
+    Ok(json!({}))
+}
+
+/// Has worker `id`, linked now, delete what the owner deleted while it was off.
+pub(super) fn linked(logs: &Arc<MessageLogs>, id: &str, link: Arc<Link>) {
+    let (logs, id) = (logs.clone(), id.to_owned());
+    let spawned = vendetta_instance::Builder::new()
+        .name("coordinator deletions".into())
+        .spawn(move || {
+            for deletion in logs.waiting(&id) {
+                if deletion.refused {
+                    continue;
+                }
+                if let Err(error) = delete_there(&logs, &link, &deletion) {
+                    // It waits for the next link.
+                    eprintln!("Coordinator: worker {id} did not delete an agent: {error:#}");
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("Coordinator: a worker's deletions wait: {error}");
+    }
+}
+
+fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Result<()> {
+    let asked = json!({"agent": deletion.agent, "exited": deletion.exited});
+    let answer = link.lease()?.call("delete_agent", asked, DELETE);
+    let kept = match answer {
+        Ok(answer) => {
+            let answer: AgentDeleted = serde_json::from_value(answer)?;
+            (!answer.deleted).then(|| answer.reason.unwrap_or_else(|| "It was refused".into()))
+        }
+        // It is there no more.
+        Err(error) if error.to_string().starts_with("unknown_agent") => None,
+        Err(error) => return Err(error),
+    };
+    let Some(reason) = kept else {
+        return logs.change(|waiting| waiting.retain(|one| one != deletion));
+    };
+    if let Some((harness, session)) = deletion.conversation()
+        && logs.folder.join(&deletion.worker).is_dir()
+    {
+        logs.with(&deletion.worker, |copied| {
+            copied.take_again(&harness, &session)
+        })?;
+    }
+    logs.change(|waiting| {
+        for one in waiting.iter_mut().filter(|one| *one == deletion) {
+            one.refused = true;
+        }
+    })?;
+    let text: String =
+        format!("An agent you deleted while its computer was off is still there. {reason}.")
+            .chars()
+            .take(300)
+            .collect();
+    alert(link.clone(), text, || {});
+    Ok(())
+}

@@ -133,7 +133,7 @@ fn key() -> Key {
 
 fn rows(keeper: &Keeper) -> Vec<Row> {
     let chat = &keeper.chats[&key()].id;
-    keeper.log.page(chat, None, 1000).unwrap().rows
+    keeper.log().page(chat, None, 1000).unwrap().rows
 }
 
 fn kinds(rows: &[Row]) -> Vec<Kind> {
@@ -161,7 +161,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
     assert_eq!(chat.title.as_deref(), Some("Title"));
     let read_to = |keeper: &Keeper| {
         let path = desk.transcript();
-        keeper.log.read_to(&chat.id, &path.to_string_lossy())
+        keeper.log().read_to(&chat.id, &path.to_string_lossy())
     };
     assert_eq!(read_to(&keeper).unwrap().offset, before.len() as i64);
     drop(keeper);
@@ -182,7 +182,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
         mark: 0,
     };
     let part = desk.claude.log_part(&whole).unwrap().unwrap();
-    part::keep(&mut keeper.log, &chat.id, &desk.transcript(), part).unwrap();
+    part::keep(&mut keeper.log(), &chat.id, &desk.transcript(), part).unwrap();
     assert_eq!(rows(&keeper).len(), both.len());
     assert_eq!(kinds(&rows(&keeper)), kinds(&both));
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
@@ -243,9 +243,9 @@ fn a_deleted_conversation_leaves_the_log_even_when_noted_before_a_crash() {
     // Its worker is gone before it deletes anything.
     forget(&[conversation]);
     let mut keeper = desk.keeper();
-    assert!(keeper.log.chat(&chat).is_ok());
+    assert!(keeper.log().chat(&chat).is_ok());
     keeper.delete_noted().unwrap();
-    assert!(matches!(keeper.log.chat(&chat), Err(Error::Gone)));
+    assert!(matches!(keeper.log().chat(&chat), Err(Error::Gone)));
     assert!(keeper.chats.is_empty() && keeper.targets.is_empty());
     assert_eq!(fs::read_dir(notes()).unwrap().count(), 0);
     assert!(desk.transcript().exists());
@@ -299,13 +299,15 @@ fn the_log_agrees_with_the_apps_and_a_difference_shows_no_words() {
     let chat = keeper.chats[&key()].id.clone();
     let mut apps = desk.apps();
     assert_eq!(apps.len(), 6);
-    assert_eq!(check::compare(&keeper.log, &chat, &apps).unwrap(), None);
+    assert_eq!(check::compare(&keeper.log(), &chat, &apps).unwrap(), None);
     keeper.check(&desk.claude, &key()).unwrap();
     assert!(keeper.differing.is_empty());
 
     // One the log has otherwise.
     apps[4].text.push_str(" more");
-    let difference = check::compare(&keeper.log, &chat, &apps).unwrap().unwrap();
+    let difference = check::compare(&keeper.log(), &chat, &apps)
+        .unwrap()
+        .unwrap();
     let said = difference.to_string();
     assert!(said.starts_with("the newest 1 agree, then the apps get a thinking of"));
     assert!(!said.contains(MARK));
@@ -378,7 +380,7 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     let key = ("fixture".to_owned(), "listed".to_owned());
     let chat = keeper.chats[&key].clone();
     assert_eq!(chat.title.as_deref(), Some("Listed"));
-    let page = keeper.log.page(&chat.id, None, 9).unwrap();
+    let page = keeper.log().page(&chat.id, None, 9).unwrap();
     assert_eq!(kinds(&page.rows), [Kind::Message, Kind::Reply]);
     assert!(keeper.checked.contains_key(&key) && keeper.differing.is_empty());
     assert!(!found.exists());
@@ -388,6 +390,6 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     let conversation = vendetta_protocol::conversation_key("", "fixture", 1, "", "listed");
     forget(&[conversation]);
     keeper.step().unwrap();
-    assert!(matches!(keeper.log.chat(&chat.id), Err(Error::Gone)));
+    assert!(matches!(keeper.log().chat(&chat.id), Err(Error::Gone)));
     assert!(transcript.exists());
 }

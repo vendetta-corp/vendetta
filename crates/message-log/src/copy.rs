@@ -16,7 +16,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fmt::Write as _,
     fs,
     io::{self, Write as _},
@@ -33,14 +33,30 @@ const COPIED: &str = "CREATE TABLE IF NOT EXISTS copied (
 /// The copy's place is saved with its rows, so what a power cut takes back is copied again: it
 /// need not wait for the disk at each batch. And it is one of many, on a small computer.
 const SMALL: &str = "PRAGMA synchronous = NORMAL; PRAGMA cache_size = -1024;";
-/// The most files asked for at once.
+/// The most files asked for at once, and the most deleted chats told their home.
 const WANTS: usize = 16;
+const UNSAID: i64 = 4096;
 
 /// A file still to come, and how much of it is here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Want {
     pub hash: String,
     pub have: u64,
+}
+
+/// What a copy says to its home: from where to go on, and what else to do.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stands {
+    /// None in a copy that has nothing yet.
+    pub at: Option<Position>,
+    pub wants: Vec<Want>,
+    /// Chats deleted here that their home may still have: it deletes them.
+    pub gone: Vec<Gone>,
+    /// Conversations deleted here, by harness and id, that their home kept: it sends them again.
+    pub again: Vec<(String, String)>,
+    /// Too little room for rows and files. Deletions are still taken.
+    pub full: bool,
 }
 
 pub struct Copied {
@@ -88,13 +104,29 @@ impl Copied {
         })
     }
 
+    /// What to answer its home; with `gone` the chats deleted here too.
+    pub fn answer(&mut self, gone: bool) -> Result<Stands> {
+        Ok(Stands {
+            at: self.stands()?,
+            wants: self.wants()?,
+            gone: match gone {
+                true => self
+                    .now
+                    .gone_where("rev < 0 ORDER BY rev DESC", (UNSAID,))?,
+                false => Vec::new(),
+            },
+            again: Vec::new(),
+            full: self.now.disk.accepts().is_err(),
+        })
+    }
+
     /// The copy itself, to read.
     pub fn log(&self) -> &Log {
         &self.now
     }
 
     /// The place in its home's changes up to which all is here.
-    pub fn stands(&self) -> Result<Option<Position>> {
+    pub(crate) fn stands(&self) -> Result<Option<Position>> {
         Ok(self
             .now
             .db
@@ -108,10 +140,9 @@ impl Copied {
             .optional()?)
     }
 
-    /// Takes the changes that follow on where it stands, all or none, and gives the chats among
-    /// them that were deleted here: of those it takes nothing. Others are [`Error::NotNext`], and
-    /// with too little room it takes none.
-    pub fn take(&mut self, changes: &Changes) -> Result<Vec<Gone>> {
+    /// Takes the changes that follow on where it stands, all or none, but nothing of a chat that was
+    /// deleted here. Others are [`Error::NotNext`], and with too little room it takes none.
+    pub fn take(&mut self, changes: &Changes) -> Result<()> {
         if self.stands()? != changes.from {
             return Err(Error::NotNext);
         }
@@ -127,15 +158,14 @@ impl Copied {
         self.drop_earlier(&deleted)?;
         let files = self.now.files.clone();
         let mut named = BTreeMap::new();
-        let mut refused = BTreeSet::new();
         let mut wipe = !deleted.is_empty();
         let writing = self.now.db.transaction()?;
         for (rev, chat) in &changes.chats {
-            put(&writing, *rev, chat, &mut refused)?;
+            put(&writing, *rev, chat)?;
         }
         for change in &changes.changes {
             match change {
-                Change::Chat { rev, chat } => put(&writing, *rev, chat, &mut refused)?,
+                Change::Chat { rev, chat } => put(&writing, *rev, chat)?,
                 Change::Gone(gone) => drop_chat(&writing, gone, false)?,
                 Change::Row(row) if is_gone(&writing, &row.chat)? => {}
                 Change::Row(row) => {
@@ -155,27 +185,12 @@ impl Copied {
             (&to.epoch, to.rev, to.seen),
         )?;
         writing.execute("UPDATE log SET rev = ?1", [to.rev])?;
-        let mut gone = Vec::new();
-        for id in refused {
-            gone.push(writing.query_row(
-                "SELECT rev, id, harness, conversation FROM gone WHERE id = ?1",
-                [id],
-                |row| {
-                    Ok(Gone {
-                        rev: row.get(0)?,
-                        chat: row.get(1)?,
-                        harness: row.get(2)?,
-                        conversation: row.get(3)?,
-                    })
-                },
-            )?);
-        }
         writing.commit()?;
         self.missing.append(&mut named);
         if wipe {
             self.now.with_room(Log::finish_deletes)?;
         }
-        Ok(gone)
+        Ok(())
     }
 
     /// Drops chats their home deleted, ahead of the changes that say so and on a full disk too.
@@ -242,7 +257,7 @@ impl Copied {
     }
 
     /// Some of the files still to come.
-    pub fn wants(&mut self) -> Result<Vec<Want>> {
+    fn wants(&mut self) -> Result<Vec<Want>> {
         let mut wants = Vec::new();
         let mut over = Vec::new();
         for hash in self.missing.keys() {
@@ -403,9 +418,8 @@ fn below(writing: &Transaction) -> Result<i64> {
         .query_row([], |row| row.get(0))?)
 }
 
-fn put(writing: &Transaction, rev: i64, chat: &Chat, refused: &mut BTreeSet<String>) -> Result<()> {
+fn put(writing: &Transaction, rev: i64, chat: &Chat) -> Result<()> {
     if is_gone(writing, &chat.id)? {
-        refused.insert(chat.id.clone());
         return Ok(());
     }
     write_chat(writing, rev, chat)
