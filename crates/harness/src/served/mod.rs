@@ -295,7 +295,7 @@ impl Harness for Served {
         transcripts::log_part(self.transcripts()?, read)
     }
 
-    fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
         ensure!(
             self.kit.keeps_log(),
             "unsupported: {} has no message log yet",

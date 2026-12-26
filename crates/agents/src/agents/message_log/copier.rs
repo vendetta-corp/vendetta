@@ -3,7 +3,8 @@
 //! sleeps until the log changes or the link comes up. A person's log goes to nobody.
 //!
 //! Deletions are told ahead of the rest, so they wait neither for a long first copy nor for room on
-//! a full disk. The harness's own files come last ([`super::files`]).
+//! a full disk. The harness's own files come last ([`super::files`]), and hold up nothing of the log
+//! when they fail.
 
 use super::{
     files::{Files, Way},
@@ -25,6 +26,7 @@ const GATHER: Duration = Duration::from_secs(2);
 /// After a failure, doubled up to the longest; a new link is tried at once.
 const AGAIN: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(10 * 60);
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// A batch: changes, and the bytes their rows say after which it ends.
 const CHANGES: usize = 500;
 const BYTES: usize = 512 * 1024;
@@ -96,6 +98,42 @@ pub(super) enum Stop {
     Anew,
 }
 
+/// The log, or the harness's files: when it goes again after a failure, and what was said of that.
+#[derive(Default)]
+struct Turn {
+    /// With how long that was put off.
+    again: Option<(Instant, Duration)>,
+    told: String,
+}
+
+impl Turn {
+    fn due(&self) -> bool {
+        self.again.is_none_or(|(at, _)| at <= Instant::now())
+    }
+
+    /// Takes how it went on a link that is `closed` by now: then the next one wakes it.
+    fn went(&mut self, done: std::result::Result<(), Stop>, closed: bool, full: &str) {
+        let (next, said) = match done {
+            // Another copy than before: `pass` went on with it.
+            Ok(()) | Err(Stop::Anew) => (None, String::new()),
+            Err(Stop::Refused) => (Some(Duration::MAX), String::new()),
+            Err(Stop::Full) => (Some(LONGEST), full.to_owned()),
+            Err(Stop::Failed(_)) if closed => (None, String::new()),
+            Err(Stop::Failed(error)) => {
+                let last = self.again.map(|(_, last)| last);
+                let next = last.map_or(AGAIN, |last| last.saturating_mul(2).min(LONGEST));
+                (Some(next), format!("copying to the coordinator: {error:#}"))
+            }
+        };
+        // A clock's range is less than the longest duration.
+        self.again = next.map(|next| (Instant::now() + next.min(YEAR), next));
+        if !said.is_empty() && said != self.told {
+            eprintln!("Message log: {said}");
+        }
+        self.told = said;
+    }
+}
+
 fn run() {
     // Below the worker's other threads, as its keeper is.
     #[cfg(target_os = "linux")]
@@ -104,11 +142,10 @@ fn run() {
     }
     let mut files = Files::default();
     let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
-    let mut pause: Option<Duration> = None;
-    let mut told = String::new();
+    let (mut log, mut own) = (Turn::default(), Turn::default());
     let mut told_gone = 0;
     while !vendetta_instance::ended() {
-        let woken = rest(pause);
+        let woken = rest(&log, &own);
         std::thread::sleep(gather);
         if woken.linked {
             files.ask_again();
@@ -116,67 +153,80 @@ fn run() {
         }
         // The next link wakes it.
         let Some(link) = link() else {
-            pause = None;
+            (log.again, own.again) = (None, None);
             continue;
         };
         // Files alone need no word of the log: the coordinator is not asked for nothing.
-        let log = pause.is_some() || woken.linked || woken.changed;
-        let (next, said) = match pass(&link, &mut files, &mut told_gone, log) {
-            // Another copy than before: `pass` went on with it.
-            Err(Stop::Anew) => (None, String::new()),
-            Ok(()) => (None, String::new()),
-            Err(Stop::Refused) => (Some(Duration::MAX), String::new()),
-            Err(Stop::Full) => (
-                Some(LONGEST),
-                "the coordinator's disk is full; the copy waits".into(),
-            ),
-            Err(Stop::Failed(_)) if link.closed() => (None, String::new()),
-            Err(Stop::Failed(error)) => {
-                let next = pause.map_or(AGAIN, |pause| pause.saturating_mul(2).min(LONGEST));
-                (Some(next), format!("copying to the coordinator: {error:#}"))
-            }
-        };
-        pause = next;
-        if !said.is_empty() && said != told {
-            eprintln!("Message log: {said}");
+        let changed = log.again.is_some() || woken.linked || woken.changed;
+        let due = woken.linked || own.due();
+        let (copied, sent) = pass(&link, &mut files, &mut told_gone, changed, due);
+        let closed = link.closed();
+        log.went(
+            copied,
+            closed,
+            "the coordinator's disk is full; the copy waits",
+        );
+        if let Some(sent) = sent {
+            let full = "the coordinator's disk has no room for session files; they wait";
+            own.went(sent, closed, full);
         }
-        told = said;
     }
 }
 
-/// Sleeps until the link comes up, or the log changes, but no sooner than `pause` for that.
-fn rest(pause: Option<Duration>) -> Wake {
+/// Sleeps until there is something to do. After the log failed that is a new link, or its time;
+/// files that wait hold up nothing of the log.
+fn rest(log: &Turn, own: &Turn) -> Wake {
+    let until = log.again.or(own.again).map(|(at, _)| at);
     let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
-    match pause {
-        None => {
-            wake = (WAKE.1)
-                .wait_while(wake, |wake| !(wake.changed || wake.linked || wake.files))
-                .unwrap_or_else(|poison| poison.into_inner());
+    loop {
+        let ready = wake.linked
+            || log.again.is_none() && (wake.changed || wake.files && own.again.is_none());
+        let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+        if ready || left.is_some_and(|left| left.is_zero()) {
+            return std::mem::take(&mut *wake);
         }
-        Some(pause) => {
-            // A clock's range is less than the longest duration.
-            let pause = pause.min(Duration::from_secs(365 * 24 * 60 * 60));
-            let waited = WAKE.1.wait_timeout_while(wake, pause, |wake| !wake.linked);
-            wake = waited.unwrap_or_else(|poison| poison.into_inner()).0;
+        wake = match left {
+            None => WAKE.1.wait(wake),
+            Some(left) => (WAKE.1.wait_timeout(wake, left))
+                .map(|(wake, _)| wake)
+                .map_err(|poison| std::sync::PoisonError::new(poison.into_inner().0)),
         }
+        .unwrap_or_else(|poison| poison.into_inner());
     }
-    std::mem::take(&mut *wake)
 }
 
-/// Copies the log, if that changed, and then the harness's files.
+/// Copies the log, if that `changed`, and then the harness's files, if they are `due`; how each
+/// went, the files only when they had their turn.
 fn pass(
     link: &Arc<Link>,
     files: &mut Files,
     told_gone: &mut i64,
-    log: bool,
-) -> std::result::Result<(), Stop> {
-    if log && copy(link, told_gone)? {
-        files.ask_again();
+    changed: bool,
+    due: bool,
+) -> (
+    std::result::Result<(), Stop>,
+    Option<std::result::Result<(), Stop>>,
+) {
+    if changed {
+        match copy(link, told_gone) {
+            Ok(true) => files.ask_again(),
+            Ok(false) => {}
+            Err(stop) => return (Err(stop), None),
+        }
     }
+    if !due {
+        return (Ok(()), None);
+    }
+    let mut line = Line {
+        link,
+        told_gone,
+        log_failed: false,
+    };
     loop {
-        match files.copy(&mut Line { link, told_gone }) {
+        match files.copy(&mut line) {
             Err(Stop::Anew) => files.ask_again(),
-            done => return done,
+            Err(stop) if line.log_failed => return (Err(stop), None),
+            sent => return (Ok(()), Some(sent)),
         }
     }
 }
@@ -191,6 +241,8 @@ impl From<anyhow::Error> for Stop {
 struct Line<'a> {
     link: &'a Arc<Link>,
     told_gone: &'a mut i64,
+    /// What ended the pass was the log, which went first.
+    log_failed: bool,
 }
 
 impl Way for Line<'_> {
@@ -205,10 +257,17 @@ impl Way for Line<'_> {
             let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
             std::mem::take(&mut wake.changed)
         };
-        if changed && copy(self.link, self.told_gone)? {
-            return Err(Stop::Anew);
+        if !changed {
+            return Ok(());
         }
-        Ok(())
+        match copy(self.link, self.told_gone) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Stop::Anew),
+            Err(stop) => {
+                self.log_failed = true;
+                Err(stop)
+            }
+        }
     }
 
     fn full(&self) -> Stop {
@@ -395,5 +454,46 @@ impl Pass<'_> {
                 _ => return Ok(()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_wait_hold_up_nothing_of_the_log() {
+        let failed = || Err(Stop::Failed(anyhow::anyhow!("no")));
+        let soon = |turn: &mut Turn| {
+            turn.again.as_mut().unwrap().0 = Instant::now() + Duration::from_millis(50);
+        };
+        let (mut log, mut own) = (Turn::default(), Turn::default());
+        own.went(failed(), false, "");
+        assert_eq!(own.again.unwrap().1, AGAIN);
+        own.went(failed(), false, "");
+        assert_eq!(own.again.unwrap().1, AGAIN * 2);
+        assert!(!own.due());
+        // A new message goes at once, and the files still wait.
+        changed();
+        assert!(rest(&log, &own).changed);
+        assert!(!own.due());
+        // More files wake nothing before their time.
+        files_changed();
+        soon(&mut own);
+        let began = Instant::now();
+        let woken = rest(&log, &own);
+        assert!(woken.files && !woken.changed && began.elapsed() >= Duration::from_millis(30));
+        assert!(own.due());
+        // After the log failed, only its own time or a new link.
+        log.went(failed(), false, "");
+        soon(&mut log);
+        changed();
+        assert!(rest(&log, &own).changed && log.due());
+        log.went(Err(Stop::Refused), false, "");
+        linked();
+        assert!(rest(&log, &own).linked);
+        // On a link that closed it waits for the next.
+        log.went(failed(), true, "");
+        assert!(log.again.is_none());
     }
 }

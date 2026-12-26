@@ -640,7 +640,7 @@ macro_rules! by_requests {
         fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
             self.call(&Request::LogPart(read.clone()))
         }
-        fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+        fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
             self.call(&Request::SessionFiles(session.clone()))
         }
         fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {

@@ -69,7 +69,7 @@ pub trait Harness: Send + Sync {
     }
     /// The files a conversation needs to go on elsewhere, as they are now; `None` without a
     /// transcript.
-    fn session_files(&self, _session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
+    fn session_files(&self, _session: &SessionRef) -> Result<Option<SessionFiles>> {
         unsupported("session_files")
     }
     /// The newest few messages; `None` without a transcript.

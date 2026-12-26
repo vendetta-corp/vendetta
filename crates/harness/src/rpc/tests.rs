@@ -108,13 +108,16 @@ impl Harness for Echo {
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
     }
-    fn session_files(&self, session: &SessionRef) -> Result<Option<Vec<SessionFile>>> {
-        Ok(Some(vec![SessionFile {
-            name: session.session_id.clone(),
-            path: "/session".into(),
-            size: 1,
-            modified: -2,
-        }]))
+    fn session_files(&self, session: &SessionRef) -> Result<Option<SessionFiles>> {
+        Ok(Some(SessionFiles {
+            files: vec![SessionFile {
+                name: session.session_id.clone(),
+                path: "/session".into(),
+                size: 1,
+                modified: -2,
+            }],
+            left_out: 3,
+        }))
     }
     fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
         Ok((session.session_id == "s1").then_some(8))

@@ -1855,12 +1855,26 @@ both! {
         std::os::unix::fs::symlink(&elsewhere, link).unwrap();
 
         let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(transcript) };
-        let found = harness().session_files(&session).unwrap().unwrap();
-        assert_eq!(found[0].name, names[0]);
-        let mut found: Vec<String> = found.into_iter().map(|file| file.name).collect();
-        found.sort();
+        let listed = || {
+            let found = harness().session_files(&session).unwrap().unwrap();
+            assert_eq!(found.files[0].name, own("projects/-project/ID.jsonl"));
+            let mut names: Vec<String> = found.files.into_iter().map(|file| file.name).collect();
+            names.sort();
+            (names, found.left_out)
+        };
         names.sort();
-        assert_eq!(found, names);
+        assert_eq!(listed(), (names.clone(), 0));
+
+        // A folder that cannot be read is left out alone, and counted.
+        use std::os::unix::fs::PermissionsExt;
+        let closed = config.join(own("file-history/ID"));
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        // Not so for root.
+        let left_out = u64::from(fs::read_dir(&closed).is_err());
+        let found = listed();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        names.retain(|name| left_out == 0 || !name.starts_with("file-history"));
+        assert_eq!(found, (names, left_out));
     }
 
     fn the_log_reads_a_transcript_in_whole_lines_and_from_the_start_once_it_was_replaced() {

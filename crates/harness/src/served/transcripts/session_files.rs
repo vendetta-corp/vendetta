@@ -2,17 +2,14 @@
 //! beside it. Regular files only: a link may lead to what is not the conversation's.
 
 use super::super::Kit;
-use crate::wire::{SessionFile, SessionRef};
+use crate::wire::{SessionFile, SessionFiles, SessionRef};
 use anyhow::{Result, ensure};
 use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
 /// The most files one conversation has here; the transcript is the first.
 const MAX_FILES: usize = 20_000;
 
-pub(crate) fn session_files(
-    provider: &Kit,
-    session: &SessionRef,
-) -> Result<Option<Vec<SessionFile>>> {
+pub(crate) fn session_files(provider: &Kit, session: &SessionRef) -> Result<Option<SessionFiles>> {
     let id = &session.session_id;
     ensure!(
         !id.is_empty(),
@@ -22,44 +19,54 @@ pub(crate) fn session_files(
         return Ok(None);
     };
     let (root, beside) = provider.session_files(&transcript, id);
-    let mut found = Vec::new();
-    add(&root, &transcript, &mut found)?;
+    let mut found = SessionFiles::default();
+    add(&root, &transcript, &mut found);
     for path in beside {
-        add(&root, &path, &mut found)?;
+        add(&root, &path, &mut found);
     }
     Ok(Some(found))
 }
 
-/// Adds the file `path`, or all in that folder. What went meanwhile is left out.
-fn add(root: &Path, path: &Path, found: &mut Vec<SessionFile>) -> Result<()> {
+/// Adds the file `path`, or all in that folder. What went meanwhile is left out, and what cannot be
+/// read is counted.
+fn add(root: &Path, path: &Path, found: &mut SessionFiles) {
     let mut paths = vec![path.to_owned()];
+    let failed = |error: &io::Error| u64::from(error.kind() != io::ErrorKind::NotFound);
     while let Some(path) = paths.pop() {
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                found.left_out += failed(&error);
+                continue;
+            }
         };
         if metadata.is_dir() {
-            match fs::read_dir(&path) {
-                Ok(entries) => {
-                    for entry in entries {
-                        paths.push(entry?.path());
+            let entries = match fs::read_dir(&path) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    found.left_out += failed(&error);
+                    continue;
+                }
+            };
+            for entry in entries {
+                match entry {
+                    Ok(entry) => paths.push(entry.path()),
+                    Err(error) => {
+                        found.left_out += failed(&error);
+                        break;
                     }
                 }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
             }
-        } else if metadata.is_file()
-            && found.len() < MAX_FILES
-            && let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str)
-        {
-            found.push(SessionFile {
-                name: name.to_owned(),
-                size: metadata.len(),
-                modified: metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec(),
-                path,
-            });
+        } else if metadata.is_file() {
+            match path.strip_prefix(root).ok().and_then(Path::to_str) {
+                Some(name) if found.files.len() < MAX_FILES => found.files.push(SessionFile {
+                    name: name.to_owned(),
+                    size: metadata.len(),
+                    modified: metadata.mtime() * 1_000_000_000 + metadata.mtime_nsec(),
+                    path,
+                }),
+                _ => found.left_out += 1,
+            }
         }
     }
-    Ok(())
 }

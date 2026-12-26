@@ -4680,6 +4680,7 @@ dependencies = [
  "clap",
  "libc",
  "resvg",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
