@@ -85,7 +85,7 @@ impl State {
                     running: stale.running.clone(),
                     installed: stale.installed.clone(),
                 }),
-            history: self.histories.state(&topic.id),
+            history: self.topic_history(topic),
             ended: (state == TopicState::Exited)
                 .then(|| self.ended.get(&topic.id).cloned())
                 .flatten(),
@@ -122,10 +122,9 @@ impl State {
             Some(_) => TopicState::Starting,
             // Its Stop is confirmed, before a listing or the router's name says so.
             None if self.stopped.contains_key(&topic.id) => TopicState::Exited,
+            None if self.unconnected(topic) => TopicState::Exited,
             // Ready, and the router has not bound it yet: working on its
             // first message, or waiting for the owner's.
-            // Its agent exited before the router bound it.
-            None if topic.launch.as_ref().is_some_and(|launch| launch.exited) => TopicState::Exited,
             None if topic.launch.is_some() => {
                 if self
                     .starts
@@ -182,7 +181,7 @@ impl State {
     /// Whether a chat's host is out of reach: the listings lack it, and its
     /// worker is another one not known to be linked. The listings alone lack
     /// an agent long exited too.
-    fn away(&self, topic: &TopicMeta) -> bool {
+    pub(super) fn away(&self, topic: &TopicMeta) -> bool {
         let Some(worker) = &topic.worker else {
             return false;
         };
@@ -328,7 +327,7 @@ impl State {
 
     /// The name of the conversation `key` in its own place: `None` for this
     /// endpoint's own while its worker's id is not read yet.
-    fn place_hash(&self, key: &str) -> Option<String> {
+    pub(super) fn place_hash(&self, key: &str) -> Option<String> {
         let own = self.own_id();
         (own.is_some() || self.worker_read || vendetta_protocol::worker_identity(key).is_some())
             .then(|| vendetta_protocol::reference::place_hash(key, own))
@@ -342,7 +341,7 @@ impl State {
 
     /// This endpoint's worker's id: none on the coordinator's app, whose keys
     /// all say theirs.
-    fn own_id(&self) -> Option<&str> {
+    pub(super) fn own_id(&self) -> Option<&str> {
         self.worker_id.as_deref()
     }
 
@@ -741,6 +740,7 @@ impl State {
         let mut locals = HashSet::new();
         let mut listed_managers = HashMap::new();
         let groups_before = self.wire_groups();
+        self.connections.reported = true;
         for chat in chats {
             if let Some((worker, _)) = vendetta_protocol::worker_identity(&chat.conversation_key) {
                 key_workers.insert(chat.topic.clone(), worker.to_owned());

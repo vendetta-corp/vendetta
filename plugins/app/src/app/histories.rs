@@ -25,6 +25,8 @@ const MAX_OPENED: usize = 32;
 pub(crate) struct Histories {
     /// Chats without their history: not read yet or being read (`retrying`), or unreadable.
     unread: HashMap<String, wire::TopicHistory>,
+    /// Chats whose conversation no worker has any more.
+    missing: HashSet<String>,
     /// Chats whose history was read since this process started, and shows.
     read: HashSet<String>,
     /// Until when each chat shows everything, by its conversation's history entry; before it
@@ -78,7 +80,16 @@ impl Histories {
         self.unread.get(topic).copied()
     }
 
+    pub(super) fn missing(&self, topic: &str) -> bool {
+        self.missing.contains(topic)
+    }
+
+    pub(super) fn was_read(&self, topic: &str) -> bool {
+        self.read.contains(topic)
+    }
+
     fn forget(&mut self, topic: &str) {
+        self.missing.remove(topic);
         self.unread.remove(topic);
         self.read.remove(topic);
         self.whole.remove(topic);
@@ -107,8 +118,23 @@ impl State {
         self.show_history_state(topic, failed.then_some(wire::TopicHistory::Failed))
     }
 
+    /// No worker has a chat's conversation any more.
+    pub(crate) fn set_history_missing(&mut self, topic: &str) -> bool {
+        self.histories.read.remove(topic);
+        let said = self.show_history_state(topic, None);
+        if !self.histories.missing.insert(topic.to_owned()) {
+            return said;
+        }
+        let meta = self.persisted.topics.get(topic).cloned();
+        if let Some(meta) = &meta {
+            self.emit_topic(meta);
+        }
+        meta.is_some()
+    }
+
     /// A chat's history was read and shows.
     pub(crate) fn set_history_read(&mut self, topic: &str) -> bool {
+        self.histories.missing.remove(topic);
         self.histories.read.insert(topic.to_owned());
         self.show_history_state(topic, None)
     }
@@ -294,6 +320,9 @@ impl State {
     }
 
     fn show_history_state(&mut self, topic: &str, state: Option<wire::TopicHistory>) -> bool {
+        if state.is_some() {
+            self.histories.missing.remove(topic);
+        }
         if self.histories.state(topic) == state {
             return false;
         }

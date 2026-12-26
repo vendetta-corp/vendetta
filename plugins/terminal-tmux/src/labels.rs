@@ -169,6 +169,7 @@ mod tests {
     fn agent(pid: u32, pane_index: u32, title: &str) -> AgentInfo {
         AgentInfo {
             early_keys: Vec::new(),
+            chat: None,
             process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: title.into(),

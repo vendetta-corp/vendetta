@@ -134,6 +134,7 @@ impl App {
             avatar: None,
             pins: Vec::new(),
             start: None,
+            chat: None,
             launch: None,
             fleet_key: None,
             worker: None,

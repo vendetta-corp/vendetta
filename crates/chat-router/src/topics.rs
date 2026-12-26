@@ -559,7 +559,6 @@ impl Router {
             Some(destination) => Some(destination),
             None => match self.effect()?.opened_for(agent) {
                 crate::Opened::None => None,
-                crate::Opened::Hold => return Ok(()),
                 crate::Opened::Bind(destination) => Some(destination),
                 crate::Opened::Adopt(destination) => {
                     adopted = true;

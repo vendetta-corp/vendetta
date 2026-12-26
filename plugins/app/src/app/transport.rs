@@ -1242,6 +1242,22 @@ impl Transport for App {
         });
     }
 
+    fn history_missing(&mut self, destination: &Destination) {
+        self.with_histories(destination, State::set_history_missing);
+    }
+
+    fn agents_listed(&mut self, agents: &[crate::router::Agent]) {
+        let now = std::time::Instant::now();
+        let mut state = self.hub.lock();
+        state.agents_listed(agents, now);
+        let differing = state.daily_check(agents, now);
+        drop(state);
+        self.hub.changed.notify_all();
+        if let Some(differing) = differing {
+            eprintln!("app: {differing}");
+        }
+    }
+
     fn history_read(&mut self, destination: &Destination) {
         self.with_histories(destination, State::set_history_read);
     }

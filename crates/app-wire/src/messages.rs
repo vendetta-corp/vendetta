@@ -233,7 +233,7 @@ pub struct ProgressDelta {
     pub edited: Millis,
 }
 
-/// Whether a chat's history could be read (`Topic::history`).
+/// Why a chat may lack messages (`Topic::history`).
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +242,10 @@ pub enum TopicHistory {
     Failed,
     /// Not read yet, or being read again; it ends read (absent) or `failed`.
     Retrying,
+    /// The chat had messages, and no worker has its conversation any more.
+    Missing,
+    /// The chat has no agent: the one started for it is gone, or was never joined to it.
+    Unconnected,
 }
 
 /// The owner's Retry on a chat whose `history` is `failed`: the server reads

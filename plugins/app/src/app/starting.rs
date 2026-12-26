@@ -34,12 +34,10 @@ pub(crate) struct StartRecord {
     pub choices: Value,
 }
 
-/// The launch the router binds a new agent by, kept until it is bound.
+/// What a chat's launch started, kept until the router bound its agent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct LaunchRecord {
     pub provider: String,
-    pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_key: Option<String>,
     /// Why the launch's receipt named no process.
@@ -51,11 +49,8 @@ pub(crate) struct LaunchRecord {
     pub server_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
-    /// The worker's launch call has no receipt yet: the router holds new
-    /// agents of this provider in this project.
-    #[serde(default)]
-    pub in_flight: bool,
-    /// Its agent exited before the router bound it: the chat reads exited.
+    /// Its agent is listed no more, and the router never bound it: the chat
+    /// reads exited, and not connected.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
     /// The conversation of the manager whose team it joins: the chat shows
@@ -121,13 +116,20 @@ impl State {
         self.persisted.topics.get(topic)?.start.as_ref()
     }
 
-    /// A ready chat's agent exited before the router bound it; a `topic` event follows.
-    pub(crate) fn launch_exited(&mut self, topic: &str) -> Result<()> {
-        self.update_topic(topic, |meta| {
-            if let Some(launch) = meta.launch.as_mut() {
-                launch.exited = true;
-            }
-        })
+    /// The permanent id of a chat's agent, which it carries from its launch
+    /// (`create_agent`'s `chat`): made with the chat.
+    pub(crate) fn agent_chat(&mut self, topic: &str) -> Result<String> {
+        if let Some(id) = self
+            .persisted
+            .topics
+            .get(topic)
+            .and_then(|it| it.chat.clone())
+        {
+            return Ok(id);
+        }
+        let id = vendetta_protocol_rt::process::uuid()?;
+        self.update_topic(topic, |meta| meta.chat = Some(id.clone()))?;
+        Ok(id)
     }
 
     pub(crate) fn launch_of(&self, topic: &str) -> Option<&LaunchRecord> {
@@ -146,7 +148,11 @@ impl State {
         self.starts.remove(topic)
     }
 
-    fn update_topic(&mut self, topic: &str, change: impl FnOnce(&mut TopicMeta)) -> Result<()> {
+    pub(super) fn update_topic(
+        &mut self,
+        topic: &str,
+        change: impl FnOnce(&mut TopicMeta),
+    ) -> Result<()> {
         let meta = self
             .persisted
             .topics
@@ -310,6 +316,7 @@ impl State {
             avatar: None,
             pins: Vec::new(),
             start: Some(record),
+            chat: Some(vendetta_protocol_rt::process::uuid()?),
             launch: Some(launch),
             fleet_key: None,
             worker: None,
@@ -330,57 +337,24 @@ impl State {
         Ok(id)
     }
 
-    /// The chat opened for an agent the router would give one: matched by
-    /// its launch's process or conversation key, or server and pane, and
-    /// provider; held while a launch of its provider has no receipt, if
-    /// Vendetta launched it or it is in that launch's project.
+    /// The chat opened for an agent the router would give one: the one whose
+    /// id it carries.
     pub(crate) fn opened_for(&self, agent: &crate::router::Agent) -> crate::Opened {
-        let mut hold = false;
-        for meta in self.persisted.topics.values().filter(|meta| !meta.deleted) {
-            let Some(launch) = &meta.launch else {
-                continue;
-            };
-            // A launch whose provider is not known yet is the worker default's: any.
-            if !launch.provider.is_empty() && launch.provider != agent.provider.as_str() {
-                continue;
-            }
-            if launch.in_flight {
-                // Its keys come with the worker's reply, which under load can
-                // come after the agent is listed, and the worker may list it
-                // in another project than the one asked for (Chats): any agent
-                // Vendetta launched waits for that reply too.
-                hold |= agent.managed || launch.project == crate::project_key(agent);
-                continue;
-            }
-            let by_key = launch.process_key.as_deref() == Some(agent.process_key.as_str())
-                || launch
-                    .conversation_key
-                    .as_deref()
-                    .is_some_and(|key| key == agent.conversation_key);
-            // A bound chat takes no other agent for sharing its pane: only
-            // the launched process, as after a Retry.
-            let by_pane = match (&launch.server_key, &launch.pane) {
-                (Some(server), Some(pane)) if !self.conversation_keys.contains_key(&meta.id) => {
-                    agent.server_key.as_deref() == Some(server.as_str()) && agent.pane == *pane
-                }
-                _ => false,
-            };
-            if by_key || by_pane {
-                return crate::Opened::Bind(Destination {
-                    channel: CHANNEL.into(),
-                    thread: Some(meta.id.clone()),
-                    group: meta.group.clone(),
-                });
-            }
-        }
-        if hold {
-            crate::Opened::Hold
-        } else if let Some(meta) = self.held_for(agent) {
-            crate::Opened::Adopt(Destination {
-                channel: CHANNEL.into(),
-                thread: Some(meta.id.clone()),
-                group: meta.group.clone(),
+        let opened = agent.chat.as_ref().and_then(|chat| {
+            let mut topics = self.persisted.topics.values();
+            topics.find(|meta| {
+                !meta.deleted && meta.launch.is_some() && meta.chat.as_ref() == Some(chat)
             })
+        });
+        let destination = |meta: &TopicMeta| Destination {
+            channel: CHANNEL.into(),
+            thread: Some(meta.id.clone()),
+            group: meta.group.clone(),
+        };
+        if let Some(meta) = opened {
+            crate::Opened::Bind(destination(meta))
+        } else if let Some(meta) = self.held_for(agent) {
+            crate::Opened::Adopt(destination(meta))
         } else {
             crate::Opened::None
         }
@@ -557,9 +531,6 @@ pub(super) fn restarted_starts(topics: &mut BTreeMap<String, TopicMeta>) {
             );
             start.since_ms = now;
             start.retry = true;
-        }
-        if let Some(launch) = meta.launch.as_mut() {
-            launch.in_flight = false;
         }
     }
 }

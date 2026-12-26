@@ -1085,8 +1085,8 @@ export interface StaleBuild {
 	installed?: string;
 }
 
-/** Whether a chat's history could be read (`Topic::history`). */
-export type TopicHistory = "failed" | "retrying";
+/** Why a chat may lack messages (`Topic::history`). */
+export type TopicHistory = "failed" | "retrying" | "missing" | "unconnected";
 
 /**
  * The checkout a chat's agent works in: its project's chats are grouped

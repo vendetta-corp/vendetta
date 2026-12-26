@@ -1,20 +1,11 @@
-//! A chat the platform opened for an agent before it started: held while its
-//! launch has no receipt, then bound there, never a second chat, its replies
-//! counted from the agent's process start.
+//! A chat the platform opened for an agent before it started: its agent is bound
+//! there, never a second chat, its replies counted from the agent's process start.
 
 use super::*;
 
 #[test]
-fn an_opened_chat_holds_then_binds_its_agent_without_creating_another() {
+fn an_opened_chat_binds_its_agent_without_creating_another() {
     let (_directory, harness, mut router) = fixture("idle");
-    harness
-        .lock()
-        .opened
-        .insert("process-a".into(), crate::Opened::Hold);
-    router.tick().unwrap();
-    assert!(router.state.topics.is_empty(), "held while the launch runs");
-    assert_eq!(harness.lock().creates, 0);
-
     let opened = destination(Some("t7"));
     harness
         .lock()

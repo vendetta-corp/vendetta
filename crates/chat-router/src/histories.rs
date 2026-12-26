@@ -844,7 +844,7 @@ impl Router {
             }
             Ok(None) => {
                 self.histories.retry.remove(&key);
-                self.say_history(&destination, false);
+                self.transport.unrecorded().history_missing(&destination);
             }
             Err(error) => {
                 // Never taken for empty: read again until it can be.

@@ -75,6 +75,7 @@ impl Router {
             }
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            self.transport.unrecorded().agents_listed(agents);
             crate::trace::phase("sync_chats");
             self.read_histories(agents);
             crate::trace::phase("history");
