@@ -221,6 +221,11 @@ fn the_masters_messages_keep_their_order_behind_an_approval() {
 /// the message, naming no approval, and the agent reads as asking.
 #[test]
 fn a_message_the_agents_bridge_refuses_for_an_approval_waits() {
+    // One that says nothing of why is asked once more, off the router's thread.
+    let instance = vendetta_instance::Instance::new("bridge-refuses");
+    instance.set_var("VENDETTA_TEST_NATIVE_READY_MS", "0");
+    instance.set_var("VENDETTA_TEST_NATIVE_AGAIN_MS", "0");
+    let _entered = instance.enter();
     for reason in [None, Some("native_inspection")] {
         let (_directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
@@ -232,6 +237,12 @@ fn a_message_the_agents_bridge_refuses_for_an_approval_waits() {
         }
         update(&mut router, &harness, 1, "refused sentinel", false);
         router.tick().unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !router.sending.is_empty() {
+            assert!(Instant::now() < until, "the refusal never settled");
+            std::thread::yield_now();
+            router.tick().unwrap();
+        }
         assert!(router.held_prompts.is_empty(), "no dialog: refused");
         harness.lock().agents_on_input = Some(vec![agent("approval")]);
         update(&mut router, &harness, 2, "overtaken sentinel", false);
@@ -241,8 +252,10 @@ fn a_message_the_agents_bridge_refuses_for_an_approval_waits() {
         set_state(&harness, "running");
         ticks(&mut router, 3);
         let sent = sent_prompts(&harness);
-        assert_eq!(sent.len(), 3, "{sent:?}");
-        assert!(sent[2].contains("overtaken sentinel"));
+        // Refused for the approval, then sent once it was over.
+        let overtaken = sent.iter().filter(|text| text.contains("overtaken"));
+        assert_eq!(overtaken.count(), 2, "{sent:?}");
+        assert!(sent.last().unwrap().contains("overtaken sentinel"));
     }
 }
 

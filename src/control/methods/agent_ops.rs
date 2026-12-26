@@ -13,12 +13,6 @@ use vendetta_harness::wire::Process;
 /// unconfirmed exit; `VENDETTA_TEST_CLOSE_EXIT_MS` in a test.
 pub(super) const CLOSE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long a prompt waits for a native bridge that answers but cannot take it,
-/// or does not answer; `VENDETTA_TEST_NATIVE_READY_MS` in a test.
-const NATIVE_READY: Duration = Duration::from_secs(2);
-/// How soon it asks the bridge again.
-const NATIVE_AGAIN: Duration = Duration::from_millis(50);
-
 /// How many agents whose terminals could not be read are remembered.
 const MAX_UNREAD: usize = 256;
 
@@ -178,9 +172,7 @@ impl Control {
 
     /// As [`Self::prompt_preflight`], for a caller that will type into the
     /// pane: acquires its typing lock and clears any dismissible idle blocker
-    /// first. A native bridge that cannot take a prompt this moment, its last
-    /// one still settling as the turn already reads ended, or its helper just
-    /// replaced, is asked again for a while before the prompt is refused.
+    /// first.
     pub(super) fn typing_preflight(
         &mut self,
         id: &str,
@@ -188,53 +180,7 @@ impl Control {
         command: bool,
         typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
     ) -> Result<Option<Box<dyn Input>>, InputBlockReason> {
-        let deadline =
-            std::time::Instant::now() + vendetta_protocol::timer("NATIVE_READY", NATIVE_READY);
-        loop {
-            let ready = self.preflight_inner(id, allow_running, command, Some(typing_lock));
-            if !matches!(ready, Err(InputBlockReason::NativeInspection))
-                || std::time::Instant::now() >= deadline
-            {
-                return ready;
-            }
-            self.await_native(id, allow_running, deadline)?;
-        }
-    }
-
-    /// Until agent `id`'s native bridge takes a prompt or shows a question, or
-    /// `deadline`: the bridge alone is asked, no scan between.
-    fn await_native(
-        &mut self,
-        id: &str,
-        allow_running: bool,
-        deadline: std::time::Instant,
-    ) -> Result<(), InputBlockReason> {
-        let (_, agent) = self
-            .writable(id, allow_running)
-            .map_err(InputBlockReason::from_error)?;
-        let start = self
-            .agents
-            .get(id)
-            .ok_or(InputBlockReason::Unavailable)?
-            .start
-            .clone();
-        let has_mod =
-            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-        while std::time::Instant::now() < deadline {
-            std::thread::sleep(NATIVE_AGAIN);
-            let settled = match vendetta_agents::agents::interactive::inspect(&agent, &start) {
-                Ok(Some(inspection)) => {
-                    !has_mod || inspection.can_submit == Some(true) || inspection.question.is_some()
-                }
-                // No bridge: its terminal takes the prompt, but a Mod's agent waits for one.
-                Ok(None) => !has_mod,
-                Err(_) => false,
-            };
-            if settled {
-                break;
-            }
-        }
-        Ok(())
+        self.preflight_inner(id, allow_running, command, Some(typing_lock))
     }
 
     pub(super) fn preflight_inner(

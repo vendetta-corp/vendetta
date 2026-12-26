@@ -81,6 +81,8 @@ struct ServerState {
     /// The one text agy refuses.
     agy_refuses: Option<&'static str>,
     agy_state: String,
+    /// How many more prompts Claude's bridge, still settling, cannot take.
+    claude_settling: usize,
     delivered: Vec<(String, String)>,
     interrupted: Vec<(usize, String)>,
     closed: Vec<String>,
@@ -262,12 +264,17 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                         Ok(json!({"id": target, "submitted": true, "completed": false}))
                     }
                 } else {
-                    shared
-                        .lock()
-                        .unwrap()
-                        .delivered
-                        .push((target.clone(), text));
-                    Ok(json!({"id": target, "submitted": true, "completed": false}))
+                    let mut s = shared.lock().unwrap();
+                    if s.claude_settling > 0 {
+                        s.claude_settling -= 1;
+                        Ok(json!({
+                            "id": target, "submitted": false, "rejected": true,
+                            "reason": "native_inspection",
+                        }))
+                    } else {
+                        s.delivered.push((target.clone(), text));
+                        Ok(json!({"id": target, "submitted": true, "completed": false}))
+                    }
                 }
             }
             _ => Ok(json!({})),
@@ -306,6 +313,7 @@ fn spawn_server(path: &Path, agy_fail: bool) -> TestServer {
         agy_fail,
         agy_refuses: None,
         agy_state: "idle".into(),
+        claude_settling: 0,
         delivered: Vec::new(),
         interrupted: Vec::new(),
         closed: Vec::new(),
@@ -1060,4 +1068,122 @@ fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
             "{said:?}"
         );
     }
+}
+
+/// The state folder, the worker, the transport, what wakes the router, and the router.
+type Settling = (
+    TempDir,
+    Arc<std::sync::Mutex<ServerState>>,
+    Arc<Mutex<Harness>>,
+    Arc<crate::inbox::Inbox>,
+    Router,
+);
+
+/// A router with a chat of Claude's and one of agy's, whose sends go at once.
+fn settling_claude() -> Settling {
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer {
+        state: server,
+        agy_gate,
+        ..
+    } = spawn_server(&sock, false);
+    *agy_gate.0.lock().unwrap() = true;
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.configure_harnesses(
+        serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+    );
+    router.tick().unwrap();
+    (dir, server, harness, inbox, router)
+}
+
+fn chat(router: &Router, conversation: &str) -> Destination {
+    let mut topics = router.state.topics.iter();
+    let topic = topics.find(|topic| topic.conversation_key == conversation);
+    topic.unwrap().destination.clone().unwrap()
+}
+
+/// Ticks until no send is on its way.
+fn settle(router: &mut Router, inbox: &crate::inbox::Inbox) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !router.sending.is_empty() {
+        assert!(Instant::now() < until, "a send never settled");
+        let seen = inbox.generation();
+        inbox.wait(seen, Duration::from_millis(20));
+        router.tick().unwrap();
+    }
+}
+
+#[test]
+fn a_prompt_to_an_agent_still_settling_goes_once_it_can_and_holds_up_its_chat_alone() {
+    let (_dir, server, harness, inbox, mut router) = settling_claude();
+    let (claude, agy) = (chat(&router, "conv-claude"), chat(&router, "conv-agy"));
+    // Never settled until this says so, however slow the host.
+    server.lock().unwrap().claude_settling = usize::MAX;
+    harness.lock().updates.extend([
+        (1, "first claude".into(), claude.clone(), true),
+        (2, "second claude".into(), claude.clone(), true),
+        (3, "for agy".into(), agy, true),
+    ]);
+    router.tick().unwrap();
+    // The first is on its way, the second behind it, and agy's went.
+    assert_eq!(router.sending.len(), 1);
+    assert_eq!(router.sending[0].held.len(), 1);
+    let texts = |server: &std::sync::Mutex<ServerState>| -> Vec<String> {
+        let server = server.lock().unwrap();
+        server.delivered.iter().map(|sent| sent.1.clone()).collect()
+    };
+    assert_eq!(texts(&server), ["for agy"]);
+    // Its /stop waits for neither.
+    harness
+        .lock()
+        .updates
+        .push((4, "/stop".into(), claude, true));
+    router.tick().unwrap();
+    assert_eq!(server.lock().unwrap().interrupted.len(), 0, "idle");
+    assert_eq!(router.sending[0].held.len(), 1, "/stop is not held");
+    server.lock().unwrap().claude_settling = 0;
+    settle(&mut router, &inbox);
+    assert_eq!(texts(&server), ["for agy", "first claude", "second claude"]);
+}
+
+#[test]
+fn a_prompt_to_an_agent_that_never_settles_is_refused_and_leaves_its_chat_open() {
+    let instance = vendetta_instance::Instance::new("never-settles");
+    instance.set_var("VENDETTA_TEST_NATIVE_READY_MS", "50");
+    instance.set_var("VENDETTA_TEST_NATIVE_AGAIN_MS", "10");
+    let _entered = instance.enter();
+    let (_dir, server, harness, inbox, mut router) = settling_claude();
+    let claude = chat(&router, "conv-claude");
+    server.lock().unwrap().claude_settling = usize::MAX;
+    harness
+        .lock()
+        .updates
+        .push((1, "refused".into(), claude.clone(), true));
+    router.tick().unwrap();
+    settle(&mut router, &inbox);
+    let why = vendetta_protocol::InputBlockReason::NativeInspection.message();
+    let told = sent_texts(&harness);
+    let told = told.iter().filter(|text| text.contains(why));
+    assert_eq!(told.count(), 1);
+    server.lock().unwrap().claude_settling = 0;
+    harness
+        .lock()
+        .updates
+        .push((2, "next".into(), claude, true));
+    router.tick().unwrap();
+    let delivered = server.lock().unwrap().delivered.clone();
+    assert_eq!(delivered, [("claude-1".to_owned(), "next".to_owned())]);
 }

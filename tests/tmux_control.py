@@ -198,8 +198,7 @@ class Worker(owned_worker.Control):
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     # A stop waits this long for an exit it signalled (5 s for the owner).
-    env = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_CLOSE_EXIT_MS': str(int(CLOSE_EXIT * 1000)),
-           'VENDETTA_TEST_NATIVE_READY_MS': '5000'}
+    env = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_CLOSE_EXIT_MS': str(int(CLOSE_EXIT * 1000))}
     for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE'):
         env.pop(key, None)
     master, slave = pty.openpty()
@@ -658,18 +657,7 @@ while True:
             assert logs['omp'].read_bytes() == b'', 'ordinary input reached a native question'
             records['omp']['question_pending'] = False
             set_state('omp', 'idle')
-            # A bridge that cannot answer this moment is asked again before the prompt is refused.
-            native_socket.write_text('owned invalid socket fixture')
-            native_socket.chmod(0o600)
-            sent = time.monotonic()
-            threading.Timer(.3, native_socket.unlink).start()
-            receipt = call('send_message', {'id': by_provider['omp']['id'], 'text': 'once it answers'})
-            assert receipt['submitted'] is True, receipt
-            assert not native_socket.exists() and time.monotonic() - sent >= .3, 'the prompt went past the failed inspection'
-            wait_for(lambda: logs['omp'].read_bytes() == b'\x1b[200~once it answers\x1b[201~\r',
-                     'the prompt that waited was not delivered exactly once')
-            logs['omp'].write_bytes(b'')
-            print('PASS native inspection failures reject before any terminal input, and one that passes is waited out')
+            print('PASS native inspection failures reject before any terminal input')
 
             set_state('codex', 'idle')
             before = time.monotonic()

@@ -3,6 +3,21 @@
 use super::super::*;
 use super::InFlightSend;
 
+/// How long a prompt to an agent whose native bridge is still settling, as right after a turn,
+/// is tried again before its refusal stands; `VENDETTA_TEST_NATIVE_READY_MS` in a test.
+const NATIVE_READY: Duration = Duration::from_secs(2);
+/// Between two tries; `VENDETTA_TEST_NATIVE_AGAIN_MS` in a test.
+const NATIVE_AGAIN: Duration = Duration::from_millis(250);
+
+/// Whether the worker refused a prompt, nothing of it typed, as the agent's bridge could not
+/// take it that moment.
+fn unsettled(result: &Result<Value>) -> bool {
+    let reason = json!(vendetta_protocol::InputBlockReason::NativeInspection);
+    result.as_ref().is_ok_and(|receipt| {
+        receipt["submitted"] == false && receipt["rejected"] == true && receipt["reason"] == reason
+    })
+}
+
 pub(super) struct SendTarget<'a> {
     pub(super) update: &'a Incoming,
     pub(super) key: &'a str,
@@ -188,21 +203,29 @@ impl Router {
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
+        // A bridge still settling is asked again off this thread, unless it holds an approval.
+        let mut again = false;
         if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
             let receipt = self.call("send_message", json!({"id": current.id, "text": prompt}));
-            return self.finish_send_message(
-                SendTarget {
-                    update,
-                    key,
-                    current,
-                },
-                SentMessage {
-                    images_empty: true,
-                    voice_transcript,
-                    cut,
-                },
-                receipt,
-            );
+            again = unsettled(&receipt)
+                && !self
+                    .target(key, false)
+                    .is_ok_and(|fresh| fresh.state == AgentState::Approval);
+            if !again {
+                return self.finish_send_message(
+                    SendTarget {
+                        update,
+                        key,
+                        current,
+                    },
+                    SentMessage {
+                        images_empty: true,
+                        voice_transcript,
+                        cut,
+                    },
+                    receipt,
+                );
+            }
         }
         self.active()?;
         self.commit_durable()?;
@@ -217,19 +240,37 @@ impl Router {
         vendetta_instance::Builder::new()
             .name("send-message".into())
             .spawn(move || {
-                let result = control.send_message(
-                    &expected_id,
-                    &conversation_key,
-                    &process_key,
-                    &prompt_text,
-                    send_timeout,
-                );
+                let send = || {
+                    control.send_message(
+                        &expected_id,
+                        &conversation_key,
+                        &process_key,
+                        &prompt_text,
+                        send_timeout,
+                    )
+                };
+                let result = if again {
+                    let until = Instant::now() + crate::timer("NATIVE_READY", NATIVE_READY);
+                    loop {
+                        std::thread::sleep(crate::timer("NATIVE_AGAIN", NATIVE_AGAIN));
+                        let result = send();
+                        if !unsettled(&result) || Instant::now() >= until {
+                            break result;
+                        }
+                    }
+                } else {
+                    send()
+                };
                 let _ = tx.send(result);
                 if let Some(inbox) = inbox {
                     inbox.notify();
                 }
             })?;
-        let wait = self.send_wait(current);
+        let wait = if again {
+            Duration::ZERO
+        } else {
+            self.send_wait(current)
+        };
         match rx.recv_timeout(wait) {
             Ok(result) => self.finish_send_message(
                 SendTarget {
