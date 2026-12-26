@@ -160,8 +160,13 @@ pub enum HiddenInput {
 pub enum LogOnly {
     /// What the owner typed that the harness carried out itself, such as a shell line.
     Command(String),
-    /// Something said to the agent, such as another session's message.
-    Told,
+    /// A prompt, in a form of its own.
+    Prompt {
+        text: String,
+        images: Vec<vendetta_protocol::MessageImage>,
+    },
+    /// Something said to the agent by no prompt, such as another session's message.
+    Told(String),
     /// A command nobody gave: Vendetta's own.
     Reload,
 }
@@ -840,6 +845,12 @@ pub trait Plugin: Send + Sync {
     /// What only the log reads of a record.
     fn log_only(&self, _value: &Value) -> Option<LogOnly> {
         None
+    }
+
+    /// Whether a record the log takes nothing from seems to hold what somebody said, in a form not
+    /// known here.
+    fn holds_words(&self, _value: &Value) -> bool {
+        false
     }
 
     /// Prompts a record's tool result carries, delivered mid-turn.

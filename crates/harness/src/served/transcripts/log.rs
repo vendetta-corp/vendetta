@@ -20,6 +20,9 @@ use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
 const PART_BYTES: u64 = 1024 * 1024;
 /// How much before an offset its mark is made of.
 const MARK_BYTES: u64 = 4096;
+/// Raised when this reader takes in a form it passed over before: what was read by an earlier one
+/// is then read again. Part of each mark.
+const READER: u64 = 1;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -40,8 +43,16 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         .context("Transcript header does not match this conversation")?;
     let blob_root = provider.blob_root(&path, &header.1);
     let len = file.metadata()?.len();
-    let same = read.offset <= len && mark(&file, read.offset)? == read.mark;
-    let from = if same { read.offset } else { 0 };
+    let there = (read.offset <= len)
+        .then(|| mark(&file, read.offset))
+        .transpose()?;
+    let from = if there == Some(read.mark) {
+        read.offset
+    } else {
+        0
+    };
+    let earlier = |there: u64| (1..=READER).any(|by| there.wrapping_sub(by) == read.mark);
+    let again = read.offset > 0 && there.is_some_and(earlier);
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::new((&file).take(len - from));
     let mut records = Vec::new();
@@ -65,9 +76,7 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
                 source: provider.fallback_id(to, 0),
                 part: 0,
                 ts_ms: 0,
-                said: LogSaid::Notice {
-                    what: Noted::TooLong,
-                },
+                said: noted(Noted::TooLong),
             });
             to += count + rest;
             continue;
@@ -93,9 +102,7 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
                     source: provider.fallback_id(to, context.line_hash),
                     part: 0,
                     ts_ms: 0,
-                    said: LogSaid::Notice {
-                        what: Noted::Unreadable,
-                    },
+                    said: noted(Noted::Unreadable),
                 }),
             }
         }
@@ -107,16 +114,17 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         to,
         mark: mark(&file, to)?,
         more,
+        again,
         records,
     }))
 }
 
-/// A hash of the transcript's last bytes before `end`.
+/// A hash of the transcript's last bytes before `end`, as this reader makes it.
 fn mark(file: &File, end: u64) -> Result<u64> {
     let length = end.min(MARK_BYTES);
     let mut last = vec![0; length as usize];
     file.read_exact_at(&mut last, end - length)?;
-    Ok(hash_bytes(&last))
+    Ok(hash_bytes(&last).wrapping_add(READER))
 }
 
 /// Reads past the rest of a line: its bytes, or `None` when it has no end yet.
@@ -187,6 +195,7 @@ fn said(
         text,
         images: Vec::new(),
         command: false,
+        unshown: false,
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
@@ -196,40 +205,42 @@ fn said(
                 text,
                 images: Vec::new(),
                 command: true,
+                unshown: true,
             },
-            LogOnly::Told => LogSaid::Notice { what: Noted::Told },
-            LogOnly::Reload => LogSaid::Notice {
-                what: Noted::Reloaded,
+            LogOnly::Prompt { text, images } => LogSaid::Prompt {
+                text,
+                images,
+                command: false,
+                unshown: true,
             },
+            LogOnly::Told(text) => LogSaid::Notice {
+                what: Noted::Told,
+                text,
+            },
+            LogOnly::Reload => noted(Noted::Reloaded),
         });
     } else if provider.is_links_continuation(value) {
-        said.push(LogSaid::Notice {
-            what: Noted::SentBack,
-        });
+        said.push(noted(Noted::SentBack));
     } else if provider.is_continuation(value) {
-        said.push(LogSaid::Notice {
-            what: Noted::Continued,
-        });
+        said.push(noted(Noted::Continued));
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
                 text: typed(provider, value),
                 images: Vec::new(),
                 command: true,
+                unshown: true,
             },
-            HiddenInput::Interrupt | HiddenInput::StepStop => LogSaid::Notice {
-                what: Noted::Interrupted,
-            },
-            HiddenInput::FollowUp(_) => LogSaid::Notice {
-                what: Noted::FollowUp,
-            },
-            HiddenInput::Wake => LogSaid::Notice { what: Noted::Woken },
+            HiddenInput::Interrupt | HiddenInput::StepStop => noted(Noted::Interrupted),
+            HiddenInput::FollowUp(_) => noted(Noted::FollowUp),
+            HiddenInput::Wake => noted(Noted::Woken),
         });
     } else if let Some(text) = history_prompt(provider, value) {
         said.push(LogSaid::Prompt {
             text,
             images: provider.prompt_images(value),
             command: false,
+            unshown: false,
         });
     } else if provider.is_final_record(value) {
         if let Some(mut message) = provider.parse_final(value, context)? {
@@ -264,8 +275,13 @@ fn said(
                 text: String::new(),
                 images,
                 command: false,
+                unshown: false,
             });
         }
+    }
+    // Also beside a tool's result.
+    if said.is_empty() && provider.holds_words(value) {
+        said.push(noted(Noted::UnknownForm));
     }
     let mut said: Vec<_> = said.into_iter().map(|said| (None, said)).collect();
     let failed = provider.failed(value);
@@ -294,6 +310,13 @@ fn said(
         ));
     }
     Ok(said)
+}
+
+fn noted(what: Noted) -> LogSaid {
+    LogSaid::Notice {
+        what,
+        text: String::new(),
+    }
 }
 
 /// The words of input the harness logs in a form of its own, as it logged them.

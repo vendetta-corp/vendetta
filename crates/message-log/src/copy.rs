@@ -449,6 +449,10 @@ fn write_row(writing: &Transaction, row: &Row) -> Result<bool> {
         && writing
             .prepare_cached("SELECT 1 FROM row WHERE chat = ?1 AND key = ?2 AND NOT erased")?
             .exists((no, row.key))?;
+    // The row there moved too, and comes next (`Log::put_in_order`).
+    writing
+        .prepare_cached("UPDATE row SET n = NULL WHERE chat = ?1 AND n = ?2 AND key <> ?3")?
+        .execute((no, row.n, row.key))?;
     writing
         .prepare_cached(
             "INSERT INTO row (chat, key, n, rev, kind, state, why, sender, at_ms, about, source,
