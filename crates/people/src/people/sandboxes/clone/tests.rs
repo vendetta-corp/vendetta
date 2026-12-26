@@ -884,7 +884,8 @@ fn a_bare_repository_and_one_in_projects_itself_are_read() {
         };
         assert_eq!(beside["~/projects/bare.git"], pushed, "{what}");
         assert_eq!(beside["~/projects/empty.git"], Loose::default(), "{what}");
-        assert_eq!(beside["~/projects/work"].unpushed_beside, 0);
+        // Both go.
+        assert_eq!(beside["~/projects/work"].unpushed_beside, 1);
         for damaged in ["~/projects/no-refs", "~/projects/no-HEAD"] {
             assert!(beside[damaged].unread.is_some(), "{damaged}");
         }
@@ -1020,7 +1021,7 @@ fn a_worktree_of_a_repository_elsewhere_is_read_while_the_sandbox_runs() {
     world.make();
     let away = world.repo.join("../away");
     repository(&away);
-    git(&away, &["update-ref", "refs/remotes/origin/main", "main"]);
+    pushed(&away);
     let tree = world.projects().join("tree");
     let path = tree.display().to_string();
     git(&away, &["worktree", "add", "--quiet", "-b", "tree", &path]);
@@ -1043,7 +1044,7 @@ fn a_worktree_that_was_moved_copied_or_replaced_is_read() {
     let projects = world.projects();
     let (shop, away) = (projects.join("shop"), world.repo.join("../away"));
     repository(&shop);
-    git(&shop, &["update-ref", "refs/remotes/origin/main", "main"]);
+    pushed(&shop);
     repository(&away);
     let tree = |repo: &Path, path: PathBuf| {
         let to = path.display().to_string();
@@ -1198,7 +1199,14 @@ fn far(repo: &Path) {
     git(repo, &["remote", "set-url", "origin", url]);
 }
 
-/// It goes with the sandbox, or is gone, or has it from there itself.
+/// All of its `main` is on a host.
+fn pushed(repo: &Path) {
+    let url = "https://example.com/r.git";
+    git(repo, &["remote", "add", "origin", url]);
+    git(repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+}
+
+/// It goes with the sandbox, or is gone.
 #[test]
 fn a_remote_at_a_path_that_goes_too_keeps_nothing() {
     let world = World::new();
@@ -1212,6 +1220,11 @@ fn a_remote_at_a_path_that_goes_too_keeps_nothing() {
     git(&shop, &["remote", "add", "away", &away]);
     git(&shop, &["push", "--quiet", "away", "main"]);
     assert_eq!(count("~/projects/shop"), 1);
+    // Whatever its branches are called here.
+    let to = "+refs/heads/*:refs/remotes/backup/*";
+    git(&shop, &["config", "remote.away.fetch", to]);
+    git(&shop, &["fetch", "--quiet", "away"]);
+    assert_eq!(count("~/projects/shop"), 1);
     // The clone's too, but for its origin, which is the owner's repository.
     git(&world.clone, &["checkout", "--quiet", "--detach"]);
     let loose = commit(&world.clone, "loose");
@@ -1223,17 +1236,25 @@ fn a_remote_at_a_path_that_goes_too_keeps_nothing() {
     git(&world.clone, &["fetch", "--quiet", "away"]);
     git(&world.clone, &["checkout", "--quiet", "main"]);
     assert!(world.loose("running").commits.contains(&loose));
-    // One that is read itself names what it has.
+    // One in the volume goes too, and may have it no more.
+    let bare = world.projects().join("bare.git");
+    let path = bare.display().to_string();
+    git(&shop, &["init", "--quiet", "--bare", &path]);
+    git(&shop, &["remote", "add", "bare", &path]);
+    git(&shop, &["push", "--quiet", "bare", "main:work"]);
+    git(&bare, &["update-ref", "-d", "refs/heads/work"]);
+    assert_eq!(count("~/projects/shop"), 1);
+    git(&shop, &["remote", "remove", "bare"]);
+    // A copy of one there names what that has on no host, and no more.
     git(&shop, &["remote", "remove", "away"]);
     let copy = world.projects().join("copy");
     let (from, to) = (shop.display().to_string(), copy.display().to_string());
     git(&shop, &["clone", "--quiet", &from, &to]);
-    assert_eq!((count("~/projects/shop"), count("~/projects/copy")), (1, 0));
-    // Not when each has the other's.
+    assert_eq!((count("~/projects/shop"), count("~/projects/copy")), (1, 1));
+    // And when each has the other's.
     git(&shop, &["remote", "add", "copy", "../copy"]);
     git(&shop, &["fetch", "--quiet", "copy"]);
-    assert_eq!(count("~/projects/shop"), 1);
-    assert!(count("~/projects/copy") > 0);
+    assert_eq!((count("~/projects/shop"), count("~/projects/copy")), (1, 1));
     std::fs::remove_dir_all(&shop).unwrap();
     assert!(count("~/projects/copy") > 0);
 }
@@ -1260,6 +1281,70 @@ fn a_repository_in_a_projects_folder_runs_nothing() {
     let (_, loose) = beside.first_key_value().unwrap();
     assert_eq!(loose.changes.values().sum::<usize>(), 1, "{loose:?}");
     assert_eq!((loose.unread.as_ref(), ran.exists()), (None, false));
+    // Nor a filter of the owner's, which may do as that repository's config says.
+    let global = world.repo.with_file_name("global");
+    let path = global.display().to_string();
+    git(
+        &world.repo,
+        &["config", "--file", &path, "filter.own.clean", &run],
+    );
+    std::fs::write(library.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    let read = |folder: &Path| {
+        let mut read = folder_command(folder, BESIDE_TIME);
+        read.env("GIT_CONFIG_GLOBAL", &global);
+        answer_within(read, FOLDER_TIME).unwrap()
+    };
+    let beside = read(&world.repo).1.unwrap();
+    let (_, loose) = beside.first_key_value().unwrap();
+    assert_eq!(loose.changes.values().sum::<usize>(), 2, "{loose:?}");
+    assert_eq!((loose.unread.as_ref(), ran.exists()), (None, false));
+    // The project's own is the owner's, and keeps them.
+    std::fs::write(world.repo.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    std::fs::write(world.repo.join("a.txt"), "c\n").unwrap();
+    read(&world.repo).0.unwrap();
+    assert!(ran.exists());
+    // A clone left half made there is no project's.
+    std::fs::remove_file(&ran).unwrap();
+    let folder = world.repo.with_file_name("cut");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::rename(&library, folder.join(".vendetta-clone.whole")).unwrap();
+    assert!(read(&folder).0.is_err());
+    assert!(!ran.exists());
+}
+
+/// Nor does one that never answers keep the owner from removing the project.
+#[test]
+fn a_repository_that_never_answers_is_named() {
+    let world = World::new();
+    let repo = std::fs::canonicalize(&world.repo).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), "deps\n").unwrap();
+    let pipe = |file: &Path| {
+        std::fs::remove_file(file).unwrap();
+        let made = Command::new("mkfifo").arg(file).status().unwrap();
+        assert!(made.success());
+    };
+    for name in ["lib", "pipe"] {
+        repository(&repo.join("deps").join(name));
+    }
+    pipe(&repo.join("deps/pipe/.git/config"));
+    let read = |seconds: &str, limit| {
+        let limit = Duration::from_secs(limit);
+        answer_within(folder_command(&repo, seconds), limit)
+    };
+    let (itself, beside) = read("4", 60).unwrap();
+    assert!(itself.unwrap().is_some());
+    let beside = beside.unwrap();
+    let of = |name: &str| &beside[&repo.join("deps").join(name).display().to_string()];
+    assert_eq!(
+        (of("lib").unpushed_beside, of("lib").unread.as_ref()),
+        (1, None)
+    );
+    assert_eq!(of("pipe").unread.as_deref(), Some("it takes too long"));
+    // The project's own.
+    pipe(&repo.join(".git/config"));
+    let started = std::time::Instant::now();
+    assert!(read("4", 2).is_err());
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 /// The log of where they were made went with the worktree.

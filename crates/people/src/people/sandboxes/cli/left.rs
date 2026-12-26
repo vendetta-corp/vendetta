@@ -5,11 +5,11 @@
 use super::super::{
     Sandbox,
     clone::{self, All, At, Beside, Loose, lacking, owner_git as git, unknown_heads},
-    container::{plural, run as checked},
-    provisioner::{Container, Status},
+    container::plural,
+    provisioner::{Container, DEADLINE, Status},
 };
 use super::{Sandboxes, lifecycle::owns_volume};
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use std::path::Path;
 
 /// What the sandbox holds, `all` of it or its clone's branches alone: read in
@@ -69,7 +69,11 @@ pub(crate) fn unfetched_here(sandbox: &Sandbox) -> Result<Vec<String>> {
         "--heads",
         &clone,
     ]);
-    let heads = checked(remote, "Listing the sandbox's branches")?;
+    // What answers is the sandbox's own, and may never.
+    let what = "Listing the sandbox's branches";
+    let heads = vendetta_provision::bounded_whole(remote, DEADLINE)
+        .with_context(|| what.to_owned())?
+        .checked(what)?;
     unknown_heads(&sandbox.repo, &heads)
 }
 
@@ -276,10 +280,6 @@ impl Left {
                 agreed: None,
             });
         }
-        // Which ones it had time for differs from one reading to the next: the
-        // consent is then to all of them.
-        let late = (self.beside.values()).any(|loose| loose.unread.as_deref() == Some(clone::LATE));
-        let first = losses.len();
         for (name, loose) in &self.beside {
             let one = Self {
                 loose: loose.clone(),
@@ -290,12 +290,6 @@ impl Left {
             } else {
                 one.losses(&format!("{place}'s {name}"))
             });
-        }
-        if late {
-            let all = format!("In {place}'s other folders, not all read");
-            for loss in &mut losses[first..] {
-                loss.agreed = loss.agreed.is_some().then(|| all.clone());
-            }
         }
         losses
     }

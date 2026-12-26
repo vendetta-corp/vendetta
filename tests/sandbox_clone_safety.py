@@ -565,7 +565,7 @@ def other_repositories_count_as_the_clone_does(world):
     beside, chat = (f'/home/agent/.local/share/{folder}' for folder in ('projects', 'vendetta/chats/2026-12-01-a'))
     said = ("'s clone/deps/lib, 1 commit not pushed would be lost",
             "'s ~/projects/shop, 1 change not committed and 1 commit not pushed would be lost",
-            "'s chats/2026-12-01-a/shop, 1 commit not pushed would be lost")
+            "'s chats/2026-12-01-a/shop, 2 commits not pushed would be lost")
     files = ("'s ~/projects/notes, 1 file in no repository goes too", "'s chats, 1 file in no repository goes too")
 
     def named(texts):
@@ -586,7 +586,9 @@ def other_repositories_count_as_the_clone_does(world):
         world.sandbox('remove', demo.name)
         demo.refused_purge(*said)
         world.sandbox('create', demo.name)
-        # Pushed, and their own remotes have all of it.
+        # Pushed, and a host's remotes have all of it.
+        demo.inside(f'git -C {beside}/shop remote add origin https://example.com/shop.git && '
+                    f'git -C {chat}/shop remote set-url origin https://example.com/shop.git')
         demo.inside(f'rm -rf deps {beside}/shop/new && git -C {beside}/shop update-ref refs/remotes/origin/main main && '
                     f'git -C {chat}/shop update-ref refs/remotes/origin/main main')
         plan = demo.plan()

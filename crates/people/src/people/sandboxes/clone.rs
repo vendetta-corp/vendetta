@@ -81,7 +81,8 @@ const READ: &str = r#"cd "$1" && here=$(pwd -P) || exit 1
 export GIT_CEILING_DIRECTORIES="${here%/*}" LC_ALL=C
 if [ -z "$3" ] && ! [ -e .git ]; then
   t=.vendetta-clone.whole
-  if [ -e "$t" ]; then
+  # The owner's git reads none a sandbox left half made.
+  if [ "$2" != folder ] && [ -e "$t" ]; then
     there=$(git --git-dir="$t/.git" --work-tree=. --no-optional-locks status --porcelain) || exit 1
     other=$(printf "%s\n" "$there" | grep -vxE -e "" -e " D .*" -e "[?]{2} (lost[+]found|[.]vendetta-clone([.]whole)?)/")
   else
@@ -106,57 +107,74 @@ root=$own kept=--remotes; [ -z "$3" ] || root=
 repo() { git --git-dir=. --work-tree=. "$@"; }
 # Its refs are files here, and some gits ask which is meant.
 commits() { kind=$1; shift; listed "$kind %H" "$@"; }
-# Nothing counts as pushed to a remote of $astray.
+# A commit counts as pushed when a remote that stays can have it: --remotes is what is known here of those.
 listed() {
   format=$1; shift
   for arg; do
     shift
-    [ "$arg" != --remotes ] || for name in $astray; do set -- "$@" "--exclude=$name/*"; done
-    set -- "$@" "$arg"
+    if [ "$arg" = --remotes ]; then set -- "$@" $theirs $lent; else set -- "$@" "$arg"; fi
   done
   repo rev-list --no-commit-header --format="$format" "$@" --
 }
-# Each remote at a path that the git folder $1 has, with that path, but the owner's repository, which is asked itself.
-paths() {
-  git --git-dir="$1" config --get-regexp "^remote[.].*[.](push)?url$" | while read -r name url; do
-    case $url in
-      "" | "${owner:--}") continue ;;
-      file://*) url=${url#file://} ;;
-      *://*) continue ;;
-      *:*) case ${url%%:*} in */*) ;; *) continue ;; esac ;;
-    esac
-    name=${name#remote.}
-    printf "%s %s\n" "${name%.*}" "$url"
-  done
-}
-# Those of the git folder this is in that may go too, or are gone: only one outside a project's folder stays, and one
-# that is read itself, and has no such remote in turn, names what it has.
-strays() {
-  paths . | while read -r name url; do
-    case $url in /*) ;; *) url=./$url ;; esac
-    case $PWD in */.git) from=.. ;; *) from=. ;; esac
-    if p=$(cd "$from" && cd "$url" 2> /dev/null && pwd -P); then
-      d=$p; [ ! -e "$p/.git" ] || d=$p/.git
-      if git --git-dir="$d" rev-parse --git-dir > /dev/null 2>&1; then
+# Of each remote of the git folder $1, the names its branches get here: `far GLOB` for one that stays, `near GLOB` for one
+# at a path that goes too, or is gone, and `goes FOLDER` where that is read itself. The owner's repository stays.
+remotes() {
+  from=${1%/.git}
+  git --git-dir="$1" --work-tree=. remote | while IFS= read -r name; do
+    kind=far
+    urls=$(git --git-dir="$1" --work-tree=. remote get-url --all -- "$name" 2> /dev/null
+      git --git-dir="$1" --work-tree=. remote get-url --push --all -- "$name" 2> /dev/null)
+    while IFS= read -r url; do
+      case $url in
+        "") kind=near; continue ;;
+        "${owner:--}") continue ;;
+        file://*) url=${url#file://} ;;
+        *://*) continue ;;
+        *:*) case ${url%%:*} in */*) ;; *) continue ;; esac ;;
+      esac
+      case $url in /*) ;; *) url=$from/$url ;; esac
+      d=$(cd "$url" 2> /dev/null && pwd -P) || d=
+      p=$d; [ ! -e "$p/.git" ] || d=$p/.git
+      if [ -n "$p" ] && git --git-dir="$d" --work-tree=. rev-parse --git-dir > /dev/null 2>&1; then
         case $p/ in
-          "${whole:-$here}"/* | "${share:--}"/projects/* | "${share:--}"/vendetta/chats/*) [ -n "$(paths "$d")" ] || continue ;;
+          "${whole:-$here}"/* | "${share:--}"/projects/* | "${share:--}"/vendetta/chats/*) printf "goes %s\n" "$d" ;;
           *) [ "$what" != folder ] || continue ;;
         esac
       fi
-    fi
-    printf "%s\n" "$name"
+      kind=near
+    done <<LIST
+$urls
+LIST
+    git --git-dir="$1" --work-tree=. config --get-all "remote.$name.fetch" | sed -n "s,^[^:]*:refs/remotes/,$kind ,p"
   done
+}
+# The options that name what $1, an answer of that, knows of the remotes that stay.
+staying() {
+  near=$(printf "%s\n" "$1" | sed -n "s/^near //p")
+  [ "$what" != folder ] || near="$near sandbox/* sandbox-kept/*"
+  for glob in $(printf "%s\n" "$1" | sed -n "s/^far //p"); do
+    [ -z "$near" ] || printf -- "--exclude=%s\n" $near
+    # Without one of its own git would add a "/*".
+    case $glob in *"*"*) ;; *) start=${glob%?} glob="${start}[${glob#"$start"}]" ;; esac
+    printf -- "--remotes=%s\n" "$glob"
+  done
+}
+# What the repository in $1, which goes too, has from those of its own.
+lends() {
+  options=$(staying "$(remotes "$1")")
+  [ -z "$options" ] || git --git-dir="$1" --work-tree=. rev-parse $options
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
-# In a project's folder this is the owner's git: it runs no filter that another repository there brings.
+# In a project's folder this is the owner's git: for another repository there it runs no filter, the owner's neither, as
+# one may do what that repository's own config says.
 tame() {
   [ "$what" = folder ] || return 0
   [ -z "$root" ] || [ "$(git -C "$at" rev-parse --path-format=absolute --git-common-dir)" != "${own%/worktrees/*}" ] || return 0
   n=${GIT_CONFIG_COUNT:-0}
-  filters=$(git -C "$at" config --show-scope --name-only --get-regexp "^filter[.]")
-  while read -r scope key; do
-    case $scope in local | worktree) ;; *) continue ;; esac
+  filters=$(git -C "$at" config --name-only --get-regexp "^filter[.]") || [ "$?" = 1 ] || return 1
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
     for set in clean= process= required=false; do
       export "GIT_CONFIG_KEY_$n=${key%.*}.${set%%=*}" "GIT_CONFIG_VALUE_$n=${set#*=}"
       n=$((n + 1))
@@ -177,17 +195,22 @@ changes() {
   done <<LIST
 $trees
 LIST
-  s=$(tame; git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
+  s=$(tame && git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
   count "$s" "$at"
 }
 # Each repository in the git folder $1, the submodules' it keeps too, and each worktree of theirs: all have a HEAD.
 repositories() (
+  set -f
   heads=$(find "$1" ! -type d -name HEAD) || exit 1
   [ -n "$heads" ] || unreadable "$1"
   while IFS= read -r g; do
     case $g in "$1"/HEAD | "$1"/*/HEAD) g=${g%/HEAD} ;; *) exit 1 ;; esac
     cd "$g" || exit 1
-    astray=$(strays | tr "\n" " ")
+    known=$(remotes "$g" 2> /dev/null)
+    theirs=$(staying "$known")
+    # Not more than a program's arguments may be: less of it only names more.
+    lent=$(printf "%s\n" "$known" | sed -n "s/^goes //p" | while IFS= read -r d; do lends "$d"; done | sort -u \
+      | head -n 500 | repo cat-file --batch-check="%(objectname)" 2> /dev/null | grep -v missing)
     if [ -f gitdir ]; then
       sound repo && t=$(cat gitdir) && t=${t%/.git} || exit 1
       if [ "$g" = "$own" ]; then
@@ -202,7 +225,7 @@ repositories() (
       else
         if [ "$g" = "$root" ]; then
           commits unpushed --exclude="refs/[!h]*" --all --remotes=sandbox --remotes=sandbox-kept \
-            --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes
+            --not --remotes
         else
           # Its tags came with it, and so did a commit that was fetched by name, but from a path: that may go too.
           fetched=$(sed -n "/[	 ]file:/d
@@ -214,15 +237,14 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
         # What a tag alone has came with it too, but for what a HEAD's log has at the commit's own time: that was
         # made here.
         tagged=$(listed "%H %ct" \
-          --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes) || exit 1
+          --tags --not --remotes) || exit 1
         {
-          sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
+          set +f; sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
           printf "%s\n" "$tagged"
         } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
         # None came with one that was made here, nor with a bare one without worktrees: a copy, or pushed to.
-        some=; for name in $(repo remote); do case " $astray" in *" $name "*) ;; *) some=1 ;; esac; done
-        [ -n "$some" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
-          || commits unpushed --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes || exit 1
+        [ -n "$theirs" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
+          || commits unpushed --tags --not --remotes || exit 1
       fi
       if repo rev-parse --quiet --verify refs/stash > /dev/null; then
         some=$(commits stash --walk-reflogs refs/stash) || exit 1
@@ -293,7 +315,10 @@ said="none${nl}end" code=0
 printf "%s\n\nbeside %s\n" "$said" "$code"
 [ -n "$3" ] || { echo end; exit 0; }
 # Not every system that has a project's own folder has these.
-command -v timeout > /dev/null || timeout() { shift; "$@"; }
+command -v timeout > /dev/null || timeout() {
+  perl -e '$t = shift; $p = fork; defined $p or exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm $t; waitpid $p, 0; exit($? >> 8 || ($? ? 1 : 0))' "$@"
+}
 closed="-type d ( ! -readable -o ! -executable ) -prune"
 if find / -prune -readable > /dev/null 2>&1; then closed="-ignore_readdir_race $closed"; else closed=; fi
 # A program in what is left of the time.
@@ -346,7 +371,7 @@ while IFS= read -r g; do
   if [ "$k" = b ]; then
     # One in the files of the repository around it, which says what changed in them.
     ! within git --literal-pathspecs -C "${t%/*}" ls-files --error-unmatch "./${t##*/}/HEAD" > /dev/null 2>&1 || continue
-  else own=$(git --git-dir="$g" rev-parse --is-bare-repository --absolute-git-dir 2> /dev/null) || own=
+  else own=$(within git --git-dir="$g" rev-parse --is-bare-repository --absolute-git-dir 2> /dev/null) || own=
   fi
   # What is around a bare one is in no repository.
   case $own in true*) ;; *) inside="$inside$nl//$t/" ;; esac
@@ -378,11 +403,12 @@ LIST
   case $t in //*) say "other folders" "$(why "${t#//}")" ;; *) say "$t" "files $n" ;; esac
 done
 echo end"#;
-/// Why [`ALL`] did not read what it had no time for.
-pub(crate) const LATE: &str = "it takes too long";
 /// How long [`ALL`] reads, from its start: a little less than a call to a
 /// running sandbox may take.
 const BESIDE_TIME: &str = "25";
+/// How long a project's own folder may take, all of it: what it reads there may
+/// never answer, as a pipe or a dead mount does not.
+const FOLDER_TIME: Duration = Duration::from_secs(40);
 
 /// The bundle of its branches on stdout, its length last on stderr; exit 3,
 /// alone, says it has none.
@@ -631,20 +657,26 @@ pub(crate) fn read_folder(folder: &Path) -> Result<All> {
     if !folder.try_exists()? {
         return Ok((Ok(None), Ok(Beside::new())));
     }
+    answer_within(folder_command(folder, BESIDE_TIME), FOLDER_TIME)
+}
+
+/// [`ALL`] on a project's own `folder`, `seconds` long.
+fn folder_command(folder: &Path, seconds: &str) -> Command {
     let mut read = owners("/bin/sh");
     read.args(["-c", ALL, "sh", READ]).arg(folder);
+    read.args(["folder", "", seconds]);
     read.env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_CONFIG_COUNT", "2")
         .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
         .env("GIT_CONFIG_VALUE_0", "false")
         .env("GIT_CONFIG_KEY_1", "core.hooksPath")
         .env("GIT_CONFIG_VALUE_1", "/dev/null");
-    let ran = read.args(["folder", "", BESIDE_TIME]).output()?;
-    answers(Output {
-        code: ran.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
-    })
+    read
+}
+
+/// Its answers, all it started ended past `deadline`.
+fn answer_within(read: Command, deadline: Duration) -> Result<All> {
+    answers(vendetta_provision::bounded_whole(read, deadline)?)
 }
 
 /// [`READ`]'s answer. One cut short, wherever that is, is an error.

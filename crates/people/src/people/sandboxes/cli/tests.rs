@@ -474,24 +474,25 @@ fn a_purge_names_what_is_beside_the_clone() {
         ),
         "{refused}"
     );
-    // Which it had no time for is another one each time, and the consent the same.
+    // One it had no time for is asked about by its name, and so is work in one that was read.
     let agreed = |left: &Left| {
-        let mut agreed: Vec<_> = (left.losses("demo").into_iter())
+        (left.losses("demo").into_iter())
             .filter_map(|loss| loss.agreed)
-            .collect();
-        agreed.dedup();
-        agreed
+            .collect::<Vec<_>>()
     };
-    let unread = || Loose {
-        unread: Some(super::super::clone::LATE.to_owned()),
-        ..Loose::default()
+    let late = |name, count| {
+        let unread = Loose {
+            unread: Some("it takes too long".to_owned()),
+            ..Loose::default()
+        };
+        agreed(&with(vec![
+            ("~/projects/a", changes(count)),
+            (name, unread),
+        ]))
     };
-    let other = with(vec![
-        ("~/projects/a", changes(2)),
-        ("~/projects/b", unread()),
-    ]);
-    assert_eq!(agreed(&all), agreed(&other));
-    assert_eq!(agreed(&other).len(), 1);
+    assert_eq!(late("~/projects/b", 1), late("~/projects/b", 1));
+    assert_ne!(late("~/projects/b", 1), late("~/projects/c", 1));
+    assert_ne!(late("~/projects/b", 1), late("~/projects/b", 2));
     // No text of a sandbox's reaches the terminal as it came.
     let mut failed = Left::default();
     failed.missed("changes", &anyhow::anyhow!("in \u{1b}[2Ja\u{9b}b"));
