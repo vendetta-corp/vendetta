@@ -24,7 +24,8 @@ jobs:
         run: |
           .github/scripts/retry sudo apt-get update -q
           sudo apt-get install -yq clang pkg-config libasound2-dev libpipewire-0.3-dev
-          .github/scripts/retry sh -c 'curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"'
+          .github/scripts/retry curl -LsSf -o /tmp/nextest.tar.gz https://get.nexte.st/latest/linux
+          tar xzf /tmp/nextest.tar.gz -C "$HOME/.cargo/bin"
       # references.yml's, which main keeps filled. Its key holds every CARGO_ variable: the same ones here.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         env: { CARGO_TERM_COLOR: always }

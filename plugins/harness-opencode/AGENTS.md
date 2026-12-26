@@ -23,5 +23,4 @@ The owner's rules: change them only when asked; add new ones here.
 ## Validation
 
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/opencode.test.ts`;
-`cargo test -p vendetta-harness-opencode`. Integration tests (`tests/opencode_unblock.py`)
-run at Deploy, not in the gate: run them by hand when you change this.
+`cargo test -p vendetta-harness-opencode`.

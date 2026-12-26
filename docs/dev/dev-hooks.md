@@ -10,9 +10,7 @@ This repository's own hooks for the agents working in it. One checker,
 
 ## Behavior to preserve
 
-- Build and test commands (`cargo build|check|test|nextest|clippy|run|bench|doc`,
-  `python3 tests/NAME.py` except `tests/run.py`, `bun test`, `bun run test|e2e`, playwright,
-  `ios/scripts/isim-*.sh|kit-test.sh`) are refused unless their step starts with `tests/slot` or the
+- Build and test commands are refused unless their step starts with `tests/slot` or the
   hook runs inside a slot (`VENDETTA_IN_SLICE`). Only a step's command word counts, never a word in
   another command's arguments. The refusal's text is the instruction. It holds for the owner's Claude too.
 - So is an `rm` Claude asks about even in bypass mode: a relative glob after `cd`, or a path an

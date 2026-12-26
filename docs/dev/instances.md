@@ -18,6 +18,5 @@ A test may run a host and its sandbox's worker, or a coordinator and its workers
 ## Time
 
 - A product pace or delay is `vendetta_protocol::timer(NAME, real)` (`VENDETTA_TEST_<NAME>_MS` overrides, else scaled); an unnamed pace is `scaled(real)`. A deadline (how long something may take) is `deadline(NAME, real)`: never scaled, since work under load does not speed up.
-- Scaled time never goes below `SCALED_FLOOR` (20 ms).
 - World runs at `world::TIME_SCALE` (0.05). Configured durations (`idle_timeout`, `[teams]` windows) are never scaled: a test sets short ones.
 - A test waits on what it checks (`world::wait`); it sleeps only to show nothing happens, for a span named after the timer it outlasts.

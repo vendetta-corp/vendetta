@@ -7,8 +7,7 @@
 ## Rules
 
 - Post-start only: neither the events nor the plugin change what an agent runs. Never wrap
-  the launch command (`systemd-run --scope` broke `NAME=value` launches, Kitty's tab titles,
-  and team lookups).
+  the launch command.
 - A plugin never holds up a launch: events come from the worker's scan after the process
   runs, and a plugin's failure only leaves an agent outside a scope.
 - Events are only for this host's processes whose pid and start time still match; one missing

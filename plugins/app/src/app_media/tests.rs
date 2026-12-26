@@ -119,6 +119,7 @@ fn server_within(bytes: &'static [u8], bounds: Bounds) -> Server {
                         _ => Found::Missing,
                     },
                     |token| token == "good",
+                    |sent| crate::origin::Pages::at(["https://web.example"]).judge(sent),
                 );
                 let _ = ending.send(served);
             });
@@ -180,6 +181,52 @@ fn downloads_are_asked_by_query_and_named_safely() {
     assert_eq!(
         attachment("Видео.mov"),
         "attachment; filename=\"_____.mov\"; filename*=UTF-8''%D0%92%D0%B8%D0%B4%D0%B5%D0%BE.mov"
+    );
+}
+
+#[test]
+fn only_an_allowed_page_reads_the_bytes() {
+    let server = server(BYTES);
+    let ask = |headers: &str| {
+        format!("GET /media/good/v.mp4 HTTP/1.1\r\nHost: 127.0.0.1:8743\r\n{headers}\r\n")
+    };
+    let web = ask("Range: bytes=2-3\r\nOrigin: https://web.example\r\n");
+    let own = ask("Origin: http://127.0.0.1:8743\r\n");
+    let player = ask("");
+    let other = ask("Origin: https://web.example.com\r\n");
+    let null = ask("Origin: null\r\n");
+    let gone = "GET /media/gone/v.mp4 HTTP/1.1\r\nOrigin: https://web.example\r\n\r\n";
+    let answers = exchange(&server, &[&web, &own, &player, &other, &null, gone]);
+    let shown: Vec<(&str, Option<&str>, &[u8])> = answers
+        .iter()
+        .map(|(head, body)| {
+            assert_eq!(head.matches("Vary: Origin\r\n").count(), 1, "{head}");
+            let allow = "Access-Control-Allow-Origin: ";
+            (
+                &head[9..12],
+                head.lines().find_map(|line| line.strip_prefix(allow)),
+                body.as_slice(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("206", Some("https://web.example"), &BYTES[2..4]),
+            ("200", Some("http://127.0.0.1:8743"), BYTES),
+            ("200", None, BYTES),
+            ("403", None, b""),
+            ("403", None, b""),
+            ("410", Some("https://web.example"), b""),
+        ]
+    );
+    // How a kept copy knows where a part goes.
+    assert!(
+        answers[0]
+            .0
+            .contains("Access-Control-Expose-Headers: Content-Range\r\n"),
+        "{}",
+        answers[0].0
     );
 }
 

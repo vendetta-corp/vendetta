@@ -125,6 +125,8 @@ struct Admin {
     inherited: toml::Table,
     /// The plugin serving the apps, whose `app` table holds a person's endpoint.
     apps: String,
+    /// Its `web_address`, as the admin's own endpoint takes it.
+    web_address: Option<String>,
 }
 
 impl Admin {
@@ -135,8 +137,15 @@ impl Admin {
             "A person's Vendetta has no people of its own"
         );
         let inherited = inherited_settings();
+        let apps = vendetta_plugins::apps_plugin(&loaded.plugins).to_owned();
+        let web_address = loaded
+            .plugins
+            .get(&apps)
+            .and_then(|plugin| plugin.settings::<toml::Table>().ok())
+            .and_then(|table| Some(table.get("web_address")?.as_str()?.to_owned()));
         Ok(Admin {
-            apps: vendetta_plugins::apps_plugin(&loaded.plugins).to_owned(),
+            apps,
+            web_address,
             config,
             sandboxes: loaded.sandboxes,
             people: loaded.people,
@@ -290,6 +299,7 @@ impl Layout {
             limits: &admin.people,
             inherited: &admin.inherited,
             apps: &admin.apps,
+            web_address: admin.web_address.as_deref(),
             master,
         }
     }

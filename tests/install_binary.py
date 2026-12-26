@@ -328,6 +328,31 @@ def listed_units():
         assert f"<string>{env['PATH']}</string>" in broker and "<key>Disabled</key><true/>" in broker, broker
         assert not any(path.suffix == ".service" for path in (home / "Library/LaunchAgents").iterdir())
         assert "enable" not in log.read_text() and "start" not in log.read_text(), log.read_text()
+
+        # A deploy writes the coordinator's agent anew. The one before takes 30 s to go: `print`
+        # finds it 300 times, a tenth of a second apart.
+        jobs = root / "launchctl.log"
+        script = ('source "$1"; sleep() { :; }; launchctl() { echo "$1" >>"$JOBS"; '
+                  '[[ "$1" != print ]] || (( $(grep -c print "$JOBS") <= 300 )); }; '
+                  'install_launch_agent coordinator')
+        result = subprocess.run(["bash", "-c", script, "install-agent", str(ROOT / "install.sh")],
+                                cwd=ROOT, env={**env, "JOBS": str(jobs)}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert jobs.read_text().split() == ["bootout", *["print"] * 301, "bootstrap"], jobs.read_text()
+        limit = "<key>ExitTimeOut</key><integer>35</integer>"
+        written = (home / "Library/LaunchAgents/dev.vendetta.coordinator.plist").read_text()
+        assert limit in plist and limit in written, written
+
+        # One that does not start is told to the caller, in a list too, where set -e does not count.
+        for fails, said in ((1, "started"), (2, "failed")):
+            jobs.unlink()
+            script = ('source "$1"; sleep() { :; }; launchctl() { echo "$1" >>"$JOBS"; [[ "$1" != print ]] || return 1; '
+                      f'[[ "$1" != bootstrap ]] || (( $(grep -c bootstrap "$JOBS") > {fails} )); }}; '
+                      'install_launch_agent coordinator >/dev/null && echo started || echo failed')
+            result = subprocess.run(["bash", "-c", script, "install-agent", str(ROOT / "install.sh")],
+                                    cwd=ROOT, env={**env, "JOBS": str(jobs)}, capture_output=True, text=True)
+            assert result.stdout.split() == [said], (fails, result.stdout, result.stderr)
+            assert jobs.read_text().split() == ["bootout", "print", "bootstrap", "bootstrap"], jobs.read_text()
     print("PASS: install_units places the notify and coordinator units (PATH captured) or the disabled launchd agents, keeps existing ones, starts none")
 
 

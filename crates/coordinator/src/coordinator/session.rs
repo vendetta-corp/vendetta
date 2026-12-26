@@ -33,7 +33,7 @@ fn next_tick() -> Instant {
     // Shorter only where a test says so, not with its time scale: every link pays for it.
     let (epoch, tick) = *CLOCK.get_or_init(|| {
         let tick = vendetta_protocol::deadline("COORDINATOR_TICK", TICK);
-        (Instant::now(), tick)
+        (Instant::now(), tick.clamp(Duration::from_millis(1), TICK))
     });
     let ticks = epoch.elapsed().as_nanos() / tick.as_nanos() + 1;
     epoch + tick * u32::try_from(ticks).unwrap_or(u32::MAX)
@@ -501,5 +501,18 @@ impl Told {
             link.send(&Line::Other(Own::Installs(installs)))?;
         }
         Ok(stopping().is_none() && coordinator.registry.holds(id, at.session))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tick_of_no_time_is_the_shortest() {
+        // SAFETY: each test runs in a process of its own, set before its threads.
+        unsafe { std::env::set_var("VENDETTA_TEST_COORDINATOR_TICK_MS", "0") };
+        let asked = Instant::now();
+        assert!(next_tick() > asked);
     }
 }
