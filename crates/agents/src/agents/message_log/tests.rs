@@ -430,13 +430,13 @@ fn a_full_disk_stops_the_reading_and_not_the_deleting() {
     forget(&[conversation]);
     // Nothing is due, so it rests.
     assert!(full.step().unwrap() > Duration::from_secs(1));
-    assert!(matches!(full.log.chat(&known), Err(Error::Gone)));
+    assert!(matches!(full.log().chat(&known), Err(Error::Gone)));
     drop(full);
 
     let mut roomy = keeper(0);
     Desk::until_idle(&mut roomy);
     let chat = &roomy.chats[&("fixture".to_owned(), "listed".to_owned())];
-    assert_eq!(roomy.log.page(&chat.id, None, 9).unwrap().rows.len(), 2);
+    assert_eq!(roomy.log().page(&chat.id, None, 9).unwrap().rows.len(), 2);
 
     // A later start, with nothing new, compares nothing again.
     drop(roomy);

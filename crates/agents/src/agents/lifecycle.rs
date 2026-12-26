@@ -261,7 +261,8 @@ pub fn recover_prepared(directory: &Path, request: &Request) -> Result<bool> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing state parent"))?
         .join("history");
-    crate::agents::history::delete_from(&history, &entry)?;
+    let gone = crate::agents::history::delete_from(&history, &entry)?;
+    crate::agents::message_log::forget(&gone);
     match transition(directory, &request.id, State::Prepared, State::Ready) {
         Ok(()) => Ok(true),
         Err(error) => {

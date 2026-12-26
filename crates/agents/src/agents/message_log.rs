@@ -114,7 +114,7 @@ pub fn start() -> std::io::Result<()> {
                     Ok(keeper) => keeper,
                     Err(error) => {
                         tell_once(&mut told, &error);
-                        std::thread::sleep(AGAIN);
+                        std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
                         continue;
                     }
                 };
@@ -130,7 +130,7 @@ pub fn start() -> std::io::Result<()> {
                 tell_once(&mut told, &error);
                 // Opened again, it is as its last whole write left it.
                 drop(keeper);
-                std::thread::sleep(AGAIN);
+                std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
             }
         })
         .map(drop)
@@ -291,13 +291,13 @@ impl Keeper {
         if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
-            self.next_look = now + LOOK;
+            self.next_look = now + vendetta_protocol::timer("MESSAGE_LOG_LOOK", LOOK);
             self.look(|target| target.live);
         }
         // Too little room: the transcripts wait, and deletions keep theirs.
         let next = self.queue.front().cloned();
         if let Some(key) = next
-            && self.log.has_room()?
+            && self.log().has_room()?
         {
             let harness = harness_link::link(&key.0);
             let more = match &harness {
@@ -349,8 +349,8 @@ impl Keeper {
 
     /// Lists the conversations the history holds: a deleted one is in none.
     fn list(&mut self, now: Instant) -> Result<(), Error> {
-        self.next_list = now + LIST;
-        self.next_look = now + LOOK;
+        self.next_list = now + vendetta_protocol::timer("MESSAGE_LOG_LIST", LIST);
+        self.next_look = now + vendetta_protocol::timer("MESSAGE_LOG_LOOK", LOOK);
         watch_disk();
         let all = now >= self.next_list_all;
         let mut before = BTreeMap::new();
@@ -645,7 +645,8 @@ impl Keeper {
             return Ok(());
         }
         self.checked.insert(key.clone(), Instant::now());
-        match check::compare(&self.log(), &chat.id, &apps)? {
+        let difference = check::compare(&self.log(), &chat.id, &apps)?;
+        match difference {
             None => {
                 self.differing.remove(key);
             }

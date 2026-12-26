@@ -1239,6 +1239,45 @@ fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
     assert!(deleted(dir.path()).unwrap().is_empty());
 }
 
+/// `/clear` starts another conversation in the same process: the history forgets both together, so
+/// the deletion names both, but not one that another process has.
+#[test]
+fn a_deletion_names_the_conversations_its_process_left_behind() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut last = entry();
+    let mut names = Vec::new();
+    for (n, session) in ["cleared", "resumed-elsewhere", "last"].iter().enumerate() {
+        last.session_id = (*session).into();
+        last.updated_ms += 1;
+        let mut journal = vec![last.clone()];
+        if n == 1 {
+            let mut other = last.clone();
+            other.pid -= 1;
+            other.process_start = "100".into();
+            journal.push(other);
+        }
+        fs::write(
+            dir.path().join(format!("{n}.json")),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+        names.push(vendetta_protocol::conversation_key(
+            "",
+            &last.provider,
+            last.pid,
+            &last.process_start,
+            session,
+        ));
+    }
+    last.exited = true;
+    let gone = delete_from(dir.path(), &last).unwrap();
+    assert_eq!(gone.len(), 2);
+    assert!(gone.contains(&names[0]) && gone.contains(&names[2]));
+    let deleted =
+        |session: &str| conversation_deleted_in(dir.path(), &last.provider, session).unwrap();
+    assert!(deleted("cleared") && deleted("last") && !deleted("resumed-elsewhere"));
+}
+
 #[test]
 fn deleted_conversations_are_known_by_provider_and_session() {
     let dir = vendetta_layers_testing::tempdir().unwrap();

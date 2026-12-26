@@ -4655,6 +4655,7 @@ dependencies = [
  "vendetta-link",
  "vendetta-list-order",
  "vendetta-media",
+ "vendetta-message-log",
  "vendetta-people",
  "vendetta-plugins",
  "vendetta-projects",
