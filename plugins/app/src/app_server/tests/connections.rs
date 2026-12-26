@@ -45,6 +45,61 @@ fn a_request_another_worker_leaves_hanging_holds_no_other() {
     released.store(true, Ordering::Release);
 }
 
+/// Pins, names and settings have the last value the owner gave, also when an
+/// earlier change of theirs is slow or their phone went to sleep on it.
+#[test]
+fn one_devices_changes_run_in_the_order_they_were_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let held = Arc::new(Mutex::new(HashSet::from(["first"])));
+    let gate = held.clone();
+    let worker = Worker::serve(path.clone(), move |method, args| {
+        let name = args["name"].as_str().unwrap_or_default().to_owned();
+        while method == "project_set" && gate.lock().unwrap().contains(name.as_str()) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let set = |socket: &mut Client, name: &str| {
+        write(
+            socket,
+            json!({"type": "agents", "action": "project_set", "request": name,
+                   "args": {"id": "one", "name": name}}),
+        );
+    };
+    let begun = || -> Vec<String> {
+        let calls = worker.called("project_set");
+        let names = calls
+            .iter()
+            .map(|args| args["name"].as_str().unwrap().to_owned());
+        names.collect()
+    };
+    set(&mut socket, "first");
+    wait_for("the first change", || (begun().len() == 1).then_some(()));
+    set(&mut socket, "second");
+    // A read, and another device's change, wait for neither.
+    let (mut other, _, _) = pair(&fixture);
+    set(&mut other, "theirs");
+    assert_eq!(next_of(&mut other, "agents_result")["request"], "theirs");
+    write(
+        &mut socket,
+        json!({"type": "agents", "action": "project_colors", "request": "read", "args": {}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["request"], "read");
+    assert_eq!(begun(), ["first", "theirs"]);
+
+    // It runs also when the device is gone by the time it may.
+    drop(socket);
+    wait_for("the device to be gone", || {
+        (fixture.hub.lock().open.len() == 1).then_some(())
+    });
+    held.lock().unwrap().clear();
+    wait_for("the second change", || (begun().len() == 3).then_some(()));
+    assert_eq!(begun(), ["first", "theirs", "second"]);
+}
+
 #[test]
 fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     let (_directory, path, worker, released) = hanging();

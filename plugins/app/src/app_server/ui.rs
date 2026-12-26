@@ -10,7 +10,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use super::{
-    CALL_TIMEOUT, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
+    CALL_TIMEOUT, Shared, cached_bindings, client, overview_agent, put_away, resubscribe, spawn_in,
     spawn_reply,
 };
 use crate::app_wire as wire;
@@ -555,8 +555,14 @@ fn followable(on: &Value) -> Option<Value> {
 }
 
 /// `ui_action`: the node's action, sent to its plugin by the worker with
-/// the arguments the plugin published, and the chat it was chosen on.
-pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiAction) -> Result<()> {
+/// the arguments the plugin published, and the chat it was chosen on, after
+/// the device's earlier ones to that plugin.
+pub(crate) fn action(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    frame: wire::UiAction,
+) -> Result<()> {
     let request = word(frame.request.as_deref(), "request")?;
     let plugin = word(frame.plugin.as_deref(), "plugin")?;
     let node = frame
@@ -595,7 +601,8 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
     if let Some(fields) = typed_fields(context.fields.as_ref(), &multiline)? {
         typed.insert("fields".into(), fields);
     }
-    spawn_reply(shared, connection, move |shared| {
+    let lane = Some(format!("{device} {plugin}"));
+    spawn_in(shared, connection, lane, true, move |shared| {
         let mut reply = wire::UiActionResult {
             request,
             ..Default::default()

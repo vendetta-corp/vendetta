@@ -813,7 +813,11 @@ pub(super) fn handle_action(
             action: action.clone(),
         },
     )?;
-    let recorded = (device.to_owned(), request.clone());
+    let recorded = super::Recorded {
+        device: device.to_owned(),
+        id: request.clone(),
+        lane: super::commands::lane(device, kind, &action, args),
+    };
     let answer = command_request(
         shared,
         device,

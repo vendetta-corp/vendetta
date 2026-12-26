@@ -13,6 +13,7 @@ use std::sync::Arc;
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
+    device: &str,
     request: String,
     frame: wire::NotesRequest,
 ) -> Result<()> {
@@ -39,6 +40,7 @@ pub(super) fn request(
     spawn_request(
         shared,
         connection,
+        (call.0 != "chat_people").then(|| device.to_owned()),
         "notes",
         request,
         action,
