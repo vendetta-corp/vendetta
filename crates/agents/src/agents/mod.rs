@@ -3,6 +3,7 @@
 //! the `vendetta agent` CLI.
 
 pub mod above;
+pub mod after_escape;
 pub mod agent_cli;
 pub mod annotations;
 #[cfg(test)]

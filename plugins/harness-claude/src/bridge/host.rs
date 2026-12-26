@@ -733,6 +733,7 @@ impl Host {
                         .is_some_and(|text| text.trim_start().starts_with('/'));
                 let time = command_time(&command, slash);
                 let approval = command["approval_id"].as_str().map(str::to_owned);
+                let submit = submit || command["op"] == "type";
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
@@ -987,6 +988,20 @@ impl Host {
                     "Withdraw unavailable"
                 );
                 Ok(Some(json!({"op":"withdraw","prompt":prompt})))
+            }
+            Operation::Type { text } => {
+                // The Mod repeats these guards, and types only after Escape.
+                ensure!(
+                    self.ready()
+                        && !text.trim().is_empty()
+                        && text.len() <= 64 * 1024
+                        && self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.state == State::Idle),
+                    "Typing unavailable"
+                );
+                Ok(Some(json!({"op":"type","text":text})))
             }
         }
     }

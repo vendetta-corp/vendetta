@@ -2801,3 +2801,71 @@ fn previous_agent_moves_a_client_so_it_scans_afresh() {
         "previous_agent chose from a scan from before it, which may name a pane since closed"
     );
 }
+
+/// After Escape only the owner's own words go on from there: never an agent's,
+/// a schedule's, another person's, a plugin's, or what the worker sends itself.
+#[test]
+fn only_the_owners_own_message_is_entered_after_escape() {
+    use super::conversation::prompts::owners_own;
+    use vendetta_agents::agents::owner::Owner;
+    use vendetta_agents::agents::prompts::{Origin, OriginKind};
+    let control = || plugin_control(false).1;
+    let owner = || control().peer(std::process::id()).owner(Owner::Always);
+    let link = |linked| owner().coordinator_link(true).linked_owner(linked);
+    let plugin = |relays: bool| {
+        let (_dir, control) = plugin_control(true);
+        control
+            .peer(std::process::id())
+            .relays_owner(move || relays)
+    };
+    let person = || {
+        let mut control = owner();
+        control.speak_for(Some(Origin::of(OriginKind::Person, Some("Ana".into()))));
+        control
+    };
+    let of = |kind| Some(Origin::of(kind, Some("name".into())));
+    let own = Some(Origin::owner());
+    for (what, mut control, origin, is) in [
+        ("the owner's terminal", owner(), None, true),
+        ("their app", plugin(true), None, true),
+        (
+            "their app, from another worker",
+            link(true),
+            own.clone(),
+            true,
+        ),
+        ("a plugin", plugin(false), None, false),
+        ("a schedule", owner(), of(OriginKind::Schedule), false),
+        (
+            "an agent of another worker",
+            link(true),
+            of(OriginKind::Agent),
+            false,
+        ),
+        ("a link that does not say", link(true), None, false),
+        ("someone else's worker", link(false), own.clone(), false),
+        (
+            "a sandbox's host for an agent",
+            owner().sandbox_link(true),
+            of(OriginKind::Agent),
+            false,
+        ),
+        (
+            "a sandbox's host for the owner",
+            owner().sandbox_link(true),
+            own,
+            true,
+        ),
+        ("a person it is shared with", person(), None, false),
+        ("no owner", control().peer(std::process::id()), None, false),
+        (
+            "the worker itself",
+            control().owner(Owner::Always),
+            None,
+            false,
+        ),
+    ] {
+        let got = owners_own(&mut control, "send_message", origin.as_ref());
+        assert_eq!(got.unwrap_or(false), is, "{what}");
+    }
+}
