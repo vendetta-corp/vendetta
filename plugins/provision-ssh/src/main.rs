@@ -28,13 +28,14 @@ impl Provisioner for Hosts {
                 .context("A host's call carries its settings")?,
         )
         .context("A host's settings")?;
+        let ssh = ssh::Ssh::open(&settings, &call)?;
         if settings.vendetta {
             let deadline = call.deadline();
-            return attached::Attached::new(&settings)?.call(call.request, deadline);
+            return attached::Attached::new(&settings, ssh).call(call.request, deadline);
         }
         #[cfg(feature = "test-hooks")]
         if settings.runtime == "fake" {
-            return fake::call(&settings, call);
+            return fake::call(&settings, ssh, call);
         }
         let kind = match settings.runtime.as_str() {
             "docker" => Kind::Docker,
@@ -47,7 +48,7 @@ impl Provisioner for Hosts {
                 .runtime_path
                 .clone()
                 .map_or_else(|| PathBuf::from(kind.program()), PathBuf::from),
-            ssh: Some(ssh::Ssh::new(&settings)?),
+            ssh: Some(ssh),
         };
         let deadline = call.deadline();
         match call.request {
