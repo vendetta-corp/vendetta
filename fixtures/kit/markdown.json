@@ -210,5 +210,9 @@
   {"text": "\\d+\\.\\d+ in C:\\.config, not \\*bold\\*",
    "blocks": [{"type": "paragraph", "runs": [{"text": "\\d+\\.\\d+ in C:\\.config, not *bold*"}]}]},
   {"text": "Talk at vendetta://voice/t4 or [here](vendetta://voice), see vendetta://tasks",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "Talk at vendetta://voice/t4 or here, see "}, {"text": "vendetta://tasks", "link": "vendetta://tasks"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Talk at vendetta://voice/t4 or here, see "}, {"text": "vendetta://tasks", "link": "vendetta://tasks"}]}]},
+  {"text": "[](https://a.io) [](/b)",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "https://a.io", "link": "https://a.io"}, {"text": " [](/b)"}]}]},
+  {"text": "- ```\n x\n  y",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "code", "text": "x\ny"}]}]}]}
 ]

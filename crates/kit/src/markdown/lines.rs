@@ -3,17 +3,11 @@
 use super::half_typed::{self, GUARD};
 use super::{Block, tool};
 use crate::text::trim_spaces;
+use std::collections::HashSet;
 
 pub(super) enum Piece {
-    /// Text, and the link definitions kept in it for a link to use.
-    Text(String, Vec<Definition>),
+    Text(String),
     Tool(Block),
-}
-
-/// `[label]: https://a.io` on a line of its own, which the parser takes out of the text.
-pub(super) struct Definition {
-    pub at: usize,
-    pub label: String,
 }
 
 /// How labels are compared.
@@ -226,8 +220,8 @@ struct Lines {
     outdent: usize,
     /// In a table: whether its rows start with a pipe, and its columns.
     table: Option<(bool, usize)>,
-    /// Link definitions kept in the text; the line before is one.
-    defined: Vec<Definition>,
+    /// Labels of the link definitions in the text; the line before is one.
+    defined: HashSet<String>,
     after_defined: bool,
     /// Underscores in the paragraph so far.
     underscores: usize,
@@ -256,9 +250,9 @@ impl Lines {
 
     fn flush(&mut self) {
         let text = std::mem::take(&mut self.text);
-        let defined = std::mem::take(&mut self.defined);
+        self.defined.clear();
         if !text.trim().is_empty() {
-            self.out.push(Piece::Text(text, defined));
+            self.out.push(Piece::Text(text));
         }
     }
 
@@ -297,7 +291,7 @@ impl Lines {
                 // Code nearer the edge than its fence would end the list item it is in.
                 let (columns, bytes) = indent(&line);
                 if columns < column && column <= FARTHEST && bytes < line.len() && !fence.quoted {
-                    self.spaces(column - columns);
+                    self.spaces(column);
                     self.push(&line[bytes..]);
                 } else {
                     self.push(&line);
@@ -397,11 +391,8 @@ impl Lines {
             }
             Bracket::Definition(label) => {
                 let label = folded(label);
-                plain = self.defined.iter().any(|known| known.label == label);
-                if !plain {
-                    let at = self.text.len() + at;
-                    self.defined.push(Definition { at, label });
-                }
+                // Of two the parser takes the first, and would drop the other.
+                plain = !self.defined.insert(label);
                 !plain
             }
         };

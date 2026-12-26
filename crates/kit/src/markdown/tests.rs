@@ -625,6 +625,133 @@ fn a_link_does_nothing_but_open_something() {
     }
 }
 
+/// All that a client draws of blocks, in order: `serde` writes what the web reads.
+fn drawn(value: &serde_json::Value, out: &mut String) {
+    use serde_json::Value;
+    match value {
+        Value::Array(all) => all.iter().for_each(|value| drawn(value, out)),
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match (name.as_str(), value) {
+                    ("text" | "language" | "name" | "detail", Value::String(text)) => {
+                        out.push_str(text);
+                        out.push('\0');
+                    }
+                    _ => drawn(value, out),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// No letter or digit goes but a mark's own: a link's address and label, where a link is drawn.
+#[test]
+fn nothing_written_disappears() {
+    const PARTS: [&str; 57] = [
+        "a",
+        "b",
+        "é",
+        "д",
+        "c7",
+        "8c ",
+        " ",
+        "  ",
+        "    ",
+        "\n",
+        "\n",
+        "\n\n",
+        "*",
+        "**",
+        "_",
+        "~~",
+        "`",
+        "```\n",
+        "```rs\n",
+        "~~~\n",
+        "# ",
+        "- ",
+        "+ ",
+        "* ",
+        "1. ",
+        "3. ",
+        "3) ",
+        "> ",
+        ">",
+        "[",
+        "]",
+        ")",
+        "[k]",
+        "[k]: ",
+        "[k]:",
+        "\n[k]: ",
+        "\n[a]: ",
+        "](/k)",
+        "](https://k.io)",
+        "https://k.io",
+        "<",
+        ">",
+        "<b>",
+        "<k:b>",
+        "<k@k>",
+        "|",
+        "|\n|-|-|\n",
+        "\n---\n",
+        "\n--\n",
+        "\\",
+        "\\\n",
+        "- [ ] ",
+        "[!NOTE]",
+        "\t",
+        "\"",
+        "'",
+        "\n⏺ Bash(b)\n",
+    ];
+    let count =
+        std::env::var("VENDETTA_TEST_MARKDOWN_TEXTS").map_or(20_000, |n| n.parse().unwrap());
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as usize % below
+    };
+    for _ in 0..count {
+        let text: String = (0..1 + next(14))
+            .map(|_| PARTS[next(PARTS.len())])
+            .collect();
+        let found = blocks(&text);
+        let mut out = Vec::new();
+        runs(&found, &mut out);
+        let mut shown = String::new();
+        drawn(&serde_json::to_value(&found).unwrap(), &mut shown);
+        // Words, whatever is linked; labels and addresses too where nothing is.
+        let marks = if out.iter().any(|run| run.link.is_some()) || text.contains("](/k)") {
+            ""
+        } else {
+            "k"
+        };
+        // An address is on its link, whether it shows or not.
+        let bare = |text: &str| text.replace('\\', "");
+        let mut addresses: Vec<String> = out
+            .iter()
+            .filter_map(|run| run.link.as_deref())
+            .map(bare)
+            .collect();
+        addresses.sort_by_key(|link| std::cmp::Reverse(link.len()));
+        let words = |text: &str| -> String {
+            let text = bare(text);
+            let text = addresses
+                .iter()
+                .fold(text, |text, link| text.replace(link.as_str(), ""));
+            text.chars()
+                .filter(|c| "bcéд78".contains(*c) || marks.contains(*c))
+                .collect()
+        };
+        assert_eq!(words(&shown), words(&text), "{text:?}: {found:?}");
+    }
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
@@ -668,6 +795,20 @@ fn time_grows_with_the_text_alone() {
         "http://a".to_owned() + &";".repeat(SIZE),
         many("www.a "),
         many("vendetta://1/"),
+        many("[a]: b\n"),
+        many("[a]: https://a.io\n"),
+        (0..SIZE / 24)
+            .map(|k| format!("[a{k}]: https://a.io\n"))
+            .collect(),
+        "a\n    ```\n".to_owned() + &many("\n[a]: https://a.io\n"),
+        many("[\n"),
+        many("\\*"),
+        many("\\\\"),
+        many("**a:**b"),
+        many("a\n     b\n"),
+        many("1. a\n\n"),
+        many("a\n3. b\n"),
+        many("[](https://a.io)"),
         many("a@"),
         many("<!-- "),
         many("["),

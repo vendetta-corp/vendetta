@@ -186,7 +186,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
     for piece in lines::pieces(text) {
         match piece {
-            lines::Piece::Text(text, defined) => read::defined(text, &defined, &mut out),
+            lines::Piece::Text(text) => read::blocks(&text, &mut out),
             lines::Piece::Tool(block) => out.push(block),
         }
     }

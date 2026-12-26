@@ -2,7 +2,7 @@
 use super::escape;
 use super::half_typed::{self, GUARD};
 use super::inline::{self, TextRun};
-use super::lines::{Definition, folded};
+use super::lines::{content, folded};
 use super::{Block, BlockItem, Callout};
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
@@ -22,42 +22,51 @@ fn options() -> Options {
         | Options::ENABLE_GFM
 }
 
-/// The blocks of a text that `lines.rs` made ready, added to `out`.
+/// The blocks of a text that `lines.rs` made ready, added to `out`. The parser takes a link's
+/// definition out of the text; one that led no link is text like any other.
 pub(super) fn blocks(text: &str, out: &mut Vec<Block>) {
-    out.append(&mut read(text).finish());
+    parsed(text, 0, out);
 }
 
-fn read(text: &str) -> Reader<'_> {
+/// `looks`: how often what the parser took has been put back.
+fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) {
     let mut reader = Reader::new(text);
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    let mut parser = Parser::new_ext(text, options()).into_offset_iter();
+    for (event, range) in parser.by_ref() {
         reader.event(event, range);
     }
-    reader
-}
-
-/// [`blocks`] of a text with definitions in it: one that no link used is text like any other.
-pub(super) fn defined(text: String, definitions: &[Definition], out: &mut Vec<Block>) {
-    let reader = read(&text);
-    let unused: Vec<usize> = definitions
+    let led = |label: &str, target: &str| {
+        inline::link_target(target).is_some() && reader.used.contains(&folded(label))
+    };
+    let mut plain: Vec<usize> = parser
+        .reference_definitions()
         .iter()
-        .filter(|definition| !reader.used.contains(&definition.label))
-        .map(|definition| definition.at)
+        .filter(|(label, definition)| !led(label, &definition.dest))
+        .map(|(_, definition)| definition.span.start)
         .collect();
-    if unused.is_empty() {
+    if plain.is_empty() || looks > 1 {
         out.append(&mut reader.finish());
         return;
     }
-    drop(reader);
-    let mut marked = String::with_capacity(text.len() + unused.len() * GUARD.len_utf8());
+    if looks == 0 {
+        plain.sort_unstable();
+    } else {
+        // One gone leaves the next with its label to be taken: none may be, after the first look.
+        let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+        plain = starts
+            .map(|start| start + content(&text[start..]).0)
+            .filter(|at| text[*at..].starts_with('['))
+            .collect();
+    }
+    let mut marked = String::with_capacity(text.len() + plain.len() * GUARD.len_utf8());
     let mut last = 0;
-    for at in unused {
+    for at in plain {
         marked.push_str(&text[last..at]);
         marked.push(GUARD);
         last = at;
     }
     marked.push_str(&text[last..]);
-
-    blocks(&marked, out);
+    parsed(&marked, looks + 1, out);
 }
 
 /// One line that is inline Markdown whatever it starts with.
@@ -548,9 +557,22 @@ impl<'a> Reader<'a> {
             let target = target.replace(GUARD, "");
             open.link = inline::link_target(&target).map(|link| (range.start + 1, link.into()));
         }
+        // One with no text shows its address, or as written where it may not lead there.
+        let source = self.text;
+        let source = &source[range];
+        let label = source.trim_start_matches('!').strip_prefix('[');
+        let label = label
+            .unwrap_or(source)
+            .trim_start_matches(|c: char| c.is_whitespace() || c == GUARD);
+        let led = open.link.is_some();
         self.open.push(open);
-        if image && self.text[range.start..].starts_with("![]") {
-            self.push(if target.is_empty() { "image" } else { target }, false);
+        if !label.starts_with(']') {
+            return;
+        }
+        if led {
+            self.push(target, false);
+        } else {
+            self.push(source, false);
         }
     }
 
