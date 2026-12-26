@@ -33,7 +33,8 @@ pub fn command(command: Command) -> Result<()> {
                     if problems.len() == 1 { "" } else { "s" }
                 );
             }
-            let (link, note) = Page::find(&file, &folder())?.link(public_url().as_deref());
+            let page = Page::find(&file, &folder())?;
+            let (link, note) = page.link(web_link(&page.name));
             println!("ok: link the page as {link}");
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -42,7 +43,7 @@ pub fn command(command: Command) -> Result<()> {
         }
         Command::Link { file } => {
             let page = Page::find(&file, &folder())?;
-            let (link, note) = page.link(public_url().as_deref());
+            let (link, note) = page.link(web_link(&page.name));
             println!("{link}");
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -69,9 +70,12 @@ pub(super) fn folder() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("pages")
 }
 
-/// The app endpoint's address in use, as the worker knows it.
-fn public_url() -> Option<String> {
-    crate::agents::above::above().app_address().0
+/// A page's web link, as this worker's connections make them.
+fn web_link(page: &str) -> Option<String> {
+    let socket = vendetta_protocol_rt::socket_path().ok()?;
+    vendetta_protocol_rt::Client::connect(&socket, "page")
+        .ok()?
+        .page_link(page)
 }
 
 /// A page file: its canonical path and its name without `.html`.
@@ -104,9 +108,9 @@ impl Page {
         Ok(Self { path, name })
     }
 
-    /// The page's web link for `public_url`, else its `file://` URL and why.
-    fn link(&self, public_url: Option<&str>) -> (String, Option<&'static str>) {
-        match public_url.and_then(|url| vendetta_protocol::page_link(url, &self.name)) {
+    /// The page's web link, else its `file://` URL and why.
+    fn link(&self, web: Option<String>) -> (String, Option<&'static str>) {
+        match web {
             Some(link) => (link, None),
             None => (
                 format!("file://{}", self.path.display()).replace(' ', "%20"),
@@ -229,20 +233,15 @@ mod tests {
     }
 
     #[test]
-    fn links_come_from_the_app_endpoint_s_address() {
+    fn a_page_without_a_web_link_is_linked_by_its_file() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path().join("pages");
         std::fs::create_dir(&folder).unwrap();
         let file = folder.join("2026-10-29-arms delts.html");
         std::fs::write(&file, "<title>Arms</title>").unwrap();
         let page = Page::find(&file, &folder).unwrap();
-        assert_eq!(
-            page.link(Some("wss://arch.example.ts.net:8743/v1")),
-            (
-                "https://arch.example.ts.net:8743/?page=2026-10-29-arms%20delts".to_owned(),
-                None
-            )
-        );
+        let web = "https://desk.example.ts.net:8743/?page=2026-10-29-arms%20delts".to_owned();
+        assert_eq!(page.link(Some(web.clone())), (web, None));
         let (link, note) = page.link(None);
         let canonical = std::fs::canonicalize(&file).unwrap();
         assert_eq!(

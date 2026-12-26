@@ -18,8 +18,8 @@ mod tests;
 pub(in crate::agents) use notice::notice;
 pub use notice::{from_host, limited, line, quoted};
 pub use quiet::{
-    begin_quiet, begin_scheduled_quiet, end_quiet, end_scheduled_quiet, flag, observe_quiet,
-    prompted, quiet, update_alerts,
+    begin_quiet, begin_scheduled_quiet, end_quiet, end_scheduled_quiet, end_update_quiet, flag,
+    observe_quiet, prompted, quiet, update_alerts,
 };
 pub use reminders::{acted, configure, hold_ms, names};
 
@@ -514,7 +514,11 @@ fn deliver(
             events.len()
         ),
         None => {
-            arm(&batch.manager, &shown, now_ms);
+            arm(
+                &batch.manager,
+                &shown,
+                chrono::Utc::now().timestamp_millis(),
+            );
             taken.extend(events.iter().map(|told| told.id));
         }
     }

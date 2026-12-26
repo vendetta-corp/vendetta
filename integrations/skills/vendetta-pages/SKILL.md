@@ -94,7 +94,8 @@ In the Vendetta app and web client, the page has `window.vendetta`:
   it right in a tap or key handler; it works only within five seconds of one.
   The chat shows what was sent under the page's title, and the page's viewer
   shows your reply as it comes. You get the text after a line naming the page
-  and its file: `Sent from the Vendetta page "TITLE" (/path/to/page.html):`.
+  and its file: `Sent from the Vendetta page "TITLE" (/path/to/page.html):`, or
+  `(page.html in your pages folder):`.
 - `await vendetta.state.load()` gives the page's saved JSON value, or `null`
   before the first save. `await vendetta.state.save(value)` replaces it, up to
   256 KiB. Save on every change; every device sees the same state.
@@ -116,7 +117,8 @@ The state lives beside the page as `<page>.state.json` (same name, `.state.json`
 instead of `.html`). Read it to see what the owner entered, such as last
 session's sets. Write it to prefill the next one, keeping the shape the page
 expects: write a temporary file and rename it over the old one. An open page
-that uses `onchange` shows it at once; otherwise it reads it when it next opens.
+that uses `onchange` shows it within seconds; otherwise it reads it when it next
+opens.
 
 For a page the owner will reuse (a tracker, a checklist, a log), tell them they
 can pin it in the chat: pinned pages stay above the chat's messages, and

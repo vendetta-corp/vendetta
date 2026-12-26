@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 lead: false
 ---
 
@@ -166,7 +166,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   Telegram opens a reply, and Discord posts a prompt to reply to. A message sent
   while a question is open waits, shown Queued in the app and said so in Telegram
   and Discord, and goes once the question is answered or cancelled. A receipt confirms
-  what was accepted. Answering locally removes the buttons.
+  what was accepted. Answering locally removes the buttons. While the agent's worker
+  can't be reached, its card stays open and a press says why nothing was sent.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
   the terminal, or a Claude Code or omp one in the [apps](/using/apps/#questions-and-approvals).
   A message sent meanwhile waits until the call it asks about is done; `/stop` drops it.
@@ -325,6 +326,8 @@ it**:
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.
+  In the app, a reply cut off as the app plugin itself ended holds nothing: the chat's
+  history shows it once the plugin is back.
 - An uncertain deletion counts as done.
 - An unconfirmed tool image is skipped at once, so the final answer still arrives.
 - A send the platform refuses is not uncertain: a rate-limited reply waits and is

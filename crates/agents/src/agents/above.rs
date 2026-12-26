@@ -26,8 +26,6 @@ pub trait Above: Send + Sync {
     fn team_settings(&self, project: &str) -> Settings;
     /// The projects with team settings of their own.
     fn scoped_projects(&self) -> BTreeSet<String>;
-    /// The app's address on the tailnet, and its port.
-    fn app_address(&self) -> (Option<String>, Option<u16>);
     /// What a launch of `provider` on the host takes from the proxies.
     fn launch_environment(
         &self,
@@ -80,6 +78,9 @@ pub fn installed() -> Option<&'static dyn Above> {
     ABOVE.get().copied()
 }
 
+/// The project whose reminders are off in [`stand_in`]'s answers.
+pub const UNREMINDED: &str = "unreminded";
+
 /// What the areas above answer in the tests of the crates below the binary,
 /// where none is linked: nothing declared, no workflows or project names, the
 /// host's own logins. Only tests install it; each test may call it.
@@ -94,14 +95,18 @@ pub fn stand_in() {
             None
         }
         fn carried(&self, _: &str, _: &str) {}
-        fn team_settings(&self, _: &str) -> Settings {
-            Settings::default()
+        fn team_settings(&self, project: &str) -> Settings {
+            let mut settings = Settings::default();
+            if project == UNREMINDED {
+                settings.remind_after = Some(vendetta_protocol::rpc::workflows::Origin {
+                    value: "off".into(),
+                    from: String::new(),
+                });
+            }
+            settings
         }
         fn scoped_projects(&self) -> BTreeSet<String> {
             BTreeSet::new()
-        }
-        fn app_address(&self) -> (Option<String>, Option<u16>) {
-            (None, None)
         }
         fn launch_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()

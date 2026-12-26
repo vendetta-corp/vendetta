@@ -14,8 +14,9 @@
  {"read": "title", "why": "runs of dashes and underscores are one space", "in": {"html": "<title></title>", "file_name": "a--b_c"}, "out": "A b c"},
  {"read": "title", "why": "nothing left: Page", "in": {"html": "", "file_name": "2026-10-25-.html"}, "out": "Page"},
 
- {"read": "opened", "why": "its blob, title and chat", "in": {"name": "log", "value": {"blob": "b1", "title": " Log ", "topic": "t1"}}, "out": {"blob": "b1", "title": "Log", "topic": "t1"}},
- {"read": "opened", "why": "no title: its name made readable (web); an empty chat is none (web)", "in": {"name": "2026-10-31-gym-log", "value": {"blob": "b1", "topic": ""}}, "out": {"blob": "b1", "title": "Gym log", "topic": null}},
+ {"read": "opened", "why": "its blob, title and chat", "in": {"name": "log", "value": {"blob": "b1", "title": " Log ", "topic": "t1"}}, "out": {"blob": "b1", "title": "Log", "topic": "t1", "note": null}},
+ {"read": "opened", "why": "no title: its name made readable (web); an empty chat is none (web)", "in": {"name": "2026-10-31-gym-log", "value": {"blob": "b1", "topic": ""}}, "out": {"blob": "b1", "title": "Gym log", "topic": null, "note": null}},
+ {"read": "opened", "why": "a copy says that it is one", "in": {"name": "log", "value": {"blob": "b1", "title": "Log", "topic": null, "copy": true}}, "out": {"blob": "b1", "title": "Log", "topic": null, "note": "A copy from earlier: the page itself can't be reached now"}},
  {"read": "opened", "why": "no blob: nothing to open", "in": {"name": "log", "value": {"title": "x"}}, "out": null},
 
  {"read": "pin", "why": "the same blob", "in": {"pins": [{"blob": "a", "page": "one"}, {"blob": "b", "page": "two"}], "blob": "b", "file_name": "other.html"}, "out": 1},

@@ -49,7 +49,7 @@ A `hello` may list `known`, the messages the client holds, newest first, at most
 else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
 entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
 `LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
-for an agent's. The snapshot and the histories
+for an agent's; one still being sent isn't listed. The snapshot and the histories
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
 a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
@@ -102,13 +102,16 @@ or their transcript, by topic, `""` for the root chat, and `joined` those of the
 is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
-not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says there are older ones still. A client asks when the
+not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more, joined?}`, oldest first, to
+that connection alone, after the events of what it holds; `more` says there are older ones still, `joined`
+that the client lacks nothing before these. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a chat a snapshot or `messages` event lists as
 `older` is not `joined`: it asks before the oldest message that came until it reaches what it
-held or `more` is false, so a reconnect leaves no gap. A lone reply it got live before its
-history came says nothing of what is before it, so that doesn't count as held.
+held, or `joined` is true or `more` false, so a reconnect leaves no gap. A live message, the
+owner's too, says nothing of what is before it, so only a transcript entry counts as held. One with an
+older gap not filled yet, or that got messages while the chat's `history` was unread and lost its
+connection, goes on past `joined`: the server knows what is held, not what is missing between.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -444,7 +447,8 @@ carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
 message is that message, so clients drop it, and a live message replaces the history
 copy it shares a key with: one each, the nearest in time, since the same words said again are
-another message. `copy_of` on a live message names its entry. `fixtures/app/` holds generated frame sequences
+another message. `copy_of` on a live message names its entry; another one the client took for it
+shows again. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
@@ -834,7 +838,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
-| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
 | `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
@@ -1402,10 +1406,14 @@ uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
 A request refused before it runs replies `error` with `code: "request"` and its `id`, and
 `reason` when the refusal has one (as `send_failed` does), `message` then its sentence alone.
-Requests run a few at a time across every device, the rest waiting their turn in order;
+Requests run a few at a time across every device, the rest waiting their turn in order, and
+changes never take every place, so reads go on;
 only when too many already wait (128 in all, 32 from one connection) is one refused with
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
-change for the person to retry.
+change for the person to retry. One device's changes run one after another, in the order they
+came; a schedule's manual run goes after those before it, and those after it do not wait for
+it. What starts, stops, or interrupts an agent waits for none of them, and a restart, a
+deletion, or a new model only for those before it to the same agent.
 
 A request the worker refuses for a sandbox (see [Sandboxes](/running/sandboxes/))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
@@ -2014,17 +2022,24 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 `mime: "text/html"` on the message; other transports keep the link. A
 [sandbox](/running/sandboxes/) agent's pages come from its sandbox and are kept in that
 folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
-sandbox cannot give shows as the link's text alone. A page's
+sandbox cannot give shows as the link's text alone. A page of another worker's
+agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
+name (`WORKER~NAME--<page>.html` from a sandbox there). One not handed over in
+time stays a link, to the page's web link below. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
 A page's web link is `<web base>/?page=<name>`: `<web base>` is
 `[plugins.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
-`.html`, URL-encoded; `vendetta page link FILE` prints it. In a final reply, a
-web link with exactly that base, written as a Markdown link or bare, attaches
-its page as a `file://` link does, with the same limits. The web client opens
-such a link with `open`.
+`.html`, URL-encoded; `vendetta page link FILE` prints it. On a worker whose
+coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
+a final reply, a web link with exactly that base, or the base of the agent's own
+worker, written as a Markdown link or bare, attaches its page as a `file://` link
+does, with the same limits. Clients open such a link to a page the message does
+not carry with `open`, which reads a page of another worker or of a sandbox
+there each time. While that one is out of reach or does not answer, it opens the
+copy kept here, and says that it is one.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:
@@ -2039,7 +2054,10 @@ each page this script API:
 - `vendetta.state.load()` resolves to the page's saved JSON value, or `null`;
   `vendetta.state.save(value)` replaces it, up to 256 KiB. The server keeps it
   beside the page as `<page>.state.json`, so the agent can read it and every
-  device sees the same.
+  device sees the same. A page of another worker or a sandbox has it there,
+  beside the agent's own file: `save` answers once it is written there and is
+  refused while that worker or sandbox is out of reach, when `load` answers with
+  the last value read from it.
 - `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
   saved value each time it changes while the page is open: the agent rewrote the
   file, or another device saved. Never for this page's own `save`. It returns a
@@ -2066,12 +2084,16 @@ each page this script API:
   is `data: null`; a file that is not valid JSON or is over 256 KiB sends nothing
   until it is again. `page_state` is not an event: it has no `seq` and is never
   replayed. The server watches the pages folder only while some connection follows
-  a page, with inotify, and reads only followed pages' state files. A server
+  a page, with inotify, and reads only followed pages' state files; a followed
+  page of another worker or a sandbox is asked for there every 3 s instead, and
+  every 10 s while it is out of reach. A server
   without it answers `watch` with `ok: false`; clients then go without changes.
 - `open {page}` takes a page by its name and answers with `data` `{blob, title,
-  topic}`: its current content's blob ID, its title, and the chat it was last
+  topic, copy?}`: its current content's blob ID, its title, and the chat it was last
   delivered or pinned in, or `null` for the root chat or none. The server
-  remembers that chat for the newest 500 pages, across restarts.
+  remembers that chat for the newest 500 pages, across restarts. `copy` true says
+  that the content may be old, for clients to show: the page is another worker's
+  or a sandbox's, which could not be asked. One it says is gone is refused.
 
 ### Alerts
 

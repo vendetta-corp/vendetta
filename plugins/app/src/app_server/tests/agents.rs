@@ -772,6 +772,58 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     assert!(last.0 > calls[0].0);
 }
 
+/// What starts or ends an agent has as long as its worker gives a machine for it, not the time
+/// of any other call. That time is short here, the other's as it is.
+#[test]
+fn what_ends_or_starts_an_agent_has_a_time_of_its_own() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_APP_RUN_MS", "200") };
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    serve_control(socket_path.clone(), move |connection, method, _| {
+        let agent = json!({"id": format!("agent-{connection}"), "conversation_key": "conv",
+            "process_key": "process", "state": "idle", "question_pending": false});
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [agent]}))),
+            "list_history" => Some(Ok(json!({"entries": []}))),
+            "close_agent" | "kill_agent" | "restart_agent" | "run_schedule" => loop {
+                thread::park();
+            },
+            _ => Some(Err("unexpected".into())),
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let chat = app.create("▶ vendetta / one", Some(&group)).unwrap();
+    let chat = chat.thread.unwrap();
+    let bound = json!({"conversation_key": "conv",
+        "destination": {"channel": "app", "thread": chat}});
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": [bound]}).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    for (kind, action) in [
+        ("agents", "stop"),
+        ("agents", "force_stop"),
+        ("agents", "restart"),
+        ("schedule", "run"),
+    ] {
+        let asked = Instant::now();
+        write(
+            &mut socket,
+            json!({"type": kind, "action": action, "request": action,
+                   "args": {"topic": chat, "id": "schedule"}}),
+        );
+        let reply = next_of(&mut socket, &format!("{kind}_result"));
+        assert_eq!(reply["request"], action, "{reply}");
+        assert_eq!(reply["uncertain"], true, "{reply}");
+        assert!(asked.elapsed() < CALL_TIMEOUT / 2, "{action}");
+    }
+}
+
 #[test]
 fn a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone() {
     let directory = tempfile::tempdir().unwrap();
@@ -1429,17 +1481,15 @@ fn the_moved_list_comes_before_the_reorder_and_pin_replies() {
 }
 
 #[test]
-fn set_agent_choice_runs_on_its_own_control_connection() {
+fn a_model_change_under_way_holds_no_other_call() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    let calls = Arc::new(Mutex::new(Vec::<(u64, String, Value)>::new()));
-    let recorded = calls.clone();
-    serve_control(socket_path.clone(), move |connection, method, params| {
-        recorded
-            .lock()
-            .unwrap()
-            .push((connection, method.to_owned(), params.clone()));
-        match method {
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let (asked, changing) = std::sync::mpsc::channel();
+    let (held, asked) = (Mutex::new(held), Mutex::new(asked));
+    serve_control(
+        socket_path.clone(),
+        move |connection, method, params| match method {
             "agent_info" => Some(Ok(json!({
                 "provider": "agy", "supported": true,
                 "model": {"id": "gemini-4", "name": "Gemini 4", "effort": "high"}
@@ -1457,17 +1507,21 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
                 "id": params["id"],
                 "interrupt_sent": true,
             }))),
-            "set_agent_choice" if params["model"] == "slow" => Some(Ok(json!({
-                "id": "a1", "changed": false, "switching": true,
-                "queued": false, "model": "slow", "effort": null, "saved": false
-            }))),
+            "set_agent_choice" if params["model"] == "slow" => {
+                asked.lock().unwrap().send(()).unwrap();
+                let _ = held.lock().unwrap().recv();
+                Some(Ok(json!({
+                    "id": "a1", "changed": false, "switching": true,
+                    "queued": false, "model": "slow", "effort": null, "saved": false
+                })))
+            }
             "set_agent_choice" => Some(Ok(json!({
                 "id": "a1", "changed": true,
                 "queued": false, "model": "gemini-4", "effort": "medium", "saved": true
             }))),
             _ => Some(Err("unexpected".into())),
-        }
-    });
+        },
+    );
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let topic = app.create("✓ project / Agy", None).unwrap().thread.unwrap();
@@ -1489,9 +1543,7 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
         &mut socket,
         json!({"type":"agents","request":"c2","action":"set_choice","args":{"topic":topic,"model":"slow"}}),
     );
-    let slow_reply = next_of(&mut socket, "agents_result");
-    assert_eq!(slow_reply["ok"], true, "{slow_reply}");
-    assert_eq!(slow_reply["value"]["switching"], true, "{slow_reply}");
+    changing.recv().unwrap();
     write(
         &mut socket,
         json!({"type":"agents","request":"int1","action":"interrupt","args":{"topic":topic}}),
@@ -1505,26 +1557,11 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
     let info_reply = next_of(&mut socket, "agents_result");
     assert_eq!(info_reply["ok"], true, "{info_reply}");
 
-    let calls = calls.lock().unwrap();
-    let choice_conn = calls
-        .iter()
-        .find(|(_, m, _)| m == "set_agent_choice")
-        .unwrap()
-        .0;
-    let interrupt_conn = calls
-        .iter()
-        .find(|(_, m, _)| m == "interrupt_agent")
-        .unwrap()
-        .0;
-    let info_conn = calls.iter().find(|(_, m, _)| m == "agent_info").unwrap().0;
-    assert_ne!(
-        choice_conn, info_conn,
-        "set_agent_choice must not share the app's shared control connection"
-    );
-    assert_ne!(
-        interrupt_conn, info_conn,
-        "interrupt_agent must not share the app's shared control connection"
-    );
+    answer.send(()).unwrap();
+    let slow_reply = next_of(&mut socket, "agents_result");
+    assert_eq!(slow_reply["request"], "c2", "{slow_reply}");
+    assert_eq!(slow_reply["ok"], true, "{slow_reply}");
+    assert_eq!(slow_reply["value"]["switching"], true, "{slow_reply}");
 }
 
 /// A tool call is read on a connection of its own: the worker answers a

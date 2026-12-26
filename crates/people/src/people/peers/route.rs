@@ -17,9 +17,13 @@ use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
+use vendetta_protocol_rt::deadline;
 
 /// What the peer route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -329,16 +333,7 @@ fn forward(
 ) -> Result<Value> {
     check_shared(peers, &target.person, &[&target.key], method)?;
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     let link = link_of(peers, &target.person)?;
@@ -356,9 +351,13 @@ fn forward(
         }
     }
     let host_id = args["id"].clone();
-    let mut result = link.with(peers, |client| {
-        forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
-        client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
+    // Its handle there is part of the call's time.
+    let within = timeout(method, &forwarded);
+    let mut result = deadline::by(Instant::now() + within, || {
+        link.with(peers, |client| {
+            forwarded["id"] = json!(link::handle(client, &target.key, target.history)?);
+            client.call_timeout(method, forwarded.clone(), within)
+        })
     })?;
     wrap(&target.person, &mut result);
     crate::people::remote::restore_id(&mut result, host_id);

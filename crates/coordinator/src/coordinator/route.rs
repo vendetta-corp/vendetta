@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_people::people::remote::{Bounds, Wrapping};
+use vendetta_people::people::remote::{FLEET, Wrapping};
 use vendetta_protocol::reach::{Reach, reach};
 use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
@@ -55,22 +55,6 @@ pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
-/// What a chat router asks between its chats' messages, one after another: a worker slow to
-/// answer holds up every other's chats meanwhile.
-const BETWEEN_CHATS: &[&str] = &[
-    "prompts",
-    "list_history",
-    "prepare_agent_messages",
-    "read_agent_messages",
-    "read_agent_progress",
-    "read_agent_question",
-    "read_agent_dialog",
-    "read_agent_approval",
-    "read_agent_todos",
-    "agent_info",
-    "idle_agent_status",
-];
-
 /// How long a worker has for its approval cards, its channel's hello included:
 /// the owner's press on another waits for them. `VENDETTA_TEST_SECRET_CARDS_MS`
 /// in a test.
@@ -78,27 +62,15 @@ fn cards_time() -> Duration {
     vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
 }
 
-/// How long a worker has for a call on what it has itself, as a sandbox's start.
-/// `VENDETTA_TEST_FLEET_HOST_MS` in a test.
-fn host_time() -> Duration {
-    vendetta_protocol::deadline("FLEET_HOST", BOUNDS.long)
+/// How long a worker has for `method`, a call on what it has itself, as a
+/// sandbox's start. `VENDETTA_TEST_FLEET_HOST_MS` in a test.
+fn host_time(method: &str) -> Duration {
+    match method {
+        // A page someone waits for.
+        "page_state" | "read_page" | "save_page_state" => FLEET.timeout(method, &Value::Null),
+        _ => vendetta_protocol::deadline("FLEET_HOST", FLEET.long),
+    }
 }
-
-const BOUNDS: Bounds = Bounds {
-    wait_max: 600,
-    slow: &[
-        "create_agent",
-        "start_master",
-        "resume_agent",
-        "delete_agent",
-        "close_agent",
-        "kill_agent",
-        "restart_agent",
-        "close_idle_agent",
-    ],
-    long: Duration::from_secs(180),
-    short: Duration::from_secs(60),
-};
 
 /// How one worker's answers are made safe for another: every key wrapped
 /// with its id, paths on its side that another could open removed.
@@ -349,41 +321,42 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         WRAPPING.unwrap_prompts(id, method, &mut args);
-        let lease = self.link(id).and_then(|link| leased(&link, owner_caller));
-        let mut lease = match lease {
-            // A contained worker is told no other's name, nor whether it is enrolled.
-            Err(_) if !owner_caller => {
-                bail!("worker_unreachable: its worker can't be reached through the coordinator now")
+        // Asked by a router between its chats' messages, as what an agent does now is (`FLEET`).
+        let within = match method {
+            "prompts" | "list_history" => LISTING_TIME,
+            _ => FLEET.timeout(method, &args),
+        };
+        // Its handle there is part of the call's time.
+        let mut result = deadline::by(Instant::now() + within, || -> Result<Value> {
+            let lease = self.link(id).and_then(|link| leased(&link, owner_caller));
+            let mut lease = match lease {
+                // A contained worker is told no other's name, nor whether it is enrolled.
+                Err(_) if !owner_caller => {
+                    bail!(
+                        "worker_unreachable: its worker can't be reached through the coordinator now"
+                    )
+                }
+                lease => lease?,
+            };
+            if let Some(inner) = agent
+                && args.get("id").is_some()
+            {
+                let id = vendetta_people::people::remote::inner_handle(
+                    |method, params| {
+                        let listing = lease.call(method, params, Duration::from_secs(30));
+                        // Asking for its handle ran nothing, answered or not.
+                        listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
+                            true => unsent(&error),
+                            false => refused(error),
+                        })
+                    },
+                    inner,
+                    history,
+                )?;
+                args["id"] = json!(id);
             }
-            lease => lease?,
-        };
-        let between_chats = BETWEEN_CHATS.contains(&method);
-        let handle_time = match between_chats {
-            true => LISTING_TIME,
-            false => Duration::from_secs(30),
-        };
-        if let Some(inner) = agent
-            && args.get("id").is_some()
-        {
-            let id = vendetta_people::people::remote::inner_handle(
-                |method, params| {
-                    let listing = lease.call(method, params, handle_time);
-                    // Asking for its handle ran nothing, answered or not.
-                    listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
-                        true => unsent(&error),
-                        false => refused(error),
-                    })
-                },
-                inner,
-                history,
-            )?;
-            args["id"] = json!(id);
-        }
-        let timeout = match between_chats {
-            true => LISTING_TIME,
-            false => BOUNDS.timeout(method, &args),
-        };
-        let mut result = passed(&mut lease, method, args, timeout)?;
+            passed(&mut lease, method, args, within)
+        })?;
         WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
@@ -471,7 +444,7 @@ impl Router {
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(master)?;
-        let within = BOUNDS.timeout(method, &args);
+        let within = FLEET.timeout(method, &args);
         let mut result = passed(&mut leased(&link, false)?, method, args, within)?;
         WRAPPING.wrap(master, &mut result);
         Ok(result)
@@ -501,7 +474,7 @@ impl Router {
         {
             *manager = inner.to_owned();
         }
-        let within = BOUNDS.timeout("create_agent", &args);
+        let within = FLEET.timeout("create_agent", &args);
         let mut result = passed(&mut leased(&link, false)?, "create_agent", args, within)?;
         // The caller's own keys stay its own.
         if id != caller {
@@ -526,7 +499,7 @@ impl Router {
         anyhow::ensure!(worker != caller, "This worker runs that schedule itself");
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(worker)?;
-        let mut result = passed(&mut leased(&link, false)?, method, args, BOUNDS.long)?;
+        let mut result = passed(&mut leased(&link, false)?, method, args, FLEET.long)?;
         WRAPPING.wrap(worker, &mut result);
         Ok(result)
     }
@@ -555,7 +528,10 @@ impl Router {
             .map(|(id, session)| (id.clone(), session.link.clone()))
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let mut answer = passed(&mut leased(&link, owner_caller)?, method, args, host_time())?;
+        let within = host_time(method);
+        let mut answer = deadline::by(Instant::now() + within, || {
+            passed(&mut leased(&link, owner_caller)?, method, args, within)
+        })?;
         // The one of these calls that answers with a key.
         if method == "adopt_declared" {
             WRAPPING.wrap_answer(&id, method, &mut answer);

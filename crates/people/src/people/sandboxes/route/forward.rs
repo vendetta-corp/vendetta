@@ -7,8 +7,12 @@ use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::{sandbox_identity, sandbox_key};
+use vendetta_protocol_rt::deadline;
 
 /// The sandbox's own handle for `target` on this channel.
 fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
@@ -37,11 +41,14 @@ pub(super) fn forward_raw(
     mut args: Value,
 ) -> Result<Value> {
     let link = link(links, &target.sandbox)?;
-    let mut lease = link.lease()?;
-    let id = inner_id(&mut lease, target)?;
     let host_id = args["id"].clone();
-    args["id"] = json!(id);
-    let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
+    // Its handle there is part of the call's time.
+    let within = timeout(method, &args);
+    let mut result = deadline::by(Instant::now() + within, || {
+        let mut lease = link.lease()?;
+        args["id"] = json!(inner_id(&mut lease, target)?);
+        lease.call(method, args, within)
+    })?;
     crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
@@ -76,19 +83,7 @@ pub(super) fn by_id(
     };
     // A history handle names a recorded conversation, which only these take.
     ensure!(
-        !target.history
-            || matches!(
-                method,
-                "resume_agent"
-                    | "agent_info"
-                    | "agent_commands"
-                    | "rename_agent"
-                    | "read_agent_history"
-                    // What a chat still reads of an agent that has exited.
-                    | "read_agent_messages"
-                    | "read_agent_page"
-                    | "read_agent_file_image"
-            ),
+        !target.history || crate::people::remote::takes_history(method),
         "Unknown agent handle; call list_agents first"
     );
     if let Some(answer) = declared_guard(control, links, method, &target, args)? {

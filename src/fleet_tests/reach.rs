@@ -577,10 +577,11 @@ fn a_call_passed_on_and_cut_off_may_have_run() {
     assert!(said.starts_with("worker_unreachable: "), "{said}");
 }
 
-/// The coordinator stops waiting for a worker that has the call and never answers.
+/// The coordinator stops waiting for a worker that has the call and never answers,
+/// for a page or its state, which someone waits for, much sooner.
 #[test]
 fn a_call_its_worker_never_answers_may_have_run() {
-    timers(&[("FLEET_HOST", "300")]);
+    timers(&[("FLEET_HOST", "1500"), ("FLEET_PAGE", "100")]);
     let coordinator = Coordinator::start("");
     let asker = StandIn::join(&coordinator, "asker");
     let asks = asker.link(&coordinator, refuse_all());
@@ -596,11 +597,23 @@ fn a_call_its_worker_never_answers_may_have_run() {
             Ok(json!({}))
         }),
     );
-    let stop = json!({"worker": "other", "method": "sandbox_stop", "params": {"name": "box"}});
-    let said = format!("{:#}", asks.call("fleet_host", stop).unwrap_err());
+    let mut waited = Vec::new();
+    for (method, params) in [
+        ("page_state", json!({"page": "plan"})),
+        ("read_page", json!({"page": "plan"})),
+        ("save_page_state", json!({"page": "plan", "state": 1})),
+        ("sandbox_stop", json!({"name": "box"})),
+    ] {
+        let call = json!({"worker": "other", "method": method, "params": params});
+        let began = Instant::now();
+        let said = format!("{:#}", asks.call("fleet_host", call).unwrap_err());
+        waited.push(began.elapsed());
+        assert!(said.starts_with("worker_uncertain: "), "{said}");
+        assert!(said.contains("did not answer in time"), "{said}");
+    }
     gone.store(true, Ordering::Release);
-    assert!(said.starts_with("worker_uncertain: "), "{said}");
-    assert!(said.contains("did not answer in time"), "{said}");
+    let soon = |waited: &Duration| *waited < Duration::from_millis(1500);
+    assert!(waited[..3].iter().all(soon), "{waited:?}");
 }
 
 /// A linked worker that opens no channel, as a frozen one, was sent nothing.

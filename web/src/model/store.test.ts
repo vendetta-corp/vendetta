@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HistoryEntry } from "../kit/support";
 
 // The store reads the page's address, focus, and events when it is made.
 const { winEmit, docEmit, clearListeners } = vi.hoisted(() => {
@@ -307,6 +308,24 @@ describe("stopping an agent", () => {
     expect(store.stopping.size).toBe(0);
   });
 
+  it("waits as long as the server does for what stops or starts an agent", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, sent, receive } = connected();
+      const entry = { id: "h1", title: "Shopping", conversationKey: "c1" } as HistoryEntry;
+      const asked = [() => store.stopAgent("t1"), () => store.forceStopAgent("t1"), () => store.restartAgent("t1"), () => store.resumeAgent(entry)];
+      for (const ask of asked) {
+        const done = ask();
+        const { request, action } = sent.at(-1)!;
+        await vi.advanceTimersByTimeAsync(185_000);
+        receive({ type: "agents_result", request, action, ok: true, value: {} });
+        expect(await done, String(action)).toMatchObject({ kind: "done" });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes a Stop the agent outlived as done: its topic shows it stopping, with no toast", async () => {
     const { store, sent, receive } = connected();
     const done = store.stopAgent("t1");
@@ -523,7 +542,7 @@ describe("pages", () => {
     expect(sent[0]).toMatchObject({ type: "page", action: "open", args: { page: "2026-10-31-log" } });
     receive({ type: "page_result", request: sent[0].request, ok: true, data: { blob: "b9", title: "Training log", topic: "t7" } });
     expect(await opening).toBe(true);
-    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
+    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7", note: null });
     store.closeLinkedPage();
     const missing = store.openPageLink("gone");
     receive({ type: "page_result", request: sent[1].request, ok: false, message: "No page has that name" });

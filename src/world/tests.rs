@@ -53,9 +53,20 @@ fn the_worker_launches_fixture_agents_in_its_tmux_server() {
 
 /// The pid of the agent a `create_agent` receipt names.
 pub(super) fn wait_for_pid(world: &World, created: &Value) -> u32 {
+    /// What a wait that gave up last saw, shown as its test fails.
+    struct Seen(Value);
+    impl Drop for Seen {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!("listed: {:#}", self.0);
+            }
+        }
+    }
     let mut pid = None;
+    let mut seen = Seen(Value::Null);
     wait("the created agent runs", || {
-        pid = world.call("list_agents", json!({})).unwrap()["agents"]
+        seen.0 = world.call("list_agents", json!({})).unwrap();
+        pid = seen.0["agents"]
             .as_array()
             .unwrap()
             .iter()

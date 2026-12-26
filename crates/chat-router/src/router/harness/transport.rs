@@ -82,9 +82,15 @@ impl Transport for FakeTransport {
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
+            shows_pages: state.shows_pages,
+            wants_history: state.wants_history,
             away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }
+    }
+    fn page_link(&self, page: &str) -> Option<String> {
+        let shown = self.0.lock().shows_pages;
+        shown.then(|| format!("https://own.ts.net/?page={page}"))
     }
     fn status_drawing(&self) -> Option<Arc<dyn crate::StatusDrawing>> {
         let harness = self.0.lock();
@@ -135,6 +141,9 @@ impl Transport for FakeTransport {
     }
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         self.0.lock().chats = Some(chats.to_vec());
+    }
+    fn history_lacking(&mut self, destination: &Destination) {
+        self.0.lock().lacking.push(destination.clone());
     }
     fn set_quiet(&mut self, quiet: bool) {
         self.0.lock().quiet = quiet;

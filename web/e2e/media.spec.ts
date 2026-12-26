@@ -61,7 +61,7 @@ test("an album mixes photos and videos as tiles, never a document row", async ({
 
 test("a history reply shows its photo and video under its text, and a removed copy reads No longer kept", async ({ page }) => {
   const chat = await videoChat(page);
-  const reply = chat.locator(".content", { hasText: "Here are the cuts: clip and the album." });
+  const reply = chat.locator(".content", { hasText: "Here are the cuts: clip (/w/out/clip.mp4) and the album." });
   await expect(reply.locator(".images")).toBeVisible();
   await expect(reply.getByRole("button", { name: "Open photo" })).toHaveCount(1);
   await expect(reply.locator(".video-tile")).toHaveCount(2);

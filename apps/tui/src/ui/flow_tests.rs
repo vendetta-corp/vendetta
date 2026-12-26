@@ -625,6 +625,42 @@ fn agents_of_other_workers_that_are_not_deleted_are_all_named_and_the_others_go(
     );
 }
 
+/// A sandbox's refusal shows without its reason code, and takes the place of
+/// nothing else in the message.
+#[test]
+fn a_sandboxs_refusal_of_a_delete_leaves_the_other_agents_named() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    flow.worker.answer("delete_agent", move |args| {
+        match args["agent"].as_str().unwrap() {
+            "k-a" => Ok(json!({"deleted": false, "reason": "It is kept"})),
+            "k-b" => Ok(json!({"deleted": true})),
+            "k-c" => Err("sandbox_unreachable: demo's link is down.".into()),
+            _ => Err("sandbox_busy: every channel of its link is in use".into()),
+        }
+    });
+    let agents = [
+        ("k-a", "Alpha"),
+        ("k-b", "Beta"),
+        ("k-c", "Gamma"),
+        ("k-d", "Delta"),
+    ];
+    app.mode = Mode::DeleteElsewhere(
+        agents
+            .map(|(key, name)| on_another_worker(key, name))
+            .into(),
+    );
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    let said = "Alpha was not deleted: It is kept. \
+         Deleting Gamma failed: demo's link is down. Check the tree before trying again. \
+         Deleting Delta failed: The sandbox is busy; try again in a moment. \
+         Check the tree before trying again. Deleted: Beta.";
+    assert_eq!(app.error, said);
+    let screen = rendered(&mut app, 400, 40);
+    assert!(screen.contains(said), "{screen}");
+}
+
 /// An agent's worker can take a while, or not answer at all: the chooser's
 /// other calls do not wait behind it.
 #[test]

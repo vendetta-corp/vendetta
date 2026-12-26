@@ -27,9 +27,10 @@ pub(super) const METHODS: &[Method] = &[
 
 /// A scheduler or `vendetta schedule` beside this worker records a change
 /// or a claim with the coordinator, through this worker's link. Only the
-/// owner and the scheduler touch the Master's schedules.
+/// owner and the scheduler touch the Master's schedules, and when a schedule
+/// was made is this worker's word.
 fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let ScheduleSync { method, params } = serde_json::from_value(arguments)?;
+    let ScheduleSync { method, mut params } = serde_json::from_value(arguments)?;
     ensure!(
         matches!(method.as_str(), "schedules_commit" | "schedules_claim"),
         "schedule_sync carries schedules_commit or schedules_claim"
@@ -44,11 +45,30 @@ fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result
             });
         ensure!(!touches, "Schedule ID not found");
     }
+    date_changes(&mut params);
     let answer = vendetta_base::link::schedules(&method, params).inspect_err(|error| {
         eprintln!("Coordinator: {method} for the scheduler: {error:#}");
     })?;
     let synced: ScheduleSynced = serde_json::from_value(answer)?;
     Ok(serde_json::to_value(synced)?)
+}
+
+/// Dates each change's record: a new schedule is made now, and one there
+/// already was made when its record says, which the coordinator compares with its own.
+fn date_changes(params: &mut Value) {
+    let now = chrono::Utc::now().timestamp().div_euclid(60);
+    // What is no change is the coordinator's to refuse.
+    let changes = params.get_mut("changes").and_then(Value::as_array_mut);
+    for change in changes.into_iter().flatten() {
+        let made = match &change["before"] {
+            Value::Object(before) => before.get("created_minute").cloned(),
+            _ => Some(json!(now)),
+        };
+        let after = change.get_mut("after").and_then(Value::as_object_mut);
+        if let (Some(made), Some(after)) = (made, after) {
+            after.insert("created_minute".into(), made);
+        }
+    }
 }
 
 fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

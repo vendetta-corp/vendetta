@@ -1078,6 +1078,71 @@ fn agent_info_reads_an_exact_listed_conversation() {
     }
 }
 
+/// As the chats read one: by its history entry, page before page, each up to the oldest message of
+/// the last, to the first message, before which there is none.
+#[test]
+fn a_history_entry_is_read_page_by_page_to_its_first_message() {
+    const MESSAGES: i64 = 150;
+    vendetta_layers_testing::serve();
+    let (dir, mut control) = plugin_control(false);
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d71";
+    let folder = dir.path().join("sessions/-project");
+    fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join(format!("2026-10-30T01-00-00-000Z_{id}.jsonl"));
+    let mut records = vec![json!({"type":"session","version":3,"id":id,"cwd":dir.path()})];
+    let start = chrono::DateTime::parse_from_rfc3339("2026-10-30T01:00:00Z").unwrap();
+    for at in 0..MESSAGES {
+        let role = ["user", "assistant"][(at % 2) as usize];
+        records.push(json!({"type":"message","id":at.to_string(),
+            "timestamp":(start + chrono::Duration::seconds(at)).to_rfc3339(),
+            "message":{"role":role,"stopReason":"stop",
+                "content":[{"type":"text","text":format!("Note {at}")}]}}));
+    }
+    let lines = records.iter().map(|record| format!("{record}\n"));
+    fs::write(&transcript, lines.collect::<String>()).unwrap();
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.provider = "fixture".into();
+    entry.session_id = id.into();
+    entry.session_file = transcript.to_string_lossy().into_owned();
+    // Of an agent that runs now, as of one that exited.
+    let mut running = entry.clone();
+    running.boot = vendetta_ui_common::process::boot_id().into();
+    running.process_start = vendetta_agents::agents::discovery::process_start(std::process::id());
+    control.archives.insert("exited".into(), Arc::new(entry));
+    control.archives.insert("running".into(), Arc::new(running));
+    for id in ["exited", "running"] {
+        let mut page = |before: Option<i64>| -> Vec<(i64, String)> {
+            let mut arguments = json!({"id":id,"responses":true,"reasoning":true});
+            if let Some(before) = before {
+                arguments["before_ms"] = json!(before);
+            }
+            let read = control.call("read_agent_history", arguments).unwrap();
+            let messages = read["messages"].as_array().unwrap().iter();
+            messages
+                .map(|message| {
+                    let text = message["text"].as_str().unwrap().to_owned();
+                    (message["ts_ms"].as_i64().unwrap(), text)
+                })
+                .collect()
+        };
+        let mut all = page(None);
+        assert_eq!(all.len(), 60, "{id}: a page");
+        loop {
+            let mut earlier = page(Some(all[0].0));
+            let whole = earlier.len() < 60;
+            assert_eq!(earlier.pop().as_ref(), Some(&all[0]), "{id}");
+            all.splice(0..0, earlier);
+            if whole {
+                break;
+            }
+        }
+        let texts: Vec<&str> = all.iter().map(|(_, text)| text.as_str()).collect();
+        let said: Vec<String> = (0..MESSAGES).map(|at| format!("Note {at}")).collect();
+        assert_eq!(texts, said, "{id}");
+        assert!(page(Some(all[0].0 - 1)).is_empty(), "{id}: none before");
+    }
+}
+
 #[test]
 fn an_exited_agents_process_start_is_known_within_its_boot() {
     let (dir, mut control) = plugin_control(false);
@@ -1256,7 +1321,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 171);
+    assert_eq!(seen.len(), 174);
 }
 
 #[test]
@@ -2016,6 +2081,49 @@ fn read_agent_file_requires_owner_even_over_coordinator_link() {
         .unwrap_err()
         .to_string();
     assert!(sandboxed.starts_with("sandbox_unsupported:"), "{sandboxed}");
+}
+
+/// A handle of a sandbox's agent reaches its sandbox for the owner alone; the
+/// sandbox here does not run, which is all the owner hears.
+#[test]
+fn a_sandbox_agents_image_and_page_are_the_owners_to_read() {
+    vendetta_layers_testing::serve();
+    let state = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("sandbox files");
+    instance.set_var("XDG_STATE_HOME", state.path());
+    instance.run(|| {
+        let folder = vendetta_protocol_rt::state_directory();
+        std::fs::create_dir_all(&folder).unwrap();
+        vendetta_people::people::sandboxes::projects::update(&folder, |projects| {
+            *projects = serde_json::from_value(json!({
+                "demo": {"repo": folder.join("demo"), "origin": "existing", "created_ms": 0}
+            }))?;
+            Ok(())
+        })
+        .unwrap();
+        vendetta_people::people::sandboxes::link::start(None, Box::new(|_| {}));
+        for (method, file) in [
+            ("read_agent_file_image", json!({"path": "/tmp/shot.png"})),
+            ("read_agent_page", json!({"page": "plan"})),
+        ] {
+            let read = |owner| {
+                let (_dir, mut control) = plugin_control(owner);
+                let mut args = file.clone();
+                args["id"] = json!(control.sandbox_handle(
+                    vendetta_people::people::sandboxes::route::Target {
+                        sandbox: "demo".into(),
+                        key: vendetta_protocol::process_key("inside", "claude", 7, "11"),
+                        history: false,
+                    }
+                ));
+                control.call(method, args).unwrap_err().to_string()
+            };
+            let refused = read(false);
+            assert!(refused.starts_with("owner_only: "), "{method}: {refused}");
+            let unreached = read(true);
+            assert!(unreached.starts_with("sandbox_un"), "{method}: {unreached}");
+        }
+    });
 }
 
 #[test]

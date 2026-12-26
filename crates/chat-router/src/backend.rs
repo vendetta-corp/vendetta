@@ -3,24 +3,135 @@
 //! error after a mutation was written is uncertain and never replayed, but
 //! for one re-ask under its request ID after a lost link, which the core
 //! answers with the first result, having run it at most once.
+use crate::line::Line;
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::sync::Arc;
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
+use std::{
+    sync::{Arc, mpsc},
+    thread::ThreadId,
+    time::{Duration, Instant},
+};
 use vendetta_media::Image;
-use vendetta_protocol::rpc::agents::Gone;
-use vendetta_protocol_rt::Client;
+use vendetta_protocol::{reach::SHARED, rpc::agents::Gone};
+use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
+
+/// The longest a call holds the thread that makes it. The router's is one for
+/// every chat and is watched ([`crate::run::ROUTER_WATCH`]), and a worker that
+/// hangs would hold it for good. No step of the router's blocks for longer
+/// (`AGENTS.md`), and the worker gives another as long to answer
+/// (`vendetta_people::people::remote::FLEET`).
+pub(crate) const CALL: Duration = Duration::from_secs(60);
+/// What starts or ends an agent, which takes as long as a sandbox does to start
+/// and its files to be copied.
+const LAUNCHES: &[&str] = &[
+    "close_agent",
+    "close_idle_agent",
+    "create_agent",
+    "delete_agent",
+    "resume_agent",
+    "start_master",
+];
+/// How long those take at most: past what the worker gives another for one
+/// (`FLEET`), so none is told as failed though it ran.
+const LAUNCH: Duration = Duration::from_secs(190);
+
+/// How often the place of such an agent is asked meanwhile whether it is there,
+/// and how long it has to answer. `VENDETTA_TEST_ROUTER_ALIVE_MS` in a test.
+fn alive_time() -> Duration {
+    crate::timer("ROUTER_ALIVE", Duration::from_secs(10))
+}
+/// The launch is given up once its place answered none for as long as so many
+/// questions take, past the time a sandbox takes to start and answer its first.
+/// So is one that nobody can be asked about.
+const SILENT: u32 = 4;
+
+/// Whom a call is about, by its keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Whom {
+    pub(crate) conversation: String,
+    pub(crate) process: String,
+}
+
+impl Whom {
+    /// Where it is, unless on this worker.
+    pub(crate) fn place(&self) -> Option<String> {
+        place(&self.process)
+    }
+
+    /// What its place answers as long as it is there, whatever it says of it.
+    pub(crate) fn there(&self) -> (&'static str, Value) {
+        if persons(&self.process) {
+            // This worker answers `process_gone` of a person's by itself.
+            ("agent_info", json!({"conversation_key": self.conversation}))
+        } else {
+            ("process_gone", json!({"process_key": self.process}))
+        }
+    }
+}
+
+impl From<(&str, &str)> for Whom {
+    fn from((conversation, process): (&str, &str)) -> Self {
+        Self {
+            conversation: conversation.to_owned(),
+            process: process.to_owned(),
+        }
+    }
+}
+
+/// Whether `key` is of an agent another person shares.
+fn persons(key: &str) -> bool {
+    vendetta_protocol::peer_identity(key).is_some()
+}
+
+/// Whether the place of `process` answers `name`, not this worker for it.
+pub(crate) fn asks(process: &str, name: &str) -> bool {
+    !persons(process) || SHARED.contains(&name)
+}
+
+/// Where `key`, a process's or a conversation's, is, unless on this worker.
+pub(crate) fn place(key: &str) -> Option<String> {
+    let (at, inner) = if let Some((worker, inner)) = vendetta_protocol::worker_identity(key) {
+        (Some(format!("worker {worker}")), inner)
+    } else if let Some((person, inner)) = vendetta_protocol::peer_identity(key) {
+        (Some(format!("person {person}")), inner)
+    } else {
+        (None, key)
+    };
+    let sandbox =
+        vendetta_protocol::sandbox_identity(inner).map(|(name, _)| format!("sandbox {name}"));
+    match (at, sandbox) {
+        (Some(at), Some(sandbox)) => Some(format!("{at}, {sandbox}")),
+        (at, sandbox) => at.or(sandbox),
+    }
+}
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
 
 #[derive(Clone)]
-pub enum Backend {
-    Client(Arc<Client>),
+pub struct Backend {
+    worker: Worker,
+    /// The router's thread and its watch, beaten before each call it makes.
+    watch: Option<(ThreadId, Arc<Heartbeat>)>,
+}
+
+#[derive(Clone)]
+enum Worker {
+    Client(Line),
     #[cfg(any(test, feature = "testing"))]
     Script(Arc<Mutex<Box<ControlScript>>>),
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn play(script: &Mutex<Box<ControlScript>>, name: &str, args: Value) -> Result<Value> {
+    if vendetta_protocol_rt::RETRIED.contains(&name) {
+        vendetta_protocol_rt::ask_once(args, |args, _| (script.lock().unwrap())(name, args))
+    } else {
+        (script.lock().unwrap())(name, args)
+    }
 }
 
 impl Backend {
@@ -28,39 +139,145 @@ impl Backend {
     pub(crate) fn script(
         script: impl FnMut(&str, Value) -> Result<Value> + Send + 'static,
     ) -> Self {
-        Self::Script(Arc::new(Mutex::new(Box::new(script))))
+        Self {
+            worker: Worker::Script(Arc::new(Mutex::new(Box::new(script)))),
+            watch: None,
+        }
     }
 
+    pub fn client(client: Arc<Client>) -> Self {
+        Self {
+            worker: Worker::Client(Line::new(client)),
+            watch: None,
+        }
+    }
+
+    /// The router's own connection, for what is read beside it on another; none where a script
+    /// answers.
+    pub(crate) fn connection(&self) -> Option<Arc<Client>> {
+        match &self.worker {
+            Worker::Client(line) => Some(line.first().clone()),
+            #[cfg(any(test, feature = "testing"))]
+            Worker::Script(_) => None,
+        }
+    }
+
+    /// Beats `heartbeat` before each call this thread makes from now on.
+    pub(crate) fn watch(&mut self, heartbeat: Arc<Heartbeat>) {
+        self.watch = Some((std::thread::current().id(), heartbeat));
+    }
+
+    fn beat(&self) {
+        if let Some((thread, heartbeat)) = &self.watch
+            && *thread == std::thread::current().id()
+        {
+            heartbeat.beat();
+        }
+    }
+
+    /// Asks the worker, for [`CALL`] at most: uncertain if no answer comes by then.
     pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
-        crate::trace::timed(name, || self.call_untimed(name, args))
+        self.call_within(name, args, CALL)
     }
 
-    /// As [`Backend::call`], uncertain if no reply comes within `timeout`.
-    pub(crate) fn call_within(
+    /// As [`Backend::call`], for `timeout` at most.
+    pub(crate) fn call_within(&self, name: &str, args: Value, timeout: Duration) -> Result<Value> {
+        self.call_about(name, args, timeout, None)
+    }
+
+    /// Starts the Master, where `last` ran if one did.
+    pub(crate) fn start_master(&self, last: Option<Whom>) -> Result<Value> {
+        self.call_about("start_master", json!({}), LAUNCH, last)
+    }
+
+    fn call_about(
         &self,
         name: &str,
         args: Value,
-        timeout: std::time::Duration,
+        timeout: Duration,
+        about: Option<Whom>,
     ) -> Result<Value> {
-        crate::trace::timed(name, || match self {
-            Self::Client(client) => client.call_timeout(name, args, timeout),
-            #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) => (script.lock().unwrap())(name, args),
+        // Sent now, it would only keep the connection busy.
+        anyhow::ensure!(
+            deadline::left().is_none_or(|left| !left.is_zero()),
+            "No time is left to ask for {name}"
+        );
+        self.beat();
+        crate::trace::timed(name, || {
+            let launch = LAUNCHES.contains(&name);
+            let most = if launch { LAUNCH } else { timeout.min(CALL) };
+            let within = |work: &dyn Fn(Value) -> Result<Value>| {
+                deadline::by(Instant::now() + most, || work(args))
+            };
+            match &self.worker {
+                Worker::Client(line) if launch => {
+                    within(&|args| self.launch(line, name, args, about.clone()))
+                }
+                Worker::Client(line) => {
+                    let client = line.free()?;
+                    self.beat();
+                    within(&|args| line.call(&client, name, args))
+                }
+                #[cfg(any(test, feature = "testing"))]
+                Worker::Script(script) => within(&|args| play(script, name, args)),
+            }
         })
     }
 
-    fn call_untimed(&self, name: &str, args: Value) -> Result<Value> {
-        let retried = vendetta_protocol_rt::RETRIED.contains(&name);
-        match self {
-            Self::Client(client) if retried => client.call_once(name, args),
-            Self::Client(client) => client.call(name, args),
-            #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) if retried => {
-                vendetta_protocol_rt::ask_once(args, |args, _| (script.lock().unwrap())(name, args))
+    /// Makes the call `name` for as long as its worker lets it take; given up
+    /// once the place it is about, else known from `args`, answers nothing. It
+    /// keeps the connection, where its handle is known, and the calls after one
+    /// given up go on another.
+    fn launch(&self, line: &Line, name: &str, args: Value, about: Option<Whom>) -> Result<Value> {
+        let own = line.free()?;
+        let about = about.or_else(|| line.about(&args));
+        let about = about.filter(|whom| whom.place().is_some());
+        let (tell, told) = mpsc::channel();
+        let (method, most) = (name.to_owned(), deadline::within(LAUNCH));
+        let (caller, called) = (line.clone(), own.clone());
+        vendetta_instance::Builder::new()
+            .name("agent-launch".into())
+            .spawn(move || {
+                let answer = deadline::by(Instant::now() + most, || {
+                    caller.call(&called, &method, args)
+                });
+                let _ = tell.send(answer);
+            })?;
+        let mut there = Instant::now();
+        loop {
+            self.beat();
+            match told.recv_timeout(alive_time()) {
+                Ok(answer) => return answer,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Uncertain(format!("{name} ended without an answer")).into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            self.beat();
+            if let Some((name, args)) = about.as_ref().map(Whom::there)
+                && self.answers(name, args, alive_time()) == Some(true)
+            {
+                there = Instant::now();
+            }
+            if there.elapsed() >= alive_time() * 2 * SILENT {
+                line.leave(&own);
+                return Err(Uncertain(format!("No answer to {name} came in time")).into());
+            }
+        }
+    }
+
+    /// Whether the read `name` is answered within `within`, asked on a
+    /// connection of its own; none where it could not be asked.
+    pub(crate) fn answers(&self, name: &str, args: Value, within: Duration) -> Option<bool> {
+        let asked = deadline::by(Instant::now() + within, || match &self.worker {
+            Worker::Client(line) => {
+                let own = line.beside().ok().flatten()?;
+                Some(line.on(&own, name, args))
             }
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) => (script.lock().unwrap())(name, args),
-        }
+            Worker::Script(script) => Some(play(script, name, args)),
+        })?;
+        Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }
 
     pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
@@ -83,10 +300,11 @@ impl Backend {
         conversation_key: &str,
         process_key: &str,
         text: &str,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<Value> {
-        crate::trace::timed("send_message", || match self {
-            Self::Client(client) => {
+        crate::trace::timed("send_message", || match &self.worker {
+            Worker::Client(line) => {
+                let client = line.first();
                 let Some(fresh) = client.open_sibling()? else {
                     let params = vendetta_protocol_rt::with_request_id(
                         json!({"id": expected_id, "text": text}),
@@ -121,18 +339,18 @@ impl Backend {
                 Ok(receipt)
             }
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(_) => {
-                self.call_untimed("send_message", json!({"id": expected_id, "text": text}))
+            Worker::Script(_) => {
+                self.call("send_message", json!({"id": expected_id, "text": text}))
             }
         })
     }
 
     /// The control connection is gone; nothing more can be sent on it.
     pub(crate) fn closed(&self) -> bool {
-        match self {
-            Self::Client(client) => client.closed(),
+        match &self.worker {
+            Worker::Client(line) => line.first().closed(),
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(_) => false,
+            Worker::Script(_) => false,
         }
     }
 
@@ -207,4 +425,72 @@ pub(crate) enum Reach {
     CoordinatorDown,
     /// This worker is linked, but can't tell whether that one is.
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However long the worker would take: the router's thread is watched, and
+    /// several calls in a row each begin its watch anew.
+    #[test]
+    fn each_call_beats_the_routers_watch_and_ends_well_within_it() {
+        let heartbeat = Arc::new(Heartbeat::new("router", Duration::from_secs(3600)));
+        let watch = heartbeat.clone();
+        let quiet = Duration::from_millis(20);
+        let waited = move || {
+            while watch.quiet() < quiet {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (told, beaten) = (heard.clone(), heartbeat.clone());
+        let mut backend = Backend::script(move |name, _| {
+            let left = deadline::left().expect("no limit");
+            told.lock()
+                .unwrap()
+                .push((name.to_owned(), left, beaten.quiet() < quiet));
+            Ok(json!({}))
+        });
+        backend.watch(heartbeat);
+        waited();
+        let _ = backend.call("read_agent_messages", json!({}));
+        waited();
+        let _ = backend.call("create_agent", json!({}));
+        waited();
+        let _ = backend.process_gone("process");
+        waited();
+        let _ = backend.call_within("agent_info", json!({}), Duration::from_secs(5));
+        let _ = backend.call_within("close_agent", json!({}), Duration::from_secs(5));
+        // With no time left, nothing is asked.
+        let late = deadline::by(Instant::now(), || backend.call("overview", json!({})));
+        assert!(late.is_err());
+        // Another thread's call says nothing of the router's.
+        waited();
+        let elsewhere = backend.clone();
+        std::thread::spawn(move || elsewhere.call("prompts", json!({})).map(drop))
+            .join()
+            .unwrap()
+            .unwrap();
+        let heard = heard.lock().unwrap();
+        let limits = [
+            ("read_agent_messages", CALL, true),
+            ("create_agent", LAUNCH, true),
+            ("process_gone", CALL, true),
+            ("agent_info", Duration::from_secs(5), true),
+            ("close_agent", LAUNCH, true),
+            ("prompts", CALL, false),
+        ];
+        assert_eq!(heard.len(), limits.len());
+        for ((name, left, beat), (called, limit, beats)) in heard.iter().zip(limits) {
+            assert_eq!((name.as_str(), *beat), (called, beats));
+            assert!(
+                *left <= limit && *left + quiet * 50 > limit,
+                "{name}: {left:?}"
+            );
+        }
+        // The router's rule (`AGENTS.md`), and well within its watch.
+        assert!(CALL <= Duration::from_secs(60));
+        assert!(CALL + Duration::from_secs(15) <= crate::run::ROUTER_WATCH);
+    }
 }

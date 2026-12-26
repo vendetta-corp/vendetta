@@ -30,10 +30,35 @@ pub fn open_with(
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
-        let asked = args["id"].as_str().unwrap_or_default();
-        if let Some(time) = harness.hung.get(asked) {
-            std::thread::sleep(*time);
-            bail!("no answer");
+        let process = args["process_key"].as_str();
+        let conversation = args["conversation_key"].as_str();
+        let about = harness.agents.iter().find(|agent| {
+            process.is_some() && agent["process_key"].as_str() == process
+                || conversation.is_some() && agent["conversation_key"].as_str() == conversation
+                || args["id"].is_string() && agent["id"] == args["id"]
+        });
+        let id = about.map_or(&args["id"], |agent| &agent["id"]).clone();
+        let key = about.and_then(|agent| agent["process_key"].as_str());
+        // This worker's own answers of another person's agent: nobody asks that person's machine.
+        let own = key.and_then(vendetta_protocol::peer_identity).is_some()
+            && !vendetta_protocol::reach::SHARED.contains(&name);
+        if super::super::is_observation(name)
+            && !own
+            && id.as_str().is_some_and(|id| {
+                harness.silent.contains(id)
+                    || harness.silent_places && name == "process_gone"
+                    || harness.silent_reads.contains(id) && process.is_none()
+            })
+        {
+            let id = id.as_str().unwrap_or_default().to_owned();
+            harness.hung.push((name.to_owned(), id));
+            return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
+        }
+        if own && args["id"].is_string() {
+            return Err(vendetta_protocol_rt::Answered(format!(
+                "peer_unsupported: {name} is not offered across a share"
+            ))
+            .into());
         }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"
@@ -55,6 +80,11 @@ pub fn open_with(
         }
         match name {
             "harnesses" => Ok(json!({"harnesses": fixture_harnesses_json()})),
+            "read_agent_page" | "read_page" if harness.silent_pages.is_some() => {
+                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
+                harness.silent_pages.as_mut().unwrap().push(left);
+                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
+            }
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
@@ -63,6 +93,13 @@ pub fn open_with(
                     .context("sandbox_unsupported: No such page in the sandbox.")?;
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
+            // By its name on the worker: a sandbox's with the sandbox's.
+            "read_page" => {
+                let page = args["page"].as_str().unwrap_or_default();
+                let data = harness.worker_pages.get(page).context("No such page")?;
+                Ok(json!({"page": page, "data": STANDARD.encode(data)}))
+            }
+            "app_address" => Ok(json!({"url": harness.app_url})),
             "stage_agent_file" => {
                 let piece = STANDARD.decode(args["data"].as_str().unwrap_or_default())?;
                 ensure!(piece.len() <= vendetta_protocol::rpc::people::MAX_STAGED_PIECE);
@@ -366,6 +403,13 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                if let Some(refusal) = &harness.history_refusal
+                    && args["conversation_key"]
+                        .as_str()
+                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                {
+                    bail!("{refusal}");
+                }
                 // In a fleet a worker finds only the conversation asked for, by
                 // the key it has here: its own plainly, another's wrapped.
                 let mut entries = harness.history.clone();
@@ -398,6 +442,8 @@ pub fn open_with(
                 Ok(json!({
                     "state": if harness.linked { "linked" } else { "unreachable" },
                     "worker_id": harness.fleet_id,
+                    "app_url": harness.fleet_app.as_ref().map(|(url, _)| url),
+                    "worker_name": harness.fleet_app.as_ref().map(|(_, name)| name),
                 }))
             }
             "conversation_unsaved" if harness.unsaved_unknown => {
@@ -614,6 +660,9 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"approvals":harness.approvals.clone()}))
             }
             "answer_agent_approval" => {
+                if let Some(refusal) = &harness.approval_refusal {
+                    bail!("{refusal}");
+                }
                 if let Some(receipt) = &harness.approval_receipt {
                     return Ok(receipt.clone());
                 }

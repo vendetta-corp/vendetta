@@ -277,6 +277,7 @@ fn serve_control(
 }
 
 mod agents;
+mod connections;
 mod handle;
 mod histories;
 mod live_activity;

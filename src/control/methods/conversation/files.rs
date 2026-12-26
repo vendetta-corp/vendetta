@@ -37,6 +37,70 @@ pub(super) fn read_agent_file(
     }
 }
 
+/// `read_page`: a page of the pages folder where this runs. A sandbox's was
+/// asked of it before this (`sandboxes::route`).
+pub(super) fn read_page(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
+    if !vendetta_base::settings::sandboxes::inside() {
+        control.require_owner(name)?;
+    }
+    let args: wire::ReadPage = serde_json::from_value(arguments)?;
+    let data = vendetta_people::people::sandboxes::inside::page(&args.page)?;
+    Ok(serde_json::to_value(wire::PageFile {
+        page: args.page,
+        data,
+        copy: false,
+    })?)
+}
+
+/// `page_state`: the JSON a page of this worker's folder saved.
+pub(super) fn page_state(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol_rt::page_state;
+    if !vendetta_base::settings::sandboxes::inside() {
+        control.require_owner(name)?;
+    }
+    let args: vendetta_protocol::rpc::people::ReadPageState = serde_json::from_value(arguments)?;
+    let pages = vendetta_protocol_rt::state_directory().join("pages");
+    page_state::page_file(&pages, &args.page)?;
+    // Taken first: a write in between is one the next read finds changed.
+    let etag = page_state::etag(&pages, &args.page);
+    let unchanged = args.etag.as_ref() == Some(&etag);
+    let state = if unchanged {
+        Value::Null
+    } else {
+        page_state::load(&pages, &args.page)?
+    };
+    Ok(serde_json::to_value(
+        vendetta_protocol::rpc::people::PageState {
+            page: args.page,
+            state,
+            etag,
+            unchanged,
+            sandbox: None,
+        },
+    )?)
+}
+
+/// `save_page_state`: replaces it.
+pub(super) fn save_page_state(
+    control: &mut Control,
+    name: &str,
+    arguments: Value,
+) -> Result<Value> {
+    if !vendetta_base::settings::sandboxes::inside() {
+        control.require_owner(name)?;
+    }
+    let args: vendetta_protocol::rpc::people::SavePageState = serde_json::from_value(arguments)?;
+    let pages = vendetta_protocol_rt::state_directory().join("pages");
+    vendetta_protocol_rt::page_state::save(&pages, &args.page, &args.state)?;
+    Ok(serde_json::to_value(
+        vendetta_protocol::rpc::people::SavedPageState {
+            page: args.page,
+            sandbox: None,
+        },
+    )?)
+}
+
 pub(super) fn read_agent_file_piece(
     control: &mut Control,
     name: &str,

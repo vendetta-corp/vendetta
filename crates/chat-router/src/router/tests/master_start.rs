@@ -337,3 +337,22 @@ fn root_master_interrupted_wait_never_replays_claim_on_restart() {
     );
     assert_eq!(master_launch_count(&harness), 1);
 }
+
+/// Whether the Master's worker is there is asked by the one that ran last, though it ended.
+#[test]
+fn the_master_that_ran_last_is_known_after_it_ended() {
+    let (_directory, harness, mut router) = master_fixture();
+    assert!(router.last_master_ran().is_none());
+    let master = {
+        let mut h = harness.lock();
+        h.master_start_state = None;
+        h.agents = h.started_agents.take().unwrap();
+        h.agents[0].clone()
+    };
+    router.tick().unwrap();
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    let last = router.last_master_ran().unwrap();
+    assert_eq!(master["process_key"], last.process.as_str());
+    assert_eq!(master["conversation_key"], last.conversation.as_str());
+}

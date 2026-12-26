@@ -19,6 +19,7 @@ impl Router {
         self.transport.unrecorded().new_tick();
         self.transport.unrecorded().set_quiet(false);
         self.transport.unrecorded().set_routine(false);
+        self.settle_earlier_deliveries()?;
         self.apply_events();
         crate::trace::phase("events");
         self.deliver_alerts();
@@ -175,6 +176,7 @@ impl Router {
                 .is_some_and(|callback| callback.data.starts_with("d:"));
             if owned_update && !display_only {
                 self.touch_idle_destination(&update.destination);
+                self.asked_by_owner(&update.destination);
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
@@ -390,7 +392,8 @@ impl Router {
                 continue;
             }
             let key = agent.conversation_key.clone();
-            match self.adopt(agent, master.as_deref() == Some(&agent.id)) {
+            let is_master = master.as_deref() == Some(&agent.id);
+            match self.reading(agent, |router| router.adopt(agent, is_master)) {
                 Ok(_) => self.trouble(&key, None),
                 Err(error) => {
                     self.trouble(&key, Some(&error));
@@ -465,8 +468,9 @@ impl Router {
                 .collect();
             let result = if let [agent] = matches.as_slice() {
                 if unique(agents, agent) {
+                    let is_master = master.as_deref() == Some(&agent.id);
                     let synced =
-                        self.sync_topic(index, agent, master.as_deref() == Some(&agent.id));
+                        self.reading(agent, |router| router.sync_topic(index, agent, is_master));
                     if synced.is_ok() {
                         self.synced(&agent.process_key);
                     }

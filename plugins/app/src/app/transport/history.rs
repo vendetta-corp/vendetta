@@ -370,6 +370,7 @@ impl App {
         let topic = Self::check(&state, destination)?;
         let ids = shown.iter().map(|entry| history_id(entry.ts_ms, entry.key));
         let judged = state.judge_again(&topic, &ids.collect());
+        let unsettled = state.own_unsettled(&topic);
         let mut batch = self.lacking(&mut state, &topic, shown, media);
         // One the owner's message stood for until now shows again, also where an app said it holds
         // it: by itself, once that message is told apart from it.
@@ -380,6 +381,7 @@ impl App {
             message.same.clear();
             state.emit(json!({"type": "edit", "message": message}));
         }
+        state.tell_settled(&topic, unsettled, &batch);
         // One frame for the whole backfill, so clients add it at once
         // instead of scrolling through it message by message.
         if !batch.is_empty() {

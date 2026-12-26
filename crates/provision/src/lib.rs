@@ -28,7 +28,7 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
-use vendetta_protocol_rt::child::{LastingChild, OwnedChild};
+use vendetta_protocol_rt::child::{LastingChild, OwnedChild, exited, until};
 
 #[cfg(feature = "test-hooks")]
 /// A provisioner a test runs in its own process, found by [`Driver::find`]
@@ -618,6 +618,8 @@ const MAX_ANSWER: u64 = 16 << 20;
 const GRACE: Duration = Duration::from_secs(5);
 /// The part of [`GRACE`] in which it may undo what it had begun.
 const UNDOING: Duration = Duration::from_secs(4);
+/// The longest what a failed command started has to pass on its last words.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
 /// When the request this process answers must be done: set in a provisioner,
 /// which answers one and exits, never in the core.
@@ -949,7 +951,15 @@ fn answered<C: DerefMut<Target = Child>>(
         .stderr
         .take()
         .map(|mut stderr| vendetta_instance::spawn(move || tail(&mut stderr, 1 << 20)));
-    let Some(status) = wait(&mut child, Instant::now() + deadline)? else {
+    let ends = Instant::now() + deadline;
+    if until(ends, || exited(&child))? == Some(false) {
+        // Waited for, an `OwnedChild` that failed ends its group, and with it a helper
+        // its words go through, as a wrapper's `tee`: those are read first.
+        let read = || out.is_finished() && err.as_ref().is_none_or(|err| err.is_finished());
+        let most = ends.min(Instant::now() + LAST_WORDS);
+        until(most, || Ok(read().then_some(())))?;
+    }
+    let Some(status) = wait(&mut child, ends)? else {
         drop(child);
         bail!(
             "timed out after {:.0} s{}",
@@ -1206,6 +1216,25 @@ mod tests {
         provisioner.kill().unwrap();
         provisioner.wait().unwrap();
         assert_eq!(next().expect("the call goes on").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_failed_calls_last_words_are_read_before_its_group_ends() {
+        let run = |script: &str| {
+            let mut command = vendetta_instance::command("/bin/sh");
+            command.args(["-c", script]);
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let child = OwnedChild::spawn(&mut command).unwrap();
+            let limit = Duration::from_secs(60);
+            answered(child, OwnedChild::wait_until, None, limit, MAX_ANSWER).unwrap()
+        };
+        // Passed on by a helper that is slower than the command.
+        let ran = run("(sleep 0.2; echo no such volume >&2) & exit 125");
+        assert_eq!((ran.code, ran.stderr.as_str()), (125, "no such volume\n"));
+        // One that says nothing holds up the answer no longer than that, and ends.
+        let started = Instant::now();
+        assert_eq!(run("sleep 30 & echo gone >&2; exit 3").stderr, "gone\n");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

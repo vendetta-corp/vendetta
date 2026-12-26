@@ -375,6 +375,54 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
     as_listed_on_a(&read);
     assert_eq!(read["image"]["data"], data.as_str(), "{read}");
+    // A page of B's pages folder, for the owner on A alone.
+    let pages =
+        b.0.instance
+            .run(vendetta_protocol_rt::state_directory)
+            .join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("plan.html"), "<title>Plan</title>").unwrap();
+    let page = json!({"page": "plan", "at": "b"});
+    let refused =
+        a.0.as_agent(&caller, "read_page", page.clone())
+            .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    let plan = base64::engine::general_purpose::STANDARD.encode("<title>Plan</title>");
+    assert_eq!(
+        a.owner("read_page", page.clone()),
+        json!({"page": "plan", "data": plan})
+    );
+    let missing = a
+        .try_owner("read_page", json!({"page": "no-such", "at": "b"}))
+        .unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("No page no-such"),
+        "{missing:#}"
+    );
+    // What the page saved is read and saved beside it on B, by the owner alone.
+    let state = pages.join("plan.state.json");
+    let save = json!({"page": "plan", "at": "b", "state": {"done": 1}});
+    for (method, args) in [("page_state", &page), ("save_page_state", &save)] {
+        let refused = a.0.as_agent(&caller, method, args.clone()).unwrap_err();
+        assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    }
+    assert!(!state.exists());
+    let unsaved = a.owner("page_state", page.clone());
+    assert_eq!(unsaved["state"], Value::Null, "{unsaved}");
+    assert_eq!(a.owner("save_page_state", save), json!({"page": "plan"}));
+    let kept: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    assert_eq!(kept, json!({"done": 1}));
+    let read = a.owner("page_state", page.clone());
+    assert_eq!(read["state"], json!({"done": 1}), "{read}");
+    let again = json!({"page": "plan", "at": "b", "etag": read["etag"]});
+    let same = a.owner("page_state", again.clone());
+    assert_eq!(
+        (&same["unchanged"], &same["state"]),
+        (&json!(true), &Value::Null)
+    );
+    // B's agent writes it too.
+    std::fs::write(&state, "{\"done\": 22}").unwrap();
+    assert_eq!(a.owner("page_state", again)["state"], json!({"done": 22}));
     // A linked document on B's disk, read in pieces for the owner on A.
     let doc = project.join("protocol.md");
     let doc_bytes = b"# Fleet Protocol\n";

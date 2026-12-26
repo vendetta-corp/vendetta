@@ -633,6 +633,7 @@ struct MessageContent: View {
     @State private var opening: PageRef?
     /// The message's own photo an `@Photo N` chip opened.
     @State private var viewingPhoto: GalleryStart?
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.openReference) private var openReference
     @Environment(\.openPluginPage) private var openPluginPage
 
@@ -648,8 +649,9 @@ struct MessageContent: View {
     }
 
     /// Its links to the pages it carries open them in the app, as the server's
-    /// `?page=` links and the pages' `file://` paths name them; its reference
-    /// links open the chat and reply they name, with the chats its `refs` say.
+    /// `?page=` links and the pages' `file://` paths name them, and so do the
+    /// server's links to other pages; its reference links open the chat and reply
+    /// they name, with the chats its `refs` say.
     private var pageLinks: (@MainActor (URL) -> Bool)? {
         let pages = message.blobs.filter(\.isPage)
         let reference = openReference
@@ -659,6 +661,8 @@ struct MessageContent: View {
         let open = $opening
         let viewing = $viewingPhoto
         let refs = message.refs
+        let app = model
+        let topic = message.topic
         return { url in
             if let link = PageMarks.link(url), let pluginPage {
                 // `vendetta://page/PLUGIN/PAGE`: that plugin's page, such as a change.
@@ -675,8 +679,14 @@ struct MessageContent: View {
                 reference(target, refs)
                 return true
             }
-            guard let blob = PageLink.page(url, in: pages) else { return false }
-            open.wrappedValue = PageRef(blob)
+            if let blob = PageLink.page(url, in: pages) {
+                open.wrappedValue = PageRef(blob)
+                return true
+            }
+            // The server's own link to a page the message does not carry: asked for by name.
+            guard let app, let server = app.server, url.scheme == "https", url.host() == server.host(), url.port == server.port,
+                  let page = PageLink.name(url) else { return false }
+            app.openPageView(PageView(page: page, topic: topic))
             return true
         }
     }

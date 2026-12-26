@@ -30027,7 +30027,7 @@ public func pageLinkName(href: String) -> String?  {
 })
 }
 /**
- * [`opened`] over JSON: `{blob, title, topic}`, or `null`.
+ * [`opened`] over JSON: `{blob, title, topic, note}`, or `null`.
  */
 public func pageOpened(name: String, value: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -32113,7 +32113,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_page_link_name() != 46390) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_page_opened() != 41005) {
+    if (uniffi_vendetta_kit_checksum_func_page_opened() != 11267) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_page_pin() != 18025) {

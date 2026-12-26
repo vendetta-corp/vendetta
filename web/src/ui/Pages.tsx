@@ -287,8 +287,8 @@ export function SaveAsApp({ name, title, topic, onSaved }: { name: string; title
   );
 }
 
-/** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none. */
-export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string | null; title?: string; onClose: () => void }) {
+/** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none, and `note` what is said above it. */
+export function PageViewer({ page, topic, title: known, note, onClose }: { page: PageRef; topic?: string | null; title?: string; note?: string | null; onClose: () => void }) {
   const { url, html, missing } = usePage(page.id);
   const mode = useMode();
   const pin = usePin(topic, page);
@@ -316,6 +316,7 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
   );
   return (
     <Dialog title={title} onClose={onClose} wide="full" className="dialog--page" actions={actions}>
+      {note && <p className="page-view__note">{note}</p>}
       <div className="page-viewer__frame">
         {html ? (
           <PageFrame html={html} page={page} topic={topic} full mode={mode} onSent={setSent} />

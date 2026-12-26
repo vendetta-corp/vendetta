@@ -305,6 +305,118 @@ fn a_prompt_taken_for_the_one_before_gives_it_back() {
     }
 }
 
+/// The same words sent from another device right after a restart, before the history is read
+/// again, are another message than the one a device shows since before it.
+#[test]
+fn the_same_words_said_again_after_a_restart_reach_a_device_that_shows_the_first() {
+    for from in [Sender::Owner, Sender::Agent] {
+        let (directory, before, mut app) = hub();
+        let destination = topic(&mut app);
+        let chat = destination.thread.clone().unwrap();
+        let now = crate::app_devices::now_ms();
+        let say = |hub: &Hub, ts: i64| {
+            let (of, id) = (Some(chat.clone()), (ts * 1000).to_string());
+            let text = "continue".into();
+            let mut message = wire::Message::new(id, of, from, ts, wire::Kind::Text, text);
+            crate::app_wire::derive(&mut message);
+            hub.lock().push_message(message);
+        };
+        let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            owner: from == Sender::Owner,
+            text: "continue".into(),
+            ts_ms,
+            key,
+            response: false,
+            thinking: false,
+            anchor: None,
+            origin: None,
+            files: Vec::new(),
+        };
+        say(&before, now);
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&before.lock().snapshot_json());
+        drop((app, before));
+
+        let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+        let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+        let shown = |phone: &vendetta_kit::chat::Chat| {
+            let shown = phone.list(&chat).iter().map(|message| message.ts);
+            shown.collect::<Vec<_>>()
+        };
+        say(&hub, now + 1000);
+        let connect = |phone: &mut vendetta_kit::chat::Chat| {
+            let known = Known::new(phone.known_keys(100), crate::app_devices::now_ms());
+            let state = hub.lock();
+            let snapshot = state.snapshot("d", wire::Features::default(), &known);
+            phone.apply(&wire::frame("snapshot", &snapshot));
+        };
+        connect(&mut phone);
+        assert_eq!(shown(&phone), [now, now + 1000], "{from:?}");
+        app.show_history(&destination, &[entry(now + 40, 1), entry(now + 1040, 2)])
+            .unwrap();
+        connect(&mut phone);
+        assert_eq!(shown(&phone), [now, now + 1000], "{from:?}: read");
+    }
+}
+
+/// A device takes the owner's message for an entry of the same words it holds; the server finds
+/// that it stands for another, and the first shows by itself again.
+#[test]
+fn an_entry_a_device_took_for_the_owners_message_shows_again() {
+    for placeholder in [false, true] {
+        let (_directory, hub, mut app) = hub();
+        let destination = topic(&mut app);
+        let chat = destination.thread.clone().unwrap();
+        let now = crate::app_devices::now_ms();
+        let entry = |ts_ms: i64, key: u64| crate::HistoryEntry {
+            owner: true,
+            text: "continue".into(),
+            ts_ms,
+            key,
+            response: false,
+            thinking: false,
+            anchor: None,
+            origin: None,
+            files: Vec::new(),
+        };
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&hub.lock().snapshot_json());
+        let (epoch, mut since) = {
+            let state = hub.lock();
+            (state.epoch.clone(), state.seq)
+        };
+        let mut told = |phone: &mut vendetta_kit::chat::Chat| {
+            let state = hub.lock();
+            for event in state.events_after(&epoch, since).unwrap() {
+                phone.apply(&serde_json::from_str(&event).unwrap());
+            }
+            since = state.seq;
+        };
+        // The newest prompts are read first.
+        let newest = entry(now + 18, 3);
+        app.show_prompts(&destination, std::slice::from_ref(&newest), true)
+            .unwrap();
+        told(&mut phone);
+        assert_eq!(phone.list(&chat).len(), 1);
+        if placeholder {
+            phone.add_outgoing("c1", &json!({"topic": chat, "ts": now, "text": "continue"}));
+        }
+        let (of, id) = (Some(chat.clone()), (now * 1000).to_string());
+        let (from, text) = (Sender::Owner, "continue".into());
+        let mut own = wire::Message::new(id, of, from, now, wire::Kind::Text, text);
+        own.client_id = placeholder.then(|| "c1".into());
+        crate::app_wire::derive(&mut own);
+        hub.lock().push_message(own);
+        told(&mut phone);
+        app.show_history(&destination, &[entry(now + 1, 1), newest])
+            .unwrap();
+        told(&mut phone);
+        let shown = phone.list(&chat).iter().map(|message| message.ts);
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown, [now, now + 18], "placeholder {placeholder}");
+    }
+}
+
 #[test]
 fn a_message_shows_until_the_hub_restarts() {
     let (directory, _hub, mut app) = hub();
@@ -787,7 +899,8 @@ fn snapshot_keeps_newest_live_messages_after_late_history_backfill() {
 
 /// What an app got while its chat was in doubt closes no gap: many turns ended at once, the app
 /// got the newest prompts, or its own, and the replies, late and thus placed after the prompts
-/// recorded since, and lost its connection before the rest was read.
+/// recorded since, and lost its connection before the rest was read. Nor does the owner's own from
+/// just before the chat was found to lack them, whether the app heard that or not.
 #[test]
 fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
     use vendetta_kit::chat::{Chat, Effect};
@@ -795,6 +908,8 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
     enum Got {
         Prompts,
         Own,
+        OwnBefore,
+        OwnBeforeUnheard,
     }
     let now = crate::app_devices::now_ms();
     let entry = |at: u64| crate::HistoryEntry {
@@ -809,7 +924,12 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
         files: Vec::new(),
     };
     let all: Vec<_> = (0..140).map(entry).collect();
-    for got in [Got::Prompts, Got::Own] {
+    for got in [
+        Got::Prompts,
+        Got::Own,
+        Got::OwnBefore,
+        Got::OwnBeforeUnheard,
+    ] {
         let (_directory, hub, mut app) = hub();
         let destination = topic(&mut app);
         let chat = destination.thread.clone().unwrap();
@@ -844,6 +964,7 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
             Got::Own => {
                 hub.lock().set_history_lacking(&chat);
             }
+            Got::OwnBefore | Got::OwnBeforeUnheard => {}
         }
         let own = |id: &str| {
             let (from, text) = (Sender::Owner, "My own".into());
@@ -854,17 +975,21 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
             own
         };
         let id = (now as u64 * 1000).to_string();
-        if got == Got::Own {
+        if got != Got::Prompts {
             told(&mut phone, &mut since);
             phone.add_outgoing("c1", &json!({"topic": chat, "ts": now, "text": "My own"}));
             phone.apply(&json!({"type": "sent", "client_id": "c1", "id": id}));
             hub.lock().push_message(own(&id));
+            told(&mut phone, &mut since);
+            hub.lock().set_history_lacking(&chat);
         }
         for at in (101..140).step_by(2) {
             let reply = rendered(json!({"text": format!("Message {at}"), "format": "markdown"}));
             app.send_tracked(&destination, &reply).unwrap();
         }
-        told(&mut phone, &mut since);
+        if got != Got::OwnBeforeUnheard {
+            told(&mut phone, &mut since);
+        }
         // Away as the rest is read.
         app.show_history(&destination, &all).unwrap();
         hub.lock().set_history_read(&chat);
@@ -897,4 +1022,104 @@ fn turns_that_ended_at_once_leave_no_hole_in_an_app_that_connects_again() {
         let lacks: Vec<&str> = lacks.map(|entry| &*entry.text).collect();
         assert!(lacks.is_empty(), "{got:?}: lacks {lacks:?}");
     }
+}
+
+/// An app that holds all of a chat asks for nothing as it connects again, though it got nearly all
+/// of it live: neither from the server it was on, nor from one that read the newest part of the
+/// transcript anew.
+#[test]
+fn an_app_that_holds_a_chat_live_asks_for_nothing() {
+    use vendetta_kit::chat::{Chat, Effect};
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    let mut phone = Chat::new();
+    let connect = |phone: &mut Chat| {
+        let known = phone.known_keys(1000).into_iter();
+        let known = Known::new(known, crate::app_devices::now_ms());
+        let state = hub.lock();
+        let snapshot = state.snapshot("d", wire::Features::default(), &known);
+        let mut effects = phone.apply(&wire::frame("snapshot", &snapshot));
+        effects.retain(|effect| matches!(effect, Effect::Older { .. }));
+        (known, state.seq, effects)
+    };
+    let start = crate::app_devices::now_ms() - 600_000;
+    let entry = |at: u64| crate::HistoryEntry {
+        owner: at.is_multiple_of(2),
+        text: format!("Message {at}"),
+        ts_ms: start + at as i64 * 1000,
+        key: at,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    let all: Vec<_> = (0..220).map(entry).collect();
+    app.show_history(&destination, &all[..10]).unwrap();
+    hub.lock().set_history_read(&chat);
+    hub.lock().set_history_goes_on(&chat, true);
+    connect(&mut phone);
+    for entry in &all[10..130] {
+        let from = [Sender::Agent, Sender::Owner][usize::from(entry.owner)];
+        let id = (entry.ts_ms as u64 * 1000).to_string();
+        let (of, text) = (Some(chat.clone()), entry.text.clone());
+        let mut live = wire::Message::new(id, of, from, entry.ts_ms, wire::Kind::Text, text);
+        crate::app_wire::derive(&mut live);
+        phone.apply(&json!({"type": "message", "seq": hub.lock().seq + 1, "message": live}));
+        hub.lock().push_message(live);
+    }
+    assert_eq!(phone.list(&chat).len(), 130);
+    assert!(connect(&mut phone).2.is_empty(), "from the same server");
+    // Away for a while, it asks for what it lacks, a page more than that at most.
+    for at in 130..220 {
+        let from = [Sender::Agent, Sender::Owner][usize::from(at % 2 == 0)];
+        let (at_ms, text) = (start + at * 1000, format!("Message {at}"));
+        let id = (at_ms as u64 * 1000).to_string();
+        let of = Some(chat.clone());
+        let mut live = wire::Message::new(id, of, from, at_ms, wire::Kind::Text, text);
+        crate::app_wire::derive(&mut live);
+        hub.lock().push_message(live);
+    }
+    let (known, _, mut effects) = connect(&mut phone);
+    let mut pages = 0;
+    while let Some(Effect::Older { topic, before }) = effects.pop() {
+        pages += 1;
+        let (request, limit) = ("r".to_owned(), None);
+        let request = wire::Older {
+            request,
+            topic,
+            before,
+            limit,
+        };
+        let mut state = hub.lock();
+        let page = state.older(1, request).unwrap();
+        effects = phone.apply(&state.page_without_known(page, &known));
+    }
+    assert_eq!((pages, phone.list(&chat).len()), (2, 220));
+    // The plugin starts anew, and reads the newest part.
+    {
+        let mut state = hub.lock();
+        state.messages.clear();
+        state.copies.clear();
+        state.epoch = "e2".into();
+        state.set_history_lacking(&chat);
+    }
+    let (known, seq, asked) = connect(&mut phone);
+    assert!(asked.is_empty(), "from one that read nothing yet");
+    app.show_history(&destination, &all[160..]).unwrap();
+    hub.lock().set_history_read(&chat);
+    let state = hub.lock();
+    let events = state.events_after("e2", seq).unwrap();
+    for event in state.without_known(events, &known) {
+        let effects = phone.apply(&serde_json::from_str(&event).unwrap());
+        let asks = effects.iter().any(|e| matches!(e, Effect::Older { .. }));
+        assert!(!asks, "as it is read");
+    }
+    drop(state);
+    assert!(
+        connect(&mut phone).2.is_empty(),
+        "from one that read the newest"
+    );
+    assert_eq!(phone.list(&chat).len(), 220);
 }

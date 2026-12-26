@@ -270,12 +270,13 @@ has run.
 
 Pages an agent links (the `vendetta-pages` skill) open inside the chat. A page can send
 the agent a message, which the chat shows with the page's title, and keeps its state in
-`<page>.state.json` beside it. Pin a page you reuse: a chat keeps up to ten pinned pages
-above its messages, and a page the agent rewrites stays pinned. Ready-made pages are
-[apps](marketplace.md).
+`<page>.state.json` beside it, on the machine or in the sandbox where its agent runs. Pin a
+page you reuse: a chat keeps up to ten pinned pages above its messages, and a page the
+agent rewrites stays pinned. Ready-made pages are [apps](marketplace.md).
 
 Agents link a page by the web link `vendetta page link FILE` prints. In a terminal it
-opens the page in the web client; in the apps, in the chat. `vendetta page check FILE`
+opens the page in the web client; in the apps, in the chat. With a coordinator that
+runs an app, the link opens there, whichever worker made the page. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
 

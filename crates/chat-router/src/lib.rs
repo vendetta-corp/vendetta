@@ -6,6 +6,7 @@ pub mod app_wire;
 pub mod backend;
 mod effects;
 pub mod inbox;
+mod line;
 pub mod linked_files;
 pub mod marks;
 pub mod plugin;
