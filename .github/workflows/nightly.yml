@@ -78,7 +78,7 @@ jobs:
           PATHS: ${{ inputs.paths }}
         run: .github/scripts/nightly-plan
 
-  # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as release.yml builds the HUD.
+  # The whole workspace, the HUD's GTK 4.20 included: Fedora 43, as build.yml builds the HUD.
   rust:
     needs: plan
     if: needs.plan.outputs.rust == 'true'
