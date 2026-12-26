@@ -119,6 +119,10 @@ TMUX_KEYS = ('[plugins.terminal-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
 
 
+# For a worker joined to a coordinator that gives it a Claude login: its reserve would read this account's own.
+NO_RESERVE = '\n[plugins.claude-proxy]\nenabled = false\n'
+
+
 def tmux_table(socket):
     """The config lines that have the worker serve the tmux server at `socket`."""
     return f'[plugins.terminal-tmux]\nsocket = {json.dumps(str(socket))}\n'

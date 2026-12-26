@@ -829,6 +829,9 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 return Ok(false);
             }
             heartbeat.beat();
+            if link.answered() {
+                super::proxies::wake_awaiting();
+            }
             // Lease calls, each on a channel of its own; the answer is the
             // leases module's to take.
             let (calls, changed) = super::leases::calls();

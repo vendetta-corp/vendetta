@@ -138,14 +138,16 @@ Refreshes on live events without reading or storing credentials or prompts. See 
 
 ```toml
 [plugins.claude-proxy]
-# credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
+# credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written; on a Mac the keychain too
 # claude = "~/.local/bin/claude"               # runs one short `claude -p` near expiry; default: on PATH, else this
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 ```
 
 Each sandbox project with Claude on its [Sharing list](people.md#sharing) (your own
 always) gets `claude.sock` in a folder of its own ([sandboxes](sandboxes.md#your-claude-login)).
-`vendetta claude-proxy status` shows the login and each target.
+`vendetta claude-proxy status` shows the login and each target. On a worker joined to a
+coordinator that serves your Claude login it runs without a table, as the
+[reserve](coordinator.md#when-the-coordinator-does-not-answer); `enabled = false` turns that off.
 
 ### Git proxy
 

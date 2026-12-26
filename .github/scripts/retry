@@ -17,5 +17,7 @@ while :; do
   if [ "$n" -ge 5 ] || [ "$hung" -ge 2 ]; then echo "retry: '$*' $why: given up" >&2; exit 1; fi
   echo "retry: attempt $n of '$*' $why; again in $((n * ${RETRY_PAUSE:-15})) s" >&2
   sleep $((n * ${RETRY_PAUSE:-15}))
+  # An install stopped halfway: dpkg refuses the next until this.
+  case "$1 $2" in 'sudo apt-get') try sudo dpkg --configure -a ;; esac
   n=$((n + 1))
 done

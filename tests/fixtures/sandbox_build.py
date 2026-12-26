@@ -7,7 +7,9 @@ Fedora. A host with a newer glibc builds binaries the image cannot run, so there
 with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
 does), into `target/sandbox/itest`; on any other, as GitHub's Ubuntu, it takes the itest build's. It puts
 them in `target/sandbox/bin` beside links to every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
-image alike. Run it after the itest build; Podman, else Docker."""
+image alike. Run it after the itest build; Podman, else Docker.
+
+Either way these are itest builds, with `test-hooks`: the real image is built by sandbox-image.yml."""
 
 import os
 import re

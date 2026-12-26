@@ -410,7 +410,40 @@ pub struct ClaudeStatus {
     /// This worker's own proxy's login, else the coordinator's.
     pub source: Option<ClaudeSource>,
     pub sources: ClaudeSources,
+    /// This worker's own login as the coordinator's stand-in; none unless
+    /// joined to a coordinator that runs the proxy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<ClaudeReserve>,
     pub targets: Vec<ClaudeTargetLogin>,
+}
+
+/// The login that takes over while the coordinator does not answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaudeReserve {
+    pub state: ReserveState,
+    /// The state in a word or two, as an app shows it.
+    pub label: String,
+    /// What it means, and what to do when it is `missing` or `expired`.
+    pub text: String,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReserveState {
+    /// The proxy is turned off here.
+    #[default]
+    Off,
+    /// The proxy is starting, or renewing the login.
+    Starting,
+    /// This computer has no Claude login of its own.
+    Missing,
+    /// It has one that expired and could not be renewed.
+    Expired,
+    Ready,
+    /// The coordinator does not answer: agents run on it now.
+    InUse,
 }
 
 /// `[claude] login`, and the source it gives now.
@@ -618,6 +651,10 @@ pub struct ProxyTarget {
     /// Whether it gets the admin's Antigravity login beside it (#299, #341).
     #[serde(default)]
     pub agy: bool,
+    /// Its login is the coordinator's, and this folder that of the worker's own
+    /// proxy, which serves it while the coordinator does not answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reserve: bool,
     pub login: LoginSource,
     /// The skills, MCP servers, and tools shared with it.
     pub shared: SharedNames,

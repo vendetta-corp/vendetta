@@ -10,12 +10,16 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
 use vendetta_base::logins::Login;
 use vendetta_base::settings::claude::{Default, Settings};
 use vendetta_protocol::rpc::ui::{
-    ClaudeDefault, ClaudeSources, ClaudeStatus, ClaudeTargetLogin, ClaudeTargetState,
-    CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport, ProxyTargetList,
+    ClaudeDefault, ClaudeReserve, ClaudeSources, ClaudeStatus, ClaudeTargetLogin,
+    ClaudeTargetState, CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport,
+    ProxyTargetList, ReserveState,
 };
 
 /// Where a sandbox sees its target's folder: what the admin shares.
@@ -73,10 +77,23 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
 vendetta_instance::instance_local! {
     static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
 }
+vendetta_instance::instance_local! {
+    /// What `[plugins.claude-proxy]` says: on, off, or nothing, with no table.
+    static TABLE: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+}
 
 /// Configure from the config the worker runs with, and again on each reload.
-pub fn configure(settings: &Settings) {
+pub fn configure(settings: &Settings, plugins: &vendetta_plugins::Plugins) {
     CONFIGURATION.set(settings.clone());
+    *TABLE.lock().unwrap() = plugins
+        .get(vendetta_base::proxies::CLAUDE_PLUGIN)
+        .map(|plugin| plugin.enabled);
+}
+
+/// Whether this worker's own proxy has something to do: its table turns it
+/// on, or the coordinator's login wants a reserve.
+pub fn wanted() -> bool {
+    vendetta_base::proxies::claude() || *TABLE.lock().unwrap() == Some(true)
 }
 
 fn settings() -> Settings {
@@ -122,6 +139,8 @@ pub struct Target {
     pub agy: bool,
     /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
     pub login: Login,
+    /// While the coordinator does not answer, this worker's own login serves it.
+    pub reserve: bool,
     /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
     pub shared: crate::people::sharing::reported::Set,
     /// The `vendetta` its processes run, for the MCP bridge; none for a
@@ -159,6 +178,8 @@ struct Given {
     agy: bool,
     /// Where they come from.
     login: Login,
+    /// Its entry names that source, so no other stands in for it.
+    pinned: bool,
     /// The skills and servers shared with it.
     shared: crate::people::sharing::reported::Set,
 }
@@ -170,7 +191,7 @@ fn given(
 ) -> Given {
     use crate::people::sharing::What;
     let mut shared = crate::people::sharing::reported::Set::default();
-    let (mut claude, mut login) = (false, default);
+    let (mut claude, mut login, mut pinned) = (false, default, false);
     let (mut codex, mut agy) = (false, false);
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
         match item.what {
@@ -182,6 +203,7 @@ fn given(
                         | crate::people::sharing::To::Host
                 ) || claude;
                 login = source.unwrap_or(default);
+                pinned = source.is_some();
             }
             What::Codex => codex = true,
             What::Agy => agy = true,
@@ -202,6 +224,7 @@ fn given(
         codex,
         agy,
         login,
+        pinned,
         shared: crate::people::sharing::reported::shareable_now(shared),
     }
 }
@@ -224,10 +247,13 @@ pub fn targets(
                 codex,
                 agy,
                 login,
+                pinned,
                 shared,
             } = given(store, &target.project(), default);
+            let claude = target.instance.is_none() || claude;
             Target {
-                claude: target.instance.is_none() || claude,
+                claude,
+                reserve: claude && login == Login::Coordinator && !pinned,
                 codex,
                 agy,
                 id: target.id,
@@ -257,23 +283,18 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let store = crate::people::sharing::store::read(&state)?;
     let default = default_login();
     let mut targets = targets(&sandboxes, &people, &reported, &store, default);
-    let Given {
-        login: host_login,
-        shared: host_shared,
-        ..
-    } = given(&store, &crate::people::sharing::To::Host, default);
+    let host = given(&store, &crate::people::sharing::To::Host, default);
     // The agents this worker starts on its own host take the
     // coordinator's logins through sockets of their own (`worker::proxies`),
     // there while joined so any one agent may (`agents::logins`); with this
     // worker's, their own Claude's login as it is.
-    if host_login == Login::Coordinator || vendetta_base::proxies::joined() {
-        targets.push(host_target());
+    if host.login == Login::Coordinator || vendetta_base::proxies::joined() {
+        targets.push(host_target(Some(&host)));
     }
     // The agents this worker starts on its own host: what the owner
     // picked for `host`, from the tools plugin alone.
     {
         let dir = host_tools_dir();
-        let shared = host_shared;
         targets.push(Target {
             id: HOST_TOOLS.into(),
             kind: "host",
@@ -284,15 +305,18 @@ pub fn current_targets() -> Result<Vec<Target>> {
             claude: false,
             codex: false,
             agy: false,
-            login: host_login,
-            shared,
+            login: host.login,
+            reserve: false,
+            shared: host.shared,
             bridge: std::env::current_exe().ok(),
         });
     }
     Ok(targets)
 }
 
-fn host_target() -> Target {
+/// The host's own agents', by what the rules give it; none while they can't be
+/// read, and then no reserve, which they may forbid.
+fn host_target(host: Option<&Given>) -> Target {
     let dir = vendetta_base::proxies::dir();
     Target {
         id: vendetta_base::proxies::HOST.into(),
@@ -305,6 +329,9 @@ fn host_target() -> Target {
         codex: true,
         agy: true,
         login: Login::Coordinator,
+        // Their own login pinned still leaves older agents, and ones started
+        // on it by name, on the coordinator's.
+        reserve: host.is_some_and(|host| !(host.pinned && host.login == Login::Coordinator)),
         shared: std::default::Default::default(),
         bridge: None,
     }
@@ -329,9 +356,10 @@ pub fn served_targets() -> Vec<Target> {
         );
         for target in &mut targets {
             (target.claude, target.codex, target.agy) = (false, false, false);
+            target.reserve = false;
         }
         if vendetta_base::proxies::joined() {
-            targets.push(host_target());
+            targets.push(host_target(None));
         }
         targets
     })
@@ -350,17 +378,48 @@ pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
 /// The Claude proxy's targets from `login`: this worker's own plugin's, or
 /// those the coordinator's serves for it. It serves the login to those that
 /// get it, and makes every one's folder, which a sandbox mounts. The host's
-/// agents' tools target is the tools plugin's alone.
+/// agents' tools target is the tools plugin's alone. This worker's own serves
+/// the coordinator's targets it stands in for too, in folders only this
+/// worker reaches ([`reserve_socket`]).
 pub fn targets_value(login: Login) -> ProxyTargetList {
-    let targets = served_targets()
+    let served = served_targets();
+    let mut targets: Vec<_> = served
         .iter()
         .filter(|target| target.kind != "host" && target.login == login)
         .map(Target::wire)
         .collect();
+    if login == Login::Own && vendetta_base::proxies::claude() {
+        targets.extend(served.iter().filter_map(Target::reserve_wire));
+    }
     ProxyTargetList { targets }
 }
 
+/// Where this worker's own proxy serves target `id` while the coordinator does
+/// not answer. Short, as a socket's path is.
+pub fn reserve_socket(id: &str) -> PathBuf {
+    let key = vendetta_protocol::reference::key_hash(id);
+    vendetta_base::proxies::coordinator_dir()
+        .join("reserve")
+        .join(&key[..12])
+        .join(SOCKET)
+}
+
 impl Target {
+    /// As this worker's own proxy serves it in reserve: Claude's login alone.
+    fn reserve_wire(&self) -> Option<vendetta_protocol::rpc::ui::ProxyTarget> {
+        let dir = reserve_socket(&self.id).parent()?.to_path_buf();
+        self.reserve
+            .then(|| vendetta_protocol::rpc::ui::ProxyTarget {
+                inside: dir.clone(),
+                dir,
+                codex: false,
+                agy: false,
+                reserve: true,
+                login: Login::Own.into(),
+                ..self.wire()
+            })
+    }
+
     /// As the control socket carries it.
     pub fn wire(&self) -> vendetta_protocol::rpc::ui::ProxyTarget {
         vendetta_protocol::rpc::ui::ProxyTarget {
@@ -373,38 +432,11 @@ impl Target {
             claude: self.claude,
             codex: self.codex,
             agy: self.agy,
+            reserve: false,
             login: self.login.into(),
             shared: (&self.shared).into(),
             bridge: self.bridge.clone(),
         }
-    }
-}
-
-/// Whether any target takes this worker's own proxy: else, joined, its
-/// plugin waits while the coordinator's serves them all. Read at most every
-/// couple of seconds, as the supervisor asks often; the last answer while
-/// they cannot be read.
-pub fn own_targets() -> bool {
-    vendetta_instance::instance_local! {
-        static LAST: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
-    }
-    let mut last = LAST.lock().unwrap();
-    if let Some((at, own)) = *last
-        && at.elapsed() < std::time::Duration::from_secs(2)
-    {
-        return own;
-    }
-    let own = any_own(current_targets(), last.map(|(_, own)| own));
-    *last = Some((std::time::Instant::now(), own));
-    own
-}
-
-fn any_own(targets: Result<Vec<Target>>, last: Option<bool>) -> bool {
-    match targets {
-        Ok(targets) => targets
-            .iter()
-            .any(|target| target.kind != "host" && target.login == Login::Own),
-        Err(_) => last.unwrap_or(false),
     }
 }
 
@@ -468,10 +500,16 @@ fn valid(report: &Value) -> bool {
 
 /// A proxy's report, this worker's own or the coordinator's, kept until
 /// the next. Returns whether it changed.
-pub fn report(report: &ProxyReport, coordinator: bool) -> Result<bool> {
+/// `from` is the connection of this worker's own plugin; none is the coordinator's.
+pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
     let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
-    Ok(if coordinator { &COORDINATOR } else { &REPORT }.keep(report))
+    let Some(from) = from else {
+        return Ok(COORDINATOR.keep(report));
+    };
+    let mut reporter = REPORTER.lock().unwrap();
+    *reporter = Some(from);
+    Ok(REPORT.keep(report))
 }
 
 /// A kept report, as it was given.
@@ -481,9 +519,19 @@ fn kept(report: &crate::proxies::Report) -> Option<ProxyReport> {
         .and_then(|report| serde_json::from_value(report).ok())
 }
 
-/// This worker's own plugin ended: its report goes with it.
-pub fn forget() {
-    REPORT.forget();
+vendetta_instance::instance_local! {
+    /// The connection [`REPORT`] came on.
+    static REPORTER: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+}
+
+/// This worker's own plugin's connection `from` ended: its report goes with
+/// it, unless a newer connection's took its place.
+pub fn forget(from: u64) {
+    let mut reporter = REPORTER.lock().unwrap();
+    if *reporter == Some(from) {
+        *reporter = None;
+        REPORT.forget();
+    }
 }
 
 /// The coordinator no longer runs the Claude proxy for this worker.
@@ -491,12 +539,118 @@ pub fn forget_coordinator() {
     COORDINATOR.forget();
 }
 
+vendetta_instance::instance_local! {
+    /// The coordinator left a request waiting, though its link may be up yet.
+    static AWAY: AtomicBool = AtomicBool::new(false);
+}
+
+/// Keeps whether the coordinator answers, as requests to it find.
+pub fn set_away(away: bool) {
+    AWAY.store(away, Ordering::Release);
+}
+
+/// This worker's own login as the coordinator's stand-in; none while there is
+/// no coordinator's to stand in for.
+fn reserve_state() -> Option<ReserveState> {
+    if !vendetta_base::proxies::claude() {
+        return None;
+    }
+    if *TABLE.lock().unwrap() == Some(false) {
+        return Some(ReserveState::Off);
+    }
+    let Some(report) = kept(&REPORT) else {
+        return Some(ReserveState::Starting);
+    };
+    let source = report.source;
+    let lapsed = (source.expires_ms).is_some_and(|at| at <= vendetta_protocol::now_ms_i64() as u64);
+    Some(match (source.present, lapsed, source.refresh.as_deref()) {
+        (false, ..) => ReserveState::Missing,
+        (true, true, Some("failed")) => ReserveState::Expired,
+        (true, true, _) => ReserveState::Starting,
+        (true, false, _) if coordinator_state() == CoordinatorProxy::Unreachable => {
+            ReserveState::InUse
+        }
+        (true, false, _) => ReserveState::Ready,
+    })
+}
+
+/// Whether this worker's own login can take the coordinator's requests now.
+pub fn reserve_ready() -> bool {
+    matches!(
+        reserve_state(),
+        Some(ReserveState::Ready | ReserveState::InUse)
+    )
+}
+
+/// What to do for a reserve, on the computer it is missing on.
+const SIGN_IN: &str = "On this computer, run claude, then /login.";
+
+/// Why this computer has no login to go on with, and what to do.
+pub fn reserve_missing() -> Option<String> {
+    let text = match reserve_state()? {
+        ReserveState::Missing => "This computer has no Claude login of its own to go on with.",
+        ReserveState::Expired => "This computer's own Claude login has expired.",
+        _ => return None,
+    };
+    Some(format!("{text} {SIGN_IN}"))
+}
+
+/// Said of a reserve this host's own agents don't get.
+const NOT_THE_HOSTS: &str =
+    "This computer's own agents don't use it: they keep to the coordinator's login.";
+
+/// `targets` are the ones now, to say when the host's agents are left out.
+fn reserve(targets: &[Target]) -> Option<ClaudeReserve> {
+    Some(described(reserve_state()?, targets))
+}
+
+fn described(state: ReserveState, targets: &[Target]) -> ClaudeReserve {
+    let stops = "Claude here stops while the coordinator does not answer.";
+    let (label, mut text) = match state {
+        ReserveState::Off => (
+            "Off",
+            format!("{stops} [plugins.claude-proxy] is turned off on this computer."),
+        ),
+        ReserveState::Starting => ("Starting", "Being made ready.".into()),
+        ReserveState::Missing => (
+            "Missing",
+            format!("This computer has no Claude login of its own. {stops} {SIGN_IN}"),
+        ),
+        ReserveState::Expired => (
+            "Expired",
+            format!("This computer's own Claude login could not be renewed. {stops} {SIGN_IN}"),
+        ),
+        ReserveState::Ready => (
+            "Ready",
+            "This computer's own login takes over while the coordinator does not answer.".into(),
+        ),
+        ReserveState::InUse => (
+            "In use",
+            "The coordinator does not answer: Claude here runs on this computer's own login."
+                .into(),
+        ),
+    };
+    if matches!(state, ReserveState::Ready | ReserveState::InUse)
+        && (targets.iter())
+            .any(|target| target.id == vendetta_base::proxies::HOST && !target.reserve)
+    {
+        text = format!("{text} {NOT_THE_HOSTS}");
+    }
+    ClaudeReserve {
+        state,
+        label: label.into(),
+        text,
+    }
+}
+
 /// The coordinator's side now: `serving`, `unreachable` (joined, its link
 /// down), `no_proxy` (it runs none), or `off` (not joined).
 fn coordinator_state() -> CoordinatorProxy {
     if !vendetta_base::proxies::joined() {
         CoordinatorProxy::Off
-    } else if vendetta_base::link::link().is_none_or(|link| link.closed()) {
+    } else if AWAY.load(Ordering::Acquire)
+        || vendetta_base::link::link().is_none_or(|link| link.closed())
+    {
         CoordinatorProxy::Unreachable
     } else if !vendetta_base::proxies::claude() {
         CoordinatorProxy::NoProxy
@@ -544,8 +698,10 @@ pub fn status_answer() -> ClaudeStatus {
     let own = kept(&REPORT);
     let coordinator_state = coordinator_state();
     let coordinator = kept(&COORDINATOR).filter(|_| vendetta_base::proxies::claude());
-    let mut targets = Vec::new();
     let listed = current_targets().unwrap_or_default();
+    let reserve = reserve(&listed);
+    let standing_in = (reserve.as_ref()).is_some_and(|one| one.state == ReserveState::InUse);
+    let mut targets = Vec::new();
     // Joined, this worker's own agents on their own login: no proxy, but a row.
     if coordinator_state != CoordinatorProxy::Off
         && !listed
@@ -568,8 +724,10 @@ pub fn status_answer() -> ClaudeStatus {
         .iter()
         .filter(|target| target.claude && target.kind != "host")
     {
+        let stands_in = standing_in && target.reserve;
         let report = match target.login {
             Login::Own => own.as_ref(),
+            Login::Coordinator if stands_in => own.as_ref(),
             Login::Coordinator => coordinator.as_ref(),
         };
         let reported = report.and_then(|report| {
@@ -579,7 +737,7 @@ pub fn status_answer() -> ClaudeStatus {
                 .find(|row| row.id == target.id)
                 .cloned()
         });
-        let why = unserved(target.login, coordinator_state);
+        let why = unserved(target.login, coordinator_state).filter(|_| !stands_in);
         // One its side serves comes once that side reports it.
         let mut row = match (reported, why) {
             (Some(row), _) => row,
@@ -599,9 +757,10 @@ pub fn status_answer() -> ClaudeStatus {
         targets.push(ClaudeTargetLogin {
             state: row,
             login: target.login.into(),
-            detail: None,
+            detail: stands_in.then(|| "On this computer's own login meanwhile".into()),
         });
     }
+    let own_serves = (listed.iter()).any(|target| target.claude && target.login == Login::Own);
     let plugin = if own.is_some() || coordinator.is_some() {
         PluginState::Running
     } else {
@@ -619,7 +778,8 @@ pub fn status_answer() -> ClaudeStatus {
             login: default_login().into(),
         },
         coordinator: coordinator_state,
-        source: if own.is_some() {
+        // A reserve alone is not what serves here.
+        source: if own.is_some() && (coordinator.is_none() || own_serves) {
             source(&own)
         } else {
             source(&coordinator)
@@ -628,6 +788,7 @@ pub fn status_answer() -> ClaudeStatus {
             own: source(&own),
             coordinator: source(&coordinator),
         },
+        reserve,
         targets,
     }
 }
@@ -676,14 +837,6 @@ pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_worker_that_cannot_read_its_targets_keeps_its_last_answer_of_its_own() {
-        let unread = || Err(anyhow::anyhow!("Read sharing.json"));
-        assert!(any_own(unread(), Some(true)));
-        assert!(!any_own(unread(), Some(false)));
-        assert!(!any_own(unread(), None));
-        assert!(!any_own(Ok(Vec::new()), Some(true)));
-    }
     use serde_json::json;
 
     #[test]
@@ -769,6 +922,74 @@ mod tests {
             own,
             [Login::Coordinator, Login::Own, Login::Own, Login::Own]
         );
+    }
+
+    #[test]
+    fn the_reserve_serves_only_who_gets_the_owners_login_and_pins_no_other() {
+        let mut store = crate::people::sharing::Store::default();
+        for (to, what) in [
+            ("project:pinned", "claude@coordinator"),
+            ("person:ana", "claude"),
+            ("person:eve", "claude@coordinator"),
+            ("person:bo", "skill:notes"),
+            ("person:kim", "claude@own"),
+        ] {
+            store.add(crate::people::sharing::Entry::parse(to, what).unwrap());
+        }
+        let sandboxes =
+            ["pinned", "garden"].map(|name| (name.to_owned(), PathBuf::from("/s").join(name)));
+        let people = ["ana", "eve", "bo", "kim"].map(str::to_owned);
+        let reported = (people.iter())
+            .map(|person| (person.clone(), vec!["shop".to_owned()]))
+            .collect();
+        let mut served = targets(&sandboxes, &people, &reported, &store, Login::Coordinator);
+        let host = |store: &_| {
+            let host = given(store, &crate::people::sharing::To::Host, Login::Coordinator);
+            host_target(Some(&host))
+        };
+        served.push(host(&store));
+        let reserved: Vec<_> = served.iter().filter_map(Target::reserve_wire).collect();
+        let ids: Vec<_> = reserved.iter().map(|target| target.id.as_str()).collect();
+        assert_eq!(ids, ["sandbox:garden", "instance:ana/sandbox:shop", "host"]);
+        for target in &reserved {
+            assert!(target.reserve && target.claude && !target.codex && !target.agy);
+            assert_eq!(target.dir.join(SOCKET), reserve_socket(&target.id));
+            assert!(served.iter().all(|other| other.dir != target.dir));
+        }
+        assert_eq!(reserved[1].instance.as_deref(), Some("ana"));
+        // The host's agents too, once its rule names the coordinator's login;
+        // naming their own leaves those on the coordinator's a reserve.
+        let ready = |target: Target| described(ReserveState::Ready, &[target]).text;
+        let mut own = store.clone();
+        own.add(crate::people::sharing::Entry::parse("host", "claude@own").unwrap());
+        assert!(host(&own).reserve_wire().is_some());
+        assert!(!ready(host(&own)).contains(NOT_THE_HOSTS));
+        store.add(crate::people::sharing::Entry::parse("host", "claude@coordinator").unwrap());
+        assert!(host(&store).reserve_wire().is_none());
+        assert!(ready(host(&store)).contains(NOT_THE_HOSTS));
+    }
+
+    #[test]
+    fn with_unreadable_rules_the_hosts_agents_get_no_reserve() {
+        let host = host_target(None);
+        assert!(host.claude, "its agents keep the coordinator's");
+        assert!(host.reserve_wire().is_none());
+    }
+
+    #[test]
+    fn an_ending_session_takes_only_its_own_report() {
+        vendetta_instance::Instance::new("reports").run(|| {
+            let report = ProxyReport {
+                source: vendetta_protocol::rpc::ui::ClaudeSource::default(),
+                targets: Vec::new(),
+            };
+            super::report(&report, Some(1)).unwrap();
+            super::report(&report, Some(2)).unwrap();
+            forget(1);
+            assert!(kept(&REPORT).is_some());
+            forget(2);
+            assert!(kept(&REPORT).is_none());
+        });
     }
 
     #[test]

@@ -338,6 +338,7 @@ mod tests {
             inside: target_dir.clone(),
             uid: 0,
             owner: String::new(),
+            handed: false,
         };
         let connect: Connect = Arc::new(|| anyhow::bail!("unused"));
         let callers: Callers = Arc::new(|_, _| false);
@@ -434,6 +435,7 @@ mod tests {
             inside: dir.path().join("blocker"),
             uid: 0,
             owner: String::new(),
+            handed: false,
         };
         std::fs::write(&blocked.dir, b"not a dir").unwrap();
         sharing.sync(
