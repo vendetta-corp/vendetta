@@ -80,6 +80,14 @@ const PROMPT_ARGS: [(&str, &str); 4] = [
     ("secret_decide", "request"),
 ];
 
+/// Methods whose answer names prompts or secret requests ([`Wrapping::wrap_prompts`]).
+pub fn answers_prompts(method: &str) -> bool {
+    matches!(
+        method,
+        "send_message" | "send_image" | "cancel_prompt" | "secret_requests" | "prompts"
+    )
+}
+
 /// Fields that hold lists of them.
 const KEY_LISTS: [&str; 4] = ["members", "agents", "managers", "early_keys"];
 

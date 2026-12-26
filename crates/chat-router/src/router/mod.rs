@@ -107,6 +107,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../names.rs"]
+pub mod names;
 #[path = "../pages.rs"]
 mod pages;
 #[path = "../progress.rs"]
@@ -261,8 +263,6 @@ pub struct Router {
     /// Chats told after a restart of input that was lost: kept while this
     /// process runs, so the notice is read.
     recovered: Vec<Destination>,
-    /// The coordinator's enrolled workers as last asked, and when.
-    enrolled: Option<(Instant, Option<HashSet<String>>)>,
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
@@ -403,7 +403,8 @@ pub struct Router {
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
-    /// last said; on the coordinator's app, the worker it is relayed through.
+    /// last said: links name its own agents by it. None in the coordinator's
+    /// app, where every key says its computer.
     fleet_id: Option<String>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
@@ -547,7 +548,6 @@ impl Router {
             saved: HashMap::new(),
             undeletable: HashMap::new(),
             recovered: Vec::new(),
-            enrolled: None,
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
             harnesses: Default::default(),

@@ -12,8 +12,8 @@ const UNCHECKED_WORKER: &str =
     "Which worker this chat's agent runs on can't be checked now. Send it again shortly";
 
 impl Router {
-    /// Asks which worker this endpoint is in its fleet now; a status not read
-    /// keeps the one known.
+    /// Asks which worker this endpoint is in its fleet now, for the links it
+    /// writes; a status not read keeps the one known.
     pub(crate) fn learn_fleet(&mut self) {
         if let Ok(status) = self.call("coordinator_status", json!({})) {
             self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
@@ -32,25 +32,25 @@ impl Router {
             "The worker's harnesses are unavailable"
         );
         let result = self.call("list_agents", json!({}))?;
-        // Which worker this endpoint is in its fleet now: unwrapped keys are its.
         // Asked only where a key of another place (a worker, a sandbox, a person)
-        // is in play, listed or held, as only then a conversation has two; a
-        // status not read keeps the one known.
+        // is in play, listed or held.
         let wrapped = |key: &str| {
             vendetta_protocol::worker_identity(key).is_some()
                 || vendetta_protocol::sandbox_identity(key).is_some()
                 || vendetta_protocol::peer_identity(key).is_some()
         };
-        let fleet = result["agents"].as_array().is_some_and(|agents| {
-            agents
+        let fleet = || {
+            result["agents"].as_array().is_some_and(|agents| {
+                agents
+                    .iter()
+                    .any(|agent| agent["conversation_key"].as_str().is_some_and(wrapped))
+            }) || self
+                .state
+                .topics
                 .iter()
-                .any(|agent| agent["conversation_key"].as_str().is_some_and(wrapped))
-        }) || self
-            .state
-            .topics
-            .iter()
-            .any(|topic| wrapped(&topic.conversation_key));
-        if fleet {
+                .any(|topic| wrapped(&topic.conversation_key))
+        };
+        if !self.transport.capabilities().away_from_worker && fleet() {
             self.learn_fleet();
         }
         let values = result["agents"]
@@ -90,8 +90,10 @@ impl Router {
             // group of their own; one that names no valid person is skipped.
             if let Some(shared) = &agent.shared {
                 if !vendetta_protocol::valid_person_name(&shared.person)
-                    || vendetta_protocol::peer_identity(&agent.process_key)
-                        .is_none_or(|(person, _)| person != shared.person)
+                    || vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(
+                        &agent.process_key,
+                    ))
+                    .is_none_or(|(person, _)| person != shared.person)
                 {
                     continue;
                 }
@@ -437,7 +439,10 @@ impl Router {
             .discover()?
             .iter()
             .any(|agent| agent.conversation_key == key);
-        if !live && self.elsewhere(index) {
+        if !live && self.unnamed(index) {
+            if let Some(sentence) = self.ended_already(&key) {
+                return Err(sandboxes::SandboxRefused::gone(sentence).into());
+            }
             return Err(sandboxes::SandboxRefused::new(UNCHECKED_WORKER).into());
         }
         // History has it running, but this discovery did not name it: a scan
@@ -510,16 +515,6 @@ impl Router {
                 let sentence = format!("{why}. Send it again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
             }
-            // The relay answers one plain key from its own history alone; asked
-            // by a list, every worker answers.
-            if vendetta_protocol::worker_identity(&key).is_none()
-                && self.transport.capabilities().away_from_worker
-            {
-                let fleet = self.call("list_history", json!({"conversation_keys": [key]}))?;
-                if self.another_workers(&key, &fleet) {
-                    return Err(sandboxes::SandboxRefused::new(UNCHECKED_WORKER).into());
-                }
-            }
             let process_key = self.state.topics[index].process_key.clone();
             let sentence = self.ended_sentence(&process_key);
             return Err(sandboxes::SandboxRefused::gone(sentence).into());
@@ -536,7 +531,7 @@ impl Router {
                     .as_str()
                     .is_some_and(|id| bounded(id, 8192))
                 // A sandbox's entry names no folder here; its sandbox resumes it.
-                && (vendetta_protocol::sandbox_identity(&key).is_some()
+                && (vendetta_protocol::sandbox_identity(vendetta_protocol::on_its_worker(&key)).is_some()
                     || entry["cwd"]
                         .as_str()
                         .is_some_and(|cwd| Path::new(cwd).is_absolute()))
@@ -578,7 +573,8 @@ impl Router {
         };
         // A sandbox's terminal is its own: its agent is known by its sandbox
         // and the process the receipt names, never by a host pane.
-        let sandbox = vendetta_protocol::sandbox_identity(&key).map(|(name, _)| name.to_owned());
+        let sandbox = vendetta_protocol::sandbox_identity(vendetta_protocol::on_its_worker(&key))
+            .map(|(name, _)| name.to_owned());
         let resumed = match &sandbox {
             Some(name) => {
                 ensure!(

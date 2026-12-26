@@ -143,6 +143,8 @@ pub struct Coordinator {
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
     pub app_relay: std::sync::Mutex<Option<super::plugins::AppRelay>>,
+    /// The one worker all of a plugin's connections go to, by plugin.
+    pub relays: super::plugins::Relays,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
@@ -255,6 +257,7 @@ pub fn serve() -> Result<()> {
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
+        relays: Default::default(),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),

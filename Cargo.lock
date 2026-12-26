@@ -4862,6 +4862,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "libc",
+ "memchr",
  "ring",
  "serde",
  "serde_json",

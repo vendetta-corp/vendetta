@@ -382,7 +382,7 @@ impl Router {
         // the same one is listed from another worker's side now.
         if let Ok(fresh) = &fresh
             && fresh.process_key != agent.1
-            && (self.same_process(&fresh.process_key, &agent.1) || self.ended_by_restart(&agent.1))
+            && (fresh.process_key == agent.1 || self.ended_by_restart(&agent.1))
         {
             agent = identity(fresh);
         }

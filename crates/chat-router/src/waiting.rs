@@ -339,12 +339,6 @@ impl Router {
         Ok(())
     }
 
-    /// Whether both name one process, each as some worker's relay lists it.
-    pub(super) fn same_process(&self, one: &str, other: &str) -> bool {
-        let relay = self.fleet_id.as_deref();
-        topics::fleet_form(one, relay) == topics::fleet_form(other, relay)
-    }
-
     /// What becomes of the input held in the conversation `key`, whose process
     /// is not the one agent `listed` there; `alone`, one agent runs it.
     fn lost(&mut self, key: &str, listed: Option<&Agent>, alone: bool) -> Lost {
@@ -413,17 +407,9 @@ impl Router {
             }
             return Ok(false);
         };
-        // What this relay says of its process may be of another worker's.
-        if listed.is_none() && self.elsewhere(index) {
+        // Which worker to ask of its process is not known.
+        if listed.is_none() && self.unnamed(index) {
             return Ok(false);
-        }
-        // The same process, listed from another worker's side now.
-        if let Some(agent) = listed.filter(|_| alone)
-            && self.same_process(&agent.process_key, &self.held_prompts[key].process_key)
-        {
-            let process = agent.process_key.clone();
-            self.held_prompts.get_mut(key).unwrap().process_key = process;
-            return Ok(true);
         }
         match self.lost(key, listed, alone) {
             Lost::Wait => Ok(false),

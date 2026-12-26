@@ -276,7 +276,7 @@ pub(super) fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
 pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Another person's agent: only they delete it.
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can delete its agents. Nothing was deleted."
     );
     let reply = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?.call_timeout(
@@ -668,7 +668,7 @@ pub(super) const MAX_SEND_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     // Another person's agent: only they stop it, and nothing is sent.
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
     );
     let client = client(shared)?;
@@ -718,7 +718,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, 
 pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(Value, String)> {
     const UNDONE: &str = "Nothing was force stopped.";
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can stop its agents. {UNDONE}"
     );
     let client = client(shared)?;
@@ -756,7 +756,7 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<(V
 pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) -> Result<Value> {
     const UNDONE: &str = "Nothing was restarted.";
     ensure!(
-        vendetta_protocol::peer_identity(conversation).is_none(),
+        !shared_by_another(conversation),
         "sharer_only: Only the person who shares this project can restart its agents. {UNDONE}"
     );
     let client = client(shared)?;
@@ -800,6 +800,12 @@ pub(super) fn look(
     client
         .call_timeout(method, json!({}), CALL_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("{error}. {undone}"))
+}
+
+/// Whether `conversation` is one another person shares.
+fn shared_by_another(conversation: &str) -> bool {
+    let own = vendetta_protocol::on_its_worker(conversation);
+    vendetta_protocol::peer_identity(own).is_some()
 }
 
 /// Refuses what changes the agent of a chat whose worker is out of reach: the
