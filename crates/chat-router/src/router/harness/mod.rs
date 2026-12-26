@@ -173,6 +173,8 @@ pub struct Harness {
     pub silent_renames: bool,
     /// Its messages kept in memory, as the app's are: commits before its deliveries are queued.
     pub shows_from_memory: bool,
+    /// The chats whose history the transport was told to read again.
+    pub lacking: Vec<Destination>,
     pub started_agents: Option<Vec<Value>>,
     pub fail_master_start: bool,
     pub fail_list_sessions: bool,
