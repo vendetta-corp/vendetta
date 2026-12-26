@@ -2817,12 +2817,12 @@ it dispatches: a stale claim never runs. A claim the coordinator cannot hear run
 the cache and is kept (`unsynced`) until the link is back. A scheduler or
 `vendetta schedule` beside the worker reaches the link through the worker's
 `schedule_sync {method, params}`; only the owner and the scheduler touch the Master's
-schedules. `run_schedule` on another worker's schedule runs it there; a trigger's
-outcome there is `elsewhere`. Each worker keeps the history of its own runs, and
-`schedule_history` lists every linked worker's, an agent seeing another's only of a schedule
-listed here that does not prompt the Master, since that schedule was made. On join,
-the schedules a worker kept alone become the coordinator's; on leave, it keeps those it
-was the target of.
+schedules, and the worker dates a new record itself (`created_minute`). `run_schedule` on
+another worker's schedule runs it there; a trigger's outcome there is `elsewhere`. Each
+worker keeps the history of its own runs, and `schedule_history` lists every linked
+worker's, an agent seeing another's only of a schedule listed here that does not prompt
+the Master, from the minute after that schedule was made. On join, the schedules a worker
+kept alone become the coordinator's; on leave, it keeps those it was the target of.
 
 ### Rollouts
 
