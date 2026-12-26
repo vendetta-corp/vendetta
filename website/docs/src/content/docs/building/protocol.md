@@ -689,7 +689,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
   `quiet_schedule: true` (present only when true): that turn's reply is quiet and no routine team update.
 - It stays true through that turn and after it ends, until the agent's next turn
   starts: the first listing showing it running after one showed that turn over.
-- It turns false at once when the agent flags the turn (`notify_reply`) while it runs,
+- It turns false at once when the agent flags the turn (`notify_reply`) while it runs (the entry
+  then carries `flagged: true` until its next turn starts, and the apps' push of the reply rings),
   when anyone but the relay or the quiet schedule that marked it prompts it through `send_message` or `send_image` (so a
   turn the owner joins alerts), and when the update starts no turn within 60 s.
 - The worker keeps it in memory: after a restart it is false.
@@ -704,7 +705,7 @@ managers flags it.
 
 | Method | Notes |
 |---|---|
-| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
+| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false, `flagged` true, and the reply alerts and rings. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
 | `acknowledge_members {agents}` | Settles the reminders a team update would bring the calling manager of these members (`[teams] remind_after`), as prompting them would, without prompting them: `{agents}`. `rejected: true` with a `reason`, settling nothing, when one is not a member of the caller's team. The owner's call settles every manager's. `vendetta agent ack` calls it. |
 
 | Method | Notes |

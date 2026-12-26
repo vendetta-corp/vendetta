@@ -32,12 +32,25 @@ pub struct Log {
     db: Connection,
     disk: disk::Disk,
     files: PathBuf,
+    /// This opening's, in the database from its first write on.
+    epoch: String,
 }
 
 impl Log {
     /// Opens the log in `folder`, making both when missing, and finishes what a crash cut short.
-    /// While another process has it open, this is [`Error::InUse`] at once.
+    /// While another process has it open, this is [`Error::InUse`] at once. On a full disk it uses
+    /// the room set aside, and leaves for later the deleting that needs more.
     pub fn open(folder: &Path, room: Room) -> Result<Self> {
+        let disk = disk::Disk::new(folder, room);
+        match Self::open_once(folder, room) {
+            Err(error) if error.may_be_full() && disk.give_up_room()? => {
+                Self::open_once(folder, room)
+            }
+            opened => opened,
+        }
+    }
+
+    fn open_once(folder: &Path, room: Room) -> Result<Self> {
         let files = folder.join("files");
         for folder in [folder, &files] {
             fs::DirBuilder::new()
@@ -73,23 +86,35 @@ impl Log {
         match making.query_row("PRAGMA user_version", [], |row| row.get(0))? {
             0 => {
                 making.execute_batch(include_str!("schema.sql"))?;
-                making.execute(
-                    "INSERT INTO log (epoch, rev) VALUES (lower(hex(randomblob(16))), 0)",
-                    [],
+                making.execute_batch(
+                    "INSERT INTO log (rev) VALUES (0);
+                     INSERT INTO epoch (id, began) VALUES (lower(hex(randomblob(16))), 0);",
                 )?;
+                for file in fs::read_dir(&files)? {
+                    making.execute(
+                        "INSERT INTO found_file (hash) VALUES (?1)",
+                        [file?.file_name().to_string_lossy()],
+                    )?;
+                }
                 making.pragma_update(None, "user_version", FORMAT)?;
             }
             FORMAT => {}
             other => return Err(Error::Newer(other)),
         }
+        let epoch = making.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
         making.commit()?;
         fs::File::open(folder)?.sync_all()?;
         let mut log = Self {
             db,
             disk: disk::Disk::new(folder, room),
             files,
+            epoch,
         };
-        log.finish_deletes()?;
+        match log.finish_deletes() {
+            // Deleted chats are out of sight already: the next delete or open removes the rest.
+            Err(error) if error.may_be_full() && !log.disk.has_room() => {}
+            done => done?,
+        }
         log.disk.set_room_aside();
         Ok(log)
     }
@@ -123,9 +148,16 @@ impl Log {
     }
 
     fn begin(&mut self) -> Result<Transaction<'_>> {
-        Ok(self
+        let writing = self
             .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        writing
+            .prepare_cached(
+                "INSERT INTO epoch (id, began) SELECT ?1, rev FROM log
+                 WHERE NOT EXISTS (SELECT 1 FROM epoch WHERE id = ?1)",
+            )?
+            .execute([&self.epoch])?;
+        Ok(writing)
     }
 }
 

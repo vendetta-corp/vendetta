@@ -22,6 +22,15 @@ impl Log {
         found.map(|(_, chat)| chat).ok_or(Error::NoChat)
     }
 
+    /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
+    /// there: whoever reads old ones in leaves such a conversation out.
+    pub fn was_deleted(&self, harness: &str, conversation: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT 1 FROM gone WHERE conversation = ?1 AND harness = ?2")?
+            .exists([conversation, harness])?)
+    }
+
     /// Up to `limit` rows of `chat` before the number `before`, or its newest.
     pub fn page(&self, chat: &str, before: Option<i64>, limit: usize) -> Result<Page> {
         let no = chat_no(&self.db, chat)?;
@@ -62,7 +71,9 @@ impl Log {
 
     /// The newest change.
     pub fn position(&self) -> Result<Position> {
-        let mut newest = self.db.prepare_cached("SELECT epoch, rev FROM log")?;
+        let mut newest = self.db.prepare_cached(
+            "SELECT (SELECT id FROM epoch ORDER BY no DESC LIMIT 1), rev FROM log",
+        )?;
         Ok(newest.query_row([], |row| {
             Ok(Position {
                 epoch: row.get(0)?,
@@ -71,13 +82,24 @@ impl Log {
         })?)
     }
 
-    /// Up to `limit` changes after `after`, or from the beginning, across all chats. A position of
-    /// another epoch, or ahead of this log, is [`Error::Elsewhere`].
+    /// Whether this log's changes up to `at` are those that led there: its epoch is one of this
+    /// log's, and had come that far before the next began.
+    fn holds(&self, at: &Position, newest: i64) -> Result<bool> {
+        let mut end = self.db.prepare_cached(
+            "SELECT (SELECT min(began) FROM epoch AS next WHERE next.no > epoch.no)
+             FROM epoch WHERE id = ?1",
+        )?;
+        let end: Option<Option<i64>> = end.query_row([&at.epoch], |row| row.get(0)).optional()?;
+        Ok(end.is_some_and(|end| at.rev <= end.unwrap_or(newest)))
+    }
+
+    /// Up to `limit` changes after `after`, or from the beginning, across all chats. A position this
+    /// log never was at, as after an older copy of it was put back, is [`Error::Elsewhere`].
     pub fn changes(&self, after: Option<&Position>, limit: usize) -> Result<Changes> {
         let newest = self.position()?;
         let from = match after {
             None => 0,
-            Some(at) if at.epoch == newest.epoch && at.rev <= newest.rev => at.rev,
+            Some(at) if self.holds(at, newest.rev)? => at.rev,
             Some(_) => return Err(Error::Elsewhere(newest)),
         };
         let limits = (from, one_more(limit));

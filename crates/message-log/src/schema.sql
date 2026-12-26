@@ -2,8 +2,15 @@
 -- `rev` is one counter for `chat`, `row` and `gone` together: what a follower asks after.
 
 CREATE TABLE log (
-    epoch TEXT NOT NULL,             -- which life of this log the numbers belong to
-    rev   INTEGER NOT NULL           -- the newest change
+    rev INTEGER NOT NULL             -- the newest change
+);
+
+-- Every opening that wrote, and the newest change before it: an older database put back in this
+-- one's place lacks the later ones, or has them begin elsewhere.
+CREATE TABLE epoch (
+    no    INTEGER PRIMARY KEY,
+    id    TEXT NOT NULL UNIQUE,
+    began INTEGER NOT NULL
 );
 
 CREATE TABLE chat (
@@ -62,6 +69,12 @@ CREATE TABLE row_file (
 ) WITHOUT ROWID;
 CREATE INDEX row_file_hash ON row_file (hash);
 
+-- Files that were here before this database was, as after a damaged one was replaced. They stay
+-- until a row that named one is deleted.
+CREATE TABLE found_file (
+    hash TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
 -- How far each session file has been read into the log. This computer's own; never copied.
 CREATE TABLE session_file (
     chat    INTEGER NOT NULL,
@@ -70,9 +83,13 @@ CREATE TABLE session_file (
     PRIMARY KEY (chat, path)
 ) WITHOUT ROWID;
 
--- Deleted chats: only the id, so that nothing brings one back.
+-- Deleted chats: the ids alone. The chat's own never comes back; by the conversation's, whoever
+-- reads session files in knows one that was deleted.
 CREATE TABLE gone (
-    id   TEXT PRIMARY KEY,
-    rev  INTEGER NOT NULL UNIQUE,
-    left INTEGER                     -- its chat.no while rows of it are still to be removed
+    id           TEXT PRIMARY KEY,
+    rev          INTEGER NOT NULL UNIQUE,
+    harness      TEXT,
+    conversation TEXT,
+    left         INTEGER             -- its chat.no while rows of it are still to be removed
 ) WITHOUT ROWID;
+CREATE INDEX gone_conversation ON gone (conversation, harness);

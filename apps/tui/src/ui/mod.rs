@@ -247,6 +247,8 @@ struct App {
     overview: Option<crate::pages_ui::Screen>,
     /// The Chats view, kept once opened so its link stays up.
     pub(crate) chats: Option<crate::chat::ChatView>,
+    /// Whether the owner is at the chooser.
+    pub(crate) presence: crate::chat::presence::Presence,
     /// Whether the Chats view shows, in place of the agents.
     pub(crate) chats_shown: bool,
     /// The preview shows the selected agent's chat in place of its terminal.
@@ -399,6 +401,7 @@ impl App {
             by_state: None,
             overview: None,
             chats: None,
+            presence: Default::default(),
             chats_shown: false,
             chat_panel: config.preview.show == crate::config::PreviewShow::Chat,
             chat_typing: false,

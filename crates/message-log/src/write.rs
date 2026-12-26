@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use std::{fmt::Write, fs, path::Path};
 
 impl Log {
-    /// Adds `chat`, or describes it anew. A deleted one stays deleted.
+    /// Adds `chat`, or describes it anew. A deleted one stays deleted; a new one with a deleted
+    /// chat's conversation is taken, since its owner may resume that: ask [`Log::was_deleted`].
     pub fn put_chat(&mut self, chat: &Chat) -> Result<()> {
         match self.chat(&chat.id) {
             Ok(known) if known == *chat => return Ok(()),
@@ -271,6 +272,8 @@ fn attach(db: &Connection, folder: &Path, no: i64, key: i64, files: &[NewFile]) 
         }
         db.prepare_cached("INSERT INTO file (hash, size) VALUES (?1, ?2) ON CONFLICT DO NOTHING")?
             .execute((&file.hash, file.size))?;
+        db.prepare_cached("DELETE FROM found_file WHERE hash = ?1")?
+            .execute([&file.hash])?;
         db.prepare_cached(
             "INSERT INTO row_file (chat, key, place, hash, type) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?

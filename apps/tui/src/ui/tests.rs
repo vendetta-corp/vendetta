@@ -5895,6 +5895,66 @@ fn an_agent_outside_every_pane_shows_its_chat_with_why() {
     assert!(app.chat_panel_shown());
 }
 
+/// Leaving Chats, or opening another screen over it, keeps its chat open: what
+/// arrives there meanwhile is unread until the chat shows again.
+#[test]
+fn a_chat_open_behind_another_screen_is_not_being_looked_at() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let looked = |app: &mut App| {
+        rendered(app, 160, 40);
+        app.chats.as_mut().unwrap().look(false)
+    };
+    app.chats.as_mut().unwrap().set_here(true);
+    app.show_chats();
+    app.chats.as_mut().unwrap().open_chat("t2");
+    app.toggle_chats();
+    assert!(!looked(&mut app), "the agents show, not the chat");
+    assert!(app.chats.as_ref().unwrap().model.unread("t2") > 0);
+    app.toggle_chats();
+    assert!(looked(&mut app));
+    assert_eq!(app.chats.as_ref().unwrap().model.unread("t2"), 0);
+    // The preview's chat is looked at as much.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    app.follow_chat_panel();
+    assert!(!looked(&mut app), "nobody is there");
+    app.chats.as_mut().unwrap().set_here(true);
+    assert!(looked(&mut app));
+}
+
+/// A reply came to the chat on screen while its owner was idle: the first key
+/// reads it, whatever that key goes on to do.
+#[test]
+fn the_first_key_after_idling_reads_the_chat_it_leaves() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    for (code, modifiers, closes) in [
+        (KeyCode::Tab, KeyModifiers::NONE, false),
+        (KeyCode::Char('1'), KeyModifiers::NONE, false),
+        (KeyCode::Backspace, KeyModifiers::NONE, false),
+        (KeyCode::Char('g'), KeyModifiers::CONTROL, false),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL, true),
+    ] {
+        let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+        app.show_chats();
+        app.chats.as_mut().unwrap().open_chat("t2");
+        rendered(&mut app, 160, 40);
+        assert!(!app.chats.as_mut().unwrap().look(false), "nobody is there");
+        assert!(app.chats.as_ref().unwrap().model.unread("t2") > 0);
+        let key = Event::Key(KeyEvent::new(code, modifiers));
+        // As the loop takes it.
+        app.note_presence(&key, Instant::now());
+        let terminals = crate::terminal::tests::terminals("/tmp/none".into());
+        let flow = app.chat_event(key, &terminals, &None).unwrap();
+        assert_eq!(matches!(flow, Some(Flow::Exit(None))), closes, "{code:?}");
+        let chats = app.chats.as_ref().unwrap();
+        assert_eq!(chats.model.unread("t2"), 0, "{code:?}");
+        let mut sent = chats.outbox().iter();
+        assert!(
+            sent.any(|f| f["type"] == "read" && f["topic"] == "t2"),
+            "{code:?}"
+        );
+    }
+}
+
 #[test]
 fn an_agents_row_and_history_show_its_chats_unread_replies() {
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
