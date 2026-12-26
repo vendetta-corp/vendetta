@@ -464,7 +464,8 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     while Instant::now() < settled {
         assert_eq!(remote(&b, &b_folder)["state"], "running");
         assert_eq!(remote(&b, &b_folder)["place"], "host");
-        assert_eq!(agents(&b).len(), on_b, "{:?}", agents(&b));
+        let listed = agents(&b);
+        assert_eq!(listed.len(), on_b, "{listed:?}");
     }
 
     // As the apps start one, checked first: B's local project by its default

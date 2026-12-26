@@ -1,6 +1,6 @@
 //! A program whose work counts without the process that started it: a sandbox
 //! made, files copied, a login refreshed.
-use crate::process::{Pinned, info, table};
+use crate::process::{Pinned, halted, info, table};
 use std::{
     collections::HashMap,
     io::Result,
@@ -83,7 +83,8 @@ impl Drop for LastingChild {
 /// Those `held` that still run and every process that descends from them, each
 /// stopped, so none starts another while the rest are looked for.
 fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
-    /// One that cannot be stopped, as another user's, may start more for ever.
+    /// One that cannot be stopped, as another user's, may start more for ever, and one
+    /// that waits for a disk may not stop.
     const LONGEST: Duration = Duration::from_secs(5);
     let started = Instant::now();
     // The pid of one that is gone may be another's by now.
@@ -104,6 +105,14 @@ fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {
         true
     };
     loop {
+        // One told to stop first ends the fork it is in: a table read before that lacks the child.
+        while started.elapsed() <= LONGEST
+            && held
+                .iter()
+                .any(|(pid, process)| process.stop().is_ok() && !halted(*pid))
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let table = table();
         let mut any = false;
         loop {
@@ -173,6 +182,60 @@ mod tests {
         let (child, _stdin, stdout) = sh(nested);
         child.end(SOON);
         assert_eq!(rest(stdout), "");
+    }
+
+    const FORKS: &str = "VENDETTA_TEST_LASTING_FORKS";
+
+    /// The child of the next test: with much memory, so that its fork takes long.
+    #[test]
+    fn forks() {
+        if std::env::var_os(FORKS).is_none() {
+            return;
+        }
+        const SIZE: usize = 128 << 20;
+        // SAFETY: a mapping of its own, written within its size; the fork makes async-signal-safe
+        // calls alone.
+        unsafe {
+            let (access, how) = (
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+            );
+            let memory = libc::mmap(std::ptr::null_mut(), SIZE, access, how, -1, 0);
+            assert_ne!(memory, libc::MAP_FAILED);
+            #[cfg(target_os = "linux")]
+            libc::madvise(memory, SIZE, libc::MADV_NOHUGEPAGE);
+            for at in (0..SIZE).step_by(4096) {
+                memory.cast::<u8>().add(at).write_volatile(1);
+            }
+            println!("up");
+            libc::fork();
+            loop {
+                libc::pause();
+            }
+        }
+    }
+
+    /// Told to stop in the middle of a fork, it starts the other one still.
+    #[test]
+    fn one_it_is_just_starting_ends_with_it() {
+        let (_, name) = concat!(module_path!(), "::forks").split_once("::").unwrap();
+        for _ in 0..5 {
+            let mut command = vendetta_instance::command(std::env::current_exe().unwrap());
+            command
+                .args([name, "--exact", "--nocapture"])
+                .env(FORKS, "1");
+            command.stdout(Stdio::piped());
+            let mut child = LastingChild::spawn(&mut command).unwrap();
+            let mut stdout = child.stdout.take().unwrap();
+            let mut said = Vec::new();
+            while !said.ends_with(b"up\n") {
+                let mut byte = [0];
+                stdout.read_exact(&mut byte).unwrap();
+                said.extend(byte);
+            }
+            drop(child);
+            assert_eq!(rest(stdout), "");
+        }
     }
 
     #[test]

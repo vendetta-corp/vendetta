@@ -97,23 +97,26 @@ def at_end(command):
 
 
 def _marked(name, token):
-    """The command name of each process marked so, by PID, less the shared ones."""
+    """The command name of each process marked so, by PID, less the shared ones, and whether another may be:
+    one in the middle of an exec shows no mark."""
     if not procs.PROCFS:
         word = f'{name}={token}'
         return {pid: comm for pid, words in procs.listed(environ=True)
-                if word in words[1:] and (comm := procs.comm(words)) not in SHARED}
+                if word in words[1:] and (comm := procs.comm(words)) not in SHARED}, False
     marker = f'{name}={token}'.encode()
     me = os.getpid()
     uid = os.getuid()
-    found = {}
+    found, unsure = {}, False
     for entry in os.scandir('/proc'):
         if not entry.name.isdigit() or int(entry.name) == me:
             continue
         try:
             if entry.stat().st_uid != uid:
                 continue
-            with open(f'/proc/{entry.name}/environ', 'rb') as file:
-                environ = file.read()
+            environ = procs.environ(entry.name)
+            if environ is None:
+                unsure = True
+                continue
             if marker not in environ.split(b'\0'):
                 continue
             comm = Path(f'/proc/{entry.name}/comm').read_text(errors='replace').strip()
@@ -123,7 +126,7 @@ def _marked(name, token):
         # Podman's pasta runs as `passt.avx2`, called `pasta`; a passt called so is a test VM's own.
         if not {comm, called} & SHARED:
             found[int(entry.name)] = comm
-    return found
+    return found, unsure
 
 
 def kill_marked(name, token, grace=GRACE):
@@ -134,7 +137,7 @@ def kill_marked(name, token, grace=GRACE):
     something without the mark keeps starting, and leaves them."""
     signalled, asked, killed, began = {}, {}, {}, None
     while True:
-        found = _marked(name, token)
+        found, unsure = _marked(name, token)
         # Each has its own time: `ps` can take seconds on a loaded Mac, and miss one at first.
         now = time.monotonic()
         if began is None:
@@ -142,7 +145,7 @@ def kill_marked(name, token, grace=GRACE):
             began, ending = now, procs.ending()
         # One that is ending shows no mark, and still has its ports.
         left = {pid: comm for pid, comm in signalled.items() if pid not in found and procs.alive(pid)} | found
-        if not left and not (now - began <= grace and any(map(procs.alive, ending))):
+        if not left and not (now - began <= grace and (unsure or any(map(procs.alive, ending)))):
             break
         if now - began > 20 * grace:
             print(f'gave up on processes that do not end or keep coming: {", ".join(sorted(set(left.values())))}', file=sys.stderr)
