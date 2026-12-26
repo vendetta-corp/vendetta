@@ -460,7 +460,7 @@ fn texts(frame: &Value) -> Vec<String> {
 /// The `at`th message of chat `number`'s, long ago.
 fn turn(number: usize, at: usize) -> Turn {
     Turn {
-        owner: at % 2 == 0,
+        owner: at.is_multiple_of(2),
         text: format!("Chat {number} message {at}: {}", "word ".repeat(60)),
         ts_ms: 1_700_000_000_000 + (number * 1_000_000 + at * 1000) as i64,
         key: at as u64,

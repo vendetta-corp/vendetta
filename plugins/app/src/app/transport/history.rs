@@ -215,10 +215,7 @@ impl App {
                 owner_text(read.before).unwrap_or_default()
             }
         } else if entry.owner {
-            match owner_text(&entry.text) {
-                Some(text) => text,
-                None => return None,
-            }
+            owner_text(&entry.text)?
         } else {
             (entry.text.clone(), None)
         };
