@@ -7,17 +7,20 @@ use super::page_state::{self, Read};
 use super::*;
 use crate::app::PageHome;
 use std::collections::HashMap;
+use vendetta_protocol_rt::deadline;
 
-/// How long a page's worker has to hand it over, past what the coordinator
-/// gives that worker: the apps wait 20 s for what opens then, a copy too.
-/// `VENDETTA_TEST_PAGE_OPEN_MS` in a test.
-const OPEN_TIME: Duration = Duration::from_secs(15);
+/// How long one request of a device may ask a page's home, all it asks there
+/// together, past what the coordinator gives that worker: the apps wait 20 s,
+/// for the copy that shows then too. `VENDETTA_TEST_PAGE_HOME_MS` in a test.
+const HOME_TIME: Duration = Duration::from_secs(15);
 
 type Call = Box<dyn FnOnce(&Arc<Shared>) -> Result<Option<Value>> + Send>;
 
-/// How long a page's worker or sandbox has to answer for its state: within
-/// the 20 s a client waits.
-const STATE_WAIT: Duration = Duration::from_secs(15);
+/// Does `work`, asked for at `since`, within [`HOME_TIME`] of that.
+pub(super) fn in_time<T>(since: Instant, work: impl FnOnce() -> T) -> T {
+    let time = vendetta_protocol::deadline("PAGE_HOME", HOME_TIME);
+    deadline::by(since + time, work)
+}
 
 /// How long a read waits for a save of its page that is on its way.
 const SAVE_WAIT: Duration = Duration::from_secs(5);
@@ -102,16 +105,16 @@ pub(super) fn call(
         }
         _ => return Ok(None),
     };
-    Ok(Some(call))
+    let since = Instant::now();
+    Ok(Some(Box::new(move |shared| {
+        in_time(since, || call(shared))
+    })))
 }
 
 /// Copies the page as `worker` has it now, under the fleet's name for it:
 /// whether what it has is itself a copy, of a sandbox's it could not ask.
 fn fetch(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<bool> {
-    let within = vendetta_protocol::deadline("PAGE_OPEN", OPEN_TIME);
-    let reply = vendetta_protocol_rt::deadline::by(Instant::now() + within, || {
-        client(shared)?.call("read_page", json!({"page": page, "at": worker}))
-    })?;
+    let reply = client(shared)?.call("read_page", json!({"page": page, "at": worker}))?;
     let pages = shared.hub.lock().pages.clone();
     crate::router::keep_page(&pages, name, &reply)?;
     Ok(reply["copy"] == true)
@@ -123,14 +126,11 @@ pub(super) fn read_there(
     home: &Home,
     etag: Option<String>,
 ) -> Result<Option<Read>> {
-    let reply = client.request_timeout(
-        &vendetta_protocol::rpc::people::ReadPageState {
-            page: home.page.clone(),
-            at: home.at.clone(),
-            etag: etag.filter(|etag| !etag.is_empty()),
-        },
-        STATE_WAIT,
-    )?;
+    let reply = client.request(&vendetta_protocol::rpc::people::ReadPageState {
+        page: home.page.clone(),
+        at: home.at.clone(),
+        etag: etag.filter(|etag| !etag.is_empty()),
+    })?;
     Ok((!reply.unchanged).then(|| Read {
         away: home.at.is_some() || reply.sandbox.is_some(),
         state: reply.state,
@@ -139,13 +139,17 @@ pub(super) fn read_there(
     }))
 }
 
-/// [`read_there`], or the copy here while its home cannot be asked.
+/// [`read_there`], or the copy here while its home cannot say.
 fn read(shared: &Shared, home: &Home, name: &str) -> Result<Read> {
     let there = client(shared).and_then(|client| read_there(&client, home, None));
     let error = match there {
         Ok(read) => return read.context("The page's worker sent no state"),
         Err(error) => error,
     };
+    let late = deadline::left().is_some_and(|left| left.is_zero());
+    if !late && !vendetta_protocol_rt::unanswered(&error) {
+        return Err(error);
+    }
     let pages = shared.hub.lock().pages.clone();
     match vendetta_protocol_rt::page_state::load(&pages, name) {
         // `null` would say that nothing was saved, which is not known.
@@ -289,7 +293,7 @@ fn save_there(
         state,
         at: home.at.clone(),
     };
-    let reply = client(shared).and_then(|client| client.request_timeout(&asked, STATE_WAIT));
+    let reply = client(shared).and_then(|client| client.request(&asked));
     let error = match reply {
         Ok(reply) => {
             let read = Read {

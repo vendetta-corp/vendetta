@@ -412,6 +412,7 @@ pub(super) fn sent(shared: &Shared, page: &str) {
 /// again right after it saved reads what it saved.
 pub(super) fn wait_sent(shared: &Shared, page: &str, timeout: Duration) {
     let following = shared.page_state.lock();
+    let timeout = vendetta_protocol_rt::deadline::within(timeout);
     let _ = shared
         .page_state
         .wake

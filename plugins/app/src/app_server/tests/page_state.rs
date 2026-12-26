@@ -467,6 +467,15 @@ fn state_is_kept_elsewhere(name: &str, named: Value) {
     );
     let copy = vendetta_protocol_rt::page_state::load(&pages, name).unwrap();
     assert_eq!(copy, json!({"n": 3}));
+    // Its answer stands, whatever is kept here.
+    kept.lock().unwrap().refuses = Some("That page is no longer in the pages folder");
+    for (request, action) in [("l4", "load"), ("w3", "watch")] {
+        let gone = page(&mut a, request, action, log());
+        assert_eq!(
+            gone["message"], "That page is no longer in the pages folder",
+            "{gone}"
+        );
+    }
     // Back, and changed meanwhile.
     {
         let mut kept = kept.lock().unwrap();

@@ -10,9 +10,8 @@ fn hanging() -> (tempfile::TempDir, PathBuf, Arc<Worker>, Arc<AtomicBool>) {
     let released = Arc::new(AtomicBool::new(false));
     let hung = released.clone();
     let worker = Worker::serve(path.clone(), move |method, _| {
-        while matches!(method, "list_projects" | "read_page" | "ui_page")
-            && !hung.load(Ordering::Acquire)
-        {
+        let asked = ["list_projects", "page_state", "read_page", "ui_page"].contains(&method);
+        while asked && !hung.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(5));
         }
         Reply::Ok(json!({}))
@@ -112,7 +111,7 @@ fn a_frame_asks_a_worker_that_hangs_no_longer_than_its_time() {
 #[test]
 fn a_page_whose_worker_hangs_opens_from_its_copy_before_the_app_gives_up() {
     // SAFETY: each test runs in a process of its own, set before its threads.
-    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_OPEN_MS", "200") };
+    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_HOME_MS", "200") };
     let (directory, path, _worker, released) = hanging();
     let fixture = fixture_with(Some(path.to_str().unwrap()));
     std::fs::write(
@@ -134,6 +133,23 @@ fn a_page_whose_worker_hangs_opens_from_its_copy_before_the_app_gives_up() {
     let opened = next_of(&mut socket, "page_result");
     assert_eq!(opened["data"]["title"], "Plan", "{opened}");
     assert_eq!(opened["data"]["copy"], true, "{opened}");
+    // What the page saved, too: the last value read there.
+    std::fs::write(directory.path().join("mini~plan.state.json"), "{\"n\": 1}").unwrap();
+    for action in ["load", "watch"] {
+        write(
+            &mut socket,
+            json!({"type": "page", "action": action, "request": action,
+                "args": {"blob": opened["data"]["blob"]}}),
+        );
+    }
+    for _ in 0..2 {
+        let state = next_of(&mut socket, "page_result");
+        let state = match state["request"].as_str() {
+            Some("watch") => state["data"]["state"].clone(),
+            _ => state["data"].clone(),
+        };
+        assert_eq!(state, json!({"n": 1}));
+    }
     assert!(asked.elapsed() < Duration::from_secs(10));
     released.store(true, Ordering::Release);
 }
