@@ -32,6 +32,9 @@ pub struct Spot {
     /// Whose it is, for its share of connections: a person's name, or empty
     /// for the admin's own.
     pub owner: String,
+    /// Each connection to it only brings one accepted elsewhere, which is
+    /// served in its place (`vendetta_handover::hand_connection`).
+    pub handed: bool,
 }
 
 /// One socket per target, with its connections.
@@ -297,6 +300,7 @@ pub fn listen_existing(
         uid: spot.uid,
         owner: spot.owner.clone(),
         path,
+        handed: spot.handed,
         slots: slots.clone(),
         signals: state.signals.clone(),
         connections: state.connections.clone(),
@@ -329,6 +333,8 @@ pub struct Accepting {
     pub uid: u32,
     pub owner: String,
     pub path: PathBuf,
+    /// As [`Spot::handed`].
+    pub handed: bool,
     pub slots: Arc<Slots>,
     /// Its poller watches `listener`, edge-triggered.
     pub signals: Arc<Signals>,
@@ -349,6 +355,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
         uid,
         owner,
         path,
+        handed,
         slots,
         signals,
         connections,
@@ -412,10 +419,18 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
         }
         let handler = handler.clone();
         let served = connections.clone();
+        let ending = signals.clone();
         let spawned = vendetta_instance::Builder::new()
             .name("proxy conn".into())
             .spawn(move || {
-                handler(stream);
+                let stream = if handed {
+                    brought(&stream, number, &served, &ending)
+                } else {
+                    Some(stream)
+                };
+                if let Some(stream) = stream {
+                    handler(stream);
+                }
                 // The list's clone is the connection's last descriptor: ended
                 // and closed here, or the client never sees it end.
                 if let Some(end) = served.lock().unwrap().remove(&number) {
@@ -437,6 +452,24 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
     }
     let _ = std::fs::remove_file(path);
     None
+}
+
+/// The connection brought on `control`, put in its place among those served, so
+/// stopping ends it too.
+fn brought(
+    control: &UnixStream,
+    number: u64,
+    served: &Connections,
+    signals: &Signals,
+) -> Option<UnixStream> {
+    let client = vendetta_handover::take_connection(control).ok()?;
+    served
+        .lock()
+        .unwrap()
+        .insert(number, client.try_clone().ok()?);
+    // Stopped before it was among them.
+    let stopped = signals.stop.load(Ordering::Acquire) && !signals.handover.load(Ordering::Acquire);
+    (!stopped).then_some(client)
 }
 
 pub fn stop_listener(listener: Listener) {
@@ -506,6 +539,7 @@ mod tests {
             // SAFETY: getuid has no preconditions.
             uid: unsafe { libc::getuid() },
             owner: String::new(),
+            handed: false,
         };
         let slots = Slots::new(Limits {
             per_target: 8,
@@ -557,6 +591,7 @@ mod tests {
             // SAFETY: getuid has no preconditions.
             uid: unsafe { libc::getuid() },
             owner: String::new(),
+            handed: false,
         }
     }
 
@@ -675,6 +710,7 @@ mod tests {
             // SAFETY: getuid has no preconditions.
             uid: unsafe { libc::getuid() },
             owner: String::new(),
+            handed: false,
         };
         let slots = Slots::new(Limits {
             per_target: 8,

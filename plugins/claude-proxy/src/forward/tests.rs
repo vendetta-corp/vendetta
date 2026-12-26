@@ -70,6 +70,8 @@ fn connection(directory: &std::path::Path, idle: Duration, deadline: Duration) -
         stats: Arc::default(),
         policy: Arc::default(),
         draining: Arc::default(),
+        single: false,
+        reserve: false,
     }
 }
 

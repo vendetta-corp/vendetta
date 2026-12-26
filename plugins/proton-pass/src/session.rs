@@ -76,7 +76,7 @@ impl Keyring {
         #[cfg(target_os = "macos")]
         return Self::Keychain {
             security: vec!["/usr/bin/security".into()],
-            locked: crate::keychain::locked,
+            locked: vendetta_protocol_rt::keychain::locked,
         };
         #[cfg(not(target_os = "macos"))]
         Self::SecretService {

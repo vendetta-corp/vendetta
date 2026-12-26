@@ -171,6 +171,13 @@ pub struct Connection {
     pub stats: Arc<Stats>,
     pub policy: Arc<Policy>,
     pub draining: Arc<AtomicBool>,
+    /// One request a connection: the next comes on one of its own, which its
+    /// worker sends to whichever login serves then, the coordinator's or its
+    /// own ([`Self::reserve`]). One kept open would wait on a coordinator that
+    /// went meanwhile, or stay on the reserve once it is back.
+    pub single: bool,
+    /// The login stands in for the coordinator's, which does not answer.
+    pub reserve: bool,
 }
 
 /// Reads usage from a response as it passes: SSE `message_start` and
@@ -256,18 +263,24 @@ fn respond(
     reason: &str,
     kind: &str,
     message: &str,
+    last: bool,
 ) -> Result<()> {
     let body = json!({"type": "error", "error": {"type": kind, "message": message}}).to_string();
     write!(
         client,
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{}\r\n{body}",
+        body.len(),
+        if last { "connection: close\r\n" } else { "" }
     )?;
     client.flush()?;
     Ok(())
 }
 
 pub const LOGIN_UNAVAILABLE: &str = "Vendetta: the owner's Claude login is unavailable; run /login in Claude on the admin's account";
+
+/// What a reserve with no usable login answers: 503, which Claude retries
+/// until the coordinator is back, where a 401 would stop it.
+pub const RESERVE_UNAVAILABLE: &str = "Vendetta: the coordinator is unreachable, and this computer's own Claude login has expired. On this computer, run claude, then /login.";
 
 /// Serves one connection's requests until it ends.
 pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Result<()> {
@@ -277,6 +290,9 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
     // one accepted as the proxy began to drain is answered.
     let mut answered = false;
     loop {
+        if answered && context.single {
+            return Ok(());
+        }
         reader.get_ref().set_read_timeout(Some(HEAD_READ))?;
         let Some(request) = read_head_until(
             &mut reader,
@@ -302,6 +318,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     "Bad Request",
                     "invalid_request_error",
                     "Vendetta's Claude proxy takes one Content-Length or chunked transfer encoding",
+                    context.single,
                 )?;
                 return Ok(());
             }
@@ -325,7 +342,11 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             Route::Hello => {
                 discard(request_framing, &mut reader)?;
                 let client = reader.get_mut();
-                client.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")?;
+                client.write_all(if context.single {
+                    b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n".as_slice()
+                } else {
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n"
+                })?;
                 client.flush()?;
                 continue;
             }
@@ -337,6 +358,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     "Forbidden",
                     "permission_error",
                     "Vendetta's Claude proxy does not forward this path",
+                    context.single,
                 )?;
                 log(403, 0);
                 continue;
@@ -352,6 +374,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                 "Payload Too Large",
                 "request_too_large",
                 "The request is too large",
+                context.single,
             )?;
             log(413, 0);
             return Ok(());
@@ -381,7 +404,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     .stats
                     .last_used_ms
                     .store(crate::token::now_ms(), Ordering::Relaxed);
-                answer.send(reader.get_mut())?;
+                answer.send(reader.get_mut(), context.single)?;
                 log(answer.status, answer.body.len() as u64);
                 continue;
             }
@@ -406,14 +429,15 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         };
         let Some(token) = token else {
             discard(request_framing, &mut reader)?;
-            respond(
-                reader.get_mut(),
-                401,
-                "Unauthorized",
-                "authentication_error",
-                LOGIN_UNAVAILABLE,
-            )?;
-            log(401, 0);
+            let (status, reason, kind, why) = if context.reserve {
+                let kind = "api_error";
+                (503, "Service Unavailable", kind, RESERVE_UNAVAILABLE)
+            } else {
+                let kind = "authentication_error";
+                (401, "Unauthorized", kind, LOGIN_UNAVAILABLE)
+            };
+            respond(reader.get_mut(), status, reason, kind, why, context.single)?;
+            log(status, 0);
             continue;
         };
         if request.method == "GET" && path == policy::PATH && request_framing == Framing::None {
@@ -437,6 +461,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                         "Bad Gateway",
                         "api_error",
                         "Vendetta's Claude proxy could not reach the API",
+                        context.single,
                     )?;
                     log(502, 0);
                     continue;
@@ -444,7 +469,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             };
             drop(token);
             used();
-            answer.send(reader.get_mut())?;
+            answer.send(reader.get_mut(), context.single)?;
             log(answer.status, answer.body.len() as u64);
             continue;
         }
@@ -459,6 +484,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     "Bad Gateway",
                     "api_error",
                     "Vendetta's Claude proxy could not reach the API",
+                    context.single,
                 )?;
                 log(502, 0);
                 continue;
@@ -496,6 +522,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     "Payload Too Large",
                     "request_too_large",
                     "The request is too large",
+                    context.single,
                 )?;
                 log(413, 0);
                 return Ok(());
@@ -524,7 +551,10 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             out.extend_from_slice(value);
             out.extend_from_slice(b"\r\n");
         }
-        if response_framing == Framing::Close || context.draining.load(Ordering::Acquire) {
+        if response_framing == Framing::Close
+            || context.single
+            || context.draining.load(Ordering::Acquire)
+        {
             out.extend_from_slice(b"connection: close\r\n");
         }
         out.extend_from_slice(b"\r\n");
@@ -558,7 +588,10 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             .fetch_add(usage.output, Ordering::Relaxed);
         used();
         log(status, bytes);
-        if response_framing == Framing::Close || context.draining.load(Ordering::Acquire) {
+        if response_framing == Framing::Close
+            || context.single
+            || context.draining.load(Ordering::Acquire)
+        {
             return Ok(());
         }
     }
