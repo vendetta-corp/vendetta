@@ -274,7 +274,10 @@ pub const FLEET: Bounds = Bounds {
 fn read_time(method: &str) -> Option<Duration> {
     match method {
         // What an agent does now, and whether it is there, asked of each in turn.
-        "conversation_unsaved"
+        "agent_commands"
+        | "agent_info"
+        | "agent_place"
+        | "conversation_unsaved"
         | "idle_agent_status"
         | "process_gone"
         | "process_replaced"
@@ -284,10 +287,10 @@ fn read_time(method: &str) -> Option<Duration> {
         | "read_agent_progress"
         | "read_agent_question"
         | "read_agent_todos" => Some(Duration::from_secs(12)),
-        // Opened by the owner, whose apps wait 20 s.
-        "read_agent_page" | "read_page" => Some(PAGE),
+        // Opened by the owner, whose apps wait 20 s. `VENDETTA_TEST_FLEET_PAGE_MS` in a test.
+        "read_agent_page" | "read_page" => Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE)),
         // Messages with their images, and files.
-        "agent_info" | "prepare_agent_messages" => Some(READ),
+        "prepare_agent_messages" => Some(READ),
         _ => method.starts_with("read_").then_some(READ),
     }
 }
