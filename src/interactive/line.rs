@@ -2,6 +2,7 @@
 //! prompts (`inquire`'s) are. What is typed is kept in no history.
 
 use anyhow::{Result, ensure};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustyline::completion::Completer;
 use rustyline::error::ReadlineError;
 use rustyline::highlight::{CmdKind, Highlighter};
@@ -97,7 +98,7 @@ pub(super) fn ask(
     let prompt = (prompt, styled);
     let line = editor.readline_with_initial(&prompt, (now, ""));
     if matches!(&line, Err(ReadlineError::Io(error)) if error.kind() == ErrorKind::InvalidData) {
-        discard(title);
+        discard(title, escape);
         return Ok(None);
     }
     drop(restored);
@@ -110,10 +111,10 @@ pub(super) fn ask(
     }
 }
 
-/// After a byte that is no UTF-8, reads away all that comes until a Ctrl+C by itself. The rest
-/// of a paste has lost its marks, so its line breaks would answer the next prompt or run in
-/// the shell, and no wait tells when a slow one is over.
-fn discard(title: &str) {
+/// After a byte that is no UTF-8, reads away all that comes until a Ctrl+C that nothing follows
+/// for `wait` milliseconds. The rest of a paste has lost its marks, so its line breaks would
+/// answer the next prompt or run in the shell, and no wait alone tells when a slow one is over.
+fn discard(title: &str, wait: u16) {
     let title = title.trim_end_matches(':');
     let said = format!("# That is no UTF-8 text: {title} stays as it is.\n# Ctrl+C goes on");
     let said = match std::env::var_os("NO_COLOR") {
@@ -124,15 +125,24 @@ fn discard(title: &str) {
     let mut bytes = [0; 4096];
     loop {
         match rustix::io::read(std::io::stdin(), &mut bytes) {
-            // A key pressed comes alone, one in a paste among others.
-            Ok(1) if bytes[0] == 3 => break,
             // The terminal is gone.
             Ok(0) => break,
+            // A key pressed is the last to come, though a busy machine may read it with those
+            // before it; in a paste more comes with it.
+            Ok(count) if bytes[count - 1] == 3 && !more_comes(wait) => break,
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(_) => break,
         }
     }
     eprintln!();
+}
+
+/// Whether there is more to read within `wait` milliseconds.
+fn more_comes(wait: u16) -> bool {
+    let wait = Duration::from_millis(wait.into()).try_into().ok();
+    let stdin = std::io::stdin();
+    let mut input = [PollFd::new(&stdin, PollFlags::IN)];
+    rustix::io::retry_on_intr(|| poll(&mut input, wait.as_ref())).is_ok_and(|ready| ready > 0)
 }
 
 fn painted(colour: u8, text: &str) -> String {
