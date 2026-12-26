@@ -19,15 +19,15 @@ test("a chat whose history failed to load offers Retry, which brings its message
   expect(chat.queryByText("No messages yet")).toBeNull();
 });
 
-test("a chat with some messages shows a failed history above them, and again when Retry fails", async () => {
+test("a chat with some messages shows a failed history below them, and again when Retry fails", async () => {
   const { user } = await openApp("#/topic/t8");
   const chat = within(screen.getByRole("main", { name: "Health check" }));
   const first = await chat.findByText("Check the cluster and report anything unusual.");
   await mock("/history?topic=t8&state=failed&ms=1500&fails");
   const block = await chat.findByTestId("chat-history");
   await within(block).findByText("Couldn't load this chat's history");
-  // Above them, in the chat's order.
-  expect(block.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Below them, where the chat opens.
+  expect(block.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   await user.click(within(block).getByRole("button", { name: "Retry" }));
   await within(chat.getByTestId("chat-history")).findByText("Loading history");
   expect(within(chat.getByTestId("chat-history")).queryByRole("button", { name: "Retry" })).toBeNull();

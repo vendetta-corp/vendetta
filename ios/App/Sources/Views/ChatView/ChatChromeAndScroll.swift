@@ -345,7 +345,7 @@ struct ChatHistoryUnavailable: View {
     }
 }
 
-/// Above a chat's messages, while its history could not be read: says so
+/// Below a chat's messages, while its history is not read: says so
 /// with Retry, or that it is read again.
 struct ChatHistoryRow: View {
     static let failed = "Couldn't load this chat's history"
