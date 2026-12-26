@@ -87,7 +87,8 @@ impl Chat {
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
-        all.retain(|m| m.delivery != Some(Delivery::Rejected));
+        // One being sent is not the server's yet: it says itself which it is.
+        all.retain(|m| m.delivery != Some(Delivery::Rejected) && !m.id.starts_with("local-"));
         let mut chats = HashSet::new();
         let (newest, rest): (Vec<&Message>, Vec<&Message>) =
             all.into_iter().partition(|m| chats.insert(&m.topic));
@@ -386,7 +387,8 @@ impl Chat {
                     .copied()
             }
             let mut batch = batch;
-            let copied = settle_copies(&mut list, &mut batch);
+            let (copied, freed) = settle_copies(&mut list, &mut batch);
+            batch.extend(freed);
             let before = list.len();
             list.retain(|m| !(m.history && copied.contains(&m.id)));
             let mut removed = list.len() != before;
@@ -715,8 +717,9 @@ impl Chat {
 
 /// Transcript history and live delivery can carry the same message: the live one shows. The IDs
 /// of the entries, of a chat's `list` and of the `batch` that joins it, a live message stands
-/// for; each stands for its own alone, the same words said again are another message.
-fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String> {
+/// for; each stands for its own alone, the same words said again are another message. And the
+/// entries an owner's message took the place of that it no longer stands for.
+fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> (HashSet<String>, Vec<Message>) {
     let at: HashMap<&str, usize> = if batch.len() < 16 {
         HashMap::new()
     } else {
@@ -729,7 +732,15 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String>
         false => list.iter().position(|m| m.id == id),
     };
     // What each live message of the batch stood for as it was held.
-    let before: Vec<Option<usize>> = batch.iter().map(|m| held(&m.id)).collect();
+    // A message being sent has no ID of the server's yet.
+    let sending = |m: &Message| {
+        let client = m.client_id.as_ref().filter(|_| m.from == Sender::Owner)?;
+        let sent =
+            |held: &Message| held.from == Sender::Owner && held.client_id.as_ref() == Some(client);
+        list.iter().rposition(sent)
+    };
+    let before = batch.iter().map(|m| held(&m.id).or_else(|| sending(m)));
+    let before: Vec<Option<usize>> = before.collect();
     drop(at);
     let mut replaced = HashSet::new();
     for (message, before) in batch.iter_mut().zip(&before) {
@@ -739,6 +750,7 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String>
         if let Some(before) = *before {
             replaced.insert(before);
             message.copies = list[before].copies.clone();
+            message.entry = list[before].entry.take();
         }
         if let Some(entry) = &message.copy_of
             && !message.copies.has(entry)
@@ -808,7 +820,46 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String>
             false => list[at].copies = copies,
         }
     }
-    copied
+    let freed = keep_entries(list, batch, &copied);
+    (copied, freed)
+}
+
+/// Each of the owner's messages keeps the entry it takes the place of (`copied`); those it no
+/// longer stands for.
+fn keep_entries(
+    list: &mut [Message],
+    batch: &mut [Message],
+    copied: &HashSet<String>,
+) -> Vec<Message> {
+    let own = |m: &Message| m.from == Sender::Owner;
+    let all = || list.iter().chain(batch.iter());
+    let taken = all().filter(|m| m.history && own(m) && copied.contains(&m.id));
+    let mut taken: HashMap<String, Message> = taken.map(|m| (m.id.clone(), m.clone())).collect();
+    let mut freed = Vec::new();
+    for message in list.iter_mut().chain(batch.iter_mut()) {
+        if message.history || !own(message) {
+            continue;
+        }
+        if let Some(entry) = message
+            .entry
+            .take_if(|entry| !message.copies.has(&entry.id))
+        {
+            freed.push(*entry);
+        }
+        if !taken.is_empty()
+            && let Some(id) = message.copies.ids().next()
+            && let Some(entry) = taken.remove(id)
+        {
+            message.entry = Some(Box::new(entry));
+        }
+    }
+    let held = |id: &str| list.iter().chain(batch.iter()).any(|m| m.id == id);
+    freed.retain(|entry| !copied.contains(&entry.id) && !held(&entry.id));
+    for entry in &mut freed {
+        // Its words are another's too, which is not to be taken for it again.
+        entry.same = None;
+    }
+    freed
 }
 
 fn shown(message: &Message) -> Shown<'_> {

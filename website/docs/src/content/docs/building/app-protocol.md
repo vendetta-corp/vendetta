@@ -49,7 +49,7 @@ A `hello` may list `known`, the messages the client holds, newest first, at most
 else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
 entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
 `LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
-for an agent's. The snapshot and the histories
+for an agent's; one still being sent isn't listed. The snapshot and the histories
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
 a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
@@ -444,7 +444,8 @@ carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
 message is that message, so clients drop it, and a live message replaces the history
 copy it shares a key with: one each, the nearest in time, since the same words said again are
-another message. `copy_of` on a live message names its entry. `fixtures/app/` holds generated frame sequences
+another message. `copy_of` on a live message names its entry; another one the client took for it
+shows again. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).

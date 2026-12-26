@@ -467,6 +467,40 @@ impl State {
         freed
     }
 
+    /// The owner's messages of a chat not found to stand for an entry yet.
+    pub(super) fn own_unsettled(&self, topic: &Option<String>) -> Vec<String> {
+        let messages = self.messages.get(topic).into_iter().flatten();
+        let own = messages.filter(|m| m.from == Sender::Owner && !m.history && m.copy_of.is_none());
+        own.map(|message| message.id.clone()).collect()
+    }
+
+    /// Tells the apps which entry each of `own` stands for since, where the chat holds another of
+    /// the same words they may have taken it for; a frame of `batch` says it by itself.
+    pub(super) fn tell_settled(
+        &mut self,
+        topic: &Option<String>,
+        own: Vec<String>,
+        batch: &[wire::Message],
+    ) {
+        if own.is_empty() {
+            return;
+        }
+        let said = self.copies_beside(topic, batch);
+        let messages = || self.messages.get(topic).into_iter().flatten();
+        let again = |own: &wire::Message| {
+            let mut entries = messages().filter(|message| message.history);
+            entries.any(|entry| entry.same.iter().any(|key| own.same.contains(key)))
+        };
+        let settled = messages().filter(|message| {
+            own.contains(&message.id) && message.copy_of.is_some() && again(message)
+        });
+        let settled = settled.map(|message| message.id.clone());
+        let settled: Vec<String> = settled.filter(|id| !said.contains_key(id)).collect();
+        for id in settled {
+            self.emit_edit(topic, &id);
+        }
+    }
+
     /// Those of `entries`, a transcript's messages, that no live message of the chat stands
     /// for; each live one takes its own.
     pub(super) fn unpaired(
