@@ -22,6 +22,18 @@ impl Log {
         found.map(|(_, chat)| chat).ok_or(Error::NoChat)
     }
 
+    /// The chat of this conversation of `harness`, when it has one.
+    pub fn chat_of(&self, harness: &str, conversation: &str) -> Result<Option<Chat>> {
+        let which = "WHERE harness = ?1 AND conversation = ?2 ORDER BY no DESC LIMIT 1";
+        let found = chats(&self.db, which, [harness, conversation])?.pop();
+        Ok(found.map(|(_, chat)| chat))
+    }
+
+    /// The message accepted under `request`, in whichever chat.
+    pub fn sent(&self, request: &str) -> Result<Option<Row>> {
+        Ok(rows(&self.db, "WHERE row.request = ?1", [request])?.pop())
+    }
+
     /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
     /// there: whoever reads old ones in leaves such a conversation out.
     pub fn was_deleted(&self, harness: &str, conversation: &str) -> Result<bool> {

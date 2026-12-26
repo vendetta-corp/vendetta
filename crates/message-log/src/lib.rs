@@ -101,6 +101,10 @@ impl Log {
             FORMAT => {}
             other => return Err(Error::Newer(other)),
         }
+        // A message is asked for by its id alone.
+        making.execute_batch(
+            "CREATE INDEX IF NOT EXISTS row_request ON row (request) WHERE request IS NOT NULL",
+        )?;
         let epoch = making.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
         making.commit()?;
         fs::File::open(folder)?.sync_all()?;

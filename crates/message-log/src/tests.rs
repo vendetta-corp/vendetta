@@ -164,6 +164,38 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
 }
 
 #[test]
+fn only_a_waiting_message_is_edited_or_given() {
+    let (_folder, mut log) = log();
+    let of = Chat {
+        conversation: Some("session".into()),
+        ..chat("a")
+    };
+    log.put_chat(&of).unwrap();
+    let key = log.accept("a", &message("r1")).unwrap().key;
+    log.settle("a", key, State::Waiting, Some("busy")).unwrap();
+    let edited = log.edit("a", key, "other words").unwrap();
+    assert_eq!(
+        (edited.state, &*edited.text),
+        (Some(State::Waiting), "other words")
+    );
+    let given = log.give("a", key, Some("{}")).unwrap();
+    assert_eq!(
+        (given.state, &*given.text, given.why, given.data.as_deref()),
+        (Some(State::Given), "other words", None, Some("{}"))
+    );
+    let settled = |done| matches!(done, Err(Error::Settled(State::Given)));
+    assert!(settled(log.edit("a", key, "too late")));
+    assert!(settled(log.give("a", key, None)));
+    assert_eq!(
+        log.sent("r1").unwrap(),
+        Some(log.page("a", None, 0).unwrap().waiting.remove(0))
+    );
+    assert!(log.sent("r2").unwrap().is_none());
+    let found = log.chat_of(&of.harness, "session");
+    assert_eq!(found.unwrap(), Some(of));
+}
+
+#[test]
 fn a_wrong_tie_is_refused_and_writes_nothing() {
     let (_folder, mut log) = log();
     log.accept("a", &message("one")).unwrap();
