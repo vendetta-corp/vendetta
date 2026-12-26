@@ -228,6 +228,11 @@ pub fn suspended(pid: u32) -> bool {
     bsd(pid).is_some_and(|info| info.pbi_status == STOPPED)
 }
 
+/// Whether it is stopped or ended.
+pub fn halted(pid: u32) -> bool {
+    bsd(pid).is_none_or(|info| info.pbi_status == STOPPED || past_running(&info))
+}
+
 /// A process without a controlling terminal has `NODEV` as its terminal.
 fn has_terminal(info: &libc::proc_bsdinfo) -> bool {
     info.e_tdev != u32::MAX && info.e_tdev != 0
