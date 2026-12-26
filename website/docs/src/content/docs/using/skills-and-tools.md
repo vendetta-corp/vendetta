@@ -1,7 +1,7 @@
 ---
 title: "Skills and MCP servers"
 description: "You install a skill or an MCP server with Vendetta once, and every agent of yours has it: Claude, omp, Codex, OpenCode and Antigravity, on every host joined to your coordinator, whether Vendetta…"
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-25
 lead: false
 ---
 
