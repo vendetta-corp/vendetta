@@ -1,7 +1,8 @@
 //! What `fixtures/kit/markdown.json` cannot say: no scheme gets past the list, HTML stays text in
 //! every block, a reply being typed never flickers, and no text takes more than its share of time.
 use super::*;
-use std::time::{Duration, Instant};
+use rustix::time::{ClockId, clock_gettime};
+use std::time::Duration;
 
 #[path = "../../examples/markdown_bench/hostile.rs"]
 mod hostile;
@@ -1186,41 +1187,77 @@ fn nesting_ends_where_clients_can_draw_it() {
     }
 }
 
-/// Reads every hostile text of about `size` bytes, each within `limit` at the best of three.
-fn hostile_texts_take(size: usize, limit: Duration) {
-    for text in hostile::texts(size) {
-        let read = || {
-            let start = Instant::now();
-            let json = serde_json::to_string(&blocks(&text)).unwrap();
-            inline(&text);
-            linked(&text);
-            without_tool_calls(&text);
-            (start.elapsed(), json.len())
-        };
-        let head: String = text.chars().take(20).collect();
-        let (mut took, grew) = read();
-        for _ in 0..2 {
-            if took >= limit {
-                took = took.min(read().0);
-            }
-        }
-        assert!(took < limit, "{head:?} took {took:?}");
-        // A wide table may be filled up to a fixed number of cells, whatever its length.
-        assert!(
-            grew < (40 * text.len()).max(1 << 20),
-            "{head:?} grew to {grew}"
-        );
-    }
+/// The processor time this thread takes to do it: waiting for a busy machine is not in it.
+fn effort(work: impl FnOnce()) -> Duration {
+    let spent = || {
+        let time = clock_gettime(ClockId::ThreadCPUTime);
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    };
+    let start = spent();
+    work();
+    spent() - start
 }
 
-/// Small enough for the gate: time that grew with the square of the length is past the limit here too.
+fn read_all_ways(text: &str) {
+    let json = serde_json::to_string(&blocks(text)).unwrap();
+    inline(text);
+    linked(text);
+    without_tool_calls(text);
+    // A wide table may be filled up to a fixed number of cells, whatever its length.
+    let most = (40 * text.len()).max(1 << 20);
+    assert!(json.len() < most, "{:?} grew to {}", head(text), json.len());
+}
+
+fn head(text: &str) -> String {
+    text.chars().take(20).collect()
+}
+
+/// Whether `work` takes some 4 times the effort for `long`, 4 times the length of `short`, and
+/// not the 16 that the square of the length would. Load moves a thread to a slower core, so only
+/// efforts taken one right after the other are compared, and those past it must lead by 8 turns.
+fn keeps_pace(short: &str, long: &str, work: impl Fn(&str)) -> bool {
+    let mut lead = 0;
+    while lead > -8 {
+        let least = effort(|| work(short));
+        lead += if effort(|| work(long)) < 8 * least {
+            1
+        } else {
+            -1
+        };
+        if lead > 0 {
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn time_grows_with_the_text_alone() {
-    hostile_texts_take(8 * 1024, Duration::from_millis(100));
+    // In shorter texts the parser gives some marks less work each.
+    let texts = hostile::texts(2 * 1024);
+    for (short, long) in texts.iter().zip(hostile::texts(8 * 1024)) {
+        assert!(keeps_pace(short, &long, read_all_ways), "{:?}", head(&long));
+    }
+    // It tells a reader that looks through all the text again at each of its bytes; load may
+    // hide one now and then, not every time.
+    let again = |text: &str| {
+        for at in 0..text.len() {
+            std::hint::black_box(text[at..].bytes().filter(|b| *b == b'b').count());
+        }
+    };
+    let (short, long) = ("a".repeat(256), "a".repeat(1024));
+    assert!((0..8).any(|_| !keeps_pace(&short, &long, again)));
 }
 
-/// The same at full size, nightly.
+/// At full size, nightly.
 #[test]
 fn long_hostile_texts_take_their_share_of_time() {
-    hostile_texts_take(256 * 1024, Duration::from_secs(5));
+    for text in hostile::texts(256 * 1024) {
+        let took = effort(|| read_all_ways(&text));
+        assert!(
+            took < Duration::from_secs(5),
+            "{:?} took {took:?}",
+            head(&text)
+        );
+    }
 }
