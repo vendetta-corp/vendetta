@@ -454,7 +454,7 @@ impl State {
 
     /// The conversation a `hello`'s `known` keys of a chat's messages name:
     /// its `fleet_key`, the same on every endpoint, else its id.
-    fn known_conversation(&self, topic: Option<&str>) -> String {
+    pub(super) fn known_conversation(&self, topic: Option<&str>) -> String {
         topic.map_or_else(String::new, |topic| {
             self.topic_fleet_key(topic)
                 .unwrap_or_else(|| topic.to_owned())

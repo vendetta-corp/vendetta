@@ -1186,6 +1186,38 @@ impl Transport for App {
         self.hub.lock().take_history_retries()
     }
 
+    fn history_reading(&mut self, destination: &Destination) {
+        let mut state = self.hub.lock();
+        if let Ok(Some(topic)) = Self::check(&state, destination)
+            && state.set_history_reading(&topic)
+        {
+            drop(state);
+            self.hub.changed.notify_all();
+        }
+    }
+
+    fn holds_history(&self, destination: &Destination) -> bool {
+        let state = self.hub.lock();
+        let topic = destination.thread.as_ref();
+        topic.is_some_and(|topic| state.histories.read.contains(topic))
+    }
+
+    fn histories_waiting(&mut self, waiting: &HashSet<Destination>) {
+        let waiting = waiting.iter().filter_map(|chat| chat.thread.as_deref());
+        self.hub.lock().set_histories_waiting(&waiting.collect());
+        self.hub.changed.notify_all();
+    }
+
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        self.hub.lock().opened_histories()
+    }
+
+    fn recent_histories(&self) -> Vec<Destination> {
+        self.hub
+            .lock()
+            .recent_histories(crate::app_devices::now_ms())
+    }
+
     fn show_subagents(&mut self, destination: &Destination, subagents: &[wire::Subagent]) {
         self.show_subagents(destination, subagents)
     }

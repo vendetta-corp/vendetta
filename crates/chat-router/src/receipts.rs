@@ -459,12 +459,19 @@ impl Router {
         }
         let listed = self
             .call("prompts", json!({"conversation_key": conversation_key}))
-            .and_then(|value| {
-                Ok(serde_json::from_value::<Vec<Listed>>(
-                    value["prompts"].clone(),
-                )?)
-            })
             .unwrap_or_default();
+        self.label_listed(conversation_key, entries, listed);
+    }
+
+    /// [`Self::label_prompts`] by what `prompts` answered.
+    pub(super) fn label_listed(
+        &mut self,
+        conversation_key: &str,
+        entries: &mut Vec<crate::HistoryEntry>,
+        mut listed: Value,
+    ) {
+        let listed: Vec<Listed> =
+            serde_json::from_value(listed["prompts"].take()).unwrap_or_default();
         part_joined(entries, conversation_key, &listed);
         // A shared conversation's prompts begin with the worker's sender
         // line: it names who sent each, and people never see it.

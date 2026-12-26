@@ -523,11 +523,16 @@ fn a_call_that_never_went_says_the_coordinator_is_unreachable() {
     assert_eq!(asked(&link), "coordinator_unreachable: the link is down");
     instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "1");
     let (none, _heard) = mpsc::sync_channel(8);
-    let (silent, _lines) = end(Side::Dialer, "a", none);
-    assert_eq!(
-        asked(&silent),
-        "coordinator_unreachable: The other side did not answer in time"
-    );
+    let (silent, asked_of) = end(Side::Dialer, "a", none);
+    let late = "coordinator_unreachable: The other side did not answer in time";
+    assert_eq!(asked(&silent), late);
+    // Hung, it is asked nothing more until it is heard again.
+    instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "600000");
+    while asked_of.try_recv().is_some() {}
+    assert_eq!(asked(&silent), late);
+    assert!(asked_of.try_recv().is_none());
+    silent.hear();
+    assert!(!silent.hangs());
 }
 
 #[test]

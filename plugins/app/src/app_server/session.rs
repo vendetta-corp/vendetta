@@ -41,6 +41,7 @@ pub(super) fn session(
         state.flush_list();
         match state.events_after(epoch, cursor) {
             Some(events) => {
+                let events = state.without_known(events, known);
                 let welcome = wire::Welcome {
                     epoch: state.epoch.clone(),
                     seq: state.seq,
@@ -176,6 +177,7 @@ pub(super) fn session(
             match state.events_after(&epoch, cursor) {
                 Some(mut events) => {
                     cursor = state.seq;
+                    events = state.without_known(events, known);
                     let copies = state.copies(&events, false);
                     // In command mode, other chats' alerts play no sound here.
                     if state.in_command(connection) {

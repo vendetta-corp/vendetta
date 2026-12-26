@@ -132,6 +132,11 @@ pub struct Link {
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
+    /// Lines and pings heard from the peer.
+    heard: AtomicU64,
+    /// `heard` when a channel's hello went unanswered: nothing more is asked of a peer that
+    /// hangs until it is heard again, so it costs each caller nothing.
+    hung: Mutex<Option<u64>>,
     /// Connections to the coordinator's proxies, the worker's end opening them.
     pipes: Arc<Pipes>,
     /// Written whenever a line is queued, so [`drive`] sends it at once
@@ -176,6 +181,8 @@ impl Link {
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
+                heard: AtomicU64::new(0),
+                hung: Mutex::default(),
                 pipes: {
                     let this = this.clone();
                     Pipes::with_most(
@@ -503,9 +510,27 @@ impl Link {
         self.lease_for_caller(false)
     }
 
+    pub(super) fn hear(&self) {
+        self.heard.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The peer left a hello unanswered.
+    pub fn unanswered(&self) {
+        *self.hung.lock().unwrap() = Some(self.heard.load(Ordering::Acquire));
+    }
+
+    /// Whether the peer left a hello unanswered and was not heard since.
+    pub fn hangs(&self) -> bool {
+        *self.hung.lock().unwrap() == Some(self.heard.load(Ordering::Acquire))
+    }
+
     /// A channel of this end's, said hello on, noting whether the caller is
     /// an owner worker. [`Unsent`] when no hello came back.
     pub fn lease_for_caller(self: &Arc<Self>, owner_caller: bool) -> Result<Lease> {
+        ensure!(
+            self.closed() || !self.hangs(),
+            Unsent("The other side did not answer in time".into())
+        );
         let c = self
             .channels
             .allocate()
@@ -526,7 +551,10 @@ impl Link {
         };
         self.request(c, "hello", hello, hello_time())
             .map_err(|error| match error.downcast::<Uncertain>() {
-                Ok(unanswered) => Unsent(unanswered.0).into(),
+                Ok(unanswered) => {
+                    self.unanswered();
+                    Unsent(unanswered.0).into()
+                }
                 Err(error) => error,
             })?;
         Ok(lease)

@@ -83,11 +83,18 @@ pub(super) fn handle(
             "live_diffs" => requests::handle_live_diffs(shared, connection, value),
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;
-                shared.hub.lock().set_foreground(
+                let mut hub = shared.hub.lock();
+                let waits = presence.topic.as_deref();
+                let waits = waits.is_some_and(|topic| hub.open_history(topic));
+                hub.set_foreground(
                     connection,
                     presence.foreground == Some(true),
                     presence.topic,
                 );
+                drop(hub);
+                if waits {
+                    shared.hub.input_queued();
+                }
                 Ok(None)
             }
             "push_token" => requests::handle_push_token(shared, device, value),

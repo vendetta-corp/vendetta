@@ -1375,6 +1375,23 @@ pub trait Transport: Send {
     fn take_history_retries(&mut self) -> Vec<Destination> {
         Vec::new()
     }
+    /// A chat's history is being read.
+    fn history_reading(&mut self, _destination: &Destination) {}
+    /// Whether a chat still shows the history an earlier router read for it.
+    fn holds_history(&self, _destination: &Destination) -> bool {
+        false
+    }
+    /// The chats whose history is still to be read, once as a router starts: no other has any.
+    fn histories_waiting(&mut self, _waiting: &std::collections::HashSet<Destination>) {}
+    /// The chats still without their history that an app opened, the latest first.
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        Vec::new()
+    }
+    /// The chats without their history to read before an app opens them, the newest first:
+    /// those with something the owner may have missed.
+    fn recent_histories(&self) -> Vec<Destination> {
+        Vec::new()
+    }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
     /// Live display of an agent's subagents its harness lists as working,

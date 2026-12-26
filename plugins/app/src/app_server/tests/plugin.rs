@@ -129,9 +129,18 @@ pub(super) struct Plugin {
     pub(super) fixture: Fixture,
 }
 
+impl Plugin {
+    /// Ends the router; what it left is in the fixture's folder.
+    pub(super) fn end(self) -> Fixture {
+        self.fixture
+    }
+}
+
 /// The plugin's state folder; the worker's socket goes in it as `control.sock`.
 pub(super) fn state() -> (tempfile::TempDir, PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+    // A Mac's temporary folder is reached through a link, which the router refuses.
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let directory = tempfile::tempdir_in(root).unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
     (directory, state)

@@ -7,6 +7,7 @@
 //! home and XDG folders, as on hosts of their own.
 
 mod app_delete;
+mod app_relay;
 mod cards;
 mod contained;
 mod contained_limits;

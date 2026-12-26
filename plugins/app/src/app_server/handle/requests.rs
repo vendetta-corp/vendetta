@@ -28,7 +28,14 @@ pub(super) fn handle_older(
         !request.request.is_empty() && request.request.len() <= 64 && request.before.len() <= 64,
         "Missing request ID, or a message ID too long"
     );
-    shared.hub.lock().reply(connection, value.clone());
+    let mut hub = shared.hub.lock();
+    let opened = request.topic.as_deref();
+    let waits = request.before.is_empty() && opened.is_some_and(|topic| hub.open_history(topic));
+    hub.reply(connection, value.clone());
+    drop(hub);
+    if waits {
+        shared.hub.input_queued();
+    }
     Ok(None)
 }
 

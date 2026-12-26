@@ -2846,7 +2846,7 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
     };
     assert_eq!(shown(&hub), 0, "the first tick copies only its budget");
     router.tick().unwrap();
-    assert_eq!(harness.lock().history_reads, 2);
+    assert_eq!(harness.lock().history_reads, 1, "shown from the one read");
     assert_eq!(shown(&hub), 6);
     assert!(app_messages(&hub).iter().all(|message| {
         message["blobs"]
