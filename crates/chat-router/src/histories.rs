@@ -26,7 +26,7 @@ const READS: usize = 4;
 const QUIET_READS: usize = 2;
 const SLOW: Duration = Duration::from_secs(5);
 /// How long a chat whose history could not be read waits to be read again, doubled
-/// with each failure up to `RETRY_MAX`.
+/// with each failure up to `RETRY_MAX`; `VENDETTA_TEST_HISTORY_RETRY_MS` in a test.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(3600);
 /// How long a worker out of reach is not asked, doubled up to `AWAY_MAX`; one read then
@@ -601,7 +601,7 @@ impl Router {
             .retry
             .get(&key)
             .map_or(0, |(_, failures)| *failures);
-        let due = Instant::now() + wait(RETRY, RETRY_MAX, failures);
+        let due = Instant::now() + wait(crate::timer("HISTORY_RETRY", RETRY), RETRY_MAX, failures);
         self.histories.retry.insert(key, (due, failures + 1));
     }
 

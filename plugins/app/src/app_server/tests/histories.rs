@@ -97,6 +97,8 @@ struct Fleet {
     fails: HashMap<usize, &'static str>,
     /// Calls that name this worker's chats never answer while it is set.
     hung: Arc<AtomicBool>,
+    /// The next listing of agents ends its connection.
+    cut: bool,
 }
 
 impl Fleet {
@@ -105,12 +107,16 @@ impl Fleet {
             chats,
             fails: HashMap::new(),
             hung: Arc::default(),
+            cut: false,
         }))
     }
 
     fn answer(fleet: &Mutex<Self>, method: &str, params: &Value) -> Reply {
         let ok = Reply::Ok;
-        let held = fleet.lock().unwrap();
+        let mut held = fleet.lock().unwrap();
+        if method == "list_agents" && std::mem::take(&mut held.cut) {
+            return Reply::Cut;
+        }
         let named = |key: &str| held.chats.iter().find(|chat| chat.conversation() == key);
         match method {
             "list_agents" => {
@@ -473,6 +479,78 @@ fn an_app_that_is_behind_gets_what_it_lacks_of_the_chat_it_opens() {
     let mut read = app.read();
     read.sort_unstable();
     assert_eq!(read, [5, 40]);
+}
+
+/// A history that cannot be read after a restart says so, never an empty chat, and is read
+/// again until it can be.
+#[test]
+fn a_history_that_fails_at_first_is_read_again_until_it_is_there() {
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe { std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "50") };
+    let fleet = Fleet::new(chats(3, 1, 4));
+    fleet.lock().unwrap().fails = HashMap::from([(1, "Transcript is busy"), (3, "No transcript")]);
+    let app = restarted(&fleet, &[], active(&[1]));
+    let mut socket = app.resume(Vec::new());
+    let snapshot = next(&mut socket);
+    assert!(texts(&snapshot).is_empty());
+    let tries = |chat: usize| app.read().iter().filter(|read| **read == chat).count();
+    wait_for("both are tried again", || {
+        (tries(1) > 1 && tries(3) > 1).then_some(())
+    });
+    for chat in [1, 3] {
+        assert!(
+            ["failed", "retrying"].contains(&app.history(chat).as_str().unwrap()),
+            "an unread chat never passes for empty"
+        );
+    }
+    fleet.lock().unwrap().fails.clear();
+    let mut seen = Vec::new();
+    for chat in [1, 3] {
+        let newest = fleet.lock().unwrap().chats[chat].newest();
+        let there = |frame: &Value| texts(frame).iter().any(|text| text.starts_with(&newest));
+        if !seen.iter().any(there) {
+            socket.until(&mut seen, "its messages", there);
+        }
+        wait_for("it no longer says so", || {
+            app.history(chat).is_null().then_some(())
+        });
+    }
+}
+
+/// The worker's connection lost with the plugin going on: nothing it holds is read or sent again.
+#[test]
+fn a_lost_connection_reads_no_history_again() {
+    let fleet = Fleet::new(chats(6, 2, 4));
+    let app = restarted(&fleet, &[], active(&[4]));
+    let mut socket = app.resume(Vec::new());
+    next(&mut socket);
+    wait_for("the chats are read", || {
+        [4, 6, 7]
+            .iter()
+            .all(|chat| app.history(*chat).is_null())
+            .then_some(())
+    });
+    let mut seen = Vec::new();
+    write(&mut socket, json!({"type": "ping"}));
+    socket.until(&mut seen, "pong", |frame| frame["type"] == "pong");
+    let read = app.read();
+    for _ in 0..2 {
+        fleet.lock().unwrap().cut = true;
+        wait_for("the connection is lost", || {
+            app.worker.emit("agents");
+            (!fleet.lock().unwrap().cut).then_some(())
+        });
+        let listed = app.worker.called("list_agents").len();
+        wait_for("the router goes on over another", || {
+            app.worker.emit("agents");
+            (app.worker.called("list_agents").len() > listed + 2).then_some(())
+        });
+    }
+    assert_eq!(app.read(), read);
+    seen.clear();
+    write(&mut socket, json!({"type": "ping"}));
+    socket.until(&mut seen, "pong", |frame| frame["type"] == "pong");
+    assert!(seen.iter().all(|frame| texts(frame).is_empty()), "{seen:?}");
 }
 
 /// A worker that hangs keeps only its own chats waiting, with one read of them at a time.

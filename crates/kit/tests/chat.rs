@@ -491,6 +491,29 @@ fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
     assert!(chat.state.gaps.is_empty());
 }
 
+/// The server restarted and read the chat's history only after the app was back.
+#[test]
+fn history_read_after_the_snapshot_joins_what_the_chat_held() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("e1", 100..110, false));
+    let mut back = snapshot("e2", 0..0, false);
+    back["topics"][0]["history"] = json!("retrying");
+    chat.apply(&back);
+    assert_eq!(ids(&chat), (100..110).collect::<Vec<_>>());
+    let history = |id: u64| {
+        let mut wire = message(id);
+        wire["history"] = json!(true);
+        wire
+    };
+    let newer = (110..130).map(history).collect::<Vec<_>>();
+    chat.apply(&json!({"type": "messages", "seq": 2, "messages": newer}));
+    let mut topic = back["topics"][0].clone();
+    topic.as_object_mut().unwrap().remove("history");
+    chat.apply(&json!({"type": "topic", "seq": 3, "topic": topic}));
+    assert_eq!(ids(&chat), (100..130).collect::<Vec<_>>());
+    assert!(chat.state.topics["t1"].history.is_none());
+}
+
 #[test]
 fn a_chat_holding_no_messages_with_older_ones_asks_for_the_newest_page() {
     let mut chat = Chat::new();
