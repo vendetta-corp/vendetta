@@ -160,6 +160,20 @@ fn a_starting_router_leaves_deleted_chats_and_what_a_lost_one_says() {
     assert_eq!(shown(&hub, other).0, Some(wire::TopicHistory::Retrying));
     assert!(hub.lock().set_history_read(gone), "found, it says so");
     assert_eq!(shown(&hub, gone).0, None);
+    // An app that opens it has it looked for, once by each router.
+    hub.lock().set_history_missing(gone);
+    assert!(!hub.lock().open_history(gone));
+    for _ in 0..2 {
+        let mut state = hub.lock();
+        state.set_histories_waiting(&HashSet::from([gone, other]));
+        assert!(state.open_history(gone));
+        assert_eq!(state.opened_histories()[0].thread.as_deref(), Some(gone));
+        drop(state);
+        assert_eq!(shown(&hub, gone).0, Some(wire::TopicHistory::Retrying));
+        hub.lock().set_history_missing(gone);
+        assert!(!hub.lock().open_history(gone));
+        assert_eq!(shown(&hub, gone).0, Some(wire::TopicHistory::Missing));
+    }
 }
 
 #[test]
