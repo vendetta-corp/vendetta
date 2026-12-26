@@ -13,8 +13,8 @@ What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md
 - `python3` 3.11+ (`tomllib`).
 - Web checks: [Bun](https://bun.sh) and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml`
   pins: `cargo install wasm-bindgen-cli --version VERSION --locked`.
-- Linux: `bwrap` (bubblewrap), for fixed-path compiles. Without it nothing is seeded and every
-  worktree's first build is cold.
+- Linux: `bwrap` (bubblewrap), for fixed-path compiles. Without it (macOS) worktrees share finished
+  units, not incremental caches.
 
 ## tests/slot
 

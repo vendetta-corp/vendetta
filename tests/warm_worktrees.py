@@ -3,25 +3,30 @@
 
 tests/fixtures/seed_target.py copies the closest warm target into a checkout that has none,
 leaving out cargo's old-layout folders and the units that built the seed's path in (cargo does not
-track CARGO_MANIFEST_DIR); files equal in both take the seed's times, others keep
-theirs. A seed whose build lock is held is passed over. tests/fixtures/rustc-wrapper compiles our
+track CARGO_MANIFEST_DIR), whose build script printed it or that include a file outside their crate; files equal in both take the seed's times,
+others are as if saved now. A seed whose build lock is held is passed over. tests/fixtures/rustc-wrapper compiles our
 crates (incremental) with the checkout at the fixed path, the environment's real paths kept and the
 dep-info turned back to them, and hands everything else to sccache, a dependency whose build-script
-output is in a checkout with that checkout's path read as the fixed one. Builds nothing.
+output is in a checkout with that checkout's path read as the fixed one.
 
-Without bwrap (macOS) nothing is seeded, and tests/slot leaves no `.fixed-root` mark, as the wrapper
-compiles in place there; where the clone fails (no reflinks) the first build starts cold, nothing
+A small cargo project, really built: a seeded checkout compiles nothing its files share with the
+seed, and what runs in it always has its own files' contents, even in one older than the seed's build.
+
+Without bwrap (macOS) the copy leaves the incremental caches out, and tests/slot leaves no
+`.fixed-root` mark, as the wrapper compiles in place there; where the clone fails (no reflinks) the first build starts cold, nothing
 half copied left behind, unless VENDETTA_SEED_COPY=1 asks for a plain copy.
 
 Run: python3 tests/warm_worktrees.py
 """
 
 import fcntl
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +57,18 @@ def warm(checkout, marked=True):
         if value:
             name = 'OUT_DIR' if unit == 'four' else 'CARGO_MANIFEST_DIR'
             (target / 'build/ours' / unit / 'out/x.d').write_text(f'x: src/a.rs\n\n# env-dep:{name}={value}\n')
+    # A build script that printed the checkout's path runs anew; its own output folder is moved by cargo.
+    for unit, printed in (('five', '/target/debug/build/ours/five/out'), ('six', '/input.txt')):
+        run = target / 'build/ours' / unit / 'run'
+        run.mkdir(parents=True)
+        (run / 'root-output').write_text(f'{checkout}/target/debug/build/ours/{unit}/out')
+        (run / 'stdout').write_text(f'cargo::rerun-if-changed={checkout}{printed}\n')
+    # Cargo names a file outside the crate by its whole path: the seed's, or that of the seed's own seed.
+    for unit, watched in (('seven', checkout), ('eight', checkout.parent / 'main'), ('nine', Path('/registry'))):
+        record = target / 'build/ours' / unit / 'fingerprint/dep-lib-ours'
+        record.parent.mkdir(parents=True)
+        record.write_bytes(b'\1\0' + bytes(watched / 'texts/a.txt') + b'\0')
+    (target / 'incremental').mkdir()
     (target / 'deps').mkdir()
     (target / '.cargo-build-lock').write_text('')
     if marked:
@@ -60,7 +77,7 @@ def warm(checkout, marked=True):
         os.utime(checkout / name, ns=(OLD, OLD))
 
 
-# seed_target.py seeds only where bwrap is: a stand-in one on PATH, and a PATH without any.
+# With bwrap (a stand-in one on PATH) seed_target.py takes the incremental caches along; without, not.
 PATHS = {}
 
 
@@ -71,7 +88,8 @@ def clones(folder):
     """Whether FOLDER's filesystem makes reflink copies (btrfs, XFS; not ext4 or tmpfs)."""
     source = folder / '.clone-probe'
     source.write_text('x')
-    done = subprocess.run(['cp', '--reflink=always', str(source), str(source) + '.copy'], capture_output=True)
+    flag = '-c' if sys.platform == 'darwin' else '--reflink=always'
+    done = subprocess.run(['cp', flag, str(source), str(source) + '.copy'], capture_output=True)
     return done.returncode == 0
 
 
@@ -80,7 +98,7 @@ def seed(checkout, *extra, path='bwrap', **more):
     if path != 'noclone' and not CLONES[0]:
         more.setdefault('VENDETTA_SEED_COPY', '1')
     done = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/seed_target.py'), str(checkout), *extra],
-                          capture_output=True, text=True, env={**os.environ, 'PATH': PATHS[path], **more})
+                          capture_output=True, text=True, env={**os.environ, 'PATH': PATHS.get(path, os.environ['PATH']), **more})
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -104,11 +122,141 @@ def paths(temp):
     PATHS.update(bwrap=f'{stand_in}:{bare}', none=bare, noclone=f'{noclone}:{stand_in}:{bare}')
 
 
+# A project whose two programs print what each kind of input held when they were built.
+CRATE = '[package]\nname = "{}"\nversion = "0.1.0"\nedition = "2021"\n'
+WATCH = ('fn main() {\n    let input = %s;\n    println!("cargo::rerun-if-changed={input}");\n'
+         '    println!("cargo::rustc-env=WATCHED={}", std::fs::read_to_string(input).unwrap());\n}\n')
+PROJECT = {
+    'Cargo.toml': '[workspace]\nmembers = ["app", "beside", "dep", "other"]\nresolver = "2"\n',
+    'dep/Cargo.toml': CRATE.format('dep'),
+    'dep/src/lib.rs': 'pub fn source() -> &\'static str { "one" }\n',
+    # `app` names the checkout: its build script's input and a text, both outside its folder.
+    'app/Cargo.toml': CRATE.format('app') + '[dependencies]\ndep = { path = "../dep" }\n',
+    'app/build.rs': WATCH % 'std::fs::canonicalize("../texts/watched.txt").unwrap().display().to_string()',
+    'app/src/main.rs': 'fn main() {\n    println!("{} {} {} {}", dep::source(), env!("WATCHED"), include_str!("near.txt"),\n'
+                       '        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../texts/far.txt")));\n}\n',
+    'app/src/near.txt': 'one',
+    'texts/watched.txt': 'one',
+    'texts/far.txt': 'one',
+    # `beside` includes a text outside its folder as most code does; rustc names no whole path for it.
+    'beside/Cargo.toml': CRATE.format('beside'),
+    'beside/src/main.rs': 'fn main() { println!("{}", include_str!("../../texts/beside.txt")); }\n',
+    'texts/beside.txt': 'one',
+    'other/Cargo.toml': CRATE.format('other'),
+    'other/build.rs': WATCH % '"watched.txt"',
+    'other/src/main.rs': 'fn main() { println!("{} {}", env!("WATCHED"), include_str!("near.txt")); }\n',
+    'other/watched.txt': 'one',
+    'other/src/near.txt': 'one',
+}
+# The inputs, in the order the programs print them.
+INPUTS = ['dep/src/lib.rs', 'texts/watched.txt', 'app/src/near.txt', 'texts/far.txt', 'other/watched.txt',
+          'other/src/near.txt', 'texts/beside.txt']
+
+
+def check_builds(temp):
+    """What runs in a seeded checkout is built from its own files, and what is equal is not built again."""
+    if not shutil.which('cargo'):
+        print('warm_worktrees: no cargo, its builds skipped')
+        return
+    main = temp / 'project'
+    for name, text in PROJECT.items():
+        (main / name).parent.mkdir(parents=True, exist_ok=True)
+        (main / name).write_text(text)
+    for script in SCRIPTS:
+        (main / script).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / script, main / script)
+    (main / '.gitignore').write_text('target/\n')
+    fixed = str(temp / 'project-fixed')
+    env = {**os.environ, 'RUSTC_WRAPPER': str(main / 'tests/fixtures/rustc-wrapper'), 'VENDETTA_SCCACHE': '',
+           'VENDETTA_SCCACHE_PORT': '', 'VENDETTA_FIXED_ROOT': fixed, 'CARGO_INCREMENTAL': '1',
+           'VENDETTA_CRATE_CACHE_DIR': str(temp / 'project-cache'), 'VENDETTA_CRATE_CACHE_FREE': '0'}
+    for name in ('CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'WATCHED', 'OUT_DIR'):
+        env.pop(name, None)
+
+    def cargo(checkout, *args):
+        done = subprocess.run(['cargo', *args, '--offline'], cwd=checkout, env=env, capture_output=True, text=True,
+                              timeout=300)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    def built(checkout):
+        """The crates cargo compiled anew, and what the programs print."""
+        units = [json.loads(line) for line in cargo(checkout, 'build', '--message-format=json').splitlines()]
+        said = []
+        for name in ('app', 'other', 'beside'):
+            said += subprocess.run([str(checkout / 'target/debug' / name)], capture_output=True, text=True,
+                                   check=True).stdout.split()
+        return {unit['target']['name'] for unit in units if unit.get('fresh') is False}, said
+
+    def aged(checkout):
+        """Its files and folders as made an hour ago, before the seed was built."""
+        then = time.time() - 3600
+        for name in git(checkout, 'ls-files', '-z').split('\0')[:-1]:
+            for path in (checkout / name, (checkout / name).parent):
+                os.utime(path, (then, then))
+
+    def change(checkout, name):
+        path = checkout / name
+        path.write_text(path.read_text().replace('one', 'two'))
+
+    cargo(main, 'generate-lockfile')
+    git(temp, 'init', '-q', '-b', 'main', str(main))
+    git(main, 'add', '.')
+    git(main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    aged(main)
+    _, said = built(main)
+    assert said == ['one'] * len(INPUTS), said
+
+    # Equal files: only the crates that name the checkout are built again.
+    same = temp / 'same'
+    git(main, 'worktree', 'add', '-q', '--detach', str(same))
+    seed(same, '--from', str(main), path=None, VENDETTA_FIXED_ROOT=fixed)
+    again, said = built(same)
+    assert said == ['one'] * len(INPUTS), said
+    assert again == {'app', 'beside'}, again
+    # Each input edited there is in what runs next.
+    for at, name in enumerate(INPUTS):
+        change(same, name)
+        _, said = built(same)
+        assert said == ['two'] * (at + 1) + ['one'] * (len(INPUTS) - at - 1), (name, said)
+
+    # Each input different in a checkout older than the seed's build, committed or not.
+    for at, name in enumerate(INPUTS):
+        old = temp / f'old-{at}'
+        git(main, 'worktree', 'add', '-q', '--detach', str(old))
+        change(old, name)
+        if at % 2:
+            git(old, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'two')
+        aged(old)
+        seed(old, '--from', str(main), path=None, VENDETTA_FIXED_ROOT=fixed)
+        _, said = built(old)
+        assert said == ['two' if other == at else 'one' for other in range(len(INPUTS))], (name, said)
+    print('warm_worktrees: what runs in a seeded checkout is built from its own files')
+
+
+def check_folders(temp):
+    """A file whose folder is gone makes the nearest one left new; a seed on another volume is passed over."""
+    sys.path.insert(0, str(ROOT / 'tests/fixtures'))
+    import seed_target
+    checkout = temp / 'folders'
+    (checkout / 'a').mkdir(parents=True)
+    for path in (checkout / 'a', checkout):
+        os.utime(path, ns=(OLD, OLD))
+    seed_target.renew(checkout, {'a/gone/deep/file.txt'})
+    assert (checkout / 'a').stat().st_mtime_ns != OLD and checkout.stat().st_mtime_ns == OLD
+    seed_target.volume = lambda path: path.name
+    other = temp / 'elsewhere'
+    assert seed_target.reachable(other, other)
+    assert seed_target.reachable(other, checkout) == (sys.platform != 'darwin')
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='warm-wt-') as temp:
-        temp = Path(temp)
+        temp = Path(temp).resolve()  # macOS: git and cargo name the real path
         CLONES[0] = clones(temp)
         paths(temp)
+        check_builds(temp)
+        check_folders(temp)
         main = temp / 'main'
         (main / 'src').mkdir(parents=True)
         (main / 'src/a.rs').write_text('a\n')
@@ -135,8 +283,10 @@ def main():
         git(main, 'worktree', 'add', '-q', '--detach', str(new))
         out = seed(new)
         assert f'from {near}' in out, out
-        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['four', 'three', 'two']
+        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == \
+            ['five', 'four', 'nine', 'three', 'two']
         assert not (new / 'target/debug/deps').exists()
+        assert (new / 'target/debug/incremental').exists()
         assert (new / 'src/a.rs').stat().st_mtime_ns == OLD
         assert 'exists: not seeding' in seed(new)
 
@@ -153,11 +303,14 @@ def main():
         assert (other / 'src/a.rs').stat().st_mtime_ns == OLD
         assert (other / 'src/b.rs').stat().st_mtime_ns != OLD
 
-        # Without bwrap nothing is seeded; a clone that fails leaves the checkout cold and clean;
+        # Without bwrap the incremental caches stay behind; a clone that fails leaves the checkout cold and clean;
         # VENDETTA_SEED_COPY=1 copies.
         cold = temp / 'cold'
         git(main, 'worktree', 'add', '-q', '--detach', str(cold))
-        assert 'no bwrap' in seed(cold, path='none'), 'seeded without bwrap'
+        plain = temp / 'plain'
+        git(main, 'worktree', 'add', '-q', '--detach', str(plain))
+        assert 'seeded' in seed(plain, path='none')
+        assert (plain / 'target/debug/build').is_dir() and not (plain / 'target/debug/incremental').exists()
         assert 'starts cold' in seed(cold, path='noclone')
         assert sorted(path.name for path in (cold / 'target').iterdir()) == ['.seeding-lock'], \
             list((cold / 'target').iterdir())
