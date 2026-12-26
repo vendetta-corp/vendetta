@@ -22,6 +22,9 @@ use vendetta_message_log::{Content, Error, Message, Source, State};
 const WRITTEN: Duration = Duration::from_millis(250);
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
+/// How long a message its harness did not take may be given again another way, as after Escape,
+/// and is still the same one. Its keeper waits longer than whoever gives it.
+const AGAIN: Duration = Duration::from_secs(5);
 const DROPPED: &str = "dropped";
 
 enum Word {
@@ -40,6 +43,11 @@ enum Word {
 vendetta_instance::instance_local! {
     /// None while no log is kept here.
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
+}
+
+vendetta_instance::instance_local! {
+    /// What was refused just now: the conversation, id and text.
+    static REFUSED: Mutex<Vec<(Key, String, String, Instant)>> = const { Mutex::new(Vec::new()) };
 }
 
 fn words() -> std::sync::MutexGuard<'static, Option<Vec<Word>>> {
@@ -67,7 +75,10 @@ pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
         return None;
     }
-    let request = vendetta_protocol_rt::process::uuid().ok()?.replace('-', "");
+    let request = match given_again(&session_key(agent), text) {
+        Some(request) => request,
+        None => vendetta_protocol_rt::process::uuid().ok()?.replace('-', ""),
+    };
     let (written, waits) = mpsc::sync_channel(1);
     let noted = say(Word::Given {
         agent: agent.clone(),
@@ -83,16 +94,35 @@ pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     noted.then_some(request)
 }
 
-pub(crate) fn refused(agent: &Agent, request: &str) {
-    say(Word::Refused {
-        key: session_key(agent),
+/// Notes that `agent` surely never got the message.
+pub(crate) fn refused(agent: &Agent, request: &str, text: &str) {
+    let key = session_key(agent);
+    let noted = say(Word::Refused {
+        key: key.clone(),
         request: request.to_owned(),
     });
+    if noted {
+        let refused = (key, request.to_owned(), text.to_owned(), Instant::now());
+        REFUSED
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(refused);
+    }
+}
+
+/// The id of the message refused just now that this is.
+fn given_again(key: &Key, text: &str) -> Option<String> {
+    let mut refused = REFUSED.lock().unwrap_or_else(|poison| poison.into_inner());
+    refused.retain(|(.., at)| at.elapsed() < AGAIN);
+    let at = refused
+        .iter()
+        .position(|(chat, _, words, _)| chat == key && words == text)?;
+    Some(refused.remove(at).1)
 }
 
 /// A message given, and no word of what became of it.
 pub(super) struct Open {
-    request: String,
+    pub(super) request: String,
     row: i64,
     at_ms: i64,
     text: String,
@@ -104,7 +134,9 @@ pub(super) struct Open {
 #[derive(Default)]
 pub(super) struct Messages {
     /// In the order they were given.
-    open: Vec<Open>,
+    pub(super) open: Vec<Open>,
+    /// Those refused, until they are not given again.
+    pub(super) refused: Vec<(Open, Instant)>,
     /// What its bridge last said, which outlives it.
     rows: Vec<StoredRow>,
     /// Since when a row waits for the bridge's word.
@@ -184,7 +216,9 @@ impl Keeper {
                         request, content, ..
                     } = message;
                     let Content { text, .. } = content;
-                    self.given.entry(key).or_default().open.push(Open {
+                    let messages = self.given.entry(key).or_default();
+                    messages.refused.retain(|(open, _)| open.request != request);
+                    messages.open.push(Open {
                         request,
                         row: row.key,
                         at_ms,
@@ -194,7 +228,11 @@ impl Keeper {
                     let _ = written.try_send(());
                 }
                 Word::Refused { key, request } => {
-                    self.settle_given(&key, State::Refused, None, |open| open.request == request)?;
+                    if let Some(messages) = self.given.get_mut(&key) {
+                        let refused = messages.open.extract_if(.., |open| open.request == request);
+                        let refused = refused.map(|open| (open, Instant::now()));
+                        messages.refused.extend(refused);
+                    }
                 }
             }
         }
@@ -218,7 +256,7 @@ impl Keeper {
                 Err(error) => return Err(error),
             }
         }
-        if messages.open.is_empty() {
+        if messages.open.is_empty() && messages.refused.is_empty() {
             self.given.remove(key);
         }
         Ok(())
@@ -272,6 +310,17 @@ impl Keeper {
     pub(super) fn follow_given(&mut self) -> Result<(), Error> {
         let keys: Vec<Key> = self.given.keys().cloned().collect();
         for key in keys {
+            if let Some(messages) = self.given.get_mut(&key) {
+                let over = |(_, at): &mut (Open, Instant)| at.elapsed() >= AGAIN * 2;
+                let over: Vec<Open> = (messages.refused.extract_if(.., over))
+                    .map(|(open, _)| open)
+                    .collect();
+                let requests: Vec<String> = over.iter().map(|open| open.request.clone()).collect();
+                messages.open.extend(over);
+                self.settle_given(&key, State::Refused, None, |open| {
+                    requests.contains(&open.request)
+                })?;
+            }
             self.ask(&key)?;
             let Some(messages) = self.given.get(&key) else {
                 continue;
@@ -390,11 +439,13 @@ impl Keeper {
         let Some(last) = messages.open.iter().rposition(is_read) else {
             return Ok(());
         };
-        let last = messages.open[last].row;
+        let passed = messages.open[..last].iter().filter(|open| {
+            !is_read(open) && messages.rows.iter().all(|row| row.id != open.request)
+        });
+        let passed: Vec<String> = passed.map(|open| open.request.clone()).collect();
         messages.open.retain(|open| !is_read(open));
-        let named: Vec<String> = messages.rows.iter().map(|row| row.id.clone()).collect();
         self.settle_given(key, State::MayHaveArrived, None, |open| {
-            open.row < last && !named.contains(&open.request)
+            passed.contains(&open.request)
         })
     }
 }

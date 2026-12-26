@@ -216,12 +216,20 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_may_have_arrived() {
     let agent = agent(true);
     let [refused, dropped, passed, last] =
         ["a", "b", "c", "d"].map(|text| give(&mut keeper, &agent, text));
-    given::refused(&agent.0, &refused);
+    given::refused(&agent.0, &refused, "a");
+    // Given again another way, it is the same message.
+    assert_eq!(give(&mut keeper, &agent, "a"), refused);
+    let first = &keeper.given[&key()].open[0];
+    assert_eq!(first.request, dropped);
+    given::refused(&agent.0, &refused, "a");
     keeper.take_given().unwrap();
     tell(&[(&last, "row", 0)], &[&dropped]);
     keeper.follow_given().unwrap();
     desk.write(&[desk.prompt("row", "d", true)]);
     desk.read(&mut keeper);
+    let late = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+    keeper.given.get_mut(&key()).unwrap().refused[0].1 = late;
+    keeper.follow_given().unwrap();
     let state = |id: &String| {
         let all = messages(&keeper);
         all.iter().find(|row| row.1.as_ref() == Some(id)).unwrap().2

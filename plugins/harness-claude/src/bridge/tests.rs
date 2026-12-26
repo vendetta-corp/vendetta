@@ -1539,7 +1539,16 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
     let stored = |id: &str, row: &str| {
         json!({"v":1,"session_id":"session","row":row,"prompts":[{"id":id,"part":1}]}).to_string()
     };
-    host.control("/row", stored(id, "row").as_bytes()).unwrap();
+    let (mut mod_side, mut server) = UnixStream::pair().unwrap();
+    let body = stored(id, "row");
+    write!(
+        mod_side,
+        "POST /row HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let (path, body) = http(&mut server).unwrap();
+    host.control(&path, &body).unwrap();
     let other = stored(id, "row").replace("\"session\"", "\"other\"");
     for refused in [stored("ABC", "row"), stored(id, ""), other] {
         assert!(host.control("/row", refused.as_bytes()).is_err());

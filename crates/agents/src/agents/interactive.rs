@@ -506,7 +506,7 @@ pub fn send_text(
         let sent =
             !rejected(error) && !error.is::<InputBlockReason>() && !error.is::<TerminalOnly>();
         if let Some(request) = request.as_deref().filter(|_| !sent) {
-            message_log::refused(agent, request);
+            message_log::refused(agent, request, text);
         }
     })?;
     let response = response.context("Native text outcome is unknown")?;
