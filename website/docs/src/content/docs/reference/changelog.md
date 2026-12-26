@@ -11,6 +11,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 - The apps no longer miss new messages, or a whole chat, after a worker's link to the coordinator drops. The coordinator's app, ntfy, and webhooks keep running when a link drops or hangs.
 - After a restart, a chat whose history isn't loaded yet says "Loading history" instead of "No messages yet". The chat you open loads first.
+- The same words sent twice, as "continue" or "yes", show each time in the apps after a reconnect.
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
 - [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) leaves out the [hosts you made](/running/hosts/) and names them. With one in the fleet, every rollout failed and went back. Once it is done, update each with `vendetta host update NAME`.
 

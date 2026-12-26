@@ -79,7 +79,8 @@ message ID; the server keeps messages in memory only, and photos, videos, and vo
 recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, histories
 are read again from the conversations' transcripts, a few at a time: the chats an app
 opens first (`presence`), then running agents' chats, then the exited ones that are unread
-or were active in the last day. Any other is read once an app opens it. Until then the
+or were active in the last day. The rest follow slowly, one at a time, and of these only the
+newest message comes until an app opens the chat or takes part in it. Until it is read, the
 chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
 again after 30 s, then less often, up to hourly, or once its worker can be reached.
 Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
