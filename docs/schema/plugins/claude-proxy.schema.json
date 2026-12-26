@@ -68,7 +68,7 @@
     },
     "credentials": {
       "default": "~/.claude/.credentials.json",
-      "description": "Your Claude's credentials file, which holds the login.",
+      "description": "Your Claude's credentials file, which holds the login; by default, on a Mac, the\nlogin keychain too, where Claude signed in at the desktop keeps it.",
       "type": [
         "string",
         "null"

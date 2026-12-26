@@ -20,8 +20,8 @@ The owner's rules: change them only when asked; add new ones here.
 ### Claude login
 
 - The login never leaves `vendetta-claude-proxy`: it reads only the access token and expiry
-  from Claude's credentials file, keeps them in memory, never writes the file, never logs a
-  header value or body, and sends the token only to the API.
+  from Claude's credentials file or Mac keychain item, keeps them in memory, never writes
+  either, never logs a header value or body, and sends the token only to the API.
 - Each target has its own socket in a private folder, served into that sandbox alone
   (`/run/vendetta-link/claude`), accepting only this account (`SO_PEERCRED`), connections
   limited per target and per person. It forwards only the allow list: `/v1/messages`,
@@ -50,9 +50,9 @@ The owner's rules: change them only when asked; add new ones here.
   names it (a project's, else its person's, else Everyone's; the admin's projects and `host`
   only their own), else `[claude] login` (`auto`: the coordinator's while joined to one that
   runs the proxy).
-- A joined worker's own plugin runs only for targets taking its login. The host's agents on
-  this worker's login use its `claude` login directly. A coordinator-sourced target the
-  coordinator cannot serve now gets an API error naming why (503, which Claude retries).
+- A joined worker's own plugin serves targets on its login, and is the reserve for the
+  coordinator's: renewed though idle, one request a connection. The host's agents on this
+  worker's login use its `claude` login directly.
 - On a coordinator only its proxy refreshes; workers carry their targets' sockets over the
   link as bytes only.
 

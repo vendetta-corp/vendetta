@@ -595,6 +595,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_handed_connection_is_served_in_place_of_the_one_that_brought_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let spot = Spot {
+            handed: true,
+            ..spot(dir.path())
+        };
+        let slots = Slots::new(Limits {
+            per_target: 8,
+            per_person: 8,
+            in_all: 8,
+        });
+        let listener = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        let hand = || {
+            let (client, accepted) = UnixStream::pair().unwrap();
+            let mut control = UnixStream::connect(spot.dir.join("test.sock")).unwrap();
+            vendetta_handover::hand_connection(&control, &accepted).unwrap();
+            let mut said = [0];
+            control.read_exact(&mut said).unwrap();
+            assert_eq!(said, [vendetta_handover::TAKEN]);
+            client
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            client
+        };
+        let mut client = hand();
+        client.write_all(b"echo\n").unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer, "ok\n");
+        // One still open ends with the socket.
+        let mut open = hand();
+        stop_listener(listener);
+        assert_eq!(open.read(&mut [0; 8]).unwrap(), 0);
+    }
+
     fn echo() -> Handler {
         Arc::new(|stream: UnixStream| {
             let mut line = String::new();

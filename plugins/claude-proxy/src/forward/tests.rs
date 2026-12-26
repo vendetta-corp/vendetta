@@ -444,3 +444,36 @@ fn a_read_on_the_login_as_it_is_never_refreshes_it() {
     assert!(used > 0 && ran.exists());
     assert!(!api.join().unwrap().contains(LOGIN_AS_IS));
 }
+
+/// Where each request may go to another login, a connection carries one and
+/// says so; a reserve whose login lapsed answers what Claude retries.
+#[test]
+fn a_connection_for_one_request_ends_after_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let ask = |request: &[u8], reserve: bool, lapsed: bool| {
+        let mut context = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+        (context.single, context.reserve) = (true, reserve);
+        if lapsed {
+            std::fs::write(
+                directory.path().join(".credentials.json"),
+                r#"{"claudeAiOauth":{"accessToken":"T","expiresAt":1}}"#,
+            )
+            .unwrap();
+        }
+        let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let served = std::thread::spawn(move || serve(server, &context));
+        client.write_all(request).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        served.join().unwrap().unwrap();
+        answer
+    };
+    let hello = b"HEAD /api/hello HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(2);
+    let answer = ask(&hello, false, false);
+    assert_eq!(answer.matches("HTTP/1.1 200").count(), 1, "{answer:?}");
+    assert!(answer.contains("connection: close"), "{answer:?}");
+    let models = b"GET /v1/models HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    let answer = ask(models, true, true);
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    assert!(answer.contains(RESERVE_UNAVAILABLE), "{answer}");
+}

@@ -1237,12 +1237,12 @@ fn refusal(why: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::io::{Read, Write};
     use vendetta_base::link::{Lines, Link, set_link};
 
     const WAIT: Duration = Duration::from_secs(10);
-    const REQUEST: &[u8] = b"POST /v1/messages HTTP/1.1\r\nhost: x\r\n\r\n";
+    pub(super) const REQUEST: &[u8] = b"POST /v1/messages HTTP/1.1\r\nhost: x\r\n\r\n";
 
     /// The names of this process's threads.
     #[cfg(target_os = "linux")]
@@ -1297,7 +1297,7 @@ mod tests {
             .count()
     }
 
-    fn wait(what: &str, mut until: impl FnMut() -> bool) {
+    pub(super) fn wait(what: &str, mut until: impl FnMut() -> bool) {
         let deadline = Instant::now() + WAIT;
         while !until() {
             assert!(Instant::now() < deadline, "{what}; threads {:?}", threads());
@@ -1307,7 +1307,7 @@ mod tests {
 
     /// Runs `test` as a worker joined to a coordinator that runs the Claude
     /// proxy, its link down, serving the socket it is given.
-    fn joined_worker(timers: &[(&str, &str)], test: impl FnOnce(&Path)) {
+    pub(super) fn joined_worker(timers: &[(&str, &str)], test: impl FnOnce(&Path)) {
         for (name, value) in timers {
             // SAFETY: called first in a test, before it starts a thread; nextest
             // runs each test in a process of its own.
@@ -1330,7 +1330,7 @@ mod tests {
     }
 
     /// A client of the socket at `path` that sent `text`.
-    fn client(path: &Path, text: &[u8]) -> UnixStream {
+    pub(super) fn client(path: &Path, text: &[u8]) -> UnixStream {
         let mut client = UnixStream::connect(path).unwrap();
         client.set_read_timeout(Some(WAIT)).unwrap();
         client.write_all(text).unwrap();
@@ -1338,13 +1338,13 @@ mod tests {
     }
 
     /// All a client gets until its connection ends.
-    fn answer(client: &mut UnixStream) -> String {
+    pub(super) fn answer(client: &mut UnixStream) -> String {
         let mut answer = Vec::new();
         let _ = client.read_to_end(&mut answer);
         String::from_utf8(answer).unwrap()
     }
 
-    fn refused_with(client: &mut UnixStream, why: &str) {
+    pub(super) fn refused_with(client: &mut UnixStream, why: &str) {
         let answer = answer(client);
         assert!(
             answer.starts_with("HTTP/1.1 503 ") && answer.contains(why) && answer.ends_with('}'),
@@ -1360,7 +1360,7 @@ mod tests {
         assert_eq!(read.unwrap_err().kind(), ErrorKind::WouldBlock);
     }
 
-    fn link_up() -> (Arc<Link>, Lines) {
+    pub(super) fn link_up() -> (Arc<Link>, Lines) {
         let (link, lines) = Link::new(
             vendetta_link::Side::Dialer,
             Box::new(|| bail!("no channels")),

@@ -204,8 +204,9 @@ token = { command = ["/home/you/bin/forge-token"] }  # prints the token
 At its next link each worker serves them in `~/.local/state/vendetta/coordinator/proxies/`:
 `claude.sock`, `git.sock`, and a `gitconfig` naming it. Each connection is carried over
 the worker's link to the coordinator's proxy, which adds the token there. A joined
-worker runs no git proxy of its own, and no Claude proxy unless some of its targets take
-its own login ([below](#where-each-claude-login-comes-from)).
+worker runs no git proxy of its own. Its Claude proxy runs for targets that take its own
+login ([below](#where-each-claude-login-comes-from)) and as the
+[reserve](#when-the-coordinator-does-not-answer).
 
 - **Agents started on a worker** run Claude in its socket mode on `claude.sock`
   (`ANTHROPIC_UNIX_SOCKET`, with a placeholder token), and git to the proxy's hosts
@@ -216,7 +217,8 @@ its own login ([below](#where-each-claude-login-comes-from)).
   `/run/vendetta-link/git/git.sock`), with no recreate. Each gets what that worker's
   sharing gives it: a person with Git off gets no git socket. The skills and MCP tools
   you share with them come from that worker's own tools plugin, which keeps running.
-- **While the coordinator is down**, a new connection to any of these sockets ends at once;
+- **While the coordinator is down**, Claude goes on with the worker's own login
+  ([reserve](#when-the-coordinator-does-not-answer)), and a new git connection ends at once;
   the sockets stay, and connections go through again once the worker relinks.
 
 `vendetta coordinator status` on a worker says `proxies    Claude, git (git.example.dev)
@@ -296,11 +298,33 @@ People and sandbox projects get the Codex and Google logins only when you
 [share them](/running/people/#sharing) (`vendetta share TARGET --codex --agy`), from the same
 source as their Claude login; sharing Claude doesn't include them.
 
-While the coordinator is down, or this worker is not joined, or the coordinator runs no
-Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
-which, and Claude retries; targets on this worker's login keep working.
-`vendetta claude-proxy status` shows the default, both sides' logins, and each target with
-where its login comes from.
+While this worker is not joined, or the coordinator runs no Claude proxy, a target that
+takes the coordinator's login gets an error from Claude saying which, and Claude retries;
+targets on this worker's login keep working. `vendetta claude-proxy status` shows the
+default, both sides' logins, the reserve, and each target with where its login comes from.
+
+### When the coordinator does not answer
+
+Each worker's own Claude login is the reserve for the coordinator's. When the coordinator
+has not taken a request for a second and a half, the worker serves it with its own login
+through the same socket, and the next ones at once, until the coordinator answers again.
+Running agents, sandboxes, and people's sandboxes go on without a restart. A request the
+coordinator had already taken is never sent again: it ends after up to a minute if the
+coordinator does not come back, and Claude retries it.
+
+There is nothing to set up where you have signed in to Claude: Vendetta uses the login in
+`~/.claude/.credentials.json` or, on a Mac, the login keychain, and has Claude renew it as
+it expires, also while nothing uses it. The Resources page shows each computer's
+**Claude reserve**, as does `vendetta claude-proxy status`:
+
+| Reserve | What to do |
+|---|---|
+| Ready, In use | Nothing. |
+| Missing, Expired | On that computer, run `claude`, then `/login`. Until then Claude there waits 30 seconds for the coordinator, then says so and retries. |
+| Off | Remove `enabled = false` from `[plugins.claude-proxy]` in that worker's config. |
+
+The reserve serves those who may use your Claude login today. A target you gave
+`--claude-login coordinator` by name keeps to that login alone. Codex and Antigravity have no reserve.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
 and login (run `claude` there once and `/login`), and its sandboxes use its own Claude

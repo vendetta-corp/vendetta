@@ -529,7 +529,8 @@ impl Link {
         self.lease_for_caller(false)
     }
 
-    pub(super) fn hear(&self) {
+    /// The peer said something.
+    pub fn hear(&self) {
         self.heard.fetch_add(1, Ordering::AcqRel);
         self.heard_ms.store(self.now_ms(), Ordering::Release);
         if self.asked_ms.swap(0, Ordering::AcqRel) != 0 {

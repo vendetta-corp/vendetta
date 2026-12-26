@@ -674,7 +674,8 @@ mod tests {
             assert!(Instant::now() < deadline, "tried {} times", at.len());
             login.keep_ready();
             if runs() > at.len() && login.status().1 == Some(Refresh::Failed) {
-                at.push(Instant::now());
+                // When it began: how long one takes varies.
+                at.push(login.state.lock().unwrap().tried.unwrap().1);
             }
             thread::sleep(Duration::from_millis(5));
         }
