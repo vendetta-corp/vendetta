@@ -218,6 +218,12 @@ fn plain(why: &str) -> String {
 
 /// Reads where to connect off the UI thread; `wake` when it is known.
 fn planning(wake: Option<mpsc::SyncSender<()>>, wanted: Option<String>) -> mpsc::Receiver<Plan> {
+    // Tests never ask the worker of whoever runs them.
+    if cfg!(test) {
+        let (sender, receiver) = mpsc::channel();
+        std::mem::forget(sender);
+        return receiver;
+    }
     crate::background(move || {
         let plan = session::plan(wanted.as_deref());
         if let Some(wake) = wake {
@@ -250,6 +256,8 @@ pub(crate) struct ChatView {
     /// Why it can't be reached, to say with the others; once each choice.
     offer: Option<String>,
     offered: bool,
+    /// When the owner left it for another computer; none once it links again.
+    left: Option<i64>,
     /// The picker's computers, read off the loop.
     hosts_read: Option<mpsc::Receiver<Result<Vec<hosts::Host>, String>>>,
     pub model: Model,
@@ -398,6 +406,7 @@ impl ChatView {
             reached: false,
             offer: None,
             offered: false,
+            left: None,
             hosts_read: None,
             model,
             keys: config.keys.chat.clone(),
@@ -483,16 +492,23 @@ impl ChatView {
             Some(Plan::Ready(mut settings)) => {
                 settings.live_diffs = self.show_live_diffs;
                 self.host = settings.host.clone();
-                if self.chosen.is_some() && settings.keep {
+                // As a new device it would run them again: long gone, then.
+                let new = matches!(settings.credentials, session::Credentials::Pair { .. });
+                let left = self.left.take().map(|left| if new { 0 } else { left });
+                if self.chosen.is_some() && settings.keep && left.is_none() {
                     let id = self.host.as_ref().map(|host| host.id.as_str());
                     self.drafts = drafts::Drafts::of_state(id);
                 }
                 let own_worker = settings.own_worker.clone().or(self.model.own_worker.take());
                 let session = Session::start(settings, self.wake.clone());
-                // A chat asked for while the link was being planned.
-                let wanted = self.model.wanted.take();
-                self.model = Model::new(Some(session.resume.clone()));
-                self.model.wanted = wanted;
+                if let Some(left) = left {
+                    self.model.back_on(session.resume.clone(), now_ms() - left);
+                } else {
+                    // A chat asked for while the link was being planned.
+                    let wanted = self.model.wanted.take();
+                    self.model = Model::new(Some(session.resume.clone()));
+                    self.model.wanted = wanted;
+                }
                 self.model.own_worker = own_worker;
                 self.start = Start::Live(session);
                 changed.link = true;

@@ -5743,6 +5743,50 @@ fn chat_panel_fixture(show: crate::config::PreviewShow) -> App {
 }
 
 #[test]
+fn choosing_another_computer_and_back_finds_what_was_not_sent() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let connect = |app: &mut App, here: bool| {
+        let host = crate::chat::hosts::Host {
+            id: if here { "w1" } else { "w3" }.into(),
+            name: "pi".into(),
+            here,
+            ..Default::default()
+        };
+        app.chat_outcome(crate::chat::Outcome::Connect(host), terminals, &None)
+            .unwrap();
+    };
+    let holds = |app: &App, id: &str| {
+        let chats = app.chats.as_ref().unwrap();
+        chats.model.chat.find_local(id).is_some()
+    };
+    let chats = app.chats.as_mut().unwrap();
+    let id = chats.model.send("t2", "hi", None, &[], &[]).unwrap();
+    connect(&mut app, false);
+    assert!(!holds(&app, &id), "pi never had it");
+    assert_eq!(app.config.host.as_deref(), Some("w3"));
+    connect(&mut app, true);
+    assert!(holds(&app, &id));
+    assert_eq!(app.config.host, None);
+}
+
+#[test]
+fn closing_chats_closes_its_picker() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    app.chats_shown = true;
+    let press = |app: &mut App, c: char| {
+        let key = crossterm::event::KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        app.chat_event(Event::Key(key), terminals, &None).unwrap();
+    };
+    press(&mut app, 't');
+    assert!(app.chats.as_ref().unwrap().overlay_open());
+    press(&mut app, 'g');
+    assert!(!app.chats_shown);
+    assert!(!app.chats.as_ref().unwrap().overlay_open());
+}
+
+#[test]
 fn what_stays_on_this_computer_says_so_while_chats_is_on_another() {
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
     let screen = |app: &mut App| crate::test_support::screen(140, 30, |frame| app.draw(frame));

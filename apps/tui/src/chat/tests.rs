@@ -2227,6 +2227,133 @@ fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
     );
 }
 
+/// Links `view` to a server of its own until `until` finds what it waits for
+/// in the frames that server got, or a moment passes; those frames.
+fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/v1", listener.local_addr().unwrap());
+    let (frames, got) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        read_json(&mut socket);
+        let _ = socket.send(tungstenite::Message::text(snapshot_with(json!({}))));
+        while let Ok(message) = socket.read() {
+            if let Ok(frame) = serde_json::from_str(message.to_text().unwrap_or_default()) {
+                let _ = frames.send(frame);
+            }
+        }
+    });
+    let (sender, receiver) = mpsc::channel();
+    view.start = Start::Planning(receiver);
+    sender
+        .send(Plan::Ready(Settings {
+            url,
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Token("secret".into()),
+            keep: false,
+            timers: Default::default(),
+            live_diffs: true,
+            host: view.host.clone(),
+        }))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut heard = Vec::new();
+    while std::time::Instant::now() < deadline {
+        view.poll();
+        if let Ok(frame) = got.recv_timeout(std::time::Duration::from_millis(5)) {
+            let last = until(&frame);
+            heard.push(frame);
+            if last {
+                return heard;
+            }
+        }
+    }
+    panic!("never came: {heard:?}");
+}
+
+#[test]
+fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
+    use crate::chat::attach::Attachment;
+    use vendetta_kit::models::Delivery;
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "kale").unwrap();
+        Attachment::from_path(&path).unwrap()
+    };
+    let mut view = on_pi();
+    view.open_chat("t1");
+    // One written and not answered, one whose file is still going, one
+    // refused, and a file in the box.
+    let asked = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    let files = [file("clip.mp4")];
+    let going = view.model.send("t1", "see", None, &files, &[]).unwrap();
+    let refused = view.model.send("t1", "no", None, &[], &[]).unwrap();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": refused, "message": "No."}),
+    ));
+    view.model.stop("t1");
+    view.composer.attach(vec![file("next.txt")]).unwrap();
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    // Left again before it linked, it holds them still.
+    view.come_back(Some("w3".into()));
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    view.come_back(Some("w3".into()));
+
+    let is = |frame: &Value, kind: &str| frame["type"] == kind;
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    let sends: Vec<_> = heard.iter().filter(|frame| is(frame, "send")).collect();
+    assert_eq!(sends.len(), 1, "{heard:?}");
+    assert_eq!(sends[0]["client_id"], json!(asked));
+    assert!(
+        heard.iter().all(|frame| frame["action"] != "stop"),
+        "a stop comes too late: {heard:?}"
+    );
+    let delivery = |view: &ChatView, id: &str| view.model.chat.find_local(id).unwrap().delivery;
+    assert_eq!(delivery(&view, &going), Some(Delivery::Sending));
+    assert_eq!(delivery(&view, &refused), Some(Delivery::Failed));
+    assert_eq!(view.composer.attachments().len(), 1);
+
+    // Left once more without an answer: not a third time, and it says so.
+    assert!(view.leave().is_some());
+    view.come_back(Some("w3".into()));
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    assert!(!heard.iter().any(|frame| is(frame, "send")), "{heard:?}");
+    assert_eq!(delivery(&view, &asked), Some(Delivery::Failed));
+}
+
+#[test]
+fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
+    let mut view = on_pi();
+    let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    view.leave();
+    view.left = Some(now_ms() - 24 * 60 * 60 * 1000);
+    view.come_back(Some("w3".into()));
+    view.model.open = Some("t1".into());
+    let heard = linked(&mut view, |frame| frame["type"] == "agents");
+    assert!(
+        heard.iter().all(|frame| frame["type"] != "send"),
+        "{heard:?}"
+    );
+    let message = view.model.chat.find_local(&id).unwrap();
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+}
+
+#[test]
+fn an_offer_waits_while_text_is_typed() {
+    let mut view = on_pi();
+    view.focus = Focus::Search;
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none(), "its keys would pick a computer");
+    view.focus = Focus::List;
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+}
+
 #[test]
 fn an_offer_goes_once_the_chosen_computer_answers() {
     let mut view = on_pi();

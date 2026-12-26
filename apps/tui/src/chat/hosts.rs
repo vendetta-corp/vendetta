@@ -101,6 +101,10 @@ pub(crate) fn find(hosts: &[Host], wanted: &str) -> Result<Host> {
 
 /// [`known`], asked of this computer's worker. Blocking.
 pub(crate) fn read() -> Result<Vec<Host>, String> {
+    // Tests never ask the worker of whoever runs them.
+    if cfg!(test) {
+        return Err(NO_WORKER.into());
+    }
     let read = || -> Result<Vec<Host>> {
         let socket = vendetta_protocol_rt::socket_path()?;
         let control = Client::connect(&socket, "chooser").context(NO_WORKER)?;
@@ -230,6 +234,40 @@ impl ChatView {
         self.host = (!host.here).then_some(host);
     }
 
+    /// Ends the link as the owner goes to another computer; what it is kept
+    /// by, or none when it holds nothing. It keeps its messages not confirmed
+    /// or not sent, their files, and what is in the box.
+    pub(crate) fn leave(&mut self) -> Option<Option<String>> {
+        if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
+            // Left again before it linked again: as it was.
+            self.left?;
+        } else {
+            self.poll();
+            self.model.leave();
+            self.left = Some(super::now_ms());
+        }
+        self.save_drafts();
+        self.dialog = None;
+        // Ends the session, once what it was given is written.
+        self.start = Start::Off(super::Off::new(String::new()));
+        Some(self.host.as_ref().map(|host| host.id.clone()))
+    }
+
+    /// The owner chose it again: it links anew, holding what it held.
+    pub(crate) fn come_back(&mut self, chosen: Option<String>) {
+        self.start = Start::Planning(super::planning(self.wake.clone(), chosen.clone()));
+        self.chosen = chosen;
+        (self.reached, self.offered) = (false, false);
+        (self.offer, self.hosts_read) = (None, None);
+    }
+
+    /// Closes the picker, as Chats closes.
+    pub(crate) fn close_picker(&mut self) {
+        if matches!(self.dialog, Some(Dialog::Hosts(_))) {
+            self.dialog = None;
+        }
+    }
+
     /// How the link to another computer stands.
     pub(super) fn link_words(&self) -> String {
         let place = self.place();
@@ -327,10 +365,12 @@ impl ChatView {
         changed
     }
 
-    /// Shows the others, once Chats itself is on screen and nothing else asks.
+    /// Shows the others, once Chats itself is on screen, nothing else asks,
+    /// and no text is being typed, whose keys would pick one.
     pub(super) fn offer_hosts(&mut self) {
         if self.dialog.is_none()
             && self.chat_menu.is_none()
+            && !self.typing()
             && let Some(why) = self.offer.take()
         {
             self.pick_host(Some(why));

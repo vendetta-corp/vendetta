@@ -427,6 +427,7 @@ impl App {
                 // Back to the switcher at the open chat's agent.
                 Some(Action::Chats) => {
                     let chat = chats.open_name();
+                    chats.close_picker();
                     self.chats_shown = false;
                     self.select_chat_agent(chat.as_ref());
                     return Ok(None);
@@ -453,8 +454,17 @@ impl App {
             Outcome::Stay => {}
             Outcome::Connect(host) => {
                 self.config.host = (!host.here).then(|| host.id.clone());
-                // The last one keeps its drafts before the next reads them.
-                self.chats = None;
+                // The last one holds what it could not send for when it is chosen again.
+                if let Some(mut last) = self.chats.take()
+                    && let Some(id) = last.leave()
+                {
+                    self.chats_left.insert(id, last);
+                }
+                if let Some(mut back) = self.chats_left.remove(&self.config.host) {
+                    back.come_back(self.config.host.clone());
+                    back.set_graphics(self.graphics);
+                    self.chats = Some(back);
+                }
                 self.show_chats();
                 self.name_chats_worker();
                 if let Some(chats) = self.chats.as_mut() {

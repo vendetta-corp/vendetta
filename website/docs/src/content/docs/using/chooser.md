@@ -184,7 +184,10 @@ and tries again; Ctrl+r tries at once.
 Chats connects to this computer, and its top line says so. **Ctrl+t** lists what else it
 can connect to: the [coordinator](/running/coordinator/) first, then your other computers.
 `vendetta tui --host NAME` starts there. If the one you chose can't be reached, Chats says
-so and lists the others, and keeps trying yours until you pick another. The agents list,
+so and lists the others, and keeps trying yours until you pick another; if it refuses this
+terminal, pick it again to retry. Messages it has not confirmed, failed ones, and files wait
+for it: when you pick it again, unconfirmed ones go once more, never twice. They are lost if
+the chooser closes, and one held for a day shows as not confirmed. The agents list,
 panes, new agents, tasks, schedules, and pages stay this computer's, and say so while Chats
 is on another. The choice lasts until the chooser closes.
 
