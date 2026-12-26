@@ -314,8 +314,9 @@ impl State {
             && self.show_history_state(topic, Some(wire::TopicHistory::Retrying))
     }
 
-    /// As a router starts: only the chats `waiting` have a history still to be read, and each of them has: one last
-    /// said to have none is looked for again, and one said to be gone keeps saying so meanwhile.
+    /// As a router starts: only the chats `waiting` have a history still to be read, and each of
+    /// them has. One last said to have none is looked for again, and one said to be gone keeps
+    /// saying so meanwhile.
     pub(crate) fn set_histories_waiting(&mut self, waiting: &HashSet<&str>) {
         let missing = self.histories.missing.iter();
         let missing = missing.filter(|topic| waiting.contains(topic.as_str()));
