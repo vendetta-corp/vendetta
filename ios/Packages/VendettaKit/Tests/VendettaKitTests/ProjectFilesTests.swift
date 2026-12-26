@@ -225,11 +225,28 @@ final class ProjectFilesTests: XCTestCase {
         actions = ChatAction.menu(for: topic, interrupt: false).flatMap { $0 }
         XCTAssertTrue(actions.contains(.start))
         XCTAssertFalse(actions.contains(.pause))
-        XCTAssertEqual(topic.declared?.stateLabel, "Failed · start uncertain")
+        XCTAssertEqual(topic.declared?.stateLabel, "Failed · its start was not confirmed")
         XCTAssertEqual(StopWording(topic).verb, "Pause")
         topic = engineTopic("a", "API", "exited", ["manager": true, "managers": ["lead"]])
         XCTAssertEqual(StopWording(topic).button, "Stop agent")
         XCTAssertTrue(ChatAction.menu(for: topic, interrupt: false).flatMap { $0 }.contains(.rename))
+    }
+
+    /// Why a declared agent is stopped is asked of the kit once for each state, running as declared among them.
+    func testADeclaredAgentsStateIsAskedOnce() {
+        func labels() -> [String?] {
+            [(false, false, nil), (true, false, nil), (false, true, nil), (false, false, "crash_loop")].map { (paused: Bool, idle: Bool, failed: String?) in
+                WireDeclared(folder: "/src/shop", worker: nil, id: "api", paused: paused, idle_stopped: idle, failed: failed).stateLabel
+            }
+        }
+        let first = labels()
+        XCTAssertEqual(Array(first.prefix(3)), [nil, "Paused", "Stopped while idle"])
+        XCTAssertEqual(first[3]?.hasPrefix("Failed · "), true)
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        let before = KitCalls.count
+        XCTAssertEqual(labels(), first)
+        XCTAssertEqual(KitCalls.count, before, KitCalls.since(before))
     }
 
     /// The topic's declaration comes from the wire and survives saving.

@@ -253,13 +253,17 @@ impl App {
             crons.entry(session).or_default().push(index);
         }
         // A project file that needs the owner, or declares agents not running
-        // yet, shows its project.
+        // yet, shows its project, which a search finds by those agents too.
         let mut file_projects: HashMap<String, String> = HashMap::new();
         for file in &self.teams.files {
             let searchable = format!("{} {}", file.project, file.folder).folded();
             if (file.icon().is_none() && self.placeholders(file).next().is_none())
                 || (self.attention_only && file.icon().is_none())
-                || !passes(&file.project, &searchable)
+                || !(passes(&file.project, &searchable)
+                    || self.placeholders(file).any(|agent| {
+                        self.placeholder_listed(agent)
+                            && passes(&file.project, &Self::placeholder_text(agent))
+                    }))
             {
                 continue;
             }

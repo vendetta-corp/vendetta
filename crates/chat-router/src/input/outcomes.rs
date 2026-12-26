@@ -95,6 +95,12 @@ impl Router {
         // before the single best-effort reaction; neither operation is replayed.
         self.state.update = None;
         self.save()?;
+        // Refused after it was held: it waits no longer.
+        if outcome == InputOutcome::Rejected
+            && let Some(message) = update.message_id.as_deref()
+        {
+            self.end_held(&update.destination, message, None);
+        }
         let text = update.text.as_deref().unwrap_or_default();
         let input = outcome == InputOutcome::Accepted
             || match commands::parse(text, self.transport.bot_username()) {

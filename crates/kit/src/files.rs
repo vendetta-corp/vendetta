@@ -29,12 +29,23 @@ pub fn declared_state_label(state: DeclaredState) -> &'static str {
     }
 }
 
-/// Why a declared agent failed, as the worker words it.
-pub fn reason_label(reason: &str) -> &str {
-    match reason {
+/// Why a declared agent failed: the worker's code in words, and what happened
+/// where it says that too (`crash_loop: it exited soon after starting`). Any
+/// other reason is as the worker words it.
+pub fn reason_label(reason: &str) -> String {
+    let (code, detail) = match reason.split_once(": ") {
+        Some((code, detail)) => (code, Some(detail)),
+        None => (reason, None),
+    };
+    let words = match code {
         "crash_loop" => "kept exiting",
-        "start_uncertain" => "start uncertain",
-        other => other,
+        "start_uncertain" => "its start was not confirmed",
+        "conversation_gone" => "its conversation is gone",
+        _ => return reason.to_owned(),
+    };
+    match detail {
+        Some(detail) => format!("{words}: {detail}"),
+        None => words.to_owned(),
     }
 }
 

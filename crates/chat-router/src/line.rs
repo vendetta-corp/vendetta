@@ -380,7 +380,7 @@ pub(crate) mod tests {
                             Ok(json!({"id": args["id"], "target": "a:b.c"}))
                         }
                         "process_gone" if hangs => {
-                            std::thread::sleep(Duration::from_millis(500));
+                            wait(&held);
                             Ok(json!({}))
                         }
                         "process_gone" => {
