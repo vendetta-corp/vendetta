@@ -218,6 +218,36 @@ fn what_is_missing_of_a_stored_file_is_asked_for_again() {
     assert_eq!(desk.read(), b"first second third");
 }
 
+/// An older packed file under a newer database: its bytes are not what the rows say.
+#[test]
+fn an_older_file_put_back_keeps_only_what_is_still_right() {
+    for (same, left) in [(true, &b"first "[..]), (false, b"")] {
+        let mut desk = desk();
+        let file = desk.folder.path().join("copy/1/sessions/1");
+        let first: &[u8] = if same { b"first " } else { b"FIRST " };
+        desk.put("a", 0, first, None).unwrap();
+        desk.put("a", 6, b"older ", Some(1)).unwrap();
+        let older = fs::read(&file).unwrap();
+        // Written anew since, and longer.
+        let from = if same { 6 } else { 0 };
+        for (start, bytes) in [(0, &b"first "[..]), (6, b"newer "), (12, b"last")] {
+            if start >= from {
+                desk.put("a", start, bytes, None).unwrap();
+            }
+        }
+        fs::write(&file, older).unwrap();
+        desk.reopen(SMALL);
+        assert_eq!(desk.copy.short, 1);
+        let files = desk.copy.session_files("a").unwrap();
+        assert_eq!(files.len(), usize::from(same));
+        if same {
+            assert_eq!(desk.read(), left);
+        }
+        desk.put("a", left.len() as u64, b"again", Some(2)).unwrap();
+        assert_eq!(desk.read(), [left, b"again"].concat());
+    }
+}
+
 #[test]
 fn files_leave_the_last_room_to_the_messages() {
     let mut desk = desk();

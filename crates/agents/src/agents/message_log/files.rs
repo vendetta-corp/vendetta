@@ -105,6 +105,8 @@ pub(super) struct Files {
     failed: HashMap<Key, u32>,
     /// By chat: how many of its files could not be read, as was said.
     left_out: HashMap<String, u64>,
+    /// Why the last of them could not be: the system's words, which name no file.
+    why: Option<String>,
 }
 
 fn answer<T: serde::de::DeserializeOwned>(value: Value) -> anyhow::Result<T> {
@@ -153,12 +155,15 @@ impl Files {
         let Ok(Some(files)) = harness.get().session_files(&session) else {
             return Ok(());
         };
+        self.why = None;
         let left_out = files.left_out + self.send(way, &look.chat, &files)?;
         if left_out == 0 {
             self.left_out.remove(&look.chat);
         } else if self.left_out.insert(look.chat.clone(), left_out) != Some(left_out) {
+            let why = self.why.take().map(|why| format!(": {why}"));
             eprintln!(
-                "Message log: {left_out} session files of a chat could not be read and are not copied"
+                "Message log: {left_out} session files of a chat could not be read and are not copied{}",
+                why.unwrap_or_default()
             );
         }
         Ok(())
@@ -211,11 +216,16 @@ impl Files {
         chat: &str,
         file: &SessionFile,
     ) -> Result<bool, W::Stop> {
-        let read = |error: io::Error| {
-            matches!(
+        let why = &mut self.why;
+        let mut read = |error: io::Error| {
+            let gone = matches!(
                 error.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-            )
+            );
+            if !gone {
+                *why = Some(error.to_string());
+            }
+            gone
         };
         let open = match open(&file.path) {
             Ok(open) => open,
@@ -251,9 +261,10 @@ impl Files {
             }
             let new = &bytes[before..];
             let to = from + new.len() as u64;
-            let modified = (to == file.size).then_some(file.modified);
-            // All of it is of one time; if not, or not all was sent, its pieces are compared next.
-            let whole = modified.is_some() && as_listed(&open, file);
+            let last = to == file.size;
+            // Only then is all of it of one time. If not, the copy knows it as not all there, and
+            // its pieces are compared at the next look.
+            let modified = (last && as_listed(&open, file)).then_some(file.modified);
             let mut piece = json!({"chat": chat, "name": file.name, "from": from,
                 "modified": modified});
             if !new.is_empty() {
@@ -275,11 +286,11 @@ impl Files {
             let now = Sent {
                 size: to,
                 modified,
-                tail: end.clone().filter(|_| whole),
+                tail: end.clone().filter(|_| modified.is_some()),
             };
             sent.insert(file.name.clone(), now);
             from = to;
-            if modified.is_some() {
+            if last {
                 return Ok(true);
             }
         }
@@ -293,13 +304,15 @@ fn open(path: &Path) -> io::Result<File> {
     let file = {
         use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
         let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        File::from(openat2(
-            CWD,
-            path,
-            flags,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS,
-        )?)
+        let open = openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS);
+        File::from(open.map_err(|error| match error {
+            // A container may refuse the call itself.
+            rustix::io::Errno::NOSYS | rustix::io::Errno::PERM => io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("openat2, which Linux has since 5.6, is missing or refused here ({error})"),
+            ),
+            error => error.into(),
+        })?)
     };
     #[cfg(target_os = "macos")]
     let file = {
@@ -552,6 +565,7 @@ mod tests {
             let path = folder.path().join("one.jsonl");
             let text: Vec<u8> = (0..lines).flat_map(line).collect();
             fs::write(&path, &text).unwrap();
+            let text_before = text.clone();
             let listed = files(&[&path]);
             let change: Box<dyn FnOnce()> = {
                 let path = path.clone();
@@ -576,6 +590,9 @@ mod tests {
             let mut own = Files::default();
             own.send(&mut way, "a", &listed).unwrap();
             assert!(way.between.is_none() && way.during.is_none());
+            // Should the file go now, or the computer: a mix is not said to be whole.
+            let whole = way.copy.session_files("a").unwrap()[0].modified.is_some();
+            assert!(!whole || way.copied() == text_before);
             own.send(&mut way, "a", &files(&[&path])).unwrap();
             assert!(
                 way.copied() == fs::read(&path).unwrap(),

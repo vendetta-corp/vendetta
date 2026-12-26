@@ -145,7 +145,7 @@ impl Copied {
         let bytes = match piece {
             Some(piece) => {
                 log.disk.accepts_files()?;
-                let bytes = unpack(piece.packed).filter(|bytes| hash(bytes) == piece.hash);
+                let bytes = holds(piece.packed, piece.hash);
                 Some(bytes.ok_or(Error::NotNext)?.len() as i64)
             }
             None => None,
@@ -240,11 +240,7 @@ impl Copied {
             };
             let mut packed = vec![0; row_len(piece.get(0)?)?];
             file.read_exact(&mut packed)?;
-            let bytes = unpack(&packed).filter(|bytes| {
-                piece
-                    .get_ref(1)
-                    .is_ok_and(|known| known.as_str() == Ok(&hash(bytes)))
-            });
+            let bytes = holds(&packed, piece.get_ref(1)?.as_str().unwrap_or_default());
             to.write_all(&bytes.ok_or(Error::Damaged)?)?;
         }
         Ok(())
@@ -307,8 +303,9 @@ fn stored(log: &Log, no: i64) -> Result<i64> {
     }
 }
 
-/// Leaves of each file the pieces that are there, and none of one that is gone, as after a backup
-/// was put back: its home sends the rest again. How many files that were.
+/// Finds the files that are shorter than their rows say, or gone, as after a backup was put back.
+/// Of each it leaves the first pieces that are what their hashes say, for the file may be an older
+/// one, and no row where there is none: its home sends the rest again. How many files that were.
 pub(crate) fn check(log: &mut Log) -> Result<usize> {
     let all: Vec<(i64, i64)> = log
         .db
@@ -317,28 +314,45 @@ pub(crate) fn check(log: &mut Log) -> Result<usize> {
         .collect::<rusqlite::Result<_>>()?;
     let mut short = 0;
     for (no, packed) in all {
-        let stored = stored(log, no)?;
-        if stored >= packed {
+        if stored(log, no)? >= packed {
             continue;
         }
         short += 1;
-        let missing: Option<i64> = log
-            .db
-            .query_row(
-                "SELECT start FROM (SELECT start, sum(packed) OVER (ORDER BY start) AS upto
-                                    FROM session_piece WHERE session = ?1)
-                 WHERE upto > ?2 ORDER BY start LIMIT 1",
-                [no, stored],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let from = missing.unwrap_or(0);
+        let from = whole_until(log, no)?;
         cut(log, no, from)?;
         if from == 0 {
             log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
         }
     }
     Ok(short)
+}
+
+/// Where the first piece starts that the packed file `no` does not hold as its hash says.
+fn whole_until(log: &Log, no: i64) -> Result<i64> {
+    let mut file = match fs::File::open(folder(log).join(no.to_string())) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    let mut pieces = log.db.prepare(
+        "SELECT start, packed, hash FROM session_piece WHERE session = ?1 ORDER BY start",
+    )?;
+    let mut pieces = pieces.query([no])?;
+    while let Some(piece) = pieces.next()? {
+        let mut packed = vec![0; row_len(piece.get(1)?)?];
+        match file.read_exact(&mut packed) {
+            Err(error) if error.kind() != io::ErrorKind::UnexpectedEof => return Err(error.into()),
+            Ok(()) if holds(&packed, piece.get_ref(2)?.as_str().unwrap_or_default()).is_some() => {}
+            _ => return Ok(piece.get(0)?),
+        }
+    }
+    // Its rows say more than its pieces do.
+    Ok(0)
+}
+
+/// What `packed` holds, when that is what `known` is the hash of.
+fn holds(packed: &[u8], known: &str) -> Option<Vec<u8>> {
+    unpack(packed).filter(|bytes| hash(bytes) == known)
 }
 
 fn folder(log: &Log) -> PathBuf {
