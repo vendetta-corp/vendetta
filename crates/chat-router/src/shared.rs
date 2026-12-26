@@ -118,6 +118,12 @@ impl Router {
     }
 }
 
+/// The person who shares the agent of `key`.
+fn person_of(key: &str) -> Option<&str> {
+    vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key))
+        .map(|(person, _)| person)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,10 +143,4 @@ mod tests {
             "recipes"
         ));
     }
-}
-
-/// The person who shares the agent of `key`.
-fn person_of(key: &str) -> Option<&str> {
-    vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key))
-        .map(|(person, _)| person)
 }

@@ -680,7 +680,7 @@ impl Names {
     }
 
     /// A request of the plugin's, as the worker reads it.
-    fn into_worker(&self, id: u64, method: String, mut params: Value) -> Vec<u8> {
+    fn to_worker(&self, id: u64, method: String, mut params: Value) -> Vec<u8> {
         vendetta_protocol::computers::plain(&self.worker, &mut params);
         super::route::WRAPPING.unwrap_prompts(&self.worker, &method, &mut params);
         if vendetta_people::people::remote::answers_prompts(&method) {
@@ -801,7 +801,7 @@ fn carry(
                 continue;
             }
             declares = plugin == vendetta_plugins::APP && declares_chats(&method, &params);
-            line = names.into_worker(id, method, params);
+            line = names.to_worker(id, method, params);
         }
         if to_worker
             .write_all(&line)
@@ -1064,7 +1064,7 @@ mod names {
             serde_json::from_slice(&names.out(serde_json::to_vec(&line).unwrap())).unwrap()
         };
         let asked = |id: u64, method: &str, params: Value| -> Value {
-            serde_json::from_slice(&names.into_worker(id, method.into(), params)).unwrap()
+            serde_json::from_slice(&names.to_worker(id, method.into(), params)).unwrap()
         };
         let listed = |own: &str| json!({"type": "response", "id": 7, "result": {"agents": [{"conversation_key": own}, {"conversation_key": theirs}]}});
         assert_eq!(out(listed(&own)), listed(&mine));

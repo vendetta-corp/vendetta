@@ -153,7 +153,7 @@ impl Saved {
     }
 }
 
-fn nobody(_: &[String]) -> HashMap<String, HashSet<String>> {
+fn nobody(_: &[String]) -> Holders {
     HashMap::new()
 }
 

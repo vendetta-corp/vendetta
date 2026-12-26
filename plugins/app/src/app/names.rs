@@ -20,6 +20,9 @@ const COPY: &str = ".before-names";
 const ASKED: usize = 200;
 const CALL: Duration = Duration::from_secs(10);
 
+/// Each conversation's workers.
+type Holders = HashMap<String, HashSet<String>>;
+
 /// Repairs the chats in `directory`, with the worker at `control` for the
 /// names of the fleet's workers and what the files do not say.
 pub(super) fn repair(directory: &Path, control: &Path) -> Result<()> {
@@ -40,10 +43,7 @@ pub(super) fn repair(directory: &Path, control: &Path) -> Result<()> {
 }
 
 /// The workers that have each of `keys`, conversations by their own worker's keys.
-fn holders(
-    client: &vendetta_protocol_rt::Client,
-    keys: &[String],
-) -> HashMap<String, HashSet<String>> {
+fn holders(client: &vendetta_protocol_rt::Client, keys: &[String]) -> Holders {
     let mut answers = vec![client.call_timeout("list_agents", json!({}), CALL)];
     for keys in keys.chunks(ASKED) {
         answers.push(client.call_timeout(
@@ -52,7 +52,7 @@ fn holders(
             CALL,
         ));
     }
-    let mut found: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut found: Holders = HashMap::new();
     for answer in answers.into_iter().flatten() {
         let entries = ["agents", "entries"].map(|list| answer[list].as_array());
         for entry in entries.into_iter().flatten().flatten() {
@@ -72,7 +72,7 @@ fn holders(
 fn repair_with(
     directory: &Path,
     workers: Option<Vec<wire::TopicWorker>>,
-    ask: &mut dyn FnMut(&[String]) -> HashMap<String, HashSet<String>>,
+    ask: &mut dyn FnMut(&[String]) -> Holders,
 ) -> Result<()> {
     let router = directory.join(format!("messaging-app-{ACCOUNT}-{OWNER}.json"));
     vendetta_protocol_rt::private_state_directory(directory)?;
