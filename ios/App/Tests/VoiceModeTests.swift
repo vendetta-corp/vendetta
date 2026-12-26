@@ -142,8 +142,32 @@ extension AppModelTests {
 
     /// The phone's voice, reading nothing aloud and never done by itself: a simulator's may end at once.
     private final class SilentVoice: AVSpeechSynthesizer {
-        var asked: [String] = []
-        override func speak(_ utterance: AVSpeechUtterance) { asked.append(utterance.speechString) }
+        var utterances: [AVSpeechUtterance] = []
+        var asked: [String] { utterances.map(\.speechString) }
+        override func speak(_ utterance: AVSpeechUtterance) { utterances.append(utterance) }
+    }
+
+    /// A reading the phone cancels ends, as one it finished does; what another reading or a new rate replaced ends nothing.
+    func testAReadingThePhoneCancelsEnds() async throws {
+        let rate = UserDefaults.standard.object(forKey: "speechRate")
+        defer { UserDefaults.standard.set(rate, forKey: "speechRate") }
+        let speaker = Speaker()
+        let phone = SilentVoice()
+        speaker.synthesizer = phone
+        var ends = 0
+        speaker.onFinish = { ends += 1 }
+        speaker.speak(id: "one", topic: nil, text: "First.")
+        speaker.speak(id: "two", topic: nil, text: "Second.")
+        speaker.cycleRate()
+        XCTAssertEqual(phone.asked, ["First.", "Second.", "Second."])
+        for replaced in phone.utterances.prefix(2) { speaker.speechSynthesizer(phone, didCancel: replaced) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(speaker.isSpeaking("two"))
+        XCTAssertEqual(ends, 0)
+        speaker.speechSynthesizer(phone, didCancel: phone.utterances[2])
+        let ended = await wait { !speaker.speaking }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(ends, 1)
     }
 
     /// A reading a call stops is read again once the call has ended, not as the owner opens the app

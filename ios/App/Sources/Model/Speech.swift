@@ -365,9 +365,20 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let ended = ObjectIdentifier(utterance)
+        spoke(utterance, heard: true)
+    }
+
+    /// The phone stopped its voice itself: what `stop` and a new rate stop is no longer `self.utterance`.
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        spoke(utterance, heard: false)
+    }
+
+    /// The phone's voice is done with `utterance`, held until compared so that no later one takes its address.
+    private nonisolated func spoke(_ utterance: AVSpeechUtterance, heard: Bool) {
+        nonisolated(unsafe) let utterance = utterance
         Task { @MainActor in
-            guard self.current != nil, let reading = self.utterance, ObjectIdentifier(reading) == ended else { return }
+            guard self.current != nil, self.utterance === utterance else { return }
+            guard heard else { return self.stop(notify: true) }
             self.utterance = nil
             self.current = nil
             self.progress = 0
