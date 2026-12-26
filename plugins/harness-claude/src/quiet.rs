@@ -121,9 +121,7 @@ fn tagged(text: &str) -> bool {
     let mut tags = TAGS.iter();
     let opens = |tag: &&str| text.starts_with(&format!("<{tag}>"));
     let closes = |tag: &&str| text.ends_with(&format!("</{tag}>"));
-    tags.clone().any(|tag| opens(&tag))
-        && tags.any(|tag| closes(&tag))
-        && !text.to_lowercase().contains("the user sent")
+    tags.clone().any(opens) && tags.any(closes) && !text.to_lowercase().contains("the user sent")
 }
 
 /// A tool's result without words of the user: those that deny a tool, answer a question, or go
