@@ -1,0 +1,156 @@
+//! The message log's store: every chat of one computer, in one SQLite database only its owner can
+//! read. Rows get a place in their chat (`n`) and every change a number (`rev`), so a reader asks
+//! for a page, then for "what changed after". It knows no harness, and no way to the coordinator:
+//! whoever copies it follows [`Log::changes`] as an app does.
+//!
+//! One process has it open. A call that returned is on the disk, whole; one that did not left
+//! nothing or all of it. Calling again with the same request or source adds nothing.
+
+mod delete;
+mod disk;
+mod read;
+#[cfg(test)]
+mod tests;
+mod types;
+mod write;
+
+pub use disk::Room;
+pub use types::*;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
+use std::{
+    fs, io,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// The format of `schema.sql`, kept in the database's `user_version`.
+const FORMAT: i64 = 1;
+
+pub struct Log {
+    db: Connection,
+    disk: disk::Disk,
+    files: PathBuf,
+}
+
+impl Log {
+    /// Opens the log in `folder`, making both when missing, and finishes what a crash cut short.
+    /// While another process has it open, this is [`Error::InUse`] at once.
+    pub fn open(folder: &Path, room: Room) -> Result<Self> {
+        let files = folder.join("files");
+        for folder in [folder, &files] {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(folder)?;
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+        }
+        let path = folder.join("log.db");
+        // Made here for its mode, which SQLite gives its other files too. An existing one is never
+        // opened besides SQLite: closing it would drop SQLite's lock.
+        match vendetta_safe_fs::write_private_new(&path, b"") {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error.into()),
+            _ => fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?,
+        }
+        let mut db = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.busy_timeout(Duration::ZERO)?;
+        // Exclusive: one process, and no shared memory file. `auto_vacuum` lets a delete give its
+        // room back to the disk; it holds only when set before the first table.
+        db.execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE;
+             PRAGMA auto_vacuum = INCREMENTAL;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             PRAGMA fullfsync = ON;
+             PRAGMA checkpoint_fullfsync = ON;
+             PRAGMA secure_delete = ON;",
+        )?;
+        let making = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match making.query_row("PRAGMA user_version", [], |row| row.get(0))? {
+            0 => {
+                making.execute_batch(include_str!("schema.sql"))?;
+                making.execute(
+                    "INSERT INTO log (epoch, rev) VALUES (lower(hex(randomblob(16))), 0)",
+                    [],
+                )?;
+                making.pragma_update(None, "user_version", FORMAT)?;
+            }
+            FORMAT => {}
+            other => return Err(Error::Newer(other)),
+        }
+        making.commit()?;
+        fs::File::open(folder)?.sync_all()?;
+        let mut log = Self {
+            db,
+            disk: disk::Disk::new(folder, room),
+            files,
+        };
+        log.finish_deletes()?;
+        log.disk.set_room_aside();
+        Ok(log)
+    }
+
+    /// Whether the database is whole. Reads all of it: for once a day.
+    pub fn check(&self) -> Result<()> {
+        let said: String = self
+            .db
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if said == "ok" {
+            Ok(())
+        } else {
+            Err(Error::Damaged)
+        }
+    }
+
+    /// The bytes of a stored file, or none when it is not here.
+    pub fn file(&self, hash: &str) -> Result<Option<Vec<u8>>> {
+        let known = self
+            .db
+            .prepare_cached("SELECT 1 FROM file WHERE hash = ?1")?
+            .exists([hash])?;
+        if !known {
+            return Ok(None);
+        }
+        match fs::read(self.files.join(hash)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn begin(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+}
+
+/// The chat's number in this database.
+fn chat_no(db: &Connection, id: &str) -> Result<i64> {
+    let no = db
+        .prepare_cached("SELECT no FROM chat WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    match no {
+        Some(no) => Ok(no),
+        None if is_gone(db, id)? => Err(Error::Gone),
+        None => Err(Error::NoChat),
+    }
+}
+
+fn is_gone(db: &Connection, id: &str) -> Result<bool> {
+    Ok(db
+        .prepare_cached("SELECT 1 FROM gone WHERE id = ?1")?
+        .exists([id])?)
+}
+
+/// Takes the next change number.
+fn next_rev(db: &Connection) -> Result<i64> {
+    Ok(db
+        .prepare_cached("UPDATE log SET rev = rev + 1 RETURNING rev")?
+        .query_row([], |row| row.get(0))?)
+}
