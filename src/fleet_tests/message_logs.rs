@@ -310,8 +310,13 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         },
     );
     assert!(!copies.holds("goes-while-off"));
-    let waiting = std::fs::read_to_string(copies.folder().join("deletions.json")).unwrap();
-    assert_eq!(waiting, "[]");
+    wait(
+        || "no deletion waits".into(),
+        || {
+            let waiting = std::fs::read_to_string(copies.folder().join("deletions.json"));
+            (waiting.ok()? == "[]").then_some(())
+        },
+    );
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that

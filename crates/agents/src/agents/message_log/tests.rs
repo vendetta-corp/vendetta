@@ -861,9 +861,8 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
 fn whether_a_chat_was_used_is_told_by_the_named_transcript_or_not_at_all() {
     let desk = Desk::new("log-used-named");
     let _entered = desk.instance.enter();
-    // Nobody ran it from the default folder.
-    let config = desk.folder.path().join("config");
-    desk.instance.set_var("CLAUDE_CONFIG_DIR", &config);
+    // Nobody ran it from the default folder. The tests run in a process each.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", desk.folder.path().join("config")) };
     let told = |named, at| used::told(&desk.claude, &key(), named, at);
     let file = desk.transcript();
     told(Some(&file), 0).expect_err("the named one is gone");
