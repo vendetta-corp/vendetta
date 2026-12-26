@@ -6,7 +6,8 @@
 //!
 //! A transcript or a file may take long to arrive, and holds up every other answer of its place
 //! meanwhile. So the tick only asks for one where it heard from just now, if need be by a small
-//! question first, and then gives it its time.
+//! question first, and then gives it its time. One that did not arrive, from a place that is
+//! there, rests alone for a while: the agent's other reads go on.
 
 use super::{Agent, Router, is_observation};
 use crate::backend::{Backend, CALL, Whom, asks, place};
@@ -28,6 +29,16 @@ use vendetta_protocol_rt::{Answered, unanswered};
 const SLOW: Duration = Duration::from_secs(5);
 /// A place heard from so lately is not asked whether it is there before a slow read.
 const HEARD: Duration = Duration::from_secs(5);
+/// What may take long to arrive, however well its place answers.
+const TRANSCRIPTS: &[&str] = &[
+    "prepare_agent_messages",
+    "read_agent_history",
+    "read_agent_messages",
+];
+/// How long the transcript of an agent rests that did not arrive: twice as long each time it
+/// does not, up to [`LATE_MOST`].
+const LATE: Duration = Duration::from_secs(60);
+const LATE_MOST: Duration = Duration::from_secs(16 * 60);
 /// How long the thread beside waits before it asks again.
 fn pause() -> Duration {
     crate::timer("ROUTER_REST", Duration::from_secs(1))
@@ -54,6 +65,12 @@ impl Drop for Rest {
     }
 }
 
+/// A transcript that did not arrive: when it is asked for again, and how long it rested.
+pub(super) struct Late {
+    pub(super) until: Instant,
+    pub(super) rest: Duration,
+}
+
 /// Whether the place asked answered, be it with a refusal.
 fn answers(answer: &Result<Value>) -> bool {
     match answer {
@@ -71,6 +88,8 @@ pub(super) struct Silent {
     places: HashMap<String, Rest>,
     /// When each place last answered, or told of something.
     heard: HashMap<String, Instant>,
+    /// By process.
+    pub(super) late: HashMap<String, Late>,
 }
 
 impl Default for Silent {
@@ -82,6 +101,7 @@ impl Default for Silent {
             agents: HashMap::new(),
             places: HashMap::new(),
             heard: HashMap::new(),
+            late: HashMap::new(),
         }
     }
 }
@@ -104,7 +124,8 @@ impl Silent {
     /// `process` answered, wrote, or changed: it and its place are asked again.
     pub(super) fn alive(&mut self, process: &str) {
         if let Some(place) = place(process) {
-            self.asked_again(process, &place);
+            self.agents.remove(process);
+            self.places.remove(&place);
             self.heard.insert(place, Instant::now());
         }
     }
@@ -115,9 +136,19 @@ impl Silent {
         self.heard.clear();
     }
 
-    fn asked_again(&mut self, process: &str, place: &str) {
-        self.agents.remove(process);
-        self.places.remove(place);
+    fn is_late(&self, process: &str) -> bool {
+        let late = self.late.get(process);
+        late.is_some_and(|late| Instant::now() < late.until)
+    }
+
+    /// The transcript of `process` did not arrive.
+    fn did_not_arrive(&mut self, process: String) {
+        self.late
+            .retain(|_, late| late.until.elapsed() < LATE_MOST * 2);
+        let before = self.late.get(&process);
+        let rest = before.map_or(LATE, |late| (late.rest * 2).min(LATE_MOST));
+        let until = Instant::now() + rest;
+        self.late.insert(process, Late { until, rest });
     }
 }
 
@@ -172,6 +203,13 @@ impl Router {
             .into());
         }
         let ticks = reads && self.silent.asking.is_some();
+        let transcript = TRANSCRIPTS.contains(&name);
+        if ticks && transcript && self.silent.is_late(&process) {
+            return Err(vendetta_protocol_rt::Uncertain(
+                "Its transcript did not arrive in time, and is asked for again later".into(),
+            )
+            .into());
+        }
         if ticks && !STATE_READS.contains(&name) && !self.silent.heard_lately(&place) {
             let (small, args) = whom.there();
             if let Err(error) = self.heard(small, args, timeout)
@@ -183,13 +221,20 @@ impl Router {
         let small = STATE_READS.contains(&name).then(|| args.clone());
         let since = Instant::now();
         let answer = self.control.call_within(name, args, timeout);
+        let hung = answer.as_ref().is_err_and(unanswered) && since.elapsed() >= self.silent.slow;
         if answers(&answer) {
             self.silent.alive(&process);
-        } else if let Some(args) = small
-            && answer.as_ref().is_err_and(unanswered)
-            && since.elapsed() >= self.silent.slow
-        {
+            if transcript {
+                self.silent.late.remove(&process);
+            }
+        } else if hung && let Some(args) = small {
             self.silenced(whom, place, (name, args));
+        } else if hung && ticks && transcript {
+            // All of its place rests where it does not answer this either.
+            let (there, args) = whom.there();
+            if answers(&self.heard(there, args, timeout)) {
+                self.silent.did_not_arrive(process);
+            }
         }
         answer
     }
@@ -241,13 +286,11 @@ impl Router {
         done
     }
 
-    /// The owner acts in the chat `destination`: whom it is with is asked again at once.
+    /// The owner acts in the chat `destination`: its agent's transcript is asked for at once.
     pub(super) fn asked_by_owner(&mut self, destination: &super::Destination) {
         for topic in &self.state.topics {
-            if topic.destination.as_ref() == Some(destination)
-                && let Some(place) = place(&topic.process_key)
-            {
-                self.silent.asked_again(&topic.process_key, &place);
+            if topic.destination.as_ref() == Some(destination) {
+                self.silent.late.remove(&topic.process_key);
             }
         }
     }

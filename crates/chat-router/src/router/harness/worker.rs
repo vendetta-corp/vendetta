@@ -46,6 +46,7 @@ pub fn open_with(
             && !own
             && id.as_str().is_some_and(|id| {
                 harness.silent.contains(id)
+                    || harness.silent_places && name == "process_gone"
                     || harness.silent_reads.contains(id) && process.is_none()
             })
         {

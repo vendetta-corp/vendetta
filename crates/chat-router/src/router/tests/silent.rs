@@ -185,29 +185,103 @@ fn an_agent_that_hangs_alone_rests_alone() {
     assert_eq!(names.len(), 1, "{names:?}");
 }
 
-/// A transcript may take long to arrive: one that did not says nothing of its
-/// agent, nor of its place, which said before that it is there.
+/// A transcript may take long to arrive: one that did not says nothing of its agent, nor of
+/// its place, and rests alone.
 #[test]
-fn a_slow_transcript_is_no_silence() {
+fn a_transcript_that_does_not_arrive_rests_alone() {
     never_asked_beside();
     let (_directory, harness, mut router) = with_a_sandbox();
     router.silent.slow = Duration::ZERO;
-    router.silent.lately = Duration::ZERO;
-    harness.lock().refuse_reads = Some("worker_uncertain: It takes long".into());
-    let from = harness.lock().calls.len();
-    for _ in 0..3 {
-        router.tick().unwrap();
-    }
-    let calls = harness.lock().calls[from..].to_vec();
-    for id in THEIRS {
-        let slow: Vec<usize> = (0..calls.len())
-            .filter(|at| calls[*at].0 == "read_agent_messages" && calls[*at].1["id"] == id)
-            .collect();
-        assert_eq!(slow.len(), 3, "{id}");
-        for at in slow {
-            assert_eq!(calls[at - 1].0, "process_gone", "{id}");
+    let late = || Some("worker_uncertain: It takes long".to_owned());
+    harness.lock().refuse_reads = late();
+    // The transcripts asked for since `from`, and how many other reads there were.
+    let asked = |from: usize| -> (Vec<String>, usize) {
+        let harness = harness.lock();
+        let theirs = harness.calls[from..].iter().filter(|(_, args)| {
+            let id = args["id"].as_str();
+            id.is_some_and(|id| THEIRS.contains(&id))
+        });
+        let (transcripts, others): (Vec<_>, Vec<_>) =
+            theirs.partition(|(name, _)| name == "read_agent_messages");
+        let id = |call: &(String, Value)| call.1["id"].as_str().unwrap().to_owned();
+        (transcripts.into_iter().map(id).collect(), others.len())
+    };
+    let ticks = |router: &mut Router| {
+        let from = harness.lock().calls.len();
+        for _ in 0..4 {
+            router.tick().unwrap();
         }
-    }
+        asked(from)
+    };
+    let (transcripts, others) = ticks(&mut router);
+    assert_eq!(transcripts, THEIRS);
+    assert!(others >= 4 * THEIRS.len(), "{others}");
+    // Its approvals are looked at meanwhile.
+    harness.lock().approval_buttons = true;
+    harness.lock().agents[1]["state"] = json!("approval");
+    let from = harness.lock().calls.len();
+    assert_eq!(ticks(&mut router).0, [""; 0]);
+    let read = |name: &str| {
+        let harness = harness.lock();
+        let mut calls = harness.calls[from..].iter();
+        calls.any(|(called, args)| called == name && args["id"] == THEIRS[0])
+    };
+    assert!(read("read_agent_approval"));
+    harness.lock().agents[1]["state"] = json!("idle");
+
+    // What the owner writes to one asks for its own again.
+    let mut incoming = rich_update(1, chat(&router, "session-172"));
+    incoming.text = Some("Are you there?".into());
+    harness.lock().rich_updates.push(incoming);
+    assert_eq!(ticks(&mut router).0, ["sandbox-172"]);
+
+    // After a while each is asked for again, and rests longer.
+    let over = |router: &mut Router| {
+        for late in router.silent.late.values_mut() {
+            late.until = Instant::now();
+        }
+    };
+    over(&mut router);
+    assert_eq!(ticks(&mut router).0, THEIRS);
+    let rests = |router: &Router| {
+        let mut rests: Vec<_> = router.silent.late.values().map(|late| late.rest).collect();
+        rests.sort();
+        rests
+    };
+    assert_eq!(
+        rests(&router),
+        [2, 2, 2].map(|times| times * Duration::from_secs(60))
+    );
+
+    // One that arrives is read at every tick again.
+    over(&mut router);
+    harness.lock().refuse_reads = None;
+    assert_eq!(ticks(&mut router).0.len(), 4 * THEIRS.len());
+    assert!(router.silent.late.is_empty());
+}
+
+/// A transcript its place left unanswered with everything else: the place rests, and once it
+/// is back the transcript is read at once.
+#[test]
+fn a_transcript_of_a_place_that_hangs_is_read_as_it_is_back() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    router.silent.slow = Duration::ZERO;
+    harness.lock().refuse_reads = Some("worker_uncertain: It hangs".into());
+    harness.lock().silent_places = true;
+    router.tick().unwrap();
+    assert!(router.silent.late.is_empty());
+    harness.lock().silent_places = false;
+    harness.lock().refuse_reads = None;
+    let process = harness.lock().agents[1]["process_key"].clone();
+    router.silent.alive(process.as_str().unwrap());
+    let from = harness.lock().calls.len();
+    router.tick().unwrap();
+    assert!(
+        harness.lock().calls[from..]
+            .iter()
+            .any(|(name, args)| name == "read_agent_messages" && args["id"] == THEIRS[0])
+    );
 }
 
 /// What a place just told of is read at once, with no question first.
