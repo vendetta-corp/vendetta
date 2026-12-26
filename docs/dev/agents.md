@@ -14,13 +14,12 @@ Rules for discovering, launching, and controlling agents (`agents`, `src/control
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+These rules are the owner's: change them only when asked, and add new ones here.
 
 - Every Vendetta launch (`vendetta agent create`, the TUI, schedules, Telegram, Master startup) uses one launcher: a fresh native pane in the real project's owned `Agents` window, index zero, same tmux socket. No hidden backing servers or projection terminals.
 - Keep physical session/window/pane IDs separate from managed ownership, which is tied to PID and start time.
 - Selecting an agent zooms its native pane and keeps that selection across chooser closes; native scrollback and controls stay usable. Ordinary project windows and panes are preserved.
 - Manual and existing live agents stay where started; never adopt one by name, cwd, or title.
-- Project headers open ordinary project sessions, not agents.
 - Confirmed close scopes revalidate every member and spare unrelated linked windows and other projects.
 - Launch approvals: host launches get no permission flags or environment by default, so each provider asks as usual and Codex keeps its sandbox; YOLO is the owner's opt-in via `[harnesses.PROVIDER] args`/`env`. A sandbox's own worker (`VENDETTA_SANDBOX` set), people's included, defaults to YOLO; the host's `[harnesses]` and arguments never reach it.
 - What ends a provider's prompts is the owner's to set, as the provider's own flag or variable in `[harnesses.PROVIDER] args`/`env`, never a key of ours. Every launch takes them as configured then, a resume, a restart, and the Master's included; the saved launch keeps only what was that launch's own (`SavedLaunch::own`: model, effort, profile).
