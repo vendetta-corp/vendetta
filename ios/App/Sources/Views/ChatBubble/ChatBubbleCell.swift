@@ -143,6 +143,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         if let frame = layout.more {
             UIView.performWithoutAnimation {
                 more.setAttributedTitle(ChatBubble.moreTitle(row.collapsed ? "Show less" : "Show more", expand: !row.collapsed, dark: row.dark), for: .normal)
+                more.accessibilityLabel = row.collapsed ? "Show less" : "Show more"
                 more.layoutIfNeeded()
             }
             more.frame = frame
@@ -170,7 +171,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         if row.thinking {
             // One element, as SwiftUI combines it, that opens and closes.
             holder.isAccessibilityElement = true
-            holder.accessibilityLabel = text.texts.map(\.text.string).joined(separator: ", ")
+            holder.accessibilityLabel = text.texts.map(\.text.spoken).joined(separator: ", ")
             holder.accessibilityCustomActions = [
                 UIAccessibilityCustomAction(name: row.collapsed ? "Collapse" : "Expand") { [weak self] _ in
                     self?.think()
@@ -256,7 +257,9 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 texts.append(.init(text: marker.text, frame: frame, width: layout.columnWidth))
             }
             switch part {
-            case .kicker(let value), .text(let value, _):
+            case .kicker(let value, let spoken):
+                texts.append(.init(text: value, frame: placed.frame, spoken: spoken))
+            case .text(let value, _):
                 texts.append(.init(text: value, frame: placed.frame))
             case .lines(let value, let lines):
                 texts.append(.init(text: value, frame: placed.frame, lines: lines))
@@ -300,6 +303,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                             button.layoutIfNeeded()
                         }
                         button.frame = frame
+                        button.accessibilityLabel = link.title.spoken
                         button.accessibilityIdentifier = link.identifier
                         linked.append(link)
                     }
@@ -372,6 +376,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 button.isHidden = false
                 UIView.performWithoutAnimation {
                     button.setAttributedTitle(ChatBubble.moreTitle(title, expand: expand, dark: row?.dark ?? false), for: .normal)
+                    button.accessibilityLabel = title
                     button.layoutIfNeeded()
                 }
                 button.frame = placed.frame

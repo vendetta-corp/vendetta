@@ -1863,6 +1863,36 @@ fn labels(app: &App, rows: Vec<usize>) -> Vec<String> {
 }
 
 #[test]
+fn a_failed_declared_agent_is_found_by_the_words_of_its_reason_and_by_its_code() {
+    use crate::project_file_ui::tests::listing;
+    let mut app = App::new(Config {
+        view: View::All,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files = crate::project_file_ui::parse(listing(
+        "/p/shop",
+        "trusted",
+        ["running", "running", "failed"],
+    ))
+    .unwrap();
+    for (query, found) in [
+        ("start was not confirmed", true),
+        ("start_uncertain", true),
+        ("never showed", true),
+        ("kept exiting", false),
+    ] {
+        app.query = query.into();
+        app.rebuild();
+        assert_eq!(
+            app.rows.iter().any(|row| row.label == "web"),
+            found,
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     use crate::project_file_ui::tests::listing;
     let folder = "/p/shop".to_owned();

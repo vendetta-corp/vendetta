@@ -678,26 +678,6 @@ impl Router {
         Ok(true)
     }
 
-    /// Marks the owner's held message as waiting, with its Cancel, where its
-    /// platform can: false where the chat has to say it.
-    pub(super) fn show_waiting(&mut self, update: &Incoming) -> Result<bool> {
-        let Some(message) = update.message_id.as_deref() else {
-            return Ok(false);
-        };
-        let marked = self
-            .effect()?
-            .input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            )
-            .unwrap_or(false);
-        let _ = self
-            .effect()?
-            .input_cancellable(&update.destination, message);
-        Ok(marked)
-    }
-
     pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
         let held = self
             .held_prompts
@@ -730,13 +710,13 @@ impl Router {
             .updates
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
-        self.show_waiting(update)?;
+        self.show_held(update)?;
         Ok(())
     }
 
-    /// Takes the owner's message out of the queue held for its agent, when
-    /// it waits there; true when it did. A resumed agent's first prompt,
-    /// whose submission may be under way, stays.
+    /// Takes the owner's message out of the queue held for its agent, or from
+    /// behind a send still on its way, when it waits there; true when it did.
+    /// A resumed agent's first prompt, whose submission may be under way, stays.
     pub(super) fn cancel_held(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let Some((key, place)) = self.held_prompts.iter().find_map(|(key, held)| {
             held.updates
@@ -747,7 +727,7 @@ impl Router {
                 })
                 .map(|place| (key.clone(), place))
         }) else {
-            return Ok(false);
+            return self.cancel_behind(destination, message);
         };
         let sequence = self.held_prompts[&key].updates[place].sequence;
         let submitting = self.state.topics.iter().any(|topic| {
@@ -763,14 +743,48 @@ impl Router {
         if empty {
             self.held_prompts.remove(&key);
         }
-        for receipt in &mut self.state.held_inputs {
-            if receipt.conversation_key == key {
-                receipt.sequences.retain(|held| *held != sequence);
-            }
+        self.release_held_input(&key, sequence);
+        self.save()?;
+        Ok(true)
+    }
+
+    /// [`Self::cancel_held`] for a message being transcribed, whose
+    /// transcription stops, or one behind its chat's send, which is on its way
+    /// off this thread or being transcribed.
+    fn cancel_behind(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let heard = self.spoken.iter_mut().find(|send| {
+            send.job.is_some()
+                && send.update.destination == *destination
+                && send.update.message_id.as_deref() == Some(message)
+        });
+        if let Some(send) = heard {
+            // It stays, settled, for the input that waits behind it.
+            send.job = None;
+            let sequence = send.update.sequence;
+            self.state.spoken.retain(|receipt| {
+                receipt.destination != *destination || receipt.sequence != sequence
+            });
+            self.save()?;
+            return Ok(true);
         }
-        self.state
-            .held_inputs
-            .retain(|receipt| !receipt.sequences.is_empty());
+        let sending = self
+            .sending
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let cancelled = sending.chain(spoken).find_map(|(key, held)| {
+            let place = held.iter().position(|update| {
+                update.destination == *destination && update.message_id.as_deref() == Some(message)
+            })?;
+            Some((key.clone(), held.remove(place)?.sequence))
+        });
+        let Some((key, sequence)) = cancelled else {
+            return Ok(false);
+        };
+        self.release_held_input(&key, sequence);
         self.save()?;
         Ok(true)
     }
@@ -1003,6 +1017,7 @@ impl Router {
                     result = Ok(());
                 }
             }
+            self.settle_held(&key, &update);
             if !held.updates.is_empty() {
                 // Held again behind a new question: the rest wait after it.
                 match self.held_prompts.get_mut(&key) {

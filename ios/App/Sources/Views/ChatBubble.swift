@@ -112,7 +112,8 @@ enum ChatBubble {
 
     /// One part of a row's content, top to bottom.
     enum Part {
-        case kicker(NSAttributedString)
+        /// A small heading, and what VoiceOver says for it when not its text.
+        case kicker(NSAttributedString, spoken: String? = nil)
         case text(NSAttributedString, top: CGFloat)
         /// Text on at most so many lines.
         case lines(NSAttributedString, Int)
@@ -229,14 +230,12 @@ enum ChatBubble {
         return content
     }
 
-    /// UIKit's `NSKernAttributeName` for Apple and `isim`.
-    private static let kern: NSAttributedString.Key = {
-        #if !(targetEnvironment(simulator) && arch(x86_64))
-            .kern
-        #else
-            NSAttributedString.Key("NSKern")
-        #endif
-    }()
+    /// An empty stretch in a line of text. Never a letter's kern: UIKit adds that after the letter, isim before it.
+    @MainActor private static func gap(_ width: CGFloat) -> NSAttributedString {
+        let attachment = NSTextAttachment(image: UIImage())
+        attachment.bounds = CGRect(x: 0, y: 0, width: width, height: 1)
+        return NSAttributedString(attachment: attachment)
+    }
 
     @MainActor private static func uiColor(_ color: Color, dark: Bool) -> UIColor {
         var env = EnvironmentValues()
@@ -480,9 +479,9 @@ enum ChatBubble {
     /// `ProgressHeading`: the word, 6 points, then the figures.
     @MainActor private static func heading(_ done: UInt32, _ total: UInt32) -> Part {
         let heading = NSMutableAttributedString(string: "Progress", attributes: [.font: kickerFont, .foregroundColor: Quiet.mutedUI])
-        heading.addAttribute(kern, value: 6, range: NSRange(location: heading.length - 1, length: 1))
+        heading.append(gap(6))
         heading.append(NSAttributedString(string: "\(done)/\(total)", attributes: [.font: timeFont, .foregroundColor: Quiet.mutedUI]))
-        return .kicker(heading)
+        return .kicker(heading, spoken: "Progress \(done) of \(total)")
     }
 
     /// A plan's items as `ProgressItemRow` draws them, under their phases' names when there are several.
@@ -518,7 +517,7 @@ enum ChatBubble {
         func title(_ icon: String, _ words: String) -> NSAttributedString {
             let footnote = UIFont.preferredFont(forTextStyle: .footnote)
             let line = NSMutableAttributedString(attributedString: symbol(icon, .preferredFont(forTextStyle: .caption2), Quiet.mutedUI, dark: row.dark))
-            line.append(NSAttributedString(string: " ", attributes: [.font: footnote, kern: 4 - (" " as NSString).size(withAttributes: [.font: footnote]).width]))
+            line.append(gap(4))
             line.append(NSAttributedString(string: words, attributes: [.font: footnote, .foregroundColor: Quiet.mutedUI]))
             return line
         }
@@ -630,7 +629,7 @@ enum ChatBubble {
         let color = Quiet.ink2UI
         let font = UIFont.second(.medium)
         let line = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
-        line.addAttribute(kern, value: 4, range: NSRange(location: line.length - 1, length: 1))
+        line.append(gap(4))
         let caption = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
         line.append(symbol(expand ? "chevron.down" : "chevron.up", caption, color, dark: dark))
         return line
