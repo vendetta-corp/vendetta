@@ -627,8 +627,10 @@ fn catch_up() -> Value {
 
 #[test]
 fn client_fixtures_are_current() {
-    let directory =
-        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../fixtures/app");
+    let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let directory = root.join("fixtures/app");
+    // The iPhone app's tests carry copies of some.
+    let copies = root.join("ios/App/Tests/Fixtures/app");
     let update = std::env::var_os("UPDATE_WIRE").is_some();
     for (name, fixture) in [
         ("sync", sync()),
@@ -651,18 +653,21 @@ fn client_fixtures_are_current() {
         ("approval", cards::approval()),
         ("secrets", cards::secrets()),
     ] {
-        let path = directory.join(format!("{name}.json"));
+        let file = format!("{name}.json");
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-        if update {
-            fs::create_dir_all(&directory).unwrap();
-            fs::write(&path, &expected).unwrap();
-        } else {
-            let current = fs::read_to_string(&path).unwrap_or_default();
-            assert!(
-                current == expected,
-                "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app fixtures",
-                path.display()
-            );
+        let copy = Some(copies.join(&file)).filter(|copy| copy.exists());
+        for path in std::iter::once(directory.join(&file)).chain(copy) {
+            if update {
+                fs::create_dir_all(&directory).unwrap();
+                fs::write(&path, &expected).unwrap();
+            } else {
+                let current = fs::read_to_string(&path).unwrap_or_default();
+                assert!(
+                    current == expected,
+                    "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app fixtures",
+                    path.display()
+                );
+            }
         }
     }
 }
