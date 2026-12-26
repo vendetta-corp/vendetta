@@ -118,34 +118,51 @@ impl Terminal {
         let stdout = tempfile::NamedTempFile::new().unwrap();
         let (_, name) = concat!(module_path!(), "::asks").split_once("::").unwrap();
         // Under a shell, as the owner's: the terminal outlives what it runs. One with job
-        // control is told by a line typed to end the job that was stopped.
-        let (flag, script) = match set.iter().any(|(name, _)| *name == "JOB") {
+        // control, which also takes its terminal's settings back, is told by a line typed to end
+        // the job that was stopped.
+        let (shell, flag, script) = match set.iter().any(|(name, _)| *name == "JOB") {
             true => (
+                "bash",
                 "-ic",
                 "\"$@\"; echo \"left $?\" >&2; read -r _; \
                  kill %1; kill -CONT %1; wait %1; echo \"ended $?\" >&2; read -r _",
             ),
-            false => ("-c", "\"$@\"; echo \"ended $?\" >&2; read -r _"),
+            false => ("sh", "-c", "\"$@\"; echo \"ended $?\" >&2; read -r _"),
         };
-        let mut command = Command::new("/bin/sh");
+        let other = set.iter().any(|(name, _)| *name == "OTHER");
+        let mut command = Command::new(shell);
         command
+            .args((shell == "bash").then_some("--norc"))
             .args([flag, script, "sh"])
             .arg(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture", "--test-threads=1"])
             .env_remove("TERM_PROGRAM")
             .env_remove("NO_COLOR")
-            .env_remove("ENV")
             .env("TERM", "xterm-256color")
             .env(CHILD, now)
             .envs(set.iter().copied())
             .stdin(slave.try_clone().unwrap())
-            .stdout(stdout.reopen().unwrap())
+            .stdout(match other {
+                true => std::process::Stdio::from(slave.try_clone().unwrap()),
+                false => stdout.reopen().unwrap().into(),
+            })
             .stderr(slave.try_clone().unwrap());
         // SAFETY: async-signal-safe calls alone.
         unsafe {
-            command.pre_exec(|| {
+            command.pre_exec(move || {
                 libc::setsid();
                 signals(libc::SIG_BLOCK);
+                if other {
+                    // The shell leads no session, or it would take the terminal for its own.
+                    let shell = libc::fork();
+                    if shell > 0 {
+                        // `spawn` waits for its pipe to close.
+                        (3..256).for_each(|fd| _ = libc::close(fd));
+                        libc::waitpid(shell, std::ptr::null_mut(), 0);
+                        libc::_exit(0);
+                    }
+                    return Ok(());
+                }
                 match libc::ioctl(0, libc::TIOCSCTTY as _, 0) {
                     0 => Ok(()),
                     _ => Err(std::io::Error::last_os_error()),
@@ -212,7 +229,13 @@ impl Terminal {
     /// Waits until the child has read all that was sent.
     fn until_read(&self) {
         let mut left = 1;
+        let start = std::time::Instant::now();
         while left > 0 {
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "nobody reads: {}",
+                self.contents()
+            );
             // SAFETY: writes the count of unread bytes.
             unsafe { libc::ioctl(self.slave.as_raw_fd(), libc::FIONREAD, &mut left) };
             std::thread::yield_now();
@@ -297,24 +320,46 @@ fn a_carriage_return_in_the_value_stays() {
 }
 
 #[test]
-fn a_byte_that_is_no_text_leaves_the_prompt_and_what_was_typed() {
-    let mut terminal = Terminal::new("one", 80, 24, &[]);
-    terminal.until_asked(1);
-    terminal.send(" two");
-    terminal.until_shown("? key1: one two\n[Some help]");
-    terminal.send(b"\xff");
-    terminal.until_shown("? key1: one two\n? key1: one two\n[Some help]");
-    terminal.send("!\r");
-    terminal.until_asked(2);
-    assert_eq!(terminal.answers(), [r#"Some("one two!")"#]);
+fn nothing_that_comes_with_a_byte_that_is_no_text_answers() {
+    let long = "b".repeat(3000);
+    let typed: &[&[u8]] = &[b" two\xff", b"!", b"\r"];
+    let whole = [b"\x1b[200~a\xff", long.as_bytes(), b"\rc\rd\r\x1b[201~"].concat();
+    // Its end mark arrives with the byte, or after it, or never.
+    let short: &[&[u8]] = &[b"\x1b[200~a\xffb\rc\r\x1b[201~", b"\r"];
+    let pieces: &[&[u8]] = &[
+        b"\x1b[200~a\xff",
+        long.as_bytes(),
+        b"\r",
+        b"c\r",
+        b"\x1b[201~",
+    ];
+    let bare: &[&[u8]] = &[b"\xe9\r", b"\x1b", b"c\x03\x1c\x1a\r", b"\r"];
+    let signals: &[&[u8]] = &[b"\xe9\r", b"\x03\x1c\x1a", b"\x04\r"];
+    for sent in [typed, &[&whole], short, pieces, bare, signals] {
+        let mut terminal = Terminal::new("one", 80, 40, &[]);
+        terminal.until_asked(1);
+        for piece in sent {
+            terminal.send(piece);
+            terminal.until_read();
+        }
+        terminal.until_shown("Ctrl+C goes on");
+        assert!(terminal.answers().is_empty());
+        terminal.send("\x03");
+        terminal.until_asked(2);
+        terminal.send("\r");
+        terminal.until_asked(3);
+        assert_eq!(terminal.answers(), ["None", r#"Some("one")"#]);
+    }
 }
 
 #[test]
 fn a_stopped_prompt_ends_at_the_first_signal() {
     let mut terminal = Terminal::new("one", 80, 24, &[("JOB", "1")]);
+    let before = settings(&terminal.slave);
     terminal.until_asked(1);
     terminal.send("\x1a");
     terminal.until_shown("left ");
+    assert_eq!(settings(&terminal.slave), before);
     terminal.send("\n");
     terminal.until_shown(&format!("ended {}", 128 + libc::SIGTERM));
 }
@@ -468,12 +513,19 @@ fn colours_are_the_other_prompts_and_none_under_no_color() {
 
 #[test]
 fn a_signal_that_ends_it_gives_the_terminal_back() {
-    for signal in [libc::SIGTERM, libc::SIGHUP] {
-        let mut terminal = Terminal::new("one", 80, 24, &[]);
+    // Also on a terminal that is not its session's, where stdout is on it too.
+    let (own, other): (&[_], &[_]) = (&[], &[("OTHER", "1")]);
+    for (signal, set) in [
+        (libc::SIGTERM, own),
+        (libc::SIGHUP, own),
+        (libc::SIGTERM, other),
+    ] {
+        let mut terminal = Terminal::new("one", 80, 24, set);
         let before = settings(&terminal.slave);
         terminal.until_asked(1);
         assert_ne!(settings(&terminal.slave), before);
-        let said = std::fs::read_to_string(terminal.stdout.path()).unwrap();
+        let mut said = std::fs::read_to_string(terminal.stdout.path()).unwrap();
+        said += &terminal.contents();
         let pid = said.lines().find_map(|line| line.split_once("PID "));
         let pid = pid.unwrap().1.parse().unwrap();
         // SAFETY: the prompt's process, which its shell has not waited for.
@@ -481,7 +533,7 @@ fn a_signal_that_ends_it_gives_the_terminal_back() {
         terminal.until_shown(&format!("ended {}", 128 + signal));
         // The help is gone, and what follows starts a line of its own.
         let contents = terminal.contents();
-        assert!(contents.starts_with("? key1: one\n"), "{contents}");
+        assert!(contents.contains("? key1: one\n"), "{contents}");
         assert!(!contents.contains(HELP), "{contents}");
         assert_eq!(settings(&terminal.slave), before);
         assert!(!terminal.screen.screen().bracketed_paste());

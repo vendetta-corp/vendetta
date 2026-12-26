@@ -78,7 +78,6 @@ pub(super) fn ask(
         problem: |text: &str| problem(&read(text)),
         wrong: RefCell::default(),
         answered: Cell::default(),
-        typed: RefCell::default(),
         left: left.clone(),
     }));
     for key in [KeyEvent::from('\x1b'), KeyEvent::ctrl('C')] {
@@ -95,12 +94,10 @@ pub(super) fn ask(
     let styled = format!("{} {title} ", painted(GREEN, "?"));
     let restored = Restored::on_a_signal()?;
     let prompt = (prompt, styled);
-    let mut line = editor.readline_with_initial(&prompt, (now, ""));
-    // A byte that is no UTF-8: asked again with what was typed, over the help.
-    while matches!(&line, Err(ReadlineError::Io(error)) if error.kind() == ErrorKind::InvalidData) {
-        eprint!("\x1b[J");
-        let typed = editor.helper().map(|field| field.typed.take());
-        line = editor.readline_with_initial(&prompt, (&typed.unwrap_or_default(), ""));
+    let line = editor.readline_with_initial(&prompt, (now, ""));
+    if matches!(&line, Err(ReadlineError::Io(error)) if error.kind() == ErrorKind::InvalidData) {
+        discard(title);
+        return Ok(None);
     }
     drop(restored);
     match line {
@@ -110,6 +107,31 @@ pub(super) fn ask(
         Err(ReadlineError::Interrupted | ReadlineError::Eof) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+/// After a byte that is no UTF-8, reads away all that comes until a Ctrl+C by itself. The rest
+/// of a paste has lost its marks, so its line breaks would answer the next prompt or run in
+/// the shell, and no wait tells when a slow one is over.
+fn discard(title: &str) {
+    let title = title.trim_end_matches(':');
+    let said = format!("# That is no UTF-8 text: {title} stays as it is.\n# Ctrl+C goes on");
+    let said = match std::env::var_os("NO_COLOR") {
+        Some(_) => said,
+        None => painted(RED, &said),
+    };
+    eprint!("\x1b[J{said}");
+    let mut bytes = [0; 4096];
+    loop {
+        match rustix::io::read(std::io::stdin(), &mut bytes) {
+            // A key pressed comes alone, one in a paste among others.
+            Ok(1) if bytes[0] == 3 => break,
+            // The terminal is gone.
+            Ok(0) => break,
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(_) => break,
+        }
+    }
+    eprintln!();
 }
 
 fn painted(colour: u8, text: &str) -> String {
@@ -143,8 +165,6 @@ struct Field<'a, P> {
     /// What was wrong with the last answer.
     wrong: RefCell<Option<String>>,
     answered: Cell<bool>,
-    /// The line as it was last drawn.
-    typed: RefCell<String>,
     left: Arc<AtomicBool>,
 }
 
@@ -182,8 +202,7 @@ impl Hint for Below {
 impl<P> Hinter for Field<'_, P> {
     type Hint = Below;
 
-    fn hint(&self, line: &str, _: usize, _: &Context<'_>) -> Option<Below> {
-        self.typed.replace(line.to_owned());
+    fn hint(&self, _: &str, _: usize, _: &Context<'_>) -> Option<Below> {
         Some(Below(self.plain()))
     }
 }
@@ -237,10 +256,16 @@ impl<P: Fn(&str) -> Option<String>> Helper for Field<'_, P> {}
 
 /// The terminal's settings before the prompt, for [`restore`]; null outside one.
 static BEFORE: AtomicPtr<libc::termios> = AtomicPtr::new(std::ptr::null_mut());
-const ENDING: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGHUP];
+/// SIGINT is `rustyline`'s own while it reads.
+const ENDING: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
 
-/// While it lives, a signal that ends this process first gives the terminal back as it was.
-struct Restored([libc::sighandler_t; 2]);
+/// While it lives, a signal that ends this process first gives the terminal back as it was,
+/// and what `rustyline` takes the terminal for between its prompts and [`discard`] is one
+/// where keys typed or pasted neither show nor send a signal.
+struct Restored {
+    before: libc::termios,
+    handlers: [libc::sighandler_t; 3],
+}
 
 impl Restored {
     fn on_a_signal() -> Result<Self> {
@@ -255,21 +280,34 @@ impl Restored {
         };
         BEFORE.store(Box::into_raw(Box::new(before)), Ordering::SeqCst);
         // SAFETY: `restore` calls only async-signal-safe functions.
-        Ok(Self(ENDING.map(|signal| unsafe {
+        let handlers = ENDING.map(|signal| unsafe {
             libc::signal(signal, restore as *const () as libc::sighandler_t)
-        })))
+        });
+        let restored = Self { before, handlers };
+        let mut quiet = before;
+        quiet.c_lflag &= !(libc::ICANON | libc::ISIG | libc::IEXTEN | libc::ECHO | libc::ECHONL);
+        quiet.c_iflag &= !libc::IXON;
+        (quiet.c_cc[libc::VMIN], quiet.c_cc[libc::VTIME]) = (1, 0);
+        set(&quiet);
+        Ok(restored)
     }
 }
 
 impl Drop for Restored {
     fn drop(&mut self) {
-        for (signal, handler) in ENDING.into_iter().zip(self.0) {
+        set(&self.before);
+        for (signal, handler) in ENDING.into_iter().zip(self.handlers) {
             // SAFETY: the handler this signal had.
             unsafe { libc::signal(signal, handler) };
         }
         // The settings stay allocated: a handler on another thread may still read them.
         BEFORE.store(std::ptr::null_mut(), Ordering::SeqCst);
     }
+}
+
+fn set(settings: &libc::termios) {
+    // SAFETY: reads settings this terminal gave.
+    unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, settings) };
 }
 
 extern "C" fn restore(signal: libc::c_int) {
@@ -280,7 +318,9 @@ extern "C" fn restore(signal: libc::c_int) {
     // held until this returns, then ends the process as it would have.
     unsafe {
         // In the background, after Ctrl+Z, the terminal is the shell's, and this would stop.
-        if !before.is_null() && libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() {
+        // There is no background (-1) on a terminal that is not the session's.
+        let front = libc::tcgetpgrp(libc::STDIN_FILENO);
+        if !before.is_null() && [-1, libc::getpgrp()].contains(&front) {
             libc::write(libc::STDERR_FILENO, LEAVE.as_ptr().cast(), LEAVE.len());
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, before);
         }
