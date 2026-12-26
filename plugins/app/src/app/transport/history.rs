@@ -323,10 +323,6 @@ impl App {
         entries: &[crate::HistoryEntry],
         mut media: HashMap<usize, Vec<wire::BlobRef>>,
     ) -> Vec<wire::Message> {
-        let ids = entries
-            .iter()
-            .map(|entry| history_id(entry.ts_ms, entry.key));
-        let judged = state.judge_again(topic, &ids.collect());
         let shown = state.shown_ids(topic);
         let entries = entries.iter().enumerate();
         let messages = entries
@@ -337,7 +333,6 @@ impl App {
             })
             .collect();
         let messages = state.unpaired(topic, messages);
-        state.judged(topic, judged);
         let held = state.messages.get(topic);
         let joined = |message: &wire::Message| {
             message.from == Sender::Owner
@@ -373,7 +368,17 @@ impl App {
             state.set_tail(topic);
         }
         let topic = Self::check(&state, destination)?;
-        let batch = self.lacking(&mut state, &topic, shown, media);
+        let ids = shown.iter().map(|entry| history_id(entry.ts_ms, entry.key));
+        let judged = state.judge_again(&topic, &ids.collect());
+        let mut batch = self.lacking(&mut state, &topic, shown, media);
+        // One the owner's message stood for until now shows again, also where an app said it holds
+        // it: by itself, once that message is told apart from it.
+        let freed = state.judged(&topic, judged);
+        let freed: Vec<_> = batch.extract_if(.., |m| freed.contains(&m.id)).collect();
+        for message in freed {
+            state.push_quiet(message.clone());
+            state.emit(json!({"type": "edit", "message": message}));
+        }
         // One frame for the whole backfill, so clients add it at once
         // instead of scrolling through it message by message.
         if !batch.is_empty() {

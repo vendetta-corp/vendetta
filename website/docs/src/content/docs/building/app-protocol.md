@@ -47,8 +47,9 @@ A `hello` with `live_diffs: false` gets no [live edits](#live-edits).
 A `hello` may list `known`, the messages the client holds, newest first, at most
 10,000, each as `CONVERSATION/MESSAGE`, where `CONVERSATION` is the chat's `fleet_key`,
 else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
-entry a live one stands for (`#ID+` for an agent's), and `KEY@MS` for another live one: a
-content key (`same`) and its time, `KEY@MS+` for an agent's. The snapshot and the histories
+entry a live one stands for (`#ID+` for an agent's, `#ID+LIVE` for the owner's message
+`LIVE`), and `KEY@MS` for another live one: a content key (`same`) and its time, `KEY@MS+`
+for an agent's. The snapshot and the histories
 read after it then leave out the transcript entries it holds, since the client keeps its own
 copy; the same words said again are another entry and still come. After a plugin restart, or
 a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.

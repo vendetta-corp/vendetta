@@ -896,7 +896,7 @@ fn each_live_message_takes_the_place_of_its_own_entry_alone() {
     let known = chat.known_keys(10);
     let named = |id: &str| known.iter().any(|line| line == &format!("t1/#{id}"));
     assert!(
-        named("40000500") && named("101000500") && named("130000500+"),
+        named("40000500") && named("101000500+100000000") && named("130000500+"),
         "{known:?}"
     );
 }

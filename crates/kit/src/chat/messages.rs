@@ -81,8 +81,8 @@ impl Chat {
 
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
-    /// history missing here. A transcript's entry goes by its ID, `#ID`, also where a live message
-    /// is known to show it; another live message by its content keys (`same`) and time,
+    /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is
+    /// known to show it and `#ID+LIVE` where the owner's message LIVE is; another live message by its content keys (`same`) and time,
     /// `KEY@MS`, a running turn's with a `+`.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
@@ -106,9 +106,13 @@ impl Chat {
                 let entries = m.history.then_some(m.id.as_str());
                 let entries: Vec<&str> = entries.into_iter().chain(m.copies.ids()).collect();
                 let live = entries.is_empty() || turn && !m.history;
-                // One a reply shows says nothing of the prompt before it.
-                let shown = !m.history && m.from == Sender::Agent;
-                let shown = if shown { "+" } else { "" };
+                // One a reply shows says nothing of the prompt before it; which prompt shows one
+                // is named, as the server may know better by now.
+                let shown = match (m.history, m.from) {
+                    (true, _) => String::new(),
+                    (false, Sender::Agent) => "+".to_owned(),
+                    (false, Sender::Owner) => format!("+{}", m.id),
+                };
                 let entries = entries.into_iter().map(|id| format!("#{id}{shown}"));
                 let mark = if turn { "+" } else { "" };
                 let same = m.same.iter().flatten().filter(|_| live);

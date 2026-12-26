@@ -22,9 +22,10 @@ pub(crate) struct Known {
 /// One conversation's.
 #[derive(Debug, Default)]
 struct Listed {
-    /// Transcript entries (`#ID`), and those a live reply shows (`#ID+`).
+    /// Transcript entries (`#ID`), and those a live message shows: a reply (`#ID+`), or the
+    /// owner's of that ID (`#ID+LIVE`).
     entries: HashSet<String>,
-    replies: HashSet<String>,
+    shown: HashMap<String, String>,
     /// Live messages, a content key each, with their time and whether they are a running turn's
     /// (`KEY@MS`, `KEY@MS+`).
     live: Vec<([String; 1], i64, bool)>,
@@ -42,10 +43,10 @@ impl Known {
             };
             let held = conversations.entry(conversation.to_owned()).or_default();
             if let Some(id) = message.strip_prefix('#') {
-                match id.strip_suffix('+') {
-                    Some(id) => held.replies.insert(id.to_owned()),
-                    None => held.entries.insert(id.to_owned()),
-                };
+                match id.split_once('+') {
+                    Some((id, live)) => drop(held.shown.insert(id.to_owned(), live.to_owned())),
+                    None => drop(held.entries.insert(id.to_owned())),
+                }
             } else if let Some((key, time)) = message.split_once('@') {
                 let (time, turn) = match time.strip_suffix('+') {
                     Some(time) => (time, true),
@@ -154,9 +155,18 @@ fn pair_with<'a>(
         .filter(|_| goes_on)
         .map_or(i64::MIN, |first| first.ts - EARLY_MS);
     let listed = |id: &str| known.entries.contains(id);
+    // Not one shown by a message of the owner's that was found to stand for another since.
+    let entry_of = |live: &str| {
+        let live = messages.iter().find(|message| message.id == live);
+        live.and_then(|message| message.copy_of.as_deref())
+    };
+    let shown = |id: &str| {
+        let live = known.shown.get(id);
+        live.is_some_and(|live| live.is_empty() || entry_of(live).is_none_or(|entry| entry == id))
+    };
     let entries = messages.iter().filter(|message| message.history);
     let (held, others): (Vec<&wire::Message>, Vec<&wire::Message>) =
-        entries.partition(|message| listed(&message.id) || known.replies.contains(&message.id));
+        entries.partition(|message| listed(&message.id) || shown(&message.id));
     overlap.held.extend(held.iter().map(|m| m.id.as_str()));
     // A live message here has its place taken by its own.
     let here = messages.iter().filter(|message| !message.history);

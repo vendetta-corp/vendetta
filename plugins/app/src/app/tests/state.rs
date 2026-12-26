@@ -235,6 +235,76 @@ fn a_page_tells_apart_the_same_words_the_device_shows_live() {
     assert!(same(held[0].ts - 20, &mut state));
 }
 
+/// A prompt sent right after a restart is first taken for the entry of the same words before it,
+/// as its own is not there yet. Once that is, the other shows again on every app, one that held
+/// it as it connected and one that was away.
+#[test]
+fn a_prompt_taken_for_the_one_before_gives_it_back() {
+    let entry = |text: &str, ts_ms: i64, key: u64| crate::HistoryEntry {
+        owner: true,
+        text: text.into(),
+        ts_ms,
+        key,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    for away in [false, true] {
+        let (directory, before, mut app) = hub();
+        let destination = topic(&mut app);
+        let now = crate::app_devices::now_ms();
+        let typed = entry("continue", now - 900, 1);
+        app.show_history(&destination, std::slice::from_ref(&typed))
+            .unwrap();
+        let mut phone = vendetta_kit::chat::Chat::new();
+        phone.apply(&before.lock().snapshot_json());
+        drop((app, before));
+
+        let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+        let mut app = App::with_hub(hub.clone(), Arc::new(AtomicBool::new(false)));
+        let chat = destination.thread.as_deref();
+        // The device connects, and gets what it lacks from then on.
+        let connect = |phone: &mut vendetta_kit::chat::Chat| {
+            let known = phone.known_keys(100).into_iter();
+            let known = Known::new(known, crate::app_devices::now_ms());
+            let state = hub.lock();
+            let snapshot = state.snapshot("d", wire::Features::default(), &known);
+            phone.apply(&wire::frame("snapshot", &snapshot));
+            (known, state.epoch.clone(), state.seq)
+        };
+        let told = |phone: &mut vendetta_kit::chat::Chat, since: &(Known, String, u64)| {
+            let state = hub.lock();
+            let events = state.events_after(&since.1, since.2).unwrap();
+            for event in state.without_known(events, &since.0) {
+                phone.apply(&serde_json::from_str(&event).unwrap());
+            }
+        };
+        let since = connect(&mut phone);
+        let id = (now * 1000).to_string();
+        let of = chat.map(str::to_owned);
+        let (from, text) = (Sender::Owner, "continue".into());
+        let mut own = wire::Message::new(id.clone(), of.clone(), from, now, wire::Kind::Text, text);
+        crate::app_wire::derive(&mut own);
+        hub.lock().push_message(own);
+        app.show_history(&destination, std::slice::from_ref(&typed))
+            .unwrap();
+        // As its agent takes it.
+        hub.lock().emit_edit(&of, &id);
+        told(&mut phone, &since);
+        assert_eq!(phone.list(chat.unwrap()).len(), 1);
+        let recorded = [typed, entry("continue", now + 40, 2)];
+        app.show_history(&destination, &recorded).unwrap();
+        match away {
+            true => drop(connect(&mut phone)),
+            false => told(&mut phone, &since),
+        }
+        let shown = phone.list(chat.unwrap()).iter().map(|message| message.ts);
+        assert_eq!(shown.collect::<Vec<_>>(), [now - 900, now], "away {away}");
+    }
+}
+
 #[test]
 fn a_message_shows_until_the_hub_restarts() {
     let (directory, _hub, mut app) = hub();

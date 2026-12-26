@@ -444,8 +444,14 @@ impl State {
         early
     }
 
-    /// Tells the apps which of those `judged` again stand for another entry now.
-    pub(super) fn judged(&mut self, topic: &Option<String>, judged: Vec<(String, String)>) {
+    /// Tells the apps which of those `judged` again stand for another entry now; the entries they
+    /// stood for before.
+    pub(super) fn judged(
+        &mut self,
+        topic: &Option<String>,
+        judged: Vec<(String, String)>,
+    ) -> HashSet<String> {
+        let mut freed = HashSet::new();
         for (id, before) in judged {
             let entry = self.copies.get(&id).and_then(|copies| copies.ids().next());
             let entry = entry.map(str::to_owned);
@@ -456,7 +462,9 @@ impl State {
                 message.copy_of = entry;
                 self.emit_edit(topic, &id);
             }
+            freed.insert(before);
         }
+        freed
     }
 
     /// Those of `entries`, a transcript's messages, that no live message of the chat stands
