@@ -373,8 +373,8 @@ impl Router {
         Some((format!("This chat's agent runs on {why}"), once))
     }
 
-    /// What a chat needs whose computer is not known ([`Self::unnamed`]): the
-    /// app's start looks for it, once every computer answers.
+    /// What a chat needs whose computer is not known ([`Self::unnamed`]): it goes on
+    /// by itself once every computer answers and one has it (`unnamed.rs`).
     pub(super) fn unnamed_sentence(&self) -> String {
         let Ok(listed) = self.control.call("list_workers", json!({})) else {
             return UNCHECKED_WORKER.into();
@@ -386,18 +386,22 @@ impl Router {
             .filter(|worker| worker["state"] != "linked")
             .filter_map(|worker| worker["name"].as_str())
             .collect();
-        if away.is_empty() {
-            return "Which computer this chat's agent runs on isn't known. Vendetta looks for it \
-                when it restarts on the coordinator. If this chat still says so then, no single \
-                computer has its conversation: start a new chat"
+        if !away.is_empty() {
+            return format!(
+                "Which computer this chat's agent runs on isn't known, and {} can't be asked. \
+                 This chat goes on by itself once each of them is back or removed from the \
+                 coordinator",
+                away.join(", ")
+            );
+        }
+        if self.looks_for_names() {
+            return "Vendetta is finding out which computer this chat's agent runs on. Try again \
+                in a minute"
                 .into();
         }
-        format!(
-            "Which computer this chat's agent runs on isn't known, and {} can't be asked. Bring \
-             each of them back or remove it from the coordinator, then restart Vendetta there, \
-             which looks for this chat's computer again",
-            away.join(", ")
-        )
+        "Which computer this chat's agent runs on isn't known: none has its conversation, or more \
+         than one. Start a new chat"
+            .into()
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {

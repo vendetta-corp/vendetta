@@ -1438,6 +1438,15 @@ pub trait Transport: Send {
     fn histories_waiting(&mut self, _waiting: &std::collections::HashSet<Destination>) {}
     /// A chat's conversation is in no worker's history any more.
     fn history_missing(&mut self, _destination: &Destination) {}
+    /// Chats that named no computer have their names now, and those `joined` went into others:
+    /// `bound` is what every chat is of.
+    fn chats_named(
+        &mut self,
+        _bound: &[crate::router::names::Bound],
+        _joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        Ok(())
+    }
     /// The agents just listed, once a tick, after each got its chat.
     fn agents_listed(&mut self, _agents: &[crate::router::Agent]) {}
     /// The chats still without their history that an app opened, the latest first.

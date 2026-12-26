@@ -875,7 +875,7 @@ impl Router {
     }
 
     /// What is held in memory of a conversation that no longer has a topic.
-    fn forget_conversation(&mut self, key: &str) {
+    pub(super) fn forget_conversation(&mut self, key: &str) {
         self.questions.remove(key);
         self.handles.remove(key);
         self.synced_titles.remove(key);

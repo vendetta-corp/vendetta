@@ -374,6 +374,10 @@ impl Router {
         self.answered_approvals
             .retain(|key| agents.iter().any(|agent| &agent.process_key == key));
         let mut failed = false;
+        if let Err(error) = self.settle_unnamed(agents) {
+            eprintln!("Chats without a computer: {error:#}");
+            failed = true;
+        }
         for index in 0..self.state.topics.len() {
             if matches!(
                 self.state.topics[index].pending,
@@ -387,7 +391,10 @@ impl Router {
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key) {
+            if !unique(agents, agent)
+                || self.deletion_names(&agent.conversation_key)
+                || self.awaits_name(agent)
+            {
                 continue;
             }
             let key = agent.conversation_key.clone();
