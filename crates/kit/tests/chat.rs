@@ -1192,7 +1192,8 @@ fn what_came_of_an_unread_chat_bounds_no_gap() {
     };
     let own = || said("owner", "Own", 500, false);
     let prompt = || said("owner", "Prompt", 500, true);
-    let ways: [(&str, &dyn Fn(&mut Chat)); 4] = [
+    type Came<'a> = &'a dyn Fn(&mut Chat);
+    let ways: [(&str, Came); 4] = [
         ("snapshot", &|chat| {
             let mut frame = unread(restarted("e2", &[own()]));
             frame["joined"] = json!(["t1"]);
@@ -1230,4 +1231,27 @@ fn what_came_of_an_unread_chat_bounds_no_gap() {
         assert_eq!(on, ["400000500"], "{way}");
         assert!(asks(&chat.apply(&page("400000500", 1))).is_empty(), "{way}");
     }
+}
+
+/// An app new to a chat still unread is shown the newest of a burst of prompts with a reply: what
+/// came between them, and before, is asked for once the rest is read.
+#[test]
+fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
+    let mut chat = Chat::new();
+    let messages = [
+        said("agent", "First", 1, true),
+        said("owner", "Prompt 46", 546, true),
+        said("owner", "Prompt 47", 547, true),
+        said("agent", "Answer 3", 600, false),
+    ];
+    let mut frame = restarted("e1", &messages);
+    frame["topics"][0]["history"] = json!("retrying");
+    frame["older"] = json!(["t1"]);
+    chat.apply(&frame);
+    let mut back = restarted("e1", &[said("agent", "Answer 47", 900, false)]);
+    back["older"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["900000000"]);
+    let page = json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "900000000", "messages": [said("agent", "Answer 14", 514, true)], "more": true});
+    assert_eq!(asks(&chat.apply(&page)), ["514000500"]);
 }
