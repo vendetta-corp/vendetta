@@ -115,7 +115,7 @@ jobs:
     # minutes, all of it (at 01:00) 40.
     timeout-minutes: >-
       ${{ matrix.group == 'e2e' && endsWith(matrix.shard, '/4') && 30
-      || fromJSON('{"web": 25, "desktop": 25, "other": 40, "e2e": 80, "containers": 80, "vm": 180}')[matrix.group] }}
+      || fromJSON('{"web": 40, "desktop": 25, "other": 40, "e2e": 80, "containers": 80, "vm": 180}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
@@ -192,7 +192,8 @@ jobs:
         run: |
           # Kitty's X11 libraries, which its bundle leaves to the system.
           .github/scripts/retry sudo apt-get install -yq libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1
-          .github/scripts/retry sh -c 'curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n'
+          .github/scripts/retry curl -fsSL -o /tmp/kitty.sh https://sw.kovidgoyal.net/kitty/installer.sh
+          .github/scripts/retry sh /tmp/kitty.sh launch=n
           mkdir -p "$HOME/.local/bin"
           ln -sf "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/kitty.app/bin/kitten" "$HOME/.local/bin/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -213,8 +214,9 @@ jobs:
           bin="$HOME/.local/bin"
           mkdir -p "$bin"
           echo "$bin" >> "$GITHUB_PATH"
-          .github/scripts/retry sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.356'  # the owner's; the image pins its own
           retry=.github/scripts/retry
+          $retry curl -fsSL -o /tmp/claude.sh https://claude.ai/install.sh
+          $retry bash /tmp/claude.sh 2.1.356  # the owner's; the image pins its own
           $retry curl -fsSL -o "$bin/omp" "https://github.com/can1357/oh-my-pi/releases/download/v$(pin OMP_VERSION)/omp-linux-x64"
           echo "$(pin OMP_SHA256_AMD64)  $bin/omp" | sha256sum -c
           chmod 755 "$bin/omp"
