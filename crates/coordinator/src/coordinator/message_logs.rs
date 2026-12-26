@@ -20,7 +20,8 @@ use std::{
 use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Room, Watch};
 use vendetta_protocol::{conversation_identity, rpc::teams::AgentDeleted, worker_identity};
 
-/// Below this much free no rows and files are taken, so the coordinator's own state still fits.
+/// Below this much free no rows and files are taken, so the coordinator's own state still fits; and
+/// below twice this no session files, so that the messages go on longest.
 /// Each copy sets a little aside for deleting.
 const ROOM: Room = Room {
     accept: 2_000_000_000,
@@ -106,7 +107,16 @@ impl MessageLogs {
         let mut open = lock(&open);
         let copied = match &mut *open {
             Some(copied) => copied,
-            none => none.insert(Copied::open(&self.folder.join(worker), self.room)?),
+            none => {
+                let copied = none.insert(Copied::open(&self.folder.join(worker), self.room)?);
+                if copied.short > 0 {
+                    eprintln!(
+                        "Coordinator: {} session files in worker {worker}'s copy were not whole; what is missing is asked for again",
+                        copied.short
+                    );
+                }
+                copied
+            }
         };
         let done = work(copied);
         if let Err(error) = &done

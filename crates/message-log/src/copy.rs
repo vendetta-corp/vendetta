@@ -70,6 +70,8 @@ pub struct Copied {
     room: Room,
     /// Files that rows name and whose bytes are not here, by size.
     missing: BTreeMap<String, u64>,
+    /// Session files that were not all there when it was opened.
+    pub short: usize,
 }
 
 impl Copied {
@@ -84,8 +86,9 @@ impl Copied {
     }
 
     fn open_no(folder: &Path, no: u32, room: Room) -> Result<Self> {
-        let now = Log::open(&folder.join(no.to_string()), room)?;
+        let mut now = Log::open(&folder.join(no.to_string()), room)?;
         prepare(&now)?;
+        let short = sessions::check(&mut now)?;
         sessions::sweep(&now)?;
         let mut missing = BTreeMap::new();
         {
@@ -104,6 +107,7 @@ impl Copied {
             no,
             room,
             missing,
+            short,
         })
     }
 

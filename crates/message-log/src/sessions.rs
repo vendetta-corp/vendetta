@@ -122,7 +122,8 @@ impl Copied {
 
     /// Puts `piece` at `from` in a file of `chat`, which ends there from now on: what was after it
     /// goes. With `modified` that was the last. A place that is no piece's end, or a piece that is
-    /// not what its hash says, is [`Error::NotNext`]; with too little room no piece is taken.
+    /// not what its hash says, is [`Error::NotNext`]; with too little room no piece is taken. A
+    /// packed file that is not all there is [`Error::Damaged`], until [`check`] at the next open.
     pub fn put_session(
         &mut self,
         chat: &str,
@@ -143,12 +144,18 @@ impl Copied {
             .optional()?;
         let bytes = match piece {
             Some(piece) => {
-                log.disk.accepts()?;
+                log.disk.accepts_files()?;
                 let bytes = unpack(piece.packed).filter(|bytes| hash(bytes) == piece.hash);
                 Some(bytes.ok_or(Error::NotNext)?.len() as i64)
             }
             None => None,
         };
+        if let Some((no, _, packed)) = known
+            && from > 0
+            && stored(log, no)? < packed
+        {
+            return Err(Error::Damaged);
+        }
         let (no, mut packed) = match known {
             Some((no, size, packed)) if size == from => (no, packed),
             Some((no, size, _)) if from < size => (no, cut(log, no, from)?),
@@ -289,6 +296,49 @@ fn cut(log: &mut Log, no: i64, from: i64) -> Result<i64> {
         Err(error) => return Err(error.into()),
     }
     Ok(packed)
+}
+
+/// How long the packed file `no` is.
+fn stored(log: &Log, no: i64) -> Result<i64> {
+    match fs::metadata(folder(log).join(no.to_string())) {
+        Ok(file) => Ok(file.len().cast_signed()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Leaves of each file the pieces that are there, and none of one that is gone, as after a backup
+/// was put back: its home sends the rest again. How many files that were.
+pub(crate) fn check(log: &mut Log) -> Result<usize> {
+    let all: Vec<(i64, i64)> = log
+        .db
+        .prepare("SELECT no, packed FROM session")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut short = 0;
+    for (no, packed) in all {
+        let stored = stored(log, no)?;
+        if stored >= packed {
+            continue;
+        }
+        short += 1;
+        let missing: Option<i64> = log
+            .db
+            .query_row(
+                "SELECT start FROM (SELECT start, sum(packed) OVER (ORDER BY start) AS upto
+                                    FROM session_piece WHERE session = ?1)
+                 WHERE upto > ?2 ORDER BY start LIMIT 1",
+                [no, stored],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let from = missing.unwrap_or(0);
+        cut(log, no, from)?;
+        if from == 0 {
+            log.db.execute("DELETE FROM session WHERE no = ?1", [no])?;
+        }
+    }
+    Ok(short)
 }
 
 fn folder(log: &Log) -> PathBuf {

@@ -165,3 +165,69 @@ fn a_chat_s_files_go_with_it_from_every_copy_and_on_a_full_disk() {
     desk.reopen(SMALL);
     assert!(!left.exists());
 }
+
+#[test]
+fn what_is_missing_of_a_stored_file_is_asked_for_again() {
+    let mut desk = desk();
+    let put_all = |desk: &mut Desk| {
+        desk.put("a", 0, b"first ", None).unwrap();
+        desk.put("a", 6, b"second ", None).unwrap();
+        desk.put("a", 13, b"third", Some(7)).unwrap();
+        desk.put("b", 0, b"whole", Some(1)).unwrap();
+    };
+    put_all(&mut desk);
+    let folder = desk.folder.path().join("copy/1/sessions");
+    let cut_short = |by: u64| {
+        let one = (fs::read_dir(&folder).unwrap().flatten())
+            .find(|file| file.file_name() == "1")
+            .unwrap();
+        let file = fs::File::options().write(true).open(one.path()).unwrap();
+        file.set_len(file.metadata().unwrap().len() - by).unwrap();
+    };
+    // A byte too short: open, it takes nothing after it; opened again, the last piece is missing.
+    cut_short(1);
+    for from in [6, 18] {
+        let put = desk.put("a", from, b"more", None);
+        assert!(matches!(put, Err(Error::Damaged)));
+    }
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.short, 1);
+    let file = &desk.copy.session_files("a").unwrap()[0];
+    assert_eq!((file.size, file.modified), (13, None));
+    assert_eq!(desk.read(), b"first second ");
+    let whole = &desk.copy.session_files("b").unwrap()[0];
+    assert_eq!((whole.size, whole.modified), (5, Some(1)));
+    desk.put("a", 13, b"third", Some(7)).unwrap();
+    assert_eq!(desk.read(), b"first second third");
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.short, 0);
+
+    // One is gone, then the whole folder.
+    fs::remove_file(folder.join("1")).unwrap();
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.session_files("a").unwrap(), []);
+    assert_eq!(desk.copy.session_files("b").unwrap().len(), 1);
+    fs::remove_dir_all(&folder).unwrap();
+    let put = desk.put("b", 5, b"more", None);
+    assert!(matches!(put, Err(Error::Damaged)));
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.session_files("b").unwrap(), []);
+    let put = desk.put("b", 5, b"more", None);
+    assert!(matches!(put, Err(Error::NotNext)));
+    put_all(&mut desk);
+    assert_eq!(desk.read(), b"first second third");
+}
+
+#[test]
+fn files_leave_the_last_room_to_the_messages() {
+    let mut desk = desk();
+    let disk = rustix::fs::statvfs(desk.folder.path()).unwrap();
+    let free = disk.f_bavail * disk.f_frsize;
+    desk.reopen(Room {
+        accept: free / 4 * 3,
+        delete: 0,
+    });
+    let put = desk.put("a", 0, b"x", None);
+    assert!(matches!(put, Err(Error::DiskFull)));
+    assert!(!desk.copy.answer().unwrap().full);
+}
