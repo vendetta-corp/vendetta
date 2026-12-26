@@ -143,14 +143,22 @@ pub(in super::super) struct Calls {
 }
 
 impl Calls {
-    /// Whether `call` waits for none before it, among those running.
-    fn free(&self, call: &Waiting) -> bool {
-        let lane = call.lane.as_ref();
-        (!call.change || self.changing < MAX_CHANGES)
-            && lane.is_none_or(|lane| !self.busy.contains(&lane.of))
+    /// Whether `call` may run now, `earlier` waiting before it: there is a place for it, and none
+    /// of its lane that it goes after runs or waits.
+    fn may_run<'a>(&self, call: &Waiting, mut earlier: impl Iterator<Item = &'a Waiting>) -> bool {
+        let holds = |lane: &Lane, waiting: &Waiting| {
+            let before = waiting.lane.as_ref();
+            before.is_some_and(|before| before.holds && before.of == lane.of)
+        };
+        self.running < MAX_CALLS
+            && (!call.change || self.changing < MAX_CHANGES)
+            && call.lane.as_ref().is_none_or(|lane| {
+                !self.busy.contains(&lane.of) && !earlier.any(|waiting| holds(lane, waiting))
+            })
     }
 
     fn begin(&mut self, call: &Waiting) {
+        self.running += 1;
         self.changing += usize::from(call.change);
         if let Some(Lane { of, holds: true }) = &call.lane {
             self.busy.insert(of.clone());
@@ -158,6 +166,7 @@ impl Calls {
     }
 
     fn end(&mut self, lane: Option<&Lane>, change: bool) {
+        self.running -= 1;
         self.changing -= usize::from(change);
         if let Some(Lane { of, holds: true }) = lane {
             self.busy.remove(of);
@@ -170,9 +179,11 @@ impl Calls {
             .retain(|waiting| waiting.change || waiting.connection != connection);
     }
 
-    /// The next call that waits for none before it.
+    /// The first waiting call that may run now, begun.
     fn next(&mut self) -> Option<Waiting> {
-        let place = self.waiting.iter().position(|call| self.free(call))?;
+        let mut places = self.waiting.iter().enumerate();
+        let (place, _) =
+            places.find(|(place, call)| self.may_run(call, self.waiting.iter().take(*place)))?;
         let next = self.waiting.remove(place)?;
         self.begin(&next);
         Some(next)
@@ -219,7 +230,7 @@ pub(in super::super) fn spawn_in(
         call: Box::new(work),
     };
     let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-    if calls.running >= MAX_CALLS || !calls.free(&waiting) {
+    if !calls.may_run(&waiting, calls.waiting.iter()) {
         let mine = calls
             .waiting
             .iter()
@@ -231,25 +242,34 @@ pub(in super::super) fn spawn_in(
         calls.waiting.push_back(waiting);
         return Ok(());
     }
-    calls.running += 1;
     calls.begin(&waiting);
-    drop(calls);
-    let lane = waiting.lane.clone();
-    let worker = shared.clone();
-    let spawned = thread::Builder::new()
-        .name("app-call".into())
-        .spawn(move || run_calls(&worker, waiting));
-    if spawned.is_err() {
-        let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-        calls.running -= 1;
-        calls.end(lane.as_ref(), change);
+    if let Err(waiting) = start(shared, waiting) {
+        calls.end(waiting.lane.as_ref(), change);
         bail!("Could not start the request");
     }
     Ok(())
 }
 
-/// Runs a call, then each waiting one in turn, until none can run.
-fn run_calls(shared: &Shared, first: Waiting) {
+/// Runs `call`, which has begun, on a thread of its own; back where there is none to be had.
+fn start(shared: &Arc<Shared>, call: Waiting) -> Result<(), Waiting> {
+    let worker = shared.clone();
+    let (give, given) = std::sync::mpsc::sync_channel(1);
+    let spawned = thread::Builder::new()
+        .name("app-call".into())
+        .spawn(move || {
+            if let Ok(call) = given.recv() {
+                run_calls(&worker, call);
+            }
+        });
+    match spawned {
+        Ok(_) => give.send(call).map_err(|unsent| unsent.0),
+        Err(_) => Err(call),
+    }
+}
+
+/// Runs a call, then a waiting one in turn, until none may run. As one ends, every other that
+/// may run now starts beside it: several can have waited for that one alone.
+fn run_calls(shared: &Arc<Shared>, first: Waiting) {
     let mut next = Some(first);
     while let Some(Waiting {
         connection,
@@ -270,8 +290,13 @@ fn run_calls(shared: &Shared, first: Waiting) {
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
         calls.end(lane.as_ref(), change);
         next = calls.next();
-        if next.is_none() {
-            calls.running -= 1;
+        while let Some(more) = calls.next() {
+            if let Err(more) = start(shared, more) {
+                // First in turn when the next call ends.
+                calls.end(more.lane.as_ref(), more.change);
+                calls.waiting.push_front(more);
+                break;
+            }
         }
     }
 }
@@ -471,8 +496,35 @@ pub(in super::super) fn spawn_narration(
 }
 
 #[cfg(test)]
-mod tool_read_tests {
+mod tests {
     use super::*;
+
+    /// Whatever keeps an earlier change of a device waiting, one made later does not go first.
+    #[test]
+    fn a_change_waits_behind_those_of_its_lane_that_still_wait() {
+        let change = |lane: Lane| Waiting {
+            connection: 1,
+            lane: Some(lane),
+            change: true,
+            call: Box::new(|_| Value::Null),
+        };
+        let mut calls = Calls::default();
+        calls.waiting.push_back(change(Lane::behind("phone")));
+        calls.waiting.push_back(change(Lane::of("phone")));
+        let may_run =
+            |calls: &Calls, lane: Lane| calls.may_run(&change(lane), calls.waiting.iter());
+        assert!(!may_run(&calls, Lane::of("phone")));
+        assert!(!may_run(&calls, Lane::behind("phone")));
+        assert!(may_run(&calls, Lane::of("tablet")));
+
+        // Those that wait may: the run holds up none, and each other one holds up the next.
+        calls.waiting.push_back(change(Lane::of("phone")));
+        let begun = |calls: &mut Calls| calls.next().map(|call| call.lane.unwrap().holds);
+        assert_eq!(begun(&mut calls), Some(false));
+        assert_eq!(begun(&mut calls), Some(true));
+        assert_eq!(begun(&mut calls), None);
+        assert_eq!((calls.running, calls.waiting.len()), (2, 1));
+    }
 
     #[test]
     fn a_burst_of_tool_reads_is_held_to_a_few_at_once() {

@@ -1387,9 +1387,9 @@ changes never take every place, so reads go on;
 only when too many already wait (128 in all, 32 from one connection) is one refused with
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a
 change for the person to retry. One device's changes run one after another, in the order they
-came; a schedule's manual run goes after them and holds up none. What starts, stops, or
-interrupts an agent waits for none of them, and a restart, a deletion, or a new model only for
-those before it to the same agent.
+came; a schedule's manual run goes after those before it, and those after it do not wait for
+it. What starts, stops, or interrupts an agent waits for none of them, and a restart, a
+deletion, or a new model only for those before it to the same agent.
 
 A request the worker refuses for a sandbox (see [Sandboxes](sandboxes.md))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
