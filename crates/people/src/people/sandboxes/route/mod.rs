@@ -134,6 +134,35 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
     BOUNDS.timeout(method, args)
 }
 
+/// The page the host names `named`, read in its sandbox; the copy a reply left
+/// here, said to be one, while the sandbox cannot say how the page is.
+pub(super) fn read_page(
+    link: &Link,
+    named: String,
+    read: wire::ReadPage,
+) -> Result<wire::PageFile> {
+    let within = timeout("read_page", &Value::Null);
+    match link.call("read_page", serde_json::to_value(read)?, within) {
+        Ok(page) => Ok(wire::PageFile {
+            page: named,
+            ..serde_json::from_value(page)?
+        }),
+        Err(error) if vendetta_protocol_rt::unanswered(&error) => match super::inside::page(&named)
+        {
+            Ok(data) => Ok(wire::PageFile {
+                page: named,
+                data,
+                copy: true,
+            }),
+            Err(_) if vendetta_protocol_rt::uncertain(&error) => {
+                bail!("sandbox_unreachable: {} did not answer", link.sandbox.name)
+            }
+            Err(_) => Err(error),
+        },
+        Err(answer) => Err(answer),
+    }
+}
+
 /// Routes one call, or `None` for the host to answer alone.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
@@ -194,16 +223,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
-            match link.call(name, serde_json::to_value(read)?, timeout(name, args)) {
-                Ok(page) => {
-                    let mut page: wire::PageFile = serde_json::from_value(page)?;
-                    page.page = named;
-                    Ok(serde_json::to_value(page)?)
-                }
-                // The copy a reply left here is still the host's to show.
-                Err(_) if super::inside::page(&named).is_ok() => return Ok(None),
-                Err(error) => Err(error),
-            }
+            Ok(serde_json::to_value(read_page(&link, named, read)?)?)
         }
         "plan_history_deletion" => {
             if needs_sandbox(control, args) {

@@ -18,7 +18,13 @@ use std::{
 };
 use vendetta_protocol::{
     Event, Frame, Harnesses, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic,
-    WORKER_STARTING, Welcome, deadline, read_frame_within, rpc, starting_limit,
+    WORKER_STARTING, Welcome, deadline, read_frame_within,
+    rpc::{
+        self,
+        coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN},
+        projects::refusals::WORKER_UNREACHABLE,
+    },
+    starting_limit,
 };
 
 /// The connection ended or timed out after a request was written, so the core
@@ -48,6 +54,28 @@ impl std::error::Error for Answered {}
 
 pub fn uncertain(error: &anyhow::Error) -> bool {
     error.downcast_ref::<Uncertain>().is_some()
+}
+
+/// What a refusal starts with when the place asked was not reached, or was and
+/// did not answer.
+const UNANSWERED: &[&str] = &[
+    "coordinator_busy",
+    COORDINATOR_UNREACHABLE,
+    "sandbox_busy",
+    "sandbox_stopped",
+    "sandbox_unreachable",
+    "sandbox_updating",
+    WORKER_STARTING,
+    WORKER_UNCERTAIN,
+    WORKER_UNREACHABLE,
+];
+
+/// Whether a read failed for want of an answer from where it was asked: any
+/// other error is that place's answer.
+pub fn unanswered(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    let code = text.split(':').next().unwrap_or_default();
+    uncertain(error) || UNANSWERED.contains(&code)
 }
 
 /// Whether the worker answered that it only just started ([`WORKER_STARTING`]).

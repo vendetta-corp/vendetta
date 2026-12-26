@@ -157,7 +157,7 @@ export function App() {
       <>
         <CommandScreen narrow={narrow} />
         {inspection && <InspectionDialog />}
-        {linkedPage && <PageViewer key={linkedPage.blob} page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }} topic={linkedPage.topic} title={linkedPage.title} onClose={() => store.closeLinkedPage()} />}
+        {linkedPage && <PageViewer key={linkedPage.blob} page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }} topic={linkedPage.topic} title={linkedPage.title} note={linkedPage.note} onClose={() => store.closeLinkedPage()} />}
         <Toast />
         <MediaViewerHost />
         <AlertBanner />
@@ -208,6 +208,7 @@ export function App() {
           page={{ id: linkedPage.blob, fileName: `${linkedPage.name}.html` }}
           topic={linkedPage.topic}
           title={linkedPage.title}
+          note={linkedPage.note}
           onClose={() => store.closeLinkedPage()}
         />
       )}

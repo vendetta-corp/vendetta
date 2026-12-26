@@ -523,7 +523,7 @@ describe("pages", () => {
     expect(sent[0]).toMatchObject({ type: "page", action: "open", args: { page: "2026-10-31-log" } });
     receive({ type: "page_result", request: sent[0].request, ok: true, data: { blob: "b9", title: "Training log", topic: "t7" } });
     expect(await opening).toBe(true);
-    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7" });
+    expect(store.linkedPage).toEqual({ name: "2026-10-31-log", blob: "b9", title: "Training log", topic: "t7", note: null });
     store.closeLinkedPage();
     const missing = store.openPageLink("gone");
     receive({ type: "page_result", request: sent[1].request, ok: false, message: "No page has that name" });
