@@ -437,7 +437,7 @@ impl Keeper {
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
         part::keep(&mut self.log, &chat, &path, part, &tied)?;
-        self.given_read(key, &tied)?;
+        self.given_read(key, &tied);
         if there.is_none()
             && let Some(target) = self.targets.get_mut(key)
         {

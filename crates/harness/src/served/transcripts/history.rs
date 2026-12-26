@@ -347,7 +347,7 @@ fn scan_history(
             }
         }
         // Prompts delivered mid-turn, inside a tool result, as typed ones are.
-        for (index, text) in provider.steered_prompts(&value).into_iter().enumerate() {
+        for (index, (text, _)) in provider.steered_prompts(&value).into_iter().enumerate() {
             shown.push(HistoryEntry {
                 owner: true,
                 text,
@@ -569,7 +569,8 @@ pub(super) fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
         _ => return None,
     };
     let text = text.trim();
-    (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
+    let context = text.starts_with('<') && !provider.is_given(value);
+    (!text.is_empty() && !context).then(|| text.to_owned())
 }
 
 fn truncate_history(text: &mut String) {

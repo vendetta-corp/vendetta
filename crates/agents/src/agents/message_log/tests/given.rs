@@ -211,7 +211,7 @@ fn a_row_waits_for_its_bridges_word_while_the_agent_runs() {
 }
 
 #[test]
-fn a_message_refused_or_dropped_says_so_and_one_passed_by_may_have_arrived() {
+fn a_message_refused_or_dropped_says_so_and_one_passed_by_waits_for_its_own_row() {
     let desk = Desk::new("log-given-refused");
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
@@ -232,17 +232,80 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_may_have_arrived() {
     keeper.follow_given().unwrap();
     desk.write(&[desk.prompt("row", "d", true)]);
     desk.read(&mut keeper);
-    let late = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+    let late = Instant::now()
+        .checked_sub(Duration::from_secs(60 * 60))
+        .unwrap();
     keeper.given.get_mut(&key()).unwrap().refused[0].1 = late;
     keeper.follow_given().unwrap();
-    let state = |id: &String| {
-        let all = messages(&keeper);
+    let state = |keeper: &Keeper, id: &String| {
+        let all = messages(keeper);
         all.iter().find(|row| row.1.as_ref() == Some(id)).unwrap().2
     };
-    assert_eq!(state(&refused), State::Refused);
-    assert_eq!(state(&dropped), State::Refused);
-    assert_eq!(state(&passed), State::MayHaveArrived);
-    assert_eq!(state(&last), State::Read);
+    assert_eq!(state(&keeper, &refused), State::Refused);
+    assert_eq!(state(&keeper, &dropped), State::Refused);
+    assert_eq!(state(&keeper, &passed), State::Given);
+    assert_eq!(state(&keeper, &last), State::Read);
+    // Its harness had it in a queue of its own, and stores it after a later one.
+    tell(&[(&passed, "queued", 0)], &[]);
+    desk.write(&[desk.prompt("queued", "c", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(state(&keeper, &passed), State::Read);
+    assert_eq!(messages(&keeper).len(), 4, "each is there once");
+    assert!(keeper.given.is_empty());
+}
+
+#[test]
+fn a_message_refused_as_the_worker_ends_never_went() {
+    let desk = Desk::new("log-given-refused-restart");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(false);
+    let id = give(&mut keeper, &agent, "words");
+    given::refused(&agent.0, &id, "words");
+    keeper.take_given().unwrap();
+    assert_eq!(messages(&keeper)[0].2, State::Waiting);
+    drop(keeper);
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    keeper.follow_given().unwrap();
+    assert_eq!(messages(&keeper), [(None, Some(id), State::Refused)]);
+}
+
+#[test]
+fn a_message_given_again_and_again_stays_one() {
+    let desk = Desk::new("log-given-often");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let first = give(&mut keeper, &agent, "words");
+    let mut last = first.clone();
+    for _ in 0..40 {
+        given::refused(&agent.0, &last, "words");
+        let next = give(&mut keeper, &agent, "words");
+        assert_ne!(next, last);
+        last = next;
+    }
+    assert_eq!(messages(&keeper), [(None, Some(first), State::Given)]);
+}
+
+#[test]
+fn a_joined_message_whose_agent_ended_untold_is_the_marked_part() {
+    let desk = Desk::new("log-given-joined-crash");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    *TOLD.lock().unwrap() = None;
+    let id = give(&mut keeper, &agent(false), "<b>words");
+    let steer = |text: &str| json!({"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")});
+    let result = json!({"type": "tool_result", "tool_use_id": "tool", "content": "ok"});
+    let blocks = [result, steer("words"), steer("<b>words\n"), steer("<tag>")];
+    let mut record = desk.record("result", "user", "", json!(blocks));
+    record["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+    desk.write(&[record]);
+    desk.read(&mut keeper);
+    let all = messages(&keeper);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!((&all[0].0, &all[0].1), (&Some(("result".into(), 0)), &None));
+    assert_eq!(all[1], read("result", 1, &id));
 }
 
 #[test]

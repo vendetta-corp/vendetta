@@ -39,6 +39,7 @@ TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
 CHECKED = 'SYNTHETIC CHECKED PROMPT for a command checked first'
 MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
+JOINED = 'The user sent a new message while you were working:\n'
 CHECKED_ID = 'toolu_owned_checked'
 CHECKED_COMMAND = 'python3 -c "print(12345)"'
 # A second Mod, named to load first and so run beneath Vendetta's, makes the check of that command ask this server, which
@@ -312,6 +313,8 @@ def main():
 
             log, copy = state / 'vendetta/log', root / 'log-copy'
 
+            marked = set()
+
             def logged():
                 # The worker holds the log alone, so a copy is read: one made while it writes may not open.
                 shutil.rmtree(copy, ignore_errors=True)
@@ -335,6 +338,10 @@ def main():
                         for text in receipts:
                             if text in json.dumps(record['message']):
                                 found[text] = (record['uuid'], 0)
+                        for block in record['message']['content']:
+                            if isinstance(block, dict) and str(block.get('text')).startswith(JOINED):
+                                assert block['text'].endswith('\n'), f'A joined message lost its mark: {block}'
+                                marked.add(record['uuid'])
                 return found
 
             def tied():
@@ -342,6 +349,7 @@ def main():
                 return len(rows) == len(receipts) and all(row[1] == 'read' and row[4] for row in rows) and \
                     {row[0]: row[2:4] for row in rows} == stored()
             wait(tied, lambda: f'The log does not know each message\'s row: {logged()}\n{stored()}', timeout=60, step=1)
+            assert marked, 'No message joined a result'
         print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '
               'reads waiting, then read, is read once, and has its row in the log')
     finally:

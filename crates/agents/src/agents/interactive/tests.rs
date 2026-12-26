@@ -925,3 +925,13 @@ fn the_sub_agents_a_bridge_lists_are_read_for_the_apps_while_they_work() {
     assert!(read_tools(&agent, &start).is_err());
     server.join().unwrap();
 }
+
+#[test]
+fn a_message_its_harness_blocked_or_rejected_never_went() {
+    for reason in [InputBlockReason::Stopped, InputBlockReason::TerminalPrompt] {
+        assert!(never_went(&reason.into()), "{reason:?}");
+    }
+    assert!(never_went(&rejection("refused")));
+    assert!(never_went(&TerminalOnly("panel".into()).into()));
+    assert!(!never_went(&anyhow::anyhow!("outcome is unknown")));
+}

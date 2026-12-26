@@ -28,6 +28,7 @@ trait Prompt {
 struct Mod<'a> {
     agent: &'a Agent,
     start: &'a str,
+    text: &'a str,
 }
 
 impl Prompt for Mod<'_> {
@@ -39,7 +40,7 @@ impl Prompt for Mod<'_> {
     }
     fn take_back(&self, id: &str) -> Result<()> {
         interactive::withdraw(self.agent, self.start, id)?;
-        super::message_log::refused(self.agent, id, "");
+        super::message_log::refused(self.agent, id, self.text);
         Ok(())
     }
     fn fate(&self, id: &str) -> Option<Delivery> {
@@ -65,7 +66,8 @@ pub fn enter(
     typing_lock: &mut Option<TypingLock>,
     text: &str,
 ) -> std::result::Result<(String, Delivery), InputBlockReason> {
-    enter_with(&Mod { agent, start }, agent, pane, host, typing_lock, text)
+    let prompt = Mod { agent, start, text };
+    enter_with(&prompt, agent, pane, host, typing_lock, text)
 }
 
 fn enter_with(

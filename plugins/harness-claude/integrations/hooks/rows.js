@@ -3,9 +3,14 @@
 
 // As the Mod marks a message that joins a tool result (bridge.js), and as history finds it again
 // there (`steered`, src/lib.rs).
-export const STEERED = 'The user sent a new message while you were working:\n';
-const isSteered = block => block?.type === 'text' && typeof block.text === 'string' && block.text.startsWith(STEERED) &&
-  /^[^<]/.test(block.text.slice(STEERED.length).trim());
+const STEERED = 'The user sent a new message while you were working:\n';
+// The line end it closes with tells it from one typed in the terminal, which has none.
+export const steering = text => `${STEERED}${text}\n`;
+const isSteered = block => {
+  if (block?.type !== 'text' || typeof block.text !== 'string' || !block.text.startsWith(STEERED)) return false;
+  const said = block.text.slice(STEERED.length);
+  return said.trim() !== '' && (said.endsWith('\n') || !said.trim().startsWith('<'));
+};
 const same = (a, b) => typeof a === 'string' && a.trim() === b.trim();
 
 const MAX_GIVEN = 64;
@@ -37,5 +42,5 @@ export class Rows {
 // Which of a tool result's messages the last `count` are: others may have joined it before them.
 export const joinedParts = (content, prompts) => {
   let part = content.filter(isSteered).length;
-  return prompts.map(({ id, text }) => isSteered({ type: 'text', text: STEERED + text }) ? { id, part: part++ } : null).filter(Boolean);
+  return prompts.map(({ id }) => ({ id, part: part++ }));
 };
