@@ -867,8 +867,8 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
             .is_some_and(|(_, later)| later.contains(ENDS))
     });
     let (told, later) = update.split_once(REMINDED).unwrap();
-    // The turns' notice, or one each, and the reminder's own header.
-    assert!(told.matches(NOTICE).count() >= 2, "{told}");
+    // One notice for both turns, and the reminder's own header.
+    assert_eq!(told.matches(NOTICE).count(), 2, "{told}");
     assert!(
         later.contains(&reply("approver", "RELAY_NOT_ACTED_ON")),
         "{later}"
