@@ -7,7 +7,9 @@
 //!
 //! Lines: `{"open":{"c":1}}`, `{"frame":{"c":1,"frame":PAYLOAD}}`,
 //! `{"close":{"c":1}}` from the end that opened `c`, `{"closed":{"c":1,
-//! "error":…}}` from the end that accepted it, `{"pipe":PIPE}`.
+//! "error":…}}` from the end that accepted it, `{"pipe":PIPE}`. A channel is
+//! closed once, asked or not, and its number is opened again only after that
+//! and once its holder let it go ([`Channels`]).
 
 pub mod channels;
 pub mod line;
