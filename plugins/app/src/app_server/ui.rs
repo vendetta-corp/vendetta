@@ -10,8 +10,8 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use super::{
-    CALL_TIMEOUT, Lane, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
-    spawn_in, spawn_reply,
+    CALL_TIMEOUT, Lane, Shared, cached_bindings, chat_conversation, client, overview_agent,
+    put_away, resubscribe, spawn_in, spawn_reply,
 };
 use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
@@ -616,9 +616,7 @@ pub(crate) fn action(
                 };
                 ensure!(visible, "No such chat");
                 context["topic"] = json!(topic);
-                let saved = cached_bindings(shared);
-                let bound = saved.chats.iter().find(|(_, thread)| *thread == topic);
-                if let Some((key, _)) = bound {
+                if let Some(key) = chat_conversation(shared, topic)? {
                     context["conversation_key"] = json!(key);
                 }
             }

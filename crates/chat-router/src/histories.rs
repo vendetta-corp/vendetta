@@ -60,8 +60,8 @@ struct Job {
     /// The agent's handle, on the router's own connection only.
     id: Option<String>,
     live: bool,
-    /// Another worker may hold a key that names none (`away_from_worker`).
-    fleet: bool,
+    /// Its key does not say which worker holds it ([`Router::unnamed`]).
+    unnamed: bool,
     /// Until when the chat shows everything once this is read (`Transport::history_whole`).
     whole: i64,
     /// Read back at least to here (`Transport::history_since`).
@@ -122,6 +122,8 @@ pub(super) struct Histories {
     /// Running chats that did something, since when it shows, and when: the transport is told
     /// once what they did had the time to come.
     followed: HashMap<String, (i64, Instant)>,
+    /// Opened chats that said their computer is not known.
+    told: HashSet<String>,
     /// The chats whose prompts wait for their history to be read.
     pub(super) skipped: HashSet<String>,
 }
@@ -151,6 +153,7 @@ impl Default for Histories {
             look_again: false,
             running: HashSet::new(),
             followed: HashMap::new(),
+            told: HashSet::new(),
             skipped: HashSet::new(),
         }
     }
@@ -182,20 +185,6 @@ impl Histories {
     /// Whether `key` is being read, or was and is still to be shown.
     pub(super) fn pending(&self, key: &str) -> bool {
         self.reads(key) || self.held.iter().any(|held| held.key == key)
-    }
-
-    /// `old` goes by `key` now.
-    pub(super) fn rekey(&mut self, old: &str, key: &str) {
-        let whole = self.whole.get(old).copied();
-        for name in [old, key] {
-            self.forget(name);
-        }
-        self.whole.extend(whole.map(|at| (key.to_owned(), at)));
-        for waiting in self.quiet.iter_mut().flatten().chain(&mut self.rest) {
-            if waiting == old {
-                key.clone_into(waiting);
-            }
-        }
     }
 
     fn waits(&self, key: &str) -> bool {
@@ -392,7 +381,10 @@ fn read(
 /// The history entry of a job's conversation, null when nothing has it. A listing that
 /// could not ask everyone fails: the conversation is then unread, never empty.
 fn entry_of(job: &Job, ask: &mut dyn FnMut(&str, Value) -> Result<Value>) -> Result<Value> {
-    let mut listed = ask("list_history", json!({"conversation_key": job.key}))?;
+    if job.unnamed {
+        bail!("worker_unreachable: which worker has it is not known");
+    }
+    let listed = ask("list_history", json!({"conversation_key": job.key}))?;
     let mine = |entry: &&Value| entry["conversation_key"] == job.key.as_str();
     let entries = listed["entries"].as_array();
     let entries = || entries.into_iter().flatten().filter(mine);
@@ -401,19 +393,6 @@ fn entry_of(job: &Job, ask: &mut dyn FnMut(&str, Value) -> Result<Value>) -> Res
         .or_else(|| entries().next())
     {
         return Ok(entry.clone());
-    }
-    if job.fleet && vendetta_protocol::worker_identity(&job.key).is_none() {
-        // The worker this one is relayed to answers a plain key from its own history
-        // alone; asked for a list, every worker does, another's under its wrapped key.
-        listed = ask("list_history", json!({"conversation_keys": [job.key]}))?;
-        let own = |entry: &&Value| {
-            entry["conversation_key"].as_str().is_some_and(|key| {
-                vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own) == job.key
-            })
-        };
-        if let Some(entry) = listed["entries"].as_array().into_iter().flatten().find(own) {
-            return Ok(entry.clone());
-        }
     }
     if listed["incomplete"] == true {
         bail!("worker_unreachable: a worker that may have it did not answer");
@@ -491,7 +470,7 @@ impl Router {
             process_key: process_key.clone(),
             id: None,
             live: agent.is_some(),
-            fleet: self.transport.capabilities().away_from_worker,
+            unnamed: self.unnamed(index),
             whole: whole.unwrap_or(0),
             since: self.transport.history_since(&destination),
             page,
@@ -574,6 +553,10 @@ impl Router {
                 continue;
             };
             let key = self.state.topics[index].conversation_key.clone();
+            if self.unnamed(index) && self.histories.told.insert(key.clone()) {
+                let sentence = self.unnamed_sentence();
+                let _ = self.notice(&destination, &sentence);
+            }
             // Its transport may hold less of it than was read.
             if !self.histories.pending(&key) {
                 self.history_shown.remove(&key);

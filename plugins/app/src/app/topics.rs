@@ -340,13 +340,10 @@ impl State {
         vendetta_protocol::reference::names_entry(entry, self.own_id(), hash)
     }
 
-    /// This endpoint's worker's id: on the coordinator's app, that of the
-    /// worker it is relayed through.
+    /// This endpoint's worker's id: none on the coordinator's app, whose keys
+    /// all say theirs.
     fn own_id(&self) -> Option<&str> {
-        self.own_worker
-            .as_ref()
-            .map(|worker| worker.id.as_str())
-            .or(self.worker_id.as_deref())
+        self.worker_id.as_deref()
     }
 
     /// The very chat a client names by its `fleet_key`.
@@ -833,7 +830,8 @@ impl State {
                 // Another worker's chat the listings lack, as while that worker
                 // is unreachable: the picture it last had, which this worker holds.
                 None if key_workers.contains_key(&chat.topic)
-                    && !workers.contains_key(&chat.topic) =>
+                    && !workers.contains_key(&chat.topic)
+                    && !chat.local =>
                 {
                     if let Some(kept) = self
                         .persisted
@@ -1130,10 +1128,10 @@ impl State {
         }
     }
 
-    /// The coordinator's worker a chat's agent runs on: another worker's, else,
-    /// for a bound chat this endpoint's worker lists as its own, that worker (on
-    /// the coordinator's own app, the one it is relayed through), else the one
-    /// it last named. Every chat off a coordinator names none.
+    /// The coordinator's worker a chat's agent runs on: the one its key or the
+    /// listings name, else, for a bound chat this endpoint's worker lists as its
+    /// own, that worker, else the one it last named. Every chat off a
+    /// coordinator names none.
     pub(super) fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         self.listed_worker(topic).or_else(|| {
             self.in_fleet()
@@ -1145,7 +1143,7 @@ impl State {
     /// Whether this endpoint is of a coordinator's fleet: a worker that joined
     /// one, or the coordinator's own app.
     fn in_fleet(&self) -> bool {
-        self.worker_id.is_some() || self.own_worker.is_some() || !self.worker_ids.is_empty()
+        self.worker_id.is_some() || !self.worker_ids.is_empty()
     }
 
     /// The worker the listings name for a chat, as [`Self::topic_worker`].
@@ -1153,8 +1151,8 @@ impl State {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }
-        // Another worker's chat whose agent the listings lack: still that
-        // worker's, once its name is known; its id is never shown as one.
+        // The worker its key names, though the listings lack its agent, once
+        // that worker's name is known; its id is never shown as one.
         if let Some(id) = self.key_workers.get(topic) {
             return self.worker_name(id).map(|name| wire::TopicWorker {
                 id: id.clone(),
@@ -1163,7 +1161,7 @@ impl State {
         }
         self.locals
             .contains(topic)
-            .then(|| self.own_worker.clone().or_else(|| self.self_worker.clone()))
+            .then(|| self.self_worker.clone())
             .flatten()
     }
 
@@ -1275,21 +1273,15 @@ impl State {
                 .is_some_and(|(id, _)| !self.worker_ids.iter().any(|known| known == id))
     }
 
-    /// On the coordinator's own app, the worker it is relayed through.
+    /// On the coordinator's own app, the worker it is relayed through: its
+    /// projects and sandboxes come with no worker's name. No chat goes by it.
     pub(crate) fn own_worker(&self) -> Option<&wire::TopicWorker> {
         self.own_worker.as_ref()
     }
 
-    /// On the coordinator's own app, the worker it is relayed through; every
-    /// bound chat it names changes with it.
+    /// On the coordinator's own app, the worker it is relayed through, as just read.
     pub(crate) fn set_own_worker(&mut self, worker: Option<wire::TopicWorker>) {
-        if self.own_worker == worker {
-            return;
-        }
         self.own_worker = worker;
-        self.remember_fleet_keys();
-        self.remember_workers();
-        self.emit_locals();
     }
 
     /// On a worker's own app with a coordinator, this worker, by the id and
@@ -1301,9 +1293,7 @@ impl State {
         }
         self.self_worker = worker;
         self.remember_workers();
-        if self.own_worker.is_none() {
-            self.emit_locals();
-        }
+        self.emit_locals();
     }
 
     /// Every live chat of this endpoint's own agents, again, as the worker
