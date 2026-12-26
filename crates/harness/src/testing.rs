@@ -221,6 +221,7 @@ pub fn history_since(
         limit,
         content,
         started_ms,
+        before_ms: None,
     })
 }
 

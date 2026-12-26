@@ -44,8 +44,19 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.knownKeys(limit: 2), ["u/b", "u/c"])
     }
 
+    func testKnownKeysNameHistoryByItsID() {
+        var state = ChatState()
+        for id in 1...3 {
+            var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "m")
+            message.same = ["same"]
+            message.history = id < 3
+            state.upsert(message)
+        }
+        XCTAssertEqual(state.knownKeys(), ["t/same", "t/#2", "t/#1"])
+    }
+
     /// Known keys come out as sorting every held message newest first gave
-    /// them, ties and messages without keys included.
+    /// them, each chat's newest before the rest, ties and messages without keys included.
     func testKnownKeysAreThoseOfTheNewestMessages() {
         var state = ChatState()
         var seed: UInt64 = 3
@@ -61,9 +72,14 @@ final class ChatStateTests: XCTestCase {
         }
         // Each key with its chat: these chats have no fleet_key.
         func held(_ message: Message) -> [String] { (message.same ?? []).map { "\(message.topic!)/\($0)" } }
+        let newest = Set(state.messages.values.compactMap { list in list.max { $0.ts < $1.ts }?.id })
+        func first(_ left: Message, _ right: Message) -> Bool {
+            let (one, other) = (newest.contains(left.id), newest.contains(right.id))
+            return one == other ? left.ts > right.ts : one
+        }
         func reference(limit: Int) -> [String] {
             var keys: [String] = []
-            for message in state.messages.values.joined().sorted(by: { $0.ts > $1.ts }) {
+            for message in state.messages.values.joined().sorted(by: first) {
                 keys += held(message)
                 if keys.count >= limit { break }
             }

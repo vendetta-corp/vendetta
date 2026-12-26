@@ -7,8 +7,8 @@ pub(super) struct Handshake {
     /// Where it resumes from.
     pub(super) epoch: String,
     pub(super) cursor: u64,
-    /// Content keys of messages it holds, for a snapshot to leave out.
-    pub(super) known: HashSet<String>,
+    /// The messages it holds: transcript history among them is not sent again.
+    pub(super) known: crate::app::Known,
     /// Frames after the first continue one deflate stream.
     pub(super) stream: bool,
 }
@@ -171,7 +171,7 @@ pub(super) fn session(
             };
             let direct: Vec<Value> = direct
                 .into_iter()
-                .flat_map(|payload| super::handle::when_sent(&state, connection, payload))
+                .flat_map(|payload| super::handle::when_sent(&mut state, connection, payload))
                 .collect();
             out.1 = state.live_diffs(connection);
             match state.events_after(&epoch, cursor) {

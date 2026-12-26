@@ -66,6 +66,7 @@ fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> R
             hidden: args.hidden,
         },
         control.process_started_ms(&args.id),
+        args.before_ms,
     )?;
     control.read_by_manager(
         &conversation,
@@ -145,6 +146,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             final_reference: message.final_reference.clone(),
             images_error: None,
             error: message.error,
+            record: message.record,
         })
         .collect();
     let local_root = result.local_root.clone();

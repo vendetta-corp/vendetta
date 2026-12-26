@@ -365,6 +365,8 @@ pub(crate) struct State {
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
     histories: histories::Histories,
+    /// The transcript entries each live message stands for, by its ID.
+    copies: HashMap<String, vendetta_app_wire::copies::Copies>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -638,6 +640,7 @@ impl Hub {
                 pictures: HashMap::new(),
                 ended: HashMap::new(),
                 histories,
+                copies: HashMap::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
@@ -815,6 +818,8 @@ pub(crate) struct App {
     alerting: bool,
     /// What is delivered now is a worker's note: a quiet message, never unread.
     note: bool,
+    /// The transcript record of the reply delivered next.
+    record: Option<vendetta_protocol::relayed::Record>,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.
@@ -887,6 +892,8 @@ mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
 mod histories;
+mod known;
+pub(crate) use known::Known;
 mod live_diffs;
 pub(crate) use live_diffs::without_edits;
 pub(crate) mod ledger;

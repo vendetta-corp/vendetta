@@ -2,10 +2,11 @@
 //! (`wants_history`), as after the plugin restarted. No read holds up a tick: each goes on a
 //! thread of its own, one a worker (a lane) and few at once, so a worker that hangs delays its
 //! own chats alone. First the chats an app opened, then running agents', then the exited ones
-//! the transport names (`recent_histories`); any other waits until an app opens it.
+//! something may have been missed in; all others last, one at a time while nothing else is read.
+//! A chat that did something while its worker was out of reach is read again (`find_changed`).
 
 use super::{Agent, Capability, Router, Topic, sandboxes, unique};
-use crate::{Destination, HistoryEntry, backend::Backend, inbox::Inbox};
+use crate::{Destination, HistoryEntry, HistoryPage, backend::Backend, inbox::Inbox};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +25,8 @@ use vendetta_protocol_rt::Client;
 const READS: usize = 4;
 /// Of those, reads of exited chats no app opened.
 const QUIET_READS: usize = 2;
+/// A chat active this lately is read before the ones nobody asked for.
+const RECENT_MS: i64 = 24 * 60 * 60 * 1000;
 const SLOW: Duration = Duration::from_secs(5);
 /// How long a chat whose history could not be read waits to be read again, doubled
 /// with each failure up to `RETRY_MAX`; `VENDETTA_TEST_HISTORY_RETRY_MS` in a test.
@@ -37,6 +40,16 @@ const AWAY_MAX: Duration = Duration::from_secs(60);
 const CALL: Duration = Duration::from_secs(70);
 /// How long a lane keeps its connection with nothing to read.
 const LINGER: Duration = Duration::from_secs(5);
+/// Between reads of chats nobody asked for; `VENDETTA_TEST_HISTORY_REST_MS` in a test.
+const REST: Duration = Duration::from_secs(2);
+/// The most entries and bytes of text one `read_agent_history` gives: with fewer, the
+/// transcript has none before them.
+const PAGE: usize = 60;
+const PAGE_BYTES: usize = 480 * 1024;
+/// Pages one read goes back over what was missed: as many messages as a chat keeps in memory.
+const PAGES: usize = 7;
+/// Clocks of two hosts may differ by this much.
+const SKEW_MS: i64 = 2 * 60 * 1000;
 
 /// One chat's history to read.
 struct Job {
@@ -47,6 +60,12 @@ struct Job {
     live: bool,
     /// Another worker may hold a key that names none (`away_from_worker`).
     fleet: bool,
+    /// Until when the chat shows everything once this is read (`Transport::history_whole`).
+    whole: i64,
+    /// Read back at least to here (`Transport::history_since`).
+    since: Option<i64>,
+    /// Read this page alone, not the newest entries.
+    page: Option<HistoryPage>,
 }
 
 /// A chat's transcript as its worker gave it.
@@ -55,10 +74,14 @@ struct Transcript {
     prompts: Value,
     /// Where its files are, on this host.
     cwd: Option<String>,
+    /// The transcript has entries before these.
+    goes_on: bool,
 }
 
 struct Done {
     key: String,
+    whole: i64,
+    page: Option<HistoryPage>,
     /// None when no worker has the conversation any more.
     read: Result<Option<Transcript>>,
 }
@@ -79,11 +102,29 @@ pub(super) struct Histories {
     sender: Sender<Done>,
     done: Receiver<Done>,
     /// Read, and over the transport's budget for one tick: shown on a later one.
-    held: Vec<(String, Vec<HistoryEntry>)>,
+    held: Vec<Held>,
     /// When each chat whose own read failed is read again, and its failures in a row.
     retry: HashMap<String, (Instant, u32)>,
     /// Exited chats to read though no app opened them; none before the first tick.
     quiet: Option<VecDeque<String>>,
+    /// The chats nobody asked for, and when the last of them was read, or the first may be.
+    rest: VecDeque<String>,
+    rested: Option<Instant>,
+    /// Until when each chat shows everything (`Transport::history_whole`).
+    whole: HashMap<String, i64>,
+    /// The history last looked through for changes, and the agents running then.
+    updated: Option<Arc<HashMap<String, i64>>>,
+    running: HashSet<String>,
+    /// The chats whose prompts wait for their history to be read.
+    pub(super) skipped: HashSet<String>,
+}
+
+/// What was read and is still to be shown.
+struct Held {
+    key: String,
+    entries: Vec<HistoryEntry>,
+    goes_on: bool,
+    whole: i64,
 }
 
 impl Default for Histories {
@@ -96,6 +137,12 @@ impl Default for Histories {
             held: Vec::new(),
             retry: HashMap::new(),
             quiet: None,
+            rest: VecDeque::new(),
+            rested: None,
+            whole: HashMap::new(),
+            updated: None,
+            running: HashSet::new(),
+            skipped: HashSet::new(),
         }
     }
 }
@@ -104,7 +151,8 @@ impl Histories {
     /// Drops what is known of a conversation's reads.
     pub(super) fn forget(&mut self, key: &str) {
         self.retry.remove(key);
-        self.held.retain(|(held, _)| held != key);
+        self.whole.remove(key);
+        self.held.retain(|held| held.key != key);
         for lane in self.lanes.values_mut() {
             // Its thread still runs: the lane stays taken until it answers.
             if let Some((reading, _)) = &mut lane.reading
@@ -121,12 +169,19 @@ impl Histories {
         lane.is_some_and(|lane| lane.reading.as_ref().is_some_and(|(at, _)| at == key))
     }
 
+    /// Whether `key` is being read, or was and is still to be shown.
+    pub(super) fn pending(&self, key: &str) -> bool {
+        self.reads(key) || self.held.iter().any(|held| held.key == key)
+    }
+
     /// `old` goes by `key` now.
     pub(super) fn rekey(&mut self, old: &str, key: &str) {
+        let whole = self.whole.get(old).copied();
         for name in [old, key] {
             self.forget(name);
         }
-        for waiting in self.quiet.iter_mut().flatten() {
+        self.whole.extend(whole.map(|at| (key.to_owned(), at)));
+        for waiting in self.quiet.iter_mut().flatten().chain(&mut self.rest) {
             if waiting == old {
                 key.clone_into(waiting);
             }
@@ -167,24 +222,34 @@ impl Histories {
         let lane = self.lanes.entry(lane_of(&job.key)).or_default();
         lane.reading = Some((job.key.clone(), Instant::now()));
         let (client, router, sender) = (lane.client.clone(), router.clone(), self.sender.clone());
-        let key = job.key.clone();
+        let (key, whole, page) = (job.key.clone(), job.whole, job.page.clone());
         let spawned = vendetta_instance::Builder::new()
             .name("chat history".into())
             .spawn(move || {
                 let read = read_over(&job, &client, &router);
-                let _ = sender.send(Done { key: job.key, read });
+                let _ = sender.send(Done {
+                    key: job.key,
+                    whole: job.whole,
+                    page: job.page,
+                    read,
+                });
                 if let Some(inbox) = inbox {
                     inbox.notify();
                 }
             });
         if let Err(error) = spawned {
             let read = Err(error.into());
-            let _ = self.sender.send(Done { key, read });
+            let _ = self.sender.send(Done {
+                key,
+                whole,
+                page,
+                read,
+            });
         }
     }
 
     /// Lets go of connections with nothing to read, and of lanes with nothing to remember.
-    fn rest(&mut self) {
+    fn let_go(&mut self) {
         self.lanes.retain(|_, lane| {
             lane.reading.is_some()
                 || lane.away.is_some()
@@ -280,11 +345,42 @@ fn read(
         }
     };
     // The app always shows thinking, marked for each device to show or hide.
-    let answer = ask(
-        "read_agent_history",
-        json!({"id": id, "responses": true, "reasoning": true}),
-    )?;
-    let messages: Vec<HistoryEntry> = serde_json::from_value(answer["messages"].clone())?;
+    let mut before = job.page.as_ref().map(|page| page.before_ms);
+    let mut messages: Vec<HistoryEntry> = Vec::new();
+    let mut goes_on = true;
+    for _ in 0..PAGES {
+        let mut args = json!({"id": id, "responses": true, "reasoning": true});
+        if let Some(before) = before {
+            args["before_ms"] = json!(before);
+        }
+        let answer = match ask("read_agent_history", args) {
+            // Its worker is older and reads no page.
+            Err(error) if before.is_some() && format!("{error:#}").contains("before_ms") => {
+                goes_on = false;
+                break;
+            }
+            answer => answer?,
+        };
+        let mut read: Vec<HistoryEntry> = serde_json::from_value(answer["messages"].clone())?;
+        let bytes: usize = read.iter().map(|entry| entry.text.len()).sum();
+        goes_on = read.len() >= PAGE || bytes >= PAGE_BYTES;
+        // A page ends with what the one after it began with.
+        let had = messages.first().map(|entry| (entry.ts_ms, entry.key));
+        if let Some(had) = had {
+            let end = read
+                .iter()
+                .position(|entry| (entry.ts_ms, entry.key) == had);
+            read.truncate(end.unwrap_or(read.len()));
+        }
+        let oldest = read.first().map(|entry| entry.ts_ms);
+        read.append(&mut messages);
+        messages = read;
+        let missed = |oldest: i64| job.since.is_some_and(|since| oldest > since - SKEW_MS);
+        match oldest.filter(|oldest| goes_on && missed(*oldest)) {
+            Some(oldest) if job.page.is_none() && before != Some(oldest) => before = Some(oldest),
+            _ => break,
+        }
+    }
     // Best effort, as wherever prompts are labelled.
     let prompts = match messages.iter().any(|message| message.owner) {
         true => ask("prompts", json!({"conversation_key": job.key})).unwrap_or_default(),
@@ -298,6 +394,7 @@ fn read(
         messages,
         prompts,
         cwd,
+        goes_on,
     }))
 }
 
@@ -334,8 +431,15 @@ fn entry_of(job: &Job, ask: &mut dyn FnMut(&str, Value) -> Result<Value>) -> Res
 }
 
 impl Router {
-    /// Whether this chat's history is still to be read.
+    /// Whether this chat's history is still to be read, and its harness is listed to read it.
     fn unread_history(&mut self, topic: usize) -> bool {
+        let provider = self.state.topics[topic].provider.clone();
+        self.lacks_history(topic) && self.has(&provider, Capability::Transcripts)
+    }
+
+    /// Whether this chat's history is still to be read. One whose harness is not listed, as
+    /// while its worker is out of reach, has one until its harness says it keeps none.
+    fn lacks_history(&mut self, topic: usize) -> bool {
         let Topic {
             deleted,
             superseded,
@@ -352,7 +456,10 @@ impl Router {
             return false;
         }
         let provider = provider.clone();
-        self.has(&provider, Capability::Transcripts)
+        let harnesses = self.harnesses();
+        harnesses
+            .get(&provider)
+            .is_none_or(|harness| harness.has(Capability::Transcripts))
     }
 
     /// The chat of a conversation, while it has one.
@@ -372,15 +479,19 @@ impl Router {
             && self.has(agent.provider.as_str(), Capability::Transcripts)
             && self.histories.free(&agent.conversation_key, READS)
         {
-            self.read_history(&agent.conversation_key, Some(agent));
+            self.read_history(&agent.conversation_key, Some(agent), None);
         }
     }
 
-    fn read_history(&mut self, key: &str, agent: Option<&Agent>) {
+    fn read_history(&mut self, key: &str, agent: Option<&Agent>, page: Option<HistoryPage>) {
         let Some((index, destination)) = self.history_chat(key) else {
             return;
         };
-        self.history_shown.insert(key.to_owned());
+        if page.is_none() {
+            self.history_shown.insert(key.to_owned());
+        }
+        let updated = self.histories.updated.as_ref();
+        let whole = updated.and_then(|updated| updated.get(key).copied());
         let process_key = agent.map_or(&self.state.topics[index].process_key, |agent| {
             &agent.process_key
         });
@@ -390,11 +501,16 @@ impl Router {
             id: None,
             live: agent.is_some(),
             fleet: self.transport.capabilities().away_from_worker,
+            whole: whole.unwrap_or(0),
+            since: self.transport.history_since(&destination),
+            page,
         };
         if let Backend::Client(client) = &self.control {
             let client = client.clone();
             let inbox = self.observed.inbox().cloned();
-            self.transport.unrecorded().history_reading(&destination);
+            if job.page.is_none() {
+                self.transport.unrecorded().history_reading(&destination);
+            }
             self.histories.start(job, &client, inbox);
             return;
         }
@@ -402,7 +518,12 @@ impl Router {
         job.id = agent.map(|agent| agent.id.clone());
         let control = self.control.clone();
         let read = read(&job, &mut |method, args| control.call(method, args));
-        self.history_read(Done { key: job.key, read });
+        self.history_read(Done {
+            key: job.key,
+            whole: job.whole,
+            page: job.page,
+            read,
+        });
     }
 
     /// Shows what was read since the last tick, and reads the chats whose turn it is.
@@ -413,13 +534,15 @@ impl Router {
         if self.histories.quiet.is_none() {
             self.begin_histories();
         }
-        for (key, entries) in std::mem::take(&mut self.histories.held) {
-            self.show_entries(key, entries);
+        self.find_changed(agents);
+        for held in std::mem::take(&mut self.histories.held) {
+            self.show_entries(held);
         }
         while let Ok(done) = self.histories.done.try_recv() {
             self.history_read(done);
         }
-        self.histories.rest();
+        self.histories.let_go();
+        self.show_skipped(agents);
         // What waits to be shown is in memory: no more is read behind it.
         if !self.histories.held.is_empty() {
             return;
@@ -430,6 +553,21 @@ impl Router {
                 .iter()
                 .find(|agent| agent.conversation_key == key && unique(agents, agent))
         };
+        for page in self.transport.unrecorded().wanted_pages() {
+            let topics = &self.state.topics;
+            let topic = topics.iter().find(|topic| {
+                !topic.deleted
+                    && !topic.superseded
+                    && topic.destination.as_ref() == Some(&page.destination)
+            });
+            let Some(key) = topic.map(|topic| topic.conversation_key.clone()) else {
+                let _ = self.transport.unrecorded().show_page(&page, &[], false);
+                continue;
+            };
+            if self.histories.free(&key, READS) {
+                self.read_history(&key, None, Some(page));
+            }
+        }
         for destination in self.transport.unrecorded().opened_histories() {
             let topics = self.state.topics.iter();
             let Some(index) = topics
@@ -440,12 +578,16 @@ impl Router {
             else {
                 continue;
             };
+            let key = self.state.topics[index].conversation_key.clone();
+            // Its transport may hold less of it than was read.
+            if !self.histories.pending(&key) {
+                self.history_shown.remove(&key);
+            }
             if !self.unread_history(index) {
                 continue;
             }
-            let key = self.state.topics[index].conversation_key.clone();
             if self.histories.free(&key, READS) {
-                self.read_history(&key, running(&key));
+                self.read_history(&key, running(&key), None);
             } else if self.histories.away(&key) {
                 self.say_history(&destination, true);
             }
@@ -462,12 +604,12 @@ impl Router {
             let Some((index, _)) = self.history_chat(&key) else {
                 continue;
             };
-            if running(&key).is_some() || !self.unread_history(index) {
+            if running(&key).is_some() || !self.lacks_history(index) {
                 continue;
             }
-            if self.histories.free(&key, QUIET_READS) {
+            if self.unread_history(index) && self.histories.free(&key, QUIET_READS) {
                 read += 1;
-                self.read_history(&key, None);
+                self.read_history(&key, None, None);
                 // Read again should it fail; passed over once it is read.
             }
             later.push_back(key);
@@ -475,6 +617,95 @@ impl Router {
         // Those tried go last: one worker's never hold up the next's.
         waiting.extend(later);
         self.histories.quiet = Some(waiting);
+        self.read_rest(&running);
+    }
+
+    /// Reads one of the chats nobody asked for, while nothing else is read.
+    fn read_rest<'a>(&mut self, running: &impl Fn(&str) -> Option<&'a Agent>) {
+        let histories = &self.histories;
+        let rested = histories.rested.map_or(Duration::MAX, |at| at.elapsed());
+        if rested < crate::timer("HISTORY_REST", REST)
+            || histories.lanes.values().any(|lane| lane.reading.is_some())
+        {
+            return;
+        }
+        for _ in 0..self.histories.rest.len() {
+            let Some(key) = self.histories.rest.pop_front() else {
+                break;
+            };
+            let Some((index, _)) = self.history_chat(&key) else {
+                continue;
+            };
+            if running(&key).is_some() || !self.lacks_history(index) {
+                continue;
+            }
+            // Read again should it fail; passed over once it is read.
+            self.histories.rest.push_back(key.clone());
+            if self.unread_history(index) && self.histories.free(&key, 1) {
+                self.histories.rested = Some(Instant::now());
+                self.read_history(&key, None, None);
+                break;
+            }
+        }
+    }
+
+    /// The prompts that came while their chat's history was read.
+    fn show_skipped(&mut self, agents: &[Agent]) {
+        for key in std::mem::take(&mut self.histories.skipped) {
+            let agent = agents.iter().find(|agent| agent.conversation_key == key);
+            if let Some((agent, (_, destination))) = agent.zip(self.history_chat(&key)) {
+                self.show_prompts(&destination, agent);
+            }
+        }
+    }
+
+    /// Looks through a history that changed for chats that did something nobody here saw: one
+    /// resumed and left while its worker, or this router, was away, or a running agent's that
+    /// went on meanwhile. They are read again; what they show already stays as it is.
+    fn find_changed(&mut self, agents: &[Agent]) {
+        let running: HashSet<String> = agents
+            .iter()
+            .map(|agent| agent.conversation_key.clone())
+            .collect();
+        let before = std::mem::replace(&mut self.histories.running, running);
+        let Some(updated) = self.history_updated() else {
+            return;
+        };
+        let known = self.histories.updated.replace(updated.clone());
+        if known.is_some_and(|known| Arc::ptr_eq(&known, &updated)) {
+            return;
+        }
+        for index in 0..self.state.topics.len() {
+            let topic = &self.state.topics[index];
+            let key = topic.conversation_key.clone();
+            let (Some(at), Some(destination)) = (updated.get(&key), topic.destination.clone())
+            else {
+                continue;
+            };
+            let shown = self.history_shown.contains(&key) && !self.histories.pending(&key);
+            let whole = self.histories.whole.get(&key).copied();
+            if topic.deleted || topic.superseded || !shown || whole.is_some_and(|to| to >= *at) {
+                continue;
+            }
+            let provider = topic.provider.clone();
+            if !self.has(&provider, Capability::Transcripts) {
+                continue;
+            }
+            let runs = self.histories.running.contains(&key);
+            if runs && before.contains(&key) && !self.unread.contains(&key) {
+                // Followed all along: what it did came as it did it.
+                self.histories.whole.insert(key, *at);
+                self.transport.unrecorded().history_whole(&destination, *at);
+                continue;
+            }
+            self.history_shown.remove(&key);
+            if !before.contains(&key) {
+                self.transport.unrecorded().history_lacking(&destination);
+            }
+            if !runs {
+                self.histories.quiet.get_or_insert_default().push_front(key);
+            }
+        }
     }
 
     /// What this router finds when it starts: chats the transport still holds, as after its
@@ -482,22 +713,23 @@ impl Router {
     fn begin_histories(&mut self) {
         let mut waiting = HashSet::new();
         for index in 0..self.state.topics.len() {
-            if !self.unread_history(index) {
+            if !self.lacks_history(index) {
                 continue;
             }
             let topic = &self.state.topics[index];
             let (Some(destination), key) = (&topic.destination, &topic.conversation_key) else {
                 continue;
             };
-            if self.transport.holds_history(destination) {
+            if let Some(whole) = self.transport.holds_history(destination) {
                 self.history_shown.insert(key.clone());
+                self.histories.whole.insert(key.clone(), whole);
             } else {
                 waiting.insert(destination.clone());
             }
         }
         let transport = self.transport.unrecorded();
         transport.histories_waiting(&waiting);
-        let recent = transport.recent_histories();
+        let (unread, recent) = transport.unread_histories();
         let topics: HashMap<&Destination, &str> = self
             .state
             .topics
@@ -507,13 +739,24 @@ impl Router {
                 Some((topic.destination.as_ref()?, topic.conversation_key.as_str()))
             })
             .collect();
-        self.histories.quiet = Some(
-            recent
+        let keys = |chats: &[Destination]| -> VecDeque<String> {
+            let keys = chats
                 .iter()
-                .filter_map(|destination| topics.get(destination))
-                .map(|key| (*key).to_owned())
-                .collect(),
-        );
+                .filter_map(|destination| topics.get(destination));
+            keys.map(|key| (*key).to_owned()).collect()
+        };
+        let (soon, last) = unread.split_at(recent.min(unread.len()));
+        let (mut soon, last) = (keys(soon), keys(last));
+        // One that did something while nobody was here to see it.
+        let recent = chrono::Utc::now().timestamp_millis() - RECENT_MS;
+        let updated = self.history_updated().unwrap_or_default();
+        let (seen, last): (Vec<_>, Vec<_>) = last
+            .into_iter()
+            .partition(|key| updated.get(key).is_some_and(|at| *at > recent));
+        soon.extend(seen);
+        self.histories.quiet = Some(soon);
+        self.histories.rest = last.into();
+        self.histories.rested = Some(Instant::now());
     }
 
     /// The owner's Retry: each chat is read again now, whatever failed before; one
@@ -525,7 +768,12 @@ impl Router {
                     && !topic.deleted
                     && !topic.superseded
             });
-            match index.filter(|index| self.unread_history(*index)) {
+            let key = index.map(|index| self.state.topics[index].conversation_key.clone());
+            // Being read: how that goes, the chat says.
+            if key.is_some_and(|key| self.histories.pending(&key)) {
+                continue;
+            }
+            match index.filter(|index| self.lacks_history(*index)) {
                 Some(index) => {
                     let key = &self.state.topics[index].conversation_key;
                     self.histories.retry.remove(key);
@@ -546,7 +794,12 @@ impl Router {
 
     /// One chat's history as its lane read it, or why it could not.
     fn history_read(&mut self, done: Done) {
-        let Done { key, read } = done;
+        let Done {
+            key,
+            whole,
+            page,
+            read,
+        } = done;
         let lane = self.histories.lanes.entry(lane_of(&key)).or_default();
         let forgotten = lane
             .reading
@@ -561,6 +814,10 @@ impl Router {
                 failures + 1,
             )
         });
+        if let Some(page) = page {
+            self.page_read(key, &page, away, read);
+            return;
+        }
         // Renamed or deleted meanwhile: read again under its new key, if it has one.
         let chat = self.history_chat(&key).filter(|_| !forgotten);
         let Some((_, destination)) = chat else {
@@ -570,8 +827,14 @@ impl Router {
         match read {
             Ok(Some(transcript)) => {
                 self.histories.retry.remove(&key);
+                let goes_on = transcript.goes_on;
                 let entries = self.history_entries(&key, transcript);
-                self.show_entries(key, entries);
+                self.show_entries(Held {
+                    key,
+                    entries,
+                    goes_on,
+                    whole,
+                });
             }
             Ok(None) => {
                 self.histories.retry.remove(&key);
@@ -595,6 +858,33 @@ impl Router {
         }
     }
 
+    /// A page an app asked for, as its lane read it: asked for again until it can be.
+    fn page_read(
+        &mut self,
+        key: String,
+        page: &HistoryPage,
+        away: bool,
+        read: Result<Option<Transcript>>,
+    ) {
+        let shown = match read {
+            Ok(Some(transcript)) => {
+                let goes_on = transcript.goes_on;
+                let entries = self.history_entries(&key, transcript);
+                let transport = self.transport.unrecorded();
+                transport.show_page(page, &entries, goes_on)
+            }
+            Ok(None) => self.transport.unrecorded().show_page(page, &[], false),
+            Err(error) => Err(error),
+        };
+        match shown {
+            Ok(()) => {
+                self.histories.retry.remove(&key);
+            }
+            Err(error) if away || error.is::<crate::HistoryDeferred>() => {}
+            Err(_) => self.retry_later(key),
+        }
+    }
+
     fn retry_later(&mut self, key: String) {
         let failures = self
             .histories
@@ -612,6 +902,7 @@ impl Router {
             mut messages,
             prompts,
             cwd,
+            goes_on: _,
         } = transcript;
         self.label_listed(key, &mut messages, prompts);
         // A sandbox's files are inside it; its replies show as text.
@@ -634,21 +925,28 @@ impl Router {
         messages
     }
 
-    fn show_entries(&mut self, key: String, entries: Vec<HistoryEntry>) {
-        let Some((_, destination)) = self.history_chat(&key) else {
+    fn show_entries(&mut self, held: Held) {
+        let Some((_, destination)) = self.history_chat(&held.key) else {
             return;
         };
-        let shown = self
-            .effect()
-            .and_then(|transport| transport.show_history(&destination, &entries));
+        let shown = self.effect().and_then(|transport| {
+            transport.history_goes_on(&destination, held.goes_on);
+            transport.show_history(&destination, &held.entries)
+        });
+        let Held { key, whole, .. } = &held;
         match shown {
-            Ok(()) => self.say_history(&destination, false),
+            Ok(()) => {
+                self.histories.whole.insert(key.clone(), *whole);
+                let transport = self.transport.unrecorded();
+                transport.history_read(&destination);
+                transport.history_whole(&destination, *whole);
+            }
             Err(error) if error.is::<crate::HistoryDeferred>() => {
-                self.histories.held.push((key, entries));
+                self.histories.held.push(held);
             }
             Err(error) => {
-                self.history_shown.remove(&key);
-                self.retry_later(key);
+                self.history_shown.remove(key);
+                self.retry_later(held.key);
                 self.say_history(&destination, true);
                 eprintln!(
                     "A chat's history could not be shown ({}), read again later",

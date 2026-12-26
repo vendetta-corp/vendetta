@@ -1,6 +1,7 @@
 //! Router integration through the native app transport.
 
 use super::*;
+use crate::app_devices::now_ms;
 
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
@@ -1128,8 +1129,8 @@ fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
     app_text(&hub, &topic, "hello from the app");
     router.tick().unwrap();
     harness.lock().transcript_history = vec![
-        json!({"owner":true,"text":"hello from the app","ts_ms":1_700_000_000_000_i64,"key":7}),
-        json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":8}),
+        json!({"owner":true,"text":"hello from the app","ts_ms":now_ms(),"key":7}),
+        json!({"owner":true,"text":"Typed in the terminal","ts_ms":now_ms() + 2_000,"key":8}),
     ];
     harness.lock().batches.insert(
         Some("baseline".into()),
@@ -1330,7 +1331,7 @@ fn app_chats_keep_messages_a_turn_joined_as_they_were_sent() {
                 })
                 .collect();
             h.transcript_history = vec![json!({"owner":true,"text":prompts.join("\n\n"),
-                "ts_ms":1_700_000_000_000_i64,"key":7})];
+                "ts_ms":now_ms(),"key":7})];
         }
         commentary(&harness, "turn-1", "On it");
         router.tick().unwrap();
@@ -3248,7 +3249,7 @@ Video 1 intro.mp4
         owner: true,
         anchor: None,
         text: sent[0].clone(),
-        ts_ms: 1_700_000_000_000,
+        ts_ms: now_ms(),
         key: 7,
         response: false,
         thinking: false,
@@ -4713,9 +4714,9 @@ fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
         let mut h = harness.lock();
         // Each prompt with the sharer's worker's line naming who sent it.
         h.transcript_history = vec![
-            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":1_700_000_000_000_i64,"key":7}),
-            json!({"owner":false,"text":"Hello Ana","ts_ms":1_700_000_000_500_i64,"key":8}),
-            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":1_700_000_001_000_i64,"key":9}),
+            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"Hello Ana","ts_ms":now_ms() + 500,"key":8}),
+            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":now_ms() + 1_000,"key":9}),
         ];
         // The worker lists hers as she reached it, another person: her line
         // says it is hers here.
@@ -4769,8 +4770,8 @@ fn this_persons_message_in_a_chat_shared_with_them_shows_once() {
         // As the sharer's worker writes a person's prompt.
         h.transcript_history = vec![
             json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n> {asked}"),
-                "ts_ms":1_700_000_000_000_i64,"key":7}),
-            json!({"owner":false,"text":"Done","ts_ms":1_700_000_000_500_i64,"key":8}),
+                "ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
         ];
         h.batches.insert(
             Some("baseline".into()),
@@ -4817,9 +4818,9 @@ fn a_mention_in_a_shared_chat_shows_to_both_without_its_references() {
                 "text":format!("Vendetta: from \"{name}\".\n{}", written(&origin, &message(words)))})
         };
         h.transcript_history = vec![
-            entry("Ana", hers, 1_700_000_000_000, 7),
-            json!({"owner":false,"text":"Done","ts_ms":1_700_000_000_500_i64,"key":8}),
-            entry("Georgi", his, 1_700_000_001_000, 9),
+            entry("Ana", hers, now_ms(), 7),
+            json!({"owner":false,"text":"Done","ts_ms":now_ms() + 500,"key":8}),
+            entry("Georgi", his, now_ms() + 1_000, 9),
         ];
         h.batches.insert(
             Some("baseline".into()),
@@ -4892,10 +4893,10 @@ fn a_shared_chats_team_update_is_vendettas_and_the_owners_quoted_line_shows_once
     {
         let mut h = harness.lock();
         h.transcript_history = vec![
-            json!({"owner":true,"text":format!("> {asked}"),"ts_ms":1_700_000_000_000_i64,"key":7}),
-            json!({"owner":false,"text":"News of your team","ts_ms":1_700_000_000_500_i64,"key":8}),
+            json!({"owner":true,"text":format!("> {asked}"),"ts_ms":now_ms(),"key":7}),
+            json!({"owner":false,"text":"News of your team","ts_ms":now_ms() + 500,"key":8}),
             json!({"owner":true,"text":format!("Vendetta: from \"Ana\".\n{TEAM_UPDATE}\n\n- x"),
-                "ts_ms":1_700_000_001_000_i64,"key":9,
+                "ts_ms":now_ms() + 1_000,"key":9,
                 "origin":{"kind":"worker","name":"Team update"}}),
         ];
         h.batches.insert(

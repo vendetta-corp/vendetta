@@ -3,15 +3,23 @@ import type { Message } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, call, engineOf, key } from "./engine";
 
-/** Content keys of the messages held, each with its chat's conversation (its
- *  `fleet_key`, else its id), newest first: a snapshot leaves out transcript
- *  history the client already has, never the same text in another chat. */
+/** What is held, each with its chat's conversation (its `fleet_key`, else its id), the newest of
+ *  each chat before the rest, newest first: the server sends only the transcript history missing
+ *  here. A transcript's entry goes by its ID, `#ID`, a live message by its content keys. */
 export function knownKeys(state: ChatState, limit = 8000): string[] {
   const all = Object.values(state.messages).flat().sort((a, b) => b.ts - a.ts);
-  return all
+  const chats = new Set<string | undefined>();
+  const newest: Message[] = [];
+  const rest: Message[] = [];
+  for (const m of all) {
+    if (chats.has(m.topic)) rest.push(m);
+    else newest.push(m);
+    chats.add(m.topic);
+  }
+  return [...newest, ...rest]
     .flatMap((m) => {
       const conversation = m.topic === undefined ? "" : (state.topics[m.topic]?.fleetKey ?? m.topic);
-      return (m.same ?? []).map((key) => `${conversation}/${key}`);
+      return (m.history ? [`#${m.id}`] : (m.same ?? [])).map((key) => `${conversation}/${key}`);
     })
     .slice(0, limit);
 }

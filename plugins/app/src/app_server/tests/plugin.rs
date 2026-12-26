@@ -21,6 +21,7 @@ type Writer = Arc<Mutex<UnixStream>>;
 pub(super) struct Worker {
     calls: Mutex<Vec<(String, Value)>>,
     subscribers: Mutex<Vec<(Writer, u64)>>,
+    connections: Mutex<Vec<Writer>>,
 }
 
 impl Worker {
@@ -31,6 +32,7 @@ impl Worker {
         let worker = Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             subscribers: Mutex::new(Vec::new()),
+            connections: Mutex::new(Vec::new()),
         });
         let listener = UnixListener::bind(&path).unwrap();
         let answer = Arc::new(answer);
@@ -48,6 +50,7 @@ impl Worker {
 
     fn connection(&self, stream: UnixStream, answer: &dyn Fn(&str, &Value) -> Reply) {
         let writer: Writer = Arc::new(Mutex::new(stream.try_clone().unwrap()));
+        self.connections.lock().unwrap().push(writer.clone());
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { break };
             let frame: Value = serde_json::from_str(&line).unwrap();
@@ -96,6 +99,17 @@ impl Worker {
             let frame = json!({"type":"event","seq":*seq,"event":event});
             let _ = writeln!(writer.lock().unwrap(), "{frame}");
         }
+    }
+
+    /// Every connection ends, and comes back as whoever held it opens another.
+    pub(super) fn cut(&self) {
+        let subscribed = std::mem::take(&mut *self.subscribers.lock().unwrap()).len();
+        for writer in std::mem::take(&mut *self.connections.lock().unwrap()) {
+            let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+        }
+        wait_for("nobody is back", || {
+            (self.subscribers.lock().unwrap().len() >= subscribed).then_some(())
+        });
     }
 
     /// Each call of `method`'s params, in order.

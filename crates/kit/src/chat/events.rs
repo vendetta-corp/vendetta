@@ -126,27 +126,32 @@ impl Chat {
         // A chat whose snapshot starts after the newest message held here has
         // a gap the server can fill: what came between.
         let older: BTreeSet<String> = each::<String>(frame.get("older")).into_iter().collect();
-        for k in &older {
-            let newest_held = self
-                .state
-                .messages
-                .get(k)
-                .and_then(|list| list.iter().filter(|m| sent(m)).map(sort_key).max());
-            let oldest_sent = messages
-                .iter()
-                .filter(|m| key(m.topic.as_deref()) == *k)
-                .map(sort_key)
-                .min();
-            if let (Some(held), Some(sent)) = (newest_held, oldest_sent)
-                && held < sent
-            {
-                let boundary = self.state.gaps.get(k).map_or(held, |&o| o.min(held));
-                self.state.gaps.insert(k.clone(), boundary);
-            }
-            self.reach(k, messages.iter().filter(|m| key(m.topic.as_deref()) == *k));
+        // Where what is held here reaches into what the server holds, nothing is missing.
+        let joined: BTreeSet<String> = each::<String>(frame.get("joined")).into_iter().collect();
+        let mut oldest: BTreeMap<&str, (u64, &str)> = BTreeMap::new();
+        for m in messages.iter().filter(|m| sent(m)) {
+            let k = m.topic.as_deref().unwrap_or(ROOT);
+            let at = (sort_key(m), m.id.as_str());
+            oldest
+                .entry(k)
+                .and_modify(|oldest| *oldest = at.min(*oldest))
+                .or_insert(at);
         }
-        // Chats the server holds nothing more of have no gap left to fill.
-        self.state.gaps.retain(|k, _| older.contains(k));
+        let oldest: Vec<(String, u64, String)> = oldest
+            .into_iter()
+            .filter(|(k, _)| older.contains(*k))
+            .map(|(k, (at, id))| (k.to_owned(), at, id.to_owned()))
+            .collect();
+        // Nor where the oldest it carries is held here already.
+        let held = |(k, _, id): &&(String, u64, String)| self.find(Some(k), id).is_some();
+        let held: BTreeSet<String> = oldest.iter().filter(held).map(|o| o.0.clone()).collect();
+        // Chats the server holds nothing more of have no gap left to fill; of one whose
+        // history it has yet to read, it can't say.
+        let topics = &self.state.topics;
+        let unread = |k: &String| topics.get(k).is_some_and(|topic| topic.history.is_some());
+        self.state
+            .gaps
+            .retain(|k, _| older.contains(k) || unread(k));
         self.state.older = older;
         self.state.list = read_list(frame.get("list"));
         self.changes.list = true;
@@ -176,6 +181,12 @@ impl Chat {
         }));
         // Read whole, revisions included.
         self.upsert_all(messages);
+        for (k, at, id) in oldest {
+            self.reach(&k, at, id.clone());
+            if !joined.contains(&k) && !held.contains(&k) && !self.shows_live(&k, &id) {
+                self.note_gap(&k, at);
+            }
+        }
         self.settle_waiting(&waiting, &unsaid);
         let gaps: Vec<(String, u64)> = self
             .state
@@ -229,15 +240,60 @@ impl Chat {
             .map(|(_, id)| id.clone())
     }
 
-    /// Notes how far back `messages` of chat `k` go when the oldest is one the chat doesn't hold,
-    /// so what came before it can still be asked for.
-    fn reach<'a>(&mut self, k: &str, messages: impl Iterator<Item = &'a Message>) {
-        if let Some(hidden) = messages
-            .min_by_key(|m| sort_key(m))
-            .filter(|m| m.is_hidden())
-        {
-            let at = (sort_key(hidden), hidden.id.clone());
-            self.state.reached.insert(k.to_owned(), at);
+    /// Notes how far back what the server brought of chat `k` goes, to its message `id`, when the
+    /// chat doesn't hold that one, so what came before it can still be asked for.
+    fn reach(&mut self, k: &str, at: u64, id: String) {
+        if !self.list(k).iter().any(|m| m.id == id) {
+            self.state.reached.insert(k.to_owned(), (at, id));
+        }
+    }
+
+    /// Whether a live message of chat `k` shows the transcript's entry `id`.
+    fn shows_live(&self, k: &str, id: &str) -> bool {
+        self.list(k).iter().any(|m| m.copies.has(id))
+    }
+
+    /// The server brings chat `k`'s messages from `oldest` on, and it goes on before them: what
+    /// came between those and the ones held here is missing.
+    fn note_gap(&mut self, k: &str, oldest: u64) {
+        let held = self.state.messages.get(k).into_iter().flatten();
+        let before = held.filter(|m| sent(m)).map(sort_key);
+        if let Some(held) = before.filter(|at| *at < oldest).max() {
+            let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
+            self.state.gaps.insert(k.to_owned(), boundary);
+        }
+    }
+
+    /// A chat's transcript history as the server read it, without what it knows is held here;
+    /// what it says is missing before it is asked for.
+    fn apply_history(&mut self, frame: &Value) -> Vec<Effect> {
+        let is = |field: &str| frame.get(field) == Some(&Value::Bool(true));
+        let messages = messages_of(frame.get("messages"));
+        let first = messages.iter().min_by_key(|m| sort_key(m));
+        let Some(first) = first.filter(|_| is("catch_up")) else {
+            self.upsert_all(messages);
+            return vec![];
+        };
+        let (k, at, id) = (
+            key(first.topic.as_deref()),
+            sort_key(first),
+            first.id.clone(),
+        );
+        let held = self.find(Some(&k), &id).is_some();
+        self.upsert_all(messages);
+        self.reach(&k, at, id.clone());
+        if !is("older") {
+            self.state.gaps.remove(&k);
+        } else {
+            self.state.older.insert(k.clone());
+            // One that begins with what is held here misses nothing before it.
+            if !is("joined") && !held && !self.shows_live(&k, &id) {
+                self.note_gap(&k, at);
+            }
+        }
+        match self.state.gaps.get(&k) {
+            Some(&boundary) => self.fill_gap(&k, boundary),
+            None => vec![],
         }
     }
 
@@ -282,12 +338,16 @@ impl Chat {
             .cloned()
             .filter_map(Message::from_json)
             .collect();
-        let oldest = messages.iter().map(sort_key).min();
+        let first = messages.iter().min_by_key(|m| sort_key(m));
+        let first = first.map(|m| (sort_key(m), m.id.clone()));
+        let oldest = first.as_ref().map(|(at, _)| *at);
         self.state.reached.remove(&k);
-        self.reach(&k, messages.iter());
         // The flags change what the chat draws above its messages.
         self.changes.chat(&k).reordered = true;
         self.upsert_all(messages);
+        if let Some((at, id)) = first {
+            self.reach(&k, at, id);
+        }
         if !result.more {
             self.state.older.remove(&k);
             self.state.gaps.remove(&k);
@@ -398,6 +458,9 @@ impl Chat {
                         .read
                         .max(self.state.topics.get(&topic.id).map_or(0, |t| t.read));
                     self.changes.topics.insert(topic.id.clone());
+                    let k = topic.id.clone();
+                    let waited = |topic: &Topic| topic.history.is_some();
+                    let read = !waited(&topic) && self.state.topics.get(&k).is_some_and(waited);
                     let held = topic
                         .fleet_key
                         .as_deref()
@@ -406,6 +469,10 @@ impl Chat {
                     self.state.topics.insert(topic.id.clone(), topic);
                     if let Some(held) = held {
                         self.upsert_all(held);
+                    }
+                    // Its history is read: what was missing here before can be had again.
+                    if read && let Some(&boundary) = self.state.gaps.get(&k) {
+                        return self.fill_gap(&k, boundary);
                     }
                 }
             }
@@ -472,7 +539,7 @@ impl Chat {
             }
             "messages" => {
                 // A revived conversation's transcript, all at once; never incoming.
-                self.upsert_all(messages_of(frame.get("messages")));
+                return self.apply_history(frame);
             }
             "progress" => return self.apply_progress(frame),
             "edit" => {

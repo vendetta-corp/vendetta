@@ -1274,7 +1274,7 @@ impl Router {
         self.live_text.remove(&old);
         let named = |key| vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own);
         // The same conversation as the relay moved: its chat holds what was read.
-        let shown = self.history_shown.contains(&old) && !self.histories.reads(&old);
+        let shown = self.history_shown.contains(&old) && !self.histories.pending(&old);
         for read in [old.as_str(), key] {
             self.history_shown.remove(read);
         }
@@ -1453,6 +1453,15 @@ impl Router {
         {
             return;
         }
+        // Its history still to be read brings them, each in its place.
+        if self.histories.pending(&agent.conversation_key)
+            || !self.history_shown.contains(&agent.conversation_key)
+        {
+            self.histories
+                .skipped
+                .insert(agent.conversation_key.clone());
+            return;
+        }
         let result = self
             .call(
                 "read_agent_history",
@@ -1466,10 +1475,12 @@ impl Router {
             .and_then(|entries| {
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                self.effect()?.show_history(destination, &prompts)
+                self.effect()?.show_prompts(destination, &prompts)
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");
+            // Its history read again brings them.
+            self.history_shown.remove(&agent.conversation_key);
         }
     }
 

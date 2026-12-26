@@ -80,8 +80,8 @@ pub struct State {
     /// Chats with an `older` request on its way on this connection.
     #[serde(skip)]
     pub fetching: BTreeSet<String>,
-    /// The oldest message a chat's `older` page brought, by its order, where the chat draws nothing of it
-    /// and so doesn't hold it: the next page goes on from there.
+    /// The oldest message the server brought of a chat, by its order, where the chat doesn't hold it: it
+    /// draws nothing of it, or shows it as a live one: the next page goes on from there.
     #[serde(skip)]
     pub reached: HashMap<String, (u64, String)>,
     /// Chats a snapshot left a gap in, by the order of the newest message held
@@ -444,11 +444,6 @@ pub(super) fn reason(previous: &Message, incoming: &Message) -> Option<String> {
         return None;
     }
     incoming.reason.clone().or_else(|| previous.reason.clone())
-}
-
-pub(super) fn same_content(a: &Message, b: &Message) -> bool {
-    let other = b.same.as_deref().unwrap_or_default();
-    a.same.iter().flatten().any(|key| other.contains(key))
 }
 
 /// A live agent message with an alert its earlier copy lacked.

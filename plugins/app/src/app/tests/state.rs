@@ -154,18 +154,19 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
     let rendered = app.render("Live reply", Format::Plain).unwrap();
     app.send(&destination, rendered.last().unwrap()).unwrap();
     let state = hub.lock();
-    let texts = |known: &HashSet<String>| -> Vec<String> {
+    let known_of = |known: &[String]| Known::new(known.iter().rev().cloned(), i64::MAX);
+    let texts = |known: &[String]| -> Vec<String> {
         state
-            .snapshot("d", wire::Features::default(), known)
+            .snapshot("d", wire::Features::default(), &known_of(known))
             .messages
             .iter()
             .map(|message| message.text.clone())
             .collect()
     };
-    assert_eq!(texts(&HashSet::new()), ["Fix it", "Fixed", "Live reply"]);
+    assert_eq!(texts(&[]), ["Fix it", "Fixed", "Live reply"]);
     // The device holds "Fixed" and "Live reply": only history it lacks comes,
     // and live messages always do.
-    let held_in = |conversation: &str| -> HashSet<String> {
+    let held_in = |conversation: &str| -> Vec<String> {
         state
             .messages
             .values()
@@ -489,7 +490,7 @@ fn a_snapshot_carries_each_chats_newest_messages_and_older_ones_come_on_request(
             .unwrap()
         })
         .collect();
-    let state = hub.lock();
+    let mut state = hub.lock();
     let snapshot = state.snapshot_json();
     let shown: Vec<&str> = snapshot["messages"]
         .as_array()
@@ -503,13 +504,14 @@ fn a_snapshot_carries_each_chats_newest_messages_and_older_ones_come_on_request(
         ids[30..].iter().map(String::as_str).collect::<Vec<_>>()
     );
     assert_eq!(snapshot["older"], json!([chat]));
-    let older = |before: &str, limit: Option<u32>| {
-        state.older(wire::Older {
+    let mut older = |before: &str, limit: Option<u32>| {
+        let request = wire::Older {
             request: "r1".into(),
             topic: Some(chat.clone()),
             before: before.into(),
             limit,
-        })
+        };
+        state.older(1, request).unwrap()
     };
     let page = older(&ids[30], Some(20));
     assert_eq!(page["type"], "older_result");
@@ -659,7 +661,7 @@ fn snapshot_keeps_newest_live_messages_after_late_history_backfill() {
     app.show_history(&destination, &entries).unwrap();
     let state = hub.lock();
     let texts: Vec<String> = state
-        .snapshot("d", wire::Features::default(), &HashSet::new())
+        .snapshot("d", wire::Features::default(), &Known::default())
         .messages
         .into_iter()
         .map(|message| message.text)

@@ -422,6 +422,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         },
     };
     let history = HistoryRead {
+        before_ms: None,
         session: session("s1"),
         limit: 3,
         content: HistoryContent {
@@ -755,6 +756,7 @@ fn the_longest_view_a_chat_shows_fits_its_answer() {
 fn answers_past_their_caps_are_refused_on_both_sides() {
     let (_directory, _path, remote) = served(echo());
     let read = HistoryRead {
+        before_ms: None,
         session: session("huge"),
         limit: 1,
         content: HistoryContent::default(),

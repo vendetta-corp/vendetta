@@ -19,14 +19,19 @@ pub(super) const HELD_EDITS: &str = "held_edits";
 /// What a queued reply sends, read under the lock its connection's waiting events are taken
 /// under and sent after them: it neither holds what an event still to come reports as new, nor
 /// undoes a later change.
-pub(super) fn when_sent(state: &crate::app::State, connection: u64, payload: Value) -> Vec<Value> {
+pub(super) fn when_sent(
+    state: &mut crate::app::State,
+    connection: u64,
+    payload: Value,
+) -> Vec<Value> {
     match payload["type"].as_str() {
         // Only while the connection still has them on.
         Some(HELD_EDITS) if state.live_diffs(connection) => state.held_edit_frames(),
         Some(HELD_EDITS) => Vec::new(),
         // An `older` request, replaced by its page.
         Some("older") => serde_json::from_value(payload)
-            .map(|request| state.older(request))
+            .ok()
+            .and_then(|request| state.older(connection, request))
             .into_iter()
             .collect(),
         _ => vec![payload],
@@ -59,6 +64,18 @@ pub(super) fn handle(
     value: &Value,
 ) -> Option<Value> {
     let kind = value["type"].as_str().unwrap_or_default();
+    // Whatever an app asks of a chat, it shows it.
+    let topic = value["topic"].as_str().or(value["args"]["topic"].as_str());
+    if let Some(topic) = topic {
+        let mut hub = shared.hub.lock();
+        // A page of earlier messages is read by itself.
+        let page = kind == "older" && value["before"].as_str().is_some_and(|id| !id.is_empty());
+        let waits = (!page || hub.history_unread(topic)) && hub.open_history(topic);
+        drop(hub);
+        if waits {
+            shared.hub.input_queued();
+        }
+    }
     let result = (|| -> Result<Option<Value>> {
         match kind {
             "ping" => Ok(Some(wire::tagged("pong", &wire::Bare {}))),
@@ -84,17 +101,11 @@ pub(super) fn handle(
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;
                 let mut hub = shared.hub.lock();
-                let waits = presence.topic.as_deref();
-                let waits = waits.is_some_and(|topic| hub.open_history(topic));
                 hub.set_foreground(
                     connection,
                     presence.foreground == Some(true),
                     presence.topic,
                 );
-                drop(hub);
-                if waits {
-                    shared.hub.input_queued();
-                }
                 Ok(None)
             }
             "push_token" => requests::handle_push_token(shared, device, value),

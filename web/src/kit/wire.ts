@@ -658,6 +658,11 @@ export interface Message {
 	 */
 	same?: string[];
 	/**
+	 * On a live reply, the ID its transcript entry has as a history message: that entry's
+	 * only live copy, whatever else shares its content keys.
+	 */
+	copy_of?: string;
+	/**
 	 * An agent's alert: clients play this sound when the message arrives
 	 * live, even with notifications muted.
 	 */
@@ -1735,6 +1740,11 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
+	/**
+	 * Of those, the chats where what the client holds (`known`) reaches into what the snapshot
+	 * carries or left out as held: nothing between is missing.
+	 */
+	joined?: string[];
 	/**
 	 * Every owner message that waits for its agent, also one past the
 	 * snapshot's messages or from before a restart. One a client holds as
