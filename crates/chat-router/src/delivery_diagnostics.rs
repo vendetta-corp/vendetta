@@ -224,6 +224,7 @@ pub(crate) fn cause_of(error: &anyhow::Error) -> String {
 #[derive(Debug)]
 pub(crate) struct ControlFailure {
     cause: Cause,
+    unanswered: bool,
     location: &'static Location<'static>,
 }
 
@@ -232,8 +233,18 @@ impl ControlFailure {
     pub(crate) fn new(error: &anyhow::Error) -> Self {
         Self {
             cause: Cause::from_error(error),
+            unanswered: vendetta_protocol_rt::unanswered(error),
             location: Location::caller(),
         }
+    }
+}
+
+/// Whether a read of the router's failed for want of an answer
+/// (`vendetta_protocol_rt::unanswered`).
+pub(crate) fn unanswered(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<ControlFailure>() {
+        Some(failure) => failure.unanswered,
+        None => vendetta_protocol_rt::unanswered(error),
     }
 }
 

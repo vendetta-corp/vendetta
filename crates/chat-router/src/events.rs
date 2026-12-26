@@ -172,6 +172,7 @@ impl Router {
                 // A link came up or went: a note written meanwhile has no event here.
                 Event::People => self.person_notes.reread_all(),
                 Event::Transcript { process_key } => {
+                    self.silent.alive(&process_key);
                     self.observed.current.remove(&process_key);
                     self.observed.written.insert(process_key.clone());
                     self.observed
@@ -449,6 +450,9 @@ impl Router {
             .take()
             .or_else(|| self.observed.agents.clone());
         if let Some(previous) = previous {
+            for agent in agents.iter().filter(|agent| !previous.contains(agent)) {
+                self.silent.alive(&agent.process_key);
+            }
             self.observed.current.retain(|process_key| {
                 let now = agents
                     .iter()

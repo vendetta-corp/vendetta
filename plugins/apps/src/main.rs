@@ -213,19 +213,13 @@ impl Plugin {
 
     /// A page's web link, else its file's.
     fn link(&self, page: &str) -> String {
-        let url = self
-            .client
-            .call_timeout("app_address", json!({}), Duration::from_secs(5))
-            .ok()
-            .and_then(|answer| answer["url"].as_str().map(str::to_owned));
-        url.and_then(|url| vendetta_protocol::page_link(&url, page))
-            .unwrap_or_else(|| {
-                format!(
-                    "file://{}",
-                    instances::page_file(&self.store.paths.pages, page).display()
-                )
-                .replace(' ', "%20")
-            })
+        self.client.page_link(page).unwrap_or_else(|| {
+            format!(
+                "file://{}",
+                instances::page_file(&self.store.paths.pages, page).display()
+            )
+            .replace(' ', "%20")
+        })
     }
 
     fn build(&self, page: &str) -> Result<Value> {

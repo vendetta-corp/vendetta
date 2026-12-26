@@ -1256,7 +1256,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 171);
+    assert_eq!(seen.len(), 172);
 }
 
 #[test]
@@ -2016,6 +2016,49 @@ fn read_agent_file_requires_owner_even_over_coordinator_link() {
         .unwrap_err()
         .to_string();
     assert!(sandboxed.starts_with("sandbox_unsupported:"), "{sandboxed}");
+}
+
+/// A handle of a sandbox's agent reaches its sandbox for the owner alone; the
+/// sandbox here does not run, which is all the owner hears.
+#[test]
+fn a_sandbox_agents_image_and_page_are_the_owners_to_read() {
+    vendetta_layers_testing::serve();
+    let state = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("sandbox files");
+    instance.set_var("XDG_STATE_HOME", state.path());
+    instance.run(|| {
+        let folder = vendetta_protocol_rt::state_directory();
+        std::fs::create_dir_all(&folder).unwrap();
+        vendetta_people::people::sandboxes::projects::update(&folder, |projects| {
+            *projects = serde_json::from_value(json!({
+                "demo": {"repo": folder.join("demo"), "origin": "existing", "created_ms": 0}
+            }))?;
+            Ok(())
+        })
+        .unwrap();
+        vendetta_people::people::sandboxes::link::start(None, Box::new(|_| {}));
+        for (method, file) in [
+            ("read_agent_file_image", json!({"path": "/tmp/shot.png"})),
+            ("read_agent_page", json!({"page": "plan"})),
+        ] {
+            let read = |owner| {
+                let (_dir, mut control) = plugin_control(owner);
+                let mut args = file.clone();
+                args["id"] = json!(control.sandbox_handle(
+                    vendetta_people::people::sandboxes::route::Target {
+                        sandbox: "demo".into(),
+                        key: vendetta_protocol::process_key("inside", "claude", 7, "11"),
+                        history: false,
+                    }
+                ));
+                control.call(method, args).unwrap_err().to_string()
+            };
+            let refused = read(false);
+            assert!(refused.starts_with("owner_only: "), "{method}: {refused}");
+            let unreached = read(true);
+            assert!(unreached.starts_with("sandbox_un"), "{method}: {unreached}");
+        }
+    });
 }
 
 #[test]

@@ -84,7 +84,7 @@ vendetta coordinator join https://coordinator.example.ts.net CODE
 ```
 
 `CODE` may be `-` to read it from stdin, keeping it off the command line. `join` takes `--name` (the host name by default; not `host`, which is each worker's own
-place, and no `/`) and `--tag` (the `[worker] tags` by
+place, no `/` or `~`, and no other worker's name in any case) and `--tag` (the `[worker] tags` by
 default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, saves
 its id and token in `enrollment.json` there, and adds this to its config:
 

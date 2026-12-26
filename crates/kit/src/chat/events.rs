@@ -13,11 +13,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::Copies;
 
-/// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
-/// maybe before the prompt it answers, and from `early` on others may be missing between any two.
+/// Whether nothing said before `m` is missing where it is held: a live message, the owner's too,
+/// may come before what was said earlier elsewhere, and from `early` on others may be missing
+/// between any two.
 fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
     let early = early.is_some_and(|(at, _)| sort_key(m) >= *at);
-    sent(m) && !early && (m.history || m.from == Sender::Owner)
+    sent(m) && !early && m.history
 }
 
 impl Chat {
@@ -166,6 +167,7 @@ impl Chat {
             .retain(|k, _| older.contains(k) || unread(topics, k));
         let gaps = &self.state.gaps;
         self.state.gap_ends.retain(|k, _| gaps.contains_key(k));
+        self.state.unsure.retain(|k| gaps.contains_key(k));
         // Of a chat whose history the server has yet to read, what it said before holds.
         let topics = &self.state.topics;
         let mut older = older;
@@ -216,6 +218,7 @@ impl Chat {
         }
         for k in early {
             if noted.contains(&k) {
+                self.unsure(&k);
                 self.state.early.remove(&k);
             } else {
                 self.doubt(&k);
@@ -297,6 +300,8 @@ impl Chat {
         let Some(first) = first else {
             return vec![];
         };
+        // One not filled yet lies after it.
+        self.unsure(&k);
         self.state.gaps.insert(k.clone(), at);
         self.state.gap_ends.entry(k.clone()).or_insert(first);
         self.fill_gap(&k, at)
@@ -338,9 +343,18 @@ impl Chat {
         let early = self.state.early.get(k);
         let settled = |m: &Message| (settles(m, early).then(|| sort_key(m)), sort_key(m));
         let (settled, held): (Vec<_>, Vec<_>) = before.map(settled).unzip();
-        // Holding replies alone, what is missing may be between any of them.
+        // Holding live ones alone, what is missing may be between any of them.
         let settled = settled.into_iter().flatten().max();
         if let Some(held) = settled.or_else(|| held.into_iter().min()) {
+            // Another not filled yet lies before it.
+            if self
+                .state
+                .gap_ends
+                .get(k)
+                .is_none_or(|(end, _)| *end != oldest)
+            {
+                self.unsure(k);
+            }
             let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
             self.state.gaps.insert(k.to_owned(), boundary);
             self.state.gap_ends.insert(k.to_owned(), (oldest, id));
@@ -375,11 +389,21 @@ impl Chat {
         {
             self.note_gap(k, at, id);
         }
+        self.unsure(k);
         self.state.early.remove(k);
+    }
+
+    /// The gap of chat `k`, if it has one, may hold several, with messages between: the server,
+    /// which knows what is held but not this, can't say where it ends.
+    fn unsure(&mut self, k: &str) {
+        if self.state.gaps.contains_key(k) {
+            self.state.unsure.insert(k.to_owned());
+        }
     }
 
     fn close_gap(&mut self, k: &str) {
         self.state.gaps.remove(k);
+        self.state.unsure.remove(k);
         self.state.gap_ends.remove(k);
     }
 
@@ -467,6 +491,9 @@ impl Chat {
             if doubted || !is("joined") && !held {
                 self.note_gap(&k, at, id);
             }
+            if doubted {
+                self.unsure(&k);
+            }
         } else if !paged {
             self.state.older.remove(&k);
             self.close_gap(&k);
@@ -551,7 +578,11 @@ impl Chat {
         // One asked for before the gap was there says nothing of it.
         let end = self.state.gap_ends.get(&k);
         if end.is_none_or(|(_, end)| *end == result.before) {
-            if !result.more || oldest.is_none_or(|oldest| oldest <= boundary) {
+            // The server says where it meets what is held whole, as far as it can tell.
+            let joined = frame.get("joined") == Some(&Value::Bool(true));
+            let doubted = self.state.early.contains_key(&k) || self.state.unsure.contains(&k);
+            let met = joined && !doubted;
+            if !result.more || met || oldest.is_none_or(|oldest| oldest <= boundary) {
                 self.close_gap(&k);
                 return vec![];
             }

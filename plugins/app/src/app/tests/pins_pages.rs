@@ -352,6 +352,77 @@ fn pages_send_text_with_their_title_and_file() {
     );
 }
 
+/// The copy of a page made on another worker, or in a sandbox, is named to its
+/// agent as that agent has it.
+#[test]
+fn a_page_made_elsewhere_is_named_to_its_agent_by_its_own_file() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app.with_pages(pages.clone());
+    let chat = topic(&mut app).thread.unwrap();
+    let worker = wire::TopicWorker {
+        id: "00112233aabbccdd".into(),
+        name: "build box".into(),
+    };
+    let sandbox = wire::AgentSandbox {
+        name: "groceries".into(),
+        state: wire::SandboxState::Running,
+    };
+    let here = |page: &str| {
+        fs::canonicalize(pages.join(format!("{page}.html")))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    for (worker, sandbox, page, place) in [
+        (Some(&worker), None, "build box~plan", Some("plan")),
+        (
+            Some(&worker),
+            Some(&sandbox),
+            "build box~groceries--plan",
+            Some("plan"),
+        ),
+        (None, Some(&sandbox), "groceries--plan", Some("plan")),
+        // Its own page, whatever it is called.
+        (None, None, "build box~plan", None),
+        (Some(&worker), None, "plan", None),
+    ] {
+        let blob = write_page(&pages, page, "<title>Plan</title>");
+        hub.lock().set_chats(vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conversation".into(),
+            worker: worker.cloned(),
+            sandbox: sandbox.cloned(),
+            local: worker.is_none(),
+            ..Default::default()
+        }]);
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: format!("from-{page}-{}", worker.is_some()),
+            device: None,
+            topic: Some(chat.clone()),
+            text: Some("Done".into()),
+            reply_to: None,
+            progress_item: None,
+            attachments: Vec::new(),
+            page: Some(blob),
+            marks: Vec::new(),
+        })
+        .unwrap();
+        let place = place.map_or_else(
+            || here(page),
+            |own| format!("{own}.html in your pages folder"),
+        );
+        assert_eq!(
+            hub.lock().incoming.back().unwrap().text.as_deref(),
+            Some(format!("Sent from the Vendetta page \"Plan\" ({place}):\nDone").as_str()),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let (directory, hub, app) = hub();
@@ -484,6 +555,46 @@ fn web_links_with_exactly_the_endpoint_base_attach_pages_from_the_folder() {
     );
 }
 
+/// What is here of a page kept elsewhere may be old: a link to it reads it there
+/// once opened, in the chat it came in.
+#[test]
+fn a_link_to_a_page_kept_elsewhere_attaches_no_copy_and_opens_in_its_chat() {
+    let (directory, hub, app) = hub();
+    let pages = directory.path().join("pages");
+    let mut app = app
+        .with_pages(pages.clone())
+        .with_public_url("wss://host.ts.net:8743/v1");
+    let destination = topic(&mut app);
+    {
+        let mut state = hub.lock();
+        state.set_worker_names(vec!["b".into()], vec!["mini".into()]);
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: destination.thread.clone().unwrap(),
+            conversation_key: "own-key".into(),
+            local: true,
+            sandbox: Some(wire::AgentSandbox {
+                name: "groceries".into(),
+                state: wire::SandboxState::Running,
+            }),
+            ..Default::default()
+        }]);
+    }
+    for page in ["mini~plan", "groceries--list"] {
+        write_page(&pages, page, "<title>From earlier</title>");
+        let link = app.page_link(page).unwrap();
+        for reply in [format!("[Plan]({link})"), format!("See {link}.")] {
+            let rendered = app.render(&reply, Format::Markdown).unwrap();
+            assert_eq!(rendered[0].payload.get("pages"), None, "{reply}");
+            app.send(&destination, &rendered[0]).unwrap();
+        }
+        assert_eq!(
+            hub.lock().open_page(page, false).unwrap()["topic"],
+            json!(destination.thread),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let (directory, hub, app) = hub();
@@ -492,7 +603,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let first = topic(&mut app);
     let second = app.create("✓ Master", None).unwrap();
     let blob = write_page(&pages, "tracker", "<title>Tracker</title>");
-    let open = |hub: &Hub| hub.lock().open_page("tracker").unwrap();
+    let open = |hub: &Hub| hub.lock().open_page("tracker", false).unwrap();
     assert_eq!(
         open(&hub),
         json!({"blob": blob, "title": "Tracker", "topic": null}),
@@ -510,7 +621,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
     reopened.lock().pages = pages.clone();
     assert_eq!(
-        reopened.lock().open_page("tracker").unwrap()["topic"],
+        reopened.lock().open_page("tracker", false).unwrap()["topic"],
         json!(second.thread)
     );
     // A reply in the root chat, and a deleted chat, leave no chat.
@@ -527,7 +638,7 @@ fn open_finds_a_page_with_the_chat_it_was_last_delivered_or_pinned_in() {
     assert_eq!(open(&hub)["blob"], rewritten);
     assert_eq!(open(&hub)["title"], "Tracker v2");
     for refused in ["missing", "../tracker", ".hidden", ""] {
-        assert!(hub.lock().open_page(refused).is_err(), "{refused}");
+        assert!(hub.lock().open_page(refused, false).is_err(), "{refused}");
     }
     // Only the newest pages are remembered.
     {

@@ -134,6 +134,35 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
     BOUNDS.timeout(method, args)
 }
 
+/// The page the host names `named`, read in its sandbox; the copy a reply left
+/// here, said to be one, while the sandbox cannot say how the page is.
+pub(super) fn read_page(
+    link: &Link,
+    named: String,
+    read: wire::ReadPage,
+) -> Result<wire::PageFile> {
+    let within = timeout("read_page", &Value::Null);
+    match link.call("read_page", serde_json::to_value(read)?, within) {
+        Ok(page) => Ok(wire::PageFile {
+            page: named,
+            ..serde_json::from_value(page)?
+        }),
+        Err(error) if vendetta_protocol_rt::unanswered(&error) => match super::inside::page(&named)
+        {
+            Ok(data) => Ok(wire::PageFile {
+                page: named,
+                data,
+                copy: true,
+            }),
+            Err(_) if vendetta_protocol_rt::uncertain(&error) => {
+                bail!("sandbox_unreachable: {} did not answer", link.sandbox.name)
+            }
+            Err(_) => Err(error),
+        },
+        Err(answer) => Err(answer),
+    }
+}
+
 /// Routes one call, or `None` for the host to answer alone.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
@@ -185,6 +214,16 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             Ok(serde_json::to_value(serde_json::from_value::<
                 wire::AgentPage,
             >(page)?)?)
+        }
+        "read_page" => {
+            control.require_owner(name)?;
+            let mut read: wire::ReadPage = serde_json::from_value(args.clone())?;
+            let Some((link, page)) = links.page(&read.page)? else {
+                return Ok(None);
+            };
+            let named = std::mem::replace(&mut read.page, page);
+            read.at = None;
+            Ok(serde_json::to_value(read_page(&link, named, read)?)?)
         }
         "plan_history_deletion" => {
             if needs_sandbox(control, args) {

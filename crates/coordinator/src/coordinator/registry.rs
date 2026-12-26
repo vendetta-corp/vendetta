@@ -155,6 +155,12 @@ pub struct Registry {
     version: AtomicU64,
 }
 
+/// Whether `record` holds `name`. Files are kept under a worker's name, and a
+/// Mac's disk takes `Mac` and `mac` for one.
+fn same_name(record: &Record, name: &str) -> bool {
+    record.name.to_lowercase() == name.to_lowercase()
+}
+
 impl Registry {
     pub fn open(path: PathBuf, build: BuildInfo, publish: Publish) -> Result<Self> {
         let mut file = vendetta_protocol_rt::load_json::<File>(&path, super::MAX_STATE)?;
@@ -350,7 +356,7 @@ impl Registry {
             record.id = former.id;
             record.icon = former.icon;
             // Its name, unless another worker took it meanwhile.
-            if !records.iter().any(|other| other.name == former.name) {
+            if !records.iter().any(|other| same_name(other, &former.name)) {
                 record.name = former.name;
             }
         }
@@ -358,15 +364,16 @@ impl Registry {
             known.is_some() || records.len() < MAX_WORKERS,
             "This coordinator has {MAX_WORKERS} workers; remove one first"
         );
-        ensure!(
-            !records
-                .iter()
-                .enumerate()
-                .any(|(index, other)| Some(index) != known
-                    && (other.name == record.name || other.id == record.id)),
-            "A worker named {} is enrolled; remove it first, or join with another --name",
-            record.name
-        );
+        // One joining again took its name when it first joined.
+        let taken = |other: &&Record| same_name(other, &record.name) || other.id == record.id;
+        if known.is_none()
+            && let Some(other) = records.iter().find(taken)
+        {
+            bail!(
+                "A worker named {} is enrolled; remove it first, or join with another --name",
+                other.name
+            );
+        }
         ensure!(valid_worker_id(&record.id), "Not a worker id");
         record.token_sha256 = digest(token);
         if record.enrolled_ms == 0 {
@@ -732,15 +739,36 @@ mod tests {
         assert_eq!(registry.enroll(again, "token-3").unwrap(), a);
         assert_eq!(registry.records()[0].name, "a");
         // Another identity never takes its name.
-        let mut other = record("0000000000000003", "a");
-        other.identity_pub = "id-other".into();
-        assert!(registry.enroll(other, "x").is_err());
+        for name in ["a", "A"] {
+            let mut other = record("0000000000000003", name);
+            other.identity_pub = "id-other".into();
+            let refused = registry.enroll(other, "x").unwrap_err().to_string();
+            assert!(
+                refused.contains("A worker named a is enrolled"),
+                "{refused}"
+            );
+        }
         assert_eq!(
             registry
                 .enroll(record("0000000000000003", "b"), "x")
                 .unwrap(),
             "0000000000000003"
         );
+    }
+
+    #[test]
+    fn a_name_taken_meanwhile_in_another_case_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        registry.enroll(record(a, "desk"), "token-a").unwrap();
+        registry.leave(a, "token-a").unwrap();
+        registry.enroll(record(b, "Desk"), "token-b").unwrap();
+        let mut again = record("0000000000000001", "laptop");
+        again.identity_pub = "id-desk".into();
+        assert_eq!(registry.enroll(again, "token-2").unwrap(), a);
+        let names: Vec<_> = registry.records().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Desk", "laptop"]);
     }
 
     #[test]

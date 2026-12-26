@@ -127,8 +127,18 @@ pub struct Harness {
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
-    /// How long an agent's worker takes to answer nothing, by the agent's id.
-    pub hung: HashMap<String, Duration>,
+    /// Agents, by handle, whose reads the worker never answers.
+    pub silent: std::collections::HashSet<String>,
+    /// As `silent`, but whether they are there it still answers.
+    pub silent_reads: std::collections::HashSet<String>,
+    /// No place of an agent's says whether it is there.
+    pub silent_places: bool,
+    /// The reads left unanswered for those two, and the agents they were about.
+    pub hung: Vec<(String, String)>,
+    /// Its chats show what their transcripts have, as the apps' do.
+    pub wants_history: bool,
+    /// How long each page asked of a worker may still take; it hands over none.
+    pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
     /// The conversations the worker says nothing was ever saved of.
@@ -295,6 +305,9 @@ pub struct Harness {
     pub linked: bool,
     /// This endpoint's worker id in its fleet, as `coordinator_status` answers.
     pub fleet_id: Option<String>,
+    /// What `coordinator_status` says of the coordinator's app and this worker's
+    /// name (`app_url`, `worker_name`).
+    pub fleet_app: Option<(String, String)>,
     /// `coordinator_status` fails.
     pub fail_fleet: bool,
     /// `list_workers`' answer, where the coordinator answers it; refused if none.
@@ -320,6 +333,12 @@ pub struct Harness {
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,
+    /// Pages on the agent's worker (`read_page`), by name.
+    pub worker_pages: HashMap<String, Vec<u8>>,
+    /// This worker's own app (`app_address`).
+    pub app_url: Option<String>,
+    /// Linked pages attach, as in the app.
+    pub shows_pages: bool,
     /// Optional document byte limit for `linked_files` (defaults to 1024).
     pub linked_file_limit: Option<u64>,
     /// The router runs away from its worker, as the coordinator's app does.

@@ -6,7 +6,7 @@
 //! A chat that did something while its worker was out of reach is read again (`find_changed`).
 
 use super::{Agent, Capability, Router, Topic, sandboxes, unique};
-use crate::{Destination, HistoryEntry, HistoryPage, backend::Backend, inbox::Inbox};
+use crate::{Destination, HistoryEntry, HistoryPage, backend::place, inbox::Inbox};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -268,39 +268,19 @@ impl Histories {
     }
 }
 
-/// The lane a conversation's reads go through: its worker, person or sandbox.
-pub(crate) fn lane_of(key: &str) -> String {
-    if let Some((worker, _)) = vendetta_protocol::worker_identity(key) {
-        format!("worker {worker}")
-    } else if let Some((person, _)) = vendetta_protocol::peer_identity(key) {
-        format!("person {person}")
-    } else if let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(key) {
-        format!("sandbox {sandbox}")
-    } else {
-        String::new()
-    }
+/// The lane a conversation's reads go through: its place, as one that hangs rests (`silent.rs`).
+fn lane_of(key: &str) -> String {
+    place(key).unwrap_or_default()
 }
 
 /// Whether a read failed for all of its lane's chats: the way there is down or
 /// busy, rather than one transcript unreadable.
 fn unreachable(error: &anyhow::Error) -> bool {
-    if error
-        .chain()
-        .any(|cause| cause.is::<vendetta_protocol_rt::Uncertain>() || cause.is::<std::io::Error>())
-    {
-        return true;
-    }
     let text = format!("{error:#}");
-    [
-        "worker_unreachable",
-        "worker_uncertain",
-        "coordinator_unreachable",
-        "coordinator_busy",
-        "Control connection",
-        "Control socket",
-    ]
-    .iter()
-    .any(|code| text.contains(code))
+    vendetta_protocol_rt::unanswered(error)
+        || error.chain().any(|cause| cause.is::<std::io::Error>())
+        // This worker's own: the connection a lane made to it.
+        || ["Control connection", "Control socket"].iter().any(|own| text.contains(own))
 }
 
 fn read_over(
@@ -516,29 +496,27 @@ impl Router {
             since: self.transport.history_since(&destination),
             page,
         };
-        match &self.control {
-            Backend::Client(client) => {
-                let client = client.clone();
-                let inbox = self.observed.inbox().cloned();
-                if job.page.is_none() {
-                    self.transport.unrecorded().history_reading(&destination);
-                }
-                self.histories.start(job, &client, inbox);
+        if let Some(client) = self.control.connection() {
+            let inbox = self.observed.inbox().cloned();
+            if job.page.is_none() {
+                self.transport.unrecorded().history_reading(&destination);
             }
-            // A scripted worker answers at once.
-            #[cfg(any(test, feature = "testing"))]
-            Backend::Script(_) => {
-                let mut job = job;
-                job.id = agent.map(|agent| agent.id.clone());
-                let control = self.control.clone();
-                let read = read(&job, &mut |method, args| control.call(method, args));
-                self.history_read(Done {
-                    key: job.key,
-                    whole: job.whole,
-                    page: job.page,
-                    read,
-                });
-            }
+            self.histories.start(job, &client, inbox);
+            return;
+        }
+        // A scripted worker answers at once.
+        #[cfg(any(test, feature = "testing"))]
+        {
+            let mut job = job;
+            job.id = agent.map(|agent| agent.id.clone());
+            let control = self.control.clone();
+            let read = read(&job, &mut |method, args| control.call(method, args));
+            self.history_read(Done {
+                key: job.key,
+                whole: job.whole,
+                page: job.page,
+                read,
+            });
         }
     }
 
@@ -678,7 +656,9 @@ impl Router {
                 continue;
             };
             match agent {
-                Some(agent) => self.show_prompts(&destination, agent),
+                Some(agent) => {
+                    self.reading(agent, |router| router.show_prompts(&destination, agent));
+                }
                 None => self.read_again(&key, &destination),
             }
         }
@@ -1022,4 +1002,38 @@ impl Router {
 /// `first`, doubled with each of the `failures` before, up to `most`.
 fn wait(first: Duration, most: Duration, failures: u32) -> Duration {
     first.saturating_mul(1 << failures.min(12)).min(most)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A place that rests for the tick is away for its histories as well, and no other is.
+    #[test]
+    fn a_place_that_leaves_a_read_unanswered_is_away_for_its_chats_alone() {
+        use vendetta_protocol_rt::{Answered, Uncertain};
+        for code in [
+            "worker_uncertain",
+            "worker_unreachable",
+            "peer_unreachable",
+            "sandbox_unreachable",
+            "coordinator_busy",
+        ] {
+            let error = Answered(format!("{code}: no answer")).into();
+            assert!(unreachable(&error), "{code}");
+        }
+        assert!(unreachable(&Uncertain("Timed out".into()).into()));
+        assert!(unreachable(&anyhow::anyhow!(
+            "Control connection is closed"
+        )));
+        let own = Answered("Transcript is unreadable".into()).into();
+        assert!(!unreachable(&own));
+
+        let conversation = vendetta_protocol::conversation_key("boot", "claude", 1, "1", "a");
+        let sandbox = vendetta_protocol::sandbox_key("groceries", &conversation).unwrap();
+        let on = |key: &str| vendetta_protocol::worker_key(&"1".repeat(16), key).unwrap();
+        assert_ne!(lane_of(&on(&sandbox)), lane_of(&on(&conversation)));
+        assert_ne!(lane_of(&on(&sandbox)), lane_of(&sandbox));
+        assert_eq!(lane_of(&conversation), "");
+    }
 }

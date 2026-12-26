@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::Topic;
+use vendetta_protocol_rt::deadline;
 
 /// A chat plugin's router, on a thread of its own.
 pub struct Runtime {
@@ -76,7 +77,8 @@ impl Runtime {
                     heartbeat.beat();
                     // Whether the saved state is what failed: the owner hears of that.
                     let mut unreadable = false;
-                    let connected = (|| -> Result<(router::Router, Backend, Arc<vendetta_protocol_rt::Client>)> {
+                    let by = Instant::now() + crate::backend::CALL;
+                    let connected = deadline::by(by, || -> Result<(router::Router, Backend, Arc<vendetta_protocol_rt::Client>)> {
                         let transport = (platform.connect)(shutdown.clone())?;
                         let holds_alerts = transport.capabilities().holds_alerts;
                         let path = directory.join(format!(
@@ -94,7 +96,7 @@ impl Runtime {
                             topics.push(Topic::Secrets);
                         }
                         client.subscribe(&topics)?;
-                        let backend = Backend::Client(client.clone());
+                        let backend = Backend::client(client.clone());
                         let transcriber = vendetta_transcription::Worker::offered(&client, control.clone(), name)?
                             .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
                         let mut router = router::Router::open(path, backend.clone(), transport,
@@ -117,7 +119,7 @@ impl Runtime {
                         router.configure_alert_hold(holds_alerts
                             && client.call("hold_alerts", serde_json::json!({})).is_ok());
                         Ok((router, backend, client))
-                    })();
+                    });
                     match connected {
                         Ok((mut router, backend, client)) => {
                             let inbox = Arc::new(Inbox::default());
@@ -145,14 +147,17 @@ impl Runtime {
                                 let seen = inbox.generation();
                                 if voice_checked.elapsed() >= voice_recheck {
                                     voice_checked = Instant::now();
-                                    if let Ok(client) = vendetta_protocol_rt::Client::connect(&control, name) {
+                                    deadline::by(Instant::now() + OFFER, || {
+                                        let Ok(client) = vendetta_protocol_rt::Client::connect(&control, name) else {
+                                            return;
+                                        };
                                         if let Ok(offered) = vendetta_transcription::Worker::offered(&client, control.clone(), name) {
                                             router.offer_worker_transcription(offered.map(|worker| {
                                                 Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>
                                             }));
                                         }
                                         client.close();
-                                    }
+                                    });
                                 }
                                 let ticked = router.tick();
                                 let next = if ticked.is_ok() { 1 } else { 2 };
@@ -272,11 +277,13 @@ fn rest(shutdown: &AtomicBool) {
 
 /// How long a router waits to connect again. `VENDETTA_TEST_ROUTER_REST_MS` in a test.
 const REST: Duration = Duration::from_secs(5);
-/// The longest a router waits for core events before handling local deadlines.
 /// How long the router thread may go without a beat: past its longest
-/// bounded operation, a Telegram download (60 s).
-const ROUTER_WATCH: Duration = Duration::from_secs(90);
+/// bounded operation, a Telegram download or a call to the worker (60 s).
+pub(crate) const ROUTER_WATCH: Duration = Duration::from_secs(90);
+/// The longest a router waits for core events before handling local deadlines.
 const TICK: Duration = Duration::from_millis(500);
+/// How long the worker has to say whether it transcribes.
+const OFFER: Duration = Duration::from_secs(10);
 
 /// Move core events into the router's inbox until the connection or the
 /// runtime ends. A closed connection still wakes the router to notice it.

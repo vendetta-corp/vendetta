@@ -576,7 +576,7 @@ fn launch(
                 let _ = shared.hub.lock().set_place(topic, place);
             }
             let asked = arguments["place"].clone();
-            let answer = worker_call(shared, method, arguments, RUN_TIMEOUT)?;
+            let answer = worker_call(shared, method, arguments, run_time())?;
             if answer["job"].is_object() {
                 let mut state = shared.hub.lock();
                 if let (true, Some(run)) = (answer["run"].is_object(), answer["place"].as_str()) {
@@ -957,7 +957,7 @@ fn cancel_started(shared: &Shared, topic: &str) {
     let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
         return;
     };
-    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), RUN_TIMEOUT) {
+    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), run_time()) {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }
 }

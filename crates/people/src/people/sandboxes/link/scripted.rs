@@ -497,6 +497,42 @@ fn a_sandboxs_note_for_its_own_chat_shows_on_the_host_and_one_for_another_agent_
 }
 
 #[test]
+fn a_page_is_read_in_its_sandbox_and_its_copy_only_while_the_sandbox_says_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let pages = dir.path().join("vendetta/pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("m--plan.html"), "old").unwrap();
+    let instance = vendetta_instance::Instance::new("a sandbox's pages");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    instance.set_var("VENDETTA_TEST_FLEET_PAGE_MS", "200");
+    let _entered = instance.enter();
+    let linked = linked(&[("read_page", Ok(json!({"page": "plan", "data": "bmV3"})))]);
+    running(&linked);
+    let read = |page: &str| {
+        let asked = vendetta_protocol::rpc::people::ReadPage {
+            page: page.into(),
+            at: None,
+        };
+        super::super::route::read_page(&linked.link, format!("m--{page}"), asked)
+            .map(|page| serde_json::to_value(page).unwrap())
+            .map_err(|error| error.to_string())
+    };
+    let copy = Ok(json!({"page": "m--plan", "data": "b2xk", "copy": true}));
+    assert_eq!(read("plan"), Ok(json!({"page": "m--plan", "data": "bmV3"})));
+    // That the page is gone is the answer, whatever is kept here.
+    linked
+        .sandbox
+        .answer("read_page", Err("No page plan".into()));
+    assert_eq!(read("plan"), Err("No page plan".into()));
+    linked.sandbox.answer("read_page", Err(HELD.into()));
+    assert_eq!(read("plan"), copy);
+    assert_eq!(
+        read("other"),
+        Err("sandbox_unreachable: m did not answer".into())
+    );
+}
+
+#[test]
 fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable() {
     let linked = linked(&[]);
     running(&linked);

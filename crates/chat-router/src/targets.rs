@@ -1,6 +1,7 @@
 //! Which agent an input goes to: discovery, the Master and starting it, and the exact live or restored agent a conversation's topic names.
 
 use super::*;
+use crate::backend::Whom;
 use vendetta_protocol::{ResumedReadiness, resumed_agent_readiness};
 
 /// How often a prompt to a chat history lists as running looks for its
@@ -132,12 +133,22 @@ impl Router {
         (matches.next().is_none() && unique(agents, first)).then_some(first)
     }
 
+    /// The Master that ran last, where another one starts.
+    pub(super) fn last_master_ran(&self) -> Option<Whom> {
+        let topic = self.state.topics.iter().find(|topic| {
+            !topic.deleted && self.last_master.as_ref() == Some(&topic.conversation_key)
+        })?;
+        let keys = (topic.conversation_key.as_str(), topic.process_key.as_str());
+        Some(Whom::from(keys))
+    }
+
     /// Called only for a freshly claimed, validated root prompt. The update claim
     /// is already durable; neither the prompt nor startup is replayed on restart.
     pub(super) fn start_root_master(&mut self) -> Result<Agent> {
         ensure!(self.master_start, "Master startup is not configured");
         // The worker launches what its own `[master.start]` says.
-        let receipt = self.call("start_master", json!({}))?;
+        let last = self.last_master_ran();
+        let receipt = self.asked("start_master", |router| router.control.start_master(last))?;
         let field = |name: &str| -> Result<String> {
             receipt[name]
                 .as_str()
