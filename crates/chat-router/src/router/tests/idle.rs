@@ -517,7 +517,7 @@ fn idle_timeout_held_prompt_never_retargets_a_replaced_process() {
     assert!(harness.lock().sent.iter().any(|part| {
         part["text"]
             .as_str()
-            .is_some_and(|text| text.contains("held prompts were not submitted"))
+            .is_some_and(|text| text.contains("another now runs its conversation"))
     }));
 }
 
@@ -683,6 +683,57 @@ fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
             .is_some_and(|text| text.contains("could not be completed"))
     }));
     assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
+fn a_message_behind_a_spoken_send_is_cancelled_and_never_sent() {
+    let sent = cancelled_while_transcribed(2);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].contains("Spoken note: \"slow down\""), "{sent:?}");
+    assert_eq!(sent[1], "third C");
+}
+
+#[test]
+fn a_spoken_send_cancelled_while_transcribed_is_never_sent() {
+    assert_eq!(cancelled_while_transcribed(1), ["second B", "third C"]);
+}
+
+/// What the agent gets once the owner cancels their message `on`: the first is
+/// being transcribed, and two wait behind it.
+fn cancelled_while_transcribed(on: i64) -> Vec<String> {
+    let (_directory, harness, mut router) = idle_fixture();
+    harness.lock().holds_behind_questions = true;
+    let (gate, _) = gated_transcriber(&mut router);
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    spoken_marked(&router, &harness, 1, None);
+    let _ = router.tick();
+    update(&mut router, &harness, 2, "second B", false);
+    update(&mut router, &harness, 3, "third C", false);
+    let _ = router.tick();
+    let message = format!("owner-message-{on}");
+    super::outcomes::cancel(&harness, 4, destination.clone(), &message);
+    let _ = router.tick();
+    assert_eq!(
+        super::question_menus::last_delivery(&harness, on),
+        Some(crate::app_wire::Receipt::Cancelled)
+    );
+    // Pressed again, it is not said to be on its way.
+    super::outcomes::cancel(&harness, 5, destination, &message);
+    let _ = router.tick();
+    let told = harness.lock().callbacks.last().unwrap().1.clone();
+    assert_eq!(told, "That message is no longer waiting.");
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = Instant::now();
+    while !router.spoken.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let _ = router.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(router.state.held_inputs.is_empty() && router.state.spoken.is_empty());
+    mutations(&harness)
+        .iter()
+        .map(|(_, args)| args["text"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 #[test]

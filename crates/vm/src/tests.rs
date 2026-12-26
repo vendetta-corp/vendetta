@@ -13,6 +13,7 @@ use crate::{
     volume,
 };
 use std::{
+    io::Write,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
 };
@@ -301,6 +302,98 @@ fn a_base_past_the_budget_is_refused_and_leaves_nothing() {
     assert!(!bases.exists() || std::fs::read_dir(bases).unwrap().next().is_none());
 }
 
+/// One cut off while mke2fs writes it would else be taken for a finished one.
+#[test]
+fn a_volume_is_at_its_path_only_once_made() {
+    let world = world();
+    let bin = tempfile::tempdir().unwrap();
+    let path = world.layout.volume("groceries-clone");
+    let seen = bin.path().join("seen");
+    let real = std::env::var("PATH").unwrap();
+    std::fs::write(
+        bin.path().join("mke2fs"),
+        format!(
+            "#!/bin/sh\n[ -e '{}' ] && : > '{}'\nPATH='{real}' exec mke2fs \"$@\"\n",
+            path.display(),
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        bin.path().join("mke2fs"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    // What a maker that was killed left is made over.
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path.with_file_name(".groceries-clone.img.making"), "half").unwrap();
+    let instance = vendetta_instance::Instance::new("a-volume-made-aside");
+    instance.set_var("PATH", format!("{}:{real}", bin.path().display()));
+    instance.run(|| {
+        volume::create(
+            &world.layout,
+            &ROOMY,
+            "groceries-clone",
+            &[],
+            (1000, 1000),
+            1 << 30,
+        )
+        .unwrap();
+    });
+    assert!(!seen.exists(), "it was at its path while it was made");
+    assert_eq!(stat(&path, "/"), (0o755, 1000, 1000));
+    let mut left = walk(path.parent().unwrap());
+    left.sort();
+    assert_eq!(left, ["groceries-clone.img", "groceries-clone.json"]);
+}
+
+/// A file where its folder should be, so a look for it fails.
+#[test]
+fn a_volume_that_cannot_be_looked_for_is_not_missing() {
+    let world = world();
+    let folder = world.layout.volume("groceries-clone");
+    let folder = folder.parent().unwrap();
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    assert_eq!(
+        volume::labels(&world.layout, "groceries-clone").unwrap(),
+        None
+    );
+    std::fs::write(folder, "").unwrap();
+    let error = volume::labels(&world.layout, "groceries-clone").unwrap_err();
+    assert!(
+        format!("{error:#}").contains("groceries-clone"),
+        "{error:#}"
+    );
+    volume::create(
+        &world.layout,
+        &ROOMY,
+        "groceries-clone",
+        &[],
+        (1000, 1000),
+        1 << 30,
+    )
+    .unwrap_err();
+}
+
+/// A recreate frees the disks the sandbox has: only what others hold is in its way.
+#[test]
+fn room_for_a_sandbox_is_looked_for_without_the_disks_it_has() {
+    let world = world();
+    let disks = world.layout.disks("vendetta-groceries");
+    std::fs::create_dir_all(&disks).unwrap();
+    // Written out: some filesystems count a file's blocks only then.
+    let mut disk = std::fs::File::create(disks.join("os.qcow2")).unwrap();
+    disk.write_all(&vec![1; 4 << 20]).unwrap();
+    disk.sync_all().unwrap();
+    let budget = Budget {
+        total: 3 << 20,
+        min_free: 0,
+    };
+    disk::room(&world.layout, &budget, "vendetta-groceries").unwrap();
+    let error = disk::room(&world.layout, &budget, "vendetta-other").unwrap_err();
+    assert!(error.to_string().contains("vm_disk_budget: "), "{error}");
+}
+
 #[test]
 fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
     let world = world();
@@ -523,7 +616,6 @@ fn a_terminal_takes_its_size_and_resizes() {
     });
     let mut line = serde_json::to_vec(&asked).unwrap();
     line.push(b'\n');
-    use std::io::Write;
     stream.write_all(&line).unwrap();
     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
     let mut out = String::new();

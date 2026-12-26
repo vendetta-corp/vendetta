@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
 mod held_restart;
+mod late_session;
 mod owner_agents;
 mod owner_run;
 mod peer_team_updates;
@@ -29,13 +30,16 @@ mod placement;
 mod plain_terminal;
 mod project_file;
 mod project_file_idle;
+mod prompt_lines;
 mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;
 mod sandbox_declared_recreate;
 mod sandbox_host_agents;
+mod sandbox_host_calls;
 mod sandbox_link;
 mod sandbox_project_file;
+mod sandbox_reach;
 mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;
@@ -727,7 +731,8 @@ fn started(
         .collect();
     let mut environment: Vec<CString> = std::env::vars_os()
         .filter(|(name, _)| {
-            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE"))
+            // Of whoever runs this test, whose terminal is none of the World's.
+            !matches!(name.to_str(), Some("TMUX" | "TMUX_PANE" | "SSH_CONNECTION"))
                 && !set.iter().any(|(set, _)| name == *set)
         })
         .map(|(name, value)| {
@@ -1091,79 +1096,89 @@ pub(crate) fn agent_main() {
 
 /// Answers each `call-PID` file the test writes in `dir`: `{method, params}`
 /// called on the worker's control socket from this process `pid`, as its
-/// own CLI would; the answer in `called-PID`, `{result}` or `{error}`.
+/// own CLI would; the answer in `called-PID`, `{result}` or `{error}`. One in
+/// `call-PID-beside` is called at once too, whatever still waits.
 fn answer_calls(dir: &Path, pid: u32) {
-    let (request, answer) = (
-        dir.join(format!("call-{pid}")),
-        dir.join(format!("called-{pid}")),
-    );
+    let files = [pid.to_string(), format!("{pid}-beside")].map(|caller| {
+        (
+            dir.join(format!("call-{caller}")),
+            dir.join(format!("called-{caller}")),
+        )
+    });
     vendetta_instance::spawn(move || {
         loop {
-            if let Ok(text) = std::fs::read_to_string(&request) {
-                let _ = std::fs::remove_file(&request);
-                let asked: Value = serde_json::from_str(&text).unwrap();
-                let called = vendetta_instance::var_os(AGENT_CONTROL)
-                    .map(PathBuf::from)
-                    .map_or_else(vendetta_protocol_rt::socket_path, Ok)
-                    .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "fixture"))
-                    .and_then(|client| {
-                        // A connection knows the ids it listed: an `id` given as a
-                        // conversation key is resolved by its listing, as the CLI does.
-                        // A history method's: its entry, as listed here, even while
-                        // a closing agent of the conversation is still listed live.
-                        let history = asked["method"]
-                            .as_str()
-                            .is_some_and(|method| method.contains("history"));
-                        // Only a call naming a handle needs the listing.
-                        let named = asked["params"].get("id").is_some()
-                            || asked["params"].get("ids").is_some();
-                        let listed = if history || !named {
-                            json!({})
-                        } else {
-                            client.call("list_agents", json!({}))?
-                        };
-                        let mut params = asked["params"].clone();
-                        if let Some(key) = params["id"]
-                            .as_str()
-                            .filter(|id| id.starts_with("vendetta:"))
-                            .map(str::to_owned)
-                            && let Some(found) = listed["agents"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|agent| agent["conversation_key"] == key.as_str())
-                        {
-                            params["id"] = found["id"].clone();
-                        } else if let Some(key) = params["id"]
-                            .as_str()
-                            .filter(|id| id.starts_with("vendetta:"))
-                            .map(str::to_owned)
-                            && history
-                        {
-                            let history = client.call("list_history", json!({}))?;
-                            if let Some(found) = history["entries"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|entry| entry["conversation_key"] == key.as_str())
-                            {
-                                params["id"] = found["id"].clone();
-                            }
-                        }
-                        client.call(asked["method"].as_str().unwrap(), params)
-                    });
-                let written = match called {
-                    Ok(result) => json!({"result": result}),
-                    Err(error) => json!({"error": format!("{error:#}")}),
-                };
-                let partial = answer.with_extension("tmp");
-                std::fs::write(&partial, written.to_string()).unwrap();
-                std::fs::rename(partial, &answer).unwrap();
+            for (request, answer) in &files {
+                if let Ok(text) = std::fs::read_to_string(request) {
+                    let _ = std::fs::remove_file(request);
+                    let answer = answer.clone();
+                    vendetta_instance::spawn(move || answer_call(&text, &answer));
+                }
             }
             // sleep-ok: a stand-in's serving loop, which looks for a request each step.
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     });
+}
+
+/// Makes the call `text` asks for and writes what came of it to `answer`.
+fn answer_call(text: &str, answer: &Path) {
+    let asked: Value = serde_json::from_str(text).unwrap();
+    let called = vendetta_instance::var_os(AGENT_CONTROL)
+        .map(PathBuf::from)
+        .map_or_else(vendetta_protocol_rt::socket_path, Ok)
+        .and_then(|socket| vendetta_protocol_rt::Client::connect(&socket, "fixture"))
+        .and_then(|client| {
+            // A connection knows the ids it listed: an `id` given as a
+            // conversation key is resolved by its listing, as the CLI does.
+            // A history method's: its entry, as listed here, even while
+            // a closing agent of the conversation is still listed live.
+            let history = asked["method"]
+                .as_str()
+                .is_some_and(|method| method.contains("history"));
+            // Only a call naming a handle needs the listing.
+            let named = asked["params"].get("id").is_some() || asked["params"].get("ids").is_some();
+            let listed = if history || !named {
+                json!({})
+            } else {
+                client.call("list_agents", json!({}))?
+            };
+            let mut params = asked["params"].clone();
+            if let Some(key) = params["id"]
+                .as_str()
+                .filter(|id| id.starts_with("vendetta:"))
+                .map(str::to_owned)
+                && let Some(found) = listed["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|agent| agent["conversation_key"] == key.as_str())
+            {
+                params["id"] = found["id"].clone();
+            } else if let Some(key) = params["id"]
+                .as_str()
+                .filter(|id| id.starts_with("vendetta:"))
+                .map(str::to_owned)
+                && history
+            {
+                let history = client.call("list_history", json!({"conversation_key": key}))?;
+                if let Some(found) = history["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["conversation_key"] == key.as_str())
+                {
+                    params["id"] = found["id"].clone();
+                }
+            }
+            client.call(asked["method"].as_str().unwrap(), params)
+        });
+    let written = match called {
+        Ok(result) => json!({"result": result}),
+        Err(error) => json!({"error": format!("{error:#}")}),
+    };
+    let partial = answer.with_extension("tmp");
+    std::fs::write(&partial, written.to_string()).unwrap();
+    std::fs::rename(partial, answer).unwrap();
 }
 
 /// A scripted plugin `name`: connected to its worker's control socket, it

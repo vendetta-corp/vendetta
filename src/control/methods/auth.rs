@@ -417,6 +417,16 @@ impl Control {
         }
     }
 
+    /// Whether the owner's terminal, as [`Self::terminal_owner_check`] found it,
+    /// is one that came in over ssh: an agent of another worker's may be who
+    /// connected, and no ancestor of the caller here says so.
+    pub(crate) fn over_ssh(&self) -> bool {
+        match &self.owner {
+            Some(Owner::Gate(gate)) => gate.over_ssh(&self.terminals),
+            Some(Owner::Always) | None => false,
+        }
+    }
+
     /// Supervised plugins and callers no agent of this worker's runs (rule 1
     /// alone), or why not: what reads and desktop focus need.
     pub(crate) fn not_agent_check(&self) -> Result<(), Refusal> {
@@ -437,7 +447,7 @@ impl Control {
     }
 
     /// Whether the owner calls; an error while that is not known.
-    pub(super) fn is_owner(&self) -> Result<bool> {
+    pub(crate) fn is_owner(&self) -> Result<bool> {
         match self.owner_check() {
             Err(why @ Refusal::Starting) => Err(anyhow::anyhow!("{why}")),
             checked => Ok(checked.is_ok()),
@@ -532,6 +542,12 @@ impl Control {
             .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))
     }
 
+    /// Whether an owner's call is theirs to the letter: not one a supervised
+    /// plugin makes that does not relay their decisions.
+    pub(super) fn decides_for_owner(&self) -> bool {
+        !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check())
+    }
+
     /// A kept conversation is deleted only by the owner: at their terminal,
     /// or through a plugin that relays their decisions (the app, Telegram,
     /// Discord). Any other supervised plugin is refused.
@@ -540,11 +556,8 @@ impl Control {
         name: &str,
         plan: &vendetta_agents::agents::deletion::Deletion,
     ) -> Result<()> {
-        if !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check()) {
-            return Ok(());
-        }
         ensure!(
-            !vendetta_agents::agents::deletion::holds_kept(plan)?,
+            self.decides_for_owner() || !vendetta_agents::agents::deletion::holds_kept(plan)?,
             "owner_only: {name}: the owner keeps this conversation; only they delete it, \
              from the chooser or the Vendetta app, Telegram, or Discord"
         );

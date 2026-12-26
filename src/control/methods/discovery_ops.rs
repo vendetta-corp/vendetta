@@ -142,6 +142,20 @@ impl Control {
             || !history::recorded(key).is_empty())
     }
 
+    /// When the process of an agent, or an exited one's last, started. Known within one boot.
+    pub(super) fn process_started_ms(&self, id: &str) -> Option<i64> {
+        let (boot, start) = match self.agents.get(id) {
+            Some(identity) => (&identity.boot, &identity.start),
+            None => {
+                let entry = self.archives.get(id)?;
+                (&entry.boot, &entry.process_start)
+            }
+        };
+        (boot == vendetta_ui_common::process::boot_id())
+            .then(|| vendetta_protocol_rt::process::started_ms(start))
+            .flatten()
+    }
+
     /// The provider, session, and transcript hint of the live agent or
     /// recorded conversation a conversation key names.
     pub(super) fn conversation(&mut self, key: &str) -> Result<(String, String, Option<PathBuf>)> {
@@ -226,7 +240,8 @@ impl Control {
     }
 
     /// The agent and the pane that shows it, if any.
-    /// A live bridged session's own cost, and its account's limits from every
+    /// A live bridged session's own cost, the effort its next prompt runs with
+    /// where no record tells it yet, and its account's limits from every
     /// reading there is: its harness's cache on disk, which it refreshes only now
     /// and then, and each of the account's live sessions' Mod, which reads them
     /// from every response. Best effort.
@@ -241,11 +256,14 @@ impl Control {
         let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
             return;
         };
-        let Ok(Some((own, config))) =
-            vendetta_agents::agents::interactive::read_usage(&agent, &start)
+        let Ok(Some(reading)) = vendetta_agents::agents::interactive::read_usage(&agent, &start)
         else {
             return;
         };
+        let (own, config) = (reading.usage, reading.config);
+        if let (Some(model), Some(running)) = (info.model.as_mut(), reading.running) {
+            running.complete(model);
+        }
         if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
             session.cost_usd = Some(cost);
         }
@@ -286,11 +304,11 @@ impl Control {
             });
         for (pane, other) in others {
             let start = Self::identity(pane, other).start;
-            if let Ok(Some((usage, Some(theirs)))) =
+            if let Ok(Some(reading)) =
                 vendetta_agents::agents::interactive::read_usage(other, &start)
-                && same(&theirs)
+                && reading.config.as_deref().is_some_and(same)
             {
-                readings.push(usage);
+                readings.push(reading.usage);
             }
         }
         readings

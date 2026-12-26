@@ -49,6 +49,11 @@ struct SettingsView: View {
             SettingsPicker("Row size", symbol: "list.bullet", selection: $rowSize, options: RowSize.allCases, name: \.title)
             .accessibilityIdentifier("row-size")
             .quietSettingsRow()
+            NavigationLink(value: Route.bottomBar) {
+                SettingsLabel("Bottom bar", symbol: "dock.rectangle")
+            }
+            .accessibilityIdentifier("bottom-bar")
+            .quietSettingsRow()
             AccentPicker().quietSettingsRow()
             Toggle(isOn: Binding(get: { AccentStore.shared.matchProjects }, set: { AccentStore.shared.matchProjects = $0 })) {
                 SettingsLabel("Match project colors", symbol: "paintpalette")
@@ -250,6 +255,94 @@ struct SettingsView: View {
         case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(Quiet.alarmInk)
         case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(Quiet.muted)
         }
+    }
+}
+
+private extension HomeTabID {
+    /// Its row's identity while off the bar.
+    var offName: String { "off " + name }
+}
+
+/// Which places stand on the bar at the bottom, and in what order: those on it, dragged, then what More lists, to add.
+struct BarSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let on = model.barPlaces()
+        let off = model.allPlaces.filter { !on.contains($0) }
+        let full = on.count >= BarLayout.most
+        List {
+            ListLabel("On the bar", count: on.count).padding(.top, Quiet.Metrics.labelAbove).quietSettingsRow(separator: false)
+            ForEach(on, id: \.name) { place in
+                row(place) {
+                    if place == .more {
+                        Text("Always").secondFont().foregroundStyle(Quiet.muted)
+                    } else {
+                        button("Remove", place, "minus.circle", Quiet.muted) { model.bar.remove(place) }
+                    }
+                }
+            }
+            .onMove { model.bar.move(on, from: $0, to: $1) }
+            note(full ? "Drag to reorder. The bar is full: remove one to add another." : "Drag to reorder. The bar holds up to \(BarLayout.most).")
+            if !off.isEmpty {
+                ListLabel("In More", count: off.count).padding(.top, Quiet.Metrics.labelAbove).quietSettingsRow(separator: false)
+                ForEach(off, id: \.offName) { place in
+                    row(place) {
+                        button("Add", place, "plus.circle", Quiet.ink) { model.bar.add(place) }
+                            .disabled(full)
+                            .opacity(full ? 0.3 : 1)
+                    }
+                }
+            }
+            Button {
+                Haptics.select()
+                withAnimation(.quietMotion) { model.bar = BarLayout() }
+            } label: {
+                SettingsLabel("Reset", symbol: "arrow.counterclockwise")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.bar == BarLayout())
+            .opacity(model.bar == BarLayout() ? 0.4 : 1)
+            .accessibilityIdentifier("bar-reset")
+            .quietSettingsRow()
+        }
+        .listStyle(.plain)
+        .environment(\.editMode, .constant(.active))
+        .environment(\.defaultMinListRowHeight, 0)
+        .scrollContentBackground(.hidden)
+        .background(Quiet.paper)
+        .navigationTitle("Bottom bar")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row<Trailing: View>(_ place: HomeTabID, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 10) {
+            SettingsLabel(model.title(place), symbol: model.symbol(place)).accessibilityIdentifier("bar-\(place.key)")
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .quietSettingsRow()
+    }
+
+    private func button(_ verb: String, _ place: HomeTabID, _ symbol: String, _ tint: Color, _ change: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.select()
+            withAnimation(.quietMotion, change)
+        } label: {
+            Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(tint).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(verb) \(model.title(place))")
+        .accessibilityIdentifier("bar-\(verb.lowercased())-\(place.key)")
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Quiet.Fonts.meta)
+            .foregroundStyle(Quiet.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 6)
+            .quietSettingsRow(separator: false)
     }
 }
 

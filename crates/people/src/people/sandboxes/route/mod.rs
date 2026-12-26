@@ -14,17 +14,23 @@ mod teams;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(super) use listings::prompts_of;
 pub(crate) use listings::save_history;
-pub use listings::{ENTRY_SERVER, last_reply, listed_as, sandbox_prompts, tags_of};
+pub use listings::{ENTRY_SERVER, last_reply, listed_as, prompts_by_id, sandbox_prompts, tags_of};
 pub(super) use listings::{sandbox_listing, sandbox_tags};
 
 use super::link::{Link, Links};
+use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
+use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+use vendetta_protocol::{
+    SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
+};
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -81,6 +87,8 @@ pub type Handles = crate::people::remote::Handles<Target>;
 /// How a sandbox's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
     key: sandbox_key,
+    prompt: sandbox_prompt,
+    prompt_of: prompt_sandbox,
     marker: "sandbox",
     removed: &["image_refs", "local_root"],
     emptied: &["cwd"],
@@ -157,6 +165,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             attach::focus(control, &links, serde_json::from_value(args.clone())?)
         }
         "read_agent_file_image" => {
+            control.require_owner(name)?;
             let read: wire::ReadAgentFileImage = serde_json::from_value(args.clone())?;
             // The host's own agent's file is read here.
             let Some(target) = id_target(control, args)? else {
@@ -168,6 +177,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             >(image)?)?)
         }
         "read_agent_page" => {
+            control.require_owner(name)?;
             let read: wire::ReadAgentPage = serde_json::from_value(args.clone())?;
             let target = id_target(control, args)?
                 .with_context(|| format!("{name} is for a sandbox agent"))?;
@@ -176,15 +186,11 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 wire::AgentPage,
             >(page)?)?)
         }
-        "screen" | "plan_history_deletion" | "keep_agents" => {
+        "plan_history_deletion" => {
             if needs_sandbox(control, args) {
                 control.require_owner(name)?;
             }
-            match name {
-                "plan_history_deletion" => return lifecycle::plan_deletion(control, &links, args),
-                "keep_agents" => return teams::keys_call(control, &links, name, args, &["agents"]),
-                _ => return forward::by_id(control, &links, name, args),
-            }
+            return lifecycle::plan_deletion(control, &links, args);
         }
         "delete_history" => return lifecycle::delete_history(control, &links, args),
         // A call's output is the owner's to read, as a file is.
@@ -194,37 +200,16 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             crate::people::handle::ask_tool(|| control.require_linked_owner(name), name, args)?;
             return forward::by_id(control, &links, name, args);
         }
-        "answer_agent_approval" | "answer_agent_dialog" => {
-            if needs_sandbox(control, args) {
-                control.require_owner(name)?;
+        "deliver_first" => {
+            let mut args = args.clone();
+            if args["agent"]
+                .as_str()
+                .is_some_and(|key| sandbox_identity(key).is_some())
+            {
+                write_words(control, &mut args, "prompt")?;
             }
-            return forward::by_id(control, &links, name, args);
+            return teams::keys_call(control, &links, name, &args, &["agent"]);
         }
-        "read_agent"
-        | "agent_place"
-        | "read_agent_messages"
-        | "prepare_agent_messages"
-        | "read_agent_progress"
-        | "read_agent_todos"
-        | "read_agent_question"
-        | "answer_agent_question"
-        | "read_agent_approval"
-        | "read_agent_dialog"
-        | "send_message"
-        | "send_image"
-        | "interrupt_agent"
-        | "close_agent"
-        | "kill_agent"
-        | "restart_agent"
-        | "close_idle_agent"
-        | "idle_agent_status"
-        | "wait_for_agent"
-        | "read_agent_history"
-        | "resume_agent"
-        | "agent_info"
-        | "agent_commands"
-        | "rename_agent" => return forward::by_id(control, &links, name, args),
-        "deliver_first" => return teams::keys_call(control, &links, name, args, &["agent"]),
         "mute_agents" => return teams::keys_call(control, &links, name, args, &["agents"]),
         // A sandbox manager's own setting is the sandbox's; the global one is
         // the host's, which every running sandbox follows.
@@ -232,16 +217,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         // The sandbox's own worker keeps its agents' quiet turns.
         "quiet_schedule" => {
             let mut result = teams::keys_call(control, &links, name, args, &["agent"])?;
-            // The answer names the agent as its sandbox's key.
-            if let (Some(result), Some((sandbox, _))) = (
-                result.as_mut(),
-                args["agent"].as_str().and_then(sandbox_identity),
-            ) {
-                result["agent"] = result["agent"]
-                    .as_str()
-                    .and_then(|inner| vendetta_protocol::sandbox_key(sandbox, inner))
-                    .map_or(Value::Null, Value::String);
-            }
+            named_here(&mut result, args, "agent");
             return Ok(result);
         }
         "release_agents" => {
@@ -254,6 +230,10 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             return teams::keys_call(control, &links, name, args, &["members", "manager"]);
         }
         "delete_agent" => {
+            // The sandbox hears the host's owner ask, whoever asked here.
+            if args["exited"] == true {
+                control.require_linked_owner(name)?;
+            }
             let result = teams::keys_call(control, &links, name, args, &["agent"]);
             // A container chat's notes between people stay here, with its sharer.
             if let Ok(Some(deleted)) = &result
@@ -268,9 +248,6 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             return result;
         }
         "team" => return teams::keys_call(control, &links, name, args, &["manager"]),
-        "process_replaced" => {
-            return teams::keys_call(control, &links, name, args, &["previous", "current"]);
-        }
         // A project still recorded is asked in its sandbox; one removed, here.
         "process_gone" => {
             let recorded = args["process_key"]
@@ -300,23 +277,73 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             }
             return Ok(None);
         }
-        "read_agent_file" => {
+        // The sandbox knows its agent's role, and asks this host for the text.
+        "agent_instructions" => {
+            let mut result = by_reach(control, &links, name, args)?;
+            named_here(&mut result, args, "key");
+            return Ok(result);
+        }
+        "read_agent_file" | "stage_agent_file" => {
             if id_target(control, args)?.is_some() {
                 bail!("sandbox_unsupported: A sandbox agent's files stay in the project sandbox");
             }
             return Ok(None);
         }
-        _ => return Ok(None),
+        _ => return by_reach(control, &links, name, args),
     };
     routed.map(Some)
 }
 
+/// The agent `args` name in `field`, which its sandbox's answer names there by
+/// its own key, as this host names it.
+fn named_here(answer: &mut Option<Value>, args: &Value, field: &str) {
+    if let (Some(answer), Some((sandbox, _))) =
+        (answer, args[field].as_str().and_then(sandbox_identity))
+    {
+        answer[field] = answer[field]
+            .as_str()
+            .and_then(|inner| sandbox_key(sandbox, inner))
+            .map_or(Value::Null, Value::String);
+    }
+}
+
+/// A call with no rule of its own here, by what the table of every method says
+/// of it: an agent's goes to the sandbox that runs it, and any other that names
+/// a sandbox's agent is refused with why.
+fn by_reach(
+    control: &mut dyn Handle,
+    links: &Arc<Links>,
+    name: &str,
+    args: &Value,
+) -> Result<Option<Value>> {
+    let named = needs_sandbox(control, args);
+    match reach(name) {
+        Some(Reach::Agent(names, asker)) => {
+            // A resume is open as the host's own is, but a declared agent's
+            // (`forward::declared_guard`).
+            if named && asker == Asker::Owner {
+                control.require_owner(name)?;
+            }
+            if names.contains(&"id") {
+                forward::by_id(control, links, name, args)
+            } else if let ["agents"] = names {
+                teams::list_call(control, links, name, args, "agents")
+            } else {
+                teams::keys_call(control, links, name, args, names)
+            }
+        }
+        Some(Reach::Here(why)) if named => {
+            bail!("sandbox_unsupported: {name} is for this host's own agents: {why}")
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn needs_sandbox(control: &dyn Handle, args: &Value) -> bool {
     id_target(control, args).ok().flatten().is_some()
-        || args["agents"].as_array().is_some_and(|keys| {
-            keys.iter()
-                .any(|key| key.as_str().and_then(sandbox_identity).is_some())
-        })
+        || crate::people::remote::keys_in(args, NAMES)
+            .into_iter()
+            .any(|key| sandbox_identity(key).is_some())
 }
 
 pub(super) fn id_target(control: &dyn Handle, args: &Value) -> Result<Option<Target>> {
@@ -340,22 +367,17 @@ pub(super) fn host_key(key: &str) -> bool {
 /// A sandbox's prompt, `NAME:<id>` as `prompts` lists it, withdrawn in its
 /// sandbox; the owner's alone, as at home.
 fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Result<Option<Value>> {
-    let Some((name, id)) = args["prompt"]
-        .as_str()
-        .and_then(|prompt| prompt.split_once(':'))
-    else {
+    let Some((name, _)) = args["prompt"].as_str().and_then(prompt_sandbox) else {
         return Ok(None);
     };
     let Some(link) = links.get(name) else {
         return Ok(None);
     };
     control.require_owner_or_worker("cancel_prompt")?;
-    let mut result = link.call(
-        "cancel_prompt",
-        json!({"prompt": id}),
-        Duration::from_secs(60),
-    )?;
-    result["prompt"] = json!(format!("{name}:{id}"));
+    let mut own = args.clone();
+    WRAPPING.unwrap_prompts(name, "cancel_prompt", &mut own);
+    let mut result = link.call("cancel_prompt", own, Duration::from_secs(60))?;
+    WRAPPING.wrap_answer(name, "cancel_prompt", &mut result);
     Ok(Some(result))
 }
 

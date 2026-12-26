@@ -407,3 +407,125 @@ fn reply_deduplicates_parent_directory_segments_and_refuses_mismatched_remote_fi
         "{texts:?}"
     );
 }
+
+#[test]
+fn a_stop_before_a_replys_linked_file_keeps_the_chat_and_sends_the_file_next() {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let pdf = directory.path().join("plan.pdf");
+    fs::write(&pdf, b"%PDF-1.7 plan").unwrap();
+    let text = format!("Done: [plan]({}).", pdf.display());
+    {
+        let mut h = harness.lock();
+        h.takes_files = true;
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[("reply", text.as_str()), ("later", "NEXT REPLY")],
+                false,
+            ),
+        );
+        h.stop_after_send = Some(router.stop.clone());
+    }
+    let chat = router.state.topics[0].destination.clone();
+    assert!(router.tick().is_err());
+    assert!(harness.lock().sent_files.is_empty());
+    harness.lock().stop_after_send = None;
+    drop(router);
+    let mut resumed = reopen(&directory, &harness);
+    assert_eq!(resumed.state.topics.len(), 1);
+    resumed.tick().unwrap();
+    assert_eq!(resumed.state.topics[0].destination, chat);
+    assert_eq!(harness.lock().sent_files.len(), 1);
+    assert_eq!(replies(&harness), [text.as_str(), "NEXT REPLY"]);
+}
+
+/// A reply of three parts and a linked file, cut by a stop after its first part; the file is as
+/// `change` leaves it when the next run reads it. The texts sent in all, and the files.
+fn cut_before_its_file(change: impl Fn(&std::path::Path)) -> (Vec<String>, Vec<Vec<u8>>) {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let pdf = directory.path().join("plan.pdf");
+    fs::write(&pdf, b"%PDF-1.7 plan").unwrap();
+    let text = format!("one|two|three [plan]({}).", pdf.display());
+    {
+        let mut h = harness.lock();
+        h.takes_files = true;
+        h.batches.insert(
+            Some("baseline".into()),
+            batch(
+                "finished",
+                &[("reply", text.as_str()), ("later", "NEXT REPLY")],
+                false,
+            ),
+        );
+        h.refuse_send_at = Some((h.send_attempts + 2, Some(Duration::ZERO)));
+        h.sent.clear();
+    }
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["one"]);
+    drop(router);
+    // A new process checks the file again.
+    harness.lock().linked_files = None;
+    change(&pdf);
+    let mut resumed = reopen(&directory, &harness);
+    for _ in 0..3 {
+        resumed.tick().unwrap();
+    }
+    let sent = harness.lock().sent_files.clone();
+    let files = sent.into_iter().map(|(_, bytes, _)| bytes).collect();
+    let texts = sent_texts(&harness).into_iter();
+    let short = texts.map(|text| text.split(" [plan]").next().unwrap().to_owned());
+    (short.collect(), files)
+}
+
+#[test]
+fn a_reply_a_stop_cut_is_finished_though_its_linked_file_was_edited() {
+    let (texts, files) =
+        cut_before_its_file(|pdf| fs::write(pdf, b"%PDF-1.7 another plan").unwrap());
+    assert_eq!(texts, ["one", "two", "three", "NEXT REPLY"]);
+    assert_eq!(files, [b"%PDF-1.7 another plan"]);
+}
+
+#[test]
+fn a_reply_a_stop_cut_is_finished_though_its_linked_file_is_gone() {
+    let (texts, files) = cut_before_its_file(|pdf| fs::remove_file(pdf).unwrap());
+    assert_eq!(texts[..3], ["one", "two", "three"]);
+    assert!(
+        texts[3].starts_with("File plan.pdf was not attached"),
+        "{texts:?}"
+    );
+    assert_eq!(texts[4..], ["NEXT REPLY"]);
+    assert!(files.is_empty());
+}
+
+#[test]
+fn a_reply_cut_by_a_rate_limit_is_finished_though_its_images_cannot_be_read_once() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let read = |error: Option<&str>| {
+        let mut finished = batch(
+            "finished",
+            &[("reply", "one|two|three"), ("later", "NEXT REPLY")],
+            false,
+        );
+        if let Some(error) = error {
+            finished["messages"][0]["images_error"] = json!(error);
+        }
+        let mut h = harness.lock();
+        h.batches.insert(Some("baseline".into()), finished);
+    };
+    read(None);
+    {
+        let mut h = harness.lock();
+        h.refuse_send_at = Some((h.send_attempts + 2, Some(Duration::ZERO)));
+    }
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["one"]);
+    read(Some("could not be read"));
+    router.tick().unwrap();
+    read(None);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["one", "two", "three", "NEXT REPLY"]);
+}

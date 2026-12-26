@@ -77,7 +77,7 @@ struct TopicListView: View {
             }
         }
         .refreshable { model.reconnectNow() }
-        .animation(.quietMotion, value: HomeLayoutKey(model.homeListing))
+        .animation(.quietMotion, value: model.homeLayout)
         .modifier(ChatModalHost())
     }
 
@@ -118,10 +118,6 @@ struct TopicListView: View {
             NewAgentSheet(project: target.project, manager: target.manager, members: target.members, here: target.here) {
                 withAnimation(.quietMotion) { selecting = false }
             }
-        }
-        // A file shared from another app starts a new chat with it attached.
-        .onChange(of: model.shared != nil, initial: true) { _, shared in
-            if shared, newAgent == nil { newAgent = .init(project: model.sharedProject) }
         }
         .fullScreenCover(item: Binding(get: { newAgent.flatMap { $0.forTeam ? nil : $0 } }, set: { newAgent = $0 })) { target in
             NewChatScreen(project: target.project).environment(model)
@@ -281,15 +277,13 @@ private struct ChatsTabView: View, Equatable {
         selected.compactMap { model.homeListing.topics[$0] }.filter { !$0.master }
     }
 
-    private var colorProjects: [String] {
-        Array(Set(model.homeListing.topics.values.filter { !$0.master }.map(model.homeListing.projectName))).sorted()
-    }
+    private var colorProjects: [String] { model.homeListing.roll.projects }
 
     @ViewBuilder
     private var rows: some View {
         // The listing, not the state: the list redraws only when it would look different.
         let listing = model.homeListing
-        let master = listing.topics.values.first { $0.master }
+        let master = listing.tree().master
         if let master {
             RouteLink(route: .topic(master.id), highlight: false, button: true) {
                 TopicRow(topic: master, title: "Master", rule: false).equatable()
@@ -363,7 +357,7 @@ private struct ChatsTabView: View, Equatable {
                     // A team counts as one: its members show with their manager.
                     let limit = projectLimit <= 0 ? section.rows.count : projectLimit
                     // A dragged manager's team folds until the drop.
-                    let folds = FoldedTeams(foldedRaw + (model.rowDrag.flatMap { $0.shown ? "\n\($0.id)" : nil } ?? ""))
+                    let folds = FoldedTeams(foldedRaw).shown(dragged: model.rowDrag.flatMap { $0.shown ? $0.id : nil })
                     // A project's chats beneath it, whatever checkout or worktree each runs in;
                     // a manager's team beneath it, a sub-manager's beneath that.
                     let lines = section.rows.prefix(limit).flatMap { $0.lines(folded: folds) }
@@ -451,7 +445,8 @@ private struct ChatsTabView: View, Equatable {
 /// Structural equality key for Home `List` insert/delete/reorder animations.
 /// Excludes volatile streaming fields (title, state, activity, tools) so streaming ticks
 /// never rebuild `listing.tree()` or trigger whole-list implicit animations.
-private struct HomeLayoutKey: Equatable {
+/// The model works it out as the chats change (`AppModel.homeLayout`).
+struct HomeLayoutKey: Equatable {
     struct Row: Equatable {
         var id: String
         var group: String?

@@ -1,20 +1,20 @@
 {
- "server": "wss://workstation.example.ts.net/v1",
- "project_files": [],
- "tasks": [],
- "schedules": [],
  "groups": [
   {
    "id": "g-hub",
-   "name": "home"
+   "name": "Chats"
   },
   {
    "id": "g-groceries",
    "name": "groceries",
-   "machine": {
+   "sandbox": {
     "name": "groceries",
     "state": "running"
    }
+  },
+  {
+   "id": "g-home",
+   "name": "home"
   }
  ],
  "topics": [
@@ -31,10 +31,16 @@
    "title": "Grocery list",
    "state": "idle",
    "group": "g-groceries",
-   "machine": {
+   "sandbox": {
     "name": "groceries",
     "state": "running"
    },
+   "shares": [
+    {
+     "id": "s-groceries",
+     "name": "Ani"
+    }
+   ],
    "read": "9000000000000000000"
   },
   {
@@ -42,18 +48,41 @@
    "title": "Saturday dinner",
    "state": "idle",
    "group": "g-groceries",
-   "machine": {
+   "sandbox": {
     "name": "groceries",
     "state": "running"
    },
+   "shares": [
+    {
+     "id": "s-groceries",
+     "name": "Ani"
+    }
+   ],
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-holiday",
+   "title": "Summer holiday",
+   "state": "question",
+   "group": "g-home"
+  },
+  {
+   "id": "t-school",
+   "title": "School calendar",
+   "state": "idle",
+   "group": "g-home",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-boiler",
+   "title": "Boiler service",
+   "state": "running",
+   "group": "g-home",
    "read": "9000000000000000000"
   }
  ],
  "teams": {},
  "muted": [],
- "kept": [
-  "conv-t-grocery"
- ],
  "tools": {},
  "queues": {},
  "sessions": [
@@ -101,78 +130,13 @@
    "mime": "image/jpeg"
   }
  },
- "people": [
-  {
-   "name": "peter",
-   "display_name": "Peter",
-   "admin": true,
-   "me": true,
-   "state": "linked"
-  },
-  {
-   "name": "ani",
-   "display_name": "Ani",
-   "admin": false,
-   "me": false,
-   "state": "linked"
-  }
- ],
- "given": [
-  {
-   "id": "s-groceries",
-   "project": "groceries",
-   "person": "ani",
-   "name": "Ani",
-   "ago_min": 50
-  }
- ],
- "received": [],
- "received_groups": [],
- "received_topics": [],
- "instances": [
-  {
-   "name": "ani",
-   "display_name": "Ani",
-   "port": 8801,
-   "web_url": "https://workstation.example.ts.net:8801",
-   "state": "ready",
-   "worker_running": true,
-   "endpoint_up": true,
-   "current": true,
-   "link": "linked",
-   "projects": []
-  }
- ],
- "projects": {
-  "peter": [
-   {
-    "name": "groceries",
-    "state": "running",
-    "repo": "/home/peter/projects/groceries",
-    "origin": "new",
-    "image_current": true,
-    "memory": "4g",
-    "agents": 2,
-    "shares": [
-     {
-      "id": "s-groceries",
-      "name": "Ani"
-     }
-    ]
-   }
-  ],
-  "ani": []
- },
- "shared_projects": {
-  "g-groceries": "groceries"
- },
  "messages": [
   {
    "n": 1,
    "topic": "t-master",
    "from": "agent",
    "min": 1,
-   "text": "Good evening. Nothing needs you."
+   "text": "Good morning. **Summer holiday** asks which week suits you both."
   },
   {
    "n": 2,
@@ -333,6 +297,119 @@
    "text": "The oven is hot: the chicken can go in.",
    "format": "plain",
    "alert": "alarm"
+  },
+  {
+   "n": 15,
+   "topic": "t-holiday",
+   "from": "owner",
+   "min": -65,
+   "text": "Find a house by the sea for a week in July, four beds, under 900 euro."
+  },
+  {
+   "n": 16,
+   "topic": "t-holiday",
+   "from": "agent",
+   "min": -50,
+   "text": "Question 1 of 1\nHoliday\nWhich week suits you both?\n\nChoose one option.\n\n1. 5 to 12 July (recommended)\nTwo houses are free\n\n2. 19 to 26 July\nOne house, nearer the beach\n",
+   "format": "question",
+   "buttons": [
+    [
+     {
+      "text": "1",
+      "data": "q:week:0:pick-0:0"
+     }
+    ],
+    [
+     {
+      "text": "2",
+      "data": "q:week:0:pick-0:1"
+     }
+    ],
+    [
+     {
+      "text": "Other / custom",
+      "data": "q:week:0:custom-0"
+     }
+    ],
+    [
+     {
+      "text": "Cancel",
+      "data": "q:week:0:cancel-0",
+      "role": "cancel"
+     }
+    ]
+   ],
+   "question": {
+    "step": 1,
+    "steps": 1,
+    "review": false,
+    "prompt": "Holiday\nWhich week suits you both?",
+    "multi": false,
+    "freeform": false,
+    "options": [
+     {
+      "number": 1,
+      "label": "5 to 12 July",
+      "detail": "Two houses are free",
+      "recommended": true,
+      "selected": false,
+      "data": "q:week:0:pick-0:0"
+     },
+     {
+      "number": 2,
+      "label": "19 to 26 July",
+      "detail": "One house, nearer the beach",
+      "recommended": false,
+      "selected": false,
+      "data": "q:week:0:pick-0:1"
+     }
+    ],
+    "actions": [
+     {
+      "text": "Other / custom",
+      "data": "q:week:0:custom-0"
+     },
+     {
+      "text": "Cancel",
+      "data": "q:week:0:cancel-0",
+      "role": "cancel"
+     }
+    ],
+    "extras": [],
+    "submits_on_pick": true
+   }
+  },
+  {
+   "n": 17,
+   "topic": "t-school",
+   "from": "owner",
+   "min": -95,
+   "text": "Put the school's days off in our calendar."
+  },
+  {
+   "n": 18,
+   "topic": "t-school",
+   "from": "agent",
+   "min": -93,
+   "text": "All nine are in, each with a reminder the evening before."
+  },
+  {
+   "n": 19,
+   "topic": "t-boiler",
+   "from": "owner",
+   "min": 4,
+   "text": "Find out when the boiler was last serviced and what a visit costs."
+  },
+  {
+   "n": 20,
+   "topic": "t-boiler",
+   "from": "agent",
+   "min": 5,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "The last visit was in October 2025. I'm asking two companies for a price."
+   ]
   }
  ],
  "rename": [
@@ -353,53 +430,91 @@
    "\"Peter’s iPhone\""
   ]
  ],
- "people_overview": {
-  "me": {
-   "name": "peter",
-   "display_name": "Peter",
-   "admin": true,
-   "line": "1 project · shared with Ani",
-   "projects": [
-    {
-     "name": "groceries",
-     "sandbox": true,
-     "state": "running",
-     "shared_with": [
-      {
-       "person": "ani",
-       "display_name": "Ani",
-       "share": "s-groceries-ani"
-      }
-     ]
-    }
-   ]
-  },
-  "people": [
+ "launch": {
+  "default_provider": "claude",
+  "ephemeral_after_ms": 1800000,
+  "placement": {},
+  "providers": [
    {
-    "name": "ani",
-    "display_name": "Ani",
-    "status": "online",
-    "setup": null,
-    "fix": null,
-    "account": null,
-    "address": {
-     "state": "live",
-     "url": "https://vendetta-ani.example.ts.net/"
-    },
-    "line": "Claude · Git · Voice · 1 project",
-    "project_sharing": {},
-    "projects": [
+    "provider": "claude",
+    "team": {},
+    "logins": [
      {
-      "name": "groceries",
-      "owner": "me",
-      "share": "s-groceries-ani",
-      "state": "running"
+      "provider": "claude",
+      "source": "own",
+      "label": "claude"
+     }
+    ],
+    "default_login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "models": [
+     {
+      "id": "claude-opus-5-5",
+      "name": "Opus 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-sonnet-5-5",
+      "name": "Sonnet 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-haiku-5-5",
+      "name": "Haiku 5.5",
+      "login": "claude"
      }
     ]
+   },
+   {
+    "provider": "codex",
+    "team": {},
+    "logins": [
+     {
+      "provider": "codex",
+      "source": "own",
+      "label": "codex"
+     }
+    ],
+    "default_login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "omp",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "omp"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "opencode",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "opencode"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
    }
-  ],
-  "projects": {
-   "groceries": []
-  }
+  ]
  }
 }

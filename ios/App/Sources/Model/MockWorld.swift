@@ -86,7 +86,7 @@ extension MockSocket {
         """
 
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
-    static let videoFiles = [
+    nonisolated(unsafe) static var videoFiles = [
         "m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov",
         "m-aud-soft": "tiny.wav", "m-aud-two": "tiny.mp3", "m-aud-long": "tiny.m4a",
         "m-sub-narration": "intro.narration.vtt", "m-sub-onscreen": "intro.onscreen.vtt",
@@ -105,7 +105,7 @@ extension MockSocket {
         }
         return ["b-spoken-1": data]
     }()
-    static let mediaRefs: [String: JSON] = [
+    nonisolated(unsafe) static var mediaRefs: [String: JSON] = [
         // The intro comes with its narration and on-screen text tracks.
         "m-vid-intro": [
             "id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4",
@@ -164,6 +164,7 @@ extension MockSocket {
     }
 
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
+        if let demo = MockDemo.topic(id) { return demo }
         var topic: [String: JSON] = [
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
@@ -197,6 +198,7 @@ extension MockSocket {
         }
         // Checklist's Claude runs an older build than a launch starts now, until restarted.
         if let build = staleBuilds[id], restarted[id] == nil, topic["state"] != "exited" { topic["stale_build"] = build }
+        if let changed = choiceMs[id], topic["state"] != "exited" { topic["choice_ms"] = .number(changed) }
         // This one asks before nothing.
         if id == "t-running" { topic["permission_mode"] = "bypassPermissions" }
         // MUX_BACKGROUND names a running chat whose turn ended twelve minutes ago with two
@@ -222,7 +224,11 @@ extension MockSocket {
         if let git = MockSocket.gitTotals[id] { topic["git"] = git }
         topic["sandbox"] = Self.stoppedSandboxes.contains(id) ? ["name": "home", "state": "stopped"] : sandboxes[id]
         topic["checkout"] = checkout(id, group: group)
-        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
+        topic["declared"] = declaredChats[id].map {
+            var declared: [String: JSON] = ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false]
+            if startFailed.contains(id) { declared["failed"] = "crash_loop" }
+            return .object(declared)
+        }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
     }
@@ -232,11 +238,11 @@ extension MockSocket {
 
     /// A reference link to a conversation, or to one reply in it.
     static func link(_ conversation: String, reply: String? = nil) -> String {
-        "vendetta://conversation/\(VendettaKit.conversationHash(key: conversation))" + (reply.map { "/reply/\($0)" } ?? "")
+        "vendetta://conversation/\(hash(conversation))" + (reply.map { "/reply/\($0)" } ?? "")
     }
 
     /// Fixed for the app's run, so every snapshot names the same messages.
-    static let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
+    static let base = Double(ProcessInfo.processInfo.environment["MUX_BASE"] ?? "") ?? (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
 
     func snapshot() -> JSON {
         let base = Self.base
@@ -547,6 +553,7 @@ extension MockSocket {
         }
         messages += Self.progressMessages(message)
         messages += MockPerf.snapshotMessages()
+        if MockDemo.world != nil { (topics, messages) = (MockDemo.topics(), MockDemo.messages()) }
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
@@ -582,7 +589,7 @@ extension MockSocket {
             snapshot["features"] = .object(features)
         }
         let sharing = MockSharing.shared
-        snapshot["groups"] = .array(groups.map { group in
+        snapshot["groups"] = .array((MockDemo.world?["groups"].array ?? groups).map { group in
             guard case .object(var object) = group else { return group }
             let id = group["id"].string ?? ""
             if let sandbox = sharing.groupSandbox(id) { object["sandbox"] = sandbox }
@@ -635,6 +642,7 @@ extension MockSocket {
     /// reply, a minute apart, ending at the mock's base.
     static func longChatMessages() -> [JSON] {
         if longShape == "turns" { return longTurns() }
+        if longShape == "links" { return linkReply() }
         return (0..<longChat).map { n in
             let ts = base - Double(longChat - n) * 60_000
             let owner = n % 4 == 0
@@ -648,8 +656,31 @@ extension MockSocket {
 
     /// The long chat's shape (`MUX_LONG_SHAPE`): "turns" makes its turns as a design
     /// chat's are, five messages each: the owner's long voice note, the agent's tool rows,
-    /// two images it read, and its Markdown reply.
+    /// two images it read, and its Markdown reply. "links" is one reply with links in its
+    /// words, over two lines, in a list and in a table.
     static let longShape = ProcessInfo.processInfo.environment["MUX_LONG_SHAPE"] ?? ""
+
+    static func linkReply() -> [JSON] {
+        let text = """
+        [Release notes](https://example.com/notes) are ready to read.
+
+        Before the build, read [what the autumn release changes for projects shared between several people](https://example.com/autumn) and reply here.
+
+        - [Checklist](https://example.com/checklist) for the release day
+        - Screenshots of each page in light and dark mode
+
+        | Run | State | Took |
+        |---|---|---|
+        | [Run 12](https://example.com/runs/12) | green | 8 min |
+        | [Run 11](https://example.com/runs/11) | red | 3 min |
+
+        Nothing else waits for you: the build starts once you reply, and the notes go out with it.
+        """
+        return [[
+            "id": .string(String(UInt64(base) * 1000)), "topic": "t-long", "from": "agent", "ts": .number(base),
+            "kind": "text", "format": "markdown", "text": .string(text),
+        ]]
+    }
 
     static func longTurns() -> [JSON] {
         let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]

@@ -28,16 +28,29 @@ use {
 
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a record whose state stands is written again for its heartbeat:
-/// the Mod polls every 250 ms, and each write wakes the worker. Well inside
-/// the worker's own 5 s freshness (`crates/agents/src/agents/native.rs`): at 5 s, a record
-/// went stale for a moment before each beat, and its chat flipped stale and back.
+/// each write wakes the worker. Well inside the worker's own 5 s freshness
+/// (`crates/agents/src/agents/native.rs`): at 5 s, a record went stale for a
+/// moment before each beat, and its chat flipped stale and back.
 const BEAT: Duration = Duration::from_secs(2);
+/// How long a poll of the Mod's is left open for a command. Each request makes
+/// Claude read the file of every session in its folder, so an idle Mod sends few.
+/// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
+/// a signal, reads live for this and [`FRESH`] more.
+const HOLD: Duration = Duration::from_secs(20);
+/// How long Claude's transcript may take to tell of a switch its header names, and
+/// how often it is looked at meanwhile. Claude writes it about 0.15 s after.
+const SWITCH_WAIT: Duration = Duration::from_secs(2);
+const SWITCH_LOOK: Duration = Duration::from_millis(50);
+/// How long, and how often, a line that took longer is still looked for.
+const SWITCH_LATE: Duration = Duration::from_secs(60);
+const SWITCH_LATE_LOOK: Duration = Duration::from_secs(1);
 /// How often a helper removes records its root's gone helpers left;
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
-/// A slash command run while idle: Claude may take a while over one, and the
-/// Mod looks for a dialog it opened meanwhile.
+/// A slash command: Claude may take a while over one it runs at once, and the
+/// Mod looks for a dialog it opened meanwhile. The Mod settles one that still
+/// runs sooner than this, by the `left_ms` it is handed.
 const SLASH_TIME: Duration = Duration::from_secs(8);
 /// An interrupt: the Mod waits up to 2 s for a turn whose tools it refused to
 /// end, then settles; the helper outlasts that wait. The worker allows 10 s.
@@ -60,7 +73,7 @@ mod wire;
 use host::Host;
 use transport::{DeadlineReader, Socket, http, read_line, respond_http};
 #[cfg(test)]
-use transport::{SocketOwner, lifetime_gone, reclaim_socket};
+use transport::{SocketOwner, lifetime_gone, readable, reclaim_socket};
 #[cfg(test)]
 use wire::*;
 use wire::{Bootstrap, Identity};
@@ -138,6 +151,10 @@ pub(super) struct Observed {
     pub(super) turn: Option<String>,
     /// The permission mode last reported, kept while a snapshot omits it.
     pub(super) permission_mode: Option<String>,
+    /// When the model or effort last changed.
+    pub(super) choice_ms: Option<i64>,
+    /// When the helper that said so was last there.
+    pub(super) heard: i64,
     pub(super) at: i64,
 }
 
@@ -174,9 +191,25 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 approval_ms: record.hook.approval_ms,
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
+                choice_ms: record.hook.choice_ms,
+                heard: record.hook.heartbeat_ms,
                 at: record.hook.updated_ms,
             })
         })
+}
+
+/// The first session of the root, as its earlier helpers' `records` have it.
+pub(super) fn first_session(records: &[(PathBuf, bool)], root: u32, start: &str) -> Option<String> {
+    records
+        .iter()
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .filter(|record| {
+            let hook = &record.hook;
+            hook.provider == ID && hook.pid == root && hook.process_start == start
+        })
+        .min_by_key(|record| record.hook.heartbeat_ms)
+        .map(|record| record.first_session)
+        .filter(|session| !session.is_empty())
 }
 
 /// The records earlier helpers of the root left in `records`.
@@ -278,6 +311,7 @@ pub(super) fn nonce() -> Result<String> {
 pub(super) fn wait_listeners(
     control: &UnixListener,
     external: &UnixListener,
+    held: Option<&UnixStream>,
     deadline: Instant,
 ) -> std::io::Result<()> {
     #[repr(C)]
@@ -300,6 +334,12 @@ pub(super) fn wait_listeners(
             events: 1,
             revents: 0,
         },
+        // Closed by Claude; poll skips a negative descriptor.
+        PollFd {
+            fd: held.map_or(-1, AsRawFd::as_raw_fd),
+            events: 1,
+            revents: 0,
+        },
     ];
     loop {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -317,7 +357,7 @@ pub(super) fn wait_listeners(
             )
         };
         if result >= 0 {
-            if descriptors
+            if descriptors[..2]
                 .iter()
                 .any(|descriptor| descriptor.revents & (8 | 16 | 32) != 0)
             {
@@ -335,7 +375,7 @@ pub(super) fn wait_listeners(
 /// How long the Mod has to settle a command.
 pub(super) fn command_time(command: &Value, slash: bool) -> Duration {
     if slash {
-        SLASH_TIME
+        vendetta_protocol::deadline("CLAUDE_SLASH", SLASH_TIME)
     } else if command["op"] == "interrupt" {
         INTERRUPT_TIME
     } else {
@@ -347,7 +387,12 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(pending) = &host.pending {
         deadline = deadline.min(pending.deadline);
     }
-    if let Some(healthy) = host.healthy {
+    if let Some(switching) = &host.switching {
+        deadline = deadline.min(switching.look);
+    }
+    if let Some(held) = &host.held {
+        deadline = deadline.min(held.deadline);
+    } else if let Some(healthy) = host.healthy {
         deadline = deadline.min(healthy + FRESH);
     }
     deadline
@@ -441,7 +486,15 @@ pub(crate) fn run() -> Result<()> {
         &start,
         &helper_start,
     )?;
+    let hook = records.join(format!(
+        "{}{}-{helper_start}.json",
+        native::record_prefix(ID, root, &start),
+        std::process::id()
+    ));
+    let prior = earlier(&records, root, &start, &hook);
     let mut host = Host {
+        first_session: first_session(&prior, root, &start)
+            .unwrap_or_else(|| bootstrap.session_id.clone()),
         identity: Identity {
             provider: ID.to_string(),
             pid: root,
@@ -453,11 +506,7 @@ pub(crate) fn run() -> Result<()> {
         healthy: None,
         pending: None,
         settled: None,
-        hook: records.join(format!(
-            "{}{}-{helper_start}.json",
-            native::record_prefix(ID, root, &start),
-            std::process::id()
-        )),
+        hook,
         hook_inode: None,
         written: None,
         unwritten: false,
@@ -467,9 +516,14 @@ pub(crate) fn run() -> Result<()> {
         serving: HashMap::new(),
         shells: Vec::new(),
         policy_wait: None,
+        held: None,
+        header: None,
+        switching: None,
+        switches: Default::default(),
+        choice_ms: None,
     };
-    let prior = earlier(&records, root, &start, &host.hook);
     host.observed = carried(&prior, root, &start);
+    host.choice_ms = host.observed.as_ref().and_then(|was| was.choice_ms);
     host.persist()?;
     // The state a replaced helper left reads until this one's Mod reports;
     // the next prune takes it.
@@ -507,8 +561,12 @@ pub(crate) fn run() -> Result<()> {
                 return Ok(());
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
-            // A shell starts or stops listening between the Mod's reports.
-            if host.judge_servers(Instant::now()) {
+            if vendetta_protocol_rt::process::suspended(root) {
+                host.suspended();
+            }
+            // A shell starts or stops listening between the Mod's reports, and
+            // while a poll is open nothing else renews the record's heartbeat.
+            if host.judge_servers(Instant::now()) || host.held.is_some() {
                 host.persist()?;
             }
             // A helper this one replaced may still have been exiting at start.
@@ -536,9 +594,14 @@ pub(crate) fn run() -> Result<()> {
                     ensure!(peer(&stream)? == (root, uid()), "Control peer mismatch");
                     native::verify_root(root, &start, is_claude)?;
                     let (path, body) = http(&mut stream)?;
-                    host.control(&path, &body)
+                    let reply = host.control(&path, &body)?;
+                    let holds = host.holds(&path, &body, &reply);
+                    Ok((reply, holds))
                 })();
-                respond_http(&mut stream, result);
+                match result {
+                    Ok((_, true)) => host.hold(stream),
+                    result => respond_http(&mut stream, result.map(|(reply, _)| reply)),
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
@@ -550,9 +613,12 @@ pub(crate) fn run() -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
         }
+        host.settle_switch()?;
+        host.release();
         wait_listeners(
             &control.listener,
             &external.listener,
+            host.held.as_ref().map(|held| &held.stream),
             wake_deadline(&host, health_deadline),
         )?;
     }

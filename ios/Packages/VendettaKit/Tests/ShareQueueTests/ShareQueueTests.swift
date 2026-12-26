@@ -43,6 +43,22 @@ final class ShareQueueTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: taken.folder.path))
     }
 
+    /// A share whose message never went is there again at the next launch, not without end.
+    func testATakenShareIsPutBackUntilItIsFinished() throws {
+        let draft = try queue.begin(id: "a1")
+        try draft.add(file: file("photo.heic"))
+        try draft.commit(target: .newChat(project: nil), caption: "")
+        for _ in 0..<3 {
+            XCTAssertNotNil(queue.take("a1"))
+            XCTAssertEqual(queue.pendingShares(), [])
+            queue.restore()
+            XCTAssertEqual(queue.pendingShares().map(\.id), ["a1"])
+        }
+        XCTAssertNotNil(queue.take("a1"))
+        queue.restore()
+        XCTAssertEqual(queue.pendingShares(), [])
+    }
+
     func testOldestFirst() throws {
         for (id, seconds) in [("b", 20.0), ("a", 30.0), ("c", 10.0)] {
             let draft = try queue.begin(id: id, now: Date(timeIntervalSince1970: seconds))

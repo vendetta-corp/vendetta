@@ -28,7 +28,8 @@ extension MockSocket {
                 ["id": "lead", "name": "Storefront lead", "state": "running", "conversation_key": "conv-t-store",
                  "provider": "claude", "model": "opus", "effort": "medium", "manages": true],
                 ["id": "search", "name": "Search index", "state": "paused", "manager": "lead", "provider": "codex"],
-                ["id": "images", "name": "Image resizer", "state": "failed", "reason": "crash_loop", "manager": "lead",
+                ["id": "images", "name": "Image resizer", "state": "failed", "manager": "lead",
+                 "reason": "start_uncertain: the worker stopped while starting it; check, then start it again",
                  "provider": "claude"],
                 reviews,
             ],
@@ -54,6 +55,7 @@ extension MockSocket {
                 // No timezone: it runs in UTC.
                 ["id": "drafts-cleanup", "cron": "30 6 * * *", "provider": "codex", "cwd": "/home/me/projects/blog/drafts"],
             ],
+            "workflows": ["review-rules"],
         ],
         [
             "folder": "/home/me/work/xdealer", "project": "xdealer", "hash": "xdealer-1", "state": "invalid", "trusted": true,
@@ -68,7 +70,7 @@ extension MockSocket {
 
     /// Carries out a trust, approval, or start as the worker would; the refusal's text otherwise.
     static func decide(_ action: String, _ args: JSON) -> String? {
-        guard let index = projectFiles.firstIndex(where: { $0["folder"] == args["folder"] }),
+        guard let index = projectFiles.firstIndex(where: { $0["folder"] == args["folder"] && $0["worker"] == args["at"] }),
             case .object(var file) = projectFiles[index]
         else { return "No project file in \(args["folder"].string ?? "that folder")" }
         let folder = args["folder"].string ?? ""

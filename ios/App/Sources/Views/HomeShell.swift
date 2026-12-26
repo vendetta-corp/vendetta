@@ -247,9 +247,277 @@ struct HomeHeader: View {
     }
 }
 
-/// The phone's tabs.
-enum HomeTabID: Hashable {
-    case inbox, tasks, voice, more
+/// A place or action the bar at the bottom can hold and More lists: the phone's tabs, and the buttons beside a chat on
+/// a wide screen.
+enum HomeTabID: Hashable, Identifiable {
+    case inbox, tasks, voice, calendar, schedules, history, pins, command, settings, more
+    /// A plugin's `nav` contribution, by `UiContribution.id`.
+    case plugin(String)
+    var id: Self { self }
+
+    /// The app's own, as More lists them: those before the plugins' screens, and those after.
+    static let leading: [Self] = [.inbox, .tasks, .voice]
+    static let trailing: [Self] = [.calendar, .schedules, .history, .pins, .command, .settings]
+
+    /// How the bar keeps it: a plugin's has a `/`, no other does.
+    var name: String {
+        if case .plugin(let id) = self { id } else { String(describing: self) }
+    }
+
+    init?(name: String) {
+        if name.contains("/") { self = .plugin(name) } else {
+            guard let place = (Self.leading + Self.trailing + [.more]).first(where: { $0.name == name }) else { return nil }
+            self = place
+        }
+    }
+
+    /// Its accessibility identifier's part: a plugin's own name for its entry.
+    var key: String { name.split(separator: "/", maxSplits: 1).last.map(String.init) ?? name }
+
+    /// Whether it does something where the owner is, and is no screen to stay on. A plugin's is asked of the model
+    /// (`AppModel.acts`).
+    fileprivate var acts: Bool { self == .voice || self == .pins || self == .command }
+}
+
+/// The owner's bar, kept per device: the places on it, in order. More always stays.
+struct BarLayout: Equatable {
+    static let storageKey = "bottomBar"
+    /// How many it holds: an iPhone's tab bar puts any beyond into a More of the system's own.
+    static let most = 5
+    private(set) var shown: [HomeTabID] = [.inbox, .tasks, .voice, .more]
+
+    init() {}
+
+    /// Reads what `stored` writes.
+    init(stored: String) {
+        guard !stored.isEmpty else { return }
+        shown = []
+        for word in stored.split(separator: ",") {
+            guard let name = String(word).removingPercentEncoding, let place = HomeTabID(name: name), !shown.contains(place) else { continue }
+            shown.append(place)
+        }
+        add(.more)
+    }
+
+    var stored: String {
+        shown.map { $0.name.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: ",", with: "%2C") }.joined(separator: ",")
+    }
+
+    func shows(_ place: HomeTabID) -> Bool { shown.contains(place) }
+
+    /// Puts a place at the bar's end, before More where that is last. One already kept there, for which a full bar had
+    /// no room, moves there.
+    mutating func add(_ place: HomeTabID) {
+        if place != .more || !shows(.more) {
+            remove(place)
+            Self.append(place, to: &shown)
+        }
+    }
+
+    mutating func remove(_ place: HomeTabID) {
+        if place != .more { shown.removeAll { $0 == place } }
+    }
+
+    private static func append(_ place: HomeTabID, to list: inout [HomeTabID]) {
+        list.insert(place, at: list.last == .more ? list.count - 1 : list.count)
+    }
+
+    /// Moves within `listed`, the places the settings screen lists; one it leaves out keeps its slot.
+    mutating func move(_ listed: [HomeTabID], from: IndexSet, to: Int) {
+        var moved = listed
+        moved.move(fromOffsets: from, toOffset: to)
+        var next = moved.makeIterator()
+        shown = shown.map { listed.contains($0) ? next.next() ?? $0 : $0 }
+    }
+
+    /// What stands on the bar, `most` at most: the places offered, and the one the screen is on, so one opened from
+    /// elsewhere is marked, and one no longer offered stays until left. On a full bar it takes the last other's place.
+    func places(on current: HomeTabID? = nil, offered: (HomeTabID) -> Bool) -> [HomeTabID] {
+        var places = shown.filter(offered)
+        while places.count > Self.most, let last = places.lastIndex(where: { $0 != .more }) { places.remove(at: last) }
+        guard let current, !places.contains(current) else { return places }
+        if places.count == Self.most, let last = places.lastIndex(where: { $0 != .more }) {
+            places[last] = current
+        } else if shows(current) {
+            places = shown.filter { $0 == current || places.contains($0) }
+        } else if current == .inbox {
+            places.insert(current, at: 0)
+        } else {
+            Self.append(current, to: &places)
+        }
+        return places
+    }
+
+    /// The tab a launch starts on: Inbox, or with it off the bar the first of `screens` on it.
+    func start(screens: (HomeTabID) -> Bool) -> HomeTabID {
+        shows(.inbox) ? .inbox : shown.first { $0 == .more || screens($0) } ?? .more
+    }
+}
+
+/// The tab the phone shows, and the identity it stands under: another's, whose place it took on a full bar. That holds
+/// until the owner leaves, whatever changes on the bar: a shown tab that goes as another comes leaves a blank screen.
+struct ShownTab: Equatable {
+    var place: HomeTabID
+    var id: HomeTabID
+}
+
+/// A plugin's page the bar can hold, kept so a launch draws its tab before the server has listed it.
+struct NavPage: Codable, Equatable {
+    static let storageKey = "navPages"
+    /// `UiContribution.id`.
+    var id: String
+    var label: String
+    var symbol: String?
+    var plugin: String
+    var page: String
+
+    init?(_ entry: UiContribution) {
+        guard case .page(let page) = entry.on else { return nil }
+        (id, label, symbol, plugin, self.page) = (entry.id, entry.label, entry.symbol, entry.plugin, page)
+    }
+
+    static func kept() -> [NavPage] {
+        UserDefaults.standard.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([NavPage].self, from: $0) } ?? []
+    }
+}
+
+extension AppModel {
+    private func entry(_ id: String) -> UiContribution? { uiSlots.first { $0.id == id && $0.slot == "nav" } }
+
+    private func page(_ id: String) -> NavPage? { navPages.first { $0.id == id } ?? (leftPage?.id == id ? leftPage : nil) }
+
+    /// The plugins' entries as the newest `ui` frame lists them. A server still starting lists none: then those known
+    /// before stand until it has read its plugins.
+    func takeNav() {
+        navKnown = !uiSlots.isEmpty
+        guard navKnown else { return }
+        let pages = uiSlot("nav").compactMap(NavPage.init)
+        guard pages != navPages else { return }
+        // One gone while its screen is open keeps its name.
+        if case .plugin(let id) = tab, let open = page(id) { leftPage = open }
+        navPages = pages
+        UserDefaults.standard.set(try? JSONEncoder().encode(pages), forKey: NavPage.storageKey)
+    }
+
+    /// Whether the server has it to offer.
+    func offers(_ place: HomeTabID) -> Bool {
+        switch place {
+        case .tasks, .calendar: homeListing.personalHub
+        case .voice, .command: homeListing.transcription
+        case .plugin(let id): navKnown ? entry(id) != nil : navPages.contains { $0.id == id }
+        case .inbox, .schedules, .history, .pins, .settings, .more: true
+        }
+    }
+
+    /// The tab a launch, or a new pairing, starts on.
+    func startTab() -> HomeTabID {
+        bar.start { place in
+            switch place {
+            case .tasks, .calendar: chat.personalHub
+            case .plugin(let id): navPages.contains { $0.id == id }
+            case .schedules, .history, .settings: true
+            case .inbox, .voice, .pins, .command, .more: false
+            }
+        }
+    }
+
+    /// Keeps the identity `tab` stands under as it changes. An action holds the selection only for a moment.
+    func standTab() {
+        guard tab != shownTab.place, !acts(tab) else { return }
+        let bar = barPlaces()
+        let id: HomeTabID
+        if bar.contains(tab) {
+            id = tab
+        } else if !bar.contains(shownTab.place) {
+            // From one off the bar to another: the same tab, showing the next.
+            id = shownTab.id
+        } else {
+            id = bar.count < BarLayout.most ? tab : bar.last { $0 != .more } ?? tab
+        }
+        shownTab = ShownTab(place: tab, id: id)
+    }
+
+    /// The phone's tabs: the bar's places with the one shown, each with its identity.
+    var tabs: [(id: HomeTabID, place: HomeTabID)] {
+        let (place, id) = (shownTab.place, shownTab.id)
+        var places = barPlaces()
+        if id != place, let taken = places.firstIndex(of: id) {
+            if places.contains(place) { places.remove(at: taken) } else { places[taken] = place }
+        } else {
+            places = barPlaces(on: place)
+        }
+        return places.map { (id: $0 == place ? id : $0, place: $0) }
+    }
+
+    /// What stands on the bar.
+    func barPlaces(on current: HomeTabID? = nil) -> [HomeTabID] { bar.places(on: current, offered: offers) }
+
+    /// Every place offered but More, in More's order.
+    var allPlaces: [HomeTabID] {
+        let plugins = navKnown ? uiSlot("nav").map(\.id) : navPages.map(\.id)
+        return (HomeTabID.leading + plugins.map { .plugin($0) } + HomeTabID.trailing).filter(offers)
+    }
+
+    /// What More lists: every place offered that is not on the bar.
+    var morePlaces: [HomeTabID] {
+        let bar = barPlaces()
+        // Beside a chat the list is already on screen.
+        return allPlaces.filter { !bar.contains($0) && !(wide && $0 == .inbox) }
+    }
+
+    func title(_ place: HomeTabID) -> String {
+        switch place {
+        case .plugin(let id): entry(id)?.label ?? page(id)?.label ?? ""
+        case .command: "Command mode"
+        default: place.name.capitalized
+        }
+    }
+
+    func symbol(_ place: HomeTabID) -> String {
+        switch place {
+        case .inbox: "tray"
+        case .tasks: "checklist"
+        case .voice: "waveform"
+        case .calendar: "calendar"
+        case .schedules: "clock"
+        case .history: "clock.arrow.circlepath"
+        case .pins: "pin"
+        case .command: "headphones"
+        case .settings: "gearshape"
+        case .more: "ellipsis"
+        case .plugin(let id): UiSymbol.system(entry(id)?.symbol ?? page(id)?.symbol)
+        }
+    }
+
+    /// The figure a plugin shows in place of its count.
+    func status(_ place: HomeTabID) -> UiStatus? {
+        if case .plugin(let id) = place { entry(id)?.status } else { nil }
+    }
+
+    /// How many wait there.
+    func badge(_ place: HomeTabID) -> Int {
+        switch place {
+        case .inbox: needsYou
+        case .plugin(let id): entry(id).map { $0.status == nil ? $0.badge : 0 } ?? 0
+        default: 0
+        }
+    }
+
+    /// Whether it does something where the owner is, and is no screen to stay on.
+    func acts(_ place: HomeTabID) -> Bool {
+        if case .plugin(let id) = place { route(place) == nil || entry(id).map { NavPage($0) == nil } == true } else { place.acts }
+    }
+
+    /// The screen a place is, where it is one of its own.
+    func route(_ place: HomeTabID) -> Route? {
+        switch place {
+        case .schedules: .schedules
+        case .history: .history
+        case .settings: .settings
+        case .plugin(let id): (entry(id).map(NavPage.init) ?? page(id)).map { .plugin(plugin: $0.plugin, page: $0.page) }
+        default: nil
+        }
+    }
 }
 
 /// What the More tab asks of the home list: it shows, and does it.
@@ -257,83 +525,87 @@ enum HomeAction: Equatable {
     case editPins
 }
 
-/// A place or action in More.
-enum MoreAction {
-    case calendar, schedules, history, settings, editPins, command
-    case page(UiContribution)
-}
-
 /// The places and actions More lists, for the phone's tab and the sheet beside the list on a wide screen.
 struct MoreContent: View {
     @Environment(AppModel.self) private var model
-    var go: (MoreAction) -> Void
+    var go: (HomeTabID) -> Void
 
     var body: some View {
-        let listing = model.homeListing
+        let places = model.morePlaces
         List {
-            Group {
-                ForEach(model.uiSlot("nav")) { entry in
-                    row(
-                        entry.label, UiSymbol.system(entry.symbol), entry.name, .page(entry),
-                        badge: entry.status == nil ? entry.badge : 0, status: entry.status)
-                }
-                if listing.personalHub { row("Calendar", "calendar", "calendar", .calendar) }
-                row("Schedules", "clock", "schedules", .schedules)
-                row("History", "clock.arrow.circlepath", "history", .history)
-                row("Pins", "pin", "edit-pins", .editPins)
-                if listing.transcription { row("Command mode", "headphones", "command-enter", .command) }
-                row("Settings", "gearshape", "dock-settings", .settings, rule: false)
-            }
-            .listRowInsets(TopicRow.insets)
-            .quietListRows()
+            ForEach(places) { place in row(place, rule: place != places.last) }
+                .listRowInsets(TopicRow.insets)
+                .quietListRows()
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
         .quietListSurface()
     }
 
-    private func row(
-        _ label: String, _ symbol: String, _ id: String, _ action: MoreAction, badge: Int = 0, status: UiStatus? = nil, rule: Bool = true
-    ) -> some View {
+    private func row(_ place: HomeTabID, rule: Bool) -> some View {
         Button {
             Haptics.select()
-            go(action)
+            go(place)
         } label: {
-            IconRow(label, symbol: symbol, rule: rule) {
-                if let status { DockStatus(status: status) }
+            IconRow(model.title(place), symbol: model.symbol(place), rule: rule) {
+                if let status = model.status(place) { DockStatus(status: status) }
+                let badge = model.badge(place)
                 if badge > 0 { Text("\(badge)").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted) }
             }
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("more-\(id)")
+        .accessibilityIdentifier(Self.identifier(place))
+    }
+
+    private static func identifier(_ place: HomeTabID) -> String {
+        switch place {
+        case .pins: "more-edit-pins"
+        case .command: "more-command-enter"
+        case .settings: "more-dock-settings"
+        default: "more-\(place.key)"
+        }
     }
 }
 
 extension AppModel {
-    /// Does a More entry that is not a screen of its own.
-    func perform(_ action: MoreAction) {
-        switch action {
+    /// Opens a place picked from More, or from the bar beside a chat; does it where it is an action.
+    func perform(_ place: HomeTabID) {
+        switch place {
         case .calendar:
             // Tasks opens in its calendar view.
             UserDefaults.standard.set(true, forKey: "tasksCalendar")
-            if wide { show(.tasks) } else { tab = .tasks }
-        case .editPins:
+            if wide { show(.tasks) } else if barPlaces().contains(.tasks) {
+                tab = .tasks
+                // To every task, not to a project's left open there.
+                stacks[.tasks] = nil
+            } else {
+                morePath.append(.tasks)
+            }
+        case .inbox:
+            tab = .inbox
+            // To the list, not to what was last open over it.
+            path = []
+        case .tasks:
+            // Tasks opens in its list, not its calendar.
+            UserDefaults.standard.set(false, forKey: "tasksCalendar")
+            if wide { show(.tasks) } else { morePath.append(.tasks) }
+        case .voice: startVoiceMode(topic: listing.tree().master?.id)
+        case .pins:
             tab = .inbox
             path = []
             homeAction = .editPins
         case .command: enterCommand()
-        case .page(let entry): run(entry)
-        case .schedules, .history, .settings: break
+        case .plugin(let id):
+            if let route = route(place) { wide ? show(route) : push(route) } else if let entry = entry(id) { run(entry) }
+        case .schedules, .history, .settings: route(place).map { wide ? show($0) : push($0) }
+        case .more: break
         }
     }
 
-    static func route(_ action: MoreAction) -> Route? {
-        switch action {
-        case .schedules: .schedules
-        case .history: .history
-        case .settings: .settings
-        default: nil
-        }
+    /// A tab's own stack.
+    func stack(_ tab: HomeTabID) -> Binding<[Route]> {
+        if tab == .inbox { return Binding(get: { self.path }, set: { self.path = $0 }) }
+        return Binding(get: { self.stacks[tab] ?? [] }, set: { self.stacks[tab] = $0.isEmpty ? nil : $0 })
     }
 }
 
@@ -342,11 +614,8 @@ struct MoreTab: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        NavigationStack(path: $model.morePath) {
-            MoreContent { action in
-                if let route = AppModel.route(action) { model.morePath.append(route) } else { model.perform(action) }
-            }
+        NavigationStack(path: model.stack(.more)) {
+            MoreContent { model.perform($0) }
             .safeAreaInset(edge: .top, spacing: 0) { TabTitle("More") }
             .tabBarGround()
             .toolbar(.hidden, for: .navigationBar)
@@ -476,7 +745,7 @@ extension View {
     func tabBarGround() -> some View { modifier(TabBarGround()) }
 }
 
-/// The phone's root: Inbox, Tasks, Voice, More. The bar stays on each tab's screens and goes only inside a chat.
+/// The phone's root: the bar's places as the owner set them. The bar stays on each tab's screens and goes only inside a chat.
 struct CompactTabs: View {
     @Environment(AppModel.self) private var model
 
@@ -485,10 +754,25 @@ struct CompactTabs: View {
     }
 
     var body: some View {
-        @Bindable var model = model
-        let listing = model.homeListing
+        let tabs = model.tabs
         TabView(selection: Binding(get: { model.tab }, set: { choose($0) })) {
-            NavigationStack(path: $model.path) {
+            ForEach(tabs, id: \.id) { tab in
+                let place = tab.place
+                screen(place)
+                    .tabItem { Label(place == .command ? "Command" : model.title(place), systemImage: model.symbol(place)) }
+                    // With Inbox off the bar, More says who needs the owner.
+                    .badge(place == .more && !tabs.contains { $0.place == .inbox } ? model.needsYou : model.badge(place))
+                    .tag(place)
+            }
+        }
+        .environment(\.overTabBar, true)
+        .tint(Quiet.ink)
+    }
+
+    @ViewBuilder private func screen(_ place: HomeTabID) -> some View {
+        switch place {
+        case .inbox:
+            NavigationStack(path: model.stack(.inbox)) {
                 TopicListView()
                     .tabBarGround()
                     .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
@@ -496,40 +780,38 @@ struct CompactTabs: View {
             // On the stack itself: a chat opened by a link says it too late for the bar.
             .toolbar(inChat ? .hidden : .automatic, for: .tabBar)
             .background(TabBarKeeper(hidden: inChat && model.tab == .inbox))
-            .tabItem { Label("Inbox", systemImage: "tray") }
-            .badge(model.needsYou)
-            .tag(HomeTabID.inbox)
-            if listing.personalHub {
-                NavigationStack {
-                    TasksView(tab: true)
-                        .tabBarGround()
+        case .tasks, .calendar:
+            NavigationStack(path: model.stack(place)) {
+                TasksView(tab: true, calendarOnly: place == .calendar)
+                    .tabBarGround()
+                    .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+            }
+        case .more: MoreTab()
+        case .schedules, .history, .settings, .plugin:
+            if let route = model.route(place), !model.acts(place) {
+                NavigationStack(path: model.stack(place)) {
+                    RouteDestination(route: route)
                         .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                 }
-                .tabItem { Label("Tasks", systemImage: "checklist") }
-                .tag(HomeTabID.tasks)
-            }
-            if listing.transcription {
+            } else {
                 Color.clear
-                    .tabItem { Label("Voice", systemImage: "waveform") }
-                    .tag(HomeTabID.voice)
             }
-            MoreTab()
-                .tabItem { Label("More", systemImage: "ellipsis") }
-                .tag(HomeTabID.more)
+        case .voice, .pins, .command: Color.clear
         }
-        .environment(\.overTabBar, true)
-        .tint(Quiet.ink)
     }
 
-    /// Voice is an action, not a screen: it talks to Master and leaves the tab where it was.
+    /// An action, as Voice, is no screen: it leaves the tab where it was.
     private func choose(_ tab: HomeTabID) {
         Haptics.select()
-        if tab == .voice {
-            // The bar has already moved to Voice, and moves back only when the selection changes.
+        if model.acts(tab) {
+            // The bar has already moved to it, and moves back only when the selection changes.
             let stays = model.tab
-            model.tab = .voice
-            Task { @MainActor in model.tab = stays }
-            model.startVoiceMode(topic: model.homeListing.topics.values.first { $0.master }?.id)
+            model.tab = tab
+            Task { @MainActor in
+                model.tab = stays
+                // Once back: Pins goes to Inbox, and a plugin's may open a screen where the owner is.
+                model.perform(tab)
+            }
         } else {
             if tab == .tasks && model.tab != .tasks { UserDefaults.standard.set(false, forKey: "tasksCalendar") }
             model.tab = tab
@@ -537,28 +819,27 @@ struct CompactTabs: View {
     }
 }
 
-/// The bar of places at the bottom of the list beside a chat on a wide screen: Inbox, Tasks, Voice, More.
+/// The bar of places at the bottom of the list beside a chat on a wide screen.
 struct HomeTabBar: View {
     @Environment(AppModel.self) private var model
     var more: () -> Void
 
     var body: some View {
-        let listing = model.homeListing
         HStack(spacing: 0) {
-            tab("Inbox", symbol: "tray", id: "inbox", selected: true, badge: model.needsYou) {}
-            if listing.personalHub {
-                tab("Tasks", symbol: "checklist", id: "tasks") {
-                    // Tasks opens in its list, not its calendar.
-                    UserDefaults.standard.set(false, forKey: "tasksCalendar")
-                    model.show(.tasks)
+            ForEach(model.barPlaces()) { place in
+                let badge = model.badge(place)
+                tab(
+                    place == .command ? "Command" : model.title(place), symbol: model.symbol(place), id: place.key, selected: place == .inbox,
+                    badge: badge, value: badge == 0 ? "" : place == .inbox ? "\(badge) need you" : "\(badge)"
+                ) {
+                    switch place {
+                    // The list this bar stands under.
+                    case .inbox: break
+                    case .more: more()
+                    default: model.perform(place)
+                    }
                 }
             }
-            if listing.transcription {
-                tab("Voice", symbol: "waveform", id: "voice") {
-                    model.startVoiceMode(topic: listing.topics.values.first { $0.master }?.id)
-                }
-            }
-            tab("More", symbol: "ellipsis", id: "more", action: more)
         }
         .padding(.top, 6)
         .frame(maxWidth: .infinity)
@@ -566,7 +847,7 @@ struct HomeTabBar: View {
     }
 
     private func tab(
-        _ label: String, symbol: String, id: String, selected: Bool = false, badge: Int = 0, action: @escaping () -> Void
+        _ label: String, symbol: String, id: String, selected: Bool, badge: Int, value: String, action: @escaping () -> Void
     ) -> some View {
         Button {
             Haptics.select()
@@ -579,7 +860,7 @@ struct HomeTabBar: View {
                     .overlay(alignment: .topTrailing) {
                         if badge > 0 { DockBadge(count: badge).offset(x: 12, y: -5) }
                     }
-                Text(label).font(.system(size: 11, weight: .medium))
+                Text(label).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(selected ? Quiet.ink : Quiet.muted)
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -587,7 +868,7 @@ struct HomeTabBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityValue(badge > 0 ? "\(badge) need you" : "")
+        .accessibilityValue(value)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("tab-\(id)")
     }
@@ -602,10 +883,8 @@ struct MoreSheet: View {
 
     var body: some View {
         NavigationStack {
-            MoreContent { action in
-                after = {
-                    if let route = AppModel.route(action) { model.show(route) } else { model.perform(action) }
-                }
+            MoreContent { place in
+                after = { model.perform(place) }
                 dismiss()
             }
             .navigationTitle("More")

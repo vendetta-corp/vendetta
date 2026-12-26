@@ -13,6 +13,7 @@ use super::{
     serve,
     shares::{self, Share},
 };
+use crate::people::handle::write_words;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -47,6 +48,9 @@ pub type Handles = crate::people::remote::Handles<Target>;
 /// How a person's worker's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
     key: peer_key,
+    // A person's prompts are theirs: `prompts` lists none of them here.
+    prompt: |_, id| id.to_owned(),
+    prompt_of: |_| None,
     marker: "peer",
     removed: &["image_refs", "local_root", "cwd", "share", "shares"],
     emptied: &[],
@@ -145,6 +149,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             };
             let mut forwarded = args.clone();
             forwarded["agent"] = json!(inner);
+            write_words(control, &mut forwarded, "prompt")?;
             let link = link_of(&peers, person)?;
             let mut result = link.call(&peers, name, forwarded, timeout(name, args))?;
             wrap(person, &mut result);
@@ -304,21 +309,15 @@ fn check_shared(peers: &Peers, person: &str, keys: &[&str], method: &str) -> Res
 }
 
 /// What of this person's sent a prompt, as the sharer's worker shows it.
-fn via(control: &mut dyn Handle, args: &Value) -> Result<Value> {
-    let claimed = args
-        .get("origin")
-        .filter(|origin| !origin.is_null())
-        .cloned();
-    let origin: vendetta_agents::agents::prompts::Origin =
-        serde_json::from_value(control.origin_for_sandbox(claimed)?)?;
+fn via(control: &dyn Handle, origin: &vendetta_agents::agents::prompts::Origin) -> Value {
     use vendetta_agents::agents::prompts::OriginKind;
-    Ok(match origin.kind {
+    match origin.kind {
         OriginKind::Agent => json!({"kind": "agent", "name": origin.name}),
         OriginKind::Schedule => json!({"kind": "schedule"}),
         OriginKind::Dictation => json!({"kind": "dictation"}),
         _ if control.supervised_caller() => json!({"kind": "app"}),
         _ => json!({"kind": "terminal"}),
-    })
+    }
 }
 
 fn forward(
@@ -345,7 +344,13 @@ fn forward(
     let link = link_of(peers, &target.person)?;
     let mut forwarded = args.clone();
     if matches!(method, "send_message" | "send_image") {
-        forwarded["via"] = via(control, args)?;
+        let origin = control.origin_for_sandbox(args.get("origin").cloned())?;
+        let origin = serde_json::from_value(origin)?;
+        forwarded["via"] = via(control, &origin);
+        // Written here, where the sender is known: `via` names no plugin.
+        if let Some(words) = args["text"].as_str() {
+            forwarded["text"] = vendetta_protocol::prompt_lines::written(&origin, words).into();
+        }
         if let Some(map) = forwarded.as_object_mut() {
             map.remove("origin");
         }
@@ -367,16 +372,19 @@ fn forward(
 }
 
 /// What a create across a share carries, onto `base`: its harness, name,
-/// model, and effort, and whether it is only a check, which starts nothing
-/// at the sharer's either.
+/// model, and effort, whether files go with its first message, which the
+/// sharer's sandbox refuses, and whether it is only a check, which starts
+/// nothing at the sharer's either.
 pub(super) fn shared_create(args: &Value, mut base: Value) -> Value {
     for field in ["provider", "name", "model", "effort"] {
         if let Some(value) = args.get(field).filter(|value| value.is_string()) {
             base[field] = value.clone();
         }
     }
-    if args["check_only"] == true {
-        base["check_only"] = json!(true);
+    for flag in ["files", "check_only"] {
+        if args[flag] == true {
+            base[flag] = json!(true);
+        }
     }
     base
 }
@@ -872,12 +880,12 @@ mod tests {
     /// The app checks a start in a shared project before it makes the chat:
     /// the check reaches the sharer as a check, and starts nothing there.
     #[test]
-    fn a_create_across_a_share_carries_its_check() {
+    fn a_create_across_a_share_carries_its_check_and_its_files() {
         let args = json!({"person": "ana", "project": "atlas", "provider": "claude",
-            "check_only": true, "cwd": "/x", "group": "g1"});
+            "check_only": true, "files": true, "cwd": "/x", "group": "g1"});
         assert_eq!(
             shared_create(&args, json!({"project": "atlas"})),
-            json!({"project": "atlas", "provider": "claude", "check_only": true})
+            json!({"project": "atlas", "provider": "claude", "check_only": true, "files": true})
         );
         let real = json!({"project": "atlas", "check_only": false});
         assert_eq!(
@@ -905,6 +913,7 @@ mod tests {
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
+            "early_keys": [mine, "junk"],
             "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
         wrap("georgi", &mut value);
         assert_eq!(
@@ -915,6 +924,7 @@ mod tests {
         assert!(value.get("cwd").is_none());
         assert!(value.get("image_refs").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);
+        assert_eq!(value["early_keys"], json!([value["conversation_key"]]));
         assert_eq!(value["final_reference"]["peer"], "georgi");
     }
 

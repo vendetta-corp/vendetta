@@ -1,0 +1,11 @@
+{
+  "slug": "overview-answer-still",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/overview-answer-still-dark.png",
+  "srcLight": "/media/overview-answer-still-light.png",
+  "width": 2140,
+  "height": 1280,
+  "alt": "The overview: an agent's question waits in Needs you with its three answers on the card, beside the agents that work",
+  "frame": "browser"
+}

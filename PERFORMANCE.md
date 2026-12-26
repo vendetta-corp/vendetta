@@ -17,6 +17,13 @@ a cheap check.
   (`plugins/harness-claude/src/bridge.rs`, `BEAT`); a real change still writes at once.
   Bench at a 5 s beat (`--claude-records 12`): `control-events` 2.11 → 1.57% of a core idle,
   4.06 → 2.29% with 5 agents running; the worker tree 12.6 → 8.3% with 5 running.
+- The Claude Mod polled its helper every 250 ms and posted its state every 500 ms. For each
+  `$.http.fetch` Claude lists its `sessions` folder and reads every file in it, so an idle
+  session cost more with each session beside it, and with each file a restarted container left.
+  The helper now holds one poll until a command comes, 20 s at most, and an unchanged state is
+  not sent again. Posts of an idle session: 360 → 3 a minute. With 951 session files, on top of
+  Claude alone: 14.4 → 0.7% of a core each (2.1.356), 18.4 → 1.4% (2.1.337); 11,430 → 97 reads a
+  second. `bridge.test.mjs` counts an idle minute's posts and native calls.
 - Keep a beat well inside the reader's freshness window. A 5 s beat against the worker's 5 s
   window let each record go stale for a moment before every rewrite: live, a running chat's
   topic flipped stale and back three times per 10 s, each flip a ~750 B frame to every device.
@@ -137,6 +144,15 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   2,000 messages (`MockPerf`): following a chat while 20 agents stream at the server's pace,
   27 → 58 fps, hitches 539 → 37 ms/s, main thread 24.7 → 4.9 ms a frame; opening a chat while
   5 agents stream, 1.4–3.4 s blank and a rebuilt list → none.
+- The project's screen, search, the sheets that pick an agent and the forms went through every
+  chat each time they were drawn, a letter typed or a count that changed included. A
+  `WorkedOut` keeps what a screen lists until the listing (told apart by identity, not chat by
+  chat) or the words change; counts over all chats are `Listing.roll`, worked out once per
+  listing. At 600 chats (`ManyChatsTests.testWhatRedrawsCostEachScreen`, debug), a redraw with
+  the same chats: the @ list 5.8 → 1.1 and 1.5 ms (two runs after), a manager's sheet 12.3 → 4.9
+  and 4.3 ms; a chat's change on a project's screen 43.8 → 27.2 and 28.3 ms. The other screens
+  show no gain: on a busier computer they measured the same or slower. Working lists out in
+  `onChange` and setting state instead draws the screen twice for each change of a chat.
 - An alert's sound set up `AVAudioSession` and `AVAudioPlayer` on the main thread; a simulator
   without audio held it ~25 s per call (a 30 s freeze in the UI tests). They run on their own queue.
 
@@ -179,6 +195,12 @@ subscribed connections idle:
 - Unchanged within noise: control-method medians (`list_agents` 1.1–1.4 → 1.2 ms), the worker's
   CPU with 5 agents running (5.5–6.9 → 6.0–6.4%), a state change reaching the app (41–50 →
   43–46 ms median).
+
+That thread also keeps the login connections waiting for the coordinator, looked at together every
+50 ms and whenever the link or its word changes, and reads refused requests as they come: each of
+both held a thread, the refused without a bound. One listener on a Mac, three runs each: 64 waiting
+67 → 3 threads in the process, 9.3–11.2 → 1.3–1.4 ms of CPU a second (unoptimized build); with 180
+refused clients that stay silent too, 247 → 3.
 
 Link pipes, each a proxied Claude or git connection, held two threads on each end for their
 whole life and a `pipe connect` thread to join one. One `link pipes` thread per link now waits on

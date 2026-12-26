@@ -89,7 +89,8 @@ class Remote:
                    'XDG_RUNTIME_DIR': str(storage / 'xdg'), 'PATH': f'{shims}:{os.environ["PATH"]}'}
         else:
             root.mkdir(parents=True, exist_ok=True)
-        self.env = env
+        # sshd starts a shell with an environment of its own: the reaper finds what runs there by its mark.
+        self.env = {**env, reaper.OWNER: os.environ[reaper.OWNER]}
         exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
         wrapper = root / 'remote-shell'
         # An image load's stream is counted on its way in: what crossed SSH.
@@ -127,8 +128,10 @@ ForceCommand {wrapper}
   UserKnownHostsFile {root / "known_hosts"}
   GlobalKnownHostsFile /dev/null
 ''')
-        self.process = subprocess.Popen([SSHD, '-D', '-e', '-f', str(root / 'sshd_config')],
-                                        stdout=subprocess.DEVNULL, stderr=open(root / 'sshd.log', 'w'))
+        # Its title overwrites its environment, mark and all, so the system ends it with this process.
+        self.process = subprocess.Popen(
+            ['setpriv', '--pdeathsig', 'KILL', SSHD, '-D', '-e', '-f', str(root / 'sshd_config')],
+            stdout=subprocess.DEVNULL, stderr=open(root / 'sshd.log', 'w'))
         wait(lambda: subprocess.run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', 'remote', 'true'],
                                     capture_output=True).returncode == 0, 'the remote to answer over SSH', timeout=20)
 
@@ -353,9 +356,17 @@ listen = "{relay_socket}"
             job = next(job for job in jobs if job['kind'] == 'sandboxes_update')
             wait(lambda: next(j for j in control.call('jobs')['jobs'] if j['id'] == job['id'])['state'] == 'done',
                  lambda: f'the update job to end: {control.call("jobs")}', timeout=300)
+
+            def not_resumed():
+                kept = control.call('list_history', {'conversation_keys': [conversation]})['entries']
+                tried = run([*inside, 'vendetta', 'agent', 'resume', conversation[conversation.rindex('vendetta:conversation:'):]], env=boxed,
+                            check=False)
+                return (f'the agent {conversation} to be resumed on the new image\nagents: {sandbox_agents(control)}\n'
+                        f'its history: {kept}\nresumed by hand: {tried.returncode} {tried.stdout[-600:]} {tried.stderr[-600:]}\n'
+                        f'worker: {(scratch / "worker.log").read_text(errors="replace")[-4000:]}')
             resumed = wait(lambda: next((a for a in sandbox_agents(control)
                                          if a['conversation_key'] == conversation), None),
-                           'the agent to be resumed on the new image', timeout=120)
+                           not_resumed, timeout=120)
             assert resumed['process_key'] != agent['process_key'], resumed
             remote_tags = remote.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
             assert not [t for t in remote_tags if t.endswith(tag.split('/')[-1])], remote_tags

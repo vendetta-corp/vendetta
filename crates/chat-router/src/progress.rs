@@ -3,6 +3,7 @@
 //! change posts or edits. Item text stays in memory: nothing here is saved.
 
 use super::*;
+use crate::app_wire::quoted_json;
 use crate::app_wire::{
     PlanStatus, Progress, ProgressChange, ProgressChangeKind, ProgressItem, ProgressPhase,
     ProgressSummary, ProgressUpdate, Ref,
@@ -53,11 +54,11 @@ impl ProgressReply {
         let phase = self
             .phase
             .as_ref()
-            .map(|phase| format!(", under {}", json!(phase)))
+            .map(|phase| format!(", under {}", quoted_json(phase)))
             .unwrap_or_default();
         format!(
             "Replied-to item of your Progress, now {status}{phase} (quoted context):\n{}",
-            json!(self.text)
+            quoted_json(&self.text)
         )
     }
 }

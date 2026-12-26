@@ -90,6 +90,7 @@ fn record(value: &mut Value) -> anyhow::Result<()> {
                     id: "agy-background".into(),
                     kind: BackgroundKind::Task,
                     serving: false,
+                    commands: Vec::new(),
                 });
             }
         }
@@ -160,6 +161,19 @@ const TASK_ENDED: &str = "content=Task id ";
 /// How far back a transcript is read for its running tasks.
 const TASKS_TAIL: u64 = 16 * 1024 * 1024;
 
+/// The background task a step's record says it started.
+pub fn task_started(record: &Value) -> Option<&str> {
+    let (_, rest) = record["content"].as_str()?.split_once(TASK_STARTED)?;
+    rest.split_whitespace().next()
+}
+
+/// The background tasks a system message says ended.
+pub fn tasks_ended(record: &Value) -> impl Iterator<Item = &str> {
+    let content = record["content"].as_str().unwrap_or_default();
+    let named = content.split(TASK_ENDED).skip(1);
+    named.filter_map(|rest| rest.strip_prefix('"')?.split('"').next())
+}
+
 /// The background tasks agy's transcript shows started and not yet ended,
 /// oldest first: each start's record names its id, and the system message
 /// agy wakes the agent with as it ends names it again.
@@ -184,27 +198,14 @@ pub fn running_tasks(transcript: &Path) -> Vec<Background> {
         let Ok(record) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let content = record["content"].as_str().unwrap_or_default();
-        match record["type"].as_str() {
-            Some("SYSTEM_MESSAGE") => {
-                for rest in content.split(TASK_ENDED).skip(1) {
-                    if let Some(id) = rest
-                        .strip_prefix('"')
-                        .and_then(|rest| rest.split('"').next())
-                    {
-                        running.retain(|task| task != id);
-                    }
-                }
+        if record["type"] == "SYSTEM_MESSAGE" {
+            for id in tasks_ended(&record) {
+                running.retain(|task| task != id);
             }
-            _ => {
-                if let Some(id) = content
-                    .split_once(TASK_STARTED)
-                    .and_then(|(_, rest)| rest.split_whitespace().next())
-                    && !running.iter().any(|task| task == id)
-                {
-                    running.push(id.to_owned());
-                }
-            }
+        } else if let Some(id) = task_started(&record)
+            && !running.iter().any(|task| task == id)
+        {
+            running.push(id.to_owned());
         }
     }
     let tasks: Vec<Background> = running
@@ -213,6 +214,7 @@ pub fn running_tasks(transcript: &Path) -> Vec<Background> {
             id,
             kind: BackgroundKind::Shell,
             serving: false,
+            commands: Vec::new(),
         })
         .filter(Background::valid)
         .collect();
@@ -675,6 +677,7 @@ mod tests {
                 id: "a/task-1".into(),
                 kind: BackgroundKind::Shell,
                 serving: false,
+                commands: Vec::new(),
             }],
         );
         assert_eq!(shown, State::Running);

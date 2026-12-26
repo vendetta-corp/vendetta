@@ -139,6 +139,7 @@ pub fn run(
                     app.open_plugin_page(&plugin, &page, &terminals);
                 }
             }
+            app.forget_deleted_chats();
             if let Some(ranges) = icons_checked.as_ref().and_then(|r| r.try_recv().ok())
                 && ranges != app.icons.ranges()
             {
@@ -189,6 +190,7 @@ pub fn run(
             app.poll_marks();
             app.poll_deletion();
             app.poll_team_change();
+            app.poll_file_change();
             app.poll_pin();
             while let Ok(result) = bg.hub.try_recv() {
                 app.hub = match result {
@@ -679,12 +681,10 @@ fn overview_outcome(
         }
         Outcome::Act(action, entry) => app.overview_action(action, entry, terminals.socket()),
         // The launch dialog, over the overview, in the project the page named.
-        Outcome::NewAgent { project, draft } => {
-            if let Some(project) = project {
-                app.select_session(&project);
-            }
-            keys::new_agent(app, launch_terminal, draft)?;
-        }
+        Outcome::NewAgent { project, draft } => match project {
+            Some(project) => keys::new_agent_in(app, launch_terminal, project, draft)?,
+            None => keys::new_agent(app, launch_terminal, draft)?,
+        },
         Outcome::Schedules => app.open_schedule_list(terminals.socket()),
         Outcome::Tasks => app.open_tasks(terminals.socket(), false),
         Outcome::Project(name) => app.open_project_named(&name),

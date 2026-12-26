@@ -19,11 +19,12 @@ What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md
 ## tests/slot
 
 Slots are `flock`s under `$XDG_RUNTIME_DIR/vendetta-slots` (else `/tmp`), shared by every checkout;
-counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS`.
+first come, first served; counts from `VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_INTEGRATION_SLOTS`.
 
 - Linux with a systemd user manager: it runs under `vendetta_tests.slice` (idle CPU priority, capped
   CPU and memory). A new integration test waits while the slice's CPU pressure is over
   `VENDETTA_MAX_CPU_PRESSURE`. `VENDETTA_SLICE=0`, or no `systemd-run`, runs bare with no cap.
+- What checks and builds leave ends before the slot is free, but containers; `env -u VENDETTA_TEST_RUN CMD` stays.
 - sccache: one server for every checkout; on Linux with systemd the user unit
   `vendetta-sccache.service`, else `tests/slot` starts it. Our crates compile incrementally and skip it.
   `vendetta-sccache-watch.service` ends a hung one.

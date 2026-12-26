@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-github"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Each person's own GitHub, as a provider: device-flow connect, their repositories for new projects, and github.com git from their token"
 license = "AGPL-3.0-only"

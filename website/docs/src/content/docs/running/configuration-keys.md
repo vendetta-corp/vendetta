@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -506,7 +506,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[sandboxes] memory` | string | `"2g"` |  | Each sandbox's memory, as `podman run --memory` takes it. |
 | `[sandboxes] pids` | integer |  |  | Each sandbox's processes, when limited. |
 | `[sandboxes] prefix` | string | `"vendetta-"` |  | What each sandbox container's name starts with. |
-| `[sandboxes] registry` | string | `"ghcr.io/vendetta-corp/vendetta-sandbox"` |  | Where CI publishes the image (`:latest`); empty to build locally. |
+| `[sandboxes] registry` | string | `"ghcr.io/vendetta-corp/vendetta-sandbox"` |  | Where CI publishes the images, each tagged with its sources' hash; empty to build locally. |
 | `[sandboxes] runtime` | string | `"docker"` |  | The provisioner, `vendetta-provision-NAME`: `docker` or `podman` ship with Vendetta. |
 | `[sandboxes] runtime_path` | string |  |  | The runtime's own program, passed to the provisioner. |
 | `[schedules]` | table |  | some | How many finished one-time schedules the scheduler keeps. |

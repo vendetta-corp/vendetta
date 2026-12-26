@@ -68,12 +68,13 @@ final class ListSectionsTests: XCTestCase {
 
     func testTheRightColumnWritesTheWaitThenChangesOrThePullRequest() {
         XCTAssertEqual(
-            ListSections.rowRight(sinceMs: 0, nowMs: 300_000, git: WireTopicGit(added: 14, removed: 2, pr: nil)),
+            ListSections.rowRight(sinceMs: 1, nowMs: 300_001, git: WireTopicGit(added: 14, removed: 2, pr: nil)),
             RowRight(waited: "5m", git: "+14 −2", pull: nil))
         let merged = WireTopicGit(added: 0, removed: 0, pr: WireTopicPull(number: 412, state: .merged))
         let right = ListSections.rowRight(sinceMs: nil, nowMs: 1000, git: merged)
         XCTAssertEqual(right.git, "#412")
         XCTAssertEqual(right.pull, .merged)
+        XCTAssertNil(ListSections.rowRight(sinceMs: 0, nowMs: 1_798_000_000_000, git: nil).waited, "0 is no time")
     }
 }
 

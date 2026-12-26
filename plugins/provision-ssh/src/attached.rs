@@ -12,6 +12,7 @@ use std::{
 };
 use vendetta_provision::{
     Argv, Container, Description, Endpoint, Ran, Request, bounded,
+    ended::Ended,
     ssh::{self, Ssh},
     strings,
 };
@@ -100,10 +101,17 @@ impl Attached {
                 user,
                 workdir,
                 command,
-            } => json!(self.run(
-                &exec_arguments(&name, user.as_deref(), workdir.as_deref(), None, &command),
-                deadline
-            )?),
+            } => {
+                let ended = Ended::new();
+                let arguments = exec_arguments(
+                    &name,
+                    user.as_deref(),
+                    workdir.as_deref(),
+                    None,
+                    &ended.wrap(&command),
+                );
+                json!(ended.read(self.run(&arguments, deadline)?)?)
+            }
             Request::ExecCommand {
                 name,
                 user,

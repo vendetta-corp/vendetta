@@ -418,6 +418,21 @@ fn served(client: &Client, limit: Duration) -> Result<()> {
     }
 }
 
+/// What makes a person's address live, `fix` as the overview gives it: each
+/// step, with where to do it or what to add, then what works until then.
+fn fix_lines(fix: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for step in fix["steps"].as_array().into_iter().flatten() {
+        let said = ["label", "detail", "url"].map(|field| step[field].as_str());
+        let said: Vec<&str> = said.into_iter().flatten().collect();
+        lines.push(format!("- {}", said.join(": ")));
+        let copy = step["copy"].as_str().into_iter().flat_map(str::lines);
+        lines.extend(copy.map(|line| format!("    {line}")));
+    }
+    lines.extend(fix["note"].as_str().map(str::to_owned));
+    lines
+}
+
 /// `vendetta people list [--json]`: one block per person.
 pub(crate) fn people_list(json_output: bool) -> Result<()> {
     let overview = worker()?
@@ -452,11 +467,14 @@ pub(crate) fn people_list(json_output: bool) -> Result<()> {
         );
         if let Some(address) = person["address"]["url"].as_str() {
             let note = match person["address"]["state"].as_str() {
-                Some("fix") => " · not live yet: People in the app says how to fix it",
+                Some("fix") => " · not live yet",
                 Some("offline") => " · offline",
                 _ => "",
             };
             println!("  {address}{note}");
+        }
+        for line in fix_lines(&person["fix"]) {
+            println!("    {line}");
         }
         if let Some(line) = person["line"].as_str().filter(|line| !line.is_empty()) {
             println!("  {line}");
@@ -530,19 +548,61 @@ pub fn people_rename(name: &str, display_name: &str) -> Result<()> {
         )
         .unwrap_or_else(|e| refused(&e));
     println!(
-        "{name} is now shown as {}",
-        said["display_name"].as_str().unwrap_or(display_name)
+        "{}",
+        renamed(name, display_name, said["display_name"].as_str())
     );
     Ok(())
+}
+
+/// What a rename says: `shown` is what lists call them now.
+fn renamed(name: &str, asked: &str, shown: Option<&str>) -> String {
+    match shown {
+        Some(shown) if shown != asked => {
+            format!("{name} is shown as {shown}: someone else is called {asked} too")
+        }
+        _ => format!("{name} is now shown as {asked}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_rename_to_a_name_in_use_says_what_lists_show() {
+        assert_eq!(
+            renamed("ana2", "Bea", Some("Bea")),
+            "ana2 is now shown as Bea"
+        );
+        assert_eq!(
+            renamed("ana2", "Ana", Some("ana2")),
+            "ana2 is shown as ana2: someone else is called Ana too"
+        );
+    }
+
     fn fixture() -> Value {
         let text = include_str!("../../../../../fixtures/kit/people_overview.json");
         serde_json::from_str::<Value>(text).unwrap()
+    }
+
+    #[test]
+    fn an_address_not_live_yet_says_each_step_that_fixes_it() {
+        let fix = json!({"title": "Fix Boris's address", "note": "Until then, the port.", "steps": [
+            {"label": "Define it", "detail": "In the console", "url": "https://example.com/new"},
+            {"label": "Or every name at once", "copy": "{\n  \"a\": 1\n}"},
+        ]});
+        assert_eq!(
+            fix_lines(&fix),
+            [
+                "- Define it: In the console: https://example.com/new",
+                "- Or every name at once",
+                "    {",
+                "      \"a\": 1",
+                "    }",
+                "Until then, the port.",
+            ]
+        );
+        assert!(fix_lines(&Value::Null).is_empty());
     }
 
     #[test]

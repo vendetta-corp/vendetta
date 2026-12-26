@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-protocol"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Wire types and schemas for Vendetta's local control socket"
 license = "AGPL-3.0-only"
@@ -11,6 +11,8 @@ vendetta-credentials = { path = "../credentials" }
 vendetta-instance = { path = "../instance" }
 vendetta-app-wire = { path = "../app-wire" }
 vendetta-schedule = { path = "../schedule" }
+icu_normalizer.workspace = true
+icu_properties.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

@@ -4,6 +4,7 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 use vendetta_list_order as order;
+use vendetta_protocol::services::{EndedChat, MAX_ENDED_CHATS};
 
 /// Projects home lists though they have no chats, as the worker knows them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -127,16 +128,18 @@ impl State {
             (chat.created_ms, chat.declared, chat.exited).hash(&mut hasher);
         }
         for group in &groups {
-            (&group.id, &group.name).hash(&mut hasher);
+            (&group.id, &group.name, &group.shared_by).hash(&mut hasher);
         }
         (&pins.agents, &pins.projects, &order_ids, &empty).hash(&mut hasher);
         let inputs = hasher.finish();
         if inputs == self.list_inputs && !self.list.is_empty() {
             return;
         }
+        let titles: Vec<String> = groups.iter().map(wire::Group::title).collect();
         let group_pairs: Vec<(&str, &str)> = groups
             .iter()
-            .map(|g| (g.id.as_str(), g.name.as_str()))
+            .zip(&titles)
+            .map(|(g, title)| (g.id.as_str(), title.as_str()))
             .collect();
         fn strs(list: &[String]) -> Vec<&str> {
             list.iter().map(String::as_str).collect()
@@ -168,6 +171,54 @@ impl State {
         }
     }
 
+    /// The exited chats the list holds, each once, in its order: what
+    /// `ended_chats` answers. One never bound to a conversation is left out.
+    pub(crate) fn ended_chats(&mut self) -> Vec<EndedChat> {
+        self.flush_list();
+        let groups: HashMap<String, wire::Group> = self
+            .wire_groups()
+            .into_iter()
+            .map(|group| (group.id.clone(), group))
+            .collect();
+        let mut seen = HashSet::new();
+        self.list
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter().map(move |row| (section, row)))
+            .filter(|(_, row)| seen.insert(row.topic.as_str()))
+            .filter_map(|(section, row)| {
+                let meta = self.topic(&row.topic)?;
+                if self.topic_state(meta) != TopicState::Exited {
+                    return None;
+                }
+                let conversation_key = self.conversation_keys.get(&row.topic)?.clone();
+                // The router names a chat `PROJECT / TITLE` by its project's name.
+                let label = meta
+                    .group
+                    .as_deref()
+                    .and_then(|group| self.group_label(group));
+                // Its own project: a team member's row nests under its manager
+                // in the manager's, which may come first.
+                let own = meta.group.as_ref().and_then(|group| groups.get(group));
+                Some(EndedChat {
+                    conversation_key,
+                    title: wire::clean_title(parse_name(&meta.name).1, label.as_deref()),
+                    project: own.map_or_else(|| section.title.clone(), wire::Group::title),
+                    project_id: own
+                        .or_else(|| groups.get(&section.id))
+                        .and_then(|group| group.project_id.clone()),
+                    provider: self.providers.get(&row.topic).cloned().unwrap_or_default(),
+                    worker: self
+                        .elsewhere(&row.topic)
+                        .then(|| self.topic_worker(&row.topic))
+                        .flatten()
+                        .map(|worker| worker.name),
+                })
+            })
+            .take(MAX_ENDED_CHATS)
+            .collect()
+    }
+
     /// Projects home lists with no chats, `(id, title)`, in the order they
     /// follow those with chats: Chats; those shared with this person, by
     /// name; their sandbox projects; their other groups; those only the
@@ -186,7 +237,7 @@ impl State {
             by_name
                 .iter()
                 .filter(|g| g.shared_by.is_some())
-                .map(|g| (g.id.clone(), g.name.clone())),
+                .map(|g| (g.id.clone(), g.title())),
         );
         let known = &self.known_projects;
         out.extend(known.sandboxes.iter().map(|name| (own(name), name.clone())));
@@ -219,9 +270,11 @@ pub(crate) fn topics_list(topics: &[wire::Topic], groups: &[wire::Group]) -> wir
             exited: topic.state == TopicState::Exited,
         })
         .collect();
+    let titles: Vec<String> = groups.iter().map(wire::Group::title).collect();
     let group_pairs: Vec<(&str, &str)> = groups
         .iter()
-        .map(|group| (group.id.as_str(), group.name.as_str()))
+        .zip(&titles)
+        .map(|(group, title)| (group.id.as_str(), title.as_str()))
         .collect();
     let built = order::list(
         &chats,

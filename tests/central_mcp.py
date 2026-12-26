@@ -4,7 +4,8 @@ tools plugin plays the gateway and the relay (it runs with no table).
 
 Checks: `mcp add` refuses a literal secret header and an unencrypted remote
 URL; an added server is listed, and the host target gets the gateway entry in
-its Claude-layout folder; a session on the target's gateway socket lists the
+its Claude-layout folder; `mcp list` says each server's state (unknown until used, ok, needs sign-in, waiting for
+the owner, token refused, couldn't start; unknown with the tools plugin off) and no secret of a URL; a session on the target's gateway socket lists the
 server's tools and calls one once its first line names a live host agent, and a
 session that names none is ended; the last server's removal ends the gateway and the folder stops offering it.
 
@@ -62,7 +63,7 @@ class Session:
 def main():
     assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     world = secrets_world.World('central-mcp')
-    stand = None
+    stands = []
     try:
         root = world.root
         env = world.env
@@ -71,7 +72,7 @@ def main():
         config = world.config
         shared = world.state / 'tools/host/vendetta-tools/shared'
         port_file = root / 'port'
-        stand = subprocess.Popen([sys.executable, str(STAND_IN), 'http', str(port_file), '-'])
+        stands.append(subprocess.Popen([sys.executable, str(STAND_IN), 'http', str(port_file), '-']))
 
         def vendetta(*args, check=True):
             ran = subprocess.run([str(BINARY), '--config', str(config), *args], env=env, capture_output=True,
@@ -95,7 +96,7 @@ def main():
         public = vendetta('mcp', 'add', 'open', 'https://mcp.example.com/mcp', '--caller', check=False)
         assert public.returncode != 0 and '--caller' in public.stderr and listed() == {}, public.stderr
         vendetta('mcp', 'add', 'stand', url)
-        assert listed()['stand']['url'] == url
+        assert listed()['stand']['url'] == url and listed()['stand']['state'] == 'unknown', listed()
         duplicate = vendetta('mcp', 'add', 'stand', url, check=False)
         assert duplicate.returncode != 0 and 'already' in duplicate.stderr, duplicate.stderr
 
@@ -124,6 +125,31 @@ def main():
         called = session.call('tools/call', {'name': 'web_tool', 'arguments': {}})
         assert 'result' in called and not called['result'].get('isError'), called
 
+        # Each server's state, as the gateway found it for that session.
+        wait_for(lambda: listed()['stand']['state'] == 'ok', 'a server that answers is ok')
+        asks_port, dead_port = root / 'asks-port', waiting.free_port()
+        asks = subprocess.Popen([sys.executable, str(STAND_IN), 'http', str(asks_port), 'WANTED'])
+        stands.append(asks)
+        wait_for(asks_port.exists, 'the token-checking stand-in started')
+        guarded = f'http://127.0.0.1:{asks_port.read_text()}/mcp'
+        vendetta('mcp', 'add', 'asks', guarded)
+        vendetta('mcp', 'add', 'url-keyed', guarded + '?api_key=hunter2')
+        vendetta('mcp', 'add', 'keyed', guarded, '--header', 'Authorization=Bearer {test://Agents/npm/token}')
+        vendetta('mcp', 'add', 'gone', f'http://127.0.0.1:{dead_port}/mcp')
+        states = lambda: {name: row['state'] for name, row in listed().items()}
+        wanted = {'stand': 'ok', 'asks': 'needs_sign_in', 'keyed': 'needs_confirm', 'gone': 'failed',
+                  'url-keyed': 'refused'}
+        wait_for(lambda: states() == wanted, 'each server has its state', 60)
+        text = vendetta('mcp', 'list').stdout
+        assert 'needs sign-in: `vendetta mcp login asks`' in text and "couldn't start" in text, text
+        assert 'token refused: check the key in its URL' in text, text
+        assert 'hunter2' not in text + json.dumps(listed()) and 'api_key=…' in text, text
+        pending = json.loads(vendetta('secret', 'confirm', '--json').stdout)
+        vendetta('secret', 'confirm', '--hash', pending['hash'])
+        wait_for(lambda: states()['keyed'] == 'refused', 'a header the server turns down is a refused token', 60)
+        for extra in ('asks', 'keyed', 'gone', 'url-keyed'):
+            vendetta('mcp', 'remove', extra)
+
         # Who gets it, and a skip: the owner's own agents lose the server, then get it again.
         assert listed()['stand']['gets'] == {'host': True, 'skipped': False, 'to': []}, listed()
         said = vendetta('share', 'host', '--skip', 'mcp:stand').stdout
@@ -145,6 +171,19 @@ def main():
         wait_for(lambda: [tool['name'] for tool in session.call('tools/list')['result']['tools']] == ['web_tool'],
                  'the server\'s tools are back')
         assert listed()['stand']['gets']['skipped'] is False
+
+        # With the tools plugin off the server is still listed, its state unknown.
+        written = config.read_text()
+        config.write_text(written + '\n[plugins.tools]\nenabled = false\n')
+        world.restart()
+        listing = wait_for(lambda: (lambda said: said if said.get('unavailable') else None)(
+            json.loads(vendetta('mcp', 'list', '--json').stdout)), 'the listing says the plugin is off')
+        assert [row['state'] for row in listing['servers']] == ['unknown'], listing
+        assert "No server's state is known" in vendetta('mcp', 'list').stdout
+        config.write_text(written)
+        world.restart()
+        wait_for(lambda: 'unavailable' not in json.loads(vendetta('mcp', 'list', '--json').stdout),
+                 'the tools plugin is back')
 
         # Removing the last server ends the gateway: the session ends and the entry goes.
         vendetta('mcp', 'remove', 'stand')
@@ -182,7 +221,7 @@ def main():
         for extra in ('gateway', 'brave', 'other'):
             vendetta('mcp', 'remove', extra)
     finally:
-        if stand:
+        for stand in stands:
             stand.terminate()
             stand.wait()
         world.close()

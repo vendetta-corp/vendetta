@@ -114,6 +114,16 @@ describe("stops and interrupts", () => {
     }
   });
 
+  it("never go to another server than the one they were written to", async () => {
+    const { store, sent } = connected();
+    const done = store.stopAgent("t1");
+    link(store, "connecting");
+    store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
+    link(store, "online");
+    expect(await done).toMatchObject({ kind: "uncertain" });
+    expect(asked(sent, "stop")).toHaveLength(1);
+  });
+
   it("read as unknown when the one sent again goes unanswered too", async () => {
     const { store, sent } = connected();
     const done = store.stopAgent("t1");
@@ -645,14 +655,16 @@ describe("managers and their teams", () => {
     expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", manager: true });
   });
 
-  it("sends a manager's voice note as its request, and no photos", async () => {
+  it("sends a manager's request with its photos, or its voice note alone", async () => {
     const { store, sent } = synced();
-    const photo = { kind: "photo" as const, mime: "image/png", data: new Blob(["p"]) };
-    void store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: [], attachments: [photo], voice: { kind: "voice", mime: "audio/mp4", data: new Blob(["voice"]), fileName: "note.m4a", duration: 2 } });
+    const manager = { project: "vendetta", cwd: "/p/mux", manager: true, members: [] };
+    void store.createAgent({ ...manager, task: "Crop it", attachments: [{ kind: "photo", mime: "image/png", data: new Blob(["p"]) }] });
     await vi.waitFor(() => expect(sent.length).toBe(1));
-    expect(sent[0].args).toMatchObject({ manager: true, attachments: [{ kind: "voice", mime: "audio/mp4", duration: 2 }] });
-    expect((sent[0].args as { attachments: unknown[] }).attachments).toHaveLength(1);
-    expect(sent[0].args).not.toHaveProperty("task");
+    expect(sent[0].args).toMatchObject({ manager: true, task: "Crop it", attachments: [{ kind: "photo", mime: "image/png" }] });
+    void store.createAgent({ ...manager, voice: { kind: "voice", mime: "audio/mp4", data: new Blob(["voice"]), fileName: "note.m4a", duration: 2 } });
+    await vi.waitFor(() => expect(sent.length).toBe(2));
+    expect(sent[1].args).toMatchObject({ manager: true, attachments: [{ kind: "voice", mime: "audio/mp4", duration: 2 }] });
+    expect(sent[1].args).not.toHaveProperty("task");
   });
 
   it("opens nothing for a refused create, and says why", async () => {
@@ -922,6 +934,8 @@ describe("the owner's sends", () => {
   const settled = () => new Promise((resolve) => setTimeout(resolve));
   const mine = (store: AppStore, clientId: string) => store.state.messages.t1.find((m) => m.clientId === clientId)!;
 
+  const desk = { id: "w1", name: "desk", url: "ws://desk", state: "linked" } as const;
+
   it("go through the checked path and wait for Vendetta once written", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1")!;
@@ -983,6 +997,79 @@ describe("the owner's sends", () => {
     link(store, "online");
     await settled();
     expect(sends(checked)).toHaveLength(2);
+  });
+
+  it("read Not confirmed, and go no more, once another server serves", async () => {
+    const { store, checked } = sending("written");
+    store.direct = desk;
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    link(store, "connecting");
+    // Back on the coordinator, which never had it.
+    store.direct = null;
+    link(store, "online");
+    await settled();
+    expect(sends(checked)).toHaveLength(1);
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // Sent again there it may run twice; on desk, which knows its ID, never.
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    store.direct = desk;
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(false);
+  });
+
+  it("keep the server they went to when they waited for the link and read Not confirmed by then", async () => {
+    const { store } = sending("written");
+    let written = (_: string) => {};
+    Object.assign(store, { session: { send: () => true, sendChecked: () => new Promise<string>((resolve) => (written = resolve)) } });
+    const clientId = store.send("Hi", "t1")!;
+    link(store, "connecting");
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    // The link comes up on desk, takes it there, and drops before desk answers.
+    store.direct = desk;
+    link(store, "online");
+    written("written");
+    await settled();
+    link(store, "connecting");
+    store.direct = null;
+    link(store, "online");
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+    // Sent again while offline, desk's may still have run.
+    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
+  it("may still run twice once another server refused them", async () => {
+    const { store } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    store.direct = desk;
+    Object.assign(store, { session: { send: () => true, sendChecked: async () => "written" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    receive(store, { type: "send_failed", client_id: clientId, message: "Unknown chat" });
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: "Unknown chat" });
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
+  it("stay not confirmed when sent again while offline, as the first may have run", async () => {
+    const { store } = sending("unconfirmed");
+    const clientId = store.send("Hi", "t1")!;
+    await settled();
+    Object.assign(store, { session: { send: () => false, sendChecked: async () => "notSent" } });
+    await store.resend(mine(store, clientId));
+    await settled();
+    expect(mine(store, clientId)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
+    store.direct = desk;
+    expect(store.mayRunTwice(mine(store, clientId))).toBe(true);
+  });
+
+  it("from a page are unknown to it when nothing confirmed them, and stay in the chat", async () => {
+    const { store } = sending("unconfirmed");
+    expect(await store.sendPageMarks("t1", "Fix these", [], [])).toMatchObject({ kind: "uncertain" });
+    expect(store.state.messages.t1.at(-1)).toMatchObject({ delivery: "failed", error: UNCONFIRMED });
   });
 
   it("go no more once Vendetta answered, sent or refused", async () => {

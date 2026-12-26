@@ -1,6 +1,7 @@
 //! Managers and their teams, mutes, and kept and ephemeral conversations.
 
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{TeamUpdate, Told};
 use vendetta_protocol::rpc::teams::{
     AgentOrder, AssignAgents, Choices, DeleteAgent, EphemeralAgents, GetAgentOrder, GetPins,
@@ -43,12 +44,22 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         vendetta_protocol::text_ok(&told.text, 64 * 1024),
         "A team update is 1 to 64 KiB of text"
     );
+    // A made host's words are not this worker's: a team update alone, quoted.
+    if !control.is_linked_owner() {
+        let host = told.host.context("team_update names the host it is from")?;
+        let text = vendetta_agents::agents::relay::from_host(&host, &told.manager, &told.text);
+        let refused = control.tell_team_update(&told.manager, &text);
+        return Ok(serde_json::to_value(Told { refused })?);
+    }
+    let own = Own::named(&told.name)
+        .with_context(|| format!("Not a prompt of the worker's: {}", told.name))?;
     let refused = control.tell(
         &told.manager,
         &told.text,
         told.update,
-        &told.name,
+        own,
         told.request.as_deref(),
+        &[],
     );
     Ok(serde_json::to_value(Told { refused })?)
 }
@@ -303,7 +314,10 @@ pub(crate) fn list_order_of(
     let text = |entry: &Value, field: &str| entry[field].as_str().unwrap_or_default().to_owned();
     let projects: Vec<String> = entries
         .iter()
-        .map(|(_, entry, _)| text(entry, "project"))
+        .map(|(_, entry, _)| match text(entry, "project") {
+            name if name.is_empty() => name,
+            name => vendetta_app_wire::project_title(&name, entry["shared"]["by"].as_str()),
+        })
         .collect();
     let managers: Vec<Vec<String>> = entries
         .iter()
@@ -345,7 +359,7 @@ pub(crate) fn list_order_of(
             pinned: &strs(&pins.agents),
             projects: &strs(&pins.projects),
             empty: &[],
-            // Sections are by project name: Chats's is its name.
+            // Sections are by project title: Chats's is its name.
             chats: vendetta_protocol::CHATS,
         },
     );
@@ -385,7 +399,9 @@ pub(crate) fn list_order_of(
 
 fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: DeleteAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(control.delete_agent(&args.agent)?)?)
+    Ok(serde_json::to_value(
+        control.delete_agent(&args.agent, args.exited)?,
+    )?)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

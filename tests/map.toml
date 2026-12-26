@@ -6,7 +6,7 @@
 # cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the host must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
-# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
+# selected too; `exclusive = true` runs it alone among its kind (web, iOS, the others), `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
 # stops it as failed past that (by default three times its usual time, at least 30 minutes); `rerun` is
 # what runs again alone when it fails: its failed tests, not the whole suite; `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
@@ -84,12 +84,17 @@ paths = ["**"]
 
 [[test]]
 run = "python3 tests/slot_folders.py"
-paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
-note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; again without /proc and util-linux."
+paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/reaper.py", "tests/fixtures/relay.py", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
+note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; its slot free and its leftovers ended after; again without /proc and util-linux."
+
+[[test]]
+run = "python3 tests/slot_order.py"
+paths = ["tests/slot", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/fixtures/procs.py", "tests/fixtures/reaper.py", "tests/slot_order.py"]
+note = "A free slot goes to whoever waited longest, past waiters killed, stopped or waiting for a resource of their own, whatever slot count each came with; one that runs alone does so among its kind; nested ones never wait for their outer one."
 
 [[test]]
 run = "python3 tests/own_folders_stale.py"
-paths = ["tests/fixtures/own_folders.py", "tests/own_folders_stale.py", "crates/harness/src/run.rs"]
+paths = ["tests/fixtures/own_folders.py", "tests/fixtures/relay.py", "tests/own_folders_stale.py", "crates/harness/src/run.rs"]
 note = "An owned worker is refused a harness plugin binary that does not keep its tools under the check's own home (stale itest binaries)."
 
 [[test]]
@@ -99,8 +104,8 @@ note = "An owned worker keeps VENDETTA_TEST_HARNESS_HOME: no test env filter str
 
 [[test]]
 run = "python3 tests/portable_tools.py"
-paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/portable_tools.py"]
-note = "macOS's paths forced on Linux: the flock stand-in, tests/slot without nproc/flock/systemd, the reaper through ps."
+paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/slot_hold.py", "tests/fixtures/slot_queue.py", "tests/portable_tools.py"]
+note = "macOS's paths forced on Linux: tests/slot without nproc/flock/systemd, the reaper through ps."
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
@@ -156,7 +161,7 @@ note = "No new fixed sleep in test code (`sleep-ok: WHY` allows one); reads the 
 
 [[test]]
 run = "python3 tests/gate_guards.py"
-paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
+paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/own_time.py", "tests/fixtures/relay.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
 note = "The gate's guards: test and check budgets, the sleep lint, Deploy's trend report. Builds nothing."
 
 [[test]]
@@ -244,7 +249,7 @@ run = "python3 tests/tmux_chats_fleet.py"
 tier = "nightly"
 paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/naming.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
-note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
+note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser paired with A itself sends to B's agent through A, once; its open chat turns read-only as B's link is cut and takes a message once B is back; with the coordinator down it says why it can't. A device paired with A renames, restarts, stops, and deletes B's agents. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
@@ -429,7 +434,7 @@ run = "python3 tests/rollout.py"
 tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/rollout.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/identity.rs", "crates/coordinator/src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/projects/src/above.rs", "crates/base/src/settings/coordinator_file.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers on their own installs: a good rollout, and one a worker fails, which rolls every one back."
+note = "An owned coordinator and two owned workers on their own installs, and a made host left out: a good rollout, and one a worker fails, which rolls every one back."
 
 [[test]]
 run = "python3 tests/coordinator_apps.py"
@@ -457,6 +462,13 @@ paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agent
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/harness_path.py"
+tier = "nightly"
+paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/settings/harnesses.rs", "crates/plugins/src/config.rs", "crates/plugins/src/demand.rs", "src/plugins/switch.rs", "src/worker/status.rs", "src/worker/notifications/lifecycle.rs", "tests/harness_path.py"]
+before = ["itest"]
+note = "A worker whose PATH lacks codex: `vendetta status` and create_agent name it and its key, `[harnesses.codex] command` alone gets it declared, and its plugin is disabled while that is set."
+
+[[test]]
 run = "python3 tests/harness_race.py"
 tier = "nightly"
 paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
@@ -473,6 +485,13 @@ before = ["itest"]
 run = "python3 tests/omp_subagents.py"
 tier = "nightly"
 paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs"]
+before = ["itest"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/omp_background.py"
+tier = "nightly"
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/src/serving.rs", "crates/agents/src/agents/servers.rs", "src/worker/notifications/transitions.rs"]
 before = ["itest"]
 needs = "omp"
 
@@ -790,7 +809,7 @@ paths = ["web/src/**", "fixtures/app/**", "fixtures/kit/**", "fixtures/list-orde
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run test"
 before = ["web"]
-note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one nightly."
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
@@ -840,7 +859,7 @@ note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it t
 [[test]]
 run = "cd web && bun run e2e e2e/chat-perf.spec.ts --project=chrome"
 tier = "nightly"
-exclusive = true  # timing; the full suite leaves it out
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
 paths = []
 before = ["web"]
 needs = "Chrome"
@@ -848,7 +867,7 @@ needs = "Chrome"
 [[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
 tier = "nightly"
-exclusive = true  # timing; the full suite leaves it out
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
 paths = []
 before = ["web"]
 needs = "Chrome"
@@ -1089,7 +1108,7 @@ tier = "nightly"
 paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/hooks.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "crates/agents/src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
 before = ["itest"]
 needs = "claude"
-note = "Three real Claude sessions (idle, waiting on the model, running a tool) on a Mod from another release through a deploy in install.sh's order: states kept through helper and Mod replacement, turns that end while the worker is down told once, a send while down fails cleanly, prompts after. Then in the idle session: a Mod rewritten mid-turn reloads at the turn's end; the reloaded Mod's helper takes over within seconds while a background subagent's call holds the old one (#189); a helper stopped with requests waiting, and a replace while the transcript view shows, each leave it idle."
+note = "Three real Claude sessions (idle, waiting on the model, running a tool) on a Mod from another release through a deploy in install.sh's order: states kept through helper and Mod replacement, turns that end while the worker is down told once, a send while down fails cleanly, prompts after. Then in the idle session: a Mod rewritten mid-turn reloads at the turn's end; a helper stopped with requests waiting, and a replace while the transcript view shows, each leave it idle; after those a reloaded Mod's helper takes over while a background subagent's call holds the old one (#189, #407)."
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
@@ -1139,14 +1158,14 @@ note = "Real omp with the extension, an owned worker, and a loopback model: with
 [[test]]
 run = "python3 tests/codex_unblock.py"
 tier = "nightly"
-paths = ["plugins/harness-codex/src/blocker.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "tests/fixtures/codex_screen.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-codex/src/view.rs", "plugins/harness-codex/src/field.rs", "plugins/harness-codex/src/questions.rs", "plugins/harness-codex/src/composer.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/screen_answers.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "tests/fixtures/codex_screen.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
-note = "A stand-in Codex on an owned worker, once in each form it draws its composer in: with its model picker open, the owner's message is refused, never typed into it; the picker is mirrored with its options and picked by digit; an unknown list is dismissed with Esc; each message then goes."
+note = "A stand-in Codex on an owned worker, once in each form it draws its composer in: with a menu of either version open, a question, an approval or the trust question no event tells of, the owner's message is refused, never typed into it; it is mirrored with its options and picked with the cursor, a field takes the owner's own words or says why not; an unknown list is dismissed with Esc; each message then goes. A stop under a menu and a message over a draft are refused, and a stop over a draft that did not end the turn. Messages a stopped turn had not read are dropped, and the next one goes alone. An image's path goes as text."
 
 [[test]]
 run = "python3 tests/terminal_dialogs.py"
 tier = "nightly"
-paths = ["crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/terminal/src/rpc.rs", "plugins/harness-codex/src/blocker.rs", "plugins/harness-claude/src/blocker.rs", "tests/terminal_dialogs.py"]
+paths = ["crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/screen_answers.rs", "crates/agents/src/agents/screen_input.rs", "crates/agents/src/agents/screen_prompts.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/interaction.rs", "src/control/methods/conversation/prompts.rs", "crates/terminal/src/rpc.rs", "plugins/harness-codex/src/view.rs", "plugins/harness-codex/src/field.rs", "plugins/harness-codex/src/composer.rs", "plugins/harness-claude/src/blocker.rs", "tests/terminal_dialogs.py"]
 before = ["itest"]
 note = "A stand-in Codex in a stand-in terminal that is not tmux: its trust question and model picker hold the owner's message and are mirrored, the picker's pick is the owner's alone, a terminal that cannot be read is not typed into, and an answer counts only once a reading shows the dialog gone. A stand-in Claude with the Mod's helper: its model switch's question, which only the screen shows, holds messages while the terminal cannot be read."
 
@@ -1164,7 +1183,7 @@ run = "python3 tests/codex_server.py"
 tier = "nightly"
 paths = ["plugins/harness-codex/src/**", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/harness/**", "crates/agents/src/agents/owner.rs", "crates/harness/src/**", "crates/protocol/src/harness.rs", "crates/agents/src/agents/stopping.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods/auth.rs", "src/control/methods/agent_ops.rs", "src/control/methods/conversation/prompts.rs", "crates/agents/src/terminals/screen.rs", "tests/codex_server.py", "tests/fixtures/codex_screen.py"]
 before = ["itest"]
-note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
+note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws its composer in (ruled, shaded, bare): two terminals of one folder share a background server. Each is listed with its own state, conversation, and title, the server is not; a tool the server runs is its conversation's agent; after /new and /resume a terminal shows what its title names, and a message sent meanwhile goes to the one it was for or nowhere; one sent under a menu goes past it, and a command is refused; an answered permission reads so; the last terminal closed ends its turn, one closed as another switches to its conversation leaves it; another home's hung server costs nothing; nothing outlives the server."
 
 [[test]]
 run = "python3 tests/claude_unblock.py"
@@ -1177,7 +1196,7 @@ note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: w
 [[test]]
 run = "python3 tests/claude_slash.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_slash.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge/**", "tests/claude_slash.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1409,7 +1428,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/secrets_sandboxes.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/sandboxes/host_calls.rs", "crates/people/src/people/sandboxes/link/host_calls.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 
@@ -1522,6 +1541,14 @@ paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/prov
 before = ["itest"]
 needs = "bwrap and sshd"
 note = "An SSH host's sandbox logic on the fake provisioner, behind an owned sshd: no image copy."
+
+[[test]]
+run = "python3 tests/sandbox_clone_safety.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/clone.rs", "crates/people/src/people/sandboxes/clone/**", "crates/people/src/people/sandboxes/container.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_clone_safety.py"]
+before = ["itest"]
+needs = "bwrap and sshd"
+note = "The clone of a sandbox that mounts nothing, while calls to its host fail: never made over, never purged unread, each cut-off step finished by the next command. The CLI alone, no worker."
 
 [[test]]
 run = "python3 tests/attach_pane_install.py"
@@ -1788,6 +1815,11 @@ paths = ["install.sh", "integrations/plugins.txt", "tests/install_runtime.py"]
 note = "install.sh's runtime programs on a stubbed PATH: installed through apt/dnf/pacman, or a stop naming each and its command."
 
 [[test]]
+run = "python3 tests/github_action.py"
+paths = ["integrations/github-action/**", "tests/github_action.py"]
+note = "integrations/github-action's script on this machine, with stand-ins for Vendetta and its installer: on a real runner, vendetta-corp/actions-sandbox."
+
+[[test]]
 run = "python3 tests/install_plugins.py"
 tier = "deploy"
 paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]
@@ -1958,17 +1990,17 @@ run = "python3 tests/vms_host.py --kind microvm"
 tier = "nightly"
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager, a default route (skipped without them); builds the host image once"
+needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman
-note = "A host made as a micro VM on an owned coordinator on loopback, reached from the VM through its gateway: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
+note = "A host made as a micro VM on an owned coordinator on loopback, reached from the VM at the address passt takes to this host's loopback: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
 
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
 tier = "nightly"
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman, a default route (skipped without them); builds the host image once"
+needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman and the libvirt session
 note = "As vms_host.py --kind microvm, as a full VM of the libvirt session."
@@ -2026,6 +2058,13 @@ paths = ["plugins/harness-omp/src/talk.rs", "plugins/harness-omp/src/main.rs", "
 before = ["itest"]
 needs = "omp"
 note = "A voice call's model process on real omp in RPC mode: turns stream and end, a new turn ends the one answered, history carries, closing input ends omp."
+
+[[test]]
+run = "python3 tests/omp_models.py"
+tier = "nightly"
+paths = ["plugins/harness-omp/src/models.rs", "plugins/harness-omp/integrations/omp.ts", "tests/omp_models.py"]
+needs = "omp"
+note = "The models offered for omp, from real omp on a login and a model server of the test's own: a renewal writes what the server lists now and when, a session started on an old list writes the one omp then asked for, and with the server gone the models and their time stay."
 
 [[test]]
 run = "python3 tests/omp_reload.py"
@@ -2718,9 +2757,9 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"
 tier = "nightly"
-paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
+paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/protocol-rt/src/config.rs", "crates/terminal/src/keys.rs", "plugins/terminal-tmux/src/main.rs", "crates/plugin-rt/src/lib.rs", "crates/chat-router/src/plugin.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol-rt/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys."
+note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check; a shared source, commit, and secret_approvals start pictures and keep terminal-tmux running, both refusing unknown keys. A shared key tmux does not have is left out alone and logged once, and a changed one is bound with no restart."
 
 [[test]]
 run = "python3 tests/plugin_fleet_install.py"
@@ -2769,7 +2808,7 @@ run = "python3 tests/central_coordinator.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "crates/coordinator/src/coordinator/plugins.rs", "crates/plugins/src/lib.rs", "tests/central_coordinator.py", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
+note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp list has each state, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
 
 [[test]]
 run = "python3 tests/codex_late_bridge.py"
@@ -2783,4 +2822,4 @@ run = "python3 tests/central_mcp.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, remove."
+note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, mcp list has each state, remove."

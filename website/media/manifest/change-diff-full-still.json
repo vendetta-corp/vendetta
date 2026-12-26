@@ -1,0 +1,11 @@
+{
+  "slug": "change-diff-full-still",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/change-diff-full-still-dark.png",
+  "srcLight": "/media/change-diff-full-still-light.png",
+  "width": 1846,
+  "height": 1400,
+  "alt": "An agent's change as a side-by-side diff, with a question being written on one of its new lines",
+  "frame": "browser"
+}

@@ -164,6 +164,8 @@ enum Mode {
         /// For a sandbox conversation, the worker's own plan, confirmed with
         /// `delete_history`; `deletion` then only shows it.
         sandbox_plan: Option<serde_json::Value>,
+        /// Other workers' agents tagged with it, asked about once it is confirmed.
+        elsewhere: Vec<TeamAgent>,
     },
     Stop(Vec<StopTarget>),
     /// Confirming a restart of one agent; `force` once the worker refused it
@@ -179,8 +181,8 @@ enum Mode {
     },
     /// Confirming that these agents leave their teams, and managers' teams dissolve.
     Release(Vec<TeamAgent>),
-    /// Confirming the deletion of another worker's agent, which that worker
-    /// carries out (`delete_agent`).
+    /// Confirming the deletion of other workers' agents, which each one's
+    /// worker carries out (`delete_agent`).
     DeleteElsewhere(Vec<TeamAgent>),
     /// Confirming a decision about a project's `vendetta.toml`.
     ProjectFile(crate::project_file_ui::Confirm),
@@ -212,6 +214,9 @@ struct App {
     teams: Teams,
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
+    /// What a decision about a project file, or a declared agent's start, did
+    /// arrives here.
+    file_change: Option<mpsc::Receiver<Result<String, String>>>,
     /// A mute's outcome arrives here.
     muting: Option<mpsc::Receiver<MarkOutcome>>,
     /// A keep's outcome arrives here.
@@ -269,6 +274,8 @@ struct App {
     server: String,
     history: Vec<vendetta_protocol::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
+    /// Their conversations, which the apps may still list as ended.
+    deleted_chats: HashSet<String>,
     history_rows: Vec<usize>,
     /// The agent of each row in `history_rows`, by which a rebuild finds the
     /// selected one again.
@@ -289,7 +296,7 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
-    /// Each project file's row the owner opened or folded, by folder; the
+    /// Each project file's row the owner opened or folded, by its place; the
     /// rest open while their file needs the owner.
     file_open: HashMap<String, bool>,
     /// `file_open` changed since it was saved.
@@ -375,6 +382,7 @@ impl App {
             restarting: None,
             teams: Teams::default(),
             team_change: None,
+            file_change: None,
             muting: None,
             keeping: None,
             pinning: None,
@@ -407,6 +415,7 @@ impl App {
             server: String::new(),
             history: vec![],
             deleted_history: HashSet::new(),
+            deleted_chats: HashSet::new(),
             history_rows: vec![],
             history_listed: false,
             history_keys: Vec::new(),
@@ -719,8 +728,8 @@ impl App {
     }
 
     /// Where the agent or conversation `pid` runs (#381), as the apps name it:
-    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
-    /// host's own agent off a coordinator.
+    /// `(short, full)`, as `arch/home` and `arch · sandbox home`, a run's mark
+    /// before its name; none for a host's own agent off a coordinator.
     fn place_of(&self, pid: u32) -> Option<(String, String)> {
         let (worker, sandbox) = match self.sandbox(pid) {
             Some(agent) => (
@@ -731,6 +740,13 @@ impl App {
                 Some(agent.name.clone()).filter(|name| !name.is_empty()),
             ),
             None => (self.teams.own_worker.clone(), None),
+        };
+        let mark = worker
+            .as_ref()
+            .and_then(|name| self.icons.glyph(&self.teams.run_workers.get(name)?.glyph));
+        let worker = match mark {
+            Some(glyph) => worker.map(|name| format!("{glyph} {name}")),
+            None => worker,
         };
         let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
         Some((short, vendetta_kit::place::full(worker, sandbox)?))
@@ -813,6 +829,7 @@ impl App {
 
     /// The open launch dialog takes the projects as listed now.
     fn relist_launch(&mut self) {
+        use crate::launch_ui::ShareGone;
         let Some(dialog) = &mut self.launch_dialog else {
             return;
         };
@@ -824,11 +841,21 @@ impl App {
                 .filter(|agent| agent.sharer_project == project)
                 .filter_map(|agent| agent.shared.as_ref())
                 .filter(|shared| shared.person == person)
-                .map(|shared| shared.state == vendetta_protocol::SharedState::Unreachable)
+                .map(|shared| ShareGone::of(shared.state))
                 .peekable();
-            if states.peek().is_some() {
-                let gone = states.all(|unreachable| unreachable);
-                dialog.sharer_gone(gone);
+            if states.peek().is_none() {
+                let share = teams
+                    .received
+                    .iter()
+                    .find(|share| share.person == person && share.project == project);
+                match share {
+                    Some(share) => dialog.sharer_gone(ShareGone::of(share.state)),
+                    None if teams.shares_read => dialog.sharer_gone(Some(ShareGone::Ended)),
+                    None => {}
+                }
+            } else {
+                let away = states.all(|gone| gone.is_some());
+                dialog.sharer_gone(away.then_some(ShareGone::Unreachable));
             }
             return;
         }
@@ -837,6 +864,10 @@ impl App {
             teams
                 .sandboxes_read
                 .then_some(teams.sandbox_projects.as_slice()),
+            (
+                crate::launch_ui::run_words(&teams.runs),
+                teams.run_worker_names(),
+            ),
         );
     }
 
@@ -1026,7 +1057,7 @@ impl App {
         }
         counts[STATES.len()] = self
             .beneath(project)
-            .filter(|i| self.rows[*i].archive.is_some())
+            .filter(|i| self.rows[*i].archive.is_some() || self.rows[*i].key.starts_with(ENDED_ROW))
             .count();
         counts
     }
@@ -1214,6 +1245,7 @@ pub(in crate::ui) use lifecycle::{
     project_key, restore, resume_shared, sandbox_deletion, sandbox_entries_exited, target_name,
     topic_kind,
 };
+pub(in crate::ui) use rebuild::ENDED_ROW;
 pub(in crate::ui) use teams::{
     Mark, MarkOutcome, TeamAgent, TeamOutcome, Teams, chooser_choices, file_actions,
 };

@@ -101,6 +101,10 @@ pub struct AgentDialog {
     pub dialog: Option<crate::Dialog>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// Why nothing can be typed there though no dialog is open: a draft in its
+    /// message box, or a screen not recognised (Codex).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<InputBlockReason>,
 }
 
 /// Ends an agent's running turn, as Escape or Ctrl+C does.
@@ -328,7 +332,10 @@ pub enum SendRefusal {
 /// What [`SetAgentChoice`] did.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChoiceSet {
-    pub id: String,
+    /// The agent's handle; null for another worker's or a sandbox's asked by
+    /// its conversation key.
+    #[serde(default)]
+    pub id: Option<String>,
     pub changed: bool,
     /// Not finished: it may yet change, ask, or be refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -459,6 +466,9 @@ pub struct AgentMessage {
     /// Inside a sandbox: why its named images were not loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images_error: Option<String>,
+    /// Its harness's own words for why the turn ended without a reply.
+    #[serde(default, skip_serializing_if = "off")]
+    pub error: bool,
 }
 
 /// An agent's progress since a cursor.
@@ -586,7 +596,8 @@ pub struct AnswerAgentDialog {
 request!(AnswerAgentDialog = "answer_agent_dialog" => DialogAnswered);
 
 /// What [`AnswerAgentDialog`] did: `answered` once its Mod saw it closed;
-/// `rejected` when nothing was typed; neither when it was typed and the
+/// `rejected` when nothing was typed, or its field did not take what was
+/// (`not_taken`); neither when it was typed and the
 /// dialog was not seen closing (`not_closed`), the terminal's from then.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DialogAnswered {
@@ -627,9 +638,10 @@ pub struct ReadAgentHistory {
     /// Also the agent's readable thinking, each block an entry of its own.
     #[serde(default)]
     pub reasoning: bool,
-    /// Also input that starts a turn history shows no prompt for: a slash command typed to
-    /// Claude, or a background task's notification that doesn't follow up a tool call made
-    /// since the last prompt. An owner entry with no text, `hidden: true`.
+    /// Also input that starts a turn history shows no prompt for, whichever harness: a slash
+    /// command, a finished background job, another agent's message. Also where a turn was
+    /// interrupted or ended on an error. Entries with no text, `hidden: true`. Prompts then
+    /// also say whether they `joined` a turn.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
 }
@@ -670,6 +682,21 @@ pub struct HistoryMessage {
     /// Input history shows no prompt for, asked with `hidden`: no text.
     #[serde(default, skip_serializing_if = "off")]
     pub hidden: bool,
+    /// Hidden input that stopped the agent's turn: what it worked on has no answer.
+    #[serde(default, skip_serializing_if = "off")]
+    pub interrupted: bool,
+    /// The turn ended on an error here: no reply, whatever its text. One the
+    /// harness has no reply for shows only with `hidden`.
+    #[serde(default, skip_serializing_if = "off")]
+    pub error: bool,
+    /// A final reply's record, as its `final_reference` names it. One of
+    /// images alone, without text, shows only with `hidden`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// A prompt given while the agent was not done with what it was given before, asked with `hidden`:
+    /// the next reply may answer both.
+    #[serde(default, skip_serializing_if = "off")]
+    pub joined: bool,
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ import uuid
 SRC = Path(__file__).resolve().parent
 sys.path.insert(0, str(SRC))
 sys.dont_write_bytecode = True
-WEB = Path(os.environ.get('VENDETTA_WEB') or Path.home() / 'projects/vendetta-wt/site-media3/web')
+WEB = Path(os.environ.get('VENDETTA_WEB') or SRC.parents[3] / 'web')
 # Fonts and Playwright for drawing the screens, from the same checkout's web client.
 os.environ.setdefault('CAPTURE_NODE_MODULES', str(WEB / 'node_modules'))
 import northwind as N  # noqa: E402
@@ -81,21 +81,7 @@ class Mock:
         self.process.wait(timeout=10)
 
 
-def people(w):
-    """Two people under this worker, as `vendetta people add` leaves them, and what each has."""
-    state = w.state / 'vendetta'
-    instances = [dict(name=name, port=port, public_url=f'wss://{name}.example.org:{port}/v1', state='ready',
-                      created='2026-11-22T00:00:00Z', display_name=display, master=True)
-                 for name, display, port in (('dana', 'Dana', 8751), ('marco', 'Marco', 8752))]
-    for name, value in (('instances.json', {'instances': instances}),
-                        ('sharing.json', {'entries': [{'to': 'person:dana', 'what': 'claude'}, {'to': 'person:dana', 'what': 'git'},
-                                                      {'to': 'person:marco', 'what': 'claude'}]})):
-        fd = os.open(state / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w') as file:
-            file.write(json.dumps(value))
-
-
-PLUGINS = '[people]\nmaster = false\n[plugins.diff]\n[plugins.forges]\nfake = true\n[plugins.apps]\n'
+PLUGINS = '[plugins.diff]\n[plugins.forges]\nfake = true\n[plugins.apps]\n'
 # The agents' work in northwind, committed as they would leave it: a base, then each one's change.
 WORK = (
     ('billing: the webhook handler and refunds', {
@@ -233,7 +219,6 @@ def bring_up(app_url):
     w.add_agents(size=(63, 17))
     commit_work(w)
     w.record_origins()
-    people(w)
     shutil.copytree(W.REPO / 'marketplace', w.data / 'marketplace/vendetta')
     w.start_worker()
     changes(w)
@@ -386,9 +371,6 @@ SHOTS = {
     'tui-apps': shot(['w', page('Apps')], ('marketplace',), 'Apps in the chooser: those in use and the marketplace', cols=150),
     'tui-secret-request': shot(['w'], ('Stripe test key',), 'An agent asking for a key from your password manager: '
                                'the request on its overview card, and a tab of open requests', cols=150),
-    # The Secrets page reads the password managers each minute.
-    'tui-secrets': shot([lambda w: time.sleep(65), ',', wait('Secrets'), 'Enter'], ('Agents',), 'The Secrets page in the chooser\'s Settings: '
-                        'vaults, what agents may read, and the grants given'),
     'tui-chats': shot(['C-g'], ('Inbox triage',), 'Chats in the chooser: the Master, then each project\'s chats '
                       'under their managers, with state, unread count, and last words'),
     'tui-chat-question': shot(chat('Inbox triage'), ('Refund the double charge',),
@@ -403,8 +385,6 @@ SHOTS = {
     'tui-chat-usage': shot(chat('Refund flow') + ['M-.', label('Usage')], ('MODEL',), 'Usage and context of a running '
                            'agent in the chooser: model, context, tokens, and plan limits'),
     'tui-chat-find': shot(chat('Refund flow') + ['f', ['webhook']], ('webhook',), 'Finding words in a chat in the chooser'),
-    'tui-people': shot(['U', 'Down', 'Down'], ('Dana', 'Git'), 'People in the chooser: each person, what they have '
-                       'from you, and their projects'),
     'tui-close': shot([project('northwind'), pick('Invoice expor'), 'x'], ('Close',),
                       'Closing an agent in the chooser: what closes and what is deleted, listed first'),
     'tui-rename': shot([project('northwind'), pick('Invoice expor'), 'R'], ('Rename',), 'Renaming an agent for '

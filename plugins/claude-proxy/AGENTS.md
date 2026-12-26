@@ -8,7 +8,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude, Codex, and Antigravity log
 - Sockets and the HTTP relay are `crates/socket-proxy`'s (`listen.rs`, `http.rs`), shared with
   the git proxy (`plugins/git-proxy/AGENTS.md`). `codex/` and `agy/` serve `codex.sock` and
   `agy.sock`; `login_proxy.rs` is both's connection loop.
-- `claude_proxy`: every target and its login source; `claude_login`: the Settings Logins page.
+- `claude_proxy`: every target and its login source; `claude_login`: what `vendetta claude-proxy status` prints.
 - `people::login_bridge`: the worker's loopback port for its host's Codex and agy agents.
 - `people::sandboxes::proxy_check`: the image build's check of Claude's socket mode.
 - Coordinators: `docs/dev/coordinator-proxies.md`.
@@ -85,6 +85,4 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-Integration tests run at Deploy, not in the gate: `python3 tests/run.py --tier deploy
-FILE...` lists those a change needs; run them by hand through `tests/slot --integration`.
 `tests/coordinator_logins.py --harness omp-claude|codex|omp-codex|agy` runs one harness.

@@ -9,41 +9,52 @@ import {
   type DeclaredAgent,
   type ProjectFile,
   DECLARED_LABEL,
-  agentLine,
   agentSetup,
   fileView,
+  placeholderId,
   awaitsApproval,
   canStart,
   canTrust,
+  fileKey,
   fileState,
   fileStateLine,
+  fileWhere,
   pendingLine,
   reasonText,
-  scheduleLine,
   scheduleTarget,
   scheduleWhen,
 } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Button, ChatPicture, type Confirmation, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
+import { Button, ChatPicture, type Confirmation, DeclaredMark, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
+import { TeamFoldButton, type TeamProps } from "./TopicRow";
 
-/** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
+/** The worker a decision about a file takes effect on, in a fleet. */
+const runsOn = (file: ProjectFile): string => (file.worker ? `It runs on ${file.worker}. ` : "");
+
+/** Trusting starts every agent, adds every schedule, and applies every workflow the file names, as the hash it carries has them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
   return {
     title: `Trust ${file.project}?`,
-    items: [...file.agents.map((a) => agentLine(a, file.agents)), ...file.schedules.map(scheduleLine)],
-    message: "Its agents start and keep running, and its schedules are added. Later edits to them apply without asking; anything the file adds afterwards waits for your approval.",
+    items: fileView(file)?.trust_summary,
+    message: `${runsOn(file)}Its agents start and keep running, and its schedules are added. Later edits to them apply without asking; anything the file adds afterwards waits for your approval.`,
     confirm: "Trust project",
     onConfirm: () => void store.trustProject(file, true),
   };
 }
 
-/** Approving starts the one agent, or adds the one schedule, the file added since it was trusted. */
+const APPROVING: Record<string, string> = {
+  agent: "Approving starts it, and it keeps running.",
+  schedule: "Approving adds it to the scheduler.",
+  workflow: "Approving applies it to the file's agents.",
+};
+
+/** Approving starts the one agent, adds the one schedule, or applies the one workflow the file added since it was trusted. */
 export function approveConfirmation(file: ProjectFile, item: PendingItem): Confirmation {
   return {
     title: `Approve ${item.id}?`,
     items: [pendingLine(item, file.agents)],
-    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the project. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the project. Approving adds it to the scheduler.`,
+    message: `It was added to ${shortPath(file.folder)}/vendetta.toml${file.worker ? ` on ${file.worker}` : ""} since you trusted the project. ${APPROVING[item.kind] ?? ""}`,
     confirm: "Approve",
     onConfirm: () => void store.approveProjectItem(file, item.kind, item.id),
   };
@@ -52,7 +63,7 @@ export function approveConfirmation(file: ProjectFile, item: PendingItem): Confi
 export function untrustConfirmation(file: ProjectFile): Confirmation {
   return {
     title: `Stop trusting ${file.project}?`,
-    message: "Vendetta stops managing the file: its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.",
+    message: `${runsOn(file)}Vendetta stops managing the file: its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.`,
     confirm: "Untrust",
     danger: true,
     onConfirm: () => void store.trustProject(file, false),
@@ -77,7 +88,7 @@ function fileNote(file: ProjectFile): string | undefined {
 /** The file in one line: what it declares and its state, and at the end what waits for the owner. It opens the file's details. */
 export function ProjectFileLine({ file, folder, onConfirm }: { file: ProjectFile; /** Named where a project has several files. */ folder: boolean; onConfirm: (c: Confirmation) => void }) {
   const [info, setInfo] = useState(false);
-  const where = shortPath(file.folder);
+  const where = fileWhere(file);
   const waits = !!file.error || canTrust(file);
   const facts = [folder && where, !file.error && `${file.agents.length} ${file.agents.length === 1 ? "agent" : "agents"}`].filter(Boolean).join(" · ");
   return (
@@ -113,7 +124,7 @@ export function ProjectFileLine({ file, folder, onConfirm }: { file: ProjectFile
 
 /** Everything the app knows of one project file: what waits for the owner first, then its state and what it declares. */
 export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFile; onClose: () => void; onConfirm: (c: Confirmation) => void }) {
-  const busy = useApp((s) => s.fileBusy.has(file.folder));
+  const busy = useApp((s) => s.fileBusy.has(fileKey(file)));
   const note = fileNote(file) ?? STATE_MEANING[file.state];
   const footer = canTrust(file) ? (
     <>
@@ -130,7 +141,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
     )
   );
   return (
-    <Dialog title={`vendetta.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={footer || undefined}>
+    <Dialog title={`vendetta.toml in ${fileWhere(file)}`} onClose={onClose} wide className="file-info" footer={footer || undefined}>
       {note && <p className="file-info__note">{note}</p>}
       {file.error && (
         <section aria-label="Error">
@@ -160,9 +171,11 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
         <RuledRow label="Folder" mono>
           {file.folder}
         </RuledRow>
+        {file.worker && <RuledRow label="Worker">{file.worker}</RuledRow>}
         <RuledRow label="State">
           <span className={cx(file.error && "is-alarm")}>{fileStateLine(file)}</span>
         </RuledRow>
+        {!!file.workflows?.length && <RuledRow label="Workflows">{file.workflows.join(", ")}</RuledRow>}
       </RuledTable>
       <section aria-label="Agents">
         <SectionLabel as="h3" title={<>Agents <span className="num">{file.agents.length}</span></>} />
@@ -223,7 +236,7 @@ const STATE_MEANING: Partial<Record<ProjectFile["state"], string>> = {
 };
 
 function ApproveButton({ file, item, onConfirm }: { file: ProjectFile; item: PendingItem; onConfirm: (c: Confirmation) => void }) {
-  const busy = useApp((s) => s.fileBusy.has(`${file.folder} ${item.kind}:${item.id}`));
+  const busy = useApp((s) => s.fileBusy.has(`${fileKey(file)} ${item.kind}:${item.id}`));
   return (
     <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, item))}>
       Approve
@@ -244,10 +257,10 @@ const DeclaredId = ({ id }: { id: string }) => (
 /** What the project's page says already. */
 const SAID_ABOVE = ["project", "manager"] as const;
 
-export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void }) {
-  const topic = useApp((s) => Object.values(s.state.topics).find((t) => t.declared?.folder === file.folder && t.declared.id === agent.id));
+export function DeclaredRow({ file, agent, depth, team, folded = false, foldable = true, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void } & TeamProps) {
+  const topic = useApp((s) => Object.values(s.state.topics).find((t) => t.declared?.id === agent.id && fileKey(t.declared) === fileKey(file)));
   const place = usePlace(topic, SAID_ABOVE);
-  const busy = useApp((s) => s.fileBusy.has(`${file.folder} agent:${agent.id}`));
+  const busy = useApp((s) => s.fileBusy.has(`${fileKey(file)} agent:${agent.id}`));
   const name = agent.name ?? agent.id;
   const why = reasonText(agent.reason);
   const approve = file.state === "trusted" && awaitsApproval(file, agent);
@@ -263,6 +276,7 @@ export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFi
           <span className="row__title">{name}</span>
           {name !== agent.id && <DeclaredId id={agent.id} />}
           {topic?.muted && <MutedMark />}
+          <DeclaredMark />
         </span>
         {why && <span className={cx("row__says", agent.state === "failed" && "is-alarm")}>{why}</span>}
         <span className="row__bottom">
@@ -283,13 +297,14 @@ export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFi
       ) : (
         <span className="row__link declared-row__open">{body}</span>
       )}
+      {team !== undefined && <TeamFoldButton topic={placeholderId(file, agent)} count={team} folded={folded} foldable={foldable} />}
       {approve && (
         <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, pending))}>
           Approve
         </Button>
       )}
       {!approve && canStart(agent) && (
-        <Button size="sm" icon={<Play size={14} />} busy={busy} onClick={() => void store.startDeclared(file.folder, agent.id, name)}>
+        <Button size="sm" icon={<Play size={14} />} busy={busy} onClick={() => void store.startDeclared(file, agent.id, name)}>
           Start
         </Button>
       )}

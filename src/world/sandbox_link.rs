@@ -104,6 +104,13 @@ fn a_frozen_paused_or_ended_reporter_never_stalls_the_host_and_its_link_comes_ba
             "{method} waited on a paused sandbox"
         );
     }
+    // What became of its prompts it cannot say now, which is not that they are gone.
+    let prompt = format!("{NAME}:5f-1");
+    let asked = host
+        .worker
+        .as_agent(&owner, "prompts", json!({"prompts": [prompt]}))
+        .unwrap();
+    assert_eq!(asked, json!({"prompts": [], "unanswered": [prompt]}));
     assert!(!state(&host).is_null(), "the connection survives a refusal");
     host.boxes.pause(&container, false);
     wait("running after unpause", || {

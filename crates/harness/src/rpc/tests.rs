@@ -1,6 +1,7 @@
 //! Tests for harness plugin RPC round trips and contract checks.
 
 use super::*;
+use crate::native::{Blocker, DialogOption, Holds, MAX_DIALOG_PICKS, Run};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A harness whose every answer is made from its request, so a round trip
@@ -37,6 +38,10 @@ fn entry(text: &str) -> HistoryEntry {
         thinking: true,
         anchor: Some("a".into()),
         hidden: false,
+        interrupted: false,
+        error: true,
+        record: Some("r".into()),
+        joined: true,
     }
 }
 
@@ -68,6 +73,7 @@ impl Harness for Echo {
                 image_refs: vec!["ref".into()],
                 final_reference: None,
                 schedule_run: Some("run".into()),
+                error: true,
             }],
             has_more: true,
             reset: false,
@@ -119,6 +125,7 @@ impl Harness for Echo {
         }
         Ok(InputSeen {
             found: true,
+            stopped: false,
             offset: watch.offset + 1,
         })
     }
@@ -304,15 +311,23 @@ impl Harness for Echo {
     fn composer(&self, screen: &str) -> Result<Option<bool>> {
         Ok((!screen.is_empty()).then(|| screen.contains('x')))
     }
-    fn holds(
-        &self,
-        screen: &crate::native::Drawn,
-        text: &str,
-    ) -> Result<Option<crate::native::Typed>> {
-        let (column, row) = screen.cursor.context("No cursor")?;
+    /// A screen with no cursor is a view of all it says, each run an option.
+    fn holds(&self, screen: &Drawn, text: &str) -> Result<Option<Holds>> {
+        let Some((column, row)) = screen.cursor else {
+            let options = screen.rows.iter().flatten().map(|run| DialogOption {
+                label: run.text.clone(),
+                description: Some(text.to_owned()),
+            });
+            return Ok(Some(Holds::View(Blocker::Choice {
+                question: Some(text.repeat(4)),
+                options: options.collect(),
+                cursor: None,
+                words: None,
+            })));
+        };
         let run = &screen.rows[usize::from(row)][0];
         let holds = column == 2 && run.dim && run.background.is_some() && run.text == text;
-        Ok(holds.then_some(crate::native::Typed::InPrompt))
+        Ok(holds.then_some(Holds::Text))
     }
     fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
         Ok(CommandList {
@@ -414,6 +429,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
             reasoning: false,
             hidden: false,
         },
+        started_ms: Some(1),
     };
     let titles = [TitleQuery {
         session_id: "s1".into(),
@@ -460,6 +476,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         path: "/t/a.jsonl".into(),
         offset: 9,
         digest: 1,
+        lines: 1,
     };
     let environment = ["A=1".to_owned()];
     for harness in [local, remote] {
@@ -492,6 +509,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.user_input_since(&watch).unwrap(),
             InputSeen {
                 found: true,
+                stopped: false,
                 offset: 10
             }
         );
@@ -517,8 +535,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
             rows: vec![Vec::new(), vec![run]],
             cursor: Some((2, 1)),
         };
-        use crate::native::Typed;
-        for (text, holds) in [("› s1", Some(Typed::InPrompt)), ("s2", None)] {
+        for (text, holds) in [("› s1", Some(Holds::Text)), ("s2", None)] {
             assert_eq!(harness.holds(&screen, text).unwrap(), holds);
         }
         let viewer = |pid, title: Option<&str>| crate::wire::Viewer {
@@ -719,12 +736,29 @@ fn requests_past_their_caps_are_refused_on_both_sides() {
 }
 
 #[test]
+fn the_longest_view_a_chat_shows_fits_its_answer() {
+    let (_directory, _path, remote) = served(echo());
+    let label = Run {
+        text: "\u{8a9e}".repeat(200),
+        ..Default::default()
+    };
+    let screen = Drawn {
+        rows: vec![vec![label]; MAX_DIALOG_PICKS],
+        ..Default::default()
+    };
+    let words = "\u{8a9e}".repeat(500);
+    let held = remote.holds(&screen, &words).unwrap();
+    assert_eq!(held, echo().holds(&screen, &words).unwrap());
+}
+
+#[test]
 fn answers_past_their_caps_are_refused_on_both_sides() {
     let (_directory, _path, remote) = served(echo());
     let read = HistoryRead {
         session: session("huge"),
         limit: 1,
         content: HistoryContent::default(),
+        started_ms: None,
     };
     let error = error_text(remote.history(&read).unwrap_err());
     assert!(error.starts_with("invalid: history's answer of"), "{error}");
@@ -751,6 +785,7 @@ fn a_call_past_its_deadline_is_unavailable() {
             path: "/t".into(),
             offset: 0,
             digest: 0,
+            lines: 1,
         })
         .unwrap_err();
     assert!(unavailable(&error));
@@ -799,6 +834,7 @@ fn watch() -> InputWatch {
         path: "/t".into(),
         offset: 0,
         digest: 1,
+        lines: 1,
     }
 }
 

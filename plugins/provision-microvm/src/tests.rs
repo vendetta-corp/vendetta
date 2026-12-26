@@ -452,6 +452,62 @@ fn a_stopped_vm_is_disabled_and_its_sockets_removed() {
     assert_eq!(containers, json!({}));
 }
 
+/// Its own failure reads as one, so its stop falls back to the power button.
+#[test]
+fn a_guest_that_does_not_answer_is_an_error_not_an_exit_code() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    let record = machine(&root, "sand", Kind::Sandbox);
+    record.write(&layout, "sand").unwrap();
+    std::fs::write(
+        folder.path().join("show.txt"),
+        "Id=vendetta-microvm@sand.service\nActiveState=active\nSubState=running\n",
+    )
+    .unwrap();
+    let script = |name: &str, text: String| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let provisioner = CloudHypervisor {
+        tools: Some(Tools {
+            this: script(
+                "this",
+                "echo 'exec: its agent is not up' >&2; exit 125".into(),
+            ),
+            // The guest heeds it: its unit is over.
+            ch_remote: script(
+                "ch-remote",
+                format!(
+                    "echo \"$*\" >> {dir}/buttons; sed -i s/=active/=inactive/ {dir}/show.txt",
+                    dir = folder.path().display()
+                ),
+            ),
+            ..tools(folder.path())
+        }),
+    };
+    let exec = call(
+        &provisioner,
+        folder.path(),
+        Request::Exec {
+            name: "sand".into(),
+            user: None,
+            workdir: None,
+            command: vec!["/usr/bin/true".into()],
+        },
+    );
+    let error = exec.unwrap_err().to_string();
+    assert!(error.contains("its agent is not up"), "{error}");
+    let stop = Request::Stop {
+        name: "sand".into(),
+    };
+    call(&provisioner, folder.path(), stop).unwrap();
+    let buttons = std::fs::read_to_string(folder.path().join("buttons")).unwrap_or_default();
+    assert!(buttons.contains("power-button"), "{buttons}");
+}
+
 #[test]
 fn sandbox_images_are_built_from_the_guest_stage() {
     let folder = tempfile::tempdir().unwrap();
@@ -774,8 +830,12 @@ fn legacy_host_records_keep_loopback_until_start_sets_it_from_the_coordinator() 
     let mut tools = tools(folder.path());
     tools.this = folder.path().join("ok");
     let provisioner = CloudHypervisor { tools: Some(tools) };
-    // Make `wait_agent` see an immediate success via a stand-in `ok` binary and vsock.
-    std::fs::write(folder.path().join("ok"), "#!/bin/sh\nexit 0\n").unwrap();
+    // `wait_agent` sees a guest that runs its command at once: a stand-in `ok` binary and vsock.
+    std::fs::write(
+        folder.path().join("ok"),
+        "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    )
+    .unwrap();
     std::fs::set_permissions(
         folder.path().join("ok"),
         std::fs::Permissions::from_mode(0o755),

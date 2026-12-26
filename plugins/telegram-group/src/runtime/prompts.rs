@@ -2,12 +2,14 @@
 
 use super::{
     ActionJob, AlbumKey, GroupTurn, PendingAlbum, PendingSend, WorkerClient,
-    find_binding_with_status, outbound::enqueue_plain, turns::agent_is_busy_or_waiting,
+    find_binding_with_status,
+    outbound::enqueue_plain,
+    turns::{OpenTurns, agent_is_busy_or_waiting},
 };
 use crate::{
     config::{GroupBinding, Settings},
     resolve::{BindingStatus, ResolvedBindings, TargetAgent},
-    state::Listed,
+    state::{Listed, OwnerNote},
     telegram_io::{InboundMedia, format_group_prompt},
 };
 use anyhow::Result;
@@ -47,25 +49,119 @@ pub(super) struct Waiting {
 const MAX_WAITING_PER_GROUP: usize = 20;
 pub(super) const MAX_REFUSALS: u8 = 3;
 const OWNER_NOTE_TIMEOUT: Duration = Duration::from_secs(2);
+const NOTE_RETRY: Duration = Duration::from_secs(30);
 const UNSENT: &str = "Vendetta restarted before this was sent. Please send it again.";
 /// For all the replies of a stop together.
 const SAY_UNSENT: Duration = Duration::from_millis(1500);
 const CONFIRM: Duration = Duration::from_secs(1);
 
 /// Tells the owner, never the group, about what kept a member's message from its agent: an alert
-/// in the agent's chat when one is known, else the root chat.
-pub(super) fn tell_owner(feed: &dyn WorkerClient, agent: Option<&str>, note: &str) {
+/// in the agent's chat when one is known, else the root chat. Whether the worker took it.
+pub(super) fn tell_owner(feed: &dyn WorkerClient, agent: Option<&str>, note: &str) -> bool {
     eprintln!("vendetta-telegram-group: {note}");
     let mut text: String = note.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > 300 {
         text = text.chars().take(299).collect::<String>() + "…";
     }
-    if let Err(err) = feed.call_timeout(
+    let told = feed.call_timeout(
         "alert",
         json!({"text": text, "agent": agent}),
         OWNER_NOTE_TIMEOUT,
-    ) {
+    );
+    if let Err(err) = &told {
         eprintln!("vendetta-telegram-group: could not alert the owner: {err:#}");
+    }
+    told.is_ok()
+}
+
+/// What the owner is still to be told of requests and answers lost. Saved with the turns, so a
+/// note the worker did not take is told at the next start.
+#[derive(Clone, Default)]
+pub(super) struct OwnerNotes {
+    pub(super) waiting: Vec<OwnerNote>,
+    retry_at: Option<Instant>,
+}
+
+impl OwnerNote {
+    fn unposted(agent: Option<&str>, chat_id: i64) -> Self {
+        Self {
+            agent: agent.map(str::to_owned),
+            text: format!(
+                "Telegram group {chat_id}: an answer to a member's message may not have been posted."
+            ),
+        }
+    }
+}
+
+impl OwnerNotes {
+    pub(super) fn new(waiting: Vec<OwnerNote>) -> Self {
+        Self {
+            waiting,
+            retry_at: None,
+        }
+    }
+
+    fn add(&mut self, note: OwnerNote) {
+        if !self.waiting.contains(&note) {
+            self.waiting.push(note);
+        }
+    }
+
+    /// An answer the group did not get, or may not have: `agent`'s, or one Telegram did not take.
+    pub(super) fn unposted(&mut self, agent: Option<&str>, chat_id: i64) {
+        self.add(OwnerNote::unposted(agent, chat_id));
+    }
+
+    /// An answer a stop left unsent, whole or in part. Takes the place of a note of the same chat
+    /// that it may be.
+    pub(super) fn not_posted(&mut self, chat_id: i64) {
+        let unsure = OwnerNote::unposted(None, chat_id);
+        self.waiting.retain(|note| *note != unsure);
+        self.add(OwnerNote {
+            agent: None,
+            text: format!(
+                "Telegram group {chat_id}: an answer to a member's message was not posted, or only in part."
+            ),
+        });
+    }
+
+    /// A member's message `agent` did not take, or may not have.
+    pub(super) fn undelivered(&mut self, agent: &str, chat_id: i64) {
+        self.add(OwnerNote {
+            agent: Some(agent.to_owned()),
+            text: format!(
+                "Telegram group {chat_id}: a member's message may not have reached the agent; it was not sent again."
+            ),
+        });
+    }
+
+    /// Tells why a message did not reach `agent`. Should the worker not take it, a note waits
+    /// without the reason, whose words are not ours to save.
+    pub(super) fn tell_now(
+        &mut self,
+        feed: &dyn WorkerClient,
+        agent: &str,
+        chat_id: i64,
+        why: &str,
+    ) {
+        if !tell_owner(feed, Some(agent), why) {
+            self.undelivered(agent, chat_id);
+        }
+    }
+
+    /// Tells what waits, up to the first note the worker does not take.
+    pub(super) fn tell(&mut self, feed: &dyn WorkerClient) {
+        if self.retry_at.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        self.retry_at = None;
+        while let Some(note) = self.waiting.first() {
+            if !tell_owner(feed, note.agent.as_deref(), &note.text) {
+                self.retry_at = Some(Instant::now() + NOTE_RETRY);
+                return;
+            }
+            self.waiting.remove(0);
+        }
     }
 }
 
@@ -74,7 +170,7 @@ pub(super) fn tell_owner(feed: &dyn WorkerClient, agent: Option<&str>, note: &st
 pub(super) fn binding_busy(
     status: &BindingStatus,
     resolved: &ResolvedBindings,
-    active_turns: &HashMap<String, GroupTurn>,
+    active_turns: &OpenTurns,
 ) -> bool {
     let BindingStatus::Exact(target) = status else {
         return false;
@@ -82,17 +178,38 @@ pub(super) fn binding_busy(
     if resolved.conflicted_keys.contains(target.conversation_key()) {
         return false;
     }
-    let live_busy = match target {
+    // A turn stays open until its answer is read: another in its place would lose that answer.
+    takes_none(target) || active_turns.contains_key(target.conversation_key())
+}
+
+/// Whether the agent takes no message now, whatever group turn is open.
+fn takes_none(target: &TargetAgent) -> bool {
+    match target {
         TargetAgent::Live(agent) => {
             agent_is_busy_or_waiting(agent)
                 || matches!(agent.state, State::Limited | State::Unknown)
         }
         TargetAgent::History(_) => false,
-    };
-    live_busy
-        || active_turns
-            .get(target.conversation_key())
-            .is_some_and(|t| !(t.submitted && t.seen_busy))
+    }
+}
+
+/// The conversations a waiting message could go to now, were no request of theirs still open.
+pub(super) fn held_back(
+    settings: &Settings,
+    resolved: &ResolvedBindings,
+    waiting: &Waiting,
+) -> HashSet<String> {
+    let queues = waiting.queues.iter().filter(|(_, queue)| !queue.is_empty());
+    queues
+        .filter(|(chat_id, _)| !waiting.held.contains(chat_id))
+        .filter_map(|(chat_id, _)| find_binding_with_status(settings, resolved, *chat_id))
+        .filter_map(|(_, status)| match status {
+            BindingStatus::Exact(target) if !takes_none(target) => Some(target.conversation_key()),
+            _ => None,
+        })
+        .filter(|key| !resolved.conflicted_keys.contains(*key))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(super) struct PromptDispatch<'a> {
@@ -100,7 +217,7 @@ pub(super) struct PromptDispatch<'a> {
     pub(super) bot: &'a BotClient,
     pub(super) resolved: &'a ResolvedBindings,
     pub(super) in_flight_keys: &'a mut HashSet<String>,
-    pub(super) active_turns: &'a mut HashMap<String, GroupTurn>,
+    pub(super) active_turns: &'a mut OpenTurns,
     pub(super) waiting: &'a mut Waiting,
     pub(super) action_tx: &'a mpsc::Sender<ActionJob>,
 }
@@ -182,7 +299,6 @@ pub(super) fn release_waiting(
         if dispatch.waiting.held.contains(&chat_id)
             || dispatch.resolved.conflicted_keys.contains(key)
             || binding_busy(status, dispatch.resolved, dispatch.active_turns)
-            || dispatch.active_turns.contains_key(key)
             || dispatch.in_flight_keys.contains(key)
         {
             continue;
@@ -298,22 +414,26 @@ fn start_group_prompt(
             let needs_resume = !target.is_live();
             let already_baselined = cursors.contains_key(&target_key);
             in_flight_keys.insert(target_key.clone());
-            active_turns.insert(
+            active_turns.open(
                 target_key.clone(),
                 GroupTurn {
                     chat_id,
                     thread_id: prompt.thread_id,
                     reply_to_message_id: Some(prompt.message_id),
                     idle_since: None,
+                    worked: false,
+                    stopped: false,
+                    holds_since: None,
+                    held_until_ms: None,
                     last_typing_at: None,
                     submitted: false,
-                    seen_busy: false,
                     replied: false,
                     started_ms: now_ms(),
-                    prompt_hashes: Vec::new(),
+                    prompt_hash: None,
                     prompt_before: None,
                     listed: Listed::default(),
-                    read_deferred_at: None,
+                    process_key: String::new(),
+                    unsettled: None,
                 },
             );
             waiting.sent.insert(target_key.clone(), prompt.clone());

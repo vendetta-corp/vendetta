@@ -2,7 +2,7 @@
 
 use super::{
     ActionJob, ActionOutcome, RPC_TIMEOUT, WorkerClient,
-    delivery::{listed_before, prompt_before, prompt_hashes},
+    delivery::{listed_before, prompt_before, sent_hash},
     worker_request,
 };
 use crate::{config::GroupBinding, state::Listed, telegram_io::InboundMedia};
@@ -370,7 +370,6 @@ fn execute_deliver_prompt(
         if !gate.begin() {
             return fail("Plugin is stopping".into());
         }
-        let agent_id = live_agent.id.clone();
         match worker_request(
             actions,
             &PluginPrompt {
@@ -382,14 +381,19 @@ fn execute_deliver_prompt(
             RPC_TIMEOUT,
         ) {
             Ok(receipt) if receipt.submitted => {
+                let prompt_hash = sent_hash(
+                    actions,
+                    target_key,
+                    receipt.prompt.as_deref(),
+                    &final_prompt,
+                );
                 return ActionOutcome::Submitted {
                     chat_id,
                     thread_id,
                     message_id,
                     conversation_key: target_key.to_owned(),
-                    agent_id,
                     baseline_cursor,
-                    prompt_hashes: prompt_hashes(&final_prompt),
+                    prompt_hash: Some(prompt_hash),
                     prompt_before,
                     listed: Listed {
                         id: receipt.prompt.clone(),

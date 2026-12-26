@@ -273,8 +273,8 @@ struct Placing {
 }
 
 /// A project's Agents with its declared agents placed (`declared::place`):
-/// `{rows: [{id, folder?, declared?, depth}], files: [{folder, agents: [{id,
-/// manager?, conversation_key?, superseded, manages}]}], keys: {key: topic},
+/// `{rows: [{id, folder?, worker?, declared?, depth}], files: [{folder, worker?, agents:
+/// [{id, manager?, conversation_key?, superseded, manages}]}], keys: {key: topic},
 /// elsewhere}` in, `[{kind: "chat", index, depth} | {kind: "declared", file,
 /// agent, depth, manager_chat, manager_agent, manages}]` out.
 #[wasm_bindgen(js_name = placeDeclared)]

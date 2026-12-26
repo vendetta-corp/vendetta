@@ -140,6 +140,8 @@ pub(crate) mod topics;
 mod usage;
 #[path = "../voice.rs"]
 mod voice;
+#[path = "../waiting.rs"]
+mod waiting;
 
 mod personal;
 mod reply_media;
@@ -236,12 +238,30 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// The conversations the last reconcile found listed.
+    listed: HashSet<String>,
+    /// Those gone from the listing since, until the history records their
+    /// exit: since when, and when it was last asked.
+    left: HashMap<String, (Instant, Option<Instant>)>,
+    /// How often it is asked again while it does not.
+    pub(crate) left_retry: std::time::Duration,
     /// The title each chat's agent had when its chat was last synced, by
     /// conversation key: one that changed since is synced first.
     synced_titles: HashMap<String, String>,
     /// The owner name each exited chat was last archived under, by
     /// conversation key: one that changed since is archived first.
     archived_names: HashMap<String, String>,
+    /// When the worker last gave no proof that a conversation a process left
+    /// was never saved; asked again after [`SAVED_RECHECK`], as it also
+    /// answers so while it can't tell.
+    saved: HashMap<String, Instant>,
+    /// Conversations whose chat the platform would not delete: since when.
+    undeletable: HashMap<String, Instant>,
+    /// Chats told after a restart of input that was lost: kept while this
+    /// process runs, so the notice is read.
+    recovered: Vec<Destination>,
+    /// The coordinator's enrolled workers as last asked, and when.
+    enrolled: Option<(Instant, Option<HashSet<String>>)>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
     /// Conversations whose history could not be read: when to ask again, and
@@ -282,11 +302,32 @@ pub struct Router {
     /// Conversations whose terminal held a message with a dialog only its
     /// screen shows (Codex): looked at each tick until it closes.
     screen_held: HashSet<String>,
+    /// Those of them no card can show, and why: a draft half written in the
+    /// message box, or a screen its harness does not know.
+    uncarded: HashMap<String, vendetta_protocol::InputBlockReason>,
+    /// The message each conversation last tried again after it waited, and how
+    /// often in a row since a terminal refused it that then read as free.
+    retried: HashMap<String, (i64, u32)>,
+    /// When each terminal was last read for its card or for what waits on it.
+    terminal_read: HashMap<String, std::time::Instant>,
+    /// How often that is while nothing waits behind a card, and while a
+    /// message waits that no card can show for.
+    pub(crate) card_every: std::time::Duration,
+    pub(crate) uncarded_every: std::time::Duration,
     /// Conversations with messages waiting on a terminal's dialog that cannot
     /// be checked: since when, `None` once the chat was told of that card.
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long held input waits for an agent nothing lists or proves gone.
+    pub(crate) lost_wait: std::time::Duration,
+    /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
+    outlived: HashSet<String>,
+    /// The conversation of the Master listed last.
+    last_master: Option<String>,
+    /// Since when the new process of each restarted one is missed; none once it
+    /// was waited for in vain.
+    restarts: HashMap<String, Option<Instant>>,
     /// Dialogs no card can show yet, by conversation: their id and when
     /// first seen, looked at each tick until drawn or told.
     young_dialogs: HashMap<String, (String, std::time::Instant)>,
@@ -434,6 +475,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -469,6 +511,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -493,8 +536,15 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            listed: HashSet::new(),
+            left: HashMap::new(),
+            left_retry: std::time::Duration::from_secs(1),
             synced_titles: HashMap::new(),
             archived_names: HashMap::new(),
+            saved: HashMap::new(),
+            undeletable: HashMap::new(),
+            recovered: Vec::new(),
+            enrolled: None,
             history_shown: HashSet::new(),
             history_retry: HashMap::new(),
             harnesses: Default::default(),
@@ -509,8 +559,17 @@ impl Router {
             dialogs: HashMap::new(),
             left_dialogs: HashMap::new(),
             screen_held: HashSet::new(),
+            uncarded: HashMap::new(),
+            retried: HashMap::new(),
+            terminal_read: HashMap::new(),
+            card_every: std::time::Duration::from_secs(5),
+            uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            lost_wait: waiting::LOST_WAIT,
+            outlived: HashSet::new(),
+            last_master: None,
+            restarts: HashMap::new(),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
             absent: HashMap::new(),
@@ -560,7 +619,7 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
@@ -1193,6 +1252,7 @@ fn is_observation(method: &str) -> bool {
             "agent_info"
                 | "agent_notes"
                 | "alerts"
+                | "conversation_unsaved"
                 | "coordinator_status"
                 | "harnesses"
                 | "idle_agent_status"

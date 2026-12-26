@@ -1,6 +1,7 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{
     ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
     ToolsHarnessImport, ToolsHarnessImported,
@@ -165,12 +166,12 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
-        feed.name == vendetta_agents::agents::command_feed::NAME,
+        feed.name == Own::CommandFeed.name(),
         "Not the command feed: {}",
         feed.name
     );
     Ok(serde_json::to_value(Told {
-        refused: control.tell_master(&feed.text, &feed.name),
+        refused: control.tell_master(&feed.text, Own::CommandFeed),
     })?)
 }
 
@@ -273,7 +274,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let Some(provider) = vendetta_base::harnesses::id_of(&provider)
         .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
-        bail!("Unsupported provider");
+        return Err(vendetta_agents::agents::harnesses::unsupported(&provider));
     };
     ensure!(
         args.session_profile
@@ -323,7 +324,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A manager's first message is its request (task)"
     );
     ensure!(
-        !args.defer_prompt || (!args.manager && args.placement != Placement::Terminal),
+        !args.defer_prompt || args.placement != Placement::Terminal,
         "Only an agent in its project's Agents tab defers its first message"
     );
     ensure!(
@@ -337,8 +338,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "A first message needs the project's Agents tab, not a terminal window"
     );
     ensure!(
-        args.images.len() <= 10 && (args.images.is_empty() || !args.manager),
-        "A first message carries at most ten photos, and a manager's none"
+        args.images.len() <= 10,
+        "A first message carries at most ten photos"
+    );
+    // Photos go with the brief, which `deliver_first` sends.
+    ensure!(
+        args.images.is_empty() || !args.manager || args.defer_prompt,
+        "A manager's photos go with a deferred brief"
     );
     ensure!(
         args.images.is_empty() || args.placement != Placement::Terminal,
@@ -448,6 +454,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             sandbox: None,
+            place: None,
+            run: None,
         }))?);
     }
     if args.placement == Placement::Terminal {
@@ -531,7 +539,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // The agent is the pane's process until discovery says otherwise.
     let started = control
         .terminals
-        .master_receipt(&receipt.location())
+        .launched(&receipt)
+        .inspect_err(|error| {
+            eprintln!(
+                "The process of the agent started in {} is unknown: {error:#}",
+                receipt.target
+            );
+        })
         .map(|root| {
             process_key(
                 vendetta_ui_common::process::boot_id(),
@@ -614,13 +628,16 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             })
             .is_ok();
         }
-        briefing = Some(control.brief_manager(
-            &receipt,
-            key,
-            &args.project,
-            &args.members,
-            args.task.as_deref(),
-        ));
+        // A deferred one is the caller's to deliver, with its request.
+        if !args.defer_prompt {
+            briefing = Some(control.brief_manager(
+                &receipt,
+                key,
+                &args.project,
+                &args.members,
+                args.task.as_deref(),
+            ));
+        }
     }
     let mut prompted = None;
     if !args.manager
@@ -687,13 +704,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ephemeral,
         next: NEXT.into(),
         login,
+        process_error: started.as_ref().err().map(|error| format!("{error:#}")),
         process_key: started.ok(),
         conversation_key: None,
         prompted: None,
         prompt_error: None,
         prompt_held: false,
         brief_held: false,
-        manager: false,
+        manager: args.manager,
         briefed: None,
         brief_error: None,
         team: joined.as_ref().map(Result::is_ok),
@@ -717,7 +735,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
     }
     if let Some((conversation, briefed)) = briefing {
-        launched.manager = true;
         launched.conversation_key = Some(conversation);
         match briefed {
             super::Handoff::Sent => launched.briefed = Some(true),
@@ -864,6 +881,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         pane,
         args.prompt.as_deref(),
         &images,
+        args.brief,
         Duration::from_millis(args.wait_ms),
     );
     Ok(serde_json::to_value(delivered)?)

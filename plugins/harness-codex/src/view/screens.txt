@@ -1,0 +1,607 @@
+=== 179 model
+  Worked for <1s • 8:14 PM
+
+
+  Select Model and Effort
+
+
+› 1. GPT-6.3-Astra   Our most capable and intuitive model.
+  2. GPT-6.2-Sol     Fast, go-to model for coding and everyday work.
+  3. GPT-6.2-Astra   Previous generation model for complex coding and professional work.
+  4. GPT-6.1 Terra   Efficient model that excels at visual understanding and computer use.
+  5. GPT-6.1-Sol     Previous generation model for coding and everyday work.
+  6. GPT-6-Astra     Previous generation model for complex coding and professional work.
+  7. GPT-6-Sol       Legacy model for coding and everyday work.
+  8. GPT-6-Luna      Fast and affordable model for easier tasks.
+↓
+  enter select · esc back
+=== 179 permissions
+  Update Model Permissions
+
+
+  1. Ask for approval     Read and edit workspace files and run commands, with approval required for internet access or
+                          edits outside the workspace
+  2. Approve for me       Only ask for actions detected as potentially unsafe
+  3. Full Access          Use with caution: Codex can edit files outside this workspace and access the internet without
+                          approval
+› 4. Read Only (current)  Read workspace files, with approval required for edits or internet access
+
+  enter select · esc back
+=== 179 resume
+ Resume a previous session
+
+ Filter:  Cwd  All    Status:  Active  Archived    Sort:  Updated  Created
+
+ Type to search
+
+  No sessions yet
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────── 0 / 0 · 100% ─
+ enter resume   esc exit   ^c exit   tab focus sort/filter   ←/→ change option
+ ^o comfortable view   ^t transcript   ^e expand   ↑/↓ browse
+=== 179 memories
+  >_ OpenAI Codex (v0.179.0)
+     /home/me/app
+
+• No recent auto-review denials in this thread. Denials are recorded after auto-review rejects an action.
+
+
+                          Enable memories?
+                          Memories are disabled in this TUI session.
+
+
+                        › 1. Yes, enable  Save on the server for new threads without changing
+                                          this thread
+                          2. Not now      Keep memories disabled
+
+                          Learn more: https://developers.openai.com/codex/memories
+                          enter select · esc back
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model default · /home/me/app
+=== 179 feedback
+  How was this?
+
+
+› 1. bug           Crash, error message, hang, or broken UI/behavior
+  2. bad result    Output was off-target, incorrect, incomplete, or unhelpful
+  3. good result   Helpful, correct, high‑quality, or delightful result worth celebrating
+  4. safety check  Benign usage blocked due to safety checks or refusals
+  5. other         Slowness, feature suggestion, UX feedback, or anything else
+
+  enter select · esc back
+=== 179 question
+  Question 1/1 (1 unanswered)
+  Which colour should it be?
+
+  › 1. Red (Recommended)  Warm.
+    2. Blue               Cold.
+    3. None of the above  Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | esc to interrupt
+=== 179 question notes
+  Question 1/1 (1 unanswered)
+  Which colour should it be?
+
+    1. Red (Recommended)  Warm.
+  › 2. Blue               Cold.
+    3. None of the above  Optionally, add details in notes (tab)
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › my note
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab or esc to clear notes | enter to submit answer
+=== 179 mcp
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› ASKQ
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› MCPQ
+
+
+    ▸ Calling asker.ask
+
+
+  Field 1/1 (1 required unanswered)
+  Server: asker
+
+  Allow the asker to go on?
+
+  Way
+  › 1. north
+    2. south
+  enter to submit | f6 to decline | esc to cancel
+=== 179 approval
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: synthetic
+
+  $ touch /home/me/app/x ESC
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch /home/me/app/x ESC` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+=== 179 hooks review
+  Hooks need review
+  1 hook is new or changed.
+  Hooks can run outside the sandbox after you trust them.
+
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+  enter confirm · esc skip
+=== 179 agents
+  Command Center  by Project  ^g    │
+   All 1   Needs you 0           ›  │   >_ OpenAI Codex (v0.179.0)
+  ────────────────────────────────  │      /home/me/app
+                                    │
+  /home/me/app  1                   │ /fork
+  › ○ Untitled task                 │
+      Ready                         │ ■ Failed to fork current session through the app server: thread/fork failed during
+                                    │ TUI bootstrap: thread/fork failed: no rollout found for thread id 01a29b7f-3fb8-
+                                    │ 74e1-8d4f-978c14709b93 (code -32600)
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │ ──────────────────────────────────────────────────────────────────────────────────
+                                    │ ›
+                                    │ ──────────────────────────────────────────────────────────────────────────────────
+                                    │   mock-model default · /home/me/app
+  ? help · esc back · ↑/↓ move …    │
+=== 179 warnings
+  Warnings
+
+  No warnings
+
+
+
+
+
+
+
+
+  k keep & next · esc dismiss & close · ^o copy
+=== 153 model
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary di
+r "/tmp" (codex_home: AbsolutePathBuf("/home/me/h153"))
+╭──────────────────────────────────────────╮
+│ >_ OpenAI Codex (v0.153.4)               │
+│                                          │
+│ model:     mock-model   /model to change │
+│ directory: /home/me/app              │
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+
+  Select Model and Effort
+  Access legacy models by running codex -m <model_name> or in your config.toml
+
+› 1. gpt-6-astra (default)  Our most capable model for complex, demanding work.
+  2. gpt-5.6-sol            Latest frontier agentic coding model.
+  3. gpt-5.6-terra          Balanced agentic coding model for everyday work.
+  4. gpt-5.6-luna           Fast and affordable agentic coding model.
+  5. gpt-5.5                Frontier model for complex coding, research, and real-world work.
+  6. gpt-5.2                Optimized for professional work and long-running agents.
+
+  Press enter to confirm or esc to go back
+=== 153 permissions
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary di
+r "/tmp" (codex_home: AbsolutePathBuf("/home/me/h153"))
+╭──────────────────────────────────────────╮
+│ >_ OpenAI Codex (v0.153.4)               │
+│                                          │
+│ model:     mock-model   /model to change │
+│ directory: /home/me/app              │
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+
+  Update Model Permissions
+
+› 1. Ask for approval  Codex can read and edit files in the current workspace, and run commands. Approval is required
+                       to access the internet or edit other files.
+  2. Approve for me    Only ask for actions detected as potentially unsafe.
+  3. Full Access       Codex can edit files outside this workspace and access the internet without asking for
+                       approval. Exercise caution when using.
+
+  Press enter to confirm or esc to go back
+=== 153 resume
+ Resume a previous session
+
+ Type to search                              Filter: [Cwd] All    Status: [Active] Archived    Sort: [Updated] Created
+
+  No sessions yet
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────── 0 / 0 · 100% ─
+ enter resume   esc exit   ctrl+c exit   tab focus sort/filter   ←/→ change option
+ ctrl+o comfortable view   ctrl+t transcript   ctrl+e expand   ↑/↓ browse
+=== 153 memories
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary di
+r "/tmp" (codex_home: AbsolutePathBuf("/home/me/h153"))
+╭──────────────────────────────────────────╮
+│ >_ OpenAI Codex (v0.153.4)               │
+│                                          │
+│ model:     mock-model   /model to change │
+│ directory: /home/me/app              │
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+• No recent auto-review denials in this thread. Denials are recorded after auto-review rejects an action.
+
+
+  Enable memories?
+  Memories are currently disabled in your config.
+
+› 1. Yes, enable  Save the setting now. You will need a new session to use it.
+  2. Not now      Keep memories disabled.
+
+  Learn more: https://developers.openai.com/codex/memories
+  Press enter to confirm or esc to go back
+=== 153 feedback
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary di
+r "/tmp" (codex_home: AbsolutePathBuf("/home/me/h153"))
+╭──────────────────────────────────────────╮
+│ >_ OpenAI Codex (v0.153.4)               │
+│                                          │
+│ model:     mock-model   /model to change │
+│ directory: /home/me/app              │
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+
+  How was this?
+
+› 1. bug           Crash, error message, hang, or broken UI/behavior.
+  2. bad result    Output was off-target, incorrect, incomplete, or unhelpful.
+  3. good result   Helpful, correct, high‑quality, or delightful result worth celebrating.
+  4. safety check  Benign usage blocked due to safety checks or refusals.
+  5. other         Slowness, feature suggestion, UX feedback, or anything else.
+
+  Press enter to confirm or esc to go back
+=== 153 question
+│ model:     mock-model   /model to change │
+│ directory: /home/me/app              │
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+• Model changed to mock-model medium for Plan mode.
+
+
+› ASKQ
+
+
+⚠ Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause
+  issues.
+
+
+  Question 1/1 (1 unanswered)
+  Which colour should it be?
+
+  › 1. Red (Recommended)  Warm.
+    2. Blue               Cold.
+    3. None of the above  Optionally, add details in notes (tab).
+
+  tab to add notes | enter to submit answer | esc to interrupt
+=== 153 question notes
+╰──────────────────────────────────────────╯
+
+  Tip: New Build faster with Codex.
+
+• Model changed to mock-model medium for Plan mode.
+
+
+› ASKQ
+
+
+⚠ Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause
+  issues.
+
+
+  Question 1/1 (1 unanswered)
+  Which colour should it be?
+
+    1. Red (Recommended)  Warm.
+  › 2. Blue               Cold.
+    3. None of the above  Optionally, add details in notes (tab).
+
+  › Add notes
+
+  tab or esc to clear notes | enter to submit answer
+=== 153 approval
+› RUN touch /home/me/app/x ESC
+
+
+⚠ Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause
+  issues.
+
+• Running touch /home/me/app/x ESC
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: synthetic
+
+  $ touch /home/me/app/x ESC
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch /home/me/app/x ESC` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+=== 179 trust
+
+  Folder access
+  /home/me/app
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings
+  can run code automatically, even without a model request. Continue only if you trust these files. Your trust
+  decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back · ^c quit
+=== 153 trust
+> You are in /workspace/project
+
+  Do you trust the contents of this directory? Working with untrusted
+  contents comes with higher risk of prompt injection. Trusting the
+  directory allows project-local config, hooks, and exec policies to
+  load.
+
+› 1. Yes, continue                                                    
+  2. No, quit
+
+  Press enter to continue
+=== 179 question own notes
+  ~Question 1/1 (1 unanswered)~
+  Which colour should it be?
+
+    1. Red (Recommended)  ~Warm.~
+  › 2. Blue               Cold.
+    3. None of the above  ~Optionally, add details in notes (tab)~
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  › my note▮
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  tab~ or ~esc~ to clear notes | ~enter to submit answer
+=== 179 question notes empty
+  ~Question 1/1 (1 unanswered)~
+  Which colour should it be?
+
+    1. Red (Recommended)  ~Warm.~
+  › 2. Blue               Cold.
+    3. None of the above  ~Optionally, add details in notes (tab)~
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  › ~▮Add notes~
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  tab~ or ~esc~ to clear notes | ~enter to submit answer
+=== 179 text
+  ~Field 1/1 (1 required unanswered)~
+  Server: asker
+
+  Fill this in, please.
+
+  Name
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  › ~▮Type your answer~
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to submit~ | ~f6 to decline~ | ~esc to cancel
+=== 179 number
+~    ▸ Calling asker.ask~
+
+
+  ~Field 1/1~
+  Server: asker
+
+  Fill this in, please.
+
+  Share
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  › 50▮
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to submit~ | ~f6 to decline~ | ~esc to cancel
+=== 179 number refused
+~    ▸ Calling asker.ask~
+
+
+  ~Field 1/1 (1 required unanswered)~
+  Server: asker
+
+  Fill this in, please.
+
+  Share
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  › 500▮
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  Enter a value of at most 100.~ | ~enter to submit~ | ~f6 to decline~ | ~esc to cancel
+=== 179 rename
+~• ~reply to MCPQ NUMBER
+
+
+  Rename thread
+
+› HELLO▮
+
+  enter~ submit · ~esc~ back~
+=== 179 review
+  Select a review preset
+
+
+› 1. Review against a base branch  (PR Style)
+  2. Review uncommitted changes
+  3. Review a commit
+  4. Custom review instructions
+
+  enter~ select · ~esc~ back~
+=== 179 review instructions
+~• ~reply to MCPQ NUMBER
+
+
+  Custom review instructions
+
+› ~▮Type instructions and press Enter~
+
+  enter~ submit · ~esc~ back~
+=== 179 question aside
+? Which way should it go?
+
+  • Left
+  • Right
+
+? What should it be called?
+
+• ~Working~ ~(2s • ~esc~ to interrupt)~
+
+~• ~Queued follow-up inputs
+
+
+  ~1 of 2~
+  Which way should it go?
+
+  › 1. Left
+    2. Right
+    3. Other
+
+  enter submit   ^] skip   shift+→ main prompt   shift+← next question
+=== 179 question aside other
+? Which way should it go?
+
+  • Left
+  • Right
+
+? What should it be called?
+
+• ~Working~ ~(4s • ~esc~ to interrupt)~
+
+~• ~Queued follow-up inputs
+
+
+  ~1 of 2~
+  Which way should it go?
+
+    1. Left
+    2. Right
+  › 3. ~▮Other~
+
+  enter submit   ^] skip   shift+→ main prompt   shift+← next question
+=== 179 question aside words
+? Which way should it go?
+
+  • Left
+  • Right
+
+? What should it be called?
+
+• ~Working~ ~(4s • ~esc~ to interrupt)~
+
+~• ~Queued follow-up inputs
+
+
+  ~1 of 2~
+  Which way should it go?
+
+    1. Left
+    2. Right
+  › 3. Straight on▮
+
+  enter submit   ^] skip   shift+→ main prompt   shift+← next question
+=== 153 question own notes
+  ~Question 1/1 (1 unanswered)~
+  Which colour should it be?
+
+    1. Red (Recommended)  ~Warm.~
+  › 2. Blue               Cold.
+    3. None of the above  ~Optionally, add details in notes (tab).~
+
+  › my note▮
+
+  ~tab or esc to clear notes | ~enter to submit answer
+=== 153 question notes empty
+  ~Question 1/1 (1 unanswered)~
+  Which colour should it be?
+
+    1. Red (Recommended)  ~Warm.~
+  › 2. Blue               Cold.
+    3. None of the above  ~Optionally, add details in notes (tab).~
+
+  › ~▮Add notes~
+
+  ~tab or esc to clear notes | ~enter to submit answer
+=== 153 text
+• Calling asker.ask(~{"kind":"text"}~)
+
+
+  ~Field 1/1 (1 required unanswered)~
+  Fill this in, please.
+
+  Name
+
+  › ~▮Type your answer~
+
+  enter to submit~ | esc to cancel~
+=== 153 rename
+• reply to MCPQ NUMBER
+
+~──────────────────────────────────────────────────────────────────────────────────────────────────~
+
+▌ Rename thread
+▌
+▌ HELLO▮
+
+Press ~enter~ to confirm or ~esc~ to go back
+=== 153 review instructions
+• reply to MCPQ NUMBER
+
+~──────────────────────────────────────────────────────────────────────────────────────────────────~
+
+▌ Custom review instructions
+▌
+▌ ~▮Type instructions and press Enter~
+
+Press ~enter~ to confirm or ~esc~ to go back

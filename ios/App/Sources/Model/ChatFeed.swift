@@ -103,6 +103,8 @@ final class ChatFeed {
     /// What those are worded from (`AppModel.refreshWords`).
     struct Said: Equatable {
         var place: PlacePart.Facts
+        /// The kind of run its host is.
+        var run: WireRunKind?
         var words: RowWords.Facts
         var strip: StripLine.Facts
     }
@@ -113,8 +115,9 @@ final class ChatFeed {
         guard said != next else { return }
         let old = said
         said = next
-        if old?.place != next.place {
-            let place = PlacePart.line(next.place)
+        if old?.place != next.place || old?.run != next.run {
+            var place = PlacePart.line(next.place)
+            if let host = place.firstIndex(where: { $0.kind == .host }) { place[host].run = next.run }
             if self.place != place { self.place = place }
         }
         if old?.words != next.words {
@@ -189,6 +192,28 @@ final class ChatFeed {
         return items
     }
 
+    @ObservationIgnored private var replied: String??
+    /// Its agent's newest reply in full, without its thinking, again only once its messages change.
+    var lastReply: String? {
+        // Read first, so a view redraws with them.
+        let messages = messages
+        if let replied { return replied }
+        let reply = messages.lazy.reversed().compactMap(Self.reply).first
+        replied = .some(reply)
+        return reply
+    }
+
+    private static func reply(_ message: Message) -> String? {
+        guard message.from == .agent, message.kind == .text else { return nil }
+        var text = message.text
+        if let responses = message.responses {
+            let thinking = Set(message.thinking ?? [])
+            text = responses.enumerated().compactMap { thinking.contains($0.offset) ? nil : $0.element }.joined(separator: "\n\n")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
@@ -240,6 +265,7 @@ final class ChatFeed {
             messages = state.messages[ChatState.key(id)] ?? []
             drawn = [:]
             mediaItems = nil
+            replied = nil
             prerendered = []
             requote(state)
         }
@@ -305,12 +331,12 @@ final class ChatFeed {
         if self.look != look { self.look = look }
     }
 
-    /// The change on its way to the chat, as its header's spinner names it
-    /// (`chat_row::look`'s mark); nil while none is.
-    private(set) var busy: String?
+    /// What its header shows after the name (`chat_row::look`'s mark): its failed start, or the
+    /// change on its way to the chat; nil while neither is.
+    private(set) var headMark: RowLook.Mark?
 
-    func showBusy(_ busy: String?) {
-        if self.busy != busy { self.busy = busy }
+    func showHead(_ mark: RowLook.Mark?) {
+        if headMark != mark { headMark = mark }
     }
 
     /// The chat's row menu, swipes and Stop, as the kit lists them: plain values

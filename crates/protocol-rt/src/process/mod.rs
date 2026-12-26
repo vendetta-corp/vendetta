@@ -108,6 +108,11 @@ pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)
 }
 
+/// Whether process `pid` is stopped by a signal, as Ctrl+Z does.
+pub fn suspended(pid: u32) -> bool {
+    imp::suspended(pid)
+}
+
 /// The process group in front of `pid`'s controlling terminal, its leader's
 /// pid; `None` when it has no terminal or is gone.
 pub fn foreground_group(pid: u32) -> Option<u32> {
@@ -457,6 +462,28 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     #[test]
+    fn a_processs_start_is_known_to_a_clock_tick() {
+        let now = || {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            now.unwrap().as_millis() as i64
+        };
+        let before = now();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let after = now();
+        let started = started_ms(&process_start(child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // Both the tick and the clocks read for the boot time are cut, not rounded.
+        assert!(
+            (before - 20..=after + 2).contains(&started),
+            "{before} {started} {after}"
+        );
+    }
+
+    #[test]
     fn a_pinned_process_stays_ended_however_often_it_is_asked() {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
@@ -471,6 +498,30 @@ mod tests {
         }
         let refused = pinned.terminate().unwrap_err();
         assert_eq!(refused.raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[test]
+    fn a_process_is_suspended_from_its_stop_signal_until_it_is_continued() {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let signal = |signal| {
+            // SAFETY: this test's own child, not reaped yet.
+            assert_eq!(unsafe { libc::kill(pid as libc::pid_t, signal) }, 0);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while suspended(pid) != (signal == libc::SIGSTOP) {
+                assert!(std::time::Instant::now() < deadline, "signal {signal}");
+                std::thread::yield_now();
+            }
+        };
+        assert!(!suspended(pid));
+        signal(libc::SIGSTOP);
+        signal(libc::SIGCONT);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(!suspended(pid));
     }
 
     #[test]

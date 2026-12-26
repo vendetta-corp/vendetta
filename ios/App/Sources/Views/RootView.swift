@@ -19,7 +19,7 @@ struct RootView: View {
             .onChange(of: AccentStore.shared.choice, initial: true) { _, _ in AccentStore.shared.applyToWindows() }
             .onChange(of: AccentStore.shared.custom) { _, _ in AccentStore.shared.applyToWindows() }
             .onChange(of: AccentStore.shared.matchProjects) { _, _ in AccentStore.shared.applyToWindows() }
-            .onChange(of: model.accentContext(model.current), initial: true) { _, context in
+            .onChange(of: model.accentContext(model.onScreen), initial: true) { _, context in
                 // The accent follows the screen, without driving a cross-root animation during navigation transitions.
                 guard AccentStore.shared.context != context else { return }
                 AccentStore.shared.context = context
@@ -36,6 +36,8 @@ struct RootView: View {
                 }
             }
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
+            .onChange(of: model.sharesCame, initial: true) { model.openShared() }
+            .onChange(of: model.coverAsked) { _, asked in if !asked { model.openSharedAfterLink() } }
             .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
             .sheet(item: snoozeAsk) { SnoozeSheet(pick: $0).environment(model) }
             .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
@@ -83,9 +85,9 @@ struct RootView: View {
             .onChange(of: !model.wide && !model.path.isEmpty) { _, covered in model.homeCovered = covered }
             .onChange(of: model.current, initial: true) { _, route in
                 if restored { savedRoute = route?.path ?? "" }
-                // The search lists the last visited first.
-                model.noteVisit(route)
             }
+            // The search lists the last visited first.
+            .onChange(of: model.onScreen, initial: true) { _, route in model.noteVisit(route) }
             .onOpenURL { url in
                 guard model.hasCredentials else { return }
                 if url.isFileURL {
@@ -160,6 +162,13 @@ struct RootView: View {
             // (TOPIC "root" for the root chat), as the notification center hands it over.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-push-tap" {
                 model.openPush(UITestScenario.pushTap(url.lastPathComponent, fleet: url.query()))
+                return true
+            }
+            // vendetta://mock-share/NAME: another app shares a text file of that name for a new chat.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-share" {
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+                try? Data("Shared".utf8).write(to: file)
+                model.receiveShared(file)
                 return true
             }
             // vendetta://mock-previews: every official app's preview, as a gallery draws them.
@@ -244,6 +253,7 @@ struct RouteDestination: View {
         case .projectSchedules(let project): SchedulesView(project: project)
         case .schedule(let id): ScheduleDetailView(id: id)
         case .settings: SettingsView()
+        case .bottomBar: BarSettings()
         case .history: HistoryScreen()
         case .plugin(let plugin, let page): PluginPageScreen(plugin: plugin, page: page)
         }
@@ -257,7 +267,11 @@ extension RootView {
         restored = true
         // A link or a push that came first has the screen.
         if model.hasCredentials, model.current == nil, model.pendingPush == nil, let route = Route(path: savedRoute) {
-            model.movingScreens { model.show(route) }
+            model.movingScreens {
+                // The saved screen stood on Inbox's stack, whatever tab the launch starts on.
+                if !model.wide { model.tab = .inbox }
+                model.show(route)
+            }
         }
     }
 }

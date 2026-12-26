@@ -1,5 +1,6 @@
 import Foundation
 import LiveActivity
+import ShareQueue
 import VendettaKit
 import Network
 import Observation
@@ -22,6 +23,8 @@ enum Route: Hashable {
     case projectSchedules(String)
     case schedule(String)
     case settings
+    /// Settings' screen for the bottom bar.
+    case bottomBar
     /// Every conversation, live and exited.
     case history
     /// A plugin's page, such as the dashboard plugin's Overview.
@@ -40,6 +43,7 @@ enum Route: Hashable {
         case .projectSchedules(let project): return "schedules/\(project)"
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
+        case .bottomBar: return "bottom-bar"
         case .history: return "history"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         }
@@ -58,6 +62,7 @@ enum Route: Hashable {
         case "schedules": self = .schedules
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
+        case "bottom-bar": self = .bottomBar
         case "history": self = .history
         // `p/…` as the app keeps it, `page/…` as chats link it (`vendetta://page/PLUGIN/PAGE`).
         case "p" where parts.count == 2, "page" where parts.count == 2:
@@ -155,15 +160,12 @@ final class AppModel {
     @ObservationIgnored var heldList: KitChatList?
     @ObservationIgnored var holding = 0
 
-    /// Who works directly for each manager, read from the listing once until it changes.
-    @ObservationIgnored var members: [String: [String]]?
-
     var listing = Listing() {
         didSet {
             lateListing = nil
-            members = nil
             if homeCovered { regroup() } else if homeListing != listing { homeListing = listing }
             placeDeclared()
+            if listing.groups != oldValue.groups { offerProjects() }
             // Pins, managers' names and voice are in every row's menu.
             refreshMenus(feeds.keys)
             warmRows()
@@ -175,10 +177,17 @@ final class AppModel {
     /// for pushed screens (`ProjectView`, `ChatTitle`).
     var homeListing = Listing() {
         didSet {
+            let layout = HomeLayoutKey(homeListing)
+            if homeLayout != layout { homeLayout = layout }
+            findUnread()
             summarize()
             regroup()
         }
     }
+    /// What moves the home list's rows, worked out as its chats change.
+    var homeLayout = HomeLayoutKey(Listing())
+    /// A chat of the home list can be marked read.
+    var hasHomeUnreadChats = false
     /// The By state sections as they are now, for the Inbox tab's number and a project's screen: worked out when
     /// the chats, their states, unread or newest messages change, never while drawing.
     var liveGroups: [StateGroup] = []
@@ -192,9 +201,27 @@ final class AppModel {
     /// One tick each minute for the rows' times, while a screen listing chats shows (`minuteTimes`).
     let minute = MinuteClock()
     /// The tab the phone shows.
-    var tab: HomeTabID = .inbox
+    var tab: HomeTabID = .inbox {
+        didSet { standTab() }
+    }
+    /// That tab as the bar holds it: `tab` but while an action has the selection.
+    var shownTab = ShownTab(place: .inbox, id: .inbox)
+    /// The bottom bar as the owner set it on this device.
+    var bar = BarLayout(stored: UserDefaults.standard.string(forKey: BarLayout.storageKey) ?? "") {
+        didSet { UserDefaults.standard.set(bar.stored, forKey: BarLayout.storageKey) }
+    }
+    /// What stands open on each tab but Inbox, whose stack is `path`; a tab with nothing open has none.
+    var stacks: [HomeTabID: [Route]] = [:]
     /// The More tab's own stack.
-    var morePath: [Route] = []
+    var morePath: [Route] {
+        get { stacks[.more] ?? [] }
+        set { stacks[.more] = newValue.isEmpty ? nil : newValue }
+    }
+    /// The plugins' pages the bar can hold, in their order: the last known until the server lists its plugins (`navKnown`).
+    var navPages = NavPage.kept()
+    var navKnown = false
+    /// The page of a plugin that went while the owner was on its tab.
+    var leftPage: NavPage?
     /// What the More tab asks of the home list once it shows.
     var homeAction: HomeAction?
     /// A listing that differs from the one shown only in when chats were last active,
@@ -215,6 +242,7 @@ final class AppModel {
             }
             if homeListing != listing { homeListing = listing }
             for feed in feeds.values { feed.showHome() }
+            findUnread()
             refreshLooks(feeds.keys)
         }
     }
@@ -249,11 +277,14 @@ final class AppModel {
             if workerLinks != oldValue { refreshLooks(feeds.keys) }
         }
     }
+    /// The workers out of reach as the endpoints judged them last: they change also as a connection
+    /// is answered or fails, with the same list.
+    var workersAway: Set<String> = [] { didSet { if workersAway != oldValue { refreshLooks(feeds.keys) } } }
     /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
-    var workers: [WireWorkerAddress] = AppModel.savedWorkers()
+    var workers: [WireWorkerAddress] = AppModel.savedWorkers() { didSet { if workers != oldValue { refreshWords(feeds.keys) } } }
     /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
-    /// back, and every other worker's chat is read-only.
+    /// back.
     var pairedWorker: String? {
         didSet {
             forgetReach()
@@ -286,26 +317,37 @@ final class AppModel {
             // Carry the open screen across the layout change.
             movingScreens {
                 if wide {
-                    selection = path.last
+                    widened = onTab
+                    selection = widened
                     path = []
+                } else if tab != .inbox, selection == widened {
+                    // Back to its tab, where it still stands.
                 } else {
                     path = selection.map { [$0] } ?? []
+                    // That stack is Inbox's, which may be off the bar.
+                    if !path.isEmpty { tab = .inbox }
                 }
             }
         }
     }
     /// What the owner is looking at, in the active layout.
     var current: Route? { wide ? selection : path.last }
+    /// The screen open on the phone's tab, over its first.
+    private var onTab: Route? { shownTab.place == .inbox ? path.last : stacks[shownTab.place]?.last }
+    /// The screen shown, whichever tab it stands on; nil on a tab's first.
+    var onScreen: Route? { wide ? selection : onTab }
+    /// What stood open on the tab as the window widened.
+    @ObservationIgnored var widened: Route?
 
     /// Where the owner is: the tab, and what stands open on each.
     struct Place: Equatable {
         var tab: HomeTabID
         var path: [Route]
-        var more: [Route]
+        var stacks: [HomeTabID: [Route]]
         var selection: Route?
     }
 
-    var place: Place { Place(tab: tab, path: path, more: morePath, selection: selection) }
+    var place: Place { Place(tab: tab, path: path, stacks: stacks, selection: selection) }
 
     /// Where a push was tapped: the screens open then, and what stood over them (`here`).
     final class PushFrom {
@@ -360,10 +402,18 @@ final class AppModel {
         var lastToast = ""
     #endif
     /// Files shared to Vendetta from another app, waiting for a new chat to take them.
-    var shared: [OutgoingAttachment]?
+    var shared: [OutgoingAttachment]? {
+        didSet { if let shared, shared.count > oldValue?.count ?? -1 { sharesCame += 1 } }
+    }
+    /// Grows as more is shared: one share may come right as a form takes the last.
+    private(set) var sharesCame = 0
     /// The caption and project a share for a new chat came with, for the new chat screen.
     var sharedCaption: String?
     var sharedProject: String?
+    /// The shares it came in, whole on disk until the form that takes them is done with them.
+    @ObservationIgnored var sharedTaken: [(queue: ShareQueue, share: TakenShare)] = []
+    /// What an earlier run of the app left unsent was put back.
+    @ObservationIgnored var sharesRestored = false
     var tasks: TaskList? {
         didSet { if tasks != oldValue { tasksOrdered = tasks?.ordered(at: Date()) ?? [] } }
     }
@@ -481,7 +531,14 @@ final class AppModel {
     /// A reply a reference link opened, for its chat to scroll to and
     /// highlight once.
     var referenceTarget: ReferenceTarget?
-    var projects: [ProjectSession] = []
+    var projects: [ProjectSession] = [] { didSet { offerProjects() } }
+    /// What a new agent's form offers: `projects`, and those other people share while they answer.
+    private(set) var offeredProjects = ProjectSession.launchable([])
+
+    private func offerProjects() {
+        let offered = ProjectSession.launchable(projects, groups: listing.groups.values)
+        if offered != offeredProjects { offeredProjects = offered }
+    }
     /// The etag of the `projects` read held, which the next read names.
     @ObservationIgnored var projectsEtag: String?
     /// The server answered for its projects at least once, so an empty list is
@@ -511,9 +568,9 @@ final class AppModel {
     @ObservationIgnored private(set) var logos: HarnessLogos!
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
-    var voiceMode: VoiceMode?
+    var voiceMode: VoiceMode? { didSet { if voiceMode == nil, oldValue != nil { openSharedAfterLink() } } }
     /// A voice call, while it is on.
-    var voiceCall: VoiceCall?
+    var voiceCall: VoiceCall? { didSet { if voiceCall == nil, oldValue != nil { openSharedAfterLink() } } }
     /// `features.voice_conversation`: voice mode starts a call.
     var voiceConversation = false { didSet { if voiceConversation != oldValue { refreshMenus(feeds.keys) } } }
     /// `features.worker_outdated`: the worker still runs a binary an install
@@ -592,7 +649,7 @@ final class AppModel {
     @ObservationIgnored var cleared = AnsweredMessages()
     @ObservationIgnored var presenceRenewal: Task<Void, Never>?
     @ObservationIgnored var presenceRenewalInterval: Duration = .seconds(60)
-    /// When the app last left the foreground.
+    /// When the app last went to the background; nil once back on screen.
     @ObservationIgnored var backgrounded: Date?
     /// The count the app icon shows, set only when it changes.
     @ObservationIgnored var badge: Int?
@@ -678,11 +735,15 @@ final class AppModel {
     @ObservationIgnored let alerts = AlertPlayer()
     /// A push for another chat while the app is open.
     var pushNotice: PushNotice?
-    @ObservationIgnored var pendingPush: (target: PushTarget, from: PushFrom, expiry: Task<Void, Never>)?
+    @ObservationIgnored var pendingPush: (target: PushTarget, from: PushFrom, expiry: Task<Void, Never>)? {
+        didSet { if pendingPush == nil, oldValue != nil { openSharedAfterLink() } }
+    }
     /// The server has said on this connection what it offers.
     @ObservationIgnored var offersKnown = false
     /// Voice or command mode a link or Siri asked for, until it can start, and until when it still may.
-    @ObservationIgnored var asked: (run: () -> Void, until: Date, looking: Task<Void, Never>)?
+    @ObservationIgnored var asked: (run: () -> Void, until: Date, looking: Task<Void, Never>)? {
+        didSet { if asked == nil, oldValue != nil { openSharedAfterLink() } }
+    }
 
     struct Toast: Equatable, Identifiable {
         let id = UUID()
@@ -706,6 +767,8 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         chat = persistence.load() ?? ChatState()
+        tab = startTab()
+        shownTab = ShownTab(place: tab, id: tab)
         // A send the app ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         chat.failUnconfirmed()

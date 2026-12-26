@@ -1,3 +1,4 @@
+import ShareQueue
 import VendettaKit
 import SwiftUI
 
@@ -14,8 +15,8 @@ struct NewChatScreen: View {
     /// Called once the agent is on its way.
     var started: () -> Void = {}
     /// A manager's chat: the new agent starts in its team.
-    var inTeam: String? = nil
-    /// The project and place it opened on.
+    @State private var inTeam: String?
+    /// The project, place and team it opened on.
     private let opened: [String?]
 
     @State private var text = ""
@@ -51,8 +52,8 @@ struct NewChatScreen: View {
     ) {
         self.draft = draft
         self.started = started
-        self.inTeam = inTeam
-        opened = [project, opensAt]
+        _inTeam = State(initialValue: inTeam)
+        opened = [project, opensAt, inTeam]
         _form = State(initialValue: NewAgentForm(opened: project, place: opensAt))
     }
 
@@ -64,15 +65,19 @@ struct NewChatScreen: View {
         /// How many more are being prepared.
         var preparing = 0
         var isEmpty: Bool { attachments.isEmpty && preparing == 0 }
+        /// The shares its files came in, kept on disk until it is done with them.
+        var taken: [(queue: ShareQueue, share: TakenShare)] = []
+
+        func finishShares() {
+            taken.forEach { $0.queue.finish($0.share) }
+            taken = []
+        }
     }
 
     private var attachments: [OutgoingAttachment] {
         get { carried.attachments }
         nonmutating set { carried.attachments = newValue }
     }
-
-    /// A manager's request takes no photos or files.
-    private var filesRefused: Bool { managing && !attachments.isEmpty }
 
     /// Why nothing starts there as picked, typed or spoken; nil when it can.
     private var refusal: String? { form.shown.refused }
@@ -89,13 +94,12 @@ struct NewChatScreen: View {
 
     /// The Master the chat list heads with: the most recently active, as an
     /// earlier, exited Master's chat may still be listed.
-    private var master: Topic? { model.listing.tree(exited: true, starting: model.resumingTopics).master }
+    private var master: Topic? { model.listing.tree().master }
 
     var body: some View {
         FullEditor(
             text: $text, attachments: Bindable(carried).attachments, preparing: Bindable(carried).preparing,
             placeholder: managing ? "What should the team get done?" : "What should it do?",
-            attaches: !managing,
             voice: { spoken in
                 // Kept until its start is taken, so a refusal loses nothing.
                 note = spoken
@@ -103,6 +107,7 @@ struct NewChatScreen: View {
             },
             voiceWaits: voiceWaits,
             keptVoice: { model.forms.keep($0, for: Draft.spoken) },
+            sending: starting,
             beside: { canSend in AnyView(toMasterButton((canSend || note != nil) && !both)) },
             actionsStay: true
         ) {
@@ -179,7 +184,7 @@ struct NewChatScreen: View {
                 Text("Start").opacity(starting ? 0 : 1).overlay { if starting { ProgressView().tint(Color.onApp) } }
             }
             .buttonStyle(StartButtonStyle())
-            .disabled(!(canSend || note != nil) || both || refusal != nil || filesRefused || starting)
+            .disabled(!(canSend || note != nil) || both || refusal != nil || starting)
             .padding(.leading, 4)
             .accessibilityLabel(session.map { "Start the \(managing ? "manager" : "agent") in \($0.name)" } ?? "Start")
             .accessibilityIdentifier(managing ? "start-manager" : "start-agent")
@@ -209,33 +214,21 @@ struct NewChatScreen: View {
         .sheet(isPresented: $pickingPlace) {
             PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
         }
-        .onAppear(perform: load)
-        .keepsDraft(Draft.form) {
-            // What a page wrote is not the owner's until they change it.
-            let words = text != draft && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            return words || note != nil || !carried.isEmpty
-                ? Draft(
-                    text: words ? text : "", carried: carried, note: note, ephemeral: ephemeral, kind: kind, form: form, opened: opened) : nil
+        .onAppear {
+            load()
+            takeShared()
         }
-        // Files shared from another app join the first message.
-        .onChange(of: model.shared != nil, initial: true) { _, shared in
-            guard shared, let files = model.shared else { return }
-            model.shared = nil
-            if let caption = model.sharedCaption {
-                text = text.isEmpty ? caption : text + "\n" + caption
-            }
-            if let project = model.sharedProject { form.open(from: project) }
-            model.sharedCaption = nil
-            model.sharedProject = nil
-            if managing {
-                model.toast = .init(text: "A manager's first message takes no attachments.", isError: true)
-                return
-            }
-            let room = max(0, 10 - attachments.count)
-            attachments += files.prefix(room)
-            if files.count > room { model.toast = AttachButton.tooMany }
+        .keepsDraft(Draft.form) { held }
+        .onDisappear {
+            // Being sent, it is done with them once that went.
+            if !starting, !model.forms.moving || carried.isEmpty { carried.finishShares() }
+            // What didn't fit here opens a form of its own.
+            if !model.forms.moving { model.openShared() }
         }
-        .task {
+        .onChange(of: model.sharesCame) { if model.forms.takes(Draft.form) { takeShared() } }
+        // Again once connected: a form opened before that has no projects.
+        .task(id: model.isOnline) {
+            guard model.isOnline || !model.projectsLoaded else { return }
             if model.launchOptions == nil { await model.refreshLaunchOptions() }
             await model.refreshProjects()
         }
@@ -245,7 +238,7 @@ struct NewChatScreen: View {
 
     /// What the form held as a link closed it.
     private struct Draft {
-        static let form = "new agent"
+        static let form = FormDrafts.newAgent
         /// The voice note being recorded then.
         static let spoken = "new agent voice"
         var text: String
@@ -255,6 +248,20 @@ struct NewChatScreen: View {
         var kind: NewAgentSheet.Kind
         var form: NewAgentForm
         var opened: [String?]
+        var inTeam: String?
+    }
+
+    /// What it holds now; nil with nothing typed.
+    private var held: Draft? {
+        // What a page wrote is not the owner's until they change it.
+        let words = text != draft && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard words || note != nil || !carried.isEmpty else { return nil }
+        return Draft(text: words ? text : "", carried: carried, note: note, ephemeral: ephemeral, kind: kind, form: form, opened: opened, inTeam: inTeam)
+    }
+
+    /// The manager whose team a kept request joins, while there is one: with it gone, the agent starts on its own.
+    static func standing(_ manager: String?, in listing: Listing) -> String? {
+        manager.flatMap { listing.topics[$0] }.flatMap { $0.state == .exited ? nil : $0.id }
     }
 
     private func load() {
@@ -267,9 +274,42 @@ struct NewChatScreen: View {
         note = note ?? kept.note
         // Opened with a page's words, or from elsewhere, it starts as that says.
         if draft == nil { (ephemeral, kind) = (kept.ephemeral, kept.kind) }
-        if kept.opened == opened { form = kept.form }
+        if Self.resumes(kept.opened, in: opened, paged: draft != nil) {
+            form = kept.form
+            inTeam = inTeam ?? Self.standing(kept.inTeam, in: model.listing)
+        }
         form.manager = managing
         form.know(model.newAgentKnown)
+    }
+
+    /// Files shared from another app join the first message, with their caption, in the project they came for;
+    /// what it has no room for waits for a form of its own.
+    private func takeShared() {
+        guard !starting, let waiting = model.shared else { return }
+        let fit = model.takeShared(
+            room: ShareQueue.maxFiles - attachments.count - carried.preparing,
+            bytes: OutgoingAttachment.maxUploadBytes - OutgoingAttachment.uploadBytes(attachments))
+        // Its words and project stay with the files when none fits.
+        if waiting.isEmpty || !fit.isEmpty {
+            if let caption = model.sharedCaption { text = text.isEmpty ? caption : text + "\n" + caption }
+            if let project = model.sharedProject { form.open(from: project) }
+            (model.sharedCaption, model.sharedProject) = (nil, nil)
+            attachments += fit
+        }
+        if let left = model.shared {
+            model.toast = .init(
+                text: "One message has no room for \(left.count == 1 ? "1 more file" : "\(left.count) more files"). A new form opens for \(left.count == 1 ? "it" : "them") after this one.",
+                isWarning: true)
+        } else {
+            carried.taken += model.sharedTaken
+            model.sharedTaken = []
+        }
+    }
+
+    /// Whether what was kept starts where it was to, in its project and team: opened from the same place,
+    /// or, but with a page's words (`paged`), from one that names none.
+    static func resumes(_ kept: [String?], in opened: [String?], paged: Bool) -> Bool {
+        kept == opened || (!paged && opened.allSatisfy { $0 == nil })
     }
 
     /// The first message a page's `draft` opens it with: the draft, then what was typed before,
@@ -301,11 +341,14 @@ struct NewChatScreen: View {
             .accessibilityValue(kind.rawValue)
             .accessibilityIdentifier("new-chat-kind")
             HStack(spacing: 4) {
-                Button("Cancel") { dismiss() }
-                    .font(.body)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("new-chat-cancel")
+                Button("Cancel") {
+                    if !starting { carried.finishShares() }
+                    dismiss()
+                }
+                .font(.body)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("new-chat-cancel")
                 Spacer(minLength: 8)
                 Button {
                     Haptics.select()
@@ -367,6 +410,8 @@ struct NewChatScreen: View {
                 if session != nil {
                     HostChoice(form: form) { pickingPlace = true }.accessibilityIdentifier("new-chat-place")
                 }
+                // As wide as the screen, so on a line of its own.
+                RunNameField(form: $form).disabled(starting)
                 ChoiceChip(
                     label: "Harness", value: form.shown.runs.isEmpty ? "Default" : model.harnessName(form.shown.runs),
                     provider: form.shown.runs, id: "new-chat-provider"
@@ -508,10 +553,6 @@ struct NewChatScreen: View {
             line("A voice note goes alone: clear the message, or remove the note.", refused: true)
                 .accessibilityIdentifier("new-chat-both")
         }
-        if filesRefused {
-            line("A manager's request is text or a voice note: remove the attachments, or start an Agent.", refused: true)
-                .accessibilityIdentifier("new-chat-files-refused")
-        }
     }
 
     private func line(_ text: String, refused: Bool = false) -> some View {
@@ -532,18 +573,20 @@ struct NewChatScreen: View {
         guard refusal == nil else { return }
         starting = true
         let first = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let spoken = note.map { [$0] } ?? []
-        let sent = attachments + spoken
+        let sent = attachments + (note.map { [$0] } ?? [])
         let launch = form.create
         let manager = managing
-        let files = manager ? [] : sent.filter(\.uploads)
-        let (from, going) = (model.here(), model.forms.send(Draft.form))
-        // Said in a toast where a link closed the form meanwhile.
+        let files = sent.filter(\.uploads)
+        let (from, going, draft) = (model.here(), model.forms.send(Draft.form), held)
+        // Closed meanwhile, it says so in a toast and is back as it opens next.
         func refused(_ why: String?) {
             starting = false
             failure = why
-            model.forms.settle(going, taken: false)
+            if let draft { model.forms.giveBack(draft, of: going, for: Draft.form) }
             if let why, !model.forms.stands(going) { model.toast = .init(text: why, isError: true) }
+            model.forms.settle(going, taken: false)
+            // Shared while it was being sent.
+            if model.forms.takes(Draft.form) { takeShared() } else { model.openShared() }
         }
         work = Task {
             // Videos and large files go first, in pieces, while this screen shows how far.
@@ -557,13 +600,14 @@ struct NewChatScreen: View {
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
                 launch, manager: manager, task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
-                attachments: manager ? spoken : sent, inTeam: inTeam, from: from)
+                attachments: sent, inTeam: inTeam, from: from)
             if ok {
                 starting = false
                 model.forms.settle(going, taken: true)
                 // Vendetta holds what it was given now.
                 model.cancelUploads(files.compactMap(\.upload))
                 files.forEach { Staging.remove($0.file) }
+                carried.finishShares()
                 started()
                 dismiss()
             } else {
@@ -608,6 +652,7 @@ struct NewChatScreen: View {
     private func toMaster(_ master: Topic) {
         model.send(text: text, topic: master.id, attachments: attachments + (note.map { [$0] } ?? []))
         model.forms.settle(model.forms.send(Draft.form), taken: true)
+        carried.finishShares()
         dismiss()
         model.push(.topic(master.id))
     }
@@ -696,11 +741,18 @@ extension AppModel {
     func hostIcon(_ form: NewAgentForm) -> String {
         let own = direct?.id ?? pairedWorker
         let view = form.shown.place
+        if view?.run != nil { return "server" }
         let worker = workers.first { view?.host == nil ? $0.id == own : $0.name == view?.host }
         // A sandbox's system says nothing of its computer's.
         let os = view?.sandbox == true ? nil : form.place?.os
         return worker.map { VendettaKit.workerIcon(os: $0.os ?? "", icon: $0.icon) }
             ?? os.flatMap { $0.isEmpty ? nil : VendettaKit.workerIcon(os: $0, icon: nil) } ?? "desktop"
+    }
+
+    /// The kind of run a place makes, was, or is, by whose mark it is drawn; `runs` are its project's.
+    func runKind(_ view: PlaceView?, of runs: [WireRunKind]) -> WireRunKind? {
+        if let kind = view?.run { return runs.first { $0.kind == kind } }
+        return view?.host.flatMap { host in workers.first { $0.name == host }?.run }
     }
 
     /// The project of a chat's agent and its place there, for another agent beside it;
@@ -730,7 +782,7 @@ struct HostLabel: View {
             Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
             Text(host.host)
         } else {
-            WorkerGlyph(icon: model.hostIcon(form), size: 13).accessibilityHidden(true)
+            WorkerGlyph(icon: model.hostIcon(form), run: model.runKind(form.shown.place, of: form.runs), size: 13).accessibilityHidden(true)
             Text(host.host).layoutPriority(1)
             if let box = host.sandbox {
                 Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
@@ -762,6 +814,45 @@ struct HostChoice: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Host")
                 .accessibilityValue(form.shown.host.said)
+        }
+    }
+}
+
+/// The name of the new run the place makes, and why one typed cannot be; nothing for any other place.
+struct RunNameField: View {
+    @Binding var form: NewAgentForm
+    /// In a list, whose row is its box and whose `HostRow` says why a name cannot be.
+    var row = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let run = form.shown.run {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField(run.placeholder, text: $form.runName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .submitLabel(.done)
+                    .focused($focused)
+                    .padding(.horizontal, row ? 0 : 12)
+                    .frame(minHeight: 44)
+                    // The room around the text writes too.
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = true }
+                    .background(row ? .clear : Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                    .accessibilityLabel(run.label)
+                    .accessibilityHint(run.problem ?? "")
+                    .accessibilityIdentifier("new-agent-run-name")
+                if !row, let problem = run.problem {
+                    Text(problem)
+                        .font(Quiet.Fonts.meta)
+                        .foregroundStyle(Quiet.alarmInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("new-agent-run-problem")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, row ? 0 : 4)
         }
     }
 }
@@ -830,28 +921,26 @@ struct PlacePickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if let project = form.offered {
-                    let groups = ProjectPlace.groups(project.places)
-                    let both = !groups.hosts.isEmpty && !groups.sandboxes.isEmpty
-                    // A record has a default to change.
-                    let foot = project.record == nil ? nil : NewAgentForm.words.defaultPlace
-                    if !groups.hosts.isEmpty {
-                        Section {
-                            ForEach(groups.hosts, id: \.place) { row($0, in: project) }
-                        } header: {
-                            if both { ListLabel("Hosts") }
-                        } footer: {
-                            if !both, let foot { Text(foot) }
-                        }
+                let hosts = form.places.filter { !$0.sandbox }, sandboxes = form.places.filter(\.sandbox)
+                let both = !hosts.isEmpty && !sandboxes.isEmpty
+                // A record has a default to change.
+                let foot = form.project?.record == nil ? nil : NewAgentForm.words.defaultPlace
+                if !hosts.isEmpty {
+                    Section {
+                        ForEach(hosts, id: \.place) { row($0) }
+                    } header: {
+                        if both { ListLabel("Hosts") }
+                    } footer: {
+                        if !both, let foot { Text(foot) }
                     }
-                    if !groups.sandboxes.isEmpty {
-                        Section {
-                            ForEach(groups.sandboxes, id: \.place) { row($0, in: project) }
-                        } header: {
-                            if both { ListLabel("Sandboxes").accessibilityIdentifier("new-chat-places-sandboxes") }
-                        } footer: {
-                            if let foot { Text(foot) }
-                        }
+                }
+                if !sandboxes.isEmpty {
+                    Section {
+                        ForEach(sandboxes, id: \.place) { row($0) }
+                    } header: {
+                        if both { ListLabel("Sandboxes").accessibilityIdentifier("new-chat-places-sandboxes") }
+                    } footer: {
+                        if let foot { Text(foot) }
                     }
                 }
             }
@@ -862,9 +951,9 @@ struct PlacePickerSheet: View {
         }
     }
 
-    private func row(_ option: WireProjectPlace, in project: ProjectSession) -> some View {
+    private func row(_ option: PlaceView) -> some View {
         PlaceRow(
-            view: project.view(option), isDefault: option.place == project.defaultPlace, chosen: option.place == form.shown.place?.place
+            view: option, runs: form.runs, isDefault: option.place == form.project?.defaultPlace, chosen: option.place == form.shown.place?.place
         ) {
             choose(option.place)
             dismiss()
@@ -880,6 +969,8 @@ struct PlaceRow: View {
     @Environment(AppModel.self) private var model
     /// The place as its project words it (`ProjectSession.view`).
     var view: PlaceView
+    /// The kinds of run its project's places make.
+    var runs: [WireRunKind]
     var isDefault: Bool
     var chosen: Bool
     var pick: () -> Void
@@ -891,10 +982,15 @@ struct PlaceRow: View {
             pick()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: ProjectPlace.symbol(view))
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
-                    .frame(width: Quiet.Metrics.icon)
+                Group {
+                    if !view.sandbox, let run = model.runKind(view, of: runs) {
+                        RunMark(run: run, size: 16, grows: false).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: ProjectPlace.symbol(view)).font(.system(size: 15, weight: .medium))
+                    }
+                }
+                .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
+                .frame(width: Quiet.Metrics.icon)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         // A long name truncates; the badge keeps its word whole.
@@ -927,9 +1023,16 @@ struct PlaceRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlaceRowStyle())
         .disabled(!starts && !chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The plain style without its dimming of a row that is off: the row grays its name itself, and why it is off stays readable.
+private struct PlaceRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -941,7 +1044,9 @@ struct HostRow: View {
     var open: () -> Void
 
     var body: some View {
-        let note = form.shown.note
+        // The keyboard can cover what is below the name's field.
+        let problem = form.shown.run?.problem
+        let note = problem ?? form.shown.note
         Button {
             Haptics.select()
             open()
@@ -954,7 +1059,7 @@ struct HostRow: View {
                     if !note.isEmpty {
                         Text(note)
                             .font(Quiet.Fonts.meta)
-                            .foregroundStyle(form.blocked ? Quiet.alarmInk : Quiet.ink2)
+                            .foregroundStyle(form.blocked || problem != nil ? Quiet.alarmInk : Quiet.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

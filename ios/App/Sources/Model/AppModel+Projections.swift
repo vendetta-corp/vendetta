@@ -24,8 +24,8 @@ extension AppModel {
         listing = Listing(chat, list: heldList)
     }
 
-    /// What a row reads of the kit once for each value, its harness's name and a
-    /// manager's colour, and the listing's tree a manager's header counts its team
+    /// What a row reads of the kit once for each value, its harness's name, a manager's
+    /// colour and why a declared agent is stopped, and the listing's tree a manager's header counts its team
     /// in, asked as the listing, history, harnesses or colours change: never as a
     /// row first draws.
     func warmRows() {
@@ -34,6 +34,7 @@ extension AppModel {
         for topic in listing.topics.values {
             if let provider = topic.provider { _ = KnownHarnesses.name(provider) }
             _ = managerColor(topic)
+            _ = topic.declared?.stateLabel
         }
         for entry in history {
             _ = KnownHarnesses.name(entry.provider)
@@ -158,11 +159,11 @@ extension AppModel {
             facts.muting = muting.contains(id)
             facts.keeping = keeping.contains(id)
             facts.teamUpdating = teamUpdating.contains(id)
-            // The chat's header: what is on its way alone.
+            // The chat's header: what is on its way and a failed start alone, until it starts again.
             var header = facts
             header.header = true
+            if header.starting { header.failed = nil }
             header.starting = false
-            header.failed = nil
             header.unread = 0
             if headerFacts[id] != header {
                 headerFacts[id] = header
@@ -178,31 +179,22 @@ extension AppModel {
         let looks = RowLook.looks(changed.map(\.1) + headers.map(\.1))
         for ((feed, _), look) in zip(changed, looks) { feed.show(look) }
         for ((feed, _), look) in zip(headers, looks.dropFirst(changed.count)) {
-            if case .busy(let label)? = look.mark { feed.showBusy(label) } else { feed.showBusy(nil) }
+            feed.showHead(look.mark)
         }
         refreshMenus(chats)
     }
 
-    private func membersByManager() -> [String: [String]] {
-        if let members { return members }
-        var members: [String: [String]] = [:]
-        for topic in listing.topics.values { for id in topic.managers { members[id, default: []].append(topic.id) } }
-        self.members = members
-        return members
-    }
-
     /// The agents `manager` manages directly, by id.
     func members(of manager: String) -> [Topic] {
-        // Read so a view redraws as the chats change, the index kept or not.
         let topics = listing.topics
-        return (membersByManager()[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
+        return (listing.roll.members[manager] ?? []).filter { $0 != manager }.compactMap { topics[$0] }.sorted { $0.id < $1.id }
     }
 
     /// The states of everyone in `manager`'s team, at any depth; ended ones left out. It walks that
     /// team alone.
     func teamStates(_ manager: String) -> [String] {
         let topics = listing.topics
-        let members = membersByManager()
+        let members = listing.roll.members
         guard var below = members[manager] else { return [] }
         var seen: Set<String> = []
         var states: [String] = []
@@ -226,9 +218,11 @@ extension AppModel {
             let state = shownState(topic)
             let team = teamStates(id)
             var place = PlacePart.Facts()
-            place.host = away?.name ?? hostName(topic)
+            // Until its agent runs, its start says where it will.
+            let to = topic.start?.goes(among: workers)
+            place.host = to?.host ?? away?.name ?? hostName(topic)
             place.away = away != nil
-            place.sandbox = topic.sandbox?.name
+            place.sandbox = topic.sandbox?.name ?? to?.sandbox
             place.sandboxDown = topic.sandbox?.stateLabel
             let project = topic.group.flatMap { listing.groups[$0] }
             place.project = project?.name
@@ -266,7 +260,7 @@ extension AppModel {
                 (words.resetsMs, words.nowMs) = (topic.limitResetsMs, minute)
                 (strip.resetsMs, strip.nowMs) = (topic.limitResetsMs, minute)
             }
-            feed.say(.init(place: place, words: words, strip: strip))
+            feed.say(.init(place: place, run: to?.host == nil ? runKind(topic) : to?.run, words: words, strip: strip))
         }
         // A card answered comes back at once for what its chat asks next.
         if asked { settleAnswers() }
@@ -339,6 +333,12 @@ extension AppModel {
         if before != after { refreshLooks(before.symmetricDifference(after)) }
     }
 
+
+    /// Whether a chat of the home list can be marked read, for its menu.
+    func findUnread() {
+        let any = homeListing.topics.keys.contains { feeds[$0]?.homeMarkable == true }
+        if hasHomeUnreadChats != any { hasHomeUnreadChats = any }
+    }
 
     /// Counts the projects again, from the home list's chats and history's ended conversations.
     func summarize() {
@@ -416,10 +416,13 @@ extension AppModel {
         if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
         let every = changes.queues || changes.dropped
         var updated: [String] = []
+        var marked = false
         for (key, feed) in feeds where every || changes.chats.contains(key) || changes.topics.contains(key) || key == ChatState.rootKey {
+            let before = feed.homeMarkable
             feed.update(
                 chat, messages: changes.chats.contains(key), home: !homeCovered || isViewing(feed.id),
                 deliversNow: deliversNow(key))
+            if feed.homeMarkable != before { marked = true }
             updated.append(key)
         }
         // Every screen's rows, a pushed project's too: their unread is the home list's (`homeUnread`).
@@ -434,6 +437,7 @@ extension AppModel {
             let many = Self.onWorkers(chat.topics.values, worker: resolve)
             if many != onWorkers { onWorkers = many }
         }
+        if marked { findUnread() }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         if chat.epoch != goneEpoch { refreshGone() }
         // A pushed list replaces the one shown; a read sets it directly.

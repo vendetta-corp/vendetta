@@ -115,7 +115,7 @@ def main():
                          if record['schedule']['id'] == id), None)
 
         def runs(worker, id):
-            return worker['control'].call('schedule_history', {'id': id})['history']
+            return owned_worker.kept_runs(worker['env'], id)
 
         def schedule(id, seconds, place=None, session=None, project=False):
             due = datetime.fromtimestamp(int(time.time()) + seconds, timezone.utc)
@@ -191,6 +191,9 @@ def main():
                 unknown_here(events)
             told(id, dues[id])
             assert runs(other, id) == [], (id, runs(other, id))
+            for worker in (on, other):
+                history = worker['control'].call('schedule_history', {'id': id})
+                assert [run['occurrence'] for run in history['history']] == [events[0]['occurrence']], history
         # Each worker's view lists them: the same schedules everywhere.
         assert [r['schedule']['id'] for r in a['control'].call('list_schedules')['schedules']] == \
             [r['schedule']['id'] for r in b['control'].call('list_schedules')['schedules']]

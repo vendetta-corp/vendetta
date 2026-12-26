@@ -145,7 +145,7 @@ struct PluginPageScreen: View {
         guard !wide, let data = held?.data, layout.lanes == nil else { return !wide }
         let header = laid(layout.header)?.node
         // A short link takes two icons' room.
-        let icons = (header.map { PhoneHeader.icons(data, $0).count + (PhoneHeader.link(data, $0) == nil ? 0 : 2) } ?? 0) + (filters ? 1 : 0)
+        let icons = (header.map { PhoneHeader.icons(data, $0, layout).count + (PhoneHeader.link(data, $0, layout) == nil ? 0 : 2) } ?? 0) + (filters ? 1 : 0)
         let screen = UIScreen.main.bounds
         let narrow = min(screen.width, screen.height)
         return PhoneHeader.fits(title, icons: icons, width: width > 0 ? min(width, narrow) : narrow)
@@ -192,7 +192,7 @@ struct PluginPageScreen: View {
                     Button("Resume") { Task { await model.resume(entry) } }
                 }
             } message: {
-                Text(model.resumeWording(resuming?.project))
+                Text(model.resumeWording(resuming?.projectTitle))
             }
             .onAppear { model.openUiPage(plugin, page) }
             .onDisappear { model.closeUiPage(plugin, page) }
@@ -223,7 +223,7 @@ struct PluginPageScreen: View {
         }
         // A page of lanes has no header of its own, so all its buttons sit in the bar (the Overview's Projects).
         if let data, let header, barred {
-            let keys = layout.lanes == nil ? PhoneHeader.icons(data, header.node) : PhoneHeader.buttons(data, header.node)
+            let keys = layout.lanes == nil ? PhoneHeader.icons(data, header.node, layout) : PhoneHeader.buttons(data, header.node, layout)
             if !keys.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     ForEach(keys, id: \.self) { key in
@@ -234,7 +234,7 @@ struct PluginPageScreen: View {
                 }
             }
         }
-        if !wide, let data, let header, let key = PhoneHeader.link(data, header.node) {
+        if !wide, let data, let header, let key = PhoneHeader.link(data, header.node, layout) {
             ToolbarItem(placement: .topBarTrailing) {
                 UiLink(label: data.nodes[key]?["label"].string ?? "", on: data.read(key).on, key: key, plugin: plugin)
             }
@@ -293,7 +293,7 @@ struct PluginPageScreen: View {
             // Every drawable button but a phone's alone, `back` included: the bar's way back.
             ForEach(data.keys(header, "trailing"), id: \.self) { key in
                 let node = data.nodes[key] ?? .null
-                if node["kind"] == "button", data.read(key).drawable, node["show"] != "narrow" {
+                if node["kind"] == "button", data.read(key).drawable, node["show"] != "narrow", !layout.hidden.contains(key) {
                     UiButton(node: node, read: data.read(key), key: key, plugin: plugin, page: page, bar: true) {
                         filter.wrappedValue = filter.wrappedValue.setting($0)
                     }
@@ -307,34 +307,32 @@ struct PluginPageScreen: View {
 /// What of a page's header a phone's bar has no room for, leading the page: its subtitle and its buttons in
 /// words, and, where the title is too long for the bar, that, the search and every button.
 struct PhoneHeader: View {
-    var data: UiPage
+    var scope: UiScope
     var header: JSON
-    var plugin: String
-    var page: String
     /// The page's query, where the title and the search stand here; nil while the bar has them.
     var query: Binding<String>? = nil
     /// The page's margin.
     var edge: CGFloat = Quiet.Metrics.side
 
-    /// The header's trailing buttons meant for a phone: not the wide layout's alone, nor a way back.
-    static func buttons(_ data: UiPage, _ header: JSON) -> [String] {
-        data.keys(header, "trailing").filter { key in
-            let node = data.nodes[key] ?? .null
-            return node["kind"] == "button" && data.read(key).drawable && node["show"] != "wide" && node["back"] != true
-        }
+    private var data: UiPage { scope.page }
+
+    /// The header's trailing buttons that show in a phone's layout: not the wide one's alone, nor a way back,
+    /// nor one the filter hides.
+    static func buttons(_ data: UiPage, _ header: JSON, _ layout: UiLayout) -> [String] {
+        data.keys(header, "trailing").filter { data.nodes[$0]?["kind"] == "button" && !layout.unshown.contains($0) }
     }
 
     /// Those the bar holds beside a title: with an icon, and doing something here, unlike a link out.
-    static func icons(_ data: UiPage, _ header: JSON) -> [String] {
-        buttons(data, header).filter { key in
+    static func icons(_ data: UiPage, _ header: JSON, _ layout: UiLayout) -> [String] {
+        buttons(data, header, layout).filter { key in
             if case .url = data.read(key).on { return false }
             return data.nodes[key]?["icon"]["symbol"].string != nil
         }
     }
 
     /// The one short link out among them ("PR #41"), which the bar holds at its right.
-    static func link(_ data: UiPage, _ header: JSON) -> String? {
-        let links = buttons(data, header).filter { if case .url = data.read($0).on { true } else { false } }
+    static func link(_ data: UiPage, _ header: JSON, _ layout: UiLayout) -> String? {
+        let links = buttons(data, header, layout).filter { if case .url = data.read($0).on { true } else { false } }
         guard links.count == 1, let label = data.nodes[links[0]]?["label"].string, label.count <= 12 else { return nil }
         return links[0]
     }
@@ -348,9 +346,9 @@ struct PhoneHeader: View {
     var body: some View {
         let title = query == nil ? "" : (header["title"].string ?? data.title)
         let subtitle = header["subtitle"].string ?? ""
-        let icons = query == nil ? Self.icons(data, header) : []
-        let link = Self.link(data, header)
-        let buttons = Self.buttons(data, header).filter { !icons.contains($0) && $0 != link }
+        let icons = query == nil ? Self.icons(data, header, scope.layout) : []
+        let link = Self.link(data, header, scope.layout)
+        let buttons = Self.buttons(data, header, scope.layout).filter { !icons.contains($0) && $0 != link }
         let search = header["search"] == true ? query : nil
         // One quiet button, as Refresh, ends the subtitle's line; others take a row of their own.
         let beside = !subtitle.isEmpty && buttons.count == 1 && data.nodes[buttons[0]]?["style"].string == "ghost"
@@ -383,9 +381,9 @@ struct PhoneHeader: View {
                     HStack(spacing: 10) {
                         ForEach(buttons, id: \.self) { key in
                             if case .url = data.read(key).on {
-                                UiLink(label: data.nodes[key]?["label"].string ?? "", on: data.read(key).on, key: key, plugin: plugin)
+                                UiLink(label: data.nodes[key]?["label"].string ?? "", on: data.read(key).on, key: key, plugin: scope.plugin)
                             } else {
-                                UiButton(node: data.nodes[key] ?? .null, read: data.read(key), key: key, plugin: plugin, page: page)
+                                button(key)
                             }
                         }
                     }
@@ -397,7 +395,9 @@ struct PhoneHeader: View {
     }
 
     private func button(_ key: String) -> some View {
-        UiButton(node: data.nodes[key] ?? .null, read: data.read(key), key: key, plugin: plugin, page: page)
+        UiButton(node: data.nodes[key] ?? .null, read: data.read(key), key: key, plugin: scope.plugin, page: scope.pageID) {
+            scope.setFilter(scope.filter.setting($0))
+        }
     }
 }
 

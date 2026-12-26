@@ -295,31 +295,20 @@ pub fn layered_with_unknown(
     Ok((text, config, unknown))
 }
 
-/// What of the shared `layer` the config `own` loads under, each setting
-/// checked alone when the whole doesn't, and why each other was left out.
+/// What of the shared `layer` the config `own`, which loads alone, loads under,
+/// and why each other setting was left out ([`vendetta_protocol_rt::config::fitting`]).
 pub fn fitting(own: &toml::Table, layer: toml::Table) -> (toml::Table, Vec<String>) {
     if loads(own, &layer).is_ok() {
         return (layer, Vec::new());
     }
     let mut found = Vec::new();
     vendetta_protocol::shared_keys::leaves(&layer, &mut Vec::new(), &mut found);
-    let mut taken = toml::Table::new();
-    let mut ignored = Vec::new();
-    for (path, value) in found {
-        let mut one = toml::Table::new();
-        insert(&mut one, &path, value.clone());
-        match loads(own, &one) {
-            Ok(()) => insert(&mut taken, &path, value.clone()),
-            Err(error) => {
-                ignored.push(format!("{} does not apply here: {error:#}", path.join(".")))
-            }
-        }
-    }
-    if let Err(error) = loads(own, &taken) {
-        ignored.push(format!("the rest together: {error:#}"));
-        taken = toml::Table::new();
-    }
-    (taken, ignored)
+    let found = found
+        .into_iter()
+        .map(|(path, value)| (path, value.clone()))
+        .collect();
+    vendetta_protocol_rt::config::fitting(toml::Table::new(), found, |layer| loads(own, layer))
+        .unwrap_or_default()
 }
 
 /// Whether the config `own` loads under the shared `layer`.
@@ -330,20 +319,6 @@ pub fn loads(own: &toml::Table, layer: &toml::Table) -> Result<()> {
         std::path::Path::new(vendetta_protocol::config::SHARED_FILE),
     )
     .map(drop)
-}
-
-/// `value` at `path` in `table`, tables made on the way.
-fn insert(table: &mut toml::Table, path: &[String], value: toml::Value) {
-    let (last, parents) = path.split_last().expect("a key has a name");
-    let mut at = table;
-    for part in parents {
-        at = at
-            .entry(part.clone())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-            .as_table_mut()
-            .expect("leaves never sit under a value");
-    }
-    at.insert(last.clone(), value);
 }
 
 impl Config {
@@ -414,9 +389,14 @@ impl Config {
         if config.person.is_some() {
             vendetta_plugins::without_host_plugins(&mut config.plugins);
         }
+        vendetta_plugins::with_harnesses(
+            &mut config.plugins,
+            config.harnesses.commands().keys().map(String::as_str),
+        );
         crate::settings::harnesses::validate(
             &config.harnesses,
             &vendetta_plugins::harness_plugin_names(&config.plugins),
+            &vendetta_plugins::harness_plugins_off(&config.plugins),
         )?;
         crate::settings::launch::validate(&config.launch)?;
         crate::settings::auto_delete::validate(&config.auto_delete)?;
@@ -541,6 +521,21 @@ mod tests {
         .unwrap();
         assert_eq!(config.worker.tags, ["gpu"]);
         assert_eq!(unknown, ["worker.name"]);
+    }
+
+    #[test]
+    fn a_harness_keeps_its_table_while_its_plugin_is_off_but_is_no_default() {
+        let off = "[plugins.harness-codex]\nenabled = false\n";
+        let set = "[harnesses.codex]\ncommand = ['/opt/codex']\n";
+        assert!(!parse(&format!("{set}{off}")).unwrap().plugins["harness-codex"].enabled);
+        assert!(parse(set).unwrap().plugins["harness-codex"].enabled);
+        // Its arguments alone name no program.
+        let arguments = parse("[harnesses.codex]\nargs = ['-x']\n").unwrap();
+        assert!(!arguments.plugins.contains_key("harness-codex"));
+        let refused = |text: &str| format!("{:#}", parse(text).err().unwrap());
+        let default = refused(&format!("[harnesses]\ndefault = 'codex'\n{off}"));
+        assert!(default.contains("harness-codex is off"), "{default}");
+        assert!(refused("[harnesses.nobody]\n").contains("unknown harness nobody"));
     }
 
     #[test]

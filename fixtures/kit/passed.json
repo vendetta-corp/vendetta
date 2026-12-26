@@ -344,7 +344,7 @@
      "key": "kaaaaaaaaaaaa",
      "name": "Bash",
      "status": "ok",
-     "input": "ls",
+     "input": [{"label": "command", "text": "ls", "style": "code"}],
      "output": "files"
     }
    },
@@ -366,7 +366,7 @@
        "key": "kaaaaaaaaaaaa",
        "name": "Bash",
        "status": "ok",
-       "input": "ls",
+       "input": [{"label": "command", "text": "ls", "style": "code"}],
        "output": "files"
       }
      }

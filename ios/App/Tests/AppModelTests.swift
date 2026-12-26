@@ -1,6 +1,7 @@
 import AVFoundation
 import VendettaKit
 import Observation
+import ShareQueue
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -22,10 +23,14 @@ final class AppModelTests: XCTestCase {
         MockSocket.resetRecords()
         MockList.reset()
         MockSocket.said = [:]
+        UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
+        UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
     }
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
+        UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
+        UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
     }
 
     func model(paired: Bool = true, paths: PathSource? = nil) -> AppModel {
@@ -976,7 +981,7 @@ final class AppModelTests: XCTestCase {
             window.isHidden = true
         }
         MockSocket.commandFrames = []
-        let asks: [(AppModel) -> Void] = [{ $0.openVoice(topic: nil) }, { $0.openCommand(input: FakeWordInput()) }]
+        let asks: [(AppModel) -> Void] = [{ $0.openVoice(topic: nil, input: FakeVoiceInput()) }, { $0.openCommand(input: FakeWordInput()) }]
         for (index, ask) in asks.enumerated() {
             for inTime in [true, false] {
                 AppModel.pushWaitLimit = inTime ? limit : 400_000_000
@@ -1026,7 +1031,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.voiceMode)
         model.enterCommand(input: FakeWordInput())
         XCTAssertNotNil(model.command)
-        model.openVoice(topic: nil)
+        model.openVoice(topic: nil, input: FakeVoiceInput())
         XCTAssertNotNil(model.asked)
         XCTAssertNil(model.command)
         await endLine(model)
@@ -1040,7 +1045,7 @@ final class AppModelTests: XCTestCase {
         defer { AppModel.pushWaitLimit = limit }
         for shown in [true, false] {
             let model = model()
-            model.openVoice(topic: nil)
+            model.openVoice(topic: nil, input: FakeVoiceInput())
             if !shown { model.setForeground(false) }
             let over = await wait { model.asked == nil }
             XCTAssertTrue(over)
@@ -1055,7 +1060,7 @@ final class AppModelTests: XCTestCase {
     /// asked for again.
     func testWhatTheOwnerStartsThemselvesReplacesAWaitingLink() async throws {
         let model = model()
-        for own in [{ model.startVoiceMode(topic: "t-coach") }, { model.endVoiceMode() }] {
+        for own in [{ model.startVoiceMode(topic: "t-coach", input: FakeVoiceInput()) }, { model.endVoiceMode() }] {
             model.openCommand(input: FakeWordInput())
             XCTAssertNotNil(model.asked)
             own()
@@ -1088,7 +1093,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// Ends the line, and hears the server told, so its frame is no part of the next test.
-    private func endLine(_ model: AppModel) async {
+    func endLine(_ model: AppModel) async {
         model.leaveCommand()
         let told = await wait { MockSocket.commandFrames.last?["on"] == false }
         XCTAssertTrue(told)
@@ -1102,7 +1107,7 @@ final class AppModelTests: XCTestCase {
             (model.tab, model.path, model.morePath) = (tab, path, more)
             model.start()
             _ = await wait { model.isOnline && model.synced && model.state.topics["t-coach"] != nil && model.pendingPush == nil }
-            XCTAssertEqual(model.place, AppModel.Place(tab: tab, path: path, more: more, selection: nil))
+            XCTAssertEqual(model.place, AppModel.Place(tab: tab, path: path, stacks: more.isEmpty ? [:] : [.more: more], selection: nil))
         }
     }
 
@@ -1119,6 +1124,22 @@ final class AppModelTests: XCTestCase {
             let opened = await wait { model.current == .topic("t-coach") }
             XCTAssertTrue(opened, "\(wide)")
         }
+    }
+
+    /// The mock's own answers cost no kit calls after the first, however late they come to a test that counts them.
+    func testTheMockAsksTheKitOnceForWhatItRepeats() {
+        let socket = MockSocket()
+        KitCalls.counting = true
+        defer { KitCalls.counting = false }
+        // The counter counts.
+        let start = KitCalls.count
+        _ = MockSocket.hash("never asked before \(UUID())")
+        XCTAssertGreaterThan(KitCalls.count, start)
+        let first = socket.contributions()
+        let asked = KitCalls.count
+        XCTAssertEqual(socket.contributions(), first)
+        _ = socket.overview()
+        XCTAssertEqual(KitCalls.count, asked, KitCalls.since(asked))
     }
 
     /// The list's rows, a team's members beneath their manager, a stopping
@@ -1520,6 +1541,9 @@ final class AppModelTests: XCTestCase {
 
     /// The owner's sends with this client ID that reached the mock, in order.
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
+
+    /// The connection that serves this model, none between two.
+    func connection(of model: AppModel) -> MockSocket? { (model.factory as? MockServer)?.live }
 
     func owned(_ model: AppModel, _ client: String?, in topic: String = "t-running") -> [Message] {
         model.state.messages[topic]?.filter { $0.from == .owner && $0.clientId == client } ?? []
@@ -2315,6 +2339,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(MockSocket.asked.held.isEmpty)
     }
 
+    /// Vendetta restarted while messages waited (issue 879): one it still follows by its ID stays
+    /// queued, with Cancel; one nobody follows counts no more, and never shows as read.
+    func testARestartLeavesQueuedOnlyWhatStillWaits() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let socket = try XCTUnwrap(connection(of: model))
+        let ids = ["8790000000000000001", "8790000000000000002"]
+        let queued = { ids.filter { id in model.feed("t-coach").cards?.cards.contains { $0.id == id } == true } }
+        for id in ids {
+            let message: JSON = [
+                "id": .string(id), "topic": "t-coach", "from": "owner", "ts": .number(MockSocket.base), "kind": "text",
+                "format": "plain", "text": .string("waits \(id)"), "outcome": "accepted", "receipt": "waiting", "cancellable": true,
+            ]
+            socket.event(["type": "message", "message": message])
+        }
+        let both = await wait { queued() == ids }
+        XCTAssertTrue(both)
+        guard case .object(var snapshot) = socket.snapshot() else { return XCTFail("a snapshot") }
+        snapshot["epoch"] = "restarted"
+        snapshot["waiting"] = [["topic": "t-coach", "id": .string(ids[0]), "receipt": "waiting", "cancellable": true]]
+        socket.push(.object(snapshot))
+        let one = await wait { queued() == [ids[0]] }
+        XCTAssertTrue(one)
+        XCTAssertTrue(model.canCancel(try XCTUnwrap(model.state.find("t-coach", id: ids[0]))))
+        let forgotten = try XCTUnwrap(model.state.find("t-coach", id: ids[1]), "it stays in the chat")
+        XCTAssertNil(forgotten.receipt)
+        XCTAssertFalse(model.canCancel(forgotten))
+        // A press from a card still on screen: nobody follows the other either, and its card goes.
+        socket.event(["type": "buttons_cleared", "topic": "t-coach", "id": .string(ids[0])])
+        let none = await wait { queued().isEmpty }
+        XCTAssertTrue(none)
+        XCTAssertNil(model.state.find("t-coach", id: ids[0])?.receipt)
+    }
+
     /// Send now on a prompt waiting mid-turn presses `n:now` on it: the turn
     /// stops, and the prompt goes as the next turn.
     func testSendNowStopsTheTurnSoAWaitingPromptGoesNext() async throws {
@@ -2591,6 +2650,154 @@ final class AppModelTests: XCTestCase {
         guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
         let topic = try XCTUnwrap(model.state.topics[id])
         XCTAssertEqual(model.listing.projectName(topic), Kit.constants.chats)
+    }
+
+    /// A manager's request goes with its files, and the chat shows them.
+    func testAManagersRequestCarriesItsFiles() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+            MockSocket.firstMessages = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let plan = OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("Plan".utf8), fileName: "plan.txt")
+        let project = ProjectSession(name: "vendetta", cwd: "/home/me/projects/vendetta")
+        let started = await model.startAgent(in: project, provider: nil, manager: true, task: "Ship it", attachments: [plan])
+        XCTAssertTrue(started)
+        let sent = try XCTUnwrap(MockSocket.lastCreate)
+        XCTAssertEqual(sent["task"].string, "Ship it")
+        XCTAssertNil(sent["prompt"].string)
+        XCTAssertEqual(sent["attachments"].array?.first?["file_name"].string, "plan.txt")
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        let shown = await wait { model.state.latest(id)?.text == "Ship it" }
+        XCTAssertTrue(shown)
+    }
+
+    /// A file opened in Vendetta is kept on disk until its form is done with it: the app may end first.
+    func testAnOpenedFileIsKeptUntilItsFormIsDone() async throws {
+        let model = model()
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        let notes = directory.appendingPathComponent("notes.txt")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("Plan".utf8).write(to: notes)
+        model.receiveShared(notes, queue: queue)
+        let shared = await wait { model.shared != nil && model.preparing == 0 }
+        XCTAssertTrue(shared)
+        XCTAssertEqual(model.shared?.map(\.fileName), ["notes.txt"])
+        XCTAssertEqual(model.sharedTaken.count, 1)
+        // As the next launch finds it, had this one ended.
+        queue.restore()
+        let kept = try XCTUnwrap(queue.pendingShares().first)
+        XCTAssertEqual(kept.files.map(\.name), ["notes.txt"])
+        XCTAssertEqual(kept.target, .newChat(project: nil))
+    }
+
+    /// A form takes what one message has room for; the rest waits for the next.
+    func testWhatAMessageHasNoRoomForWaits() {
+        let model = model()
+        func file(_ index: Int) -> OutgoingAttachment {
+            OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("x".utf8), fileName: "\(index).txt")
+        }
+        model.shared = (0..<12).map(file)
+        XCTAssertEqual(model.takeShared(room: 9, bytes: 0).map(\.fileName), (0..<9).map { "\($0).txt" })
+        XCTAssertEqual(model.shared?.count, 3)
+        XCTAssertEqual(model.takeShared(room: 0, bytes: 0), [])
+        XCTAssertEqual(model.takeShared(room: 10, bytes: 0).count, 3)
+        XCTAssertNil(model.shared)
+    }
+
+    /// A link that waits for the server goes before what was shared, whose form comes once the link opened its
+    /// screen or gave up.
+    func testWhatIsSharedWaitsForALinkThatWaits() async throws {
+        let limit = AppModel.pushWaitLimit
+        defer { AppModel.pushWaitLimit = limit }
+        for (topic, waits, path) in [("t-coach", limit, [Route.topic("t-coach")]), ("t-nowhere", 200_000_000, [])] {
+            AppModel.pushWaitLimit = waits
+            let model = model()
+            model.openPush(["topic": topic, "message": "1"])
+            model.shared = []
+            model.openShared()
+            XCTAssertNil(model.newAgentAsk, topic)
+            XCTAssertNotNil(model.pendingPush, topic)
+            model.start()
+            let asked = await wait { model.newAgentAsk != nil }
+            XCTAssertTrue(asked, topic)
+            XCTAssertNil(model.pendingPush, topic)
+            XCTAssertEqual(model.path, path, topic)
+        }
+        AppModel.pushWaitLimit = limit
+        let model = model()
+        model.openVoice(topic: nil)
+        model.shared = []
+        model.forms.letStanding()
+        model.openShared()
+        XCTAssertNil(model.newAgentAsk)
+        model.forgetAsked()
+        let asked = await wait { model.newAgentAsk != nil }
+        XCTAssertTrue(asked)
+    }
+
+    /// A push tapped while a sheet closes for the form of what was shared still opens its chat, and then the form comes.
+    func testAPushTappedAsASheetClosesForWhatIsSharedGoesFirst() async throws {
+        let model = model()
+        model.openSearch()
+        model.shared = []
+        model.openShared()
+        model.openPush(["topic": "t-coach", "message": "1"])
+        let closed = await wait { !model.forms.moving }
+        XCTAssertTrue(closed)
+        XCTAssertNil(model.newAgentAsk)
+        model.start()
+        let asked = await wait { model.newAgentAsk != nil }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+    }
+
+    /// The form of what was shared never covers voice a link started: it comes once that ends.
+    func testWhatIsSharedWaitsUntilALinksVoiceEnds() async throws {
+        MockVoiceCall.on = true
+        defer { MockVoiceCall.on = false }
+        for topic in ["t-coach", nil] {
+            let model = model()
+            model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
+            model.shared = []
+            model.openVoice(topic: topic)
+            model.start()
+            let talks = await wait { model.voiceCall != nil && !model.forms.moving }
+            XCTAssertTrue(talks)
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(model.newAgentAsk)
+            model.endVoiceMode()
+            let asked = await wait { model.newAgentAsk != nil }
+            XCTAssertTrue(asked)
+        }
+    }
+
+    /// What another app shares opens the new agent form, unless one is being filled in: that takes it.
+    func testWhatIsSharedOpensAFormUnlessOneStands() async throws {
+        let model = model()
+        let form = UUID()
+        model.forms.opened(form, FormDrafts.newAgent) { nil }
+        model.shared = []
+        model.sharedProject = "shop"
+        model.openShared()
+        XCTAssertNil(model.newAgentAsk)
+        // One being sent takes nothing more, and nothing is lost.
+        let going = model.forms.send(FormDrafts.newAgent)
+        XCTAssertFalse(model.forms.takes(FormDrafts.newAgent))
+        model.forms.settle(going, taken: true)
+        model.openShared()
+        XCTAssertEqual(model.newAgentAsk?.project, "shop")
+        XCTAssertNotNil(model.shared)
+        // However long that one takes to come up, it is not closed for another.
+        model.forms.closed(form)
+        model.forms.letStanding()
+        let closings = model.coverings
+        model.openShared()
+        XCTAssertEqual(model.coverings, closings)
     }
 
     /// New agent in team: `in_team` names the manager's chat, and the new chat
@@ -3515,7 +3722,8 @@ final class AppModelTests: XCTestCase {
         let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
         XCTAssertTrue(invalid.canUntrust)
         XCTAssertFalse(invalid.canTrust)
-        await model.startDeclared(folder: shop.folder, id: "images")
+        await model.startDeclared(
+            WireDeclared(folder: shop.folder, worker: nil, id: "images", paused: false, idle_stopped: false, failed: "crash_loop"))
         let after = try XCTUnwrap(model.projectFiles.files(in: "shop").first)
         XCTAssertEqual(after.pending.map(\.id), ["weekly-digest"])
         XCTAssertEqual(after.agents.map(\.state), [.running, .paused, .starting, .starting])
@@ -3692,7 +3900,8 @@ extension AppModel {
     @discardableResult
     func startAgent(
         in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
-        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "", inTeam: String? = nil
+        members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "", inTeam: String? = nil,
+        attachments: [OutgoingAttachment] = []
     ) async -> Bool {
         var known = newAgentKnown
         known.projects = [project]
@@ -3702,7 +3911,7 @@ extension AppModel {
         if let provider { form.pick(provider: provider) }
         form.agentPick = pick
         form.teamPick = team
-        return await startAgent(form.create, manager: manager, members: members, task: task, prompt: prompt, inTeam: inTeam)
+        return await startAgent(form.create, manager: manager, members: members, task: task, prompt: prompt, attachments: attachments, inTeam: inTeam)
     }
 }
 
@@ -3854,7 +4063,7 @@ extension AppModelTests {
         XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.text == "Lost on the way" } == true)
         XCTAssertEqual(model.state.messages["t-running"]?.count ?? 0, before)
         XCTAssertEqual(model.toast?.isError, true)
-        XCTAssertEqual(model.toast?.text, workerUnreachableNote(name: "vm", direct: true))
+        XCTAssertEqual(model.toast?.text, workerUnreachableNote(name: "vm", cutOff: "desk"))
     }
 
     /// Back on a coordinator that names no chat's `fleet_key` until its worker lists them again,
@@ -3881,6 +4090,133 @@ extension AppModelTests {
         XCTAssertTrue(named)
         XCTAssertEqual(model.path, [.topic("t-thinking")])
         XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
+    }
+
+    /// A send unanswered as its coordinator goes: the worker that serves next never had
+    /// it, so it is not sent there and waits as not confirmed.
+    func testASendAnotherServerNeverHadIsNotConfirmedAndNotSentAgain() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockSocket.cutSends = [.taken]
+        model.send(text: "cut as the coordinator went", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "cut as the coordinator went" }?.clientId)
+        let went = await wait { self.sends(client).count == 1 }
+        MockFleet.setDown(true)
+        XCTAssertTrue(went)
+        let failed = await wait { model.direct?.name == "desk" && model.isOnline && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(failed)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertEqual(sends(client).count, 1, "never sent to desk")
+        // Sent again it may run twice, so its mark and its menu ask first, in those words.
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(model.sendAgainNote(message), AppModel.words.againTwice)
+    }
+
+    /// A message that waits for a link reads as not confirmed once the app moves to desk, and is only
+    /// then written there. Back on the coordinator, which never had it, it may run twice.
+    func testASendThatWaitedForItsLinkKeepsTheServerItWentTo() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        // Twice: written before the move is seen, it goes once more to desk.
+        MockSocket.cutSends = [.unheard, .unheard]
+        model.send(text: "waited for a link", topic: "t-thinking")
+        let client = try XCTUnwrap(model.state.messages["t-thinking"]?.last { $0.text == "waited for a link" }?.clientId)
+        let went = await wait { !self.sends(client).isEmpty && self.owned(model, client, in: "t-thinking").first?.delivery == .failed }
+        XCTAssertTrue(went, "written to desk, which never answers")
+        MockSocket.cutSends = []
+        MockFleet.setDown(false)
+        let back = await wait { model.direct == nil && model.isOnline }
+        XCTAssertTrue(back)
+        let message = try XCTUnwrap(owned(model, client, in: "t-thinking").first)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+    }
+
+    /// The same, back on a coordinator that names no chat's `fleet_key` yet: its snapshot sets the
+    /// chat's messages aside before the send fails, and it still comes back as not confirmed.
+    func testASendSetAsideWithItsChatComesBackNotConfirmed() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = await fleetModel()
+        MockFleet.lateKeys = true
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.state.topics["t-thinking"] != nil }
+        XCTAssertTrue(direct)
+        // Desk names this chat by another id than the coordinator will, as on a real fleet.
+        let aside = "t-desk-plan"
+        guard case .object(var topic) = MockSocket.topic(aside, "Plan", "idle", group: "g-mux") else { return XCTFail("a topic") }
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let listed = await wait { model.state.topics[aside]?.fleetKey == "fleet-\(aside)" }
+        XCTAssertTrue(listed)
+        MockFleet.setDown(false)
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "cut as desk went", topic: aside)
+        let client = try XCTUnwrap(model.state.messages[aside]?.last { $0.text == "cut as desk went" }?.clientId)
+        // By way of vm, whose snapshot leaves the chat out as well: once the coordinator answers, the
+        // app says it is back while it is still on vm, and only then connects.
+        let back = await wait {
+            self.sends(client).count == 1 && model.direct == nil && self.connection(of: model) != nil && model.isOnline
+                && model.state.topics[aside] == nil
+        }
+        XCTAssertTrue(back, "on the coordinator, which names no key yet")
+        XCTAssertNil(model.state.messages[aside], "set aside")
+        topic["id"] = "t-named-late"
+        topic["fleet_key"] = .string("fleet-\(aside)")
+        try XCTUnwrap(connection(of: model)).event(["type": "topic", "topic": .object(topic)])
+        let named = await wait { model.state.topics["t-named-late"] != nil }
+        XCTAssertTrue(named, "the coordinator's event reached this model")
+        let message = try XCTUnwrap(owned(model, client, in: "t-named-late").first, "the chat took back what was set aside")
+        XCTAssertEqual(message.delivery, .failed)
+        XCTAssertEqual(message.error, ChatState.unconfirmed)
+        XCTAssertTrue(model.mayRunTwice(message))
+        XCTAssertEqual(sends(client).count, 1, "never sent to the coordinator")
+    }
+
+    /// Marks sent from a page as its server went may have arrived: the page hears that, and keeps
+    /// its drafts without offering them as refused.
+    func testPageMarksAnotherServerNeverHadAreUnknownToTheirPage() async throws {
+        defer { MockSocket.diffThreads = [:] }
+        let model = await fleetModel()
+        // The coordinator takes them, and its answer goes nowhere: this connection says no more.
+        MockSocket.generation += 1
+        let mark = WirePageMark(
+            number: 1, plugin: "diff", page: "change-\(MockSocket.diffChange)", node: "f:0", line: nil, end_line: nil, note: "Cap it at 30 s")
+        let client = model.postPageMarks([mark], shown: [], text: "Fix these", topic: "t-thinking")
+        let taken = { MockSocket.pageMarkSends.filter { $0["client_id"].string == client }.count }
+        let went = await wait { taken() == 1 }
+        XCTAssertTrue(went)
+        MockFleet.setDown(true)
+        let outcome = await model.outcome(of: client)
+        XCTAssertEqual(outcome, .uncertain(AppModel.sendDropped))
+        XCTAssertEqual(taken(), 1, "never sent to desk")
+    }
+
+    /// What was on its way as the owner unpaired never goes to the next server paired.
+    func testNothingOnItsWayGoesToTheNextServerPaired() async throws {
+        defer { MockSocket.cutSends = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "for the first server", topic: "t-running")
+        let client = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the first server" }?.clientId)
+        let cut = await wait { self.sends(client).count == 1 }
+        XCTAssertTrue(cut)
+        model.unpair()
+        XCTAssertTrue(model.unanswered.isEmpty)
+        XCTAssertTrue(model.unansweredRequests.isEmpty)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.isOnline && model.state.topics["t-running"] != nil }
+        XCTAssertTrue(paired)
+        // One sent now is heard after whatever the link sent as it came up.
+        model.send(text: "for the next one", topic: "t-running")
+        let next = try XCTUnwrap(model.state.messages["t-running"]?.last { $0.text == "for the next one" }?.clientId)
+        let heard = await wait { self.sends(next).count == 1 }
+        XCTAssertTrue(heard)
+        XCTAssertEqual(sends(client).count, 1)
     }
 
     /// The size a view draws at, as it would take it with all the room it wants.
@@ -3954,10 +4290,9 @@ extension AppModelTests {
         MockFleet.setDown(true)
         let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) != nil }
         XCTAssertTrue(direct, "direct to desk")
-        XCTAssertTrue(model.unreachableDirect)
         let away = try XCTUnwrap(model.state.topics["t-running"])
         XCTAssertEqual(model.unreachableWorker(away)?.name, "vm")
-        XCTAssertTrue(workerUnreachableNote(name: "vm", direct: true).hasPrefix("vm can't be reached while the coordinator is down."))
+        XCTAssertTrue(model.unreachableNote("vm").hasPrefix("vm can't be reached: desk isn't linked to the coordinator."))
         XCTAssertEqual(model.place(of: try XCTUnwrap(model.state.topics["t-thinking"]))?.short, "desk")
         XCTAssertFalse(menu(away).contains(.terminal))
         XCTAssertFalse(menu(away).contains(.stop))
@@ -3965,17 +4300,137 @@ extension AppModelTests {
         MockFleet.setDown(false)
         let back = await wait { model.direct == nil && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) == nil }
         XCTAssertTrue(back, "back on the coordinator")
-        // Desk's own snapshot named no fleet, so its workers went; the coordinator's names them again.
+        // Desk's own snapshot named both unlinked; the coordinator's names them again.
         let marked = await wait { Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }) == ["desk", "vm"] }
         XCTAssertTrue(marked, "both workers marked again")
     }
 
+    /// A picture `side` pixels square, base64.
+    private static func picture(_ side: CGFloat, jpeg: Bool = false) -> String {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { $0.cgContext.fillEllipse(in: $0.format.bounds) }
+        return ((jpeg ? image.jpegData(compressionQuality: 1) : image.pngData()) ?? Data()).base64EncodedString()
+    }
+
+    private static let acme: JSON = ["kind": "acme", "name": "Acme run", "glyph": "A", "svg": "<svg/>", "png": .string(picture(96))]
+
+    /// A chat on a run says the run's name behind its kind's mark, from the workers list, and a new agent's form knows it
+    /// for one.
+    func testAChatOnARunCarriesItsNameAndItsKindsMark() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-running")
+        XCTAssertEqual(feed.place.first, PlacePart(kind: .host, text: "vm"))
+        guard case .object(var vm) = MockFleet.other else { return XCTFail("no worker vm") }
+        vm["run"] = Self.acme
+        MockFleet.pushWorkers([MockFleet.worker, .object(vm)])
+        let marked = await wait { feed.place.first?.run?.kind == "acme" }
+        XCTAssertTrue(marked)
+        XCTAssertEqual(feed.place.first?.text, "vm")
+        XCTAssertNil(model.feed("t-thinking").place.first?.run, "desk is no run")
+        XCTAssertEqual(model.newAgentKnown.runWorkers, ["vm"])
+        MockFleet.toldWorkers()
+        let plain = await wait { feed.place.first?.run == nil }
+        XCTAssertTrue(plain)
+    }
+
+    /// While its run is made a chat says where its agent will run, not where it was asked for, and the step it is at; failed,
+    /// it says why with Retry and keeps the run's name.
+    func testAStartNamesItsRunAndTheStepItIsAt() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        XCTAssertEqual(feed.place.first?.text, "desk")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        func tell(_ state: JSON, _ start: [String: JSON]) {
+            var start = start
+            (start["since_ms"], start["run"]) = (.number(MockSocket.nowMs()), Self.acme)
+            (topic["state"], topic["start"]) = (state, .object(start))
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        let steps: JSON = ["create", "enroll", "linked"]
+        tell("starting", ["phase": "launching", "step": "create", "steps": steps])
+        let asked = await wait { feed.place.first?.text == "Acme run" }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+        XCTAssertEqual(feed.start?.view().title, "Starting the Acme run…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 1 of 3")
+        tell("starting", ["phase": "launching", "step": "enroll", "steps": steps, "place": "acme-login"])
+        let named = await wait { feed.place.first?.text == "acme-login" }
+        XCTAssertTrue(named)
+        XCTAssertEqual(feed.start?.view().title, "Waiting for acme-login…")
+        XCTAssertEqual(feed.start?.view().detail, "Step 2 of 3")
+        tell("exited", ["phase": "failed", "place": "acme-login", "reason": "acme-login ended before its worker linked", "retry": true])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(feed.start?.view().detail, "acme-login ended before its worker linked")
+        XCTAssertEqual(feed.start?.view().retry, true)
+        XCTAssertEqual(feed.place.first?.text, "acme-login")
+        XCTAssertEqual(feed.place.first?.run?.kind, "acme")
+    }
+
+    /// A chat whose start is under way or failed keeps its host's menu in its info where it names that worker, and none
+    /// where it will run on another; its sandbox has no state until the server says one.
+    func testAStartingChatsInfoKeepsItsHostsMenuAndClaimsNoSandboxState() async throws {
+        let model = await fleetModel()
+        let feed = model.feed("t-thinking")
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var topic) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-thinking" }) else {
+            return XCTFail("no such chat")
+        }
+        topic["sandbox"] = nil
+        func tell(_ state: JSON, _ start: JSON) {
+            (topic["state"], topic["start"]) = (state, start)
+            socket.event(["type": "topic", "topic": .object(topic)])
+        }
+        func menu() throws -> Bool { model.names(try XCTUnwrap(feed.place.first { $0.kind == .host }), try XCTUnwrap(feed.topic)) }
+        let since: JSON = .number(MockSocket.nowMs())
+        tell("starting", ["phase": "launching", "step": "create", "place": "desk/shop-box", "since_ms": since])
+        let making = await wait { feed.place.map(\.text).starts(with: ["desk", "shop-box"]) }
+        XCTAssertTrue(making)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("exited", ["phase": "failed", "place": "desk/shop-box", "reason": "No room", "retry": true, "since_ms": since])
+        let failed = await wait { feed.start?.view().failed == true }
+        XCTAssertTrue(failed)
+        XCTAssertNil(model.sandboxState(try XCTUnwrap(feed.topic)))
+        XCTAssertTrue(try menu())
+        tell("starting", ["phase": "launching", "step": "create", "place": "vm", "since_ms": since])
+        let elsewhere = await wait { feed.place.first?.text == "vm" }
+        XCTAssertTrue(elsewhere)
+        XCTAssertFalse(try menu(), "it would hold desk's agents")
+        topic["sandbox"] = ["name": "shop-box", "state": "running"]
+        topic["start"] = nil
+        socket.event(["type": "topic", "topic": .object(topic)])
+        let runs = await wait { feed.place.first?.text == "desk" }
+        XCTAssertTrue(runs)
+        XCTAssertEqual(model.sandboxState(try XCTUnwrap(feed.topic)), "running")
+        XCTAssertTrue(try menu())
+    }
+
+    /// A run's mark is drawn only from a PNG of a mark's size: nothing else a plugin sends is read as a picture.
+    func testARunsMarkIsAPngOfAMarksSize() {
+        func drawn(_ png: String) -> Bool {
+            RunMark.image(WireRunKind(kind: "acme", name: "Acme run", glyph: "A", svg: "<svg/>", png: png)) != nil
+        }
+        XCTAssertTrue(drawn(Self.picture(96)))
+        XCTAssertFalse(drawn(""))
+        XCTAssertFalse(drawn("not base64"))
+        XCTAssertFalse(drawn(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>".utf8).base64EncodedString()))
+        XCTAssertFalse(drawn(Self.picture(96, jpeg: true)))
+        XCTAssertFalse(drawn(Self.picture(300)))
+    }
+
     /// Paired with worker desk (`self_worker`), the app never moves to another worker, even
-    /// while desk is down, and vm's chats stay listed but read-only: no send, no answer.
-    func testAWorkersPairingNeverFallsBackAndReadsOtherWorkersChatsReadOnly() async throws {
+    /// while desk is down. vm's chats take input while the coordinator hears it, and once it
+    /// does not, they are read-only: no send, no answer.
+    func testAWorkersPairingNeverFallsBackAndReachesOtherWorkersChats() async throws {
         MockFleet.pairedWorker = true
         addTeardownBlock { @MainActor in
             MockFleet.pairedWorker = false
+            MockFleet.vmLinked = true
             UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
             UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
         }
@@ -3983,9 +4438,19 @@ extension AppModelTests {
         let paired = await wait { model.pairedWorker == "00112233aabbccdd" }
         XCTAssertTrue(paired)
         let running = try XCTUnwrap(model.state.topics["t-running"])
+        XCTAssertNil(model.unreachableWorker(running), "vm's chat takes input through desk")
+        let sent = model.state.messages["t-running"]?.count ?? 0
+        model.send(text: "Through desk", topic: "t-running")
+        XCTAssertGreaterThan(model.state.messages["t-running"]?.count ?? 0, sent)
+        XCTAssertNil(model.toast)
+
+        MockFleet.setVmLinked(false)
+        let away = await wait { model.unreachableWorker(model.state.topics["t-running"]) != nil }
+        XCTAssertTrue(away)
         XCTAssertEqual(model.unreachableWorker(running)?.name, "vm")
         XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]), "desk's own chats take input")
-        XCTAssertEqual(model.unreachableNote("vm"), "vm can't be reached from here, so this chat is read-only.")
+        let note = workerUnreachableNote(name: "vm", cutOff: nil)
+        XCTAssertEqual(model.unreachableNote("vm"), note)
         XCTAssertEqual(model.place(of: running)?.full, "vm")
         XCTAssertEqual(model.place(of: running)?.icon, "apple")
         XCTAssertEqual(model.workerIcon("8899aabbccddeeff"), "apple")
@@ -3994,7 +4459,7 @@ extension AppModelTests {
         let before = model.state.messages["t-running"]?.count ?? 0
         model.send(text: "Not from here", topic: "t-running")
         XCTAssertEqual(model.state.messages["t-running"]?.count ?? 0, before)
-        XCTAssertEqual(model.toast?.text, "vm can't be reached from here, so this chat is read-only.")
+        XCTAssertEqual(model.toast?.text, note)
         model.toast = nil
         let message = Message(id: "m-ask", topic: "t-running", from: .agent, ts: 1, kind: .text, text: "Which?")
         model.press(Choice(text: "Yes", data: "y"), on: message)
@@ -4002,7 +4467,7 @@ extension AppModelTests {
         model.toast = nil
         let cleared = await model.queue("clear", topic: "t-running")
         XCTAssertFalse(cleared, "its queue is shown, never changed")
-        XCTAssertEqual(model.toast?.text, "vm can't be reached from here, so this chat is read-only.")
+        XCTAssertEqual(model.toast?.text, note)
 
         // Desk goes down: the app waits for it, never moving to another worker.
         MockFleet.setDown(true)
@@ -4092,8 +4557,7 @@ extension AppModelTests {
         let off = await wait { model.unreachableWorker(model.state.topics["t-running"]) != nil }
         XCTAssertTrue(off)
         XCTAssertNil(model.direct)
-        XCTAssertFalse(model.unreachableDirect)
-        XCTAssertTrue(workerUnreachableNote(name: "vm", direct: false).hasPrefix("vm isn't linked to the coordinator"))
+        XCTAssertTrue(model.unreachableNote("vm").hasPrefix("vm isn't linked to the coordinator"))
         XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]))
         MockFleet.setVmLinked(true)
         let on = await wait { model.unreachableWorker(model.state.topics["t-running"]) == nil }
@@ -4677,9 +5141,8 @@ extension AppModelTests {
         let edge = try XCTUnwrap(shop.place("edge"))
         XCTAssertFalse(shop.view(edge).starts)
         XCTAssertEqual(shop.view(edge).note, "edge is unreachable")
-        let groups = ProjectPlace.groups(shop.places)
-        let sandbox = try XCTUnwrap(groups.sandboxes.first)
-        XCTAssertEqual(shop.view(sandbox).note, "Makes a sandbox for shop first")
+        let sandbox = try XCTUnwrap(shop.placeViews.first(where: \.sandbox))
+        XCTAssertEqual(sandbox.note, "Makes a sandbox for shop first")
     }
 
     func testHomeListingFreezesWhileCoveredWithoutExtraRedraws() async throws {
@@ -4786,6 +5249,68 @@ extension AppModelTests {
         model.setForeground(false)
     }
 
+    /// The scene passes inactive on its way back from the background: the time away still counts, and the link left
+    /// is replaced. A look at the notifications, inactive alone, leaves the link as it is.
+    func testBackFromTheBackgroundTheLinkIsReplaced() async throws {
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer { AppModel.freshLink = fresh }
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        XCTAssertNil(model.backgrounded)
+        model.sceneChanged(.active)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        XCTAssertNotNil(model.backgrounded)
+        XCTAssertEqual(model.onlineCount, before)
+        let left = Date().addingTimeInterval(-60)
+        model.backgrounded = left
+        model.sceneChanged(.inactive)
+        XCTAssertEqual(model.backgrounded, left)
+        model.sceneChanged(.active)
+        XCTAssertNil(model.backgrounded)
+        let replaced = await wait { model.onlineCount == before + 1 && model.isOnline }
+        XCTAssertTrue(replaced)
+        model.setForeground(false)
+    }
+
+    /// A call goes on while the phone is locked, on the app's own link: back on screen the link answers a ping
+    /// and stays, and the call with it.
+    func testBackDuringACallTheLinkAndTheCallStay() async throws {
+        MockVoiceCall.on = true
+        let fresh = AppModel.freshLink
+        AppModel.freshLink = 0
+        defer {
+            MockVoiceCall.on = false
+            AppModel.freshLink = fresh
+        }
+        let model = model()
+        model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
+        model.openVoice(topic: "t-coach")
+        model.start()
+        let talks = await wait { model.voiceCall != nil && model.isOnline && model.offersKnown }
+        XCTAssertTrue(talks)
+        let call = try XCTUnwrap(model.voiceCall)
+        let before = model.onlineCount
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.background)
+        model.backgrounded = Date().addingTimeInterval(-60)
+        model.sceneChanged(.inactive)
+        model.sceneChanged(.active)
+        XCTAssertFalse(model.offersKnown)
+        let checked = await wait { model.offersKnown }
+        XCTAssertTrue(checked)
+        XCTAssertEqual(model.onlineCount, before)
+        XCTAssertTrue(model.voiceCall === call)
+        model.endVoiceMode()
+        model.endVoiceCall()
+        model.setForeground(false)
+    }
+
     func testColdLaunchStartsPresenceRenewalWhenOnline() async throws {
         let model = model()
         model.presenceRenewalInterval = .milliseconds(50)
@@ -4843,10 +5368,226 @@ extension AppModelTests {
         XCTAssertTrue(model.path.isEmpty)
         model.tab = .inbox
         model.path = [.history]
-        model.perform(.editPins)
+        model.perform(.pins)
         XCTAssertEqual(model.homeAction, .editPins)
         XCTAssertTrue(model.path.isEmpty)
         XCTAssertEqual(model.tab, .inbox)
+    }
+
+    func testTheBarIsKeptAsTheOwnerArrangedIt() {
+        var bar = BarLayout()
+        XCTAssertEqual(bar.stored, "inbox,tasks,voice,more")
+        bar.remove(.tasks)
+        bar.remove(.more)
+        XCTAssertTrue(bar.shows(.more), "More always stays")
+        bar.add(.plugin("dashboard/overview"))
+        bar.add(.plugin("odd/a,b%"))
+        XCTAssertEqual(bar.shown, [.inbox, .voice, .plugin("dashboard/overview"), .plugin("odd/a,b%"), .more], "added before More")
+        // With no Voice on offer the screen leaves it out; it keeps its slot.
+        bar.move([.inbox, .plugin("dashboard/overview"), .plugin("odd/a,b%"), .more], from: [3], to: 0)
+        XCTAssertEqual(bar.shown, [.more, .voice, .inbox, .plugin("dashboard/overview"), .plugin("odd/a,b%")])
+        XCTAssertEqual(BarLayout(stored: bar.stored), bar)
+        bar.add(.history)
+        XCTAssertEqual(bar.shown.last, .history, "More is not last: added at the end")
+        XCTAssertEqual(BarLayout(stored: ""), BarLayout())
+        XCTAssertEqual(BarLayout(stored: "nowhere,tasks,tasks").shown, [.tasks, .more])
+        for place in HomeTabID.leading + HomeTabID.trailing + [.more, .plugin("a/b")] { XCTAssertEqual(HomeTabID(name: place.name), place) }
+    }
+
+    func testTheBarHoldsWhatIsShownOfferedAndOnScreen() {
+        var bar = BarLayout()
+        let few: (HomeTabID) -> Bool = { ![.tasks, .voice].contains($0) }
+        XCTAssertEqual(bar.places(offered: few), [.inbox, .more], "the server offers no tasks or voice")
+        bar.remove(.inbox)
+        XCTAssertEqual(bar.places(offered: few), [.more])
+        XCTAssertEqual(bar.places(on: .inbox, offered: few), [.inbox, .more], "a chat opened by a push marks where it is")
+        XCTAssertEqual(bar.places(on: .tasks, offered: few), [.tasks, .more], "no longer offered, it stays until left")
+        XCTAssertEqual(bar.places(on: .settings, offered: few), [.settings, .more])
+        XCTAssertEqual(bar.start { _ in true }, .tasks)
+        XCTAssertEqual(bar.start { _ in false }, .more)
+        XCTAssertEqual(BarLayout().start { _ in true }, .inbox)
+    }
+
+    /// An iPhone gives a sixth tab a More of its own: never more than five, whatever is on screen or comes back on offer.
+    func testTheBarNeverHoldsMoreThanFive() {
+        var bar = BarLayout(stored: "schedules,history,tasks,more,settings")
+        XCTAssertEqual(bar.places { _ in true }, [.schedules, .history, .tasks, .more, .settings])
+        XCTAssertEqual(bar.places(on: .inbox) { _ in true }, [.schedules, .history, .tasks, .more, .inbox], "Inbox stands in the last one's place")
+        XCTAssertEqual(bar.places(on: .settings) { _ in true }.count, 5)
+        bar.add(.plugin("a/b"))
+        XCTAssertEqual(bar.places { _ in true }, [.schedules, .history, .tasks, .more, .settings])
+        XCTAssertEqual(bar.places(on: .plugin("a/b")) { _ in true }, [.schedules, .history, .tasks, .more, .plugin("a/b")])
+        XCTAssertEqual(bar.places(on: .schedules) { $0 != .schedules }, [.history, .tasks, .more, .settings, .schedules], "one the server stopped offering")
+    }
+
+    /// What More lists goes on the bar, a plugin's page too, and what stands there More leaves out.
+    func testWhatMoreListsGoesOnTheBar() async throws {
+        let model = model()
+        model.start()
+        let listed = await wait { model.navKnown && model.synced && model.homeListing.personalHub && model.homeListing.transcription }
+        XCTAssertTrue(listed)
+        let overview = HomeTabID.plugin("dashboard/overview")
+        XCTAssertEqual(
+            model.morePlaces.filter { if case .plugin = $0 { false } else { true } },
+            [.calendar, .schedules, .history, .pins, .command, .settings])
+        XCTAssertEqual(model.morePlaces.filter { if case .plugin = $0 { true } else { false } }, model.uiSlot("nav").map { .plugin($0.id) })
+        XCTAssertTrue(model.morePlaces.contains(overview))
+        XCTAssertEqual([.voice, .pins, .command, .schedules, overview].map(model.acts), [true, true, true, false, false])
+        model.bar.add(overview)
+        XCTAssertEqual(model.barPlaces(), [.inbox, .tasks, .voice, overview, .more])
+        XCTAssertFalse(model.morePlaces.contains(overview))
+        XCTAssertEqual(model.title(overview), "Overview")
+        // Over the five, it stays in More.
+        model.bar.add(.schedules)
+        XCTAssertTrue(model.barPlaces().count == 5 && model.morePlaces.contains(.schedules))
+        model.bar.remove(.schedules)
+
+        // Calendar from More opens every task's, not a project's left open on Tasks.
+        model.tab = .tasks
+        model.push(.projectTasks("shop"))
+        model.tab = .more
+        model.perform(.calendar)
+        UserDefaults.standard.removeObject(forKey: "tasksCalendar")
+        XCTAssertEqual(model.tab, .tasks)
+        XCTAssertTrue(model.stacks.isEmpty)
+
+        // A screen opened from a place on the bar stays there; a chat opens on Inbox.
+        model.tab = overview
+        model.push(.schedules)
+        XCTAssertEqual(model.tab, overview)
+        XCTAssertEqual(model.stacks, [overview: [.schedules]])
+        model.push(.topic("t-coach"))
+        XCTAssertEqual(model.tab, .inbox)
+
+        // The next launch starts there and draws it before the server says anything.
+        model.bar.remove(.inbox)
+        let next = self.model()
+        XCTAssertEqual(next.tab, overview)
+        XCTAssertTrue(next.barPlaces().contains(overview))
+        XCTAssertTrue(BarLayout.most > next.barPlaces().count && next.allPlaces.contains(overview))
+        // A server still starting lists no plugin yet.
+        next.takeUi(["type": "ui", "contributions": []])
+        XCTAssertTrue(next.barPlaces().contains(overview))
+        XCTAssertFalse(NavPage.kept().isEmpty)
+        XCTAssertEqual(next.title(overview), "Overview")
+        XCTAssertEqual(next.route(overview), .plugin(plugin: "dashboard", page: "overview"))
+        // The plugin went: its tab stays until left.
+        next.takeUi(["type": "ui", "contributions": [["plugin": "p", "id": "q", "slot": "nav", "label": "Q", "on": ["page": "r"]]]])
+        XCTAssertFalse(next.barPlaces().contains(overview))
+        XCTAssertTrue(next.tabs.contains { $0.place == overview && $0.id == overview })
+        XCTAssertEqual(next.title(overview), "Overview")
+        // Another server's app starts afresh.
+        next.push(.schedules)
+        next.unpair()
+        XCTAssertEqual(next.tab, .more)
+        XCTAssertTrue(next.stacks.isEmpty && next.navPages.isEmpty)
+    }
+
+    /// The tab on screen keeps its identity whatever changes on the bar, and no two share one: a new identity draws its
+    /// screen again, or blank.
+    func testTheTabOnScreenKeepsItsPlaceAsTheBarChanges() {
+        let model = model()
+        func ids() -> [HomeTabID] { model.tabs.map(\.id) }
+        func places() -> [HomeTabID] { model.tabs.map(\.place) }
+        model.bar = BarLayout(stored: "pins,schedules,history,settings,more")
+        model.tab = .settings
+        // Settings leaves the bar while it shows, and another takes its room.
+        model.bar.remove(.settings)
+        XCTAssertEqual(ids(), [.pins, .schedules, .history, .settings, .more])
+        model.takeUi(["type": "ui", "contributions": [["plugin": "p", "id": "q", "slot": "nav", "label": "Q", "on": ["page": "r"]]]])
+        model.bar.add(.plugin("p/q"))
+        XCTAssertEqual(places(), [.pins, .schedules, .history, .settings, .more])
+        XCTAssertEqual(ids(), places())
+        model.tab = .more
+        XCTAssertEqual(places(), [.pins, .schedules, .history, .plugin("p/q"), .more])
+        XCTAssertEqual(ids(), places())
+        // Inbox takes the last one's place, and holds it as another goes and comes.
+        model.tab = .inbox
+        XCTAssertEqual(places(), [.pins, .schedules, .history, .inbox, .more])
+        XCTAssertEqual(ids(), [.pins, .schedules, .history, .plugin("p/q"), .more])
+        model.bar.remove(.pins)
+        XCTAssertEqual(places(), [.schedules, .history, .inbox, .more])
+        XCTAssertEqual(ids(), [.schedules, .history, .plugin("p/q"), .more])
+        model.bar.add(.inbox)
+        XCTAssertEqual(places(), [.schedules, .history, .inbox, .more])
+        XCTAssertEqual(ids(), [.schedules, .history, .plugin("p/q"), .more])
+        // An action's moment moves nothing.
+        model.tab = .pins
+        XCTAssertEqual(places(), [.schedules, .history, .inbox, .more])
+        model.tab = .inbox
+        XCTAssertEqual(ids(), [.schedules, .history, .plugin("p/q"), .more])
+        model.tab = .schedules
+        XCTAssertEqual(places(), [.schedules, .history, .plugin("p/q"), .inbox, .more])
+        XCTAssertEqual(ids(), places())
+        // From one off the bar straight to another, the tab stays and shows the next.
+        model.bar = BarLayout(stored: "pins,schedules,history,settings,more")
+        model.tab = .settings
+        model.bar.remove(.settings)
+        model.bar.add(.plugin("p/q"))
+        model.tab = .inbox
+        XCTAssertEqual(places(), [.pins, .schedules, .history, .inbox, .more])
+        XCTAssertEqual(model.shownTab, ShownTab(place: .inbox, id: .settings))
+        XCTAssertEqual(ids(), [.pins, .schedules, .history, .settings, .more])
+    }
+
+    /// A screen open on a tab follows the window as it widens, and is on its tab again as it narrows.
+    func testATabsScreenIsKeptAcrossTheLayouts() {
+        let model = model()
+        model.tab = .tasks
+        model.push(.project("shop"))
+        XCTAssertEqual(model.onScreen, .project("shop"))
+        model.wide = true
+        model.renamedProject(from: "shop", to: "store")
+        XCTAssertEqual(model.selection, .project("store"))
+        model.wide = false
+        XCTAssertEqual(model.tab, .tasks)
+        XCTAssertEqual(model.stacks, [.tasks: [.project("store")]])
+        XCTAssertTrue(model.path.isEmpty)
+    }
+
+    /// Beside a chat a place on the bar opens in the detail, and Calendar opens Tasks in its calendar.
+    func testAPlaceOpensBesideTheListOnAWideScreen() {
+        let model = model()
+        model.wide = true
+        model.perform(.schedules)
+        XCTAssertEqual(model.selection, .schedules)
+        model.takeUi(["type": "ui", "contributions": [["plugin": "p", "id": "q", "slot": "nav", "label": "Q", "on": ["page": "r"]]]])
+        model.perform(.plugin("p/q"))
+        XCTAssertEqual(model.selection, .plugin(plugin: "p", page: "r"))
+        model.perform(.calendar)
+        XCTAssertEqual(model.selection, .tasks)
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "tasksCalendar"))
+        UserDefaults.standard.removeObject(forKey: "tasksCalendar")
+        XCTAssertFalse(model.morePlaces.contains(.inbox))
+    }
+
+    func testAPlaceOffTheBarOpensFromMore() {
+        let model = model()
+        model.bar.remove(.inbox)
+        model.bar.remove(.tasks)
+        model.tab = .more
+        UserDefaults.standard.set(true, forKey: "tasksCalendar")
+        model.perform(.tasks)
+        XCTAssertEqual(model.morePath, [.tasks])
+        XCTAssertEqual(model.tab, .more)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: "tasksCalendar"), "Tasks opens in its list")
+        model.morePath = []
+        model.perform(.calendar)
+        XCTAssertEqual(model.morePath, [.tasks])
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "tasksCalendar"))
+        UserDefaults.standard.removeObject(forKey: "tasksCalendar")
+        model.path = [.history]
+        model.perform(.inbox)
+        XCTAssertEqual(model.tab, .inbox)
+        XCTAssertTrue(model.path.isEmpty, "Inbox opens on its list")
+        // A chat open beside the list stays on screen as the window narrows.
+        model.tab = .more
+        model.wide = true
+        model.selection = .history
+        model.wide = false
+        XCTAssertEqual(model.path, [.history])
+        XCTAssertEqual(model.tab, .inbox)
+        XCTAssertEqual(self.model().tab, .more, "a launch with Inbox off the bar starts elsewhere")
     }
 
     func testASectionStaysAsTheOwnerFoldedIt() {
@@ -4913,5 +5654,114 @@ extension AppModelTests {
         for section in layout.tree.sections {
             XCTAssertEqual(model.summaries[section.title]?.chats.count, section.topics.count, section.title)
         }
+    }
+}
+
+extension AppModelTests {
+    /// A new agent's chat opens before the agent is bound: its model comes without leaving the chat.
+    func testANewChatsModelIsReadAgainAsTheAgentIsBound() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        var info = Topic(id: "t-running", title: "New")
+        let unbound = ChatFacts.Moment(topic: info.id, info: info, running: true)
+        info.conversation = "hash"
+        XCTAssertNotEqual(unbound, ChatFacts.Moment(topic: info.id, info: info, running: true), "bound alone reads")
+
+        // Asked again while a read that fails is out: it goes once more.
+        MockSocket.unbound = [info.id: 1]
+        addTeardownBlock { @MainActor in MockSocket.unbound = [:] }
+        let facts = ChatFacts()
+        facts.read(model, topic: info.id)
+        facts.progressed(model, topic: info.id)
+        let read = await wait { facts.modelName != nil }
+        XCTAssertTrue(read)
+        XCTAssertEqual(MockSocket.unbound[info.id], 0)
+        // A tool call is progress too, off the feed of a running chat.
+        let working = model.state.topics.values.first { !$0.tools.isEmpty }
+        let feed = model.feed(try XCTUnwrap(working, "the mock has a chat at work").id)
+        XCTAssertNotNil(ChatFacts.Progress(feed).tool)
+    }
+
+    /// `/model` and `/effort` run no turn: the server's word that the choice changed reads it again.
+    func testAModelSwitchedByAMessageShowsByItself() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        addTeardownBlock { @MainActor in
+            MockSocket.agentChoices[topic] = nil
+            MockSocket.choiceMs[topic] = nil
+        }
+        func moment() -> ChatFacts.Moment { .init(topic: topic, info: model.state.topics[topic], running: false) }
+        let facts = ChatFacts()
+        facts.read(model, topic: topic)
+        let read = await wait { facts.modelName != nil }
+        XCTAssertTrue(read)
+        XCTAssertNotEqual(facts.modelName, "Sonnet 5")
+
+        // Each alone moves the moment the chips read at.
+        let first = moment()
+        model.send(text: "/model Sonnet 5", topic: topic)
+        let toldModel = await wait { moment() != first }
+        XCTAssertTrue(toldModel)
+        facts.read(model, topic: topic)
+        let newModel = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(newModel)
+
+        let second = moment()
+        model.send(text: "/effort low", topic: topic)
+        let toldEffort = await wait { moment() != second }
+        XCTAssertTrue(toldEffort)
+        facts.read(model, topic: topic)
+        let newEffort = await wait { facts.effort == "low" }
+        XCTAssertTrue(newEffort)
+    }
+
+    /// The chat's screen reads again by itself: as the server tells of a switch, and back online
+    /// after a read the connection took with it.
+    func testAReadLostToADisconnectIsRepeatedOnceOnline() async throws {
+        let paths = FakePaths()
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let topic = "t-lead"
+        let facts = ChatFacts()
+        struct Chat: View {
+            @Environment(AppModel.self) private var model
+            let facts: ChatFacts
+            let topic: String
+
+            var body: some View {
+                Color.clear.modifier(FactsReader(facts: facts, topic: topic, info: model.state.topics[topic], running: false))
+            }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 370, height: 400))
+        window.rootViewController = UIHostingController(rootView: Chat(facts: facts, topic: topic).environment(model))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            MockSocket.agentChoices[topic] = nil
+            MockSocket.choiceMs[topic] = nil
+            MockSocket.unanswered = [:]
+        }
+        let opened = await wait { facts.modelName != nil }
+        XCTAssertTrue(opened)
+        model.send(text: "/effort low", topic: topic)
+        let told = await wait { facts.effort == "low" }
+        XCTAssertTrue(told, "read as the server tells of it")
+
+        MockSocket.unanswered[topic] = 1
+        model.send(text: "/model Sonnet 5", topic: topic)
+        let lost = await wait { MockSocket.unanswered[topic] == 0 }
+        XCTAssertTrue(lost)
+        XCTAssertNotEqual(facts.modelName, "Sonnet 5")
+        let first = try XCTUnwrap(MockSocket.live)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        let back = await wait { MockSocket.live !== first && model.isOnline }
+        XCTAssertTrue(back)
+        let read = await wait { facts.modelName == "Sonnet 5" }
+        XCTAssertTrue(read)
     }
 }

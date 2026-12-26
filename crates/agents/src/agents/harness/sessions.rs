@@ -2,7 +2,7 @@
 use super::registry;
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
-use vendetta_harness::wire::{Located, SessionRef};
+use vendetta_harness::wire::{Located, SessionProcess, SessionRef};
 
 /// A history entry's working directory and transcript, from the transcript
 /// its harness finds for it. A harness whose transcript header holds the
@@ -58,6 +58,17 @@ pub fn locate(provider: &str, id: &str, hint: Option<&Path>) -> Result<Option<Lo
         .locate(&SessionRef {
             session_id: id.to_owned(),
             hint: hint.map(Path::to_path_buf),
+        })
+}
+
+/// Whether nothing of `provider`'s conversation `id` is saved, in its
+/// session folders or those of `pid`, a live process that ran it.
+pub fn unsaved(provider: &str, id: &str, pid: u32) -> Result<bool> {
+    crate::agents::harness_link::link(provider)?
+        .get()
+        .unsaved(&SessionProcess {
+            session_id: id.to_owned(),
+            pid,
         })
 }
 

@@ -500,9 +500,42 @@ pub fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
     conversation_deleted_in(&directory(), provider, session_id)
 }
 
+/// Whether the conversation this exact process ran was deleted in the last week.
+pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Result<bool> {
+    let agent = (boot.to_owned(), provider.to_owned(), pid, start.to_owned());
+    process_deleted_in(&directory(), &agent)
+}
+
 /// The transcript the history last recorded for this conversation, if any.
 pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
+}
+
+/// Whether nothing was ever saved of this conversation, so nothing resumes it:
+/// no record of it names a transcript, and its harness, whose transcript holds
+/// the folder a conversation resumes in (`transcript_cwd`), has no file named
+/// for it in its session folders or those of `pid`, the live process that ran
+/// it. Any doubt is `false`.
+pub fn never_saved(provider: &str, session_id: &str, pid: u32) -> bool {
+    never_saved_in(&directory(), provider, session_id, pid)
+}
+
+fn never_saved_in(dir: &Path, provider: &str, session_id: &str, pid: u32) -> bool {
+    let Some(provider) = vendetta_base::harnesses::id_of(provider)
+        .filter(|provider| crate::agents::harness::capabilities(provider).transcript_cwd)
+    else {
+        return false;
+    };
+    if !crate::agents::harness::safe_session_id(session_id) {
+        return false;
+    }
+    let before = unread();
+    session_file_in(dir, provider, session_id).is_none()
+        && unread() == before
+        && matches!(
+            crate::agents::harness::sessions::unsaved(provider, session_id, pid),
+            Ok(true)
+        )
 }
 
 fn session_file_in(dir: &Path, provider: &str, session_id: &str) -> Option<String> {
@@ -538,13 +571,23 @@ fn newest_of(
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
     Ok(!session_id.is_empty()
-        && deleted(dir)?.iter().any(|removed| {
-            removed.deleted_ms >= cutoff
-                && removed.agent.1 == provider
-                && removed.session_id == session_id
-        }))
+        && deleted_lately(dir, |removed| {
+            removed.agent.1 == provider && removed.session_id == session_id
+        })?)
+}
+
+fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
+    deleted_lately(dir, |removed| removed.agent == *agent)
+}
+
+/// Whether a deletion of the last week matches; older ones may still be on disk.
+fn deleted_lately(dir: &Path, matches: impl Fn(&Deleted) -> bool) -> Result<bool> {
+    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
+    let deleted = deleted(dir)?;
+    Ok(deleted
+        .iter()
+        .any(|removed| removed.deleted_ms >= cutoff && matches(removed)))
 }
 
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
@@ -1158,6 +1201,30 @@ fn own_session_file(
         })
         .max_by_key(|entry| entry.updated_ms)
         .map(|entry| PathBuf::from(entry.session_file))
+}
+
+/// The sessions the journals named for this process record it in.
+pub(crate) fn sessions_of(
+    boot: &str,
+    provider: &str,
+    pid: u32,
+    process_start: &str,
+) -> std::collections::BTreeSet<String> {
+    let suffix = format!("-{provider}-{pid}-{process_start}.json");
+    let named = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&suffix))
+    };
+    journal_files(&directory())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(path, _)| named(path))
+        .filter_map(|(path, _)| read_journal(&path))
+        .flatten()
+        .filter(|entry| entry.boot == boot && !entry.session_id.is_empty())
+        .map(|entry| entry.session_id)
+        .collect()
 }
 
 pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {

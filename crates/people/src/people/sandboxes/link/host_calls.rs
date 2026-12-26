@@ -1,19 +1,23 @@
 //! Host-served sandbox plugin commands, tools delivery reports, activity feed,
 //! and sandbox agent notes.
 
-use super::{Link, Links};
+use super::{Lease, Link, Links, conn::Conn};
 use crate::people::sandboxes::{Sandbox, secrets};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, atomic::AtomicBool},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     Event,
     rpc::{plugins::COMMAND_TIME, ui::Note},
 };
+use vendetta_secrets::Handing;
 
 pub(super) type ActivityRead = vendetta_protocol::rpc::activity::Activity;
 
@@ -110,37 +114,136 @@ pub(crate) fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
     )
 }
 
-/// Serves every plugin command the sandbox holds that no host took.
+/// Serves every call the sandbox holds that no host took, and ends the ones served
+/// here that it holds no more: their callers went while no link said so, or with the
+/// sandbox's last worker.
 pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
     let (link, links) = (link.clone(), links.clone());
     let _ = vendetta_instance::Builder::new()
         .name("host-calls".into())
         .spawn(move || {
+            // Read before the sandbox is asked: one it announces meanwhile is not judged.
+            let served = link.serving.calls();
             let Ok(held) = link.call("host_calls", json!({}), Duration::from_secs(10)) else {
                 return;
             };
-            for call in held["calls"].as_array().into_iter().flatten() {
-                if let Some(call) = call.as_u64() {
-                    let (link, links) = (link.clone(), links.clone());
-                    let _ = vendetta_instance::Builder::new()
-                        .name("host-call".into())
-                        .spawn(move || serve_host_call(&link, &links, call));
+            let numbers = |field: &str| -> Option<Vec<u64>> {
+                let calls = held[field].as_array()?;
+                Some(calls.iter().filter_map(Value::as_u64).collect())
+            };
+            let untaken = numbers("calls").unwrap_or_default();
+            // An older image does not say which are taken: none is known to be gone.
+            if let Some(taken) = numbers("taken") {
+                for call in served {
+                    if !taken.contains(&call) && !untaken.contains(&call) {
+                        link.serving.lost(call);
+                    }
                 }
+            }
+            for call in untaken {
+                let (link, links) = (link.clone(), links.clone());
+                let _ = vendetta_instance::Builder::new()
+                    .name("host-call".into())
+                    .spawn(move || serve_host_call(&link, &links, call));
             }
         });
 }
 
+/// The calls of a sandbox's this host answers now, each with what ends it.
+#[derive(Default)]
+pub(super) struct Serving(Mutex<Vec<Entry>>);
+
+struct Entry {
+    call: u64,
+    ended: Arc<AtomicBool>,
+    /// A save: done here though its sandbox's worker went, as its caller cannot
+    /// send the values again.
+    finishes: bool,
+}
+
+/// One of [`Serving`], until it is answered.
+pub(super) struct Served<'a> {
+    serving: &'a Serving,
+    pub(super) ended: Arc<AtomicBool>,
+}
+
+impl Serving {
+    pub(super) fn begin(&self, call: u64) -> Served<'_> {
+        let ended = Arc::new(AtomicBool::new(false));
+        self.0.lock().unwrap().push(Entry {
+            call,
+            ended: ended.clone(),
+            finishes: false,
+        });
+        Served {
+            serving: self,
+            ended,
+        }
+    }
+
+    /// The sandbox's caller of `call` went.
+    pub(super) fn end(&self, call: u64) {
+        self.end_if(call, |_| true);
+    }
+
+    /// The sandbox holds `call` no more, and did not say its caller went.
+    pub(super) fn lost(&self, call: u64) {
+        self.end_if(call, |entry| !entry.finishes);
+    }
+
+    fn end_if(&self, call: u64, ends: impl Fn(&Entry) -> bool) {
+        for entry in &*self.0.lock().unwrap() {
+            if entry.call == call && ends(entry) {
+                entry.ended.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn calls(&self) -> Vec<u64> {
+        let serving = self.0.lock().unwrap();
+        serving.iter().map(|entry| entry.call).collect()
+    }
+}
+
+impl Served<'_> {
+    /// It is a save: see [`Entry::finishes`].
+    pub(super) fn finishes(&self) {
+        for entry in &mut *self.serving.0.lock().unwrap() {
+            if Arc::ptr_eq(&entry.ended, &self.ended) {
+                entry.finishes = true;
+            }
+        }
+    }
+}
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        let mut serving = self.serving.0.lock().unwrap();
+        serving.retain(|entry| !Arc::ptr_eq(&entry.ended, &self.ended));
+    }
+}
+
 /// Takes one of a sandbox's plugin commands, asks the host's plugin, and answers.
 pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
-    let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
+    // Before it is taken: its end may be told at once after.
+    let served = link.serving.begin(call);
+    let taken = link.lease().and_then(|mut lease| {
+        let payload = lease.call("host_take", json!({"call": call}), REPLY_TIME)?;
+        Ok((lease.conn().clone(), payload))
+    });
+    let Ok((took, payload)) = taken else {
         return;
     };
-    let result = (|| -> Result<Value> {
+    let until = Instant::now() + secrets::patience(&payload);
+    if secrets::is_save(&payload) {
+        served.finishes();
+    }
+    let handing = (|| -> Result<Handing<'static>> {
         if secrets::is_secret(&payload) {
-            return secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
+            return secrets::serve(&link.sandbox.name, &payload, &served.ended);
         }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
-            return answer;
+            return answer.map(|answer| Handing::plain(Ok(answer)));
         }
         let caller = host_caller(&link.sandbox, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
@@ -150,15 +253,149 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
             plugin,
         });
         vendetta_plugins::ui::wait(inner, &answer, COMMAND_TIME)
-    })();
-    let reply = match result {
-        Ok(result) => json!({"call": call, "result": result}),
-        Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+            .map(|answer| Handing::plain(Ok(answer)))
+    })()
+    .unwrap_or_else(|error| Handing::plain(Err(error)));
+    let over = HandOver {
+        link,
+        call,
+        took: &took,
+        ended: &served.ended,
+        until,
     };
-    if let Err(error) = link.call("host_reply", reply, Duration::from_secs(10)) {
-        eprintln!(
-            "Sandbox {}: answering a plugin command: {error:#}",
-            link.sandbox.name
-        );
+    over.run(handing);
+}
+
+/// How long the sandbox has to take one request about a call.
+const REPLY_TIME: Duration = Duration::from_secs(10);
+/// Between tries of an answer whose link is down.
+const RETRY: Duration = Duration::from_millis(500);
+
+/// The answer to a call this host took, on its way back to the sandbox.
+pub(super) struct HandOver<'a> {
+    pub(super) link: &'a Link,
+    pub(super) call: u64,
+    /// The connection the call was taken over.
+    pub(super) took: &'a Arc<Conn>,
+    pub(super) ended: &'a AtomicBool,
+    /// When the sandbox gives the call up.
+    pub(super) until: Instant,
+}
+
+/// What became of an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The call has it.
+    Taken,
+    /// It may have it.
+    Unsure,
+    /// It has not, and will not.
+    Missed,
+}
+
+/// What the sandbox says of a call.
+enum Standing {
+    /// It waits for its answer.
+    Waits,
+    /// It has one.
+    Answered,
+    /// It is not there.
+    Gone,
+    /// An older image, which says too little to tell.
+    Unknown,
+}
+
+impl HandOver<'_> {
+    pub(super) fn run(&self, mut handing: Handing<'_>) {
+        match self.send(&mut handing) {
+            Sent::Taken => handing.taken(),
+            Sent::Unsure => handing.unsure(),
+            Sent::Missed => handing.missed(),
+        }
+    }
+
+    /// Sends the answer, again over the sandbox's next link when this one is down,
+    /// until the call has it, ended, or is past its time.
+    pub(super) fn send(&self, handing: &mut Handing<'_>) -> Sent {
+        // A try may have arrived, or may yet: only the sandbox knows, and from then on
+        // the answer is this call's alone.
+        let mut unsure = false;
+        let mut said: Option<anyhow::Error> = None;
+        loop {
+            if !unsure && self.ended.load(Ordering::Acquire) {
+                break;
+            }
+            match self.try_once(handing, &mut unsure) {
+                Ok(true) => return Sent::Taken,
+                Ok(false) => break,
+                Err(error) => said = Some(error),
+            }
+            if Instant::now() >= self.until {
+                break;
+            }
+            std::thread::sleep(vendetta_protocol::timer("HOST_REPLY", RETRY));
+        }
+        if let Some(error) = said {
+            eprintln!(
+                "Sandbox {}: answering a plugin command: {error:#}",
+                self.link.sandbox.name
+            );
+        }
+        if unsure { Sent::Unsure } else { Sent::Missed }
+    }
+
+    /// Whether the call has its answer, or never will; an error is worth another try.
+    fn try_once(&self, handing: &mut Handing<'_>, unsure: &mut bool) -> Result<bool> {
+        let mut lease = self.link.lease()?;
+        // The same worker still holds it, unless a try may have arrived. Over another
+        // connection, only a sandbox that says it holds this very call is answered.
+        if *unsure || !Arc::ptr_eq(lease.conn(), self.took) {
+            match self.standing(&mut lease)? {
+                Standing::Waits => {}
+                Standing::Answered => return Ok(true),
+                Standing::Gone | Standing::Unknown => return Ok(false),
+            }
+        }
+        let reply = match handing.answer(self.ended) {
+            Ok(result) => json!({"call": self.call, "result": result}),
+            Err(error) => json!({"call": self.call, "error": format!("{error:#}")}),
+        };
+        match lease.call("host_reply", reply, REPLY_TIME) {
+            Ok(_) => Ok(true),
+            Err(error) if vendetta_protocol_rt::uncertain(&error) => {
+                *unsure = true;
+                Err(error)
+            }
+            Err(error) => {
+                let gone = format!("{error:#}").starts_with("host_gone");
+                if !*unsure {
+                    handing.back();
+                } else if gone {
+                    // An earlier try may be what ended it.
+                    return Ok(matches!(self.standing(&mut lease)?, Standing::Answered));
+                }
+                if gone { Ok(false) } else { Err(error) }
+            }
+        }
+    }
+
+    fn standing(&self, lease: &mut Lease) -> Result<Standing> {
+        let held = lease.call("host_calls", json!({}), REPLY_TIME)?;
+        let has = |field: &str| -> Option<bool> {
+            let calls = held[field].as_array()?;
+            Some(calls.iter().any(|call| call.as_u64() == Some(self.call)))
+        };
+        Ok(match (has("taken"), has("answered")) {
+            (None, _) => {
+                eprintln!(
+                    "Sandbox {}: its image is too old to say whether call {} still waits; its answer is not sent. `vendetta sandbox update-all` renews it",
+                    self.link.sandbox.name, self.call
+                );
+                Standing::Unknown
+            }
+            (Some(true), _) => Standing::Waits,
+            (_, Some(true)) => Standing::Answered,
+            _ => Standing::Gone,
+        })
     }
 }

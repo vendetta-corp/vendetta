@@ -32,12 +32,15 @@ fn test_ms(name: &str) -> Option<Duration> {
 
 /// `vendetta sandbox update-all`: started in the worker, as a job the apps
 /// show; run here when no worker answers, where running sandboxes' agents
-/// cannot be asked and wait for the next run.
-pub fn command(config: Option<std::path::PathBuf>, wait: bool) -> Result<()> {
-    let Ok(client) = worker() else {
-        return run(config, None);
+/// cannot be asked and wait for the next run. Those of the fleet's worker
+/// `at`, when named, there.
+pub fn command(config: Option<std::path::PathBuf>, wait: bool, at: Option<&str>) -> Result<()> {
+    let mut client = match worker() {
+        Ok(client) => client,
+        Err(error) if at.is_some() => return Err(error),
+        Err(_) => return run(config, None),
     };
-    let started = client.call("sandboxes_update_all", json!({}))?;
+    let started = client.call("sandboxes_update_all", json!({"at": at}))?;
     let job = &started["job"];
     let id = job["id"].as_str().context("No job")?.to_owned();
     println!("Updating sandboxes in the worker: job {id}");
@@ -46,15 +49,7 @@ pub fn command(config: Option<std::path::PathBuf>, wait: bool) -> Result<()> {
     }
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let jobs = client.call("jobs", json!({}))?;
-        let Some(job) = jobs["jobs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|job| job["id"] == id.as_str())
-        else {
-            anyhow::bail!("The job {id} is gone");
-        };
+        let job = crate::jobs::job(&mut client, &id, at)?;
         match job["state"].as_str() {
             Some("done") => return Ok(()),
             Some("failed") => anyhow::bail!(
@@ -233,7 +228,7 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
             let ran = runtime.exec(
                 &sandbox.container,
                 None,
-                &["vendetta", "agent", "resume", inner],
+                &[super::provisioner::VENDETTA, "agent", "resume", inner],
             );
             match ran {
                 Ok(output) if output.success() || already_running(&output.stderr) => break,
@@ -315,8 +310,17 @@ pub fn run(
         else {
             continue;
         };
-        if context.runs_built(&sandbox, &container, built) || super::cli::updating(&sandbox) {
+        if super::cli::updating(&sandbox) {
             continue;
+        }
+        match context.runs_built(&sandbox, &container, built) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                println!("{name}: {error:#}");
+                failed.push(name.clone());
+                continue;
+            }
         }
         if container.status == Status::Stopped {
             if let Err(error) = super::cli::recreate(&context, &sandbox, false) {
@@ -423,6 +427,33 @@ fn stale_tags(
         .collect()
 }
 
+/// The tags to remove of images here: sandboxes', but for those kept, and
+/// those pulled for another install than the one of `sources`, whose own
+/// another process may be pulling now. Sandboxes run the local tag a pulled
+/// image gets.
+fn old_tags(
+    images: &[vendetta_provision::ImageEntry],
+    settings: &super::Settings,
+    keep: &HashSet<String>,
+    sources: Option<&str>,
+) -> Vec<String> {
+    use super::cli::{GUEST_SUFFIX, HOST_SUFFIX, published};
+    let mut tags = Vec::new();
+    for suffix in ["", GUEST_SUFFIX] {
+        let name = format!("{}{suffix}", settings.image);
+        tags.extend(stale_tags(images, &name, keep));
+    }
+    if !settings.registry.is_empty() {
+        for suffix in ["", GUEST_SUFFIX, HOST_SUFFIX] {
+            let name = format!("{}{suffix}", settings.registry);
+            let own = sources.map(|sources| published(&name, sources));
+            tags.extend(stale_tags(images, &name, &own.into_iter().collect()));
+        }
+    }
+    tags.extend(renamed_tags(images));
+    tags
+}
+
 /// The image's name before sandboxes.
 const RENAMED: &str = "vendetta-machine";
 
@@ -461,15 +492,14 @@ pub fn prune(context: &Sandboxes) {
     if keep.is_empty() {
         return;
     }
+    let Ok(sources) = super::cli::installed_sources() else {
+        return;
+    };
     let remove = |runtime: &super::provisioner::Runtime, keep: &HashSet<String>, place: &str| {
         let Ok(images) = runtime.images() else {
             return;
         };
-        let guest = format!("{}{}", context.settings.image, super::cli::GUEST_SUFFIX);
-        let mut tags = stale_tags(&images, &context.settings.image, keep);
-        tags.extend(stale_tags(&images, &guest, keep));
-        tags.extend(renamed_tags(&images));
-        for tag in tags {
+        for tag in old_tags(&images, &context.settings, keep, sources.as_deref()) {
             if runtime.image_remove(&tag, Duration::from_secs(60)).is_ok() {
                 println!("Removed the old image {tag}{place}");
             }
@@ -547,14 +577,14 @@ fn behind(links: &super::link::Links) -> bool {
     })
 }
 
-/// What the image step says when CI has not published this install's image
-/// yet, which the watcher tries again for.
+/// What the image step says when this install's image could not be pulled,
+/// which the watcher tries again for.
 pub(crate) const NOT_PUBLISHED: &str = "CI is still building it";
 
 /// Whether the watcher starts another update, given the newest one (`jobs`,
 /// newest first): none yet, or one that did not fail, or one that failed only
-/// because CI had not published this install's image yet, which it may have
-/// since. Any other failure waits for the worker's restart.
+/// because this install's image could not be pulled, which CI may have
+/// published since. Any other failure waits for the worker's restart.
 fn starts_again(jobs: &[crate::people::admin::jobs::Job]) -> bool {
     use crate::people::admin::jobs::{Kind, State};
     jobs.iter()
@@ -569,10 +599,26 @@ fn starts_again(jobs: &[crate::people::admin::jobs::Job]) -> bool {
         })
 }
 
+/// Whether this install's worker still moves sandboxes left on an old image,
+/// as it does until its own update has failed for good: why not, otherwise.
+pub(super) fn moves_later() -> Result<()> {
+    let jobs = worker()?.call("jobs", json!({}))?;
+    let jobs: Vec<crate::people::admin::jobs::Job> = serde_json::from_value(jobs["jobs"].clone())?;
+    if starts_again(&jobs) {
+        return Ok(());
+    }
+    let error = jobs
+        .into_iter()
+        .find(|job| job.kind == crate::people::admin::jobs::Kind::SandboxesUpdate)
+        .and_then(|job| job.error)
+        .unwrap_or_default();
+    anyhow::bail!("this worker's own update of them failed: {error}")
+}
+
 /// Watches for sandboxes behind this install's image, in the worker: the
 /// first look a minute after it starts, then every 15 minutes while one is.
 /// A job that failed is not started again until the worker is, unless it
-/// failed waiting for CI's image (`starts_again`).
+/// failed to pull CI's image (`starts_again`).
 pub fn watch() {
     let _ = vendetta_instance::Builder::new()
         .name("sandbox-updates".into())
@@ -608,7 +654,7 @@ mod tests {
     fn a_failed_update_starts_again_only_when_it_waited_for_cis_image() {
         assert!(starts_again(&[]));
         assert!(starts_again(&[job("done", "cleanup", "")]));
-        let waited = format!("ghcr.io/x:latest is commit abc, ... or {NOT_PUBLISHED}. Run ...");
+        let waited = format!("No image of ... {NOT_PUBLISHED} ... Run ...");
         assert!(starts_again(&[job("failed", "image", &waited)]));
         assert!(!starts_again(&[job("failed", "image", "Pulling failed")]));
         assert!(!starts_again(&[job("failed", "sandboxes", &waited)]));
@@ -656,6 +702,45 @@ mod tests {
                 "localhost/vendetta-sandbox:old",
                 "docker.io/library/vendetta-sandbox:older"
             ]
+        );
+    }
+
+    #[test]
+    fn a_pulled_images_tag_goes_but_for_this_installs_and_its_local_one_stays() {
+        let registry = "ghcr.io/o/vendetta-sandbox";
+        let tags = |tags: &[&str]| vendetta_provision::ImageEntry {
+            id: tags[0].into(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            layers: Vec::new(),
+        };
+        let images = [
+            tags(&[
+                "localhost/vendetta-sandbox:abc",
+                &format!("{registry}:abcdef"),
+            ]),
+            tags(&["localhost/vendetta-sandbox-guest:old"]),
+            tags(&[&format!("{registry}-host:abcdef")]),
+            tags(&[&format!("{registry}-guest:installed")]),
+            tags(&["ghcr.io/other/vendetta-sandbox:abcdef"]),
+        ];
+        let mut settings = super::super::Settings {
+            image: "vendetta-sandbox".into(),
+            registry: registry.into(),
+            ..Default::default()
+        };
+        let keep: HashSet<String> = ["vendetta-sandbox:abc".to_owned()].into();
+        assert_eq!(
+            old_tags(&images, &settings, &keep, Some("installed")),
+            [
+                "localhost/vendetta-sandbox-guest:old".to_owned(),
+                format!("{registry}:abcdef"),
+                format!("{registry}-host:abcdef"),
+            ]
+        );
+        settings.registry.clear();
+        assert_eq!(
+            old_tags(&images, &settings, &keep, None),
+            ["localhost/vendetta-sandbox-guest:old"]
         );
     }
 

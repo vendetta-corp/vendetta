@@ -20,6 +20,8 @@ pub const LINK_PROTOCOL: u32 = 7;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
+/// A call that reached another worker, whose answer did not come: it may have run.
+pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.
@@ -89,6 +91,9 @@ pub struct Worker {
     /// The owner's pick ([`worker_icon_valid`]); absent, the default for `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Set for a run's worker (`coordinator_invite_for`): its kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<vendetta_app_wire::RunKind>,
     #[serde(default)]
     pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
@@ -109,7 +114,7 @@ pub struct ListWorkersReply {
     pub workers: Vec<Worker>,
 }
 
-/// A single-use code a worker joins with: 10 minutes, 5 tries. Owner only,
+/// A single-use code a worker joins with, for 10 minutes. Owner only,
 /// on the coordinator.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -559,6 +564,14 @@ pub struct ProjectsSyncReply {
     /// worker that runs its file last sent them ([`ProjectsWorkflows`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub workflows: std::collections::BTreeMap<String, Vec<String>>,
+    /// The workers on hosts another worker made, runs among them, by name:
+    /// none runs a project's file. Such a caller is told itself alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<String>,
+    /// The workers that are runs, by name, the caller too when it is one:
+    /// none has a declared agent placed on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<String>,
 }
 
 /// The bindings of a project's declared agents, from the worker that runs
@@ -677,7 +690,8 @@ pub struct ListReleasesReply {
 /// Installs `revision` on the coordinator, then on every enrolled worker at
 /// once, each with its triple's release. If any fails its health check,
 /// every one rolls back. Owner only, on the coordinator; refused while a
-/// rollout runs or a linked worker's triple has no release.
+/// rollout runs, or while a worker of the owner's is not linked or its triple
+/// has no release. The hosts workers made have no part in it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutStart {
@@ -744,6 +758,27 @@ pub struct RolloutWorker {
     pub sandboxes_error: Option<String>,
 }
 
+/// A host a worker made, which a rollout leaves out: it runs its image's
+/// Vendetta, so `vendetta host update` moves it on, and a run ends instead.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RolloutLeftOut {
+    pub id: String,
+    pub name: String,
+    /// The name of the worker that made it; none once that one is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
+    /// Whether it is a run, which is never updated: it ends with its agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
+    /// The link protocol it last linked with; for one that has not linked, the
+    /// coordinator's as it was left out.
+    pub link_protocol: u32,
+    /// The coordinator's release no longer speaks `link_protocol`: it links
+    /// again once updated. Known once the coordinator runs the release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Rollout {
     pub revision: String,
@@ -757,6 +792,9 @@ pub struct Rollout {
     pub coordinator: UpdateState,
     #[serde(default)]
     pub workers: Vec<RolloutWorker>,
+    /// The hosts workers made, as they come and go until it ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<RolloutLeftOut>,
 }
 
 #[cfg(test)]
@@ -810,6 +848,7 @@ mod tests {
                     outdated: true,
                 }],
                 leases: vec![lease()],
+                run: None,
             }],
         });
         round_trip(Invitation {
@@ -973,6 +1012,14 @@ mod tests {
                         sandboxes_error: None,
                     },
                 ],
+                left_out: vec![RolloutLeftOut {
+                    id: "0123456789abcdef".into(),
+                    name: "lab".into(),
+                    made_by: Some("desk".into()),
+                    run: false,
+                    link_protocol: LINK_PROTOCOL_MIN,
+                    cut_off: true,
+                }],
             }),
         });
         assert_eq!(

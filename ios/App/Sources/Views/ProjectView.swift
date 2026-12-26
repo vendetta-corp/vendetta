@@ -6,6 +6,7 @@ import SwiftUI
 /// show beneath them, members from other projects included.
 struct ProjectView: View {
     @Environment(AppModel.self) private var model
+    /// Its title (`ProjectGroup.title`).
     let project: String
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
@@ -13,32 +14,55 @@ struct ProjectView: View {
     @State private var settings = false
     /// Filters the project's agents by name.
     @State private var query = ""
-    /// How its agents stand, whatever is searched for: worked out as chats change, never while drawing.
-    @State private var standing = ""
+    /// Its agents and ended conversations that match.
+    @State private var worked = WorkedOut<Asked, Found>()
 
-    private struct Standing: Equatable {
-        var listing: Listing, groups: [StateGroup], resuming: Set<String>, placed: TreeSection?
+    private struct Asked: Equatable {
+        var project: String, chats: Listing.Shown, groups: [StateGroup], resuming: Set<String>, placed: TreeSection?
+        var history: [HistoryEntry], query: String
+
+        /// Declared agents with no chat yet show from the project's file, in their teams.
+        var whole: TreeSection? {
+            placed ?? chats.listing.tree(starting: resuming, project: project).sections.first { $0.title == project }
+        }
     }
 
-    /// Declared agents with no chat yet show from the project's file, in their teams.
-    private var whole: TreeSection? {
-        model.placed[project]
-            ?? model.listing.tree(starting: model.resumingTopics, project: project).sections.first { $0.title == project }
+    private struct Found {
+        var section: TreeSection?
+        /// How its agents stand, whatever is searched for.
+        var standing: String
+        /// Its chats, each once, by id.
+        var chats: [String]
+        /// Exited conversations without a chat here, ready to resume.
+        var ended: [HistoryEntry]
+
+        @MainActor
+        init(_ asked: Asked, in model: AppModel) {
+            let whole = asked.whole
+            let held = Set((whole?.topics ?? []).map(\.id))
+            section = whole.map { $0.matching(asked.query) }
+            standing = model.standing(held)
+            chats = section?.topics.map(\.id) ?? []
+            ended = asked.history.filter { entry in
+                entry.exited && entry.projectTitle == asked.project && !(entry.topic.map(held.contains) ?? false)
+                    && TreeSection.matches(entry.title, asked.query)
+            }
+        }
     }
+
     /// Managers whose teams are folded, as the chat list keeps them.
     @AppStorage(FoldedTeams.storageKey) private var foldedRaw = ""
 
     var body: some View {
-        let section = whole.map { $0.matching(query) }
+        let asked = Asked(
+            project: project, chats: model.listing.shown, groups: model.liveGroups, resuming: model.resumingTopics,
+            placed: model.placed[project], history: model.history, query: query)
+        let found = worked(asked) { Found($0, in: model) }
+        let section = found.section
         let files = model.projectFiles.files(in: project)
-        let topics = section?.topics ?? []
+        let chats = found.chats
         let allRows = section?.rows ?? []
-        let chats = Set(topics.map(\.id))
-        // Exited conversations without a chat here, ready to resume.
-        let resumable = model.history.filter { entry in
-            entry.exited && entry.project == project && !(entry.topic.map(chats.contains) ?? false)
-                && TreeSection.matches(entry.title, query)
-        }
+        let resumable = found.ended
         let pinned = model.pins.pinned(project: project)
         List {
             // The head: who shares it, straight under the search field.
@@ -53,7 +77,7 @@ struct ProjectView: View {
                 .quietListRows()
             }
             Group {
-                if query.isEmpty {
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     Section {
                         places(more: !files.isEmpty)
                         ForEach(files) { ProjectFileRow(file: $0, folder: files.count > 1, rule: $0.id != files.last?.id) }
@@ -62,8 +86,7 @@ struct ProjectView: View {
                 // All project chats in one unified list (live and exited together), each moved by dragging it among its siblings.
                 if !allRows.isEmpty {
                     Section {
-                        // A dragged manager's team folds until the drop.
-                        let folds = FoldedTeams(foldedRaw + (model.rowDrag.flatMap { $0.shown ? "\n\($0.id)" : nil } ?? ""))
+                        let folds = FoldedTeams(foldedRaw).shown(searching: query, dragged: model.rowDrag.flatMap { $0.shown ? $0.id : nil })
                         let lines = allRows.flatMap { $0.lines(folded: folds) }
                         let moves = query.trimmingCharacters(in: .whitespaces).isEmpty
                         ForEach(Array(lines.enumerated()), id: \.element.id) { at, line in
@@ -74,8 +97,8 @@ struct ProjectView: View {
                             } : nil)
                         }
                     } header: {
-                        let label = ListLabel("Agents", count: allRows.flatMap { [$0.topic] + $0.members }.once.count)
-                        let said = Text(standing).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                        let label = ListLabel("Agents", count: chats.count)
+                        let said = Text(found.standing).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
                             .accessibilityIdentifier("project-standing")
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 6) { label; said }
@@ -105,11 +128,11 @@ struct ProjectView: View {
                 }
             }
             .quietListRows()
-            if topics.isEmpty && resumable.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            if chats.isEmpty && resumable.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 EmptyState("No matches", "No agent here matches “\(query)”.", among: true).quietListRows()
-            } else if topics.isEmpty && resumable.isEmpty {
-                EmptyState("No agents in \(project)", among: true) {
-                    Button("New agent") { newAgent = true }.buttonStyle(QuietButtonStyle(primary: true))
+            } else if chats.isEmpty && resumable.isEmpty {
+                EmptyState("No agents in \(name)", among: true) {
+                    if startsAgents { Button("New agent") { newAgent = true }.buttonStyle(QuietButtonStyle(primary: true)) }
                 }
                 .quietListRows()
             }
@@ -120,10 +143,10 @@ struct ProjectView: View {
         // The list starts right under the bar.
         .contentMargins(.top, 0, for: .scrollContent)
         .quietListSurface()
-        .navigationTitle(project)
+        .navigationTitle(name)
         // The board gives the project and its managers their colours.
         .task(id: model.link == .online) { await model.readColors(for: [project]) }
-        .searchable(text: $query, prompt: "Search \(project)")
+        .searchable(text: $query, prompt: "Search \(name)")
         .toolbar {
             // The title, with the project's square in the colour the owner gave it.
             ToolbarItem(placement: .principal) {
@@ -133,7 +156,7 @@ struct ProjectView: View {
                         RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Quiet.project(color)).frame(width: 9, height: 9)
                             .accessibilityHidden(true)
                     }
-                    Text(project).font(.headline).foregroundStyle(Quiet.ink).lineLimit(1)
+                    Text(name).font(.headline).foregroundStyle(Quiet.ink).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
@@ -166,9 +189,11 @@ struct ProjectView: View {
                     .accessibilityIdentifier("project-actions")
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("New agent", systemImage: "square.and.pencil") { newAgent = true }
-                    .accessibilityIdentifier("project-new-agent")
+            if startsAgents {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New agent", systemImage: "square.and.pencil") { newAgent = true }
+                        .accessibilityIdentifier("project-new-agent")
+                }
             }
         }
         .fullScreenCover(isPresented: $newAgent) { NewChatScreen(project: project).environment(model) }
@@ -194,15 +219,10 @@ struct ProjectView: View {
         } message: {
             Text(model.resumeWording(project))
         }
-        .onChange(
-            of: Standing(listing: model.listing, groups: model.liveGroups, resuming: model.resumingTopics, placed: model.placed[project]), initial: true
-        ) {
-            standing = model.standing(Set((whole?.rows ?? []).flatMap { [$0.topic.id] + $0.members.map(\.id) }))
-        }
         .minuteTimes()
         .refreshable { await model.refreshHistory() }
         .task { await model.refreshHistory() }
-        .animation(.quietMotion, value: topics.map(\.id))
+        .animation(.quietMotion, value: chats)
         .modifier(ChatModalHost())
         // A container: on iOS 27 an identifier on a group replaces its parts' own.
         .accessibilityElement(children: .contain)
@@ -212,7 +232,9 @@ struct ProjectView: View {
     /// A chat's line: a manager's with its team's fold, a declared agent's before its chat.
     @ViewBuilder
     private func team(_ line: TeamLine, folds: FoldedTeams, teams: [String: TeamFoldWords.Pair], siblings: (() -> [String])?) -> some View {
-        let fold = TeamFold(row: line.row, folded: folds.contains(line.row.id), teams: teams) {
+        // Nothing folds while a search shows every match.
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let fold = searching ? nil : TeamFold(row: line.row, folded: folds.contains(line.row.id), teams: teams) {
             Haptics.select()
             var folds = FoldedTeams(foldedRaw)
             folds.toggle(line.row.id)
@@ -230,9 +252,13 @@ struct ProjectView: View {
         }
     }
 
-    private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
+    private var group: ProjectGroup? { model.projectGroup(project) }
+    /// Its own name: who shares it stands under the search field.
+    private var name: String { group?.name ?? project }
+    /// A shared project's agents start at its sharer's: none while they are out of reach.
+    private var startsAgents: Bool { group?.startsAgents ?? true }
     /// Its project record, whose name, colour, and default place the owner sets.
-    private var record: ProjectSession? { group?.sharedBy == nil ? model.record(project) : nil }
+    private var record: ProjectSession? { model.record(project) }
     /// Its group is a record's, known before the records are read.
     private var hasRecord: Bool { (group?.sharedBy == nil && group?.projectId != nil) || record != nil }
     private var colorTarget: (project: String, person: String?)? { model.colorTarget(project, group: group?.id) }
@@ -240,9 +266,7 @@ struct ProjectView: View {
     /// Who shares this project with this person, or whom its chats are shared with.
     private var sharedLine: String? {
         if let by = group?.sharedBy { return "Shared by \(by)" }
-        let chats = model.listing.topics.values.filter { model.listing.projectName($0) == project }
-        var seen = Set<String>()
-        return sharedWith(chats.flatMap(\.shares).filter { seen.insert($0.id).inserted })
+        return sharedWith(model.listing.roll.shares[project] ?? [])
     }
 
     /// The project's own tasks and schedules, each a row with how many it has; `more` rows follow.
@@ -278,29 +302,6 @@ struct ProjectView: View {
     }
 }
 
-/// Marks an agent its project's vendetta.toml declares with an icon, and its pause or
-/// failure when `state`. Monochrome but for a failure.
-struct DeclaredMark: View {
-    var declared: WireDeclared?
-    var state = true
-
-    var body: some View {
-        if let declared {
-            let label = state ? declared.stateLabel : nil
-            HStack(spacing: 3) {
-                Image(systemName: "doc.badge.gearshape")
-                if let label { Text(label).lineLimit(1) }
-            }
-                .font(Quiet.Fonts.meta.weight(.medium))
-                .foregroundStyle(declared.failed != nil && state ? Quiet.alarmInk : Quiet.ink2)
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Declared in vendetta.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
-                .accessibilityIdentifier("declared-mark")
-        }
-    }
-}
-
 /// A declared agent with no chat yet: its name and state from its file, and
 /// Start while paused or failed, or Approve while it waits for approval.
 struct DeclaredAgentRow: View {
@@ -310,7 +311,7 @@ struct DeclaredAgentRow: View {
     var team: TeamFold? = nil
 
     var body: some View {
-        let file = model.projectFiles.files.first { $0.folder == topic.declared?.folder }
+        let file = model.projectFiles.files.first { $0.declares(topic.declared) }
         let agent = model.projectFiles.agent(topic.declared)
         let pending = file?.pending.first { $0.kind == "agent" && $0.id == agent?.id }
         HStack(spacing: Quiet.Metrics.iconGap) {
@@ -327,8 +328,8 @@ struct DeclaredAgentRow: View {
             }
             Spacer(minLength: 4)
             if let file, let agent, agent.startable {
-                let busy = model.projectBusy.contains(file.folder + "#" + agent.id)
-                Button("Start") { Task { await model.startDeclared(folder: file.folder, id: agent.id) } }
+                let busy = model.projectBusy.contains(file.id + "#" + agent.id)
+                Button("Start") { Task { await model.startDeclared(agent, in: file) } }
                     .buttonStyle(QuietButtonStyle()).disabled(busy)
                     .accessibilityIdentifier("declared-start-\(agent.id)")
             } else if let file, let pending {
@@ -375,7 +376,7 @@ struct ApproveButton: View {
     var body: some View {
         Button("Approve") { confirming = true }
             .buttonStyle(QuietButtonStyle())
-            .disabled(model.projectBusy.contains(file.folder + "#" + item.kind + ":" + item.id))
+            .disabled(model.projectBusy.contains(file.id + "#" + item.kind + ":" + item.id))
             .accessibilityIdentifier("approve-\(item.kind)-\(item.id)")
             .confirmationDialog(
                 "Approve \(file.label(item))?", isPresented: $confirming, titleVisibility: .visible
@@ -384,7 +385,7 @@ struct ApproveButton: View {
                 Button("Approve") { Task { await model.approve(item, in: file) } }
             } message: {
                 Text(
-                    (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
+                    file.runsOn + (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
                         + (item.kind == "agent" ? "It starts now and always runs."
                             : item.kind == "workflow" ? "Its text reaches the project's agents from their next turn."
                             : "It runs on its schedule from now on."))
@@ -395,7 +396,7 @@ struct ApproveButton: View {
 /// A project's vendetta.toml in one row, with what it waits for at the end. It opens the file's details.
 struct ProjectFileRow: View {
     var file: ProjectFile
-    /// Names its folder, where a project has several files.
+    /// Names its place, where a project has several files.
     var folder: Bool
     var rule = true
     @State private var info = false
@@ -408,7 +409,7 @@ struct ProjectFileRow: View {
             IconRow("vendetta.toml", symbol: "doc.text", rule: rule, file: true, under: stacks ? said : nil) {
                 HStack(spacing: 8) {
                     if folder, !stacks {
-                        Text(ProjectPlace.shortPath(file.folder))
+                        Text(place)
                             .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.head)
                     }
                     if let (words, ink) = waits, !stacks {
@@ -422,11 +423,14 @@ struct ProjectFileRow: View {
         .accessibilityHint("Shows what the file declares")
         .accessibilityIdentifier("project-file")
         .listRowInsets(TopicRow.insets)
-        .sheet(isPresented: $info) { ProjectFileInfo(folder: file.folder) }
+        .sheet(isPresented: $info) { ProjectFileInfo(id: file.id, folder: file.folder) }
     }
 
+    /// Its folder, on its worker in a fleet.
+    private var place: String { ProjectPlace.shortPath(file.folder) + (file.worker.map { " on \($0)" } ?? "") }
+
     private var said: Text? {
-        let place = folder ? Text(verbatim: ProjectPlace.shortPath(file.folder)).foregroundStyle(Quiet.muted) : nil
+        let place = folder ? Text(verbatim: place).foregroundStyle(Quiet.muted) : nil
         let waits = waits.map { Text(verbatim: $0.0).fontWeight(.medium).foregroundStyle($0.1) }
         guard let place, let waits else { return place ?? waits }
         return place + Text(verbatim: " · ").foregroundStyle(Quiet.faint) + waits
@@ -453,13 +457,13 @@ struct TrustDialogs: ViewModifier {
                 Button("Trust") { Task { await model.trust(file) } }
             } message: {
                 Text(
-                    (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
+                    file.runsOn + (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
                         + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
             }
             .confirmationDialog("Stop trusting \(file.project)'s vendetta.toml?", isPresented: $untrusting, titleVisibility: .visible) {
                 Button("Untrust", role: .destructive) { Task { await model.trust(file, false) } }
             } message: {
-                Text("Its agents keep running as ordinary agents, and its schedules are removed.")
+                Text(file.runsOn + "Its agents keep running as ordinary agents, and its schedules are removed.")
             }
     }
 }
@@ -469,6 +473,7 @@ struct TrustDialogs: ViewModifier {
 struct ProjectFileInfo: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var id: ProjectFile.ID
     var folder: String
     @State private var trusting = false
     @State private var untrusting = false
@@ -476,7 +481,7 @@ struct ProjectFileInfo: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let file = model.projectFiles.files.first(where: { $0.folder == folder }) {
+                if let file = model.projectFiles.files.first(where: { $0.id == id }) {
                     content(file)
                         .safeAreaInset(edge: .bottom, spacing: 0) { decision(file) }
                         .modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
@@ -500,7 +505,7 @@ struct ProjectFileInfo: View {
                 Text(file.canTrust ? "Trust" : "Untrust").frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(QuietButtonStyle(primary: file.canTrust))
-            .disabled(model.projectBusy.contains(file.folder))
+            .disabled(model.projectBusy.contains(file.id))
             .accessibilityIdentifier(file.canTrust ? "file-info-trust" : "file-info-untrust")
             .padding(.horizontal, Quiet.Metrics.side)
             .padding(.vertical, 12)
@@ -546,6 +551,7 @@ struct ProjectFileInfo: View {
                 RuledTable {
                     RuledRow("Project", file.project)
                     RuledRow("Folder", ProjectPlace.shortPath(file.folder), mono: true)
+                    if let worker = file.worker { RuledRow("Worker", worker) }
                     RuledRow(label: "State", divider: false) {
                         Text(file.stateLine).foregroundStyle(file.error != nil ? Quiet.alarmInk : Quiet.ink)
                     }
@@ -680,11 +686,12 @@ struct ProjectSettingsSheet: View {
                     }
                     .padding(.vertical, 4)
                 }
-                if !project.places.isEmpty {
+                let defaults = project.placeViews.filter(\.canBeDefault)
+                if !defaults.isEmpty {
                     Section {
-                        ForEach(project.places, id: \.place) { option in
+                        ForEach(defaults, id: \.place) { option in
                             PlaceRow(
-                                view: project.view(option), isDefault: option.place == project.defaultPlace,
+                                view: option, runs: project.runs, isDefault: option.place == project.defaultPlace,
                                 chosen: option.place == place
                             ) {
                                 place = option.place

@@ -47,9 +47,10 @@ move one. A project's header shows how many live agents it has, those that need 
 its `vendetta.toml` needs; folded, also how many work. Click or tap it to open the project and its
 rows, and again to fold them; its chevron folds and unfolds without opening. On the iPhone the heading
 also has buttons for its tasks, its schedules, and a new agent (+), and a ··· menu for the rest. A project stays listed
-once all its chats are gone; open it to see its history and start a new agent there. A manager's team
-folds under it: on the iPhone tap the chevron at the end of the manager's row, after its team's words
-("1 needs you"), on the web the one under its state. A member of several managers shows beneath each.
+once all its chats are gone; open it to see its history and start a new agent there. A manager's
+team folds under it: on the iPhone tap the chevron at the end of the manager's row, after its team's
+words ("1 needs you"), on the web the one under its state. A search opens folded teams. A member of
+several managers shows beneath each.
 
 Pin or unpin a project or a chat from its menu; pins are the same on every device and in the
 chooser. **Edit pins**, in the web client's Ctrl+K, and **More → Pins** on the iPhone reorder pinned
@@ -70,7 +71,11 @@ Alt+Up go through the chats in the order the list shows them.
 
 On the iPhone and iPad, a tab bar holds Inbox (with how many agents need you), Tasks, Voice, and
 More: every plugin screen (Overview, Changes, Issues, Resources, Apps, Usage, …) with its figure or
-what it has new, then Calendar, Schedules, History, Pins, Command mode and Settings. Tap
+what it has new, then Calendar, Schedules, History, Pins, Command mode and Settings. **Settings →
+Bottom bar** adds any of these to the bar, takes others off and, dragged, sets their order, on this
+device. The bar holds up to five; More always stays and lists the rest. Voice, Pins and Command mode
+act at once; the others open their screen, on the iPhone in a tab of its own. **Reset** brings the
+first four back. The iPad's list is its Inbox, so there that button only comes and goes. Tap
 **Tasks** for the list or the calendar. A project's screen has a line saying how its agents stand
 ("2 need you · 3 working"), its tasks and schedules as rows, its `vendetta.toml` (the row says when
 it waits for you, and opens its details with Trust or Untrust), then its agents; **Pin project**, its
@@ -164,8 +169,11 @@ A message sent on a link quiet for 15 seconds checks the link first. Within abou
 seconds it is sent or reads "Offline. Not sent." with **Retry**. A message, Stop, or
 Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
 under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"
-and Retry asks first. A message Vendetta took but lost in a restart before the agent had
-it goes again by itself, with its attachments.
+and Retry asks first. When the app has moved to another server meanwhile, as from a
+coordinator that went down to its worker, nothing goes again by itself: it reads "Not
+confirmed", and sending it again warns you to check the chat first, as it may run twice.
+A message Vendetta took but lost in a restart before the agent had it goes again by
+itself, with its attachments.
 
 The composer writes rich text: bold, italic, strikethrough, code, links, quotes, lists, and
 code blocks, from the Format menu or the keyboard; it goes as Markdown. A draft keeps its
@@ -179,7 +187,8 @@ included) and Vendetta's.
 Videos and files over 20 MB upload first, up to 256 MB each, with progress, × to stop, and
 **Send again** to go on. On iPhone, Vendetta is in the share sheet: share photos, videos,
 files (up to ten), a link, or text to the Master, a recent chat, or a **New agent** in a
-project.
+project. A share for a new agent joins the form you have open; what one message has no room
+for opens a form of its own after it, and nothing shared goes until you start or cancel.
 
 ## Questions and approvals
 
@@ -211,9 +220,12 @@ place, and the button down to the end shows there is more.
 **New agent** opens a message box: what you write is the agent's first message, with photos, files,
 videos, or a voice note. Under it are the choices, each its own menu, in the order they matter:
 
-- the project: Chats, or the project you came from;
+- the project: Chats, or the project you came from. Projects others share with you are listed under
+  your own, each with who shares it; a manager starts only in your own;
 - the host it starts on, by its computer's name, with its sandbox if it runs in one
-  ([places](projects.md#starting-an-agent)). It always shows, as plain words when there is only one;
+  ([places](projects.md#starting-an-agent)). It always shows, as plain words when there is only one.
+  **New GitHub run** makes a [runner](hosts.md#github-actions) first, by the name you type or the project's;
+  the name of a run already going puts the agent on it;
 - the harness, and its login where it has several ("Claude on desk", "Codex on the coordinator",
   "omp's own login");
 - the model, of those the login has, and the effort.
@@ -221,11 +233,11 @@ videos, or a voice note. Under it are the choices, each its own menu, in the ord
 A harness or login the host's [placement rules](configuration.md#placement) refuse shows grayed, and
 a line under the choices says why ("Codex can't start here: …"); picking another host moves off a
 refused one. The same line says when a host is unreachable, or that the project is cloned there first.
-A host, sandbox or shared project you picked that goes away stays picked, and **Start** waits until it is back
+A host, sandbox or shared project the form is on that goes away stays there, and **Start** waits until it is back
 or you pick another. A project none of whose places takes the harness you picked shows grayed, with why.
 
 **Start** starts it. A voice note sent where the start is refused stays, to be sent again or removed. **To Master** sends the text to the Master's chat instead. Its title's menu makes
-it a manager: the text is then its request, and its team gets a model and effort of its own. **Ephemeral**,
+it a manager: the message and its files are then its request, and its team gets a model and effort of its own. **Ephemeral**,
 a switch on the web and the flame on iPhone, makes the chat [ephemeral](agents.md#ephemeral-chats). Choosing chats and then **New manager** opens
 the manager's sheet with them as its team. **New agent in team** in a manager's chat menu opens it in the
 manager's project: the agent, or a manager under it, starts in that team, muted, and shows beneath
@@ -237,7 +249,8 @@ taking longer than usual; if it fails, why, with **Retry**. What you write meanw
 queued.
 
 A running Claude or omp agent switches model or effort from its chat's title: Claude waits for a
-running turn to end, omp takes it only while idle.
+running turn to end, omp takes it only while idle. However it was switched (there, by `/model` or
+`/effort` in the chat, or in the agent's own terminal), the message box shows it once it takes hold.
 
 ## Media
 
@@ -266,12 +279,6 @@ opens the page in the web client; in the apps, in the chat. `vendetta page check
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
 
-**Add to Home Screen**, in a page's viewer or menu, pins a page or app. Pins are the same
-on every device and listed in **Settings → Home Screen**. On the iPhone, the Vendetta
-Pins widget shows them on the Home Screen or Lock Screen, with a line the app keeps (a
-page's `glance` state). In the browser, each pin opens at `/?pin=<name>` and installs as
-its own web app.
-
 ## Notifications
 
 The iPhone app gets pushes once `[plugins.app.apns]` is set up
@@ -298,9 +305,9 @@ schedules paused for your check), a card for each question and approval to answe
 have not read, then what runs next, what is due today, and your plan's usage; with nothing waiting
 it says "All caught up".
 
-On a touch screen it takes the iPhone app's gestures: swipe a message right to reply; a
-chat right for Read, or left for Delete, Stop, Pin, and Voice note; a history row left for
-Resume, Delete, and Keep; a task right for Done or left to snooze it. Keys:
+On a touch screen it takes the iPhone app's gestures for rows: swipe a chat right for Read, or
+left for Delete, Stop, Pin, and Voice note; a history row left for Resume, Delete, and Keep; a
+task right for Done or left to snooze it. Keys:
 [Search and keyboard](https://docs.vendetta.sh/using/search-keyboard/).
 
 ## Connecting

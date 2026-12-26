@@ -79,6 +79,9 @@ final class MockPlanner: @unchecked Sendable {
          "receipt": ["tmux_session": "vendetta"], "topic": "t-running"],
     ]
 
+    /// A demo world has no tasks or schedules of these.
+    func empty() { lock.withLock { (items, schedules, history) = ([], [], []) } }
+
     /// A daily or weekly cron in the scheduler's words.
     private static func words(_ cron: String) -> String? {
         let fields = cron.split(separator: " ").map(String.init)

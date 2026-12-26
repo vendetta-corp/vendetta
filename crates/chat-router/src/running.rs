@@ -440,7 +440,7 @@ impl Router {
         let delay = refused
             .flatten()
             .map_or(backoff, |after| after.max(backoff));
-        live.retry_at = Some(Instant::now() + delay);
+        live.retry_at = Some(after(delay));
         // Unsent text stays unshown, so the retry carries it.
         live.sent = None;
         if live.failures == 1 {
@@ -626,6 +626,8 @@ impl Router {
                             chunks: 0,
                             total_chunks: 0,
                             fingerprint: "suppressed-personal-reminder".into(),
+                            listed: 0,
+                            footer: String::new(),
                         });
                     }
                     self.save()?;
@@ -645,13 +647,15 @@ impl Router {
                 let mut parts = self
                     .transport
                     .render_final(&self.outbound_finals[&key], &anchor)?;
+                let text_parts = parts.len();
+                let mut footer = Vec::new();
                 if self.lists_tasks(&destination) {
                     let key = (agent.conversation_key.clone(), message.id.clone());
                     if !self.personal_finals.contains_key(&key) {
                         let footer = self.personal_footer();
                         self.personal_finals.insert(key.clone(), footer);
                     }
-                    parts.extend(self.transport.render_styled(&self.personal_finals[&key])?);
+                    footer = self.transport.render_styled(&self.personal_finals[&key])?;
                 }
                 let remote = self.files_unreachable(agent);
                 let images = match reply_images(message, agent, remote, batch.local_root.as_deref())
@@ -673,41 +677,55 @@ impl Router {
                     },
                     &mut parts,
                 )?;
-                let total_chunks = parts.len() + images.len() + videos.len();
+                let rendering = Rendering::new(&parts, &footer, text_parts, &images, &videos)?;
+                parts.splice(text_parts..text_parts, footer);
                 ensure!(
-                    total_chunks <= 65536 && (!parts.is_empty() || message.text.trim().is_empty()),
+                    rendering.total <= 65536
+                        && (!parts.is_empty() || message.text.trim().is_empty()),
                     "Invalid rendered reply"
                 );
-                let fingerprint = fingerprint(&parts, &images)?;
-                let fingerprint = if videos.is_empty() {
-                    fingerprint
-                } else {
-                    let ids: Vec<&str> =
-                        videos.iter().map(|video| video.blob.id.as_str()).collect();
-                    format!("{fingerprint}+{}", ids.join(","))
-                };
                 let progress_index = if let Some(progress_index) = self.state.topics[index]
                     .progress
                     .iter()
                     .position(|progress| progress.message_id == message.id)
                 {
-                    let progress = &self.state.topics[index].progress[progress_index];
-                    ensure!(
-                        progress.fingerprint == fingerprint
-                            && progress.total_chunks == total_chunks,
-                        "Reply rendering changed during partial delivery"
-                    );
                     progress_index
                 } else {
                     self.state.topics[index].progress.push(Progress {
                         message_id: message.id.clone(),
                         chunks: 0,
-                        total_chunks,
-                        fingerprint,
+                        total_chunks: rendering.total,
+                        fingerprint: String::new(),
+                        listed: 0,
+                        footer: String::new(),
                     });
                     self.state.topics[index].progress.len() - 1
                 };
-                let first = self.state.topics[index].progress[progress_index].chunks;
+                let progress = &mut self.state.topics[index].progress[progress_index];
+                let from = rendering.resume_at(progress);
+                // Of a reply given up, one line saying so is what is left to send.
+                let given_up = match from {
+                    Some(from) => {
+                        rendering.record(progress, from);
+                        None
+                    }
+                    None => {
+                        progress.total_chunks = progress.chunks + 1;
+                        eprintln!(
+                            "{} reply changed after a part of it was sent; the rest is not sent",
+                            self.transport.platform()
+                        );
+                        Some(self.transport.render(UNSENT_REST, Format::Plain)?)
+                    }
+                };
+                let progress = &self.state.topics[index].progress[progress_index];
+                let (first, total_chunks) = (progress.chunks, progress.total_chunks);
+                if first == total_chunks {
+                    if let Some(key) = reminder {
+                        let _ = self.reminder_receipt(key, "uncertain", agent);
+                    }
+                    self.save()?;
+                }
                 for chunk in first..total_chunks {
                     self.active()?;
                     if sent == CHUNKS_PER_DRAIN {
@@ -737,7 +755,11 @@ impl Router {
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
                     let delivery = (|| -> Result<()> {
-                        if let Some(part) = parts.get(chunk) {
+                        let part = match &given_up {
+                            Some(line) => line.first(),
+                            None => parts.get(chunk),
+                        };
+                        if let Some(part) = part {
                             if self.transport.status_root().is_some() {
                                 self.delivery()?
                                     .send_tracked(&destination, part)
@@ -770,16 +792,14 @@ impl Router {
                             self.transport.platform(),
                             crate::diagnostic(&error)
                         );
-                        let refused = error
-                            .downcast_ref::<crate::Refused>()
-                            .map(|refused| refused.retry_after);
+                        let (refused, _) = progress_failure(&error);
                         if let Some(Some(delay)) = refused {
                             // Nothing was delivered, so sending it later is not a replay.
                             self.state.topics[index].pending = None;
                             self.save()?;
                             self.reply_retry.insert(
                                 self.state.topics[index].conversation_key.clone(),
-                                Instant::now() + delay,
+                                after(delay),
                             );
                             return Ok(Drained::Partly);
                         }
@@ -802,7 +822,12 @@ impl Router {
                                 "Agent reply delivery outcome is uncertain; it will not be replayed"
                             );
                         };
-                        self.state.topics[index].progress[progress_index].chunks = skipped;
+                        let progress = &mut self.state.topics[index].progress[progress_index];
+                        if given_up.is_some() {
+                            progress.chunks = skipped;
+                        } else {
+                            rendering.record(progress, skipped);
+                        }
                         self.state.topics[index].pending = None;
                         self.save()?;
                         if skipped == total_chunks {
@@ -811,6 +836,7 @@ impl Router {
                         continue;
                     }
                     if parts.is_empty()
+                        && given_up.is_none()
                         && message.final_reference.is_some()
                         && self.transport.status_root().is_some()
                     {
@@ -818,7 +844,12 @@ impl Router {
                         // must not advertise an older text final as the latest reply.
                         self.state.topics[index].latest_reply = None;
                     }
-                    self.state.topics[index].progress[progress_index].chunks = chunk + 1;
+                    let progress = &mut self.state.topics[index].progress[progress_index];
+                    if given_up.is_some() {
+                        progress.chunks = chunk + 1;
+                    } else {
+                        rendering.record(progress, chunk + 1);
+                    }
                     self.state.topics[index].pending = None;
                     if chunk + 1 == total_chunks
                         && let Some(reference) = &message.final_reference
@@ -836,7 +867,12 @@ impl Router {
                         && message.final_reference.is_some()
                         && let Some(key) = reminder
                     {
-                        self.reminder_receipt(key, "delivered", agent)?;
+                        let told = if given_up.is_some() {
+                            "uncertain"
+                        } else {
+                            "delivered"
+                        };
+                        self.reminder_receipt(key, told, agent)?;
                     }
                 }
             }
@@ -864,6 +900,104 @@ impl Router {
         }
         Ok(Drained::Partly)
     }
+}
+
+/// Takes the place of what a reply given up part-way still had to say.
+pub(super) const UNSENT_REST: &str =
+    "The rest of this reply could not be sent. The agent's conversation has it whole.";
+
+/// A reply as it renders now, to go on with one sent in part: its text, the task list the Master's
+/// chat adds, notes, images, then files.
+struct Rendering {
+    /// A checksum of each chunk but the list's.
+    marks: Vec<String>,
+    /// The list's chunks, among all.
+    list: std::ops::Range<usize>,
+    /// The list's checksum, empty without one.
+    footer: String,
+    total: usize,
+}
+
+impl Rendering {
+    /// `parts` are the text's `text_parts`, then the notes.
+    fn new(
+        parts: &[crate::Rendered],
+        footer: &[crate::Rendered],
+        text_parts: usize,
+        images: &[Image],
+        files: &[crate::Attached],
+    ) -> Result<Self> {
+        let mut marks = Vec::with_capacity(parts.len() + images.len() + files.len());
+        for part in parts {
+            marks.push(fingerprint(std::slice::from_ref(part), &[])?);
+        }
+        for image in images {
+            marks.push(fingerprint(&[], std::slice::from_ref(image))?);
+        }
+        marks.extend(files.iter().map(|file| file.blob.id.clone()));
+        Ok(Self {
+            total: marks.len() + footer.len(),
+            marks,
+            list: text_parts..text_parts + footer.len(),
+            footer: if footer.is_empty() {
+                String::new()
+            } else {
+                fingerprint(footer, &[])?
+            },
+        })
+    }
+
+    fn checksum(marks: &[String]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(marks.join("\n")))
+    }
+
+    /// Saves that the first `chunks` are sent, or left out.
+    fn record(&self, progress: &mut Progress, chunks: usize) {
+        let listed = chunks.clamp(self.list.start, self.list.end) - self.list.start;
+        progress.chunks = chunks;
+        progress.total_chunks = self.total;
+        progress.fingerprint = Self::checksum(&self.marks[..chunks - listed]);
+        progress.listed = listed;
+        progress.footer = self.footer.clone();
+    }
+
+    /// The chunk a reply sent in part goes on from. None when what was sent is no longer how the
+    /// reply begins, so what is still to send is not known.
+    fn resume_at(&self, sent: &Progress) -> Option<usize> {
+        if sent.chunks == 0 {
+            return Some(0);
+        }
+        let others = sent.chunks - sent.listed;
+        if Self::checksum(self.marks.get(..others)?) != sent.fingerprint {
+            return None;
+        }
+        if others > self.list.start {
+            return Some(others + self.list.len());
+        }
+        if sent.listed == 0 {
+            return Some(others);
+        }
+        // Text now stands where the list was sent.
+        if others < self.list.start {
+            return None;
+        }
+        // The rest of a list sent in part is left out: another would not go on from it.
+        Some(if sent.footer == self.footer {
+            others + sent.listed
+        } else {
+            self.list.end
+        })
+    }
+}
+
+/// The longest wait a service's refusal is taken at.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When `delay` is over; one past what the clock counts ends with [`LONGEST_WAIT`].
+fn after(delay: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(delay).unwrap_or(now + LONGEST_WAIT)
 }
 
 /// How far [`Router::drain_replies`] got.

@@ -135,6 +135,15 @@ fn project(name: &str) -> Value {
     json!({"name": name})
 }
 
+/// The project an agent is shown in, by its title: another person's may bear
+/// the name of one's own.
+fn project_of(agent: &Value) -> String {
+    match text(&agent["project"]) {
+        "" => String::new(),
+        name => vendetta_app_wire::project_title(name, agent["shared"]["by"].as_str()),
+    }
+}
+
 /// The longest node key the worker takes.
 const MAX_KEY: usize = 200;
 
@@ -227,7 +236,12 @@ fn push_file_notices(
     for file in list(overview, "project_files") {
         let name = text(&file["project"]);
         let error = file["error"].as_str().is_some_and(|e| !e.is_empty());
-        let key = node_key("notice:file", text(&file["folder"]));
+        let (folder, worker) = (text(&file["folder"]), text(&file["worker"]));
+        let named = match worker {
+            "" => folder.to_owned(),
+            worker => format!("{worker}:{folder}"),
+        };
+        let key = node_key("notice:file", &named);
         if nodes.contains_key(&key) {
             continue;
         }
@@ -299,7 +313,7 @@ pub fn build_with(
         for agent in lane {
             let card = key(agent);
             let needs = id == "needs";
-            let agent_project = text(&agent["project"]).to_owned();
+            let agent_project = project_of(agent);
             let provider = text(&agent["provider"]).to_owned();
             if name != "ended" && !agent_project.is_empty() && !overview::quiet(agent) {
                 live_projects.insert(agent_project.clone());
@@ -322,13 +336,13 @@ pub fn build_with(
                 "lane": id,
                 "agent": agent,
                 "facets": {
-                    "project": [agent_project],
+                    "project": [&agent_project],
                     "provider": [provider],
                     "team": team(&card, &managers),
                     "muted": ["show"],
                     "away": ["show"],
                 },
-                "search": [name, text(&agent["detail"]), text(&agent["project"]), text(&agent["provider"])],
+                "search": [name, text(&agent["detail"]), &agent_project, text(&agent["provider"])],
             });
             // One out of usage waits with nothing to answer.
             if needs && agent["state"] != "limited" {
@@ -650,11 +664,11 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
         ("ended", &shown.ended),
     ] {
         for agent in list {
-            let name = text(&agent["project"]);
+            let name = project_of(agent);
             if name.is_empty() || overview::quiet(agent) {
                 continue;
             }
-            let entry = by_name.entry(name.to_owned()).or_default();
+            let entry = by_name.entry(name).or_default();
             match slot {
                 "needs" => entry.needs.push(key(agent)),
                 "working" => entry.working.push(key(agent)),
@@ -1189,6 +1203,29 @@ mod tests {
             nodes["lane:ready"]["children"],
             json!(["agent:newer", "agent:older"])
         );
+    }
+
+    /// Another person's project of the name of one's own counts apart, and its
+    /// buttons are its own.
+    #[test]
+    fn a_shared_project_is_a_row_of_its_own() {
+        let mut theirs = agent("theirs", "api", "claude", "running");
+        theirs["shared"] = json!({"by": "Ana", "person": "ana", "state": "linked"});
+        let overview = json!({"running": [agent("mine", "api", "claude", "running"), theirs]});
+        let page = build_projects(&overview, &json!({}), &json!({"projects": ["api · Ana"]}));
+        let nodes = page["nodes"].as_object().unwrap();
+        assert_eq!(
+            nodes["list"]["children"],
+            json!(["project:api · Ana", "project:api"])
+        );
+        assert_eq!(
+            nodes["project:api · Ana"]["actions"][0]["on"],
+            json!({"navigate": {"new_agent": {"project": "api · Ana"}}})
+        );
+        let board = build(&overview, &HashMap::new()).page;
+        let options =
+            board["nodes"].as_object().unwrap()["agent:theirs"]["facets"]["project"].clone();
+        assert_eq!(options, json!(["api · Ana"]));
     }
 
     #[test]

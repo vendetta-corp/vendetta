@@ -10,7 +10,10 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use vendetta_protocol_rt::process::Terminal;
 
@@ -370,10 +373,24 @@ struct Watched {
     hops: usize,
 }
 
+/// Where a terminal that shows is looked at from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seat {
+    /// This host, as long as the caller runs.
+    Here,
+    /// This host, by a client that shows it now.
+    Client,
+    /// Another host alone: it came in over ssh.
+    Ssh,
+}
+
 /// What rule 2 finds of one terminal.
 #[derive(Debug, PartialEq, Eq)]
 enum Sight {
-    Shown,
+    /// It shows: over `ssh`, or on this host.
+    Shown {
+        ssh: bool,
+    },
     Refused(Refusal),
     /// Only clients show it, by their processes: it shows while the terminal
     /// any of them draws in does, and is refused so while none does.
@@ -398,6 +415,9 @@ trait Facts {
     fn unlisted(&self, holders: &[u32]) -> Option<Refusal>;
     /// The session of `pid`, when `tty` is its controlling terminal.
     fn session(&self, pid: u32, tty: Terminal) -> Option<Session>;
+    /// Whether `pid` belongs to a login that came in over ssh. One from this
+    /// host is where the `ssh` that made it is.
+    fn over_ssh(&self, pid: u32) -> bool;
 
     /// Whether `pid` is a process no agent runs.
     fn owners(&self, pid: u32) -> bool {
@@ -439,7 +459,13 @@ impl<F: Facts> Hosts<'_, F> {
         }
         let holders = self.facts.holders(watched.pid, tty);
         if holders.is_empty() {
-            return hidden_holder(self.facts.session(watched.pid, tty), watched);
+            let sight = hidden_holder(self.facts.session(watched.pid, tty), watched);
+            return match sight {
+                Sight::Shown { ssh } => Sight::Shown {
+                    ssh: ssh || self.facts.over_ssh(watched.pid),
+                },
+                sight => sight,
+            };
         }
         if let Some(host) = self
             .panes
@@ -467,7 +493,9 @@ impl<F: Facts> Hosts<'_, F> {
         }
         match holders.iter().find(|holder| !self.facts.owners(**holder)) {
             Some(pid) => Sight::Refused(Refusal::AgentTerminal { pid: *pid }),
-            None => Sight::Shown,
+            None => Sight::Shown {
+                ssh: (holders.iter().chain([&watched.pid])).any(|pid| self.facts.over_ssh(*pid)),
+            },
         }
     }
 
@@ -485,7 +513,7 @@ impl<F: Facts> Hosts<'_, F> {
                 continue;
             }
             if !client {
-                return Sight::Shown;
+                return Sight::Shown { ssh: false };
             }
             clients.push(viewport.pid);
         }
@@ -518,13 +546,13 @@ fn hidden_holder(session: Option<Session>, watched: Watched) -> Sight {
         return Sight::Refused(Refusal::UnknownTerminal);
     };
     match (ssh, maker) {
-        (Some(SshClient::Remote), _) => Sight::Shown,
+        (Some(SshClient::Remote), _) => Sight::Shown { ssh: true },
         (Some(SshClient::Local(Some(pid))), _) if hops < SSH_HOPS => Sight::As {
             pid,
             hops: hops + 1,
         },
         (Some(SshClient::Local(_)), _) => Sight::Refused(Refusal::LocalSsh),
-        (None, Some(SessionMaker::Outside)) if watched.behind => Sight::Shown,
+        (None, Some(SessionMaker::Outside)) if watched.behind => Sight::Shown { ssh: false },
         (
             None,
             Some(SessionMaker::Process {
@@ -536,7 +564,7 @@ fn hidden_holder(session: Option<Session>, watched: Watched) -> Sight {
             if terminal {
                 Sight::As { pid, hops }
             } else {
-                Sight::Shown
+                Sight::Shown { ssh: false }
             }
         }
         _ => Sight::Refused(Refusal::UnknownTerminal),
@@ -550,8 +578,8 @@ const DEPTH: usize = 8;
 /// Rules 1 and 2 from process `pid` on: whether its terminal shows by itself,
 /// or through clients and ssh connections to one that does. The nearest are
 /// judged first and each terminal once, so clients that only show each other
-/// show nothing.
-fn follow<F: Facts>(pid: u32, hosts: &Hosts<'_, F>) -> Result<(), Refusal> {
+/// show nothing. One that shows on this host and over ssh is on this host.
+fn follow<F: Facts>(pid: u32, hosts: &Hosts<'_, F>) -> Result<Seat, Refusal> {
     let mut judged = HashSet::new();
     let mut level = vec![Watched {
         pid,
@@ -561,6 +589,7 @@ fn follow<F: Facts>(pid: u32, hosts: &Hosts<'_, F>) -> Result<(), Refusal> {
     }];
     // Why the caller's terminal is refused, and the first client behind it.
     let (mut refusal, mut unseen) = (None, None);
+    let mut ssh = false;
     for _ in 0..DEPTH {
         let mut next = Vec::new();
         for watched in level {
@@ -575,7 +604,12 @@ fn follow<F: Facts>(pid: u32, hosts: &Hosts<'_, F>) -> Result<(), Refusal> {
                 }
             };
             let why = match found {
-                Sight::Shown => return Ok(()),
+                Sight::Shown { ssh: true } => {
+                    ssh = true;
+                    continue;
+                }
+                Sight::Shown { ssh: false } if watched.behind => return Ok(Seat::Client),
+                Sight::Shown { ssh: false } => return Ok(Seat::Here),
                 Sight::Refused(why) => why,
                 Sight::Clients(clients, why) => {
                     next.extend(clients.into_iter().map(|pid| Watched {
@@ -608,6 +642,9 @@ fn follow<F: Facts>(pid: u32, hosts: &Hosts<'_, F>) -> Result<(), Refusal> {
         }
         level = next;
     }
+    if ssh {
+        return Ok(Seat::Ssh);
+    }
     Err(match (refusal, unseen) {
         (Some(_), Some(why)) => Refusal::UnseenClient(Box::new(why)),
         (Some(why), None) => why,
@@ -622,6 +659,8 @@ pub struct Gate {
     pid: u32,
     start: String,
     granted: AtomicBool,
+    /// Where its terminal was last seen from.
+    seat: Mutex<Option<Seat>>,
     /// A check was answered [`Refusal::Starting`] since [`Gate::take_starting`].
     starting: AtomicBool,
 }
@@ -632,6 +671,7 @@ impl Gate {
             pid,
             start: vendetta_protocol_rt::process::process_start(pid),
             granted: AtomicBool::new(false),
+            seat: Mutex::new(None),
             starting: AtomicBool::new(false),
         }
     }
@@ -690,14 +730,60 @@ impl Gate {
         }
         let processes = crate::agents::discovery::processes();
         self.placed(&processes)?;
-        shown(self.pid, &processes, terminals)?;
+        let seat = shown(self.pid, &processes, terminals)?;
+        *self.seat.lock().unwrap() = Some(seat);
         self.granted.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Whether the terminal of a caller that passed [`Self::owner`] is one that
+    /// came in over ssh. Another client may show it since, so it is judged again
+    /// each time; as it was last seen while nothing shows it.
+    pub fn over_ssh(&self, terminals: &Terminals) -> bool {
+        let last = *self.seat.lock().unwrap();
+        if last == Some(Seat::Here) {
+            return false;
+        }
+        let processes = crate::agents::discovery::processes();
+        let now = shown(self.pid, &processes, terminals).ok().or(last);
+        *self.seat.lock().unwrap() = now;
+        !matches!(now, Some(Seat::Here | Seat::Client))
     }
 }
 
 /// How many local ssh hops back rule 2 follows to a terminal it can judge.
 const SSH_HOPS: usize = 3;
+
+/// The programs whose logins come from another host, by the start of their names.
+const REMOTE_LOGINS: [&str; 4] = ["sshd", "mosh-server", "tailscaled", "dropbear"];
+
+/// Whether `pid` runs under one of [`REMOTE_LOGINS`], or in an environment one
+/// left it. This worker shows no terminal, whatever it was started from.
+fn remote_login(pid: u32, processes: &Processes, environment: impl Fn(u32) -> Vec<u8>) -> bool {
+    let this = std::process::id();
+    if pid == this {
+        return false;
+    }
+    let mut current = pid;
+    for _ in 0..128 {
+        if current == this {
+            break;
+        }
+        let Some((parent, name)) = processes.get(&current) else {
+            break;
+        };
+        if REMOTE_LOGINS.iter().any(|login| name.starts_with(login)) {
+            return true;
+        }
+        if *parent <= 1 || *parent == current {
+            break;
+        }
+        current = *parent;
+    }
+    environment(pid)
+        .split(|byte| *byte == 0)
+        .any(|entry| entry.starts_with(b"SSH_CONNECTION="))
+}
 
 /// This host as one check reads it.
 struct Now<'a> {
@@ -737,6 +823,23 @@ impl Facts for Now<'_> {
             user: process::uid(),
         })
     }
+
+    fn over_ssh(&self, pid: u32) -> bool {
+        use vendetta_protocol_rt::process::{self, SshClient};
+        let mut current = pid;
+        for _ in 0..=SSH_HOPS {
+            match process::ssh_client(current) {
+                Some(SshClient::Local(Some(client))) => current = client,
+                Some(_) => return true,
+                None => {
+                    return remote_login(current, self.processes, |pid| {
+                        process::environment(pid).unwrap_or_default()
+                    });
+                }
+            }
+        }
+        true
+    }
 }
 
 /// Every host's panes and viewports now.
@@ -761,7 +864,7 @@ fn listed(terminals: &Terminals, processes: &Processes) -> (Vec<PaneTerminal>, V
 }
 
 /// Rule 2 for `pid`.
-fn shown(pid: u32, processes: &Processes, terminals: &Terminals) -> Result<(), Refusal> {
+fn shown(pid: u32, processes: &Processes, terminals: &Terminals) -> Result<Seat, Refusal> {
     let tty =
         vendetta_protocol_rt::process::controlling_terminal(pid).ok_or(Refusal::NoTerminal)?;
     let began = std::time::Instant::now();
@@ -854,6 +957,8 @@ mod tests {
         holders: HashMap<Terminal, Vec<u32>>,
         /// By its process: the ssh connection it is on, and what made it.
         sessions: HashMap<u32, (Option<SshClient>, Option<SessionMaker>)>,
+        /// The processes of logins that came in over ssh.
+        ssh: HashSet<u32>,
     }
 
     impl World {
@@ -880,7 +985,17 @@ mod tests {
             self.on(pid, 5000 + u64::from(pid), &[])
         }
 
+        /// And `pid` in a login that came in over ssh.
+        fn by_ssh(mut self, pid: u32) -> Self {
+            self.ssh.insert(pid);
+            self
+        }
+
         fn check(&self, panes: &[PaneTerminal], viewports: &[Viewport]) -> Result<(), Refusal> {
+            self.seat(panes, viewports).map(|_| ())
+        }
+
+        fn seat(&self, panes: &[PaneTerminal], viewports: &[Viewport]) -> Result<Seat, Refusal> {
             let viewers: Vec<Viewer> = viewports
                 .iter()
                 .map(|viewport| Viewer {
@@ -925,6 +1040,10 @@ mod tests {
                 maker: maker.clone(),
                 user: ME,
             })
+        }
+
+        fn over_ssh(&self, pid: u32) -> bool {
+            self.ssh.contains(&pid)
         }
     }
 
@@ -1000,6 +1119,80 @@ mod tests {
         assert_eq!(
             through(&drawing(900, &[CONFIGURED_TMUX]), &[]),
             unseen(not_answering("tmux"))
+        );
+    }
+
+    #[test]
+    fn a_terminal_is_over_ssh_unless_one_on_this_host_shows_it() {
+        // Its own: held by a login's program, in one, or by an sshd not read.
+        let seat = |world: World| world.seat(&panes(), &[]);
+        let plain = || World::of(500, &[400]);
+        assert_eq!(seat(plain()), Ok(Seat::Here));
+        assert_eq!(seat(plain().by_ssh(400)), Ok(Seat::Ssh));
+        assert_eq!(seat(plain().by_ssh(CALLER)), Ok(Seat::Ssh));
+        let hidden = |ssh| World::default().hidden(CALLER, Some(ssh), None);
+        assert_eq!(seat(hidden(SshClient::Remote)), Ok(Seat::Ssh));
+        // From this host, it is where that ssh is.
+        let from = || hidden(SshClient::Local(Some(60))).on(60, 901, &[400]);
+        assert_eq!(seat(from()), Ok(Seat::Here));
+        assert_eq!(seat(from().by_ssh(60)), Ok(Seat::Ssh));
+
+        // A pane, by the clients that show it.
+        let pane = || drawing(900, &[400]).on(CALLER, 101, &[10]);
+        let clients = |pids: &[u32]| {
+            let shows = pids.iter().map(|pid| viewport(*pid, "@1", "%1", false));
+            shows.collect::<Vec<_>>()
+        };
+        let shown = |world: World, pids: &[u32]| world.seat(&panes(), &clients(pids));
+        assert_eq!(shown(pane(), &[OWNER_CLIENT]), Ok(Seat::Client));
+        assert_eq!(
+            shown(pane().by_ssh(OWNER_CLIENT), &[OWNER_CLIENT]),
+            Ok(Seat::Ssh)
+        );
+        assert_eq!(
+            shown(pane().by_ssh(OWNER_CLIENT), &[OWNER_CLIENT, 31]),
+            Ok(Seat::Client)
+        );
+        // What the server was started from says nothing of who looks.
+        assert_eq!(
+            shown(pane().by_ssh(CALLER).by_ssh(10), &[OWNER_CLIENT]),
+            Ok(Seat::Client)
+        );
+        assert_eq!(
+            World::of(201, &[20])
+                .by_ssh(CALLER)
+                .seat(&panes(), &[tab(false)]),
+            Ok(Seat::Here)
+        );
+    }
+
+    #[test]
+    fn a_login_from_another_host_is_known_by_its_server_or_what_it_left() {
+        let this = std::process::id();
+        let processes: Processes = [
+            (100, (1, "sshd")),
+            (101, (100, "sshd-session")),
+            (102, (101, "bash")),
+            (110, (1, "mosh-server")),
+            (111, (110, "bash")),
+            (120, (1, "tmux: server")),
+            (121, (120, "bash")),
+            (this, (102, "a-worker")),
+            (131, (this, "bash")),
+            (132, (this, "bash")),
+        ]
+        .into_iter()
+        .map(|(pid, (parent, name))| (pid, (parent, name.to_owned())))
+        .collect();
+        let left = |pid| match pid {
+            120 | 131 => b"A=1\0SSH_CONNECTION=192.0.2.7 5 192.0.2.1 22\0".to_vec(),
+            _ => b"OLD_SSH_CONNECTION=x\0".to_vec(),
+        };
+        let over_ssh = [100, 101, 102, 110, 111, 120, 131, 121, this, 132]
+            .map(|pid| remote_login(pid, &processes, left));
+        assert_eq!(
+            over_ssh,
+            [[true; 5], [true, true, false, false, false]].concat()[..]
         );
     }
 

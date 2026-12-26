@@ -217,7 +217,8 @@
           "title": "Resumed"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "seq": 11,

@@ -2,6 +2,7 @@
 //! process says so: should it end without removing them, Hyprland drops them
 //! on its own within seconds, as the dictation cancel key did.
 use anyhow::{Context, Result, bail, ensure};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use vendetta_ui_common::{desktop::descendant, hyprland};
 
 /// How often Hyprland checks that this process still holds the binds; it drops
@@ -102,21 +103,35 @@ pub fn key(key: &str) -> Result<String> {
 }
 
 /// The Lua that replaces the binds of an earlier call with `binds`, which
-/// Hyprland drops once their keepalive stops.
+/// Hyprland drops once their keepalive stops. A key it does not have costs
+/// that bind alone: `hl.bind` returns nothing, and the script's answer is an
+/// error though it ran to its end. Its `mark` says that it did ([`armed`]).
 fn arm(binds: &[Bind]) -> String {
-    let mut lua = String::from(
-        "-- Vendetta's desktop-wide keys, kept by vendetta-shortcuts.\n\
-         if vendetta_shortcuts then vendetta_shortcuts.stop() end\n\
-         local shortcuts = { alive = true, binds = {} }\n",
-    );
+    let mut held = String::new();
     for bind in binds {
-        lua.push_str(&format!(
-            "table.insert(shortcuts.binds, hl.bind({}, hl.dsp.exec_cmd({}), {{ description = {} }}))\n",
+        held.push_str(&format!(
+            "hold(function() return hl.bind({}, hl.dsp.exec_cmd({}), {{ description = {} }}) end)\n",
             lua_string(&bind.key),
             lua_string(&bind.command),
             lua_string(&bind.description),
         ));
     }
+    let mut mark = DefaultHasher::new();
+    held.hash(&mut mark);
+    let mut lua = format!(
+        r#"-- Vendetta's desktop-wide keys, kept by vendetta-shortcuts.
+if vendetta_shortcuts then vendetta_shortcuts.stop() end
+local shortcuts = {{ mark = "{:016x}", alive = true, binds = {{}} }}
+local failed
+local function hold(bind)
+  local ran, bound = pcall(bind)
+  if not ran then failed = (failed and failed .. "; " or "") .. tostring(bound)
+  elseif bound then table.insert(shortcuts.binds, bound) end
+end
+"#,
+        mark.finish()
+    );
+    lua.push_str(&held);
     lua.push_str(&format!(
         r#"local timer
 timer = hl.timer(function()
@@ -128,9 +143,18 @@ function shortcuts.stop()
   if vendetta_shortcuts == shortcuts then vendetta_shortcuts = nil end
 end
 vendetta_shortcuts = shortcuts
+if failed then error(failed, 0) end
 "#
     ));
     lua
+}
+
+/// Lua that fails unless the script `lua`, from [`arm`], holds the keys now.
+fn armed(lua: &str) -> Option<String> {
+    let (mark, _) = lua.split_once("mark = \"")?.1.split_once('"')?;
+    Some(format!(
+        r#"assert(vendetta_shortcuts and vendetta_shortcuts.mark == "{mark}", "gone")"#
+    ))
 }
 
 fn eval(code: &str) -> Result<()> {
@@ -141,9 +165,20 @@ fn eval(code: &str) -> Result<()> {
     Ok(())
 }
 
-/// Bind what `lua`, from [`arm`], names.
+/// Bind what `lua`, from [`arm`], names. A key Hyprland refuses is logged, in
+/// its words, while the script holds the others: trying again would change
+/// nothing.
 pub fn load(lua: &str) -> Result<()> {
-    eval(lua)
+    let Err(error) = eval(lua) else {
+        return Ok(());
+    };
+    match armed(lua) {
+        Some(armed) if eval(&armed).is_ok() => {
+            eprintln!("vendetta-shortcuts: a key is not bound: {error:#}");
+            Ok(())
+        }
+        _ => Err(error),
+    }
 }
 
 /// Whether a Hyprland desktop is running whose Lua can bind keys, and if not,
@@ -221,6 +256,13 @@ mod tests {
         assert!(lua.contains(
             r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/it'\\''s here/vendetta' 'shortcut'"), { description = "Vendetta \"chooser\"" })"#
         ), "{lua}");
+        // One key Hyprland refuses ends no other's bind.
+        assert!(lua.contains("hold(function() return hl.bind("), "{lua}");
+        let armed = armed(&lua).unwrap();
+        assert!(
+            lua.contains(&armed[armed.find("mark == ").unwrap() + 8..][..18]),
+            "{armed}"
+        );
         assert!(lua.starts_with("-- Vendetta's") && lua.contains("timeout = 1000"));
         assert_eq!(lua_string("é\n"), r#""\195\169\010""#);
     }

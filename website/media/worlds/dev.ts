@@ -3,17 +3,19 @@
 // (MOCK_DEMO=1) and replaces what that leaves from the test fixtures.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type J, type Mock, connections, hour, minute, tools, usage } from "./lib";
+import { type J, type Mock, connections, hour, minute, swapWords, tools, usage } from "./lib";
 
 export default function dev(m: Mock) {
   const w = m.world;
   const t = tools(m);
   const { now, ago, said, working } = t;
   connections(m, "mara-k");
+  // The mock's drawn pictures stand in for the opt-in pictures plugin's; the agents here have none.
+  for (const topic of Object.values(w.topics)) if (topic.avatar?.generated) delete topic.avatar;
 
   // No project file waits for anything, and nothing of the test fixtures' is left.
   w.projectFiles.length = 0;
-  for (const bag of [w.todos, w.startedBy]) for (const k of Object.keys(bag)) delete bag[k];
+  for (const bag of [w.todos, w.progress, w.startedBy]) for (const k of Object.keys(bag)) delete bag[k];
   w.startedBy.t7 = "nightly-audit";
   w.demoEnded.splice(0, w.demoEnded.length,
     { id: "history-seed", provider: "codex", project: "infra", title: "Bump base images", state: "exited", updated_ms: now - 86 * minute, conversation_key: "k-seed" },
@@ -75,7 +77,7 @@ export default function dev(m: Mock) {
   );
 
   said("t4", 95, "owner", "Review the open PRs and tell me which are safe to merge.");
-  said("t4", 90, "agent", "I reviewed the four open PRs:\n\n| PR | Verdict | Why |\n| --- | --- | --- |\n| #412 Retry budget | Merge | Tests cover the new limit |\n| #415 Tracing spans | Merge | No behavior change |\n| #418 Token refresh | Changes | Refresh races on expiry |\n| #421 Bulk import | Hold | Needs the new index first |");
+  said("t4", 90, "agent", "I reviewed the four open PRs:\n\n| PR | Verdict | Why |\n| --- | --- | --- |\n| #412 Retry budget | Merge | Well tested |\n| #415 Tracing spans | Merge | Only logging |\n| #418 Token refresh | Changes | Races on expiry |\n| #421 Bulk import | Hold | Needs an index |");
   said("t4", 89, "agent", "#412 and #415 are safe to merge. I left comments on #418 and #421.");
 
   said("t3", 16, "owner", "Ship the new checkout behind the flag.");
@@ -103,7 +105,7 @@ export default function dev(m: Mock) {
   said("t8", 26, "owner", "You manage agents in atlas-api. Your team: Add rate limiting, Review open PRs.\n\nThe owner asks:\nGet 2.4 ready to ship by Friday.");
   working(
     "t8", 3,
-    "Rate limiting is waiting on your call about the counters; the PR review is done. Checking which reviewed PRs block the release.\n\n⏺ Bash(vendetta agent team)",
+    "Rate limiting is waiting on your call about the counters; the PR review is done. Checking which reviewed PRs block 2.4.\n\n⏺ Bash(vendetta agent team)",
     [["Read the team's progress", "done"], ["Sort out what blocks 2.4", "active"], ["Report to the owner", "pending"]],
   );
 
@@ -128,22 +130,25 @@ export default function dev(m: Mock) {
     const d = new Date(now);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack, h, mi).getTime();
   };
+  /** How many days ago the last runs on these weekdays were (0 is Sunday). */
+  const daysBack = (days: number[]) => [...Array(30).keys()].filter((d) => days.includes(new Date(at("0 0", d)).getDay()));
+  const [weekdays, mondays] = [daysBack([1, 2, 3, 4, 5]), daysBack([1])];
   w.setSchedules([
     { schedule: t.job("nightly-audit", "infra", "Run the dependency audit and report anything new.", { cron: "0 3 * * *" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 3", 0), occurrence: "minute:1" } },
-    { schedule: t.job("weekly-pr-sweep", "atlas-api", "Review the open PRs and tell me which are safe to merge.", { cron: "0 9 * * 1", provider: "codex" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 9", 1), occurrence: "minute:2" } },
-    { schedule: t.job("staging-smoke", "atlas-web", "Run the smoke tests against staging.", { cron: "30 7 * * 1-5" }), recovery_needed: true, last_outcome: { status: "failed", at_ms: at("30 7", 0), occurrence: "minute:3" } },
-    { schedule: t.job("deploy-review", "atlas-api", "A deploy finished. Read its log and tell me if anything looks off.", { new: undefined, reuse: true }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 3 * hour, occurrence: "webhook:deploy:run-41" } },
+    { schedule: t.job("weekly-pr-sweep", "atlas-api", "Review the open PRs and tell me which are safe to merge.", { cron: "0 9 * * 1", provider: "codex" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 9", mondays[0]), occurrence: "minute:2" } },
+    { schedule: t.job("staging-smoke", "atlas-web", "Run the smoke tests against staging.", { cron: "30 7 * * 1-5" }), recovery_needed: true, last_outcome: { status: "failed", at_ms: at("30 7", weekdays[0]), occurrence: "minute:3" } },
+    { schedule: t.job("deploy-review", "atlas-api", "A deploy finished. Read its log and tell me if anything looks off.", { new: undefined, reuse: true }), conversation: { provider: "claude", session_id: "sess-deploy-review", conversation_key: "k-t8", since_ms: now - 51 * hour }, recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 3 * hour, occurrence: "webhook:deploy:run-41" } },
   ]);
   const run = (id: string, occurrence: string, started: number, status: string, extra: J = {}) => ({ id, occurrence, status, started_ms: started, finished_ms: started + 3000, ...extra });
   const runsOf = (id: string) => {
     const session = w.schedules.find((r: J) => r.schedule.id === id)?.schedule.tmux_session;
     const receipt = { receipt: { action: "new", tmux_session: session } };
     if (id === "nightly-audit") return [0, 1, 2, 3, 4, 5, 6].map((d) => run(id, `minute:${30 - d}`, at("0 3", d), "submitted", { ...receipt, ...(d === 0 ? { topic: "t7" } : {}) }));
-    if (id === "weekly-pr-sweep") return [1, 8, 15].map((d) => run(id, `minute:${20 - d}`, at("0 9", d), "submitted", receipt));
+    if (id === "weekly-pr-sweep") return mondays.slice(0, 3).map((d) => run(id, `minute:${20 - d}`, at("0 9", d), "submitted", receipt));
     if (id === "staging-smoke")
       return [
-        run(id, "minute:14", at("30 7", 0), "failed", { error: "The agent did not start: atlas-web's session was busy with an approval" }),
-        ...[1, 4, 5, 6].map((d) => run(id, `minute:${13 - d}`, at("30 7", d), "submitted", receipt)),
+        run(id, "minute:14", at("30 7", weekdays[0]), "failed", { error: "The agent did not start: atlas-web's session was busy with an approval" }),
+        ...weekdays.slice(1, 5).map((d) => run(id, `minute:${13 - d}`, at("30 7", d), "submitted", receipt)),
       ];
     if (id === "deploy-review")
       return [
@@ -160,7 +165,9 @@ export default function dev(m: Mock) {
   w.queues.t1 = { items: [{ id: "q1", text: "Then run clippy and fix what it finds." }, { id: "q2", text: "Open a PR when the suite is green." }, { id: "q3", text: "Add a line to the changelog." }], paused: false };
 
   // The checkout agent's screenshot of the page it built, to mark.
-  const shot = w.blob("image/png", readFileSync(join(import.meta.dir, "assets/checkout.png")).toString("base64"), { width: 1680, height: 1050, file_name: "checkout-v2.png" });
+  const png = readFileSync(join(import.meta.dir, "assets/checkout.png"));
+  const shot = m.media.keep(png, "image/png", "checkout-v2.png", { width: 1680, height: 1050 });
+  w.blobs[shot.id] = { mime: "image/png", data: png.toString("base64") };
   m.custom.beats.screenshot = () => {
     t.live({ topic: "t5", from: "agent", kind: "image", text: "", format: "plain", blob: shot });
     t.live({ topic: "t5", from: "agent", text: "The new checkout on staging, at 1120 wide. Mark anything that looks off." });
@@ -265,6 +272,29 @@ export default function dev(m: Mock) {
           },
         }
       : undefined;
+  // The flaky-test agent asks for the token that opens its pull request.
+  m.custom.beats.secret = async () => {
+    const card = (await m.load("secrets")).addSecretCard("read", "t1", undefined, true);
+    card.text = "Fix flaky auth tests asks for GitHub PAT (password, Agents, Proton Pass)";
+    Object.assign(card.secret, { requester: { name: "Fix flaky auth tests", provider: "claude", project: "atlas-api" }, reason: "Open the pull request for the fix", command: "gh pr create --fill" });
+    m.engine.emit({ type: "message", message: card });
+    return "ok";
+  };
+  // Titles first: the names below are also words in them.
+  const issues = {
+    "Rest timer keeps running after the training ends": "Rate limiter counts a retry twice",
+    "Move backups to the new NAS": "Move backups to the new region",
+    "Dark mode colours in the sidebar": "Dark mode colours in the account menu",
+    "Index the kernel notes by subsystem": "Index the runbooks by service",
+    "Log sets with a single tap": "Send Retry-After with every 429",
+    "Faster startup when many chats are kept": "Faster first load of the dashboard",
+    "Same on the iPhone app.": "Same on my phone.",
+    "me/vendetta": "atlas/web", "me/peak-coach": "atlas/api", "me/homelab": "atlas/infra", "me/notes": "atlas/runbooks",
+    vendetta: "atlas-web", "peak-coach": "atlas-api", homelab: "infra", notes: "hub",
+    ana: "ines", bo: "theo", cy: "noor",
+  };
+  m.custom.pageFilter = (plugin: string, _page: string, built: J) => (plugin === "forges" ? swapWords(built, issues) : built);
+
   m.custom.beats.plugin = () => {
     deploys = true;
     m.engine.emit({ type: "topic", topic: w.topics.master });

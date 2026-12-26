@@ -12,6 +12,8 @@ struct TasksView: View {
     var open: String? = nil
     /// The phone's Tasks tab, whose own title holds the view switch; elsewhere the navigation bar does.
     var tab = false
+    /// The phone's Calendar tab: always the calendar, whatever Tasks shows.
+    var calendarOnly = false
     @State private var editing: TaskEditor.Target?
     @State private var opened = false
     /// Tasks with a change on its way, shown with a spinner.
@@ -23,7 +25,8 @@ struct TasksView: View {
     @State private var boundary: Date?
 
     /// List or calendar, remembered.
-    @AppStorage("tasksCalendar") private var calendar = false
+    @AppStorage("tasksCalendar") private var picked = false
+    private var calendar: Bool { calendarOnly || picked }
 
     var body: some View {
         Group {
@@ -69,21 +72,11 @@ struct TasksView: View {
     /// "Tasks", whose menu switches between the list and the calendar, and a new task.
     private var header: some View {
         HStack(spacing: 10) {
-            Menu { viewPicker } label: {
-                HStack(spacing: 6) {
-                    Text(calendar ? "Calendar" : "Tasks").screenTitle()
-                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(Quiet.muted)
-                        .padding(.top, 4)
-                }
-                .lineLimit(1)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            if calendarOnly {
+                Text("Calendar").screenTitle().lineLimit(1).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
+            } else {
+                viewMenu
             }
-            .disabled(model.tasks?.available != true)
-            .accessibilityLabel("Tasks")
-            .accessibilityValue(calendar ? "Calendar" : "List")
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("tasks-view")
             Spacer(minLength: 0)
             if model.tasks?.available == true {
                 RoundButton("New task", symbol: "plus") { editing = .new(project) }.accessibilityIdentifier("task-new")
@@ -94,8 +87,26 @@ struct TasksView: View {
         .background(Quiet.paper)
     }
 
+    private var viewMenu: some View {
+        Menu { viewPicker } label: {
+            HStack(spacing: 6) {
+                Text(calendar ? "Calendar" : "Tasks").screenTitle()
+                Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(Quiet.muted)
+                    .padding(.top, 4)
+            }
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(model.tasks?.available != true)
+        .accessibilityLabel("Tasks")
+        .accessibilityValue(calendar ? "Calendar" : "List")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("tasks-view")
+    }
+
     private var viewPicker: some View {
-        Picker("View", selection: $calendar) {
+        Picker("View", selection: $picked) {
             Label("List", systemImage: "checklist").tag(false)
             Label("Calendar", systemImage: "calendar").tag(true)
         }
@@ -563,6 +574,8 @@ struct TaskEditor: View {
     @State private var deadline = DateChoice()
     /// The project it's filed under; empty is personal.
     @State private var project = ""
+    /// The projects to file it under.
+    @State private var projectChoices = WorkedOut<Asked, [String]>()
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
@@ -628,7 +641,7 @@ struct TaskEditor: View {
                         }
                         Picker("Project", selection: $project) {
                             Text("Personal").tag("")
-                            ForEach(projectChoices, id: \.self) { Text($0).tag($0) }
+                            ForEach(projectChoices(asked, Self.choices), id: \.self) { Text($0).tag($0) }
                         }
                         .accessibilityIdentifier("task-project")
                         if target.task != nil {
@@ -707,10 +720,18 @@ struct TaskEditor: View {
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedNotes: String { notes.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private struct Asked: Equatable {
+        var chats: Listing.Shown, projects: [ProjectSession], tasks: [PersonalTask], project: String
+    }
+
+    private var asked: Asked {
+        Asked(chats: model.listing.shown, projects: model.projects, tasks: model.tasks?.tasks ?? [], project: project)
+    }
+
     /// Projects with agents or sessions, and any a task already names.
-    private var projectChoices: [String] {
-        let names = model.listing.tree().sections.map(\.title) + model.projects.map(\.name)
-            + (model.tasks?.tasks.flatMap(\.projectIds) ?? []) + [project]
+    private static func choices(_ asked: Asked) -> [String] {
+        let names = asked.chats.listing.tree().sections.map(\.title) + asked.projects.map(\.name)
+            + asked.tasks.flatMap(\.projectIds) + [asked.project]
         return Set(names.filter { !$0.isEmpty && $0 != "Master" }).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }

@@ -11,37 +11,56 @@ pub(super) fn history_id(entry: &crate::HistoryEntry) -> u64 {
 }
 
 /// Whether `text`, an owner prompt read from the transcript, is two or more
-/// of this chat's own sends in a row joined line by line: a harness that runs
-/// prompts queued behind a turn as one (agy) records them so, and the chat
-/// already shows each.
+/// of this chat's own sends in a row, joined: a harness that runs prompts
+/// queued behind a turn as one records them so (agy line by line, Claude a
+/// blank line between), and the chat already shows each. The router parts
+/// what the worker still lists; this needs no listing.
 fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text: &str) -> bool {
     let text = text.trim();
     if !text.contains('\n') {
         return false;
     }
-    let sends: Vec<&str> = messages
+    let sends: Vec<[String; 2]> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
+        // One cancelled or dropped is in no turn.
+        .filter(|shown| {
+            !matches!(
+                shown.receipt,
+                Some(wire::Receipt::Cancelled | wire::Receipt::Dropped)
+            )
+        })
         .map(|shown| match (shown.kind, &shown.transcript) {
-            (Kind::Voice, Some(transcript)) => transcript.trim(),
-            _ => shown.text.trim(),
+            (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
+            _ => crate::app_wire::as_sent(shown.text.trim()),
         })
         .collect();
+    // As a chat of their own has them, or one shared with them.
+    (0..2).any(|shared| joins(sends.iter().map(|send| send[shared].as_str()), text))
+}
+
+/// Whether `text` is two or more of `sends` in a row, a line break or a blank
+/// line between each. One without text (a photo alone) left none in it.
+fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
+    let sends: Vec<&str> = sends.filter(|send| !send.is_empty()).collect();
     (0..sends.len()).any(|start| {
-        let mut joined = String::new();
+        let mut rest = text;
         for (count, send) in sends[start..].iter().enumerate() {
-            if send.is_empty() {
-                return false;
-            }
             if count > 0 {
-                joined.push('\n');
+                let Some(next) = rest
+                    .strip_prefix("\n\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                else {
+                    return false;
+                };
+                rest = next;
             }
-            joined.push_str(send);
-            if joined.len() >= text.len() {
-                return count > 0 && joined == text;
-            }
-            if !text.starts_with(joined.as_str()) {
+            let Some(after) = rest.strip_prefix(send) else {
                 return false;
+            };
+            rest = after;
+            if rest.is_empty() {
+                return count > 0;
             }
         }
         false
@@ -107,8 +126,21 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            state.follow_by_id(wire::MessageReceipt {
+                topic,
+                id: message_id.to_owned(),
+                receipt: delivery,
+                cancellable: false,
+            });
+            drop(state);
+            self.hub.changed.notify_all();
+            // A device without the message sees nothing of a dropped one: the chat says it.
+            return Ok(delivery != Some(wire::Receipt::Dropped));
         };
+        // Only a wait ends in not knowing: what is settled stays as it was told.
+        if delivery.is_none() && message.receipt != Some(wire::Receipt::Waiting) {
+            return Ok(false);
+        }
         if message.from != Sender::Owner || message.receipt == delivery {
             return Ok(message.from == Sender::Owner);
         }
@@ -131,7 +163,14 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            let Some(mut held) = state.followed(&topic, message_id).cloned() else {
+                return Ok(false);
+            };
+            held.cancellable = true;
+            state.follow_by_id(held);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(true);
         };
         if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);
@@ -420,9 +459,26 @@ mod joined_tests {
         assert!(!joined_sends(&chat[..], "earlier"));
         assert!(!joined_sends(&chat[..], "earlier\ntyped in the terminal"));
         assert!(!joined_sends(&chat[..], "from the transcript\nearlier"));
+        // In a chat shared with them, each is a person's.
+        let own = [sent("Vendetta: x", false), sent("y", false)];
+        for joined in ["Vendetta: x\ny", "> Vendetta: x\ny"] {
+            assert!(joined_sends(&own[..], joined), "{joined}");
+        }
+        assert!(!joined_sends(&own[..], "> Vendetta: x\n> y"));
         // Multi-line sends join the same.
         let lines = [sent("one\ntwo", false), sent("three", false)];
         assert!(joined_sends(&lines[..], "one\ntwo\nthree"));
         assert!(!joined_sends(&lines[..], "one\ntwo\nthree\nfour"));
+        // A blank line between, past a photo alone and a cancelled one.
+        let mut held = [
+            sent("one", false),
+            sent("", false),
+            sent("taken back", false),
+            sent("two\n\nmore", false),
+        ];
+        held[2].receipt = Some(wire::Receipt::Cancelled);
+        assert!(joined_sends(&held[..], "one\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one\n\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one two\n\nmore"));
     }
 }

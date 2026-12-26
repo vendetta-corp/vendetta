@@ -434,9 +434,12 @@ impl ChatView {
                 }
             }
             ChatAction::RetryHistory => {
+                let started = open
+                    .as_deref()
+                    .is_some_and(|topic| self.model.retry_start(topic));
                 if let Some(topic) = self
                     .open()
-                    .filter(|t| t.history == Some(TopicHistory::Failed))
+                    .filter(|t| !started && t.history == Some(TopicHistory::Failed))
                 {
                     let topic = topic.id.clone();
                     self.model.retry_history(&topic);
@@ -682,16 +685,30 @@ impl ChatView {
             .iter()
             .rev()
             .find_map(|row| match row {
-                list::Row::Section { title, .. } => Some(title.clone()),
+                list::Row::Section { id, .. } => Some(id.clone()),
                 list::Row::Chat { .. } => None,
             });
-        let project = topic
+        // The section of chats in no project, and Chats with none yet, name no group.
+        let group = topic
             .as_ref()
-            .and_then(|t| t.group.as_ref())
-            .and_then(|g| self.model.chat.state.groups.get(g))
-            .map(|g| g.name.clone())
-            .or(section)
-            .unwrap_or_default();
+            .and_then(|t| t.group.clone())
+            .or_else(|| section.clone())
+            .and_then(|id| self.model.chat.state.groups.get(&id));
+        if let Some((name, by)) = group.and_then(|g| Some((&g.name, g.shared_by.as_ref()?))) {
+            return Outcome::NewSharedAgent {
+                project: name.clone(),
+                by: by.clone(),
+            };
+        }
+        // A project with no chats yet has no group: its section's id names it.
+        let empty = section.as_deref().filter(|_| topic.is_none());
+        let project = match group {
+            Some(group) => &group.name,
+            None => empty
+                .and_then(|id| id.strip_prefix("project:"))
+                .unwrap_or_default(),
+        }
+        .to_owned();
         let cwd = topic
             .and_then(|t| t.checkout)
             .map(|c| c.path)

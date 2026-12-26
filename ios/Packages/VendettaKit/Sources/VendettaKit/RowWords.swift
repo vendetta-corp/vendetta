@@ -2,17 +2,20 @@ import Foundation
 
 /// One piece of where an agent runs and on what, in the order it reads
 /// (`place::Part`): "arch", "home", "vendetta", "fix-login", "under Docs lead".
-public struct PlacePart: Decodable, Hashable, Sendable {
+public struct PlacePart: Decodable, Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case host, sandbox, project, branch, manager }
     public var kind: Kind
     public var text: String
     /// It says something is wrong: an unreachable host, a stopped sandbox.
     public var down = false
+    /// The host is a run, drawn with its kind's mark; the app sets it, from `workers` or the chat's start.
+    public var run: WireRunKind?
 
-    public init(kind: Kind, text: String, down: Bool = false) {
+    public init(kind: Kind, text: String, down: Bool = false, run: WireRunKind? = nil) {
         self.kind = kind
         self.text = text
         self.down = down
+        self.run = run
     }
 
     private enum Key: String, CodingKey { case kind, text, down }
@@ -64,6 +67,9 @@ public struct PlacePart: Decodable, Hashable, Sendable {
 }
 
 extension HistoryEntry {
+    /// Its project as lists title it (`ProjectGroup.title`).
+    public var projectTitle: String { ProjectGroup.title(project, sharedBy: shared?.by) }
+
     @MainActor public var place: [PlacePart] { PlacePart.of(sandbox: sandbox, project: project, shared: shared) }
 }
 

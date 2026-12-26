@@ -22,6 +22,8 @@ pub(crate) type Agent = AgentStatus;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Mark {
     pub folder: String,
+    /// The worker that runs the file.
+    pub worker: Option<String>,
     pub id: String,
     pub state: String,
     pub reason: Option<String>,
@@ -35,6 +37,7 @@ pub(crate) fn mark(value: &Value) -> Option<Mark> {
     let failed = declared["failed"].as_str().map(str::to_owned);
     Some(Mark {
         folder: declared["folder"].as_str()?.to_owned(),
+        worker: declared["worker"].as_str().map(str::to_owned),
         id: declared["id"].as_str()?.to_owned(),
         state: if failed.is_some() {
             "failed"
@@ -50,28 +53,49 @@ pub(crate) fn mark(value: &Value) -> Option<Mark> {
     })
 }
 
-/// The tree row key of a declared agent not running yet.
-pub(crate) fn row_key(folder: &str, id: &str) -> String {
-    format!("{ROW_PREFIX}{folder}\x1f{id}")
+/// What tells a project file from every other: its folder on its worker, as
+/// two workers may each run one in the same folder.
+pub(crate) fn place(folder: &str, worker: Option<&str>) -> String {
+    match worker {
+        Some(worker) => format!("{worker}:{folder}"),
+        None => folder.to_owned(),
+    }
+}
+
+/// The tree row key of a declared agent not running yet, in the file at `place`.
+pub(crate) fn row_key(place: &str, id: &str) -> String {
+    format!("{ROW_PREFIX}{place}\x1f{id}")
 }
 
 pub(crate) const ROW_PREFIX: &str = "declared:";
 
-/// The key of a project's file row, by its folder.
-pub(crate) fn file_row_key(folder: &str) -> String {
-    format!("{FILE_ROW_PREFIX}{folder}")
+/// The key of a project's file row, by the file's place.
+pub(crate) fn file_row_key(place: &str) -> String {
+    format!("{FILE_ROW_PREFIX}{place}")
 }
 
 pub(crate) const FILE_ROW_PREFIX: &str = "toml:";
 
 /// How the chooser shows a project file.
 pub(crate) trait FileShown {
+    /// Its [`place`].
+    fn place(&self) -> String;
+    /// ` on WORKER`, whose folder it names; nothing where no coordinator is.
+    fn on(&self) -> String;
     fn icon(&self) -> Option<Icon>;
     fn summary(&self) -> String;
     fn opens_by_default(&self) -> bool;
 }
 
 impl FileShown for FileStatus {
+    fn place(&self) -> String {
+        place(&self.folder, self.worker.as_deref())
+    }
+
+    fn on(&self) -> String {
+        on(self.worker.as_deref())
+    }
+
     /// The file's mark beside its project, when it needs the owner.
     fn icon(&self) -> Option<Icon> {
         match self.state {
@@ -229,11 +253,24 @@ pub(crate) enum Decision {
 #[derive(Clone, Debug)]
 pub(crate) struct Confirm {
     pub folder: String,
+    /// The worker that runs the file.
+    pub worker: Option<String>,
     pub hash: String,
     pub decision: Decision,
     pub title: String,
     pub lines: Vec<Line<'static>>,
     pub note: String,
+}
+
+impl Confirm {
+    /// What the footer says while the worker is asked.
+    pub(crate) fn progress(&self) -> &'static str {
+        match self.decision {
+            Decision::Trust => "Trusting…",
+            Decision::Untrust => "Untrusting…",
+            Decision::Approve(_) => "Approving…",
+        }
+    }
 }
 
 /// The decision the trust key makes on `file`: trusting it, approving what
@@ -262,7 +299,7 @@ pub(crate) fn decide(
     if only.is_some() && pending.is_empty() {
         return Err("That item no longer waits for approval.".into());
     }
-    let mut lines = vec![Line::styled(file_name.clone(), muted)];
+    let mut lines = vec![Line::styled(format!("{file_name}{}", file.on()), muted)];
     let mut workflows: Vec<&str> = Vec::new();
     let (decision, agents, schedules): (Decision, Vec<&AgentStatus>, Vec<&ScheduleStatus>) =
         match file.state {
@@ -308,6 +345,7 @@ pub(crate) fn decide(
             _ => {
                 return Ok(Confirm {
                     folder: file.folder.clone(),
+                    worker: file.worker.clone(),
                     hash: file.hash.clone(),
                     decision: Decision::Untrust,
                     title: format!("Stop trusting {}'s vendetta.toml?", file.project),
@@ -361,6 +399,7 @@ pub(crate) fn decide(
     };
     Ok(Confirm {
         folder: file.folder.clone(),
+        worker: file.worker.clone(),
         hash: file.hash.clone(),
         decision,
         title,
@@ -377,6 +416,7 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
         Decision::Trust | Decision::Untrust => {
             let trusted = confirm.decision == Decision::Trust;
             let mut params = json!({"folder": confirm.folder, "trusted": trusted});
+            named(&mut params, confirm.worker.as_deref());
             if trusted {
                 params["hash"] = json!(confirm.hash);
             }
@@ -389,12 +429,11 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
         }
         Decision::Approve(items) => {
             for (done, (kind, id)) in items.iter().enumerate() {
+                let mut params = json!({"folder": confirm.folder, "kind": kind, "id": id,
+                    "hash": confirm.hash});
+                named(&mut params, confirm.worker.as_deref());
                 server
-                    .call(
-                        "approve_project_item",
-                        json!({"folder": confirm.folder, "kind": kind, "id": id,
-                            "hash": confirm.hash}),
-                    )
+                    .call("approve_project_item", params)
                     .map_err(|error| {
                         format!("{} approved; {kind} {id} was not: {error:#}", done)
                     })?;
@@ -412,10 +451,13 @@ pub(crate) fn send(server: &crate::server::Server, confirm: &Confirm) -> Result<
 pub(crate) fn start(
     server: &crate::server::Server,
     folder: &str,
+    worker: Option<&str>,
     id: &str,
 ) -> Result<String, String> {
+    let mut params = json!({"folder": folder, "id": id});
+    named(&mut params, worker);
     server
-        .call("start_declared", json!({"folder": folder, "id": id}))
+        .call("start_declared", params)
         .map(|_| "Starting it on the worker's next pass.".into())
         .map_err(|error| format!("{error:#}"))
 }
@@ -457,15 +499,29 @@ fn state_note(file: &File, icons: &IconSet, trust_key: &str) -> String {
     }
 }
 
+/// Names the worker that runs the file in a call about it.
+fn named(params: &mut serde_json::Value, worker: Option<&str>) {
+    if let Some(worker) = worker {
+        params["at"] = json!(worker);
+    }
+}
+
+pub(crate) fn on(worker: Option<&str>) -> String {
+    worker
+        .map(|worker| format!(" on {worker}"))
+        .unwrap_or_default()
+}
+
 /// What the preview shows of a file: where it is, its state and why, and
 /// what it declares.
 pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<'static>> {
     let muted = Style::default().fg(MUTED);
     let mut lines = vec![Line::styled(
         format!(
-            "{} {}/vendetta.toml",
+            "{} {}/vendetta.toml{}",
             icons.get(Icon::Declared),
-            file.folder.trim_end_matches('/')
+            file.folder.trim_end_matches('/'),
+            file.on()
         ),
         Style::default().fg(FG).bold(),
     )];
@@ -532,7 +588,10 @@ pub(crate) fn info(
         ]),
         Line::from(vec![
             Span::styled("Folder   ", muted),
-            Span::styled(file.folder.clone(), Style::default().fg(FG)),
+            Span::styled(
+                format!("{}{}", file.folder, file.on()),
+                Style::default().fg(FG),
+            ),
         ]),
         Line::from(vec![
             Span::styled("State    ", muted),
@@ -560,7 +619,7 @@ pub(crate) fn info(
         let mut state = agent_state(agent.state).to_owned();
         if let Some(reason) = &agent.reason {
             state.push_str(": ");
-            state.push_str(reason);
+            state.push_str(&vendetta_kit::files::reason_label(reason));
         }
         lines.push(Line::styled(format!("      {state}"), muted));
     }
@@ -654,7 +713,7 @@ pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
     ));
     if let Some(reason) = &agent.reason {
         spans.push(Span::styled(
-            format!(" · {reason}"),
+            format!(" · {}", vendetta_kit::files::reason_label(reason)),
             Style::default().fg(MUTED),
         ));
     }
@@ -695,6 +754,29 @@ pub(crate) mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_failed_agents_reason_is_in_words_with_what_happened() {
+        let icons = IconSet::detect(Icons::Text);
+        let files = parse(listing("/p", "trusted", ["running", "running", "failed"])).unwrap();
+        let said = "its start was not confirmed: never showed";
+        let shown = |line: &Line| -> String {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        let row = shown(&agent_line(&files[0].agents[2], &icons));
+        assert!(row.ends_with(&format!("web · {said}")), "{row}");
+        let page: Vec<_> = info(&files[0], &icons, "T", None)
+            .iter()
+            .map(shown)
+            .collect();
+        assert!(
+            page.iter().any(|line| line.ends_with(&format!(": {said}"))),
+            "{page:?}"
+        );
     }
 
     #[test]

@@ -40,7 +40,11 @@ impl Stop {
 
 pub(super) struct HeldPrompt {
     pub(super) updates: std::collections::VecDeque<Incoming>,
-    process_key: String,
+    pub(super) process_key: String,
+    /// It waits for that process to exit, and goes to the conversation after.
+    pub(super) after_exit: bool,
+    /// Since when that process takes nothing, for a reason not known yet.
+    pub(super) lost: Option<Instant>,
     /// Its agent has exited, and its last answer is not known to have arrived:
     /// once that settles, the first restores the conversation.
     pub(super) behind_last_answer: bool,
@@ -87,12 +91,19 @@ pub(super) struct IdleStatus {
 }
 
 impl State {
-    /// The inactivity stop and held prompts of the chat at `destination` follow
-    /// its topic from key `old` to `new`.
+    /// The time its agent has been idle, the inactivity stop and held prompts of
+    /// the chat at `destination` follow its topic from key `old` to `new`.
     pub(super) fn rekey_idle_records(&mut self, destination: &Destination, old: &str, new: &str) {
+        if let Some(mut observed) = self.idle_observations.remove(old) {
+            observed.process_key = topics::same_form(&observed.process_key, new);
+            self.idle_observations
+                .entry(new.to_owned())
+                .or_insert(observed);
+        }
         for stop in &mut self.idle_stops {
             if stop.conversation_key == old && stop.destination == *destination {
                 new.clone_into(&mut stop.conversation_key);
+                stop.process_key = topics::same_form(&stop.process_key, new);
             }
         }
         for receipt in &mut self.held_inputs {
@@ -110,6 +121,13 @@ impl State {
         self.held_inputs.retain(|receipt| {
             !(receipt.conversation_key == key && receipt.destination == *destination)
         });
+    }
+
+    /// Whether a prompt of conversation `key` is held and its loss unreported.
+    pub(super) fn holds_input(&self, key: &str) -> bool {
+        self.held_inputs
+            .iter()
+            .any(|receipt| receipt.conversation_key == key && !receipt.recovery_notified)
     }
 
     /// Inactivity stops and held prompts naming no topic of theirs, as
@@ -598,6 +616,8 @@ impl Router {
             HeldPrompt {
                 updates: [retained].into(),
                 process_key,
+                after_exit: false,
+                lost: None,
                 behind_last_answer: false,
             },
         );
@@ -648,32 +668,14 @@ impl Router {
             .or_insert_with(|| HeldPrompt {
                 updates: Default::default(),
                 process_key: process_key.into(),
+                after_exit: false,
+                lost: None,
                 behind_last_answer: false,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
         updates.insert(place, update.clone());
         Ok(true)
-    }
-
-    /// Marks the owner's held message as waiting, with its Cancel, where its
-    /// platform can: false where the chat has to say it.
-    pub(super) fn show_waiting(&mut self, update: &Incoming) -> Result<bool> {
-        let Some(message) = update.message_id.as_deref() else {
-            return Ok(false);
-        };
-        let marked = self
-            .effect()?
-            .input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            )
-            .unwrap_or(false);
-        let _ = self
-            .effect()?
-            .input_cancellable(&update.destination, message);
-        Ok(marked)
     }
 
     pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
@@ -708,13 +710,13 @@ impl Router {
             .updates
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
-        self.show_waiting(update)?;
+        self.show_held(update)?;
         Ok(())
     }
 
-    /// Takes the owner's message out of the queue held for its agent, when
-    /// it waits there; true when it did. A resumed agent's first prompt,
-    /// whose submission may be under way, stays.
+    /// Takes the owner's message out of the queue held for its agent, or from
+    /// behind a send still on its way, when it waits there; true when it did.
+    /// A resumed agent's first prompt, whose submission may be under way, stays.
     pub(super) fn cancel_held(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let Some((key, place)) = self.held_prompts.iter().find_map(|(key, held)| {
             held.updates
@@ -725,7 +727,7 @@ impl Router {
                 })
                 .map(|place| (key.clone(), place))
         }) else {
-            return Ok(false);
+            return self.cancel_behind(destination, message);
         };
         let sequence = self.held_prompts[&key].updates[place].sequence;
         let submitting = self.state.topics.iter().any(|topic| {
@@ -741,25 +743,54 @@ impl Router {
         if empty {
             self.held_prompts.remove(&key);
         }
-        for receipt in &mut self.state.held_inputs {
-            if receipt.conversation_key == key {
-                receipt.sequences.retain(|held| *held != sequence);
-            }
-        }
-        self.state
-            .held_inputs
-            .retain(|receipt| !receipt.sequences.is_empty());
+        self.release_held_input(&key, sequence);
         self.save()?;
         Ok(true)
     }
 
-    /// Drops all that waits for the agent, never sent, for the owner's
-    /// `/stop`: what the chat says of it, when anything waited.
-    pub(super) fn drop_held(&mut self, key: &str) -> Result<Option<String>> {
-        self.drop_held_before(key, i64::MAX)
+    /// [`Self::cancel_held`] for a message being transcribed, whose
+    /// transcription stops, or one behind its chat's send, which is on its way
+    /// off this thread or being transcribed.
+    fn cancel_behind(&mut self, destination: &Destination, message: &str) -> Result<bool> {
+        let heard = self.spoken.iter_mut().find(|send| {
+            send.job.is_some()
+                && send.update.destination == *destination
+                && send.update.message_id.as_deref() == Some(message)
+        });
+        if let Some(send) = heard {
+            // It stays, settled, for the input that waits behind it.
+            send.job = None;
+            let sequence = send.update.sequence;
+            self.state.spoken.retain(|receipt| {
+                receipt.destination != *destination || receipt.sequence != sequence
+            });
+            self.save()?;
+            return Ok(true);
+        }
+        let sending = self
+            .sending
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let spoken = self
+            .spoken
+            .iter_mut()
+            .map(|send| (&send.key, &mut send.held));
+        let cancelled = sending.chain(spoken).find_map(|(key, held)| {
+            let place = held.iter().position(|update| {
+                update.destination == *destination && update.message_id.as_deref() == Some(message)
+            })?;
+            Some((key.clone(), held.remove(place)?.sequence))
+        });
+        let Some((key, sequence)) = cancelled else {
+            return Ok(false);
+        };
+        self.release_held_input(&key, sequence);
+        self.save()?;
+        Ok(true)
     }
 
-    /// [`Self::drop_held`] for what came before the update `sequence`.
+    /// Drops what waits for the agent and came before the update `sequence`,
+    /// never sent: what the chat says of it, when anything did.
     pub(super) fn drop_held_before(&mut self, key: &str, sequence: i64) -> Result<Option<String>> {
         let Some(held) = self.held_prompts.get_mut(key) else {
             return Ok(None);
@@ -771,26 +802,68 @@ impl Router {
         if held.updates.is_empty() {
             self.held_prompts.remove(key);
         }
-        if dropped.is_empty() {
-            return Ok(None);
+        self.dropped(key, &dropped)
+    }
+
+    /// All that waits in memory for conversation `old`, which goes by `key` now:
+    /// held messages, those behind a voice note, a send or an album, and the
+    /// dialog they wait on.
+    pub(super) fn rekey_waiting(&mut self, old: &str, key: &str) {
+        let rebind = |target: &mut Option<(String, String)>| {
+            if let Some((conversation, process)) = target
+                && conversation == old
+            {
+                key.clone_into(conversation);
+                *process = topics::same_form(process, key);
+            }
+        };
+        if let Some(mut held) = self.held_prompts.remove(old) {
+            held.process_key = topics::same_form(&held.process_key, key);
+            for update in &mut held.updates {
+                rebind(&mut update.album_target);
+            }
+            self.held_prompts.insert(key.to_owned(), held);
         }
-        for update in &dropped {
-            self.release_held_input(key, update.sequence);
-        }
-        self.save()?;
-        for update in &dropped {
-            if let Some(message) = update.message_id.as_deref() {
-                let _ = self.effect()?.input_delivery(
-                    &update.destination,
-                    message,
-                    Some(crate::app_wire::Receipt::Cancelled),
-                );
+        for send in self.spoken.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+            send.agent.1 = topics::same_form(&send.agent.1, key);
+            key.clone_into(&mut send.agent.2);
+            rebind(&mut send.update.album_target);
+            for update in &mut send.held {
+                rebind(&mut update.album_target);
             }
         }
-        Ok(Some(match dropped.len() {
-            1 => "The message that waited for the agent was dropped.".to_owned(),
-            count => format!("The {count} messages that waited for the agent were dropped."),
-        }))
+        for send in self.sending.iter_mut().filter(|send| send.key == old) {
+            key.clone_into(&mut send.key);
+            send.agent.process_key = topics::same_form(&send.agent.process_key, key);
+            key.clone_into(&mut send.agent.conversation_key);
+            rebind(&mut send.update.album_target);
+            for update in &mut send.held {
+                rebind(&mut update.album_target);
+            }
+        }
+        self.album_targets().for_each(rebind);
+        if let Some(dialog) = self.dialogs.remove(old) {
+            self.dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(dialog) = self.left_dialogs.remove(old) {
+            self.left_dialogs.insert(key.to_owned(), dialog);
+        }
+        if let Some(since) = self.unread_held.remove(old) {
+            self.unread_held.insert(key.to_owned(), since);
+        }
+        if let Some(why) = self.uncarded.remove(old) {
+            self.uncarded.insert(key.to_owned(), why);
+        }
+        if let Some(retried) = self.retried.remove(old) {
+            self.retried.insert(key.to_owned(), retried);
+        }
+        if self.screen_held.remove(old) {
+            self.screen_held.insert(key.to_owned());
+        }
+        if self.last_master.as_deref() == Some(old) {
+            self.last_master = Some(key.to_owned());
+        }
     }
 
     pub(super) fn recover_held_inputs(&mut self) -> Result<()> {
@@ -804,6 +877,7 @@ impl Router {
             }
             let destination = receipt.destination.clone();
             let count = receipt.sequences.len();
+            self.recovered.push(destination.clone());
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
             self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
@@ -828,61 +902,59 @@ impl Router {
             }) {
                 continue;
             }
-            if held.behind_last_answer {
-                let topics = &self.state.topics;
-                let Some(index) = topics.iter().position(|topic| {
+            // Without its topic, `settle_lost` says what becomes of them.
+            if held.behind_last_answer
+                && let Some(index) = self.state.topics.iter().position(|topic| {
                     topic.conversation_key == key && !topic.deleted && !topic.superseded
-                }) else {
-                    self.drop_held(&key)?;
-                    continue;
-                };
-                if topics[index].pending.is_none() {
+                })
+            {
+                if self.state.topics[index].pending.is_none() {
                     self.send_held(index)?;
                 }
                 continue;
             }
             // Held prompts wait behind a marked send being transcribed or a send
             // currently confirming off-thread.
-            if self.spoken_pending(&update.destination) || self.sending_pending(&update.destination)
-            {
+            let destination = update.destination.clone();
+            if self.spoken_pending(&destination) || self.sending_ahead(&destination)?.is_some() {
                 continue;
             }
-            let index = self
-                .state
-                .topics
-                .iter()
-                .position(|topic| topic.conversation_key == key);
-            let valid_topic = index.is_some_and(|index| {
-                let topic = &self.state.topics[index];
-                !topic.deleted
+            let held = &self.held_prompts[&key];
+            let update = held.updates.front().context("Empty held prompt queue")?;
+            let bound = self.state.topics.iter().position(|topic| {
+                topic.conversation_key == key
+                    && !topic.deleted
                     && !topic.superseded
                     && topic.destination.as_ref() == Some(&update.destination)
             });
-            let agent = agents.iter().find(|agent| agent.conversation_key == key);
-            if !valid_topic
-                || agent.is_none_or(|agent| {
-                    agent.process_key != held.process_key || !unique(&agents, agent)
-                })
-            {
-                let held = self.held_prompts.remove(&key).unwrap();
-                self.state
-                    .held_inputs
-                    .retain(|receipt| receipt.conversation_key != key);
-                self.save()?;
-                self.notice(&held.updates[0].destination, "The resumed process or conversation binding changed before readiness. The held prompts were not submitted and have been discarded. Inspect the terminal, then resend them in order to the intended conversation.")?;
+            let listed = agents.iter().find(|agent| agent.conversation_key == key);
+            let alone = listed.is_some_and(|agent| unique(&agents, agent));
+            let same = listed.is_some_and(|agent| agent.process_key == held.process_key);
+            let (Some(index), true) = (
+                bound,
+                (same && alone) || { self.settle_lost(&key, listed, alone)? },
+            ) else {
+                continue;
+            };
+            let agent = listed.unwrap();
+            // It is ending: `settle_lost` sees what becomes of what waits.
+            if waiting::stopping(agent) {
                 continue;
             }
-            let index = index.unwrap();
+            let held = self.held_prompts.get_mut(&key).unwrap();
+            held.lost = None;
+            let update = held.updates.front().context("Empty held prompt queue")?;
             let resuming = match self.state.topics[index].pending {
                 None => false,
                 Some(Pending::Resume { sequence, .. }) if sequence == update.sequence => true,
                 _ => continue, // An uncertain submission blocks all following input.
             };
             let command = super::asking::is_command(update);
-            let agent = agent.unwrap();
-            // What is typed waits for the card's own reading to show the
-            // dialog gone; its worker is not asked meanwhile.
-            if !resuming && self.terminal_holds(&key) && self.typed(agent, command) {
+            // What is typed, or was refused by the terminal, waits for the
+            // card's own reading to show it free; its worker is not asked
+            // meanwhile.
+            let refused = self.uncarded.contains_key(&key);
+            if !resuming && self.terminal_holds(&key) && (refused || self.typed(agent, command)) {
                 continue;
             }
             if agent.question_pending
@@ -898,8 +970,16 @@ impl Router {
                 self.active()?;
                 continue;
             }
+            if self.held_prompts[&key].after_exit && agent.stopping_ms.is_some() {
+                self.notice(&destination, "The agent was told to stop 15 minutes ago and still runs. What waited here goes to it now.")?;
+            }
             let mut held = self.held_prompts.remove(&key).unwrap();
-            let update = held.updates.pop_front().unwrap();
+            held.after_exit = false;
+            let mut update = held.updates.pop_front().unwrap();
+            // The agent it waited for is this one, whatever process it was then.
+            if let Some(target) = &mut update.album_target {
+                *target = (key.clone(), agent.process_key.clone());
+            }
             if let Some(receipt) = self
                 .state
                 .held_inputs
@@ -921,6 +1001,7 @@ impl Router {
             self.state.topics[index].closing = false;
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
+            self.retry(&key, &update);
             let mut result = self.handle_input(&update, Some(agent));
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),
@@ -936,6 +1017,7 @@ impl Router {
                     result = Ok(());
                 }
             }
+            self.settle_held(&key, &update);
             if !held.updates.is_empty() {
                 // Held again behind a new question: the rest wait after it.
                 match self.held_prompts.get_mut(&key) {

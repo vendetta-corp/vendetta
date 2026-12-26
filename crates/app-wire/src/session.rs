@@ -28,6 +28,12 @@ pub struct Snapshot {
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// Every owner message that waits for its agent, also one past the
+    /// snapshot's messages or from before a restart. One a client holds as
+    /// waiting that is not here waits no longer. Always sent: without it a
+    /// client knows only of the messages the snapshot carries.
+    #[serde(default)]
+    pub waiting: Vec<MessageReceipt>,
     /// Every worker of this server's coordinator, which a client connects to
     /// directly, with the same token, while the coordinator does not answer.
     /// Empty from a worker with no coordinator.
@@ -136,7 +142,7 @@ pub struct Pinned {
     /// Pinned agents' chats, as topic IDs, in the order pinned.
     #[serde(default)]
     pub agents: Vec<String>,
-    /// Pinned projects by name, in pin order.
+    /// Pinned projects by title (`NAME · SHARER` for a shared one), in pin order.
     #[serde(default)]
     pub projects: Vec<String>,
 }
@@ -160,6 +166,9 @@ pub struct WorkerAddress {
     /// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Set for a run's worker: its kind, whose name and mark its chats carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunKind>,
     /// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
     /// with no app endpoint, which apps never fall back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]

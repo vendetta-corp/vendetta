@@ -60,6 +60,9 @@ impl Router {
         let discovery = self.discover_observed();
         crate::trace::phase("discovery");
         if let Ok(agents) = &discovery {
+            if let Err(error) = self.follow_relay(agents) {
+                blocked.push(say("relay", &error));
+            }
             self.settle_interrupts(agents)?;
         }
         if let Err(error) = &discovery {
@@ -98,6 +101,11 @@ impl Router {
             && let Err(error) = self.settle_exits(agents)
         {
             blocked.push(say("a stop", &error));
+        }
+        if let Ok(agents) = &discovery
+            && let Err(error) = self.settle_stops(agents)
+        {
+            blocked.push(say("a stop elsewhere", &error));
         }
         crate::trace::phase("recover");
         self.active()?;
@@ -295,6 +303,11 @@ impl Router {
     }
 
     pub(crate) fn handle(&mut self, update: &Incoming) -> Result<()> {
+        // Stopped from elsewhere since the tick began: what waited goes first,
+        // so this does not wait behind it and go with it.
+        if let Some(key) = self.waiting_at(&update.destination) {
+            self.end_waiting(&key)?;
+        }
         // Input to a chat whose marked send is being transcribed or whose
         // previous send is still confirming waits behind it.
         if self.hold_behind_spoken(update)? || self.hold_behind_sending(update)? {
@@ -350,7 +363,12 @@ impl Router {
         } else {
             None
         };
-        let master = self.master(agents).map(|agent| agent.id.clone());
+        let master = self.master(agents).cloned();
+        if let Some(master) = &master {
+            self.last_master = Some(master.conversation_key.clone());
+        }
+        let master = master.map(|agent| agent.id);
+        self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         self.answered_approvals
@@ -369,7 +387,7 @@ impl Router {
         for step in 0..agents.len().min(TOPICS_PER_TICK) {
             let agent = &agents[(self.next_agent + step) % agents.len()];
             self.active()?;
-            if !unique(agents, agent) || self.local_deletions.contains(&agent.conversation_key) {
+            if !unique(agents, agent) || self.deletion_names(&agent.conversation_key, None) {
                 continue;
             }
             let key = agent.conversation_key.clone();
@@ -417,6 +435,9 @@ impl Router {
             .collect();
         let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
+        // So does one whose agent exited, as after a Stop.
+        let exited = self.exited_topics(&order, &fresh);
+        fresh.extend(exited);
         // So do chats whose agent's state changed: a question, an approval,
         // or a turn's end shows at once, not after a round of every chat.
         let changed = self.changed_topics(agents, &order, &fresh);
@@ -430,9 +451,7 @@ impl Router {
             if self.state.topics[index].pending.is_some()
                 || self.state.topics[index].superseded
                 || self.state.topics[index].deleted
-                || self
-                    .local_deletions
-                    .contains(&self.state.topics[index].conversation_key)
+                || self.deletion_asked(index)
                 || self.state.topics[index]
                     .destination
                     .as_ref()

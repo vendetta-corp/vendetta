@@ -147,6 +147,9 @@ def main():
         wait_for(oauth_port.exists, 'the oauth stand-in started')
         shop = f'http://127.0.0.1:{oauth_port.read_text()}/mcp'
         vendetta('mcp', 'add', 'shop', shop)
+        state = lambda name: listed('mcp')[name]['state']
+        wait_for(lambda: (state('plain'), state('shop')) == ('ok', 'needs_sign_in'),
+                 'the worker lists the states the coordinator\'s gateway found', 60)
         # No browser opens: `xdg-open` here does nothing.
         bin_dir = root / 'bin'
         bin_dir.mkdir()
@@ -183,6 +186,10 @@ def main():
         grants = (oauth_state / 'grants').read_text().split()
         assert grants[0] == 'authorization_code' and 'refresh_token' in grants[1:], grants
         print('PASS  mcp login signed in, and the first use renewed the tokens')
+        wait_for(lambda: state('shop') == 'ok', 'the signed-in server is ok')
+        (oauth_state / 'revoked').touch()
+        wait_for(lambda: state('shop') == 'refused', 'a sign-in the server turns down is a refused token', 120)
+        print('PASS  mcp list says a server needs sign-in, is ok, and refused its token')
 
         # A server that registers no client: the owner's client id is used.
         given_port = root / 'given-port'

@@ -20,7 +20,7 @@ use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::Event;
+use vendetta_protocol::{Event, secrets::Changed};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -93,11 +93,12 @@ impl Session {
         slot: Slot,
     ) -> Option<Self> {
         let master_told = coordinator.master.resolve(&coordinator.registry);
+        let proxies = super::proxies::of(&coordinator.proxies, &coordinator.registry, id);
         let welcome = Line::Other(Own::Welcome {
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
-            proxies: coordinator.proxies.clone(),
+            proxies,
             protocol: (peer_protocol >= 7).then_some(peer_protocol),
         });
         if let Err(error) = send(&mut socket, &welcome) {
@@ -162,7 +163,12 @@ impl Session {
             Event::Agents,
             Event::History,
             Event::Sandboxes,
+            Event::ProjectFiles,
             Event::Notes,
+            Event::Prompts,
+            Event::Secrets {
+                changed: vec![Changed::Requests],
+            },
         ] {
             coordinator.router.event(id, event);
         }
@@ -316,8 +322,13 @@ impl Connection for Session {
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
         coordinator.proxy_targets.changed();
-        // And again: its agents left the fleet.
-        for event in [Event::Agents, Event::History, Event::Sandboxes] {
+        // And again: its agents and project files left the fleet.
+        for event in [
+            Event::Agents,
+            Event::History,
+            Event::Sandboxes,
+            Event::ProjectFiles,
+        ] {
             coordinator.router.event(&id, event);
         }
         {
@@ -343,9 +354,11 @@ impl At {
     /// A line of the link's own from the worker.
     fn own(&self, link: &Arc<Link>, own: Own) -> Result<()> {
         let (coordinator, id, name) = (&self.coordinator, self.id.as_str(), &self.name);
+        let contained = !coordinator.registry.is_owner_worker(id);
+        if contained && super::policy::line(&own) == Some(super::policy::For::Owners) {
+            return Ok(());
+        }
         match own {
-            // The owner's devices pair with the owner's own workers.
-            Own::Paired { .. } if !coordinator.registry.is_owner_worker(id) => {}
             Own::Paired { devices, web_push } => {
                 if let Err(error) =
                     super::plugins::adopt(coordinator, id, &devices, web_push.as_ref())
@@ -366,6 +379,9 @@ impl At {
                 socket,
                 id: pipe_id,
             } => match target.strip_prefix("tools:") {
+                Some(_) if contained => {
+                    link.refuse_pipe(s, "The library is only for the owner's own workers");
+                }
                 // Another gateway's, this worker's tools plugin asking.
                 Some(provider) => super::tools::pipe(coordinator, id, link, s, provider, &socket),
                 None => link.join_pipe_resumable(
@@ -415,9 +431,15 @@ impl Told {
                 grants: coordinator.leases.all(),
             }))?;
         }
-        // Every schedule, whenever they change: the worker's cache.
+        // Every schedule, whenever they change: the worker's cache. A
+        // contained worker's holds those it runs alone.
         if coordinator.schedules.version() != self.schedules {
-            let (version, records) = coordinator.schedules.records();
+            let (version, mut records) = coordinator.schedules.records();
+            if !coordinator.registry.is_owner_worker(id) {
+                records.retain(|record| {
+                    (record.target.as_ref()).is_some_and(|target| target.worker == id)
+                });
+            }
             self.schedules = version;
             link.send(&Line::Other(Own::Schedules { version, records }))?;
         }
@@ -425,7 +447,8 @@ impl Told {
             link.send(&Line::Other(own))?;
         }
         let credentials = coordinator.credentials.version();
-        if credentials != self.credentials {
+        // A contained worker is sealed none, so it hears of none to fetch.
+        if credentials != self.credentials && coordinator.registry.is_owner_worker(id) {
             self.credentials = credentials;
             link.send(&Line::Other(Own::Credentials {
                 versions: coordinator.credentials.versions(),

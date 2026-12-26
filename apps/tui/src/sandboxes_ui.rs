@@ -21,7 +21,7 @@ pub(crate) struct SandboxAgent {
     /// Its wrapped conversation key, or its process key until it has one.
     pub conversation_key: String,
     /// The host project it is listed under: for a received one, its project
-    /// and the sharer's name ([`received_project`]).
+    /// and the sharer's name (`project_title`).
     pub project: String,
     /// Another person shares it with this one.
     pub shared: Option<vendetta_protocol::Shared>,
@@ -34,11 +34,6 @@ pub(crate) struct SandboxAgent {
     pub worker: Option<String>,
     /// Another worker's agent in no terminal pane there: no screen to read.
     pub paneless: bool,
-}
-
-/// The project row a received project is listed as: its name and its sharer's.
-pub(crate) fn received_project(project: &str, by: &str) -> String {
-    format!("{project} ⇄ {by}")
 }
 
 /// Whether `key` names a sandbox's process or conversation: this person's own,
@@ -220,7 +215,7 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
         let mut project = value["project"].as_str().unwrap_or_default().to_owned();
         let sharer_project = shared.as_ref().map(|_| project.clone()).unwrap_or_default();
         if let Some(shared) = &shared {
-            project = received_project(&project, &shared.by);
+            project = vendetta_app_wire::project_title(&project, Some(&shared.by));
             value["project"] = json!(project);
             // The sharer's paths are never sent; nothing here is in their folders.
             value["cwd"] = json!("");
@@ -841,9 +836,9 @@ mod tests {
         ];
         let sandboxes = assign(&mut values);
         assert_eq!(values.len(), 2);
-        assert_eq!(values[0]["project"], "groceries ⇄ Georgi");
+        assert_eq!(values[0]["project"], "groceries · Georgi");
         let received = &sandboxes[&handle(&key)];
-        assert_eq!(received.project, "groceries ⇄ Georgi");
+        assert_eq!(received.project, "groceries · Georgi");
         assert_eq!(received.sharer_project, "groceries");
         assert_eq!(received.shared.as_ref().unwrap().by, "Georgi");
         let own = sandboxes.values().find(|m| m.shared.is_none()).unwrap();

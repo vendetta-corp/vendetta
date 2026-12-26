@@ -19,7 +19,7 @@ These rules are the owner's: change them only when asked.
   worker's, changes refused while it is down, reads from the worker's copy. A worker's own
   housekeeping (renames, ended processes) touches only its own keys.
 - The teams copy also holds the global Manager updates setting (`Teams.team_updates`, not a key: a link's first merge ORs it) and each team's override (`Team.team_updates`).
-- `shared_set` is refused when it drops a team managed on another worker or that team's members there.
+- `shared_set` is refused when it drops a team managed on another worker of the owner's or that team's members there; a contained worker's, when it changes more than its own agents' (`hosts.md`).
 - A joined worker's team and mute changes are made on the copy last heard, held in memory with its
   version (never the file, which a failed write leaves behind).
 - Places: `projects::places` is the one reading of a place across workers (`WORKER[/SANDBOX]`;
@@ -27,7 +27,10 @@ These rules are the owner's: change them only when asked.
 - A sync drops `local:` records no worker has a checkout of, unless trust, a binding, or a schedule names them.
 - Shared settings: the sync writes `shared.toml` whole, only when it changed, and never writes
   `config.toml`. Every load checks the layer against `config.toml` as it is then; a setting that no
-  longer loads is left out and logged. An invalid `coordinator.toml` keeps the last settings.
+  longer loads is left out and logged. A plugin's own rules are checked by the plugin alone, on
+  every load, through the same loader that starts it (`protocol_rt::config::read_plugin`): the
+  worker holds no copy of them. The worker's own mistake is never logged as a shared setting's,
+  and a shared key gives way to the worker's own on the same combination. An invalid `coordinator.toml` keeps the last settings.
 - A plugin's shareable keys: the shipped table (`plugin_shared_keys.rs`, generated from
   `x-shared`), else the installed manifest's `shared`, else host-only. The coordinator, which
   installs none, takes any key but the never-list's. A plugin table only the shared layer gives,
@@ -43,7 +46,3 @@ These rules are the owner's: change them only when asked.
   `crates/scheduler` (`fires_here`, `Agents::claim`, `sync_claims` on relink).
 - Shared settings: `coordinator::settings`, `worker::shared_settings`, layers in
   `vendetta_protocol::config`, shareable keys in `settings::shared`, one-key edits in `settings::edit`.
-
-## Validation
-
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it (`tests/map.toml`).

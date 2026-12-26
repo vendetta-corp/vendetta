@@ -328,9 +328,6 @@ impl Runtime {
         Ok(self.inspect_all(&[container.to_owned()])?.remove(container))
     }
 
-    /// Every named container that exists: through the runtime's Engine API
-    /// socket when it serves one, as the reporter runs, so a poll starts no
-    /// provisioner and runtime CLI process; else in one provisioner call.
     /// Each running container's CPU and memory, and each sized one's
     /// writable layer (`Request::Stats`), by container name.
     pub fn stats(
@@ -347,6 +344,9 @@ impl Runtime {
         })
     }
 
+    /// Every named container that exists: through the runtime's Engine API
+    /// socket when it serves one, as the reporter runs, so a poll starts no
+    /// provisioner and runtime CLI process; else in one provisioner call.
     pub(crate) fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
         if names.is_empty() {
             return Ok(HashMap::new());
@@ -372,6 +372,21 @@ impl Runtime {
             .filter(|(name, _)| names.contains(name))
             .map(|(name, container)| (name, container.into()))
             .collect())
+    }
+
+    /// What a container `name` of `image` needs that can be made before it, a
+    /// VM's base disk, and room for it once an earlier one is gone: `create`
+    /// then does not fail for want of either.
+    pub fn prepare(&self, image: &str, name: &str) -> Result<()> {
+        self.driver
+            .call::<serde_json::Value>(
+                Request::Prepare {
+                    image: image.into(),
+                    name: name.into(),
+                },
+                CREATE_DEADLINE,
+            )
+            .map(|_| ())
     }
 
     pub fn create(&self, spec: Spec) -> Result<()> {
@@ -426,10 +441,6 @@ impl Runtime {
             let label = |name: &str| info.labels.get(name).cloned().unwrap_or_default();
             (label(LABEL_INSTANCE), label(LABEL_SANDBOX))
         }))
-    }
-
-    pub(crate) fn volume_exists(&self, volume: &str) -> Result<bool> {
-        Ok(self.volume_owner(volume)?.is_some())
     }
 
     pub fn volume_remove(&self, volume: &str) -> Result<()> {
@@ -922,7 +933,7 @@ pub(crate) fn build_args(claude: Option<&str>, proxy: super::ProxyMode) -> Vec<(
                 format!("http://{}", crate::claude_proxy::FORWARD),
             ),
             (
-                "CLAUDE_PROXY_TOKEN".into(),
+                "CLAUDE_PROXY_PLACEHOLDER".into(),
                 crate::claude_proxy::TOKEN_MODE_TOKEN.into(),
             ),
         ]);
@@ -1215,6 +1226,11 @@ mod tests {
         assert!(args.contains(&("CLAUDE_PROXY".into(), "token".into())));
         assert!(args.contains(&("CLAUDE_PROXY_BASE".into(), "http://127.0.0.1:47111".into())));
         assert!(build_args(None, super::super::ProxyMode::Socket).is_empty());
+        // Each is an argument the Dockerfile takes: a build ignores another.
+        let dockerfile = include_str!("../../../../../integrations/sandbox/Dockerfile");
+        for (name, _) in &args {
+            assert!(dockerfile.contains(&format!("\nARG {name}=")), "{name}");
+        }
     }
 
     #[test]

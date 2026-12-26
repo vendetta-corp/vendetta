@@ -13,6 +13,7 @@ use std::{
     sync::{OnceLock, atomic::AtomicBool},
     time::Duration,
 };
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::secrets::{
     AgentRef, DESCRIBE, DescribeArgs, Described, ErrorCode, MAX_VALUE, ProviderStatus, REVEAL,
     RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult,
@@ -64,7 +65,7 @@ pub fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Result<()>
                         });
                 }
                 if let Some(control) = control.as_mut()
-                    && let Err(error) = control.send_as_worker(&key, &text, "Vendetta secrets")
+                    && let Err(error) = control.send_as_worker(&key, &text, Own::Secrets)
                 {
                     eprintln!("Secrets: a decision notice was not sent: {error:#}");
                 }

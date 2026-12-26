@@ -438,14 +438,17 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let project: String?
 	/// The container sandbox the agent runs in.
 	public let sandbox: String?
+	/// The worker the agent runs on, another than the one that shows this card.
+	public let worker: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
 
-	public init(name: String, provider: String?, project: String?, sandbox: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.sandbox = sandbox
+		self.worker = worker
 		self.person = person
 	}
 }
@@ -512,7 +515,7 @@ public enum WireSecretScope: String, Codable, Equatable, Sendable {
 	case once
 	/// Every agent of its project, for the time its choice's label names.
 	case project
-	/// Every agent of its project, until the owner removes it in Settings.
+	/// Every agent of its project, until the owner removes it from the allow list.
 	case always
 }
 
@@ -1242,6 +1245,26 @@ public struct WireGetMessage: Codable, Equatable, Sendable {
 	}
 }
 
+/// What became of an owner's message, by its ID alone, as the server may no
+/// longer hold the message: the `receipt` event, and each entry of a
+/// snapshot's `waiting`.
+public struct WireMessageReceipt: Codable, Equatable, Sendable {
+	/// Absent for the root chat.
+	public let topic: String?
+	public let id: String
+	/// Absent when nobody knows any more.
+	public let receipt: WireReceipt?
+	/// As the message's own.
+	public let cancellable: Bool?
+
+	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?) {
+		self.topic = topic
+		self.id = id
+		self.receipt = receipt
+		self.cancellable = cancellable
+	}
+}
+
 /// The reply to `get_message`, to that connection alone and without `seq`:
 /// the message as it is now, absent when the server no longer holds it.
 public struct WireMessageCopy: Codable, Equatable, Sendable {
@@ -1422,16 +1445,19 @@ public struct WirePlacementVerdict: Codable, Equatable, Sendable {
 public struct WireDeclared: Codable, Equatable, Sendable {
 	/// The project folder.
 	public let folder: String
+	/// The worker that runs the file: `start_declared` takes it as `at`.
+	public let worker: String?
 	/// Its id in the file.
 	public let id: String
 	public let paused: Bool
 	/// Stopped while idle: a prompt, schedule, or team update starts it.
 	public let idle_stopped: Bool
-	/// Why it failed: `crash_loop` or `start_uncertain`.
+	/// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`.
 	public let failed: String?
 
-	public init(folder: String, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {
+	public init(folder: String, worker: String?, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {
 		self.folder = folder
+		self.worker = worker
 		self.id = id
 		self.paused = paused
 		self.idle_stopped = idle_stopped
@@ -1528,9 +1554,9 @@ public struct WireFileSchedule: Codable, Equatable, Sendable {
 	}
 }
 
-/// An agent or schedule a trusted project file added, waiting for approval.
+/// An agent, schedule, or workflow a trusted project file added, waiting for approval.
 public struct WirePendingItem: Codable, Equatable, Sendable {
-	/// `agent` or `schedule`.
+	/// `agent`, `schedule`, or `workflow`.
 	public let kind: String
 	public let id: String
 	/// What approving it starts: the agent, or the schedule.
@@ -1548,6 +1574,9 @@ public struct WirePendingItem: Codable, Equatable, Sendable {
 /// A project's `vendetta.toml`, as `project_files` lists it.
 public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let folder: String
+	/// The worker that runs it, whose folder that is: `trust_project`,
+	/// `approve_project_item`, and `start_declared` take it back as `at`.
+	public let worker: String?
 	public let project: String
 	/// The file's content hash, which `trust_project` and
 	/// `approve_project_item` take back as what the owner was shown.
@@ -1566,12 +1595,15 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// Its schedules: the file's as `hash` names it when it checks, else
 	/// those in effect.
 	public let schedules: [WireFileSchedule]?
-	/// Agents and schedules added to the trusted file since it was trusted:
-	/// none runs until the owner approves it (`approve_project_item`).
+	/// The owner's installed workflows it applies to its agents, by name.
+	public let workflows: [String]?
+	/// Agents, schedules, and workflows added to the trusted file since it was
+	/// trusted: none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
+	public init(folder: String, worker: String?, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, workflows: [String]?, pending: [WirePendingItem]?) {
 		self.folder = folder
+		self.worker = worker
 		self.project = project
 		self.hash = hash
 		self.state = state
@@ -1579,6 +1611,7 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 		self.error = error
 		self.agents = agents
 		self.schedules = schedules
+		self.workflows = workflows
 		self.pending = pending
 	}
 }
@@ -1769,6 +1802,29 @@ public enum WireStartPhase: String, Codable, Equatable, Sendable {
 	case failed
 }
 
+/// A kind of run: a machine a plugin starts at a service for the agents on
+/// it, gone with the last of them. Its words and mark are the plugin's.
+public struct WireRunKind: Codable, Equatable, Sendable {
+	/// What its places are named after: `KIND`, and `KIND-NAME` for one run.
+	public let kind: String
+	/// "Acme run": a new one is a "New Acme run".
+	public let name: String
+	/// Its mark in a terminal: one Nerd Font glyph.
+	public let glyph: String
+	/// Its mark elsewhere, in one colour, drawn in the text's: an SVG.
+	public let svg: String
+	/// The same as a 96×96 PNG, base64.
+	public let png: String
+
+	public init(kind: String, name: String, glyph: String, svg: String, png: String) {
+		self.kind = kind
+		self.name = name
+		self.glyph = glyph
+		self.svg = svg
+		self.png = png
+	}
+}
+
 /// A new agent's start, on its chat until the agent is ready.
 public struct WireStart: Codable, Equatable, Sendable {
 	public let phase: WireStartPhase
@@ -1776,15 +1832,29 @@ public struct WireStart: Codable, Equatable, Sendable {
 	public let reason: String?
 	/// When this phase began.
 	public let since_ms: Int64
+	/// While `launching`, what its place is made with first: the step it is
+	/// on, one of `steps` (docs/protocol.md, "Jobs").
+	public let step: String?
+	public let steps: [String]?
+	/// Where the agent will run, as its chat will name it: a worker, a
+	/// sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	/// it has a name; none for this computer's own. It stays once failed.
+	public let place: String?
+	/// The kind of the run made for it.
+	public let run: WireRunKind?
 	/// `agents retry {topic}` runs the start again; only while failed.
 	public let retry: Bool?
 	/// A manager's start, which reports no `waiting` or `needs_you`.
 	public let manager: Bool?
 
-	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, retry: Bool?, manager: Bool?) {
+	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, step: String?, steps: [String]?, place: String?, run: WireRunKind?, retry: Bool?, manager: Bool?) {
 		self.phase = phase
 		self.reason = reason
 		self.since_ms = since_ms
+		self.step = step
+		self.steps = steps
+		self.place = place
+		self.run = run
 		self.retry = retry
 		self.manager = manager
 	}
@@ -1907,6 +1977,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Its harness's permission mode (`default`, `plan`, …) as it reports it,
 	/// for the composer; absent where the harness reports none.
 	public let permission_mode: String?
+	/// When the model or effort its agent's next prompt runs with last changed:
+	/// a client that shows them reads `info` again when this moves; live state,
+	/// never history.
+	public let choice_ms: Int64?
 	/// When the owner's Stop reached its agent, while it has not exited: clients
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -1970,7 +2044,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1994,6 +2068,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.background = background
 		self.turn_started_ms = turn_started_ms
 		self.permission_mode = permission_mode
+		self.choice_ms = choice_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
 		self.history = history
@@ -2032,6 +2107,36 @@ public struct WireToolDetailRequest: Codable, Equatable, Sendable {
 	}
 }
 
+/// How a [`ToolField`]'s value reads.
+public enum WireFieldStyle: String, Codable, Equatable, Sendable {
+	/// Words, in the text font; a long value is Markdown.
+	case prose
+	/// Code, a command or a path: monospaced, as written.
+	case code
+}
+
+/// One argument of a tool call, or one part of an object or array argument.
+public struct WireToolField: Codable, Equatable, Sendable {
+	/// The argument's name, or an array item's number from 1; empty for an input that is one string.
+	public let label: String
+	/// Its value, with real line breaks and quotes. Empty for an object or array, whose
+	/// parts follow it one level deeper.
+	public let text: String
+	public let style: WireFieldStyle
+	/// It fits beside its label.
+	public let short: Bool?
+	/// How many objects and arrays it is inside.
+	public let depth: UInt32?
+
+	public init(label: String, text: String, style: WireFieldStyle, short: Bool?, depth: UInt32?) {
+		self.label = label
+		self.text = text
+		self.style = style
+		self.short = short
+		self.depth = depth
+	}
+}
+
 /// Where a tool call stands.
 public enum WireToolStatus: String, Codable, Equatable, Sendable {
 	/// Made, its result not yet written.
@@ -2047,9 +2152,9 @@ public struct WireToolDetail: Codable, Equatable, Sendable {
 	/// The tool's own name, as its line shows it.
 	public let name: String
 	public let status: WireToolStatus
-	/// What it was given, pretty-printed: a command as it was typed, arguments
-	/// as indented JSON. At most [`DETAIL_INPUT_BYTES`], from its start.
-	public let input: String
+	/// What it was given, as fields, short ones before long ones at each depth. At most
+	/// [`DETAIL_INPUT_FIELDS`] and [`DETAIL_INPUT_BYTES`], from the first field on.
+	public let input: [WireToolField]
 	/// `input` stops short of the whole.
 	public let input_truncated: Bool?
 	/// What it returned, as text: the last [`DETAIL_OUTPUT_LINES`] lines and
@@ -2059,7 +2164,7 @@ public struct WireToolDetail: Codable, Equatable, Sendable {
 	/// `output` starts after the output's start.
 	public let output_truncated: Bool?
 
-	public init(key: String, name: String, status: WireToolStatus, input: String, input_truncated: Bool?, output: String?, output_truncated: Bool?) {
+	public init(key: String, name: String, status: WireToolStatus, input: [WireToolField], input_truncated: Bool?, output: String?, output_truncated: Bool?) {
 		self.key = key
 		self.name = name
 		self.status = status
@@ -2441,17 +2546,20 @@ public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	/// The owner's pick: a built-in icon's name or one emoji
 	/// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
 	public let icon: String?
+	/// Set for a run's worker: its kind, whose name and mark its chats carry.
+	public let run: WireRunKind?
 	/// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
 	/// with no app endpoint, which apps never fall back to.
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
 
-	public init(id: String, name: String, os: String?, icon: String?, url: String?, state: WireWorkerState) {
+	public init(id: String, name: String, os: String?, icon: String?, run: WireRunKind?, url: String?, state: WireWorkerState) {
 		self.id = id
 		self.name = name
 		self.os = os
 		self.icon = icon
+		self.run = run
 		self.url = url
 		self.state = state
 	}
@@ -2529,7 +2637,7 @@ public struct WireChatList: Codable, Equatable, Sendable {
 public struct WirePinned: Codable, Equatable, Sendable {
 	/// Pinned agents' chats, as topic IDs, in the order pinned.
 	public let agents: [String]?
-	/// Pinned projects by name, in pin order.
+	/// Pinned projects by title (`NAME · SHARER` for a shared one), in pin order.
 	public let projects: [String]?
 
 	public init(agents: [String]?, projects: [String]?) {
@@ -2557,6 +2665,11 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
 	public let older: [String]?
+	/// Every owner message that waits for its agent, also one past the
+	/// snapshot's messages or from before a restart. One a client holds as
+	/// waiting that is not here waits no longer. Always sent: without it a
+	/// client knows only of the messages the snapshot carries.
+	public let waiting: [WireMessageReceipt]?
 	/// Every worker of this server's coordinator, which a client connects to
 	/// directly, with the same token, while the coordinator does not answer.
 	/// Empty from a worker with no coordinator.
@@ -2571,7 +2684,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2584,6 +2697,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.queues = queues
 		self.progress = progress
 		self.older = older
+		self.waiting = waiting
 		self.workers = workers
 		self.self_worker = self_worker
 		self.list = list
@@ -2729,6 +2843,9 @@ public enum WirePlaceKind: String, Codable, Equatable, Sendable {
 	case host
 	/// A project sandbox: a container that runs only its own project.
 	case sandbox
+	/// A new run, made first: its kind, in `ProjectChoices::runs`, is the
+	/// place's last part.
+	case run
 }
 
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
@@ -2750,12 +2867,15 @@ public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 /// A place a new agent could start on: `host`, this host, or a project
 /// sandbox's name. It starts in its `checkout`, or with none, in a clone
 /// when `clonable`; else it is refused, as `refused` and `reason` say.
+/// A `run` place makes a new run named after the project, and with `-NAME`
+/// added to it, the run of that name.
 public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let place: String
 	/// A host (`host`: this one or another worker; also when absent) or
 	/// a project's sandbox; pickers list hosts first.
 	public let kind: WirePlaceKind?
-	/// A sandbox's host by its worker's name; none for this host.
+	/// A sandbox's host, or the worker that makes a run, by its worker's
+	/// name; none for this host.
 	public let on: String?
 	/// `linux` or `macos`; empty when the place did not say.
 	public let os: String
@@ -2836,9 +2956,12 @@ public struct WireProjectChoice: Codable, Equatable, Sendable {
 /// a new agent of each can start on.
 public struct WireProjectChoices: Codable, Equatable, Sendable {
 	public let projects: [WireProjectChoice]
+	/// The kinds of run its places offer, by which clients word and draw them.
+	public let runs: [WireRunKind]?
 
-	public init(projects: [WireProjectChoice]) {
+	public init(projects: [WireProjectChoice], runs: [WireRunKind]?) {
 		self.projects = projects
+		self.runs = runs
 	}
 }
 
@@ -3213,18 +3336,6 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 	}
 }
 
-/// Where a settings row's value comes from: a settings page's `toggle_row`
-/// bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
-/// "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
-/// the coordinator's shared layer ("From coordinator"); `here`: this worker's
-/// config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
-/// is the shared layer every worker takes.
-public enum WireSettingSource: String, Codable, Equatable, Sendable {
-	case `default`
-	case coordinator
-	case here
-}
-
 /// Why the worker refused a request about a project sandbox, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.
@@ -3270,7 +3381,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case hostBusy = "host_busy"
 	/// Making a host on a worker joined to no coordinator.
 	case hostNeedsCoordinator = "host_needs_coordinator"
-	/// Another worker's chat, on a worker's own app: read-only there.
+	/// Another worker's chat or agent, while that worker, or the one serving
+	/// the app, has no link to the coordinator.
 	case workerUnreachable = "worker_unreachable"
 	/// What only the coordinator does, while this worker's link is down.
 	case coordinatorUnreachable = "coordinator_unreachable"

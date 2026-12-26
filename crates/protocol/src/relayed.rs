@@ -22,11 +22,14 @@ pub struct Message {
     pub final_reference: Option<FinalReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_run: Option<String>,
+    /// Its harness's own words for why the turn ended without a reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub error: bool,
 }
 
 /// One user prompt or assistant reply from a transcript. Who sent a prompt
 /// is the worker's to say, from its text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
     pub owner: bool,
@@ -46,11 +49,24 @@ pub struct HistoryEntry {
     /// Input history shows no prompt for, such as a slash command: no text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Hidden input that stopped the agent's turn: what it worked on has no answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+    /// The turn ended on an error here: no reply, whatever its text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub error: bool,
+    /// A final reply's record, as its `final_reference` names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// A prompt given while the agent was not done with what it was given before: a reply may answer both.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
 }
 
 pub use vendetta_app_wire::{
-    DETAIL_INPUT_BYTES, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK, EditFile, EditStatus,
-    LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail, ToolStatus,
+    DETAIL_INPUT_BYTES, DETAIL_INPUT_FIELDS, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK,
+    EditFile, EditStatus, FieldStyle, LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail,
+    ToolField, ToolStatus,
 };
 
 /// What became of a prompt after its settlement, as the helper saw it.

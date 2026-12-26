@@ -259,7 +259,7 @@ fn a_sandbox_files_its_checkouts_on_its_place_and_nothing_else() {
     assert!(merge_in(&state, HOST, &reports, 11).is_err());
 }
 
-/// "Run in a Sandbox" on a project's checkout moves the project into a
+/// `sandbox project add --existing` on a project's checkout moves the project into a
 /// sandbox of its own (#161): the sandbox's own project takes the name
 /// and colour of the record it emptied, which goes, whether the sandbox
 /// reports first or the folder is seen here first. A record that keeps
@@ -485,6 +485,8 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply.clone()).unwrap());
     assert!(!adopt_in(&state, reply).unwrap());
@@ -506,6 +508,12 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     renamed.me = "zeta".into();
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
+    // Never one on a made host, though it is first by name: the next one does.
+    renamed.made = vec!["beta".into()];
+    assert!(runs_declared_in(&renamed, &here.id, None));
+    renamed.made = vec!["zeta".into()];
+    assert!(!runs_declared_in(&renamed, &here.id, None));
+    assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));
     // Alone again: the others' checkouts and places go.
     let records = records_in(&state, 4, Some(&[]), false, None, no_temp()).unwrap();
     let api = records.iter().find(|r| r.id == here.id).unwrap();
@@ -667,6 +675,8 @@ fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
         trust: Default::default(),
         bindings: Default::default(),
         workflows: Default::default(),
+        made: Vec::new(),
+        runs: Vec::new(),
     };
     assert!(adopt_in(&state, reply).unwrap());
     // Its own, not yet filed, stays for the next sync to file.
@@ -795,6 +805,7 @@ fn names_and_places_are_set_one_by_one() {
     assert!(set_in(&state, &one, &rename("two")).is_err());
     assert!(set_in(&state, &one, &rename("chats")).is_err());
     assert!(set_in(&state, &one, &rename("bad\nname")).is_err());
+    assert!(set_in(&state, &one, &rename("recipes · Ana")).is_err());
     assert_eq!(
         set_in(&state, &one, &rename("first")).unwrap().name,
         "first"

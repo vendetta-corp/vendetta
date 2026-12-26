@@ -34,7 +34,8 @@ pub struct Who {
 
 pub fn draft(full: &str, name: &str) -> String {
     format!(
-        "Use the Vendetta app {full} (\"{name}\") for this: run \"vendetta apps use {full}\" and follow its notes."
+        "Use the Vendetta app {full} (\"{}\") for this: run \"vendetta apps use {full}\" and follow its notes.",
+        vendetta_protocol::prompt_lines::single_line(name)
     )
 }
 

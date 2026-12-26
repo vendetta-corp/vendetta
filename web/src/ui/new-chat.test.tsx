@@ -1,8 +1,11 @@
 // The new chat screen: the message box on its own, Ephemeral in its head, menus for the project and
 // what the agent runs on, Start, and To Master. Where its buttons sit, a voice
 // note, and a pasted photo: e2e/new-chat.spec.ts.
+import { act, render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { type Opened, newAgent, all, launched, mock, newChatScreen, openApp, poll, recordId, screen, startSelecting, waitFor, within } from "../test/app";
+import type { RequestOutcome } from "../model/store/types";
 
 const chat = () => newChatScreen();
 
@@ -211,4 +214,261 @@ test("a harness its place refuses holds Start and the microphone", async () => {
   expect(chat().getByRole("button", { name: "Start the agent in homelab" })).toBeDisabled();
   await user.clear(chat().getByRole("textbox", { name: "First message" }));
   await waitFor(() => expect(chat().getByRole("button", { name: "Record a voice message" })).toHaveAccessibleDescription("Claude can't start here: Nothing runs here"));
+});
+
+const plan = () => new File(["Plan"], "plan.txt", { type: "text/plain" });
+const picker = () => screen.getByRole("dialog", { name: /^New (agent|manager)$/ }).querySelector<HTMLInputElement>("input[type=file]:not([accept])")!;
+
+test("a start whose answer never came keeps the message and its files", async () => {
+  const { user, store } = await openApp("#/");
+  const create = vi.spyOn(store, "createAgent").mockResolvedValue({ kind: "uncertain", message: "No answer" });
+  await newChat(user);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  await user.upload(picker(), plan());
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: /^Start the agent in / });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  expect(await chat().findByRole("alert")).toHaveTextContent(/may have/i);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Read the plan", attachments: [expect.objectContaining({ fileName: "plan.txt" })] }));
+  expect(chat().getByRole("textbox", { name: "First message" })).toHaveTextContent("Read the plan");
+  expect(chat().getByLabelText("Attachments")).toBeInTheDocument();
+  create.mockRestore();
+});
+
+test("a form closed while it starts gives back its message and files once that is refused; meanwhile it takes no more", async () => {
+  const { user, store } = await openApp("#/");
+  let answer!: (outcome: RequestOutcome) => void;
+  const create = vi.spyOn(store, "createAgent").mockReturnValue(new Promise((done) => (answer = done)));
+  await newChat(user);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  await user.upload(picker(), plan());
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: /^Start the agent in / });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  await waitFor(() => expect(chat().getByRole("button", { name: "Attach" })).toBeDisabled());
+  await user.click(chat().getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New agent" })).toBeNull());
+  answer({ kind: "failed", message: "Not now" });
+  await create.mock.results[0].value;
+  create.mockRestore();
+  await newChat(user);
+  expect(chat().getByRole("textbox", { name: "First message" })).toHaveTextContent("Read the plan");
+  expect(chat().getByLabelText("Attachments")).toBeInTheDocument();
+});
+
+test("Start waits for a photo still being made ready", async () => {
+  const { user } = await openApp("#/");
+  let ready!: () => void;
+  const picture = vi.fn(() => new Promise((_, unreadable) => (ready = () => unreadable(new Error("Not a photo")))));
+  vi.stubGlobal("createImageBitmap", picture);
+  await newChat(user);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("What is this?");
+  const start = () => chat().getByRole("button", { name: /^Start the agent in / });
+  await waitFor(() => expect(start()).toBeEnabled());
+  await user.upload(picker(), new File(["p"], "cat.png", { type: "image/png" }));
+  await waitFor(() => expect(start()).toBeDisabled());
+  ready();
+  await waitFor(() => expect(start()).toBeEnabled());
+  vi.unstubAllGlobals();
+});
+
+/** Starts "Read the plan", in `project` when named, and closes the form before the answer; what gives the answer. */
+async function closedWhileStarting(user: Opened["user"], store: Opened["store"], project?: string) {
+  let answer!: (outcome: RequestOutcome) => void;
+  const create = vi.spyOn(store, "createAgent").mockReturnValue(new Promise((done) => (answer = done)));
+  await newChat(user);
+  await user.click(chat().getByRole("button", { name: "Type: Agent" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: /^Manager/ }));
+  if (project) {
+    await user.click(await chat().findByRole("button", { name: /^Project: / }));
+    await user.click(await chat().findByRole("option", { name: new RegExp(`^${project}`) }));
+  }
+  await user.click(chat().getByRole("textbox", { name: "Request" }));
+  await user.paste("Read the plan");
+  await user.upload(picker(), plan());
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: /^Start the manager in / });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  await user.click(await chat().findByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /^New (agent|manager)$/ })).toBeNull());
+  return async (outcome: RequestOutcome) => {
+    answer(outcome);
+    await create.mock.results[0].value;
+    create.mockRestore();
+  };
+}
+
+test("a start that succeeds after its form closed leaves the next form as it is", async () => {
+  const { user, store } = await openApp("#/");
+  const answer = await closedWhileStarting(user, store);
+  await newChat(user);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Something else");
+  await act(() => answer({ kind: "done", value: {} }));
+  expect(chat().getByRole("textbox", { name: "First message" })).toHaveTextContent("Something else");
+});
+
+test("a start refused while another form is written keeps its words, files and kind for the form after", async () => {
+  const { user, store } = await openApp("#/");
+  const answer = await closedWhileStarting(user, store);
+  await newChat(user);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Something");
+  await answer({ kind: "failed", message: "Not now" });
+  await user.paste(" else");
+  expect(chat().getByRole("textbox", { name: "First message" })).toHaveTextContent("Something else");
+  await user.click(chat().getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New agent" })).toBeNull());
+  await newAgent(user);
+  const field = await chat().findByRole("textbox", { name: "Request" });
+  expect(field).toHaveTextContent(/Read the plan\s*Something else/);
+  expect(chat().getByLabelText("Attachments")).toBeInTheDocument();
+});
+
+test("two picks made ready together say what did not fit", async () => {
+  const { user } = await openApp("#/");
+  await newChat(user);
+  const files = (at: number) => Array.from({ length: 6 }, (_, i) => new File(["Plan"], `plan-${at}-${i}.txt`, { type: "text/plain" }));
+  const input = picker();
+  const both = [files(0), files(1)].map((list) => user.upload(input, list));
+  await Promise.all(both);
+  await waitFor(() => expect(chat().getByLabelText("Attachments").children).toHaveLength(10));
+  expect(document.querySelector(".toast")).toHaveTextContent("Up to ten attachments at once.");
+});
+
+/** Starts "Read the plan" with a file and closes the form, the server still to answer. */
+async function closedBeforeTheAnswer(user: Opened["user"], store: Opened["store"]) {
+  let answer!: (outcome: RequestOutcome) => void;
+  const real = store.call.bind(store);
+  const call = vi.spyOn(store, "call").mockImplementation((kind, action, ...rest) => (action === "create" ? new Promise((done) => (answer = done)) : real(kind, action, ...rest)));
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  await user.upload(picker(), plan());
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: /^Start the agent in / });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  await waitFor(() => expect(answer).toBeDefined());
+  await user.click(await chat().findByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "New agent" })).toBeNull());
+  return async (outcome: RequestOutcome) => {
+    await act(async () => answer(outcome));
+    call.mockRestore();
+  };
+}
+
+test("a start answered after its form closed opens its chat only where nothing else was begun", async () => {
+  const { user, store } = await openApp("#/");
+  const show = vi.spyOn(store, "show").mockImplementation(() => {});
+  await newChat(user);
+  let answer = await closedBeforeTheAnswer(user, store);
+  await answer({ kind: "done", value: { topic: "t-1" } });
+  expect(show).toHaveBeenCalledWith({ kind: "topic", topic: "t-1" });
+  show.mockClear();
+  // Another form is being written.
+  await newChat(user);
+  answer = await closedBeforeTheAnswer(user, store);
+  await newChat(user);
+  await answer({ kind: "done", value: { topic: "t-2" } });
+  expect(show).not.toHaveBeenCalled();
+  await user.click(chat().getByRole("button", { name: "Cancel" }));
+  // Its person went to another screen.
+  await newChat(user);
+  answer = await closedBeforeTheAnswer(user, store);
+  location.hash = "#/settings";
+  await answer({ kind: "done", value: { topic: "t-3" } });
+  expect(show).not.toHaveBeenCalled();
+  show.mockRestore();
+});
+
+test("a refused form comes back on its project", async () => {
+  const { user, store } = await openApp("#/");
+  const answer = await closedWhileStarting(user, store, "homelab");
+  await answer({ kind: "failed", message: "Not now" });
+  await newAgent(user);
+  expect(await chat().findByRole("button", { name: "Start the manager in homelab" })).toBeInTheDocument();
+});
+
+test("a refused start in a manager's team joins it from the next form too", async () => {
+  const { store } = await openApp("#/");
+  const { NewChat } = await import("./NewChat");
+  const create = vi.spyOn(store, "createAgent").mockResolvedValue({ kind: "failed", message: "Not now" });
+  let answer!: (outcome: RequestOutcome) => void;
+  create.mockReturnValueOnce(new Promise((done) => (answer = done)));
+  const user = userEvent.setup();
+  const team = render(<NewChat project="homelab" inTeam="t2" onClose={() => {}} />);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: "Start the agent in homelab" });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  team.unmount();
+  await act(async () => answer({ kind: "failed", message: "Not now" }));
+  render(<NewChat onClose={() => {}} />);
+  expect(chat().getByTestId("new-chat-in-team")).toBeInTheDocument();
+  await user.click(await chat().findByRole("button", { name: "Start the agent in homelab" }));
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ inTeam: "t2", prompt: "Read the plan" }));
+  create.mockRestore();
+});
+
+test("a refused request leaves the team of a manager that is gone", async () => {
+  const { store } = await openApp("#/");
+  const { NewChat } = await import("./NewChat");
+  let answer!: (outcome: RequestOutcome) => void;
+  const create = vi.spyOn(store, "createAgent").mockReturnValueOnce(new Promise((done) => (answer = done)));
+  const user = userEvent.setup();
+  const team = render(<NewChat project="homelab" inTeam="t2" onClose={() => {}} />);
+  await user.click(chat().getByRole("textbox", { name: "First message" }));
+  await user.paste("Read the plan");
+  await user.click(await waitFor(() => {
+    const start = chat().getByRole("button", { name: "Start the agent in homelab" });
+    expect(start).toBeEnabled();
+    return start;
+  }));
+  team.unmount();
+  const { t2, ...others } = store.state.topics;
+  expect(t2).toBeDefined();
+  store.state.topics = others;
+  await act(async () => answer({ kind: "failed", message: "Its manager is gone" }));
+  render(<NewChat onClose={() => {}} />);
+  expect(await chat().findByRole("button", { name: "Start the agent in homelab" })).toBeEnabled();
+  expect(chat().queryByTestId("new-chat-in-team")).toBeNull();
+  create.mockRestore();
+});
+
+test("a form opened before it is connected reads the projects once it is", async () => {
+  const { store } = await openApp("#/");
+  const { NewChat } = await import("./NewChat");
+  const online = store.link;
+  store.link = { kind: "waiting", seconds: 1 };
+  const read = vi.spyOn(store, "refreshProjects").mockResolvedValue();
+  render(<NewChat onClose={() => {}} />);
+  expect(read).toHaveBeenCalledTimes(1);
+  act(() => {
+    store.link = online;
+    store.changed();
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  read.mockRestore();
+});
+
+test("a page's own New agent stays an agent after a refused manager", async () => {
+  const { user, store } = await openApp("#/");
+  const answer = await closedWhileStarting(user, store);
+  await answer({ kind: "failed", message: "Not now" });
+  const { NewChat } = await import("./NewChat");
+  render(<NewChat draft="Look at this page" onClose={() => {}} />);
+  expect(chat().getByRole("textbox", { name: "First message" })).toHaveTextContent(/Look at this page/);
 });

@@ -8,7 +8,7 @@
 #   contexts (`--build-context binaries=CONTEXT`), which take those stages' place:
 #   no layer of their own, so no cached one is reused.
 # - CI (.github/workflows/sandbox-image.yml) builds them from the commit
-#   (REVISION=<commit>, SOURCES=<sources.sh's hash>) and publishes the image as :latest.
+#   (REVISION=<commit>, SOURCES=<sources.sh's hash>) and publishes the image, tagged with that hash.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
 # Only the stages a build uses are built (BuildKit, Buildah).
 # `--target guest` and `--target host` build the VM images (docs/dev/plans/vms.md); their
@@ -29,7 +29,7 @@ COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-term
 FROM quay.io/fedora/fedora-bootc:45 AS sandbox
 ARG UID=1000
 ARG GID=1000
-ARG CLAUDE_VERSION=2.1.337
+ARG CLAUDE_VERSION=2.1.356
 # omp, pinned by version and checksum, per architecture.
 ARG OMP_VERSION=18.12.6
 ARG OMP_SHA256_AMD64=85d9daf3a05fc76e8cd425ae1904eb576af8d21cc85fcf4690742626e07ccfa4

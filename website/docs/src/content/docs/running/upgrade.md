@@ -69,7 +69,7 @@ vendetta release publish
 vendetta coordinator rollout REVISION
 ```
 
-Every worker installs it and restarts at once, and all go back to what they ran if one is not healthy in time. Without a coordinator, `vendetta release publish --to DIR` and `vendetta update apply` do the same one host at a time; see [Releases](#releases).
+Every worker installs it and restarts at once, and all go back to what they ran if one is not healthy in time. A [host you made](/running/hosts/) is left out: run `vendetta host update NAME` for it afterwards. Without a coordinator, `vendetta release publish --to DIR` and `vendetta update apply` do the same one host at a time; see [Releases](#releases).
 
 ### Check it
 

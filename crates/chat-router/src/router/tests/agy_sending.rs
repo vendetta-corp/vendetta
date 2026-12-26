@@ -4,6 +4,7 @@
 //! confirmation and restart recovery intact.
 
 use super::*;
+use super::{outcomes::cancel as press_cancel, question_menus::last_delivery};
 use std::{
     io::BufReader,
     os::unix::net::{UnixListener, UnixStream},
@@ -77,9 +78,20 @@ struct ServerState {
     agy_started: mpsc::Sender<String>,
     agy_gate: Arc<(std::sync::Mutex<bool>, Condvar)>,
     agy_fail: bool,
+    /// The one text agy refuses.
+    agy_refuses: Option<&'static str>,
     agy_state: String,
     delivered: Vec<(String, String)>,
     interrupted: Vec<(usize, String)>,
+    closed: Vec<String>,
+    /// A Stop from elsewhere is ending agy's process.
+    agy_stopping: bool,
+    /// agy's process exited, stopped.
+    agy_gone: bool,
+    /// agy's conversation was resumed since, in a new process.
+    agy_resumed: bool,
+    /// The resumed agy's sends wait for this gate, not for `agy_gate`.
+    resumed_gate: Arc<(std::sync::Mutex<bool>, Condvar)>,
     conn_seq: usize,
 }
 
@@ -102,13 +114,26 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
             "hello" => Ok(json!({"protocol": PROTOCOL, "tmux_socket": "/tmp/tmux.sock"})),
             "harnesses" => Ok(harnesses_reply()),
             "list_agents" => {
-                let agy_state = shared.lock().unwrap().agy_state.clone();
-                Ok(json!({
-                    "agents": [
-                        agy_with_state(&format!("agy-{conn_id}"), "conv-agy", "proc-agy", &agy_state),
-                        claude_agent(&format!("claude-{conn_id}"), "conv-claude", "proc-claude"),
-                    ]
-                }))
+                let s = shared.lock().unwrap();
+                let mut agents = vec![claude_agent(
+                    &format!("claude-{conn_id}"),
+                    "conv-claude",
+                    "proc-claude",
+                )];
+                if !s.agy_gone || s.agy_resumed {
+                    let process = if s.agy_resumed {
+                        "proc-agy-resumed"
+                    } else {
+                        "proc-agy"
+                    };
+                    let id = format!("agy-{conn_id}");
+                    let mut agy = agy_with_state(&id, "conv-agy", process, &s.agy_state);
+                    if s.agy_stopping && !s.agy_resumed {
+                        agy["stopping_ms"] = json!(vendetta_protocol::now_ms_i64());
+                    }
+                    agents.insert(0, agy);
+                }
+                Ok(json!({"agents": agents}))
             }
             "read_agent_messages" | "prepare_agent_messages" => Ok(json!({
                 "id": params["id"],
@@ -137,7 +162,7 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
             "read_agent_question" => Ok(json!({
                 "id": params["id"],
                 "question": null,
-                "images_supported": false,
+                "images_supported": true,
             })),
             "read_agent_dialog" => Ok(json!({"id": params["id"], "dialog": null})),
             "read_agent_approval" => Ok(json!({"id": params["id"], "approvals": []})),
@@ -153,7 +178,29 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
             "secret_grants" => Ok(json!({"grants": []})),
             "deletions_list" => Ok(json!({"requests": []})),
             "services" => Ok(json!({"services": []})),
-            "list_history" => Ok(json!({"entries": []})),
+            "list_history" => {
+                let s = shared.lock().unwrap();
+                let exited = json!({
+                    "id": "archive-agy", "provider": "agy", "conversation_key": "conv-agy",
+                    "process_key": "proc-agy", "session_id": "sess-agy", "cwd": "/tmp/project",
+                    "exited": true, "resumed": s.agy_resumed, "title": "Agy", "project": "project",
+                });
+                let entries = if s.agy_gone { vec![exited] } else { vec![] };
+                Ok(json!({"entries": entries}))
+            }
+            "process_gone" => {
+                let s = shared.lock().unwrap();
+                let agy = params["process_key"] == "proc-agy";
+                let mut gone = json!({"gone": agy && s.agy_gone, "project_removed": false});
+                if agy && (s.agy_gone || s.agy_stopping) {
+                    gone["ended"] = json!("stopped");
+                }
+                Ok(gone)
+            }
+            "resume_agent" => {
+                shared.lock().unwrap().agy_resumed = true;
+                Ok(json!({"target": "$0:@0.%1", "server_key": "/tmp/tmux.sock,1,1,boot"}))
+            }
             "list_workers" => Err("Unknown method list_workers: this is a worker".into()),
             "interrupt_agent" => {
                 let target = params["id"].as_str().unwrap_or_default().to_owned();
@@ -164,13 +211,32 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     .push((conn_id, target.clone()));
                 Ok(json!({"id": target, "interrupt_sent": true}))
             }
+            "close_agent" => {
+                let target = params["id"].as_str().unwrap_or_default().to_owned();
+                let mut s = shared.lock().unwrap();
+                s.closed.push(target.clone());
+                s.agy_gone = true;
+                Ok(json!({"id": target, "terminated": true}))
+            }
+            "send_image" => {
+                let target = params["id"].as_str().unwrap_or_default().to_owned();
+                let text = params["text"].as_str().unwrap_or_default().to_owned();
+                let mut s = shared.lock().unwrap();
+                s.delivered.push((target.clone(), text));
+                Ok(json!({"id": target, "submitted": true, "completed": false}))
+            }
             "send_message" => {
                 let target = params["id"].as_str().unwrap_or_default().to_owned();
                 let text = params["text"].as_str().unwrap_or_default().to_owned();
                 if target.starts_with("agy-") {
                     let (started, gate, fail) = {
                         let s = shared.lock().unwrap();
-                        (s.agy_started.clone(), s.agy_gate.clone(), s.agy_fail)
+                        let gate = if s.agy_resumed {
+                            &s.resumed_gate
+                        } else {
+                            &s.agy_gate
+                        };
+                        (s.agy_started.clone(), gate.clone(), s.agy_fail)
                     };
                     let _ = started.send(text.clone());
                     let (open, cv) = &*gate;
@@ -178,7 +244,11 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     while !*guard {
                         guard = cv.wait(guard).unwrap();
                     }
-                    if fail {
+                    if shared.lock().unwrap().agy_refuses == Some(text.as_str()) {
+                        Ok(json!({
+                            "id": target, "submitted": false, "rejected": true, "reason": "unavailable",
+                        }))
+                    } else if fail {
                         Err(
                             "The agent did not take the message: its screen shows no sign of it"
                                 .into(),
@@ -234,9 +304,15 @@ fn spawn_server(path: &Path, agy_fail: bool) -> TestServer {
         agy_started: tx,
         agy_gate: gate.clone(),
         agy_fail,
+        agy_refuses: None,
         agy_state: "idle".into(),
         delivered: Vec::new(),
         interrupted: Vec::new(),
+        closed: Vec::new(),
+        agy_stopping: false,
+        agy_gone: false,
+        agy_resumed: false,
+        resumed_gate: Arc::new((std::sync::Mutex::new(true), Condvar::new())),
         conn_seq: 0,
     }));
     let server_state = state.clone();
@@ -648,4 +724,340 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
             .pending
             .is_none()
     );
+}
+
+#[test]
+fn a_held_message_behind_a_send_on_its_way_still_waits() {
+    held_behind_a_send(Second::Goes);
+}
+
+#[test]
+fn a_held_message_behind_a_send_on_its_way_is_cancelled_and_never_sent() {
+    held_behind_a_send(Second::Cancelled);
+}
+
+#[test]
+fn a_held_message_behind_a_send_stops_waiting_once_the_agent_refused_it() {
+    held_behind_a_send(Second::Refused);
+}
+
+#[test]
+fn a_held_photo_behind_a_send_stops_waiting_once_it_went() {
+    held_behind_a_send(Second::Photo);
+}
+
+/// What becomes of the message behind the one on its way.
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    Goes,
+    Cancelled,
+    Refused,
+    Photo,
+}
+
+/// Two messages waited for the agent to exit: the first is still on its way
+/// off the router's thread, so the second, behind it, still shows waiting,
+/// and goes after it unless the owner cancels it.
+fn held_behind_a_send(second: Second) {
+    let cancel = second == Second::Cancelled;
+    let dir = TempDir::new().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.path().join("control.sock");
+    let TestServer {
+        state: server,
+        agy_started,
+        agy_gate,
+    } = spawn_server(&sock, false);
+    let client = Arc::new(Client::connect(&sock, "test").unwrap());
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    {
+        let mut harness = harness.lock();
+        harness.telegram = true;
+        harness.holds_behind_questions = true;
+        harness.photos.insert("image".into(), image_bytes());
+    }
+    if second == Second::Refused {
+        server.lock().unwrap().agy_refuses = Some("second");
+    }
+    let mut router = Router::open(
+        dir.path().join("state.json"),
+        Backend::Client(client),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let mut harnesses = harnesses_reply()["harnesses"].take();
+    if second == Second::Photo {
+        for agy in harnesses.as_array_mut().unwrap() {
+            if agy["id"] == "agy" {
+                agy["capabilities"] = json!([
+                    "launch",
+                    "screen_prompts",
+                    "native_interaction",
+                    "native_images"
+                ]);
+            }
+        }
+    }
+    router.configure_harnesses(serde_json::from_value(harnesses).unwrap());
+    router.send_inline_wait = Duration::ZERO;
+    router.tick().unwrap();
+    let index = router
+        .state
+        .topics
+        .iter()
+        .position(|t| t.conversation_key == "conv-agy")
+        .unwrap();
+    let topic = &router.state.topics[index];
+    let (destination, process) = (
+        topic.destination.clone().unwrap(),
+        topic.process_key.clone(),
+    );
+    for (sequence, text) in [(1, "first"), (2, "second")] {
+        let mut message = rich_update(sequence, destination.clone());
+        message.text = Some(text.into());
+        if second == Second::Photo && sequence == 2 {
+            message.photo = Some(vendetta_media::RemotePhoto {
+                id: "image".into(),
+                unique_id: "unique".into(),
+                size: Some(image_bytes().len() as u64),
+            });
+        }
+        assert!(
+            router
+                .hold_input(&message, "conv-agy", &process, "full")
+                .unwrap()
+        );
+        assert!(router.show_held(&message).unwrap());
+    }
+
+    router.send_held(index).unwrap();
+    let wait = Duration::from_secs(5);
+    assert_eq!(agy_started.recv_timeout(wait).unwrap(), "first");
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(last_delivery(&harness, 1), waiting);
+    assert_eq!(last_delivery(&harness, 2), waiting);
+
+    let cancelled = cancel.then_some(crate::app_wire::Receipt::Cancelled);
+    if cancel {
+        press_cancel(&harness, 3, destination.clone(), "owner-message-2");
+        // Too late for the one on its way.
+        press_cancel(&harness, 4, destination, "owner-message-1");
+        router.tick().unwrap();
+        let told = harness.lock().callbacks.last().unwrap().1.clone();
+        assert!(told.starts_with("It is on its way to the agent"), "{told}");
+        assert_eq!(last_delivery(&harness, 1), waiting);
+        assert_eq!(last_delivery(&harness, 2), cancelled);
+    }
+
+    // Each stops waiting with its own receipt.
+    *agy_gate.0.lock().unwrap() = true;
+    agy_gate.1.notify_all();
+    let deadline = Instant::now() + wait;
+    while !router.sending.is_empty() {
+        assert!(Instant::now() < deadline, "the sends never settled");
+        let seen = inbox.generation();
+        router.tick().unwrap();
+        inbox.wait(seen, Duration::from_millis(20));
+    }
+    let delivered = server.lock().unwrap().delivered.clone();
+    let texts: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
+    let sent: &[&str] = match second {
+        Second::Cancelled | Second::Refused => &["first"],
+        Second::Goes | Second::Photo => &["first", "second"],
+    };
+    assert_eq!(texts, sent);
+    assert_eq!(last_delivery(&harness, 1), None);
+    assert_eq!(last_delivery(&harness, 2), cancelled);
+    assert!(router.state.held_inputs.is_empty());
+}
+
+/// In the owner's Telegram or app, `/stop` ends the agent past a send that is
+/// still confirming: what waited behind it is dropped, and the send's own
+/// outcome still shows on its message.
+#[test]
+fn a_stop_ends_the_agent_past_a_send_still_confirming() {
+    for fails in [false, true] {
+        let dir = TempDir::new().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let sock = dir.path().join("control.sock");
+        let TestServer {
+            state: server,
+            agy_started,
+            agy_gate,
+        } = spawn_server(&sock, fails);
+        let harness = Arc::new(Mutex::new(Harness {
+            telegram: true,
+            ..Harness::default()
+        }));
+        let mut router = Router::open(
+            dir.path().join("state.json"),
+            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Box::new(FakeTransport(harness.clone())),
+            false,
+            Arc::new(AtomicBool::new(false)),
+            None,
+        )
+        .unwrap();
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        router.configure_harnesses(
+            serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+        );
+        router.send_inline_wait = Duration::from_millis(50);
+        router.tick().unwrap();
+        let topic = |router: &Router| {
+            let mut topics = router.state.topics.iter();
+            topics
+                .position(|topic| topic.conversation_key == "conv-agy")
+                .unwrap()
+        };
+        let index = topic(&router);
+        let chat = router.state.topics[index].destination.clone().unwrap();
+        let send = |sequence: i64, text: &str| {
+            let update = (sequence, text.into(), chat.clone(), true);
+            harness.lock().updates.push(update);
+        };
+        send(1, "slow");
+        router.tick().unwrap();
+        assert_eq!(agy_started.recv_timeout(DETACHED).unwrap(), "slow");
+        send(2, "behind it");
+        router.tick().unwrap();
+        send(3, "/stop");
+        let before = inbox.generation();
+        router.tick().unwrap();
+        assert_eq!(server.lock().unwrap().closed.len(), 1, "fails={fails}");
+        let said = sent_text(&harness);
+        assert!(
+            said.iter()
+                .any(|text| text == "The message that waited for the agent was dropped."),
+            "{said:?}"
+        );
+        *agy_gate.0.lock().unwrap() = true;
+        agy_gate.1.notify_all();
+        assert_ne!(inbox.wait(before, DETACHED), before);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let sent = server.lock().unwrap().delivered.clone();
+        assert_eq!(sent.len(), usize::from(!fails), "{sent:?}");
+        let unconfirmed = sent_text(&harness)
+            .iter()
+            .filter(|text| text.contains("couldn't confirm this reached the agent"))
+            .count();
+        assert_eq!(unconfirmed, usize::from(fails));
+        assert!(router.sending.is_empty() && router.state.held_inputs.is_empty());
+        assert!(router.state.topics[index].pending.is_none());
+    }
+}
+
+/// A message sent after a stop, while an earlier one is still confirming, is
+/// not for the stopped agent: it restores the conversation.
+#[test]
+fn a_message_after_a_stop_does_not_wait_behind_a_send_still_confirming() {
+    for typed in [true, false] {
+        let dir = TempDir::new().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let sock = dir.path().join("control.sock");
+        let TestServer {
+            state: server,
+            agy_started,
+            agy_gate,
+        } = spawn_server(&sock, false);
+        let harness = Arc::new(Mutex::new(Harness {
+            telegram: true,
+            ..Harness::default()
+        }));
+        let mut router = Router::open(
+            dir.path().join("state.json"),
+            Backend::Client(Arc::new(Client::connect(&sock, "test").unwrap())),
+            Box::new(FakeTransport(harness.clone())),
+            false,
+            Arc::new(AtomicBool::new(false)),
+            None,
+        )
+        .unwrap();
+        let inbox = Arc::new(crate::inbox::Inbox::default());
+        router.set_inbox(inbox.clone());
+        router.configure_harnesses(
+            serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
+        );
+        router.send_inline_wait = Duration::from_millis(50);
+        router.tick().unwrap();
+        let chat = router
+            .state
+            .topics
+            .iter()
+            .find(|topic| topic.conversation_key == "conv-agy")
+            .and_then(|topic| topic.destination.clone())
+            .unwrap();
+        let send = |sequence: i64, text: &str| {
+            let update = (sequence, text.into(), chat.clone(), true);
+            harness.lock().updates.push(update);
+        };
+        send(1, "slow");
+        router.tick().unwrap();
+        assert_eq!(agy_started.recv_timeout(DETACHED).unwrap(), "slow");
+        if typed {
+            send(2, "/stop");
+            router.tick().unwrap();
+        } else {
+            server.lock().unwrap().agy_stopping = true;
+        }
+        let resumed_gate = server.lock().unwrap().resumed_gate.clone();
+        *resumed_gate.0.lock().unwrap() = false;
+        send(3, "after");
+        router.tick().unwrap();
+        if !typed {
+            assert_eq!(router.held_prompts["conv-agy"].len(), 1);
+            server.lock().unwrap().agy_gone = true;
+            router.tick().unwrap();
+            router.tick().unwrap();
+        }
+        // The first is still confirming.
+        assert_eq!(
+            agy_started.recv_timeout(DETACHED).unwrap(),
+            "after",
+            "typed={typed} {:?}",
+            sent_text(&harness)
+        );
+        // What waits behind the new send stays behind it, not the stopped one.
+        for (sequence, text) in [(4, "two"), (5, "three"), (6, "four")] {
+            send(sequence, text);
+        }
+        router.tick().unwrap();
+        let settle = |router: &mut Router, left: usize| {
+            let deadline = Instant::now() + DETACHED;
+            while router.sending.len() > left && Instant::now() < deadline {
+                let seen = inbox.generation();
+                router.tick().unwrap();
+                if router.sending.len() > left {
+                    inbox.wait(seen, Duration::from_millis(100));
+                }
+            }
+            assert_eq!(router.sending.len(), left);
+        };
+        *resumed_gate.0.lock().unwrap() = true;
+        resumed_gate.1.notify_all();
+        settle(&mut router, 1);
+        *agy_gate.0.lock().unwrap() = true;
+        agy_gate.1.notify_all();
+        settle(&mut router, 0);
+        assert!(router.held_prompts.is_empty());
+        let delivered = server.lock().unwrap().delivered.clone();
+        let delivered: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(
+            delivered,
+            ["after", "two", "three", "four", "slow"],
+            "typed={typed}"
+        );
+        let said = sent_text(&harness);
+        assert!(
+            !said.iter().any(|text| text.contains("dropped")),
+            "{said:?}"
+        );
+    }
 }

@@ -1,0 +1,11 @@
+{
+  "slug": "plugin-page-still",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/plugin-page-still-dark.png",
+  "srcLight": "/media/plugin-page-still-light.png",
+  "width": 1846,
+  "height": 1400,
+  "alt": "A plugin's own page in the web client: the week's deploys, each with its state and how long it took",
+  "frame": "browser"
+}

@@ -64,8 +64,10 @@ pub fn confirm_path(within: &str, path: &str) -> String {
 
 /// A fetched source: the commit it was at, and the skills in it.
 pub struct Fetched {
-    /// As the owner gave it.
+    /// As the owner gave it, without its login.
     pub text: String,
+    /// As the library keeps it, its login too.
+    pub given: String,
     pub git_ref: Option<String>,
     /// `None` for a folder read live.
     pub commit: Option<String>,
@@ -99,18 +101,17 @@ fn candidates(found: Vec<Found>, root: &Path) -> Result<Vec<Candidate>> {
         .collect()
 }
 
-/// Fetches `text` (a source as `vendetta skill install` takes it) into
-/// `staging`, its default branch or `git_ref`, and reads its skills.
-pub fn fetch(text: &str, git_ref: Option<&str>, staging: &Path) -> Result<Fetched> {
+/// Fetches `source` into `staging` and reads its skills.
+pub fn fetch(source: &Source, staging: &Path) -> Result<Fetched> {
     fetch::sweep(staging);
     std::fs::create_dir_all(staging)?;
-    let source = Source::parse(text, git_ref)?;
-    let staged = fetch::stage(&source, staging, true)?;
+    let staged = fetch::stage(source, staging, true)?;
     let root = staged.folder();
     let found = discover::find(&root, &staged.dir)
         .with_context(|| format!("In {} at {}", source.text, staged.short_commit()))?;
     Ok(Fetched {
         text: source.text.clone(),
+        given: source.given(),
         git_ref: source.git_ref.clone(),
         commit: Some(staged.commit.clone()),
         skills: candidates(found, &root)?,
@@ -139,8 +140,10 @@ pub fn read_live(text: &str) -> Result<Fetched> {
         folder.is_absolute() && folder.is_dir(),
         "A live skill is a folder, named by its absolute path"
     );
+    let text = folder.display().to_string();
     Ok(Fetched {
-        text: folder.display().to_string(),
+        given: text.clone(),
+        text,
         git_ref: None,
         commit: None,
         skills: candidates(discover::find(&folder, &folder)?, &folder)?,
@@ -261,6 +264,10 @@ mod tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    fn source(text: &str) -> Source {
+        Source::parse(text, None).unwrap()
+    }
+
     #[test]
     fn a_repository_folder_is_read_at_its_commit_and_refused_once_it_moved() {
         let dir = tempfile::tempdir().unwrap();
@@ -268,7 +275,7 @@ mod tests {
         let first = repo(&origin, "---\nname: pass\ndescription: d\n---\nv1");
         let text = format!("{}//skills", origin.display());
         let staging = dir.path().join("staging");
-        let fetched = fetch(&text, None, &staging).unwrap();
+        let fetched = fetch(&source(&text), &staging).unwrap();
         assert_eq!(fetched.commit.as_deref(), Some(first.as_str()));
         assert_eq!(fetched.skills.len(), 1);
         assert_eq!(fetched.skills[0].name, "pass");
@@ -279,11 +286,51 @@ mod tests {
         )
         .unwrap();
         git(&origin, &["commit", "-qam", "y"]);
-        let moved = fetch(&text, None, &staging).unwrap();
+        let moved = fetch(&source(&text), &staging).unwrap();
         let error = moved.at(&first).unwrap_err().to_string();
         assert!(error.starts_with("changed:"), "{error}");
         assert!(moved.pick(&["nope".into()]).is_err());
         assert_eq!(moved.pick(&[]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_refusal_names_the_source_without_its_user_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin");
+        repo(&origin, "---\nname: pass\ndescription: d\n---\nv1");
+        let url = "https://me:invented-pw@git.example.test/o/skills.git";
+        let shown = "https://git.example.test/o/skills.git";
+        let gitconfig = dir.path().join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            format!(
+                "[url \"file://{}\"]\n\tinsteadOf = {url}\n",
+                origin.display()
+            ),
+        )
+        .unwrap();
+        let instance = vendetta_instance::Instance::new("skill-source");
+        instance.set_var("XDG_DATA_HOME", dir.path().join("data"));
+        instance.set_var("GIT_CONFIG_GLOBAL", &gitconfig);
+        instance.run(|| {
+            let staging = dir.path().join("staging");
+            let fetched = fetch(&source(&format!("{url}//skills")), &staging).unwrap();
+            let moved = fetched.at(&"0".repeat(40)).unwrap_err();
+            let lacking = fetched.pick(&["nope".into()]).unwrap_err();
+            // A folder that holds no skill.
+            std::fs::create_dir(origin.join("empty")).unwrap();
+            std::fs::write(origin.join("empty/notes.md"), "").unwrap();
+            git(&origin, &["add", "."]);
+            git(&origin, &["commit", "-qm", "empty"]);
+            let none = fetch(&source(&format!("{url}//empty")), &staging)
+                .err()
+                .unwrap();
+            for error in [moved, lacking, none] {
+                let error = format!("{error:#}");
+                assert!(error.contains(shown), "{error}");
+                assert!(!error.contains("invented-pw"), "{error}");
+            }
+        });
     }
 
     #[test]

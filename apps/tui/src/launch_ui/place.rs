@@ -28,13 +28,16 @@ impl Dialog {
             task: String::new(),
             first: false,
             receiver: None,
-            cloning: Arc::default(),
+            making: Arc::default(),
             open: Arc::default(),
             error: String::new(),
             warning: String::new(),
             shared: None,
             projects: Vec::new(),
+            runs: Vec::new(),
+            run_workers: Vec::new(),
             place: None,
+            run_name: String::new(),
             gone: None,
             sandbox_gone: false,
             folder_edited: false,
@@ -61,9 +64,7 @@ impl Dialog {
 
     /// This worker's sandbox `name`.
     pub(super) fn sandbox_here(&self, name: &str) -> Option<&crate::sandboxes_ui::Project> {
-        self.sandboxes
-            .iter()
-            .find(|sandbox| sandbox.worker.is_none() && sandbox.name == name)
+        own_sandbox(&self.sandboxes, name)
     }
 
     /// The computer a sandbox place is on, by name; none for this one.
@@ -80,6 +81,11 @@ impl Dialog {
         // (here or on a host, which the project's Agents window shows), or
         // the project's Agents window here.
         let (place, shown) = self.whereabouts();
+        // The kit says whether a run is made first or joined.
+        let confirm = match self.run_note() {
+            Some(note) => format!("{note}. {confirm}"),
+            None => confirm.to_owned(),
+        };
         let shown = if shown {
             ", shown in the project's Agents window"
         } else {
@@ -122,6 +128,12 @@ impl Dialog {
         }
     }
 
+    /// What the kit says a start on the new run picked does first.
+    pub(super) fn run_note(&self) -> Option<String> {
+        let form = self.form();
+        form.run.is_some().then_some(form.note)
+    }
+
     /// Where the launch starts other than here, in words, and whether that
     /// is a sandbox the project's Agents window shows.
     pub(super) fn whereabouts(&self) -> (Option<String>, bool) {
@@ -139,6 +151,13 @@ impl Dialog {
                 Some(on) => format!("the host {on}"),
                 None => "this host".to_owned(),
             };
+            if launch::is_new_run(&choice) {
+                let named = launch::typed_run(&choice.place, &self.run_name);
+                return (
+                    Some(named.unwrap_or_else(|| "a run of its own".into())),
+                    false,
+                );
+            }
             let place = &choice.place;
             let words = match (sandbox, choice.checkout.is_some()) {
                 (true, true) => {
@@ -147,6 +166,7 @@ impl Dialog {
                 }
                 (true, false) => format!("a new sandbox on {on}, made first"),
                 (false, true) => format!("its checkout on {place}"),
+                (false, false) if place == HOST => "a new clone here, made first".into(),
                 (false, false) => format!("a new clone on {place}, made first"),
             };
             return (Some(words), shown);
@@ -163,6 +183,12 @@ impl Dialog {
         self
     }
 
+    /// With the kinds of run those places make, and the workers that are runs.
+    pub fn with_runs(mut self, runs: Vec<RunWords>, workers: Vec<String>) -> Self {
+        (self.runs, self.run_workers) = (runs, workers);
+        self
+    }
+
     /// Takes the lists as the worker gives them now. What the dialog starts in
     /// stays: a renamed project by its new name, and one no longer listed, or
     /// a place of it, as it was, starting nothing. A review whose start
@@ -171,6 +197,7 @@ impl Dialog {
         &mut self,
         projects: &[ListedProject],
         sandboxes: Option<&[crate::sandboxes_ui::Project]>,
+        (runs, run_workers): (Vec<RunWords>, Vec<String>),
     ) {
         // The worker always lists Chats: none is not read yet.
         let projects = Some(projects).filter(|projects| !projects.is_empty());
@@ -178,13 +205,15 @@ impl Dialog {
             || self.window
             || self.shared.is_some()
             || (projects.is_none_or(|projects| projects == self.projects)
-                && sandboxes.is_none_or(|sandboxes| sandboxes == self.sandboxes))
+                && sandboxes.is_none_or(|sandboxes| sandboxes == self.sandboxes)
+                && (&runs, &run_workers) == (&self.runs, &self.run_workers))
         {
             return;
         }
         let input = self.input();
         let record = self.record().cloned();
         let sandbox = self.sandbox().cloned();
+        (self.runs, self.run_workers) = (runs, run_workers);
         if let Some(projects) = projects {
             self.projects = projects.to_vec();
         }
@@ -233,8 +262,8 @@ impl Dialog {
         self.recheck();
     }
 
-    /// Whether the sharer's Vendetta stopped answering, or answers again.
-    pub fn sharer_gone(&mut self, gone: bool) {
+    /// Why the sharer's project takes no agent now; none once it does again.
+    pub fn sharer_gone(&mut self, gone: Option<ShareGone>) {
         if !self.dispatched
             && let Some(shared) = &mut self.shared
             && std::mem::replace(&mut shared.gone, gone) != gone
@@ -283,7 +312,10 @@ impl Dialog {
     pub(super) fn project_gone(&self) -> bool {
         self.gone.is_some()
             || self.sandbox_gone
-            || self.shared.as_ref().is_some_and(|shared| shared.gone)
+            || self
+                .shared
+                .as_ref()
+                .is_some_and(|shared| shared.gone.is_some())
     }
 
     /// `input`, the Project or Folder, was typed: another project, its own
@@ -336,10 +368,10 @@ impl Dialog {
 
     /// The place picked, while its project is the one shown: another starts
     /// on its own default.
-    fn picked_place(&self) -> Option<&ProjectPlace> {
+    fn picked_place(&self) -> Option<&PickedPlace> {
         let record = self.record()?;
         let picked = self.place.as_ref()?;
-        (picked.project == record.record.id).then_some(&picked.seen)
+        (picked.project == record.record.id).then_some(picked)
     }
 
     /// The project it starts in, as the kit reads one.
@@ -349,18 +381,21 @@ impl Dialog {
                 name: shared.project.clone(),
                 group: Some(shared.person.clone()),
                 by: Some(shared.by.clone()),
-                gone: shared.gone,
+                gone: shared.gone.is_some(),
+                unshared: shared.gone == Some(ShareGone::Ended),
                 ..LaunchProject::default()
             };
         }
         if let Some(record) = self.record() {
+            // A kind goes with the last worker that makes it: the place picked
+            // keeps its words.
+            let lost = self
+                .picked_place()
+                .filter(|picked| !record.places.iter().any(|p| p.place == picked.seen.place));
+            let runs = lost.map_or(&self.runs, |picked| &picked.runs);
             return LaunchProject {
-                name: record.record.name.clone(),
-                record: Some(record.record.id.clone()),
-                default_place: record.record.default_place.clone(),
-                places: record.places.iter().cloned().map(|p| p.wire()).collect(),
                 gone: self.gone.is_some(),
-                ..LaunchProject::default()
+                ..launch_project(record, runs.clone())
             };
         }
         // A sandbox no record lists: its own place, by which rules read it.
@@ -399,11 +434,13 @@ impl Dialog {
             model: (!model.is_empty()).then(|| model.to_owned()),
             effort: effort_name(&self.provider, effort),
         };
-        let place = self.picked_place();
+        let picked = self.picked_place();
         crate::launch_options::form(&NewAgentAsk {
-            project: Some(self.launch_project()),
-            place: place.map(|place| place.place.clone()),
-            seen: place.cloned(),
+            project: Some(on_hosts(self.launch_project(), &self.sandboxes)),
+            place: picked.map(|picked| picked.seen.place.clone()),
+            seen: picked.map(|picked| picked.seen.clone()),
+            run_name: self.run_name.clone(),
+            run_workers: self.run_workers.clone(),
             provider: provider.to_owned(),
             picked_for: self.provider.clone(),
             login: self.login,
@@ -446,7 +483,7 @@ impl Dialog {
     /// refused once it is gone, never another in its stead.
     pub(super) fn place(&self) -> Option<(&ListedProject, ProjectPlace)> {
         let record = self.record()?;
-        let picked = self.picked_place();
+        let picked = self.picked_place().map(|picked| &picked.seen);
         let project = self.launch_project();
         let shown = project.shown(picked.map(|place| place.place.as_str()), picked)?;
         Some((record, shown.into_owned()))
@@ -498,27 +535,35 @@ impl Dialog {
         (!within.is_empty()).then(|| within.to_owned())
     }
 
-    /// Picks the next place, or the one before.
+    /// Picks the next place, or the one before, in the kit's order.
     pub(super) fn cycle_place(&mut self, backwards: bool) {
         let Some(record) = self.record() else {
             return;
         };
         let current = self.place().map(|(_, choice)| choice.place);
-        let count = record.places.len();
+        let project = self.launch_project();
+        let views = project.views();
         // From one no longer listed, the first, or the last.
-        let next = match record
-            .places
+        let next = match views
             .iter()
-            .position(|choice| Some(&choice.place) == current.as_ref())
+            .position(|view| Some(&view.place) == current.as_ref())
         {
-            Some(index) => cycled(index, count, backwards),
-            None if backwards => count - 1,
+            Some(index) => cycled(index, views.len(), backwards),
+            None if backwards => views.len() - 1,
             None => 0,
         };
-        self.place = Some(PickedPlace {
-            project: record.record.id.clone(),
-            seen: record.places[next].clone().wire(),
-        });
+        let id = record.record.id.clone();
+        let mut places = project.places.into_iter();
+        let seen = places.find(|place| place.place == views[next].place);
+        self.place = seen.map(|seen| self.pick(id, seen));
+    }
+
+    fn pick(&self, project: String, seen: ProjectPlace) -> PickedPlace {
+        PickedPlace {
+            project,
+            seen,
+            runs: self.runs.clone(),
+        }
     }
 
     /// Here, with a folder the owner did not type outside its checkout here
@@ -811,6 +856,9 @@ impl Dialog {
         inputs.push(Input::Project);
         if self.record().is_some() {
             inputs.push(Input::Place);
+            if self.form().run.is_some() {
+                inputs.push(Input::RunName);
+            }
         }
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {

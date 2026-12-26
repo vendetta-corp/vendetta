@@ -1,7 +1,7 @@
 ---
 title: "Terminal protocol"
 description: "A terminal plugin gives Vendetta a terminal or multiplexer."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-24
 lead: false
 ---
 
@@ -68,13 +68,13 @@ you can, so an error means nothing happened.
 | Pane | `{server, session, session_name, managed_project, attached, activity, window, window_index, window_name, window_active, id, index, active, pid, command, title, cwd, dead}`. `managed_project` names the project when the pane sits in the Agents tab the plugin keeps for it, else `null`; `pid` is the pane's root process; `activity` grows with use. Plugins send `agents` as `[]` or leave it out. A plugin that sees OSC 7501 adds `program`, the pane's most urgent record: `{state, kind?, progress?, app, title, msg, pid, start, updated_ms}`, `state` one of `idle`, `working`, `done`, `blocked`, `error`, `kind` one of `permission`, `question`, `auth`, and `pid`/`start` the process in front when the record last changed. |
 | Session | `{server, id, name, cwd, attached_clients, activity}`; `server` may be empty, as callers fill it in. |
 | Viewport | `{id, pid, pane, session, session_name, window, activity, width, height, terminal, pane_tty, zoomed, hidden?}`. `pid` is the terminal process behind it, which places it inside another terminal's window; `pane` is the pane it shows; `pane_tty` that pane's terminal; `hidden` that its terminal shows something else in its place now, as for a Kitty window in a tab its OS window does not show, or behind another in a stacked tab (the chooser over it hides nothing). |
-| Screen | `{text, width, height, cursor_x, cursor_y, cursor_visible}`; `text` is the visible screen, lines joined by `\n`, with SGR escapes for colors and attributes. |
+| Screen | `{text, width, height, cursor_x, cursor_y, cursor_visible, title?}`; `text` is the visible screen, lines joined by `\n`, with SGR escapes for colors and attributes, and `title` the one the pane's program has set by then, even where the owner's name for the pane hides it. |
 | Root | `{target, server, pane_pid, pane_start}` |
 | Pin | `{location, pid, start}`: a pane pinned to the process it started with. |
 | Input | `{"key": KeyPress}`, `{"paste": TEXT}` (bracketed if the pane asked), or `{"submit": TEXT}` (pasted, then Enter in the same burst). |
 | KeyPress | `{key, ctrl, alt, shift}`; `key` is one character or `enter`, `backspace`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `tab`, `backtab`, `delete`, `insert`, `escape`, `null`, `f1`–`f63`. |
 | Destination | `{"existing": {server, session_id}}` or `{"new": {name}}` |
-| LaunchReceipt | `{target, server_key, launch_token}`; `launch_token` may be `null`. |
+| LaunchReceipt | `{target, server_key, launch_token, process?}`; `launch_token` may be `null`. `process`, `{pid, start}`, is the pane's process as the launch read it; without it the worker asks `root`. |
 | Scope | `"session"`, `"window"`, or `"pane"` |
 | Placement | `{server, session, pane, project, tab, managed}`; `managed` is whether Vendetta launched the process, when the pane's root is exactly it, else `null`. |
 

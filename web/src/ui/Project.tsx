@@ -9,7 +9,7 @@ import { countIn } from "../kit/tasks";
 import type { SectionKind } from "../kit/lists";
 import { nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
-import { filesOf, placeDeclared } from "../kit/projectFiles";
+import { fileKey, filesOf, placeDeclared, placedTopic, placeholderId, searchPlaced } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { ProjectSquare } from "./plugin/AgentCard";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, SectionLabel, SkeletonRows, colorItems, projectColorItem, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
@@ -69,10 +69,6 @@ export function Project({ project }: { project: string }) {
   // Its record, whose name, colour, and default place the owner sets: its group names it before the records are read.
   const record = useApp((s) => (sharedBy ? undefined : s.projectRecord(name)));
   const hasRecord = !sharedBy && (!!group?.projectId || !!record);
-  // A search keeps the rows the shared kit keeps, in the list's order (docs/app-protocol.md, Chat list).
-  const rows = useMemo(() => (query.trim() ? (chat.tree(state, query, true, { starting: resuming.keys(), project }).sections.find((s) => s.title === project)?.rows ?? []) : all), [all, query, state, project, resuming]);
-  // One the project's vendetta.toml declares is found by its id there too, after them, once whatever teams it is in.
-  const byId = query.trim() ? all.filter((r, i) => r.topic.declared && nameMatches(r.topic.declared.id, query) && !rows.some((found) => found.topic.id === r.topic.id) && all.findIndex((first) => first.topic.id === r.topic.id) === i).map((r) => ({ ...r, depth: 0, above: undefined })) : [];
   const searching = query.trim() !== "";
   // Exited conversations without a chat here, ready to resume.
   const resumable = (history ?? [])
@@ -82,13 +78,14 @@ export function Project({ project }: { project: string }) {
   const loadingHistory = !history && !historyError;
   const pinned = pins.projects.includes(project);
   const selected = route.kind === "topic" ? route.topic : undefined;
-  // Folded teams show only their managers, as in the chat list.
-  const shownAll = foldTeams(byId.length ? [...rows, ...byId] : rows, dragging ? [...foldedTeams, dragging] : foldedTeams);
   // Declared agents no chat shows yet sit among the agents, in their declared teams, as on iOS.
   const chatOfKey = useMemo(() => new Map((history ?? []).flatMap((e) => (e.topic ? [[e.conversationKey, e.topic] as [string, string]] : []))), [history]);
-  const placed = placeDeclared(shownAll.rows, files, chatOfKey, all.map((r) => r.topic)).filter((p) => p.kind === "chat" || nameMatches(p.agent.name ?? p.agent.id, query) || nameMatches(p.agent.id, query));
+  const placed = useMemo(() => searchPlaced(placeDeclared(all, files, chatOfKey), query).map((p) => ({ p, topic: placedTopic(p), depth: p.kind === "chat" ? p.row.depth : p.depth })), [all, files, chatOfKey, query]);
+  // Folded teams show only their managers, as in the chat list, but a search shows every match.
+  const shown = foldTeams(placed, searching ? [] : dragging ? [...foldedTeams, dragging] : foldedTeams);
+  const chats = shown.rows.flatMap(({ p }) => (p.kind === "chat" ? [p.row] : []));
   const row =
-    (teams: typeof shownAll.teams, list: readonly chat.TreeRow[]) =>
+    (teams: typeof shown.teams, list: readonly chat.TreeRow[]) =>
     (r: chat.TreeRow) => {
       const { topic, depth, above } = r;
       return (
@@ -103,7 +100,7 @@ export function Project({ project }: { project: string }) {
           depth={depth}
           siblings={!searching ? siblingsOf(list, list.indexOf(r)) : undefined}
           heading={project}
-          {...teamProps(teams.get(topic.id), true)}
+          {...teamProps(teams.get(topic.id), !searching)}
         />
       );
     };
@@ -166,15 +163,15 @@ export function Project({ project }: { project: string }) {
           {files.length > 0 && (
             <div className="rows">
               {files.map((file) => (
-                <ProjectFileLine key={file.folder} file={file} folder={files.length > 1} onConfirm={setConfirm} />
+                <ProjectFileLine key={fileKey(file)} file={file} folder={files.length > 1} onConfirm={setConfirm} />
               ))}
             </div>
           )}
-          {placed.length > 0 && (
+          {shown.rows.length > 0 && (
             <section className="project-group" aria-label="Agents">
-              <SectionLabel title={<>Agents <span className="num">{placed.length}</span></>} />
+              <SectionLabel title={<>Agents <span className="num">{new Set(placed.map((r) => r.topic.id)).size}</span></>} />
               <div className="list">
-                {placed.map((p) => (p.kind === "chat" ? row(shownAll.teams, shownAll.rows)(p.row) : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
+                {shown.rows.map(({ p, topic }) => (p.kind === "chat" ? row(shown.teams, chats)(p.row) : <DeclaredRow key={placeholderId(p.file, p.agent)} file={p.file} agent={p.agent} depth={p.depth} {...teamProps(shown.teams.get(topic.id), !searching)} onConfirm={setConfirm} />))}
               </div>
             </section>
           )}
@@ -194,12 +191,12 @@ export function Project({ project }: { project: string }) {
               <SkeletonRows count={2} label="Loading earlier conversations" />
             </section>
           )}
-          {searching && !placed.length && !resumable.length && !loadingHistory && (
+          {searching && !shown.rows.length && !resumable.length && !loadingHistory && (
             <Empty title="No matches">
               No agent in {project} matches “{query.trim()}”.
             </Empty>
           )}
-          {!searching && placed.length === 0 && !resumable.length && !loadingHistory && <Empty title="No agents">{newHere ? `New agent starts one in ${name}.` : `Nothing is running in ${name}.`}</Empty>}
+          {!searching && shown.rows.length === 0 && !resumable.length && !loadingHistory && <Empty title="No agents">{newHere ? `New agent starts one in ${name}.` : `Nothing is running in ${name}.`}</Empty>}
         </div>
       </div>
       {newAgent && <NewChat project={project} onClose={() => setNewAgent(false)} />}

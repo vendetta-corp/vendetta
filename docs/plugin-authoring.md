@@ -390,7 +390,7 @@ live_keys = false
 harness = false
 # lease = "forges"
 services = []                       # services it serves
-slots = []                          # nav, chat_menu, settings, connections, new_project, people
+slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
 shared = []                         # keys a coordinator may share: "theme", "sync.every"
 
@@ -422,7 +422,11 @@ as it is. Unknown keys are refused, as is a `config` key the core reads.
 List preferences only. Never shareable, whatever it lists: `command` and the core's keys,
 any key whose name holds `path`, `file`, `dir`, `device`, `monitor`, or `socket`,
 `executable`, `binary`, and `vault`; such a manifest is refused. A credential is shared only
-as a `pass://` reference. A worker keeps the shared keys of a plugin installed there.
+as a `pass://` reference. A worker keeps the shared keys of a plugin installed there, and
+checks no value: Vendetta doesn't know your plugin's rules. A Rust plugin that reads its table
+with `vendetta_plugin_rt::checked_table`, giving it those rules, runs without a shared value
+they refuse and logs it. Any other should fall back to its default for a value it can't take,
+since one shared value reaches every worker.
 
 [examples/plugins/alert-log](../examples/plugins/alert-log) is a small one: the plugin of
 [Write one](#write-one) with its manifest.
@@ -457,7 +461,9 @@ add an entry to
 - Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
   preferences, never what names this host's programs, files, devices, or sockets (the
   never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`
-  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`.
+  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`. Read the table with
+  the plugin's own rules in the loader (`checked_table`, `load_config`'s `check`, or the chat
+  router's `validate`), so a shared value that breaks one is left out instead of stopping it.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -471,7 +477,8 @@ It serves a Unix socket at
 directory, answering only the worker's process, one JSON line per request and per answer.
 Then it calls `set_harness {declaration}` on its control connection
 ([protocol](protocol.md#harnesses)): the worker reaches its socket as the plugin's own
-process before it accepts. Rust harnesses implement `Plugin` in
+process before it accepts. It may declare at any time, and the worker keeps it running until
+it does; `set_harness` refused, it may exit to be started again, or stay up and call it later. Rust harnesses implement `Plugin` in
 [crates/harness](../crates/harness/src/plugin.rs) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
 standard input, `install` installs its hooks and extension files (`vendetta install ID`
@@ -492,6 +499,9 @@ for certain is answered with none, shown with none, and typed nothing. An agent 
 started too lately to tell whether it is a client goes in `starting`: until it tells, a
 terminal that closes leaves its turn running. A hook under the server records the
 conversation as the server's (`HookRecord::shared`), for whichever terminals show it.
+A hook that records `background` work gives a shell's `commands`, the processes the harness
+runs for it, and the worker leaves a shell that is a server out of what keeps the agent
+working; a harness that judges its own sets `serving`.
 `prompt` gives a message to a conversation there, makes the request a command stands for,
 or answers that only a terminal takes the text, which is then typed. `holds` reads that
 terminal's cells and cursor before that, where only `Absent`, an empty prompt, has it
@@ -560,7 +570,7 @@ directory, with one JSON line per request and per response:
 
 ```json
 {"method":"screen","params":{"pane":{"server":"NAME:...","target":"s:w.p"},"viewer_tty":null}}
-{"ok":{"text":"...","width":80,"height":24,"cursor_x":0,"cursor_y":0,"cursor_visible":true}}
+{"ok":{"text":"...","width":80,"height":24,"cursor_x":0,"cursor_y":0,"cursor_visible":true,"title":"..."}}
 {"error":"That terminal has closed"}
 ```
 
@@ -627,13 +637,14 @@ goes to the caller's. Nothing is retried.
 | `describe` | | `{os, arch, no_binds?, vm?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}` |
 | `containers` | `names` | `{NAME: {status, image, labels, lost}}` for those that exist; `status` is `running`, `stopped`, or `busy`; `lost` is true when the runtime says running but this host proved its process gone, `status` then `stopped` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
-| `create` | `spec` | `null`: makes and starts the container `spec` describes |
+| `prepare` | `image`, `name` | `null`: makes what `create` needs besides the container, such as a VM's base disk, and fails when there is no room for the container `name`, counting an earlier one's as free. The core calls it before it takes that one down |
+| `create` | `spec` | `null`: makes and starts the container `spec` describes. What a failed one leaves, the core removes |
 | `start`, `stop` | `name` | `null` |
 | `remove` | `name`, `force` | `null` |
 | `volume_create` | `name`, `labels` | `null` |
-| `volume` | `name` | `{labels}`, or `null` when there is none |
+| `volume` | `name` | `{labels}`, or `null` only when the runtime says there is none |
 | `volume_remove` | `name` | `null` |
-| `image` | `reference` | `{id}`, or `null` when there is none |
+| `image` | `reference` | `{id}`, or `null` only when the runtime says there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null` |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
@@ -646,6 +657,13 @@ goes to the caller's. Nothing is retried.
 | `load_command` | | `{argv}`: loads a tar stream from stdin |
 | `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
 | `endpoint` | | `{socket}`: the runtime's Engine API socket on this host, or `null` |
+
+`exec` and `run_once` answer a `code` only for a command that ran to its end: its own.
+When the runtime could not run it (no such container, one that is stopped, a lost
+connection), the answer is an `error`, whatever its CLI exited with, since the core acts
+on what the command said. The shipped provisioners run the command through a shell that
+writes a mark and the code as the last line on stderr, and take an answer without the
+mark for a failure (`vendetta_provision::ended`).
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
@@ -680,9 +698,9 @@ list sent as an empty file of its name, which both runtimes' `load` take from th
 
 A host provisioner makes whole hosts: a VM with a worker on it that joins your
 [coordinator](coordinator.md). It is the same program as a sandbox provisioner, answering
-`vendetta-provision-NAME host REQUEST` with the same framing (one JSON request as the
-argument, one answer on stdout, `deadline_ms`, nothing retried). A provisioner that makes
-no hosts answers `{"error":"not_supported: …"}`.
+`vendetta-provision-NAME host -`: one JSON request on stdin, which holds a new host's code, and
+otherwise the same framing (one answer on stdout, `deadline_ms`, nothing retried). A provisioner
+that makes no hosts answers `{"error":"not_supported: …"}`.
 
 ```json
 {"method":"stop","params":{"name":"lab"},"deadline_ms":30000}
@@ -705,10 +723,71 @@ worker's `config.toml`, written inside before its first start), and `enroll`: `u
 `code`, `worker_name`, and `tags`, which the host's first boot passes to `vendetta
 coordinator join` and then deletes. The code is single use; it goes on a disk only the VM
 reads, never in an argv, an environment, or a log. `host_loopback` is true only when that
-coordinator listens on this machine's loopback: the VM's default gateway then reaches
-this machine's loopback; otherwise, as for every sandbox, nothing on it does. Each call carries `[vms]` as
+coordinator listens on this machine's loopback: the VM then reaches this machine's
+loopback at `169.254.86.1`; otherwise, as for every sandbox, nowhere. Each call carries `[vms]` as
 `settings`. A host's image is otherwise handled through the same program's sandbox calls
 (`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
+
+### Runs
+
+A kind can instead make runs: machines a service starts, with no image, disks, or sizes, each
+gone with the last of its agents. A project's agent starts on one from its places, `KIND` for a
+new one and `KIND-NAME` for the one of that name. The kind is NAME, `a-z 0-9`. Such a provisioner
+answers `describe`, `check`, `hosts`, `create`, and `destroy`, and `not_supported` to the rest.
+
+| Method | Answer |
+|---|---|
+| `describe` | `{kinds, run: {name, glyph, svg}}`; `run` is what makes it a run's kind. `name` as people read one ("Acme run"), `glyph` its mark in a terminal, `svg` its mark elsewhere: a static square SVG in one colour, at most 8 KiB, which apps tint. Asked about each minute, so it asks no network. |
+| `check` `{repositories}` | `{URL: {available, reason?}}`: which of the clone URLs a run can start of now, `reason` for people, on one line of at most 300 characters. Asked every 10 minutes while the project is listed, and at each launch. It answers for each URL by itself: one whose service is away or not logged in is `available: false` with that `reason`, never an error, which would stand for them all. One it makes no runs of, such as another service's, is left out. A URL is as a checkout's `origin` writes it: HTTPS or SSH, with `.git` or without. |
+| `hosts` | `{NAME: {status}}`: each run this worker started, from its `create` on; one that ended is `stopped` or left out. Asked every 10 seconds for each run being made, until its worker links, and each minute while there is a run whose worker joined. One answer covers every run: ask the service for a list, one request per repository at a service that lists by repository, never one per run. An error when any of them does not answer, never the last answer again: a run is ended only while the service answers. One that is `stopped` or left out twice, a minute apart, is `destroy`ed and removed from the coordinator, whatever its worker does. |
+| `create` `{spec}` | `{page?}` once the run is asked for: its page at the service, which the error of a run that ends before its worker links names. `spec` is `name`, `repository` (its clone URL, no login in it), `version`?, `config`, and `enroll`, whose `code` lives 10 minutes. The worker makes several at once. After an error the code is ended and `destroy` called, so a run it started all the same is ended too. `url` is this worker's own `[coordinator] url`: refuse one the machine cannot reach, such as a loopback one. |
+| `destroy` `{name}` | `null` once the run ended and no machine of it can join any more, one still queued included; also when it had already ended, or was never started. An error is tried again. |
+
+`hosts` and `destroy` name a run by its NAME alone, and two workers may pick one name for theirs at
+the same service. Keep the service's own ID of each run `create` starts, by NAME, in a file only its
+user reads in a folder of your own (`$XDG_STATE_HOME/vendetta-provision-KIND`), written before
+`create` answers. `destroy` ends the run of that ID, never one found by its name. Do not forget a run
+the first time the service says it ended: `hosts` lists it `stopped`, and the next `hosts` asks the
+service again. Forget it at its `destroy` or, since none comes for a run whose worker left by itself,
+some time later.
+
+What the program writes to stderr goes to the worker's log, and its error to people. Neither ever
+holds `enroll`'s `code`, nor does the command line of anything it runs, which every user of the
+machine can read: hand the code on by stdin or a file only its user reads.
+
+Hand the machine everything it needs as one value, the `spec` as JSON: what a project keeps for its
+runs then never changes when the `spec` grows. The machine hides the code and that whole value from
+its log before anything prints there.
+
+The machine installs Vendetta `version`, the release of the worker that asks (`v1.2.3`, as
+`install.sh --release` takes it). A worker that is no release's build sends none: the machine then
+installs the version its own setup names.
+
+It writes `config`, clones `repository`, and opens a terminal session in that clone, by which its
+worker knows where agents start. Then it joins, the code on stdin:
+
+```sh
+vendetta coordinator join URL - --name WORKER_NAME
+```
+
+`join` tries a coordinator that does not answer for 45 seconds by itself. When it fails, end the
+machine, whatever the reason; never join again.
+
+Start the worker after `join`, never before: it links as it starts. The machine starts it itself, and
+keeps it running.
+
+The machine ends once it has had no agent for 10 seconds, or none at all in the first 5 minutes after
+it joined. Only its own agents count: `list_agents` on a joined worker lists the fleet's too, and
+those have a `worker`. It ends in this order, so that nothing starts on a machine about to go:
+
+1. Stop its worker.
+2. `vendetta coordinator leave`, once: it needs no worker, and forgets the coordinator even when that
+   does not answer.
+3. End the machine.
+
+The worker that made it looks after a leave that did not get through, and a machine that died: a run
+whose worker has been unlinked for 10 minutes, and still is a minute later, is `destroy`ed and removed
+from the coordinator. So is one that `hosts` says is over, linked or not.
 
 Rust provisioners implement `Provisioner::host` beside `call`; [crates/provision](../crates/provision/src/host.rs)
 holds the wire types.

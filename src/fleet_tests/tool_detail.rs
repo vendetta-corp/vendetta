@@ -19,7 +19,8 @@ fn another_workers_tool_call_is_read_by_its_conversation() {
             heard.lock().unwrap().push(params);
             Ok(
                 json!({"detail": {"key": "kabc123", "name": "Bash", "status": "ok",
-                "input": "ls", "output": "files"}}),
+                "input": [{"label": "command", "text": "ls", "style": "code"}],
+                "output": "files"}}),
             )
         })
     };

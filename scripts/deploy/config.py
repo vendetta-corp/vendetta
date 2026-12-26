@@ -68,6 +68,13 @@ def derive_web_url(raw: dict) -> str:
     return ""
 
 
+def wait_setting(deploy: dict, key: str, default: int) -> int:
+    value = deploy.get(key, default)
+    if type(value) is not int or value < 0:
+        raise SystemExit(f"[deploy] {key} must be a whole number, 0 or more; got {value!r}")
+    return value
+
+
 def load_deploy_config(config_path: Path) -> dict:
     if not config_path.is_file():
         raise SystemExit(f"deploy config not found: {config_path}")
@@ -96,7 +103,11 @@ def load_deploy_config(config_path: Path) -> dict:
         "slice": "vendetta_tests.slice",
         # Cargo jobs for every build in a round: half the cores unless [deploy] build_jobs says.
         "load_jobs": int(deploy.get("build_jobs", max(2, (os.cpu_count() or 4) // 2))),
-        "quiet_wait_secs": 900,
+        # The switch waits this long for no active request, then `busy_wait_secs` more for at
+        # most `busy_max_active` of them.
+        "quiet_wait_secs": wait_setting(deploy, "quiet_wait_secs", 300),
+        "busy_max_active": wait_setting(deploy, "busy_max_active", 4),
+        "busy_wait_secs": wait_setting(deploy, "busy_wait_secs", 1800),
         "hosts": {},
         "probes": deploy.get("probes", {}),
         "people": deploy.get("people", {}),

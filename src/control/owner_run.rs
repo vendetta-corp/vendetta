@@ -443,6 +443,7 @@ mod tests {
             "caller_identity",
             "check_links",
             "check_project_file",
+            "conversation_unsaved",
             "coordinator_status",
             "create_agent",
             "create_schedule",

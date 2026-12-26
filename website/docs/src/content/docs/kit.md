@@ -76,9 +76,10 @@ launchctl kickstart gui/$(id -u)/dev.vendetta.notify
 ::::path
 ### Add them
 
-In the app, open Settings, then People, and add a person with the name they'll see.
+Add a person with the name they'll see, then make their pairing code.
 
 ```console
+$ vendetta people add ani --display-name "Ani"
 $ vendetta people connect ani
 pairing    7K2M-Q9
 ```

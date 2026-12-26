@@ -95,6 +95,12 @@ impl Router {
         // before the single best-effort reaction; neither operation is replayed.
         self.state.update = None;
         self.save()?;
+        // Refused after it was held: it waits no longer.
+        if outcome == InputOutcome::Rejected
+            && let Some(message) = update.message_id.as_deref()
+        {
+            self.end_held(&update.destination, message, None);
+        }
         let text = update.text.as_deref().unwrap_or_default();
         let input = outcome == InputOutcome::Accepted
             || match commands::parse(text, self.transport.bot_username()) {
@@ -168,6 +174,22 @@ impl Router {
         self.input_outcome(update, InputOutcome::Rejected)?;
         self.notice(&update.destination, UNCONFIRMED)?;
         Ok(true)
+    }
+
+    /// [`Self::release_unconfirmed`] for a send whose fence a stop took: only
+    /// its message and, unless its chat is `deleted`, the chat say it.
+    pub(in super::super) fn settle_unconfirmed(
+        &mut self,
+        update: &Incoming,
+        error: &anyhow::Error,
+        deleted: bool,
+    ) -> Result<()> {
+        delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
+        self.input_outcome(update, InputOutcome::Rejected)?;
+        if deleted || self.notice_pending(&update.destination) {
+            return Ok(());
+        }
+        self.notice(&update.destination, UNCONFIRMED)
     }
 
     /// Settles a prompt delivery an earlier update left unconfirmed (a restart
@@ -287,6 +309,8 @@ impl Router {
         let Err(error) = result else {
             return result;
         };
+        // A stop is no failure of the input: its claim stays, and the next run tells the owner.
+        self.active()?;
         delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
         self.refuse_input(update, Refusal::Preflight)?;
         Err(error.context(PreflightRefused))

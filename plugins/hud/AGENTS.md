@@ -28,6 +28,6 @@ The owner's rules: change them only when asked; add new ones here.
 
 ## Validation
 
-Integration tests run at Deploy, not in the gate. `python3 tests/hyprland_panels.py` needs a
+`python3 tests/hyprland_panels.py` needs a
 Hyprland session and the `vendetta-hud` build (`-p vendetta-hud`); `--snapshots DIR` keeps a
 picture of each card.

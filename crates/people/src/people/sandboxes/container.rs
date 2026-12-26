@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command as Process,
 };
+use vendetta_base::project_identity::{refused, split_login, without_login};
 
 pub(crate) const CREATE_STEPS: [&str; 7] = [
     "config", "image", "clone", "claude", "create", "restart", "ready",
@@ -92,7 +93,8 @@ fn git() -> Process {
     command
 }
 
-/// Runs git, its stdout on success, else its stderr as the error.
+/// Runs git, its stdout on success, else its stderr as the error, a URL in
+/// it without its login.
 pub(super) fn run(mut command: Process, what: &str) -> Result<String> {
     let output = command
         .output()
@@ -100,7 +102,7 @@ pub(super) fn run(mut command: Process, what: &str) -> Result<String> {
     ensure!(
         output.status.success(),
         "{what} failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
+        without_login(String::from_utf8_lossy(&output.stderr).trim())
     );
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -142,6 +144,7 @@ pub(crate) fn valid_url(url: &str) -> bool {
 
 /// The name a clone takes from its URL: the last path part, without `.git`.
 fn name_from_url(url: &str) -> Option<String> {
+    let (url, _) = split_login(url);
     let last = url
         .trim_end_matches('/')
         .rsplit(['/', ':'])
@@ -170,11 +173,11 @@ pub fn resolve(
     placement: Placement,
 ) -> Result<Plan> {
     let Placement {
-        memory,
-        on_host,
-        runtime,
-        cpus,
-        disk,
+        mut memory,
+        mut on_host,
+        mut runtime,
+        mut cpus,
+        mut disk,
     } = placement;
     ensure!(
         vendetta_instance::var_os(super::INSIDE_ENV).is_none(),
@@ -238,7 +241,11 @@ pub fn resolve(
             (typed.trim().to_owned(), name, repo, Origin::New, false)
         }
         Source::Clone { url, name } => {
-            ensure!(valid_url(url), "Not a URL git clones from: {url}");
+            ensure!(
+                valid_url(url),
+                "Not a URL git clones from: {}",
+                refused(url)
+            );
             let typed = match name {
                 Some(name) => name.clone(),
                 None => name_from_url(url).context("Name the project: its URL has no name")?,
@@ -263,9 +270,43 @@ pub fn resolve(
         !name.eq_ignore_ascii_case(vendetta_protocol::CHATS) || config_loaded.person.is_some(),
         "{became} is Vendetta's own Chats project, which cannot be a sandbox project"
     );
+    let mut projects = projects::read(&vendetta_protocol_rt::state_directory())?;
+    let recorded = projects.remove(&name);
+    let taken = || {
+        if typed == name {
+            format!("{name} is already a sandbox project")
+        } else {
+            format!("{became} is already a sandbox project")
+        }
+    };
+    // The same request again finishes one that was never finished; once it
+    // has its sandbox and its clone, the name is taken.
+    let again = match recorded {
+        Some(entry) if entry.repo == repo && entry.origin == origin => {
+            let context = Sandboxes::load(config)?;
+            let sandbox = context.sandbox(&name)?;
+            let finished = match context.owned(&sandbox)? {
+                Some(container) => cli::finished(&context, &sandbox, &container)?,
+                None => false,
+            };
+            ensure!(!finished || entry.creating, taken());
+            Some((entry, context, sandbox))
+        }
+        Some(_) => bail!(taken()),
+        None => {
+            if origin != Origin::Existing {
+                ensure!(
+                    !repo.exists(),
+                    "{} already exists: run it from there as an existing project",
+                    repo.display()
+                );
+            }
+            None
+        }
+    };
     if let Some(most) = config_loaded.sandboxes.max_projects {
         // Their Chats is Vendetta's own, not a slot of theirs.
-        let have = super::projects::read(&vendetta_protocol_rt::state_directory())?
+        let have = projects
             .keys()
             .filter(|project| !super::is_chats(project))
             .count();
@@ -275,15 +316,37 @@ pub fn resolve(
         );
     }
     let mut settings = config_loaded.sandboxes.clone();
+    // With no place said, one begun before goes on where it was.
+    if let Some((entry, ..)) = &again
+        && on_host.is_none()
+        && runtime.is_none()
+    {
+        on_host = entry.on_host.clone();
+        runtime = entry.runtime.clone();
+    }
     // A new project keeps the runtime it was made on, whatever the default
     // becomes; a person's always run in the admin's Podman.
-    let runtime = match runtime {
-        Some(runtime) => Some(runtime),
-        None if config_loaded.person.is_none() && on_host.is_none() => {
-            Some(settings.runtime.clone())
+    if runtime.is_none() && config_loaded.person.is_none() && on_host.is_none() {
+        runtime = Some(settings.runtime.clone());
+    }
+    if let Some((entry, context, sandbox)) = &again {
+        if (&entry.on_host, &entry.runtime) == (&on_host, &runtime) {
+            cpus = cpus.or(entry.cpus);
+            disk = disk.or(entry.disk.clone());
+        } else {
+            let place = match (&entry.on_host, &entry.runtime) {
+                (Some(host), _) => format!("on the host {host}"),
+                (None, Some(runtime)) => format!("with the runtime {runtime}"),
+                (None, None) => "here".to_owned(),
+            };
+            ensure!(
+                cli::untouched(context, sandbox)?,
+                "{name} was begun {place}, and part of it is there: finish it there (leave out \
+                 --host and --runtime), or remove it first: vendetta sandbox project remove {name}"
+            );
         }
-        None => None,
-    };
+        memory = memory.or(entry.memory.clone());
+    }
     ensure!(
         runtime.as_deref() != Some(super::NO_RUNTIME),
         "sandbox_unsupported: this worker runs no sandboxes ([sandboxes] runtime = \"none\")"
@@ -316,34 +379,6 @@ pub fn resolve(
     if let Some(runtime) = runtime.as_deref().filter(|_| vm) {
         runs_here(&settings, runtime)?;
     }
-    let state = vendetta_protocol_rt::state_directory();
-    let taken = || {
-        if typed == name {
-            format!("{name} is already a sandbox project")
-        } else {
-            format!("{became} is already a sandbox project")
-        }
-    };
-    match projects::read(&state)?.get(&name) {
-        // The same request again finishes one that never got its sandbox, or
-        // whose sandbox has no clone yet; once it has both, the name is taken.
-        Some(entry) if entry.repo == repo && entry.origin == origin => {
-            let context = Sandboxes::load(config)?;
-            let sandbox = context.sandbox(&name)?;
-            let made = context.owned(&sandbox)?.is_some() && cli::finished(&context, &sandbox);
-            ensure!(!made, taken());
-        }
-        Some(_) => bail!(taken()),
-        None => {
-            if origin != Origin::Existing {
-                ensure!(
-                    !repo.exists(),
-                    "{} already exists: run it from there as an existing project",
-                    repo.display()
-                );
-            }
-        }
-    }
     Ok(Plan {
         name,
         repo,
@@ -359,7 +394,7 @@ pub fn resolve(
 }
 
 /// Refuses a VM runtime that cannot run VMs here, saying why.
-fn runs_here(settings: &super::Settings, runtime: &str) -> Result<()> {
+pub(super) fn runs_here(settings: &super::Settings, runtime: &str) -> Result<()> {
     let description = super::provisioner::Runtime::named(settings, runtime)
         .and_then(|runtime| runtime.describe())
         .map_err(|error| anyhow::anyhow!("sandbox_unavailable: {error:#}"))?;
@@ -497,9 +532,14 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
         match list.get_mut(name) {
             Some(entry) if entry.repo == plan.repo && entry.origin == plan.origin => {
                 entry.creating = true;
-                if entry.url.is_none() {
+                if url.is_some() {
                     entry.url = url;
                 }
+                entry.memory = plan.memory.clone();
+                entry.on_host = plan.on_host.clone();
+                entry.runtime = plan.runtime.clone();
+                entry.cpus = plan.cpus;
+                entry.disk = plan.disk.clone();
             }
             Some(_) => bail!("{name} is already a sandbox project"),
             None => {
@@ -528,11 +568,21 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let result = create_steps(config, plan);
     projects::update(&state, |list| {
         if let Some(entry) = list.get_mut(name) {
-            entry.creating = false;
+            ended(entry);
         }
         Ok(())
     })?;
     result
+}
+
+/// Marks a create that ended, done or failed. Once cloned, its repository
+/// keeps the URL as written, so only a create still to clone needs a login in
+/// its record.
+fn ended(entry: &mut Entry) {
+    entry.creating = false;
+    if git_root(&entry.repo).as_deref() == Some(&entry.repo) {
+        entry.url = entry.url.as_deref().map(|url| split_login(url).0);
+    }
 }
 
 /// What a recorded project's create would be made again from, to finish it.
@@ -569,24 +619,12 @@ pub(crate) fn recorded_source(name: &str) -> Result<(Source, Placement)> {
     ))
 }
 
-/// Recorded projects whose create was cut off, with no sandbox yet.
-pub(crate) fn cut_off(config: Option<PathBuf>) -> Vec<String> {
-    let state = vendetta_protocol_rt::state_directory();
-    let Ok(projects) = projects::read(&state) else {
-        return Vec::new();
-    };
-    let Ok(context) = Sandboxes::load(config) else {
-        return Vec::new();
-    };
+/// Recorded projects whose create was cut off, at any step.
+pub(crate) fn cut_off() -> Vec<String> {
+    let projects = projects::read(&vendetta_protocol_rt::state_directory()).unwrap_or_default();
     projects
         .into_iter()
         .filter(|(_, entry)| entry.creating)
-        .filter(|(name, _)| {
-            context
-                .sandbox(name)
-                .and_then(|sandbox| context.owned(&sandbox))
-                .is_ok_and(|owned| owned.is_none())
-        })
         .map(|(name, _)| name)
         .collect()
 }
@@ -642,6 +680,7 @@ pub struct Removal {
     pub lines: Vec<String>,
     /// What would be lost: work not pushed anywhere, said plainly; also among `lines`.
     pub warnings: Vec<String>,
+    losing: Vec<cli::Loss>,
     /// The project's own folder.
     pub folder: PathBuf,
     /// Whether the person chooses if the folder goes: only for a folder they
@@ -649,6 +688,16 @@ pub struct Removal {
     pub folder_optional: bool,
     /// Whether this plan deletes the folder.
     pub delete_folder: bool,
+}
+
+/// What removing a project would lose: the work in its sandbox, and in
+/// `folder` when that goes too.
+fn losing(folder: Option<&Path>, left: &cli::Left) -> Vec<cli::Loss> {
+    let mut losing = folder.map_or_else(Vec::new, |folder| {
+        cli::Left::of(folder).losses(&folder.display().to_string())
+    });
+    losing.extend(left.losses("the sandbox"));
+    losing
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the
@@ -714,20 +763,15 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         });
     }
     lines.push(format!(
-        "Its volumes {}, {}, and {}: its Claude login, transcripts, history, and installed tools",
+        "Its volumes {}, {}, and {}: its Claude login, transcripts, history, installed tools, and ~/projects",
         sandbox.claude_volume, sandbox.state_volume, sandbox.tools_volume
     ));
-    match &sandbox.on_host {
-        Some((on, _)) => lines.push(format!(
-            "Its clone, the volume {} on the host {on}",
-            sandbox.clone_volume
-        )),
-        None if !sandbox.mounts() => lines.push(format!(
-            "Its clone, the volume {} in its VM",
-            sandbox.clone_volume
-        )),
-        None => lines.push(format!("Its clone, {}", sandbox.clone.display())),
-    }
+    let clone = match &sandbox.on_host {
+        Some((on, _)) => format!("the volume {} on the host {on}", sandbox.clone_volume),
+        None if !sandbox.mounts() => format!("the volume {} in its VM", sandbox.clone_volume),
+        None => sandbox.clone.display().to_string(),
+    };
+    lines.push(format!("Its clone, {clone}, ignored files too"));
     let directory = crate::people::peers::identity::directory(&state, None).ok();
     for share in crate::people::peers::shares::current()
         .shares
@@ -747,19 +791,11 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         (false, _) => format!("Your folder {} stays", entry.repo.display()),
     });
     // What would be lost, said before anything is confirmed.
-    let mut warnings = Vec::new();
-    if delete_folder {
-        warnings.extend(unpushed(&entry.repo));
-    }
-    let changed = if running {
-        clone_changes(&context, &sandbox)
-    } else {
-        0
-    };
-    let container = context.owned(&sandbox).ok().flatten();
-    let unfetched = cli::unfetched_in(&context, &sandbox, container.as_ref()).unwrap_or_default();
-    if changed > 0 || !unfetched.is_empty() {
-        warnings.push(clone_warning(changed, &unfetched));
+    let left = cli::left(&context, &sandbox, owned.as_ref());
+    let losing = losing(delete_folder.then_some(entry.repo.as_path()), &left);
+    let warnings: Vec<String> = losing.iter().map(|loss| loss.said.clone()).collect();
+    for (at, loss) in losing.iter().enumerate() {
+        keyed.push((lines.len() + at, loss.agreed.clone()));
     }
     lines.extend(warnings.iter().cloned());
     let mut consented = lines.clone();
@@ -770,100 +806,15 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         plan: format!("{name}:{}:{}", u8::from(delete_folder), digest(&consented)),
         lines,
         warnings,
+        losing,
         folder: entry.repo,
         folder_optional,
         delete_folder,
     })
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// A folder's work that is nowhere else: its uncommitted changes and its
-/// commits on no remote, as one sentence; none when all of it is pushed.
-fn unpushed(repo: &Path) -> Option<String> {
-    let run = |args: &[&str]| -> Option<String> {
-        let output = git().arg("-C").arg(repo).args(args).output().ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-    };
-    let changes = run(&["status", "--porcelain", "--untracked-files=all"])?
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count();
-    let commits: usize = run(&["rev-list", "--count", "--branches", "--not", "--remotes"])
-        .and_then(|count| count.trim().parse().ok())
-        .unwrap_or(0);
-    lost(changes, commits, &format!("in {}", repo.display()))
-}
-
-/// "N changes and M commits WHERE aren't pushed anywhere and will be lost".
-fn lost(changes: usize, commits: usize, place: &str) -> Option<String> {
-    let parts: Vec<String> = [
-        (changes > 0).then(|| plural(changes, "change", "changes")),
-        (commits > 0).then(|| plural(commits, "commit", "commits")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| {
-        let verb = if changes + commits == 1 {
-            "isn't"
-        } else {
-            "aren't"
-        };
-        format!(
-            "{} {place} {verb} pushed anywhere and will be lost",
-            parts.join(" and ")
-        )
-    })
-}
-
-/// The clone's uncommitted changes, read inside its sandbox, so nothing of
-/// the clone's own git configuration runs here.
-fn clone_changes(context: &Sandboxes, sandbox: &super::Sandbox) -> usize {
-    let clone = sandbox.clone.display().to_string();
-    let Ok(runtime) = context.on(sandbox) else {
-        return 0;
-    };
-    runtime
-        .exec(
-            &sandbox.container,
-            None,
-            &["git", "-C", &clone, "status", "--porcelain"],
-        )
-        .and_then(|output| output.checked("Reading the clone's changes"))
-        .map(|out| out.lines().filter(|line| !line.trim().is_empty()).count())
-        .unwrap_or(0)
-}
-
-fn clone_warning(changes: usize, unfetched: &[String]) -> String {
-    let mut parts = Vec::new();
-    if changes > 0 {
-        parts.push(format!(
-            "{} not committed",
-            plural(changes, "change", "changes")
-        ));
-    }
-    if !unfetched.is_empty() {
-        parts.push(format!(
-            "{} not fetched ({})",
-            plural(unfetched.len(), "branch", "branches"),
-            unfetched.join(", ")
-        ));
-    }
-    let verb = if changes + unfetched.len() == 1 {
-        "isn't"
-    } else {
-        "aren't"
-    };
-    format!(
-        "In the sandbox, {} {verb} pushed anywhere and will be lost",
-        parts.join(" and ")
-    )
 }
 
 /// The project's conversations, as the host last copied its sandbox's
@@ -928,6 +879,23 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
     );
     let context = Sandboxes::load(config)?;
     let sandbox = context.sandbox(&name)?;
+    // An agent works on until it stops: what it adds after the plan was read
+    // is nobody's to lose.
+    let folder = current.delete_folder.then_some(current.folder.as_path());
+    let purge = cli::Purge::begin(
+        &context,
+        &sandbox,
+        Some(&|left| {
+            let now = losing(folder, left);
+            ensure!(
+                now.iter()
+                    .map(|loss| &loss.agreed)
+                    .eq(current.losing.iter().map(|loss| &loss.agreed)),
+                "What removing {name} would lose changed: look at the plan again"
+            );
+            Ok(())
+        }),
+    )?;
     step(&name, "shares");
     let ended = crate::people::peers::shares::update(|shares| {
         Ok(shares.retain(|share| share.project != name))
@@ -942,7 +910,7 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         }
     }
     step(&name, "sandbox");
-    cli::remove(&context, &sandbox, true, true)?;
+    purge.finish()?;
     if current.delete_folder {
         step(&name, "folder");
         delete_folder_at(&current.folder)?;
@@ -1030,10 +998,11 @@ pub fn listing(
                     .filter(|runtime| !runtime.is_empty())
                     .or_else(|| entry.runtime.clone())
                     .unwrap_or_else(|| settings.runtime.clone()),
+                // Another host's or a VM's clone is not read for a list.
                 unfetched: super::Sandbox::new(&settings, &name, &state)
                     .ok()
-                    .and_then(|sandbox| cli::unfetched(&sandbox).ok())
-                    .unwrap_or_default(),
+                    .filter(super::Sandbox::mounts)
+                    .and_then(|sandbox| cli::unfetched_here(&sandbox).ok()),
                 shares,
                 chats: super::is_chats(&name),
                 name,
@@ -1147,6 +1116,58 @@ mod tests {
     }
 
     #[test]
+    fn an_error_names_a_url_without_its_user_info() {
+        let mut said = Process::new("sh");
+        said.args([
+            "-c",
+            "echo \"no Password for 'https://invented-pw@h.dev'\" >&2; exit 1",
+        ]);
+        let error = run(said, "Cloning").unwrap_err().to_string();
+        assert_eq!(error, "Cloning failed: no Password for 'https://h.dev'");
+        for (url, named) in [
+            ("https://me:invented-pw@h.dev/a b", "…@h.dev/a b"),
+            ("https://me:invented-pw 2@h.dev/a", "…@h.dev/a"),
+        ] {
+            let source = Source::Clone {
+                url: url.into(),
+                name: None,
+            };
+            let error = resolve(None, source, false, false, Placement::default()).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains(&format!("from: {named}")), "{error}");
+            assert!(!error.contains("invented-pw"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_record_keeps_a_urls_user_info_only_until_it_is_cloned() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = directory.path().canonicalize().unwrap().join("shop");
+        let written = "https://me:pw@h.dev/o/shop.git";
+        let mut entry = Entry {
+            repo: repo.clone(),
+            memory: None,
+            origin: Origin::Clone,
+            created_ms: 1,
+            url: Some(written.into()),
+            creating: true,
+            on_host: None,
+            tags: Vec::new(),
+            clone: None,
+            runtime: None,
+            cpus: None,
+            disk: None,
+        };
+        // Failed before its clone: made again from the same URL.
+        ended(&mut entry);
+        assert!(!entry.creating);
+        assert_eq!(entry.url.as_deref(), Some(written));
+        init(&repo).unwrap();
+        ended(&mut entry);
+        assert_eq!(entry.url.as_deref(), Some("https://h.dev/o/shop.git"));
+    }
+
+    #[test]
     fn a_clone_is_named_after_its_url() {
         assert_eq!(
             name_from_url("https://example.com/a/groceries.git").as_deref(),
@@ -1160,59 +1181,139 @@ mod tests {
             name_from_url("file:///srv/git/list/").as_deref(),
             Some("list")
         );
+        // Never after its user info, the last part of a URL with no path.
+        assert_eq!(
+            name_from_url("https://me:pw@example.com").as_deref(),
+            Some("example.com")
+        );
     }
 
     #[test]
-    fn what_would_be_lost_is_said_plainly() {
-        assert_eq!(lost(0, 0, "in /p"), None);
+    fn what_could_not_be_read_is_agreed_to_whatever_the_reason() {
+        let unread = |why: &str| cli::Left {
+            unread: vec![("branches", why.to_owned())],
+            ..Default::default()
+        };
+        let (one, other) = (losing(None, &unread("gone")), losing(None, &unread("cut")));
         assert_eq!(
-            lost(3, 2, "in /p").as_deref(),
-            Some("3 changes and 2 commits in /p aren't pushed anywhere and will be lost")
+            one[0].said,
+            "In the sandbox, branches could not be read (gone): work there that is nowhere else \
+             would be lost"
         );
+        assert_ne!(one[0].said, other[0].said);
+        assert_eq!(one[0].agreed, other[0].agreed);
+        let read = cli::Left {
+            branches: vec!["late".into()],
+            ..Default::default()
+        };
+        let late = losing(None, &read);
         assert_eq!(
-            lost(1, 0, "in /p").as_deref(),
-            Some("1 change in /p isn't pushed anywhere and will be lost")
+            late[0].said,
+            "In the sandbox, 1 branch not fetched (late) would be lost"
         );
-        assert_eq!(
-            clone_warning(0, &["agent/work".into()]),
-            "In the sandbox, 1 branch not fetched (agent/work) isn't pushed anywhere and will be lost"
-        );
+        assert_ne!(one[0].agreed, late[0].agreed);
     }
 
     #[test]
     fn a_folder_s_unpushed_work_is_counted() {
         let directory = tempfile::tempdir().unwrap();
         let repo = directory.path().join("shop");
-        let git = |args: &[&str]| {
+        let git_in = |folder: &Path, args: &[&str]| {
             let status = Process::new("git")
                 .arg("-C")
-                .arg(&repo)
+                .arg(folder)
                 .args(["-c", "user.name=o", "-c", "user.email=o@x"])
                 .args(args)
                 .output()
                 .unwrap();
             assert!(status.status.success(), "{args:?}: {status:?}");
         };
+        let git = |args: &[&str]| git_in(&repo, args);
+        // What `folder` would lose, without the words around it.
+        let of = |folder: &Path| {
+            let lost: Vec<String> = cli::Left::of(folder)
+                .losses("it")
+                .into_iter()
+                .map(|loss| loss.said)
+                .collect();
+            let lost = lost.join(". ");
+            let said = lost.strip_prefix("In it, ");
+            said.and_then(|said| said.strip_suffix(" would be lost"))
+                .map_or(lost.clone(), str::to_owned)
+        };
+        let said = || of(&repo);
         std::fs::create_dir(&repo).unwrap();
         git(&["init", "-q"]);
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&["commit", "-q", "--allow-empty", "-m", "two"]);
         std::fs::write(repo.join("a.txt"), "a").unwrap();
-        let said = unpushed(&repo).unwrap();
-        assert!(said.starts_with("1 change and 2 commits in "), "{said}");
+        assert_eq!(said(), "1 change not committed and 2 commits not pushed");
         // Committed and pushed, nothing is lost.
         let bare = directory.path().join("remote.git");
-        Process::new("git")
-            .args(["init", "-q", "--bare"])
-            .arg(&bare)
-            .output()
-            .unwrap();
+        std::fs::create_dir(&bare).unwrap();
+        git_in(&bare, &["init", "-q", "--bare"]);
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "three"]);
         git(&["remote", "add", "origin", bare.to_str().unwrap()]);
         git(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
         git(&["fetch", "-q", "origin"]);
-        assert_eq!(unpushed(&repo), None);
+        assert_eq!(said(), "");
+        git(&["checkout", "-q", "--detach"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "loose"]);
+        assert_eq!(said(), "1 commit not pushed");
+        // What a sandbox's fetch brought is nowhere else; what git or a person
+        // fetched from a remote under another name is there.
+        for (name, lost) in [
+            ("refs/remotes/sandbox/work", "1 commit not pushed"),
+            ("refs/remotes/sandbox-kept/work-1", "1 commit not pushed"),
+            ("refs/prefetch/remotes/origin/main", ""),
+            ("refs/pull/7/head", ""),
+        ] {
+            git(&["update-ref", name, "HEAD"]);
+            git(&["checkout", "-q", "-"]);
+            assert_eq!(said(), lost, "{name}");
+            git(&["checkout", "-q", "-"]);
+            git(&["update-ref", "-d", name]);
+        }
+        git(&["checkout", "-q", "-"]);
+        std::fs::write(repo.join("a.txt"), "b").unwrap();
+        git(&["stash", "-q"]);
+        std::fs::write(repo.join("a.txt"), "c").unwrap();
+        git(&["stash", "-q"]);
+        assert_eq!(said(), "2 stashes");
+        // Its log expired, and the last one is still there.
+        git(&["reflog", "expire", "--expire=now", "refs/stash"]);
+        assert_eq!(said(), "1 stash");
+        // A linked worktree as the folder: the repository it is of stays.
+        let linked = directory.path().join("linked");
+        let path = linked.display().to_string();
+        git(&["worktree", "add", "-q", "-b", "linked", &path]);
+        git_in(&linked, &["commit", "-q", "--allow-empty", "-m", "on it"]);
+        std::fs::write(linked.join("a.txt"), "c").unwrap();
+        assert_eq!(of(&linked), "1 change not committed");
+        git_in(&linked, &["checkout", "-q", "--detach"]);
+        git_in(&linked, &["commit", "-q", "--allow-empty", "-m", "loose"]);
+        assert_eq!(
+            of(&linked),
+            "1 change not committed and 1 commit not pushed"
+        );
+        // Outside the folder that goes, its files stay, and its commits go.
+        assert_eq!(said(), "1 stash and 2 commits not pushed");
+        git(&["worktree", "remove", "--force", &path]);
+        git(&["branch", "-q", "-D", "linked"]);
+        git(&["update-ref", "-d", "refs/stash"]);
+        git(&["worktree", "add", "-q", "--detach", "trees/one"]);
+        assert_eq!(said(), "");
+        std::fs::write(repo.join("trees/one/a.txt"), "c").unwrap();
+        assert_eq!(said(), "1 change not committed");
+        std::fs::write(repo.join(".git/info/exclude"), "trees\n").unwrap();
+        assert_eq!(said(), "1 change not committed");
+        std::fs::remove_dir_all(repo.join("trees/one")).unwrap();
+        assert_eq!(said(), "");
+        // One git cannot read says nothing about its work; one gone has none.
+        std::fs::remove_file(repo.join(".git/HEAD")).unwrap();
+        assert!(said().contains("could not be read"), "{}", said());
+        assert_eq!(of(&directory.path().join("gone")), "");
     }
 
     #[test]

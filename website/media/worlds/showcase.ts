@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import company from "./company";
-import { type J, type Mock, hour, minute, peopleAs, swapWords, tools } from "./lib";
+import { type J, type Mock, hour, minute, swapWords, tools } from "./lib";
 
 export default async function showcase(m: Mock) {
   company(m);
@@ -54,6 +54,12 @@ export default async function showcase(m: Mock) {
 
   // At its usage limit, and one whose status went quiet.
   t.agent("lim", "Ad copy variants", "limited", "g-nw", "claude", { managers: ["growth"], muted: true, limit_resets_ms: now + 130 * minute });
+  const info = m.custom.agentInfo;
+  m.custom.agentInfo = (topic: string, at: number) => {
+    const known = info(topic, at);
+    if (topic === "lim") Object.assign(known.limits[0], { used_percent: 100, resets_at_ms: now + 130 * minute });
+    return known;
+  };
   said("lim", 50, "agent", "Six variants written; the last two wait for the limit to reset.");
   t.agent("st", "Search tuning", "unknown", "g-nw", "codex", { stale_ms: now - 3 * hour });
   said("st", 3 * 60 + 5, "agent", "Re-indexing the help centre with the new synonyms.");
@@ -100,60 +106,21 @@ export default async function showcase(m: Mock) {
   t.agent("tax", "Stripe tax audit", "starting", "g-nw", "codex", { start: { phase: "failed", reason: "It exited before it took input: pnpm: command not found in the sandbox's PATH.", since_ms: ago(1), retry: true } });
   said("tax", 2, "owner", "Check every EU invoice since July for the right VAT rate and list the ones to correct.");
 
-  // Settings and Sharing as the admin: Ilya shares northwind with Mira and Jonas.
-  peopleAs(m, {
-    '"vendetta"': '"northwind"', "project:vendetta": "project:northwind", "s-vendetta-ana": "s-northwind-mira",
-    xdealer: "northwind-site", dotfiles: "ops-notes", pinebox: "studio-crm", groceries: "pricing-lab", shop: "mobile-app",
-    "ana-k": "mira-nw", ana: "mira", Ana: "Mira", boris: "jonas", Boris: "Jonas", georgi: "ilya", Georgi: "Ilya",
-    humanizer: "brand-voice", "Remove signs of AI writing": "Northwind's tone for customer emails",
-    "writing-plans": "release-notes", "Plans for multi-step work": "Writes release notes from merged changes",
-    "refero-design": "ui-kit", "UI design research": "Northwind's components and colours",
-    "systematic-debugging": "incident-review", "Find the cause before fixing": "Timeline and cause before a fix",
-    "proton-pass": "keyring", brave: "browser",
-  }, ["cleo", "dana"]);
+  // Ilya shares northwind with Mira and Jonas.
   const person = (name: string, display_name: string) => ({ name, display_name, admin: false, me: false, state: "linked" });
   w.sharing.arrange({
     me: { name: "ilya", display_name: "Ilya" },
     people: [{ name: "ilya", display_name: "Ilya", admin: true, me: true, state: "linked" }, person("mira", "Mira"), person("jonas", "Jonas")],
     given: [{ id: "s-northwind-mira", project: "northwind", person: "mira", name: "Mira", created_ms: now - 9 * 24 * hour }],
-    projects: { ilya: [{ name: "northwind", state: "running", repo: "/home/me/projects/northwind", origin: "existing", image_current: true, memory: "8g", agents: 4, shares: [{ id: "s-northwind-mira", name: "Mira" }] }], mira: [], jonas: [] },
   });
 
-  // The worker's MCP gateway, the Resources page, and the Secrets page, in this world's names.
+  // The Resources page, the overview, and the apps in this world's names.
   const words = {
-    '"vendetta"': '"northwind"', "_project-vendetta": "_project-northwind", "Tools for vendetta": "Tools for northwind", "vendetta · project": "northwind · project", "token · vendetta": "token · northwind",
-    arch: "desk", bambu: "stripe", camera_snapshot: "list_refunds", get_printer_status: "get_balance", pause_print: "create_refund", "printer-cam": "sentry",
-    homelab: "ops", karakeep_search_bookmarks: "search_docs", plane_cycle: "linear_cycle", plane_workitem: "linear_issue", posthog_query: "analytics_query",
-    search_console_inspect_url: "seo_inspect_url", windmill_run_script: "run_job", weather: "calendar", "old-feed": "old-status", "tools-ana": "tools-mira", Ana: "Mira",
-    "Release notes": "Refund flow", Release: "Refund flow", "publish v1.2": "refund a test charge", "Deploy bot": "Deploy preview", Migrate: "Move invoices",
-    "Fix the login flow": "Refund flow", "Resources plugin": "Calendar sync", "Invoice export": "Invoice exports", rustc: "node", "isim-runtime": "postgres", brave: "chrome",
-    groceries: "pricing-lab", '"billing"': '"northwind-site"', '"web"': '"northwind"', '"infra"': '"northwind"', "Cloudflare deploy": "Preview deploy", "owner@example.test": "ilya@northwind.example",
+    '"vendetta"': '"northwind"', arch: "desk", "Fix the login flow": "Refund flow", "Resources plugin": "Calendar sync", "Invoice export": "Invoice exports",
+    rustc: "node", "isim-runtime": "postgres", brave: "chrome", groceries: "pricing-lab", '"billing"': '"northwind-site"',
   };
   m.custom.pageFilter = (_plugin: string, _page: string, built: J) => swapWords(built, words);
-  (await m.load("tools")).toolsRoute(new URL("http://mock/mcp-gateway?state=ready"));
   (await m.load("resources")).resourcesRoute(new URL("http://mock/resources?on=1&variant=full&move=0"));
-
-  // Plugins (Settings, Advanced): two installed, one waiting to install, the index's.
-  const plugin = (title: string, detail: string, extra: J = {}) => ({ kind: "toggle_row", title, detail, ...extra });
-  const pluginNodes: Record<string, J> = {
-    header: { kind: "header", title: "Plugins", subtitle: "3 installed, 2 on" },
-    "job:4": plugin("invoice-mailer 0.2.0", "Your Claude login · Network: api.postmark.example · Runs a timer every hour", { status: "Waiting for you", tone: "ask", actions: [{ label: "Install", on: { action: "install", args: { job: 4 } } }, { label: "Discard", on: { action: "discard", args: { job: 4 } } }] }),
-    jobs: { kind: "section", title: "To confirm", children: ["job:4"] },
-    "installed:linear-sync": plugin("linear-sync", "0.4.1 · git.example.dev/northwind/linear-sync at 3fa81c0d92e1 · Mirrors Linear issues into Issues", { value: true, on: { action: "enable", args: { name: "linear-sync", on: false } }, actions: [{ label: "Update", on: { action: "update" } }, { label: "Remove", on: { action: "remove" } }] }),
-    "installed:status-page": plugin("status-page", "1.2.0 · git.example.dev/northwind/status-page at 09c4a1e7b2d4 · A page of every service's uptime", { value: true, on: { action: "enable", args: { name: "status-page", on: false } }, actions: [{ label: "Update", on: { action: "update" } }, { label: "Remove", on: { action: "remove" } }] }),
-    "installed:standup": plugin("standup", "0.9.3 · git.example.dev/mira/standup at b71e2d4c88a0 · Each morning's standup from the agents' plans", { value: false, on: { action: "enable", args: { name: "standup", on: true } }, actions: [{ label: "Update", on: { action: "update" } }, { label: "Remove", on: { action: "remove" } }] }),
-    "installed:add": { kind: "button", label: "Install from a repository", icon: "plus", style: "secondary", on: { action: "review", args: {} } },
-    installed: { kind: "section", title: "Installed", children: ["installed:linear-sync", "installed:status-page", "installed:standup", "installed:add"] },
-    "index:calendar-bridge": plugin("calendar-bridge", "Google and Outlook calendars as tasks and deadlines · calendar, tasks", { actions: [{ label: "Review", on: { action: "review" } }] }),
-    "index:linear-sync": plugin("linear-sync", "Mirrors Linear issues into Issues · issues", { status: "Installed", tone: "ok" }),
-    "index:sentry-alerts": plugin("sentry-alerts", "New Sentry issues as alerts in the chat of the agent that shipped the change · alerts", { actions: [{ label: "Review", on: { action: "review" } }] }),
-    "index:uptime": plugin("uptime", "Pings your sites and alerts when one is down · alerts, monitoring", { actions: [{ label: "Review", on: { action: "review" } }] }),
-    "index:note": { kind: "text", style: "caption", text: "From the Vendetta plugin index. Plugins run as you: install only those you trust." },
-    index: { kind: "section", title: "Available", children: ["index:calendar-bridge", "index:linear-sync", "index:sentry-alerts", "index:uptime", "index:note"] },
-    root: { kind: "stack", axis: "column", children: ["header", "jobs", "installed", "index"] },
-  };
-  m.custom.contributions = () => [{ plugin: "vendetta", id: "plugins", slot: "settings", label: "Plugins", icon: { symbol: "box" }, order: 30, modes: ["advanced"], on: { page: "plugins" } }];
-  m.custom.page = (plugin: string, page: string) => (plugin === "vendetta" && page === "plugins" ? { title: "Plugins", root: "root", nodes: pluginNodes } : undefined);
 
   // Apps: northwind's own, a teammate's source, and two in use in its chats.
   const { arrangeApps } = await m.load("apps");
@@ -202,10 +169,8 @@ export default async function showcase(m: Mock) {
 
   // Beats: a press on a card that can no longer be answered, and a message in another chat.
   m.custom.beats.unanswerable = () => (w.setUnanswerable("restarted"), "ok");
-  const { fleetRequest } = await m.load("fleet");
-  m.custom.beats.fleet = () => (fleetRequest(new URL("http://mock/fleet?on&url=ws://desk.example.ts.net:8743/v1"), new Set()), "ok");
-  const { homeAction } = await m.load("home");
-  for (const page of ["2026-11-17-pricing-options", "board-5c2e19", "checklist-7a03f2"]) homeAction("home_pin", page);
+  // The agent itself is back, at rest.
+  m.custom.beats.rested = () => ((w.topics.s1.state = "idle"), m.engine.emit({ type: "topic", topic: w.topics.s1 }), "ok");
   m.custom.beats.calls = () => ((w.features.voice_conversation = true), "ok");
   m.custom.beats.elsewhere = () => t.live({ topic: "chief", from: "agent", text: "Growth picked the flat €49 plan for the test; the checkout rounding is fixed.", format: "markdown" });
 

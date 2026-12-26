@@ -5,9 +5,12 @@ use crate::config_keys::{self, Node, dotted};
 use crate::plugins::switch;
 use crate::worker::{config_edit, config_reload};
 use anyhow::{Context, Result, bail, ensure};
-use inquire::{InquireError, Password, PasswordDisplayMode, Select, Text, validator::Validation};
+use inquire::{InquireError, Password, PasswordDisplayMode, Select};
 use std::path::Path;
+use vendetta_base::project_identity::without_login;
 use vendetta_base::settings::shared::{Layers, lookup};
+
+mod line;
 
 /// The settings people change day to day, by what they do. The rest of `config.toml` is
 /// the host's own.
@@ -177,18 +180,25 @@ fn shown(value: &toml::Value) -> String {
 }
 
 /// `value` of the key at `parts` in the same words: a command as a shell takes it, and
-/// nothing of a password or token.
+/// nothing of a password or token, or of a URL's login.
 fn said(parts: &[String], node: Option<Node>, value: &toml::Value) -> String {
     if config_edit::credential(parts, node, value) {
         return "set, hidden".to_owned();
     }
-    match value {
+    without_login(&match value {
         toml::Value::Array(words) if command_line(parts) => {
             let words: Vec<String> = words.iter().map(shown).collect();
             shlex::try_join(words.iter().map(String::as_str)).unwrap_or_else(|_| shown(value))
         }
         value => shown(value),
-    }
+    })
+}
+
+/// Whether `value` of the key at `parts` is never shown whole: a password or token, or a
+/// URL with its login.
+fn hidden(parts: &[String], node: Option<Node>, value: &toml::Value) -> bool {
+    let text = value.to_string();
+    config_edit::credential(parts, node, value) || without_login(&text) != text
 }
 
 /// Whether the key at `parts` is a program and its arguments, or arguments alone.
@@ -337,8 +347,8 @@ fn value(
         )?;
         return Ok(text.filter(|text| !text.is_empty()).map(|text| vec![text]));
     }
-    // One with a password or token inside is not offered again.
-    let hidden = current.is_some_and(|value| config_edit::credential(parts, node, value));
+    // One with a password, token or login inside is not offered again.
+    let hidden = current.is_some_and(|value| hidden(parts, node, value));
     let help = match hidden {
         true => "One is set: Enter keeps it.".to_owned(),
         false => node.map_or("Esc leaves it as it is.".to_owned(), Node::description),
@@ -391,27 +401,18 @@ fn value(
         _ => help,
     };
     let help = wrapped(&help, columns() - 3);
-    let (at, was) = (parts.to_vec(), current.cloned());
-    let text = answer(
-        Text::new(&format!("{key}:"))
-            .with_initial_value(&now)
-            .with_help_message(&help)
-            .with_validator(move |text: &str| {
-                let read = words(&at, node, was.as_ref(), text)
-                    .and_then(|words| config_edit::value(node, &words));
-                let problem = match read {
-                    // Nothing typed takes the key out.
-                    _ if text.is_empty() => None,
-                    Ok(value) => node.and_then(|node| node.problem(&value)),
-                    Err(error) => Some(error.to_string()),
-                };
-                Ok(match problem {
-                    Some(problem) => Validation::Invalid(problem.into()),
-                    None => Validation::Valid,
-                })
-            })
-            .prompt(),
-    )?;
+    let text = line::ask(&format!("{key}:"), &now, &help, |text| {
+        // Nothing typed takes the key out.
+        if text.is_empty() {
+            return None;
+        }
+        let read =
+            words(parts, node, current, text).and_then(|words| config_edit::value(node, &words));
+        match read {
+            Ok(value) => node.and_then(|node| node.problem(&value)),
+            Err(error) => Some(error.to_string()),
+        }
+    })?;
     let text = match text {
         Some(text) if text.is_empty() && !list => {
             return Ok((!hidden).then(|| vec![text]));
@@ -782,6 +783,18 @@ mod tests {
         assert_eq!(again("plugins.mine.count", "3"), "3");
         assert_eq!(again("plugins.mine.names", "['a', 'b']"), "a, b");
         assert_eq!(again("plugins.mine.names", "['a']"), "a");
+    }
+
+    #[test]
+    fn a_urls_login_is_neither_said_nor_offered_again() {
+        let parts = config_keys::parts("plugins.notes.source").unwrap();
+        let node = config_keys::node(&parts);
+        let written = toml::Value::from("https://me:pw@h.dev/o/notes");
+        assert_eq!(said(&parts, node, &written), "https://h.dev/o/notes");
+        assert!(hidden(&parts, node, &written));
+        assert!(!hidden(&parts, node, &"git@h.dev:o/notes".into()));
+        let spaced = toml::Value::from("https://me:p w@h.dev/o/notes");
+        assert_eq!(said(&parts, node, &spaced), "set, hidden");
     }
 
     #[test]

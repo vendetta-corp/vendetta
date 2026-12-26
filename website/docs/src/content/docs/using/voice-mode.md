@@ -16,7 +16,7 @@ For :term[voice notes]{id=voice-note}, transcription setup, and :term[dictation]
 | Web client | Hover a reply and press the speaker button, **Listen**, or pick **Listen** from the reply's menu |
 | iPhone | Touch and hold a reply, then **Listen** |
 
-Reading starts after the first piece is ready, so a long reply does not wait for the whole of it. Listen is there in Simple and Advanced alike.
+Reading starts after the first piece is ready, so a long reply does not wait for the whole of it.
 
 ### What is read
 
@@ -142,7 +142,7 @@ In another chat the call shows as a small bar with its state, Mute, and End; tap
 | Web client | **Talk to Master** in <kbd>Ctrl</kbd>+<kbd>K</kbd>, or <kbd>V</kbd> ([keys](/using/search-keyboard/#go-to)); on a phone, **Voice** in the tab bar |
 | iPhone | **Voice** in the tab bar |
 
-It needs transcription, as voice mode does, and is hidden in Simple. See [Master, managers, teams](/using/master/) for what the Master can do.
+It needs transcription, as voice mode does. See [Master, managers, teams](/using/master/) for what the Master can do.
 
 ## Command mode
 

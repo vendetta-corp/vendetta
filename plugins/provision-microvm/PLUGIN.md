@@ -4,7 +4,7 @@ summary: Hosts and sandboxes as micro VMs
 category: People, sandboxes and hosts
 platforms: linux
 requires: KVM
-media: hosts-focus
+media: pick-place-focus
 docs: running/hosts
 ---
 

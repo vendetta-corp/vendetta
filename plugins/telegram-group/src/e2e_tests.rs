@@ -43,10 +43,17 @@ use vendetta_protocol::{
 };
 use vendetta_telegram_bot::api::BotClient;
 
-static TEST_LOCK: Mutex<()> = Mutex::new(());
+/// The registry of services is the process's: a harness declares its own in its turn.
+static SERVICES: Mutex<()> = Mutex::new(());
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(4);
+const TEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A limit a test waits out.
+const SOON: Duration = Duration::from_millis(250);
+
+/// So long that a test ends before it.
+const NEVER: Duration = Duration::from_secs(600);
 
 fn fast_poll_config() -> PollConfig {
     PollConfig {
@@ -54,6 +61,7 @@ fn fast_poll_config() -> PollConfig {
         event_wait: Duration::from_millis(10),
         typing_interval: Duration::from_secs(60),
         finishing_turn_grace: Duration::from_millis(120),
+        turn_reply_ttl: NEVER,
         read_retry: Duration::from_millis(20),
         poll_error_backoff: Duration::from_millis(20),
         album_quiet: Duration::from_millis(25),
@@ -62,6 +70,7 @@ fn fast_poll_config() -> PollConfig {
         retry_min: Duration::from_millis(15),
         retry_max: Duration::from_millis(60),
         resume_wait: Duration::from_secs(2),
+        send_grace: Duration::from_millis(100),
     }
 }
 
@@ -239,6 +248,10 @@ struct MockBotState {
     /// While set, `getFile` is not answered.
     hold_get_file: bool,
     held_files: usize,
+    /// Calls of this method are taken but not answered while it is named here.
+    hang: Option<&'static str>,
+    /// How many are hung now.
+    hung: usize,
     files: HashMap<String, (String, Vec<u8>)>,
     fail_get_file: VecDeque<(u16, Value)>,
     send_scripted_errors: VecDeque<(u16, Value)>,
@@ -586,6 +599,14 @@ fn handle_http_connection(
             }
             _ => (200u16, json!({"ok": true, "result": true})),
         };
+        if g.hang == Some(method) {
+            g.hung += 1;
+            cv.notify_all();
+            while g.hang == Some(method) && !stop.load(Ordering::Relaxed) {
+                let _ = cv.wait_for(&mut g, Duration::from_millis(25));
+            }
+            g.hung -= 1;
+        }
         cv.notify_all();
         out
     };
@@ -617,7 +638,6 @@ struct FakeWorkerState {
     agents: Vec<AgentInfo>,
     history: Vec<Value>,
     transcripts: HashMap<String, Vec<Value>>,
-    finals: HashMap<String, String>,
     read_agent_input_ready: HashMap<String, bool>,
     resume_plan: Option<ResumePlan>,
     resume_calls: Vec<String>,
@@ -633,6 +653,29 @@ struct FakeWorkerState {
     events: VecDeque<Event>,
     /// Each `alert` the plugin set: what it told the owner.
     alerts: Vec<Value>,
+    /// While set, a transcript can't be read; how often it was tried.
+    unreadable: bool,
+    failed_reads: usize,
+    /// While set, a read gives one message a page, and fails once so many pages were read.
+    pages: Option<usize>,
+    /// While set, a history can't be read.
+    no_history: bool,
+    /// The next read starts at the transcript's end, as when its cursor is no longer good.
+    reset: bool,
+    /// While set, the worker that has a conversation asked for by name can't be asked.
+    unreachable: bool,
+    /// The conversations of processes that exited were deleted.
+    deleted: bool,
+    /// Until when the agent's last record is held back from its reads.
+    held_until_ms: Option<i64>,
+    /// How often a conversation was read or asked for by name.
+    asked: usize,
+    /// Each conversation's history as the worker lists it.
+    shown: HashMap<String, Vec<Value>>,
+    /// While set, the worker takes no alert.
+    refuse_alerts: bool,
+    /// What `coordinator_status` answers.
+    coordinator: Value,
     /// Calls of this method wait while it is named here.
     hold: Option<&'static str>,
     held: usize,
@@ -645,7 +688,6 @@ impl FakeWorkerState {
             agents: Vec::new(),
             history: Vec::new(),
             transcripts: HashMap::new(),
-            finals: HashMap::new(),
             read_agent_input_ready: HashMap::new(),
             resume_plan: None,
             resume_calls: Vec::new(),
@@ -660,9 +702,70 @@ impl FakeWorkerState {
             service_replies: HashMap::new(),
             events: VecDeque::new(),
             alerts: Vec::new(),
+            unreadable: false,
+            failed_reads: 0,
+            pages: None,
+            no_history: false,
+            reset: false,
+            unreachable: false,
+            deleted: false,
+            held_until_ms: None,
+            asked: 0,
+            shown: HashMap::new(),
+            refuse_alerts: false,
+            coordinator: json!({}),
             hold: None,
             held: 0,
         }
+    }
+}
+
+impl FakeWorkerState {
+    /// Adds a prompt, or another entry `more` tells of, to the history of `key`.
+    fn show(&mut self, key: &str, text: &str, more: Value) {
+        let shown = self.shown.entry(key.to_owned()).or_default();
+        let mut entry = json!({
+            "owner": true, "text": text, "key": shown.len() + 1,
+            "ts_ms": vendetta_protocol::now_ms()
+        });
+        let entry_fields = entry.as_object_mut().unwrap();
+        entry_fields.extend(more.as_object().unwrap().clone());
+        shown.push(entry);
+    }
+
+    /// The agent of `key` writes a final reply, as its record `id`: its reads and its history
+    /// have it. `more` is what else it carries.
+    fn reply(&mut self, key: &str, id: &str, text: &str, more: Value) {
+        let mut message = json!({
+            "id": id, "text": text, "schedule_run": null,
+            "final_reference": {
+                "provider": "claude", "session_id": "s", "conversation": "c", "path": "/t",
+                "record_id": id, "digest": "d", "offset": 0, "device": 0, "inode": 0
+            }
+        });
+        let message_fields = message.as_object_mut().unwrap();
+        message_fields.extend(more.as_object().unwrap().clone());
+        let error = message["error"] == true;
+        self.transcripts
+            .entry(key.to_owned())
+            .or_default()
+            .push(message);
+        self.show(
+            key,
+            text,
+            json!({"owner": false, "record": id, "error": error}),
+        );
+    }
+
+    /// The conversation an agent's or a history entry's `id` names.
+    fn key_of(&self, id: &str) -> String {
+        let live = self.agents.iter().find(|agent| agent.id == id);
+        live.map(|agent| agent.conversation_key.clone())
+            .or_else(|| {
+                let left = self.history.iter().find(|entry| entry["id"] == id)?;
+                left["conversation_key"].as_str().map(str::to_owned)
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -716,7 +819,8 @@ impl FakeWorker {
         cv.notify_all();
     }
 
-    fn move_agent_to_history(&self, agent_id: &str, cwd: &Path) {
+    /// How often the agents had been listed when it left.
+    fn move_agent_to_history(&self, agent_id: &str, cwd: &Path) -> usize {
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
         if let Some(pos) = g.agents.iter().position(|a| a.id == agent_id) {
@@ -727,6 +831,7 @@ impl FakeWorker {
         g.events.push_back(Event::Agents);
         g.events.push_back(Event::History);
         cv.notify_all();
+        g.agents_list_polls
     }
 
     /// Makes calls of `method` wait, until `None` or the loop's stop.
@@ -739,14 +844,7 @@ impl FakeWorker {
     fn append_reply(&self, conversation_key: &str, id: &str, text: &str, emit_transcript: bool) {
         let (lock, cv) = &*self.shared;
         let mut g = lock.lock();
-        g.transcripts
-            .entry(conversation_key.to_owned())
-            .or_default()
-            .push(json!({
-                "id": id,
-                "text": text,
-                "schedule_run": null,
-            }));
+        g.reply(conversation_key, id, text, json!({}));
         if emit_transcript {
             let process_key = g
                 .agents
@@ -856,7 +954,11 @@ impl WorkerClient for FakeWorkerClient {
                 let conn_id = lock.lock().conn_id;
                 let decls: Vec<ServiceDeclaration> =
                     serde_json::from_value(params["services"].clone())?;
-                vendetta_plugins::services::set(conn_id, PLUGIN, &decls)?;
+                {
+                    let _turn = SERVICES.lock();
+                    vendetta_plugins::services::set(conn_id, PLUGIN, &decls)?;
+                    vendetta_plugins::services::forget(conn_id);
+                }
                 let mut g = lock.lock();
                 g.services_registered = true;
                 cv.notify_all();
@@ -880,6 +982,9 @@ impl WorkerClient for FakeWorkerClient {
             }
             "alert" => {
                 let mut g = lock.lock();
+                if g.refuse_alerts {
+                    bail!("Control connection is closed");
+                }
                 g.alerts.push(params);
                 cv.notify_all();
                 Ok(json!({"id": 1}))
@@ -891,8 +996,15 @@ impl WorkerClient for FakeWorkerClient {
                 Ok(json!({ "agents": g.agents }))
             }
             "list_history" => {
-                let g = lock.lock();
+                let mut g = lock.lock();
                 let key_filter = params.get("conversation_key").and_then(Value::as_str);
+                if key_filter.is_some() {
+                    g.asked += 1;
+                    cv.notify_all();
+                    if g.unreachable {
+                        bail!("worker_unreachable: asking worker w1 for its history");
+                    }
+                }
                 let entries: Vec<Value> = if let Some(filter) = key_filter {
                     g.history
                         .iter()
@@ -995,20 +1107,21 @@ impl WorkerClient for FakeWorkerClient {
                 }))
             }
             "read_agent_messages" => {
-                let g = lock.lock();
+                let mut g = lock.lock();
+                g.asked += 1;
+                cv.notify_all();
+                let out_of_pages = g.pages == Some(0);
+                if let Some(pages) = &mut g.pages {
+                    *pages = pages.saturating_sub(1);
+                }
+                if g.unreadable || out_of_pages {
+                    g.failed_reads += 1;
+                    cv.notify_all();
+                    bail!("not written yet");
+                }
                 let id = params["id"].as_str().unwrap_or("");
-                let key = g
-                    .agents
-                    .iter()
-                    .find(|a| a.id == id)
-                    .map(|a| a.conversation_key.clone())
-                    .or_else(|| {
-                        g.history
-                            .iter()
-                            .find(|h| h["id"].as_str() == Some(id))
-                            .and_then(|h| h["conversation_key"].as_str().map(str::to_owned))
-                    })
-                    .unwrap_or_default();
+                let key = g.key_of(id);
+                let reset = !params["cursor"].is_null() && std::mem::take(&mut g.reset);
                 let list = g.transcripts.get(&key).map(Vec::as_slice).unwrap_or(&[]);
                 let cursor: usize = params["cursor"]
                     .as_str()
@@ -1019,27 +1132,27 @@ impl WorkerClient for FakeWorkerClient {
                 } else {
                     &list[cursor..]
                 };
+                let slice = if reset { &[] } else { slice };
+                let more = slice.len().saturating_sub(1);
+                let more = if g.pages.is_some() { more } else { 0 };
                 Ok(json!({
                     "id": id,
                     "supported": true,
-                    "messages": slice,
-                    "cursor": list.len().to_string(),
-                    "reset": false,
-                    "has_more": false,
+                    "messages": slice[..slice.len() - more],
+                    "cursor": (list.len() - more).to_string(),
+                    "reset": reset,
+                    "has_more": more > 0,
                     "untrusted": false,
                     "local_root": null,
+                    "held_until_ms": g.held_until_ms,
                 }))
-            }
-            "read_final" => {
-                let g = lock.lock();
-                let ref_str = params["reference"].as_str().unwrap_or("");
-                let text = g.finals.get(ref_str).cloned().unwrap_or_default();
-                Ok(json!({ "text": text }))
             }
             "plugin_prompt" => {
                 let mut g = lock.lock();
                 g.prompts.push(params.clone());
                 let id = params["id"].as_str().unwrap_or("").to_owned();
+                let key = g.key_of(&id);
+                let text = params["text"].as_str().unwrap_or("").to_owned();
                 if let Some(plan) = g.resume_plan.as_mut()
                     && plan.target_agent.id == id
                     && plan.unknown_state_once
@@ -1054,23 +1167,19 @@ impl WorkerClient for FakeWorkerClient {
                     }));
                 }
                 if let Some(script) = g.scripted_prompts.pop_front() {
-                    if let Ok(ref val) = script.result
-                        && val["submitted"].as_bool() == Some(true)
-                        && let Some((new_state, opt_reply)) = script.on_submit
-                    {
+                    let taken = matches!(&script.result, Ok(val) if val["submitted"] == true);
+                    if taken {
+                        g.show(&key, &text, json!({}));
+                    }
+                    if taken && let Some((new_state, opt_reply)) = script.on_submit {
                         let state_enum: State =
                             serde_json::from_value(json!(new_state)).unwrap_or(State::Running);
-                        let key = g.agents.iter_mut().find(|a| a.id == id).map(|a| {
-                            a.state = state_enum;
-                            a.conversation_key.clone()
-                        });
-                        if let (Some(key), Some(reply)) = (key, opt_reply) {
+                        if let Some(agent) = g.agents.iter_mut().find(|a| a.id == id) {
+                            agent.state = state_enum;
+                        }
+                        if let Some(reply) = opt_reply {
                             let msg_id = format!("auto-{}", g.prompts.len());
-                            g.transcripts.entry(key.clone()).or_default().push(json!({
-                                "id": msg_id,
-                                "text": reply,
-                                "schedule_run": null,
-                            }));
+                            g.reply(&key, &msg_id, &reply, json!({}));
                         }
                     }
                     cv.notify_all();
@@ -1082,7 +1191,10 @@ impl WorkerClient for FakeWorkerClient {
                     .find(|a| a.id == id)
                     .map(|a| (a.state, a.question_pending));
                 let out = match live_state {
-                    Some((State::Input, false)) => Ok(json!({ "id": id, "submitted": true })),
+                    Some((State::Input, false)) => {
+                        g.show(&key, &text, json!({}));
+                        Ok(json!({ "id": id, "submitted": true }))
+                    }
                     Some((State::Approval, _)) => Ok(json!({
                         "id": id,
                         "submitted": false,
@@ -1111,7 +1223,20 @@ impl WorkerClient for FakeWorkerClient {
                 cv.notify_all();
                 out
             }
-            "read_agent_history" => Ok(json!({"supported": false, "messages": []})),
+            "process_gone" => {
+                let deleted = lock.lock().deleted;
+                Ok(json!({"gone": true, "project_removed": false, "deleted": deleted}))
+            }
+            "read_agent_history" => {
+                let g = lock.lock();
+                if g.no_history {
+                    bail!("Exact transcript is temporarily unavailable");
+                }
+                let key = g.key_of(params["id"].as_str().unwrap_or(""));
+                let shown = g.shown.get(&key).cloned().unwrap_or_default();
+                Ok(json!({"supported": true, "messages": shown}))
+            }
+            "coordinator_status" => Ok(lock.lock().coordinator.clone()),
             "prompts" => Ok(json!({"prompts": []})),
             other => bail!("unexpected RPC in FakeWorker: {other}"),
         }
@@ -1119,7 +1244,6 @@ impl WorkerClient for FakeWorkerClient {
 }
 
 struct TestHarness {
-    _guard: parking_lot::MutexGuard<'static, ()>,
     _tmp: tempfile::TempDir,
     state_dir: PathBuf,
     worker: FakeWorker,
@@ -1150,11 +1274,9 @@ impl TestHarness {
         config: PollConfig,
         bot_timeout: Duration,
     ) -> Self {
-        let guard = TEST_LOCK.lock();
         let tmp = tempfile::tempdir().unwrap();
         let state_dir = tmp.path().join("state");
         Self::spawn_in(
-            guard,
             tmp,
             state_dir,
             SpawnTarget {
@@ -1167,12 +1289,7 @@ impl TestHarness {
         )
     }
 
-    fn spawn_in(
-        guard: parking_lot::MutexGuard<'static, ()>,
-        tmp: tempfile::TempDir,
-        state_dir: PathBuf,
-        target: SpawnTarget,
-    ) -> Self {
+    fn spawn_in(tmp: tempfile::TempDir, state_dir: PathBuf, target: SpawnTarget) -> Self {
         let SpawnTarget {
             worker,
             bot_init,
@@ -1194,7 +1311,6 @@ impl TestHarness {
             stop.clone(),
         );
         Self {
-            _guard: guard,
             _tmp: tmp,
             state_dir,
             worker,
@@ -1218,7 +1334,8 @@ impl TestHarness {
         stop: Arc<AtomicBool>,
     ) -> thread::JoinHandle<Result<()>> {
         let token = format!("999:{}", "x".repeat(35));
-        let mut client = BotClient::for_test(&token, api_base, stop.clone()).unwrap();
+        // As in production: the plugin's stop is not the client's own.
+        let mut client = BotClient::for_test(&token, api_base, Arc::default()).unwrap();
         client.set_request_timeout(bot_timeout);
         let identity = client.get_me().unwrap();
         let store = StateStore::open_in(state_dir.to_path_buf()).unwrap();
@@ -1245,7 +1362,6 @@ impl TestHarness {
     fn restart(&mut self) {
         self.stop_loop();
         let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
-        vendetta_plugins::services::forget(self.worker.shared.0.lock().conn_id);
         {
             let mut g = self.worker.shared.0.lock();
             g.conn_id = conn_id;
@@ -1319,8 +1435,6 @@ impl Drop for TestHarness {
         self.bot_stop.store(true, Ordering::Release);
         let (_, bcv) = &*self.bot.shared;
         bcv.notify_all();
-        let conn_id = self.worker.shared.0.lock().conn_id;
-        vendetta_plugins::services::forget(conn_id);
     }
 }
 
@@ -1990,7 +2104,7 @@ fn e2e_auto_resume_waits_with_typing_and_state_refusals() {
     }));
     harness
         .worker
-        .wait_until("resumed prompt delivered", |w| !w.prompts.is_empty());
+        .wait_until("resumed prompt delivered", |w| w.prompts.len() == 2);
     harness
         .worker
         .append_reply("conv-hist", "r-1", "Back online!", true);
@@ -2123,9 +2237,12 @@ fn e2e_auto_resume_waits_with_typing_and_state_refusals() {
 
     // 4) Agent returns to history and becomes `working` mid-resume: refused, the message waits
     // (👀) and goes once the agent is free.
-    harness
+    let lists = harness
         .worker
         .move_agent_to_history("ag-resumed", tmp.path());
+    harness
+        .worker
+        .wait_until("its exit observed", |w| w.agents_list_polls > lists);
     {
         let mut w = harness.worker.shared.0.lock();
         w.resume_plan = Some(ResumePlan {
@@ -2271,22 +2388,13 @@ fn e2e_late_transcript_within_grace_and_owner_or_other_agent_turn_isolation() {
     harness.bot.wait_until("turn 2 reaction", |b| {
         b.reactions.iter().any(|r| r["message_id"] == 51)
     });
-    harness.wait_saved("turn 2 seen running", |s| {
-        s["active_turns"]["conv-1"]["seen_busy"] == true
-    });
+    let turn = Turn(harness);
+    turn.idle();
 
-    harness.worker.set_agent_state("ag-1", State::Input, false);
-    harness.wait_saved("turn 2's idle grace started", |s| {
-        s["active_turns"]["conv-1"]["idle_since_ms"].is_u64()
-    });
-
-    // Start owner's private turn quickly before grace expires -> retires group turn.
-    harness
-        .worker
-        .set_agent_state("ag-1", State::Running, false);
-    harness.wait_saved("turn 2 retired by the private turn", |s| {
-        !s.is_null() && s["active_turns"]["conv-1"].is_null()
-    });
+    // Start owner's private turn quickly before grace expires.
+    turn.owner_prompts();
+    turn.state(State::Running);
+    let harness = turn.0;
     // Also wait out grace by sending a /status probe and verifying owner's reply isn't delivered.
     harness
         .worker
@@ -2679,6 +2787,18 @@ fn e2e_telegram_errors_502_timeout_429_retry_and_get_file_failure() {
     harness
         .worker
         .append_reply("conv-1", "m-502", "Uncertain 502 text", true);
+    harness
+        .bot
+        .wait_until("the reply refused with the 502", |b| {
+            b.send_scripted_errors.is_empty()
+        });
+    harness.worker.wait_until("the owner told of it", |w| {
+        w.alerts.iter().any(|a| {
+            a["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("may not have been posted"))
+        })
+    });
     harness.bot.push_update(json!({
         "update_id": 4,
         "message": {
@@ -2710,6 +2830,15 @@ const CHATS: [i64; 2] = [-1001, -1002];
 
 /// A loop with an idle agent, `conv-1` and `conv-2`, for each of [`CHATS`].
 fn two_groups(bot_init: MockBotState, config: PollConfig) -> TestHarness {
+    two_groups_within(bot_init, config, Duration::from_secs(5))
+}
+
+/// [`two_groups`] whose requests to Telegram end within `bot_timeout`.
+fn two_groups_within(
+    bot_init: MockBotState,
+    config: PollConfig,
+    bot_timeout: Duration,
+) -> TestHarness {
     let worker = FakeWorker::new();
     {
         let mut w = worker.shared.0.lock();
@@ -2735,7 +2864,7 @@ fn two_groups(bot_init: MockBotState, config: PollConfig) -> TestHarness {
             ]
         }),
         config,
-        Duration::from_secs(5),
+        bot_timeout,
     );
     harness.wait_ready();
     harness
@@ -2830,6 +2959,224 @@ fn e2e_stop_does_not_wait_for_an_open_poll() {
         1,
         "the loop ended only once its poll had"
     );
+}
+
+/// Stops the loop: how long it took.
+fn timed_stop(harness: &mut TestHarness, what: &str) -> Duration {
+    let start = Instant::now();
+    harness.stop_loop();
+    let took = start.elapsed();
+    eprintln!("{what}: the stop took {took:?}");
+    took
+}
+
+/// Has `conv-1` take a prompt, and its first typing sign or anything later hang if `hang` names it.
+fn prompted(harness: &TestHarness, hang: Option<&'static str>) {
+    harness.worker.hold(Some("plugin_prompt"));
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "a request", None));
+    harness
+        .worker
+        .wait_until("the prompt held", |w| w.held == 1);
+    harness.bot.snapshot().hang = hang;
+    harness.worker.hold(None);
+}
+
+#[test]
+fn e2e_stop_cuts_a_typing_sign_that_hangs() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, Some("sendChatAction"));
+    harness
+        .bot
+        .wait_until("the typing sign hung", |b| b.hung == 1);
+    let took = timed_stop(&mut harness, "a typing sign");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn e2e_stop_waits_for_the_answer_being_sent_and_begins_no_more() {
+    const ANSWERS: usize = 8;
+    let timeout = Duration::from_millis(400);
+    let mut harness = two_groups_within(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+        timeout,
+    );
+    polled_only(
+        &harness,
+        (1..=ANSWERS as i64)
+            .map(|id| message(id, CHATS[0], "/help", None))
+            .collect(),
+    );
+    harness.worker.hold(None);
+    harness.bot.wait_until("an answer hung", |b| b.hung == 1);
+    let took = timed_stop(&mut harness, "queued answers");
+    assert!(took < timeout * 4, "{took:?}");
+    let sent = harness.bot.snapshot().sent_messages.len();
+    assert!(sent < ANSWERS, "{sent} answers begun");
+    // What was not posted is told.
+    let worker = harness.worker.shared.0.lock();
+    assert!(!worker.alerts.is_empty());
+}
+
+#[test]
+fn e2e_stop_during_a_post_tells_its_caller_how_much_was_sent() {
+    let mut harness = two_groups(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+    );
+    let worker = harness.worker.clone();
+    let args = json!({"chat": CHATS[0], "text": "a long post ".repeat(500)});
+    let caller = Caller {
+        kind: CallerKind::Worker,
+        plugin: None,
+        on_behalf: None,
+    };
+    let posting = thread::spawn(move || worker.call_post_service(args, caller));
+    harness.bot.wait_until("its start hung", |b| b.hung == 1);
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    // sleep-ok: past the grace, within which the stop would send the rest
+    thread::sleep(fast_poll_config().send_grace * 5);
+    harness.bot.snapshot().hang = None;
+    let reply = posting.join().unwrap();
+    harness.stop_loop();
+    let error = reply["error"].as_str().unwrap();
+    assert!(error.contains("only 1 of its 2 messages"), "{error}");
+    assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+}
+
+#[test]
+fn e2e_post_whose_next_message_is_uncertain_says_so() {
+    let harness = two_groups(
+        MockBotState {
+            hang: Some("sendMessage"),
+            ..Default::default()
+        },
+        fast_poll_config(),
+    );
+    let worker = harness.worker.clone();
+    let args = json!({"chat": CHATS[0], "text": "a long post ".repeat(500)});
+    let caller = Caller {
+        kind: CallerKind::Worker,
+        plugin: None,
+        on_behalf: None,
+    };
+    let posting = thread::spawn(move || worker.call_post_service(args, caller));
+    harness.bot.wait_until("its start hung", |b| b.hung == 1);
+    {
+        let mut bot = harness.bot.snapshot();
+        let error = json!({"ok": false, "error_code": 502, "description": "Bad Gateway"});
+        bot.send_scripted_errors.push_back((502, error));
+        bot.hang = None;
+    }
+    let reply = posting.join().unwrap();
+    let error = reply["error"].as_str().unwrap();
+    assert!(
+        error.contains("1 of its 2 messages were sent, and the next may have been"),
+        "{error}"
+    );
+}
+
+/// Telegram answers, slowly: an answer's first part takes longer than the grace, and is posted
+/// just after the stop.
+#[test]
+fn e2e_stop_during_a_slow_send_that_succeeds_still_posts_the_rest() {
+    let grace = Duration::from_millis(800);
+    let mut config = fast_poll_config();
+    config.send_grace = grace;
+    let mut harness = two_groups_within(MockBotState::default(), config, TEST_TIMEOUT);
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    // sleep-ok: the part outlasts the grace before the stop comes
+    thread::sleep(grace + Duration::from_millis(100));
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    let bot = harness.bot.snapshot();
+    let sent = bot.sent_messages.iter();
+    let sent: usize = sent
+        .map(|m| m["text"].as_str().unwrap().matches("answer").count())
+        .sum();
+    assert_eq!(sent, 1200);
+    let worker = harness.worker.shared.0.lock();
+    assert!(worker.alerts.is_empty(), "{:?}", worker.alerts);
+}
+
+#[test]
+fn e2e_stop_tells_the_owner_that_what_it_left_unsent_was_not_posted() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    let answer = "a long answer ".repeat(1200);
+    harness.worker.append_reply("conv-1", "m1", &answer, true);
+    harness
+        .bot
+        .wait_until("its first part under way", |b| b.hung == 1);
+    let stop = harness.stop.as_ref().unwrap();
+    stop.store(true, Ordering::Release);
+    // sleep-ok: past the grace, within which the stop would send the rest
+    thread::sleep(fast_poll_config().send_grace * 5);
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    assert_eq!(harness.bot.snapshot().sent_messages.len(), 1);
+    let worker = harness.worker.shared.0.lock();
+    let told: Vec<_> = worker.alerts.iter().map(|a| a["text"].clone()).collect();
+    assert_eq!(
+        told,
+        [format!(
+            "Telegram group {}: an answer to a member's message was not posted, or only in part.",
+            CHATS[0]
+        )]
+    );
+}
+
+#[test]
+fn e2e_answer_being_sent_as_the_plugin_is_killed_is_not_sent_again() {
+    let mut harness = two_groups(MockBotState::default(), fast_poll_config());
+    prompted(&harness, None);
+    harness.wait_saved("the turn open", |s| s["active_turns"]["conv-1"].is_object());
+    harness.bot.snapshot().hang = Some("sendMessage");
+    harness
+        .worker
+        .append_reply("conv-1", "m1", "Answer cut by a kill", true);
+    harness.bot.wait_until("the answer hung", |b| b.hung == 1);
+    // What a kill leaves.
+    let killed = harness._tmp.path().join("killed");
+    std::fs::create_dir(&killed).unwrap();
+    std::fs::copy(
+        harness.state_dir.join("state.json"),
+        killed.join("state.json"),
+    )
+    .unwrap();
+    harness.bot.snapshot().hang = None;
+    harness.stop_loop();
+    harness.worker.shared.0.lock().alerts.clear();
+    harness.state_dir = killed;
+    harness.restart();
+    harness
+        .worker
+        .wait_until("the owner told", |w| !w.alerts.is_empty());
+    assert_eq!(offered(&harness, &["a request"]), [1]);
+    let bot = harness.bot.snapshot();
+    let answers = bot.sent_messages.iter();
+    let sent = answers.filter(|m| m["text"] == "Answer cut by a kill");
+    assert_eq!(sent.count(), 1);
 }
 
 #[test]
@@ -3053,20 +3400,24 @@ fn e2e_updates_are_handled_once_when_telegram_starts_again_lower_and_across_a_re
 /// A loop with an idle agent, `conv-1`, for a group whose members 42 and 43 may prompt it.
 fn one_group(config: PollConfig) -> TestHarness {
     let worker = FakeWorker::new();
-    worker.shared.0.lock().agents.push(live_agent(
-        "ag-1",
-        "conv-1",
-        "agent-1",
-        "input",
-        Path::new("/nonexistent"),
-    ));
+    worker.shared.0.lock().agents.push(agent_1());
+    group_of(worker, config)
+}
+
+fn agent_1() -> AgentInfo {
+    let folder = Path::new("/nonexistent");
+    live_agent("ag-1", "conv-1", "agent-1", "input", folder)
+}
+
+/// A group whose agent is `worker`'s `agent-1`, resumed for a message if it exited.
+fn group_of(worker: FakeWorker, config: PollConfig) -> TestHarness {
     let harness = TestHarness::start_with(
         worker,
         MockBotState::default(),
         json!({
             "token": {"env": "UNUSED"},
             "allowed_user_ids": [42, 43],
-            "groups": [{"chat_id": CHATS[0], "title": "^agent-1$"}]
+            "groups": [{"chat_id": CHATS[0], "title": "^agent-1$", "auto_resume": true}]
         }),
         config,
         Duration::from_secs(5),
@@ -3132,8 +3483,8 @@ fn working(harness: &TestHarness, nth: usize) {
     harness
         .worker
         .set_agent_state("ag-1", State::Running, false);
-    harness.wait_saved("the agent seen at work", |s| {
-        s["active_turns"]["conv-1"]["seen_busy"] == true
+    harness.wait_saved("the request given", |s| {
+        s["active_turns"]["conv-1"]["reply_to_message_id"].is_u64()
     });
 }
 
@@ -3258,6 +3609,38 @@ fn e2e_a_reply_to_any_message_of_ones_own_album_reaches_the_agent() {
     assert!(given[1].contains(".png"), "with its photo: {given:?}");
 }
 
+/// [`one_group`] after its first request, `101`, whose agent is done but wrote no answer yet.
+fn answer_to_come(config: PollConfig) -> (TestHarness, Value) {
+    let harness = one_group(config);
+    let request = message(1, CHATS[0], "first request", None);
+    harness.bot.push_update(request.clone());
+    working(&harness, 1);
+    let turn = Turn(harness);
+    turn.idle();
+    (turn.0, request)
+}
+
+#[test]
+fn e2e_a_message_just_after_a_turn_waits_for_that_turns_answer() {
+    let (harness, request) = answer_to_come(PollConfig {
+        finishing_turn_grace: Duration::from_secs(60),
+        ..fast_poll_config()
+    });
+    harness
+        .bot
+        .push_update(said(2, 42, "and a second thing", Some(&request)));
+    assert_eq!(
+        given(&harness, 90).len(),
+        1,
+        "the first is not answered yet"
+    );
+    harness
+        .worker
+        .append_reply("conv-1", "m1", "first answer", true);
+    posted(&harness, "first answer", 101);
+    answers(&harness, 2, "second answer", 102);
+}
+
 #[test]
 fn e2e_the_answer_to_a_message_deleted_meanwhile_is_still_posted() {
     let harness = one_group(fast_poll_config());
@@ -3267,4 +3650,1010 @@ fn e2e_the_answer_to_a_message_deleted_meanwhile_is_still_posted() {
     working(&harness, 1);
     harness.bot.snapshot().deleted.push(101);
     answers(&harness, 1, "first answer", 101);
+}
+
+/// What keeps a member's message from its agent, or the plugin from telling whose a reply is,
+/// while the agent's reply to the owner becomes readable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meanwhile {
+    Sent,
+    PhotoFetched,
+    AgentResumed,
+    /// The reply is held back until the agent has the message.
+    HeldBack,
+    HistoryUnreadable,
+    /// And so for good.
+    HistoryGone,
+}
+
+#[test]
+fn e2e_a_group_gets_only_what_answers_its_own_request() {
+    use Meanwhile::*;
+    let cases = [
+        Sent,
+        PhotoFetched,
+        AgentResumed,
+        HeldBack,
+        HistoryUnreadable,
+        HistoryGone,
+    ];
+    thread::scope(|scope| {
+        for case in cases {
+            thread::Builder::new()
+                .name(format!("{case:?}"))
+                .spawn_scoped(scope, move || owners_reply_comes(case))
+                .unwrap();
+        }
+    });
+}
+
+/// The owner's turn is over and its reply not read yet, a member's message comes, then that
+/// reply, then the message reaches the agent, which answers it.
+fn owners_reply_comes(meanwhile: Meanwhile) {
+    use Meanwhile::*;
+    let worker = FakeWorker::new();
+    {
+        let mut w = worker.shared.0.lock();
+        w.show("conv-1", "the owner's", json!({}));
+        if meanwhile == AgentResumed {
+            let folder = Path::new("/nonexistent");
+            w.history
+                .push(history_listing("hist-1", "conv-1", "agent-1", folder));
+            w.resume_plan = Some(ResumePlan {
+                target_agent: agent_1(),
+                unready_polls_remaining: 0,
+                blocked_on_poll: None,
+                unknown_state_once: false,
+            });
+        } else {
+            w.agents.push(agent_1());
+        }
+    }
+    let mut config = fast_poll_config();
+    config.resume_wait = NEVER;
+    if meanwhile == HistoryGone {
+        config.turn_reply_ttl = SOON;
+    }
+    let harness = group_of(worker, config);
+    let photo = (meanwhile == PhotoFetched).then_some("p1");
+    if photo.is_some() {
+        let mut bot = harness.bot.snapshot();
+        bot.files
+            .insert("p1".into(), ("photos/p1.png".into(), tiny_png_bytes()));
+        bot.hold_get_file = true;
+    } else {
+        harness.worker.hold(Some(if meanwhile == AgentResumed {
+            "read_agent"
+        } else {
+            "plugin_prompt"
+        }));
+    }
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "first request", photo));
+    if photo.is_some() {
+        harness
+            .bot
+            .wait_until("its photo being fetched", |b| b.held_files == 1);
+    } else {
+        harness.worker.wait_until("it on its way", |w| w.held == 1);
+    }
+
+    harness.worker.append_reply("conv-1", "m1", OWNERS, true);
+    let held_back = (meanwhile == HeldBack).then(|| {
+        let mut w = harness.worker.shared.0.lock();
+        w.transcripts.get_mut("conv-1").unwrap().pop().unwrap()
+    });
+    harness.worker.shared.0.lock().no_history =
+        matches!(meanwhile, HistoryUnreadable | HistoryGone);
+    given(&harness, 90);
+    given(&harness, 91);
+    assert_eq!(posts(&harness, OWNERS), 0);
+
+    harness.bot.snapshot().hold_get_file = false;
+    harness.worker.hold(None);
+    working(&harness, 1);
+    if let Some(reply) = held_back {
+        let mut w = harness.worker.shared.0.lock();
+        w.transcripts.get_mut("conv-1").unwrap().push(reply);
+        let process_key = "proc-ag-1".into();
+        w.events.push_back(Event::Transcript { process_key });
+    }
+    given(&harness, 92);
+    assert_eq!(posts(&harness, OWNERS), 0);
+    harness.worker.append_reply("conv-1", "m2", ANSWER, true);
+    harness.worker.set_agent_state("ag-1", State::Input, false);
+    if meanwhile == HistoryUnreadable {
+        given(&harness, 93);
+        assert_eq!(posts(&harness, ANSWER), 0, "not known to be the group's");
+        harness.worker.shared.0.lock().no_history = false;
+    }
+    let is_gone = meanwhile == HistoryGone;
+    if is_gone {
+        harness
+            .worker
+            .wait_until("the owner alerted", |w| told_unposted(w) > 0);
+    } else {
+        posted(&harness, ANSWER, 101);
+    }
+    harness.wait_saved("the turn over", |s| {
+        !s.is_null() && s["active_turns"]["conv-1"].is_null()
+    });
+    given(&harness, 94);
+    assert_eq!(posts(&harness, OWNERS), 0);
+    assert_eq!(posts(&harness, ANSWER), usize::from(!is_gone));
+    let worker = harness.worker.shared.0.lock();
+    assert_eq!(told_unposted(&worker), usize::from(is_gone));
+}
+
+/// Whether an alert says that an answer was not posted, or may not have been.
+fn is_unposted(alert: &Value) -> bool {
+    let text = alert["text"].as_str();
+    text.is_some_and(|text| text.contains("an answer to a member's message"))
+}
+
+/// How often the owner was told so.
+fn told_unposted(worker: &FakeWorkerState) -> usize {
+    let alerts = worker.alerts.iter();
+    alerts.filter(|alert| is_unposted(alert)).count()
+}
+
+fn posts(harness: &TestHarness, text: &str) -> usize {
+    let bot = harness.bot.snapshot();
+    let sent = bot.sent_messages.iter();
+    sent.filter(|m| m["text"] == text).count()
+}
+
+/// `conv-1`'s final answer: `text`, and an image of its own.
+fn answer_with_image(harness: &TestHarness, id: &str, text: &str) {
+    let image = json!({
+        "mime_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+    });
+    let mut worker = harness.worker.shared.0.lock();
+    worker.reply("conv-1", id, text, json!({"images": [image]}));
+}
+
+#[test]
+fn e2e_an_answers_images_are_posted_but_not_the_owners_nor_a_tools() {
+    let harness = one_group(fast_poll_config());
+    {
+        let mut bot = harness.bot.snapshot();
+        bot.files
+            .insert("p1".into(), ("photos/p1.png".into(), tiny_png_bytes()));
+        bot.hold_get_file = true;
+    }
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "look at this", Some("p1")));
+    harness
+        .bot
+        .wait_until("its photo being fetched", |b| b.held_files == 1);
+    answer_with_image(&harness, "owners", "");
+    harness.bot.snapshot().hold_get_file = false;
+    working(&harness, 1);
+    {
+        // A tool's screenshot is a message of its own, and no final reply.
+        let mut worker = harness.worker.shared.0.lock();
+        let mut shot = worker.transcripts["conv-1"][0].clone();
+        shot["id"] = json!("shot");
+        shot.as_object_mut().unwrap().remove("final_reference");
+        worker.transcripts.get_mut("conv-1").unwrap().push(shot);
+    }
+    answers(&harness, 1, "the group's answer", 101);
+    assert!(harness.bot.snapshot().uploads.is_empty());
+
+    for (nth, text) in [(2, ""), (3, "Here it is.")] {
+        let update = nth as i64;
+        harness
+            .bot
+            .push_update(message(update, CHATS[0], "draw it", None));
+        working(&harness, nth);
+        answer_with_image(&harness, &format!("groups {nth}"), text);
+        harness.worker.set_agent_state("ag-1", State::Input, false);
+        harness.bot.wait_until("the image posted", |b| {
+            b.uploads.iter().filter(|u| u.method == "sendPhoto").count() == nth - 1
+        });
+        harness.wait_saved("the turn over", |s| {
+            !s.is_null() && s["active_turns"]["conv-1"].is_null()
+        });
+    }
+    assert_eq!(posts(&harness, "Here it is."), 1);
+    assert_eq!(harness.bot.snapshot().uploads.len(), 2);
+    assert!(harness.worker.shared.0.lock().alerts.is_empty());
+}
+
+#[test]
+fn e2e_a_sandboxed_agents_image_stays_out_of_the_group_as_the_note_says() {
+    let harness = one_group(fast_poll_config());
+    harness.worker.shared.0.lock().agents[0].sandbox = Some(
+        serde_json::from_value(json!({
+            "name": "sbx-1",
+            "state": "running",
+            "pid": 1,
+            "pane": "%1",
+            "window": "@1",
+            "session": "$1",
+            "host_pane": null
+        }))
+        .unwrap(),
+    );
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "chart it", None));
+    working(&harness, 1);
+    answer_with_image(&harness, "m1", "Here: ![chart](/work/chart.png)");
+    harness.worker.set_agent_state("ag-1", State::Input, false);
+    harness.bot.wait_until("the note posted", |b| {
+        b.sent_messages.iter().any(|m| {
+            m["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("were not attached"))
+        })
+    });
+    given(&harness, 90);
+    assert!(harness.bot.snapshot().uploads.is_empty());
+}
+
+#[test]
+fn e2e_an_answer_telegram_puts_off_past_a_stop_alerts_the_owner_then_or_at_the_next_start() {
+    for (worker_gone, crash) in [(false, false), (true, false), (true, true)] {
+        let mut harness = one_group(PollConfig {
+            retry_max: Duration::from_secs(60),
+            ..fast_poll_config()
+        });
+        harness.bot.snapshot().send_scripted_errors = VecDeque::from([(
+            429,
+            json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 30}}),
+        )]);
+        harness
+            .bot
+            .push_update(message(1, CHATS[0], "first request", None));
+        working(&harness, 1);
+        harness
+            .worker
+            .append_reply("conv-1", "m1", "first answer", true);
+        harness.worker.set_agent_state("ag-1", State::Input, false);
+        harness
+            .bot
+            .wait_until("the answer put off", |b| b.send_scripted_errors.is_empty());
+        harness.wait_saved("what the owner is owed", |s| {
+            s["owed_notes"]
+                .as_array()
+                .is_some_and(|owed| !owed.is_empty())
+        });
+        let file = harness.state_dir.join("state.json");
+        let saved = std::fs::read(&file).unwrap();
+        harness.worker.shared.0.lock().refuse_alerts = worker_gone;
+        harness.stop_loop();
+        if crash {
+            // As it was before the stop had its say.
+            std::fs::write(&file, saved).unwrap();
+        }
+        let told = |harness: &TestHarness| told_unposted(&harness.worker.shared.0.lock());
+        assert_eq!(told(&harness), usize::from(!worker_gone));
+        harness.worker.shared.0.lock().refuse_alerts = false;
+        harness.restart();
+        given(&harness, 90);
+        assert_eq!(told(&harness), 1, "told once");
+    }
+}
+
+#[test]
+fn e2e_a_message_the_agent_refused_alerts_the_owner_though_the_worker_was_away() {
+    const REFUSALS: usize = 3;
+    let mut harness = one_group(fast_poll_config());
+    {
+        let mut worker = harness.worker.shared.0.lock();
+        worker.refuse_alerts = true;
+        for _ in 0..=REFUSALS {
+            worker.scripted_prompts.push_back(PendingPromptScript {
+                result: Ok(json!({"id": "ag-1", "submitted": false, "reason": "busy"})),
+                on_submit: None,
+            });
+        }
+    }
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "first request", None));
+    let reacted = |emoji: &'static str, times: usize| {
+        harness.bot.wait_until("the message's reaction", |b| {
+            let reactions = b.reactions.iter();
+            reactions
+                .filter(|r| r["reaction"][0]["emoji"] == emoji)
+                .count()
+                >= times
+        });
+    };
+    for refusal in 1..=REFUSALS {
+        reacted("👀", refusal);
+        harness.worker.set_agent_state("ag-1", State::Input, false);
+    }
+    reacted("👎", 1);
+    harness.stop_loop();
+    assert!(harness.worker.shared.0.lock().alerts.is_empty());
+    harness.worker.shared.0.lock().refuse_alerts = false;
+    harness.restart();
+    harness.worker.wait_until("the owner alerted", |w| {
+        w.alerts.iter().any(|a| {
+            a["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("may not have reached the agent"))
+        })
+    });
+}
+
+/// What `conv-1`'s agent, its owner and its worker do, from the request it works on.
+struct Turn(TestHarness);
+
+impl Turn {
+    fn worker<T>(&self, change: impl FnOnce(&mut FakeWorkerState) -> T) -> T {
+        change(&mut self.0.worker.shared.0.lock())
+    }
+
+    /// Waits until the loop has listed the agents as they are now.
+    fn seen(&self) {
+        let listed = self.worker(|w| {
+            w.events.push_back(Event::Agents);
+            w.agents_list_polls
+        });
+        self.0
+            .worker
+            .wait_until("the agents listed", |w| w.agents_list_polls > listed);
+    }
+
+    /// Waits until the request, still open, was read again for longer than the grace.
+    fn outlasts_grace(&self) {
+        let start = Instant::now();
+        while start.elapsed() < 2 * fast_poll_config().finishing_turn_grace {
+            let asked = self.worker(|w| w.asked);
+            self.0
+                .worker
+                .wait_until("the request read again", |w| w.asked > asked + 1);
+        }
+    }
+
+    fn state(&self, state: State) {
+        self.0.worker.set_agent_state("ag-1", state, false);
+    }
+
+    /// The agent stops, and that is seen before anything it wrote is.
+    fn idle(&self) {
+        self.state(State::Input);
+        self.seen();
+    }
+
+    /// The agent writes a final reply. The worker's reads give it, and its history shows it.
+    fn writes(&self, text: &str) {
+        self.0.worker.append_reply("conv-1", text, text, true);
+    }
+
+    fn owner_prompts(&self) {
+        self.worker(|w| w.show("conv-1", "the owner's", json!({})));
+    }
+
+    fn interrupted(&self) {
+        let stopped = json!({"hidden": true, "interrupted": true});
+        self.worker(|w| w.show("conv-1", "", stopped));
+    }
+
+    /// An error the worker holds back from the reads while the agent may go on after it.
+    fn error_shown(&self) {
+        self.worker(|w| {
+            let error = json!({"owner": false, "record": "error", "error": true});
+            w.show("conv-1", "API Error: 529", error);
+            w.held_until_ms = Some(vendetta_protocol::now_ms() as i64 + 600_000);
+        });
+    }
+
+    /// The agent goes on by itself: the error is shown no more.
+    fn goes_on(&self) {
+        self.worker(|w| {
+            w.shown.get_mut("conv-1").unwrap().pop();
+            w.held_until_ms = None;
+        });
+        self.state(State::Running);
+    }
+
+    /// The agent's turn ends on its harness's own words, such as a usage limit's.
+    fn fails(&self) {
+        self.worker(|w| w.reply("conv-1", "error", OWNERS, json!({"error": true})));
+        self.idle();
+    }
+
+    /// Its conversation, listed under its process while it is not known, or known again.
+    fn listed_as(&self, key: &str, state: State) {
+        self.worker(|w| w.agents[0].conversation_key = key.to_owned());
+        self.state(state);
+        self.seen();
+    }
+
+    /// Works on, answers and is done, once what kept it is over.
+    fn answers_after_all(&self) {
+        self.state(State::Running);
+        self.seen();
+        self.writes(ANSWER);
+        self.idle();
+    }
+
+    fn leaves(&self) {
+        self.0
+            .worker
+            .move_agent_to_history("ag-1", Path::new("/nonexistent"));
+    }
+
+    /// Its agent's process ends, and after a while another goes on with the conversation.
+    fn restarts_agent(&self) {
+        let mut agent = self.worker(|w| w.agents[0].clone());
+        self.leaves();
+        self.outlasts_grace();
+        agent.process_key = "proc-new".into();
+        self.worker(|w| {
+            w.history.clear();
+            w.agents.push(agent);
+        });
+    }
+
+    /// Takes the agent out of every listing.
+    fn unlisted(&self) -> AgentInfo {
+        self.worker(|w| {
+            w.events.push_back(Event::Agents);
+            w.agents.remove(0)
+        })
+    }
+}
+
+/// The group's own answer, and what must never reach it.
+const ANSWER: &str = "the group's answer";
+const OWNERS: &str = "for the owner";
+
+/// One way a request given to its agent can end: whether the group gets the answer, and how many
+/// alerts the owner does.
+struct Ending {
+    name: &'static str,
+    answered: bool,
+    alerts: usize,
+    acts: fn(&mut Turn),
+}
+
+const fn ending(name: &'static str, answered: bool, alerts: usize, acts: fn(&mut Turn)) -> Ending {
+    Ending {
+        name,
+        answered,
+        alerts,
+        acts,
+    }
+}
+
+/// These end whether or not a later message waits for the agent, and soon if one could go to it.
+const ENDINGS: &[Ending] = &[
+    ending("answered", true, 0, |t| {
+        t.writes(ANSWER);
+        t.idle();
+    }),
+    ending(
+        "answered, the owner prompting before it is read",
+        true,
+        0,
+        |t| {
+            t.worker(|w| w.unreadable = true);
+            t.writes(ANSWER);
+            t.idle();
+            t.owner_prompts();
+            t.state(State::Running);
+            t.writes(OWNERS);
+            t.worker(|w| w.unreadable = false);
+            t.idle();
+        },
+    ),
+    ending("answered as the agent exits", true, 0, |t| {
+        t.worker(|w| w.unreadable = true);
+        t.writes(ANSWER);
+        t.leaves();
+        t.worker(|w| w.unreadable = false);
+    }),
+    ending("answered over a restart", true, 0, |t| {
+        t.0.stop_loop();
+        t.writes(ANSWER);
+        t.state(State::Input);
+        t.0.restart();
+    }),
+    ending("interrupted", false, 0, |t| {
+        t.interrupted();
+        t.idle();
+    }),
+    ending("interrupted, then prompted", false, 0, |t| {
+        t.interrupted();
+        t.owner_prompts();
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending("given into a turn of the owner's", false, 1, |t| {
+        t.worker(|w| {
+            w.shown.get_mut("conv-1").unwrap().last_mut().unwrap()["joined"] = json!(true);
+        });
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending(
+        "interrupted for a prompt at once worked on",
+        false,
+        0,
+        |t| {
+            t.interrupted();
+            t.owner_prompts();
+            t.writes(OWNERS);
+        },
+    ),
+    ending("steered, then interrupted", false, 0, |t| {
+        t.owner_prompts();
+        t.interrupted();
+        t.idle();
+    }),
+    ending("cleared", false, 0, |t| {
+        t.worker(|w| {
+            w.agents[0].conversation_key = "conv-2".into();
+            w.agents[0].state = State::Input;
+            w.events.push_back(Event::Agents);
+        });
+    }),
+    ending("deleted", false, 0, |t| {
+        t.worker(|w| w.deleted = true);
+        t.unlisted();
+    }),
+    ending("deleted, its transcript unreadable", false, 0, |t| {
+        t.worker(|w| {
+            w.unreadable = true;
+            w.deleted = true;
+        });
+        t.writes("half");
+        t.seen();
+        t.unlisted();
+    }),
+    ending("its process gone", false, 1, |t| t.leaves()),
+    ending("an error, then its process gone", false, 1, |t| {
+        t.fails();
+        t.leaves();
+    }),
+    ending("an error for an answer", false, 1, |t| t.fails()),
+    ending("the same, the owner going on", false, 1, |t| {
+        t.fails();
+        t.owner_prompts();
+        t.state(State::Running);
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending("a usage limit, then going on when told to", false, 1, |t| {
+        t.state(State::Limited);
+        t.seen();
+        t.owner_prompts();
+        t.state(State::Running);
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending("an error the harness does not show", false, 1, |t| t.idle()),
+    ending("one answer to it and to the owner", false, 1, |t| {
+        t.owner_prompts();
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending("the same, before the owner prompts again", false, 1, |t| {
+        t.worker(|w| w.unreadable = true);
+        t.owner_prompts();
+        t.writes(OWNERS);
+        t.idle();
+        t.owner_prompts();
+        t.state(State::Running);
+        t.seen();
+        t.writes("more for the owner");
+        t.worker(|w| w.unreadable = false);
+        t.idle();
+    }),
+    ending("its answer skipped by a cursor reset", false, 1, |t| {
+        t.worker(|w| w.reset = true);
+        t.writes(ANSWER);
+        t.idle();
+    }),
+    ending(
+        "an error, then a prompt of the owner's stopped",
+        false,
+        1,
+        |t| {
+            t.fails();
+            t.owner_prompts();
+            t.interrupted();
+            t.idle();
+        },
+    ),
+    ending("a cursor reset, the owner going on", false, 1, |t| {
+        t.worker(|w| w.reset = true);
+        t.writes(ANSWER);
+        t.idle();
+        t.owner_prompts();
+        t.state(State::Running);
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending("a transcript never readable", false, 1, |t| {
+        t.worker(|w| w.unreadable = true);
+        t.writes(ANSWER);
+        t.idle();
+    }),
+    ending("a history never readable", false, 1, |t| {
+        t.worker(|w| w.no_history = true);
+        t.writes(ANSWER);
+        t.idle();
+    }),
+];
+
+/// These end at the limit: a later message could not go to the agent anyway.
+const UNREACHED: &[Ending] = &[
+    ending("a usage limit", false, 1, |t| t.state(State::Limited)),
+    ending("a state never known", false, 1, |t| t.state(State::Unknown)),
+    ending("a conversation never known again", false, 1, |t| {
+        t.listed_as("proc-ag-1", State::Unknown);
+    }),
+    ending("out of sight for good", false, 1, |t| {
+        t.worker(|w| w.unreachable = true);
+        t.unlisted();
+    }),
+    ending("listed nowhere", false, 1, |t| drop(t.unlisted())),
+];
+
+/// The agent answers after what kept it, for longer than a later message waits for a request
+/// that alone is in its way.
+const KEPT: &[Ending] = &[
+    ending("after a usage limit", true, 0, |t| {
+        t.state(State::Limited);
+        t.outlasts_grace();
+        t.answers_after_all();
+    }),
+    ending("after a while in no known state", true, 0, |t| {
+        t.state(State::Unknown);
+        t.outlasts_grace();
+        t.answers_after_all();
+    }),
+    ending("after a while without its conversation", true, 0, |t| {
+        t.listed_as("proc-ag-1", State::Unknown);
+        t.outlasts_grace();
+        t.listed_as("conv-1", State::Running);
+        t.answers_after_all();
+    }),
+    ending("after an error it goes on from", true, 0, |t| {
+        t.error_shown();
+        t.idle();
+        t.outlasts_grace();
+        t.goes_on();
+        t.answers_after_all();
+    }),
+];
+
+/// These settle once something comes back, within the limit.
+const LATE: &[Ending] = &[
+    ending("written after the agent stops", true, 0, |t| {
+        t.idle();
+        t.outlasts_grace();
+        t.writes(ANSWER);
+    }),
+    ending("after an error shown late", true, 0, |t| {
+        t.idle();
+        t.outlasts_grace();
+        t.error_shown();
+        t.outlasts_grace();
+        t.goes_on();
+        t.writes(ANSWER);
+        t.idle();
+    }),
+    ending("after an error, answered with the owner's", false, 1, |t| {
+        t.error_shown();
+        t.idle();
+        t.outlasts_grace();
+        t.goes_on();
+        t.seen();
+        t.owner_prompts();
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending(
+        "one answer to it and to the owner, over a restart",
+        false,
+        1,
+        |t| {
+            t.worker(|w| w.unreadable = true);
+            t.owner_prompts();
+            t.writes(OWNERS);
+            t.idle();
+            t.outlasts_grace();
+            t.0.stop_loop();
+            t.worker(|w| w.unreadable = false);
+            t.0.restart();
+        },
+    ),
+    ending("after a failing transcript", true, 0, |t| {
+        t.worker(|w| w.unreadable = true);
+        t.writes(ANSWER);
+        t.idle();
+        t.outlasts_grace();
+        t.worker(|w| w.unreadable = false);
+    }),
+    ending("after a page of it that can't be read", true, 0, |t| {
+        t.worker(|w| {
+            w.pages = Some(1);
+            w.reply("conv-1", "m", "the rest", json!({}));
+            let read = w.transcripts.get_mut("conv-1").unwrap();
+            let mut last = read.pop().unwrap();
+            last["id"] = json!("vendetta-part:bQ:18");
+            let first = json!({"id": "vendetta-part:bQ:0", "text": ANSWER, "schedule_run": null});
+            read.extend([first, last]);
+        });
+        t.idle();
+        t.outlasts_grace();
+        t.worker(|w| w.pages = None);
+        t.0.bot.wait_until("its last piece posted", |b| {
+            b.sent_messages.iter().any(|m| m["text"] == "the rest")
+        });
+    }),
+    ending(
+        "after a failing transcript, the agent then asking",
+        true,
+        0,
+        |t| {
+            t.worker(|w| w.unreadable = true);
+            t.writes(ANSWER);
+            t.0.worker.set_agent_state("ag-1", State::Input, true);
+            t.outlasts_grace();
+            t.worker(|w| w.unreadable = false);
+            posted(&t.0, ANSWER, 101);
+            t.idle();
+        },
+    ),
+    ending("after a failing history", true, 0, |t| {
+        t.worker(|w| w.no_history = true);
+        t.writes(ANSWER);
+        t.idle();
+        t.outlasts_grace();
+        t.worker(|w| w.no_history = false);
+    }),
+    ending("its prompt shown late", true, 0, |t| {
+        let shown = t.worker(|w| w.shown.remove("conv-1").unwrap());
+        t.idle();
+        t.outlasts_grace();
+        t.worker(|w| w.shown.insert("conv-1".into(), shown));
+        t.writes(ANSWER);
+    }),
+    ending("after an error and a restart of its agent", true, 0, |t| {
+        t.idle();
+        t.restarts_agent();
+        t.answers_after_all();
+    }),
+    ending("its agent back, and the owner going on", false, 1, |t| {
+        t.restarts_agent();
+        // What the harness fills in for the turn that broke off.
+        t.fails();
+        t.owner_prompts();
+        t.state(State::Running);
+        t.writes(OWNERS);
+        t.idle();
+    }),
+    ending(
+        "over without a word, then a prompt of the owner's stopped",
+        false,
+        1,
+        |t| {
+            t.idle();
+            t.outlasts_grace();
+            t.owner_prompts();
+            t.state(State::Running);
+            t.seen();
+            t.interrupted();
+            t.idle();
+        },
+    ),
+    ending(
+        "stopped with the owner's prompt while the plugin was down",
+        false,
+        1,
+        |t| {
+            t.0.stop_loop();
+            t.owner_prompts();
+            t.interrupted();
+            t.state(State::Input);
+            t.0.restart();
+        },
+    ),
+    ending("after one of its steps was stopped", true, 0, |t| {
+        t.worker(|w| {
+            w.show("conv-1", "", json!({"hidden": true, "interrupted": true}));
+            // Something to read: a tool's image, say.
+            let step = json!({"id": "step", "text": "", "schedule_run": null});
+            w.transcripts.entry("conv-1".into()).or_default().push(step);
+        });
+        // The second read starts once the first is dealt with.
+        for _ in 0..2 {
+            let asked = t.worker(|w| {
+                let process_key = w.agents[0].process_key.clone();
+                w.events.push_back(Event::Transcript { process_key });
+                w.asked
+            });
+            t.0.worker
+                .wait_until("the conversation read", |w| w.asked > asked);
+        }
+        t.worker(|w| w.shown.get_mut("conv-1").unwrap().pop());
+        t.writes(ANSWER);
+        t.idle();
+    }),
+    ending("after its worker was away", true, 0, |t| {
+        t.worker(|w| w.unreachable = true);
+        let agent = t.unlisted();
+        t.outlasts_grace();
+        t.worker(|w| {
+            w.unreachable = false;
+            w.agents.push(agent);
+        });
+        t.seen();
+        t.writes(ANSWER);
+        t.idle();
+    }),
+];
+
+/// Runs the endings side by side. One that alerts the owner has `limit` to settle, or the grace
+/// when a later message `waits`; the others have `grace`.
+fn all_end(endings: &[Ending], waits: bool, limit: Duration, grace: Duration) {
+    thread::scope(|scope| {
+        for ending in endings {
+            // Only what an ending needs is short, so a slow machine changes none.
+            let mut config = fast_poll_config();
+            if ending.alerts > 0 {
+                config.turn_reply_ttl = limit;
+            } else {
+                config.finishing_turn_grace = grace;
+            }
+            thread::Builder::new()
+                .name(format!("{}, a later message waiting: {waits}", ending.name))
+                .spawn_scoped(scope, move || ends(ending, waits, config))
+                .unwrap();
+        }
+    });
+}
+
+/// Runs an ending from an agent at work on the group's request.
+fn ends(ending: &Ending, waits: bool, config: PollConfig) {
+    let mut turn = Turn(one_group(config));
+    turn.0
+        .bot
+        .push_update(message(1, CHATS[0], "first request", None));
+    working(&turn.0, 1);
+    if waits {
+        turn.0
+            .bot
+            .push_update(message(2, CHATS[0], "second request", None));
+        turn.0.bot.wait_until("it marked as waiting", |b| {
+            b.reactions
+                .iter()
+                .any(|r| r["message_id"] == 102 && r["reaction"][0]["emoji"] == "👀")
+        });
+    }
+    (ending.acts)(&mut turn);
+    let harness = &turn.0;
+    harness.wait_saved("the turn over", |s| {
+        let first = &s["active_turns"]["conv-1"];
+        !s.is_null() && (first.is_null() || first["reply_to_message_id"] == 102)
+    });
+    // A restart asks for it again instead, and an agent that is gone may take no more.
+    if waits && turn.worker(|w| w.agents.iter().any(|a| a.state == State::Input)) {
+        harness.bot.wait_until("the later message handled", |b| {
+            let asked_again = b.sent_messages.iter().any(|m| {
+                m["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Please send it again"))
+            });
+            asked_again
+                || b.reactions
+                    .iter()
+                    .any(|r| r["message_id"] == 102 && r["reaction"][0]["emoji"] != "👀")
+        });
+    }
+    if ending.alerts > 0 {
+        harness
+            .worker
+            .wait_until("the owner alerted", |w| told_unposted(w) > 0);
+    }
+    if ending.answered {
+        posted(harness, ANSWER, 101);
+    }
+    given(harness, 90);
+    assert_eq!(posts(harness, ANSWER), usize::from(ending.answered));
+    assert_eq!(posts(harness, OWNERS), 0);
+    let worker = harness.worker.shared.0.lock();
+    assert_eq!(told_unposted(&worker), ending.alerts, "{:?}", worker.alerts);
+    // In the chat of the agent it is about.
+    let mut unposted = worker.alerts.iter().filter(|a| is_unposted(a));
+    assert!(
+        unposted.all(|a| a["agent"] == "conv-1"),
+        "{:?}",
+        worker.alerts
+    );
+}
+
+#[test]
+fn e2e_a_request_ends_answered_or_known_to_have_none_or_the_owner_hears_of_it_once() {
+    all_end(ENDINGS, false, SOON, NEVER);
+}
+
+#[test]
+fn e2e_a_later_message_waits_for_a_request_no_longer_than_its_grace() {
+    all_end(ENDINGS, true, NEVER, NEVER);
+}
+
+#[test]
+fn e2e_a_request_alone_in_no_ones_way_waits_for_its_answer_to_the_limit() {
+    let grace = fast_poll_config().finishing_turn_grace;
+    thread::scope(|scope| {
+        for waits in [false, true] {
+            scope.spawn(move || all_end(UNREACHED, waits, SOON, NEVER));
+            scope.spawn(move || all_end(KEPT, waits, NEVER, grace));
+        }
+    });
+}
+
+#[test]
+fn e2e_an_answer_that_comes_late_is_still_posted() {
+    all_end(LATE, false, NEVER, NEVER);
+}
+
+#[test]
+fn e2e_an_unreadable_transcript_does_not_rewrite_the_state_each_time_it_is_tried() {
+    let harness = one_group(fast_poll_config());
+    harness
+        .bot
+        .push_update(message(1, CHATS[0], "first request", None));
+    working(&harness, 1);
+    harness.worker.shared.0.lock().unreadable = true;
+    harness
+        .worker
+        .append_reply("conv-1", "m1", "first answer", true);
+    harness.worker.set_agent_state("ag-1", State::Input, false);
+    harness
+        .worker
+        .wait_until("a read put off", |w| w.failed_reads >= 2);
+    let file = harness.state_dir.join("state.json");
+    // Written anew, it is another file.
+    let written = || {
+        use std::os::unix::fs::MetadataExt;
+        let file = std::fs::metadata(&file).unwrap();
+        (file.ino(), file.mtime_nsec())
+    };
+    let before = written();
+    harness
+        .worker
+        .wait_until("read again", |w| w.failed_reads >= 8);
+    assert_eq!(written(), before);
+}
+
+#[test]
+fn e2e_only_a_request_unanswered_when_the_lease_moves_alerts_the_owner() {
+    for (moved, answered) in [(true, false), (true, true), (false, false)] {
+        let mut harness = one_group(fast_poll_config());
+        let lease = json!({"job": PLUGIN, "holder": "here", "epoch": 1, "expires_ms": 1});
+        let leases = if moved { vec![] } else { vec![lease] };
+        harness.worker.shared.0.lock().coordinator = json!({"state": "linked", "leases": leases});
+        harness
+            .bot
+            .push_update(message(1, CHATS[0], "first request", None));
+        working(&harness, 1);
+        if answered {
+            // Its agent is still at work, as with a task in the background.
+            harness
+                .worker
+                .append_reply("conv-1", "m1", "first answer", true);
+            posted(&harness, "first answer", 101);
+        }
+        harness.stop_loop();
+        let alerts = harness.worker.shared.0.lock().alerts.len();
+        assert_eq!(alerts, usize::from(moved && !answered));
+        if !moved {
+            harness.restart();
+            answers(&harness, 1, "first answer", 101);
+        }
+    }
 }

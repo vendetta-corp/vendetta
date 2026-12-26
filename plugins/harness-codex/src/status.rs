@@ -162,9 +162,7 @@ impl Rollout {
                         .as_str()
                         .or_else(|| p["arguments"].as_str())
                         .unwrap_or_default();
-                    if name.contains("request_user_input")
-                        || input.contains("functions.request_user_input")
-                    {
+                    if crate::questions::waits(name, input) {
                         self.pending_input = p["call_id"].as_str().map(String::from);
                         question_pending = true;
                         next = Some((State::Input, "Question needs an answer".into()));

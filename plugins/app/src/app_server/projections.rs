@@ -5,8 +5,8 @@ use super::*;
 pub(super) struct CachedBindings {
     pub(super) topics: std::collections::HashMap<String, Value>,
     pub(super) chats: std::collections::HashMap<String, String>,
-    /// The conversations whose chats were deleted.
-    deleted: Vec<String>,
+    /// The deleted chats.
+    deleted: Vec<Value>,
 }
 
 /// The app router's bound topics and conversation-to-chat map, read again
@@ -47,8 +47,8 @@ pub(super) fn bindings(shared: &Shared) -> std::collections::HashMap<String, Val
     cached_bindings(shared).topics.clone()
 }
 
-/// The app routers' bound topics by chat, and the conversations of deleted ones.
-fn read_bindings(shared: &Shared) -> (std::collections::HashMap<String, Value>, Vec<String>) {
+/// The app routers' bound topics by chat, and the deleted ones.
+fn read_bindings(shared: &Shared) -> (std::collections::HashMap<String, Value>, Vec<Value>) {
     const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
     let mut chats = std::collections::HashMap::new();
     let mut deleted = Vec::new();
@@ -77,7 +77,7 @@ fn read_bindings(shared: &Shared) -> (std::collections::HashMap<String, Value>, 
                 continue;
             }
             if topic["deleted"] == true {
-                deleted.extend(topic["conversation_key"].as_str().map(str::to_owned));
+                deleted.push(topic.clone());
                 continue;
             }
             if let Some(thread) = topic["destination"]["thread"].as_str() {
@@ -94,15 +94,15 @@ fn read_bindings(shared: &Shared) -> (std::collections::HashMap<String, Value>, 
 /// cannot be found.
 pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedChat> {
     let cached = cached_bindings(shared);
-    let names = |key: &str| shared.hub.lock().names(key, hash);
+    let names = |entry: &Value| shared.hub.lock().names(entry, hash);
     let bound = shared.hub.lock().linked_chat(hash, None).cloned();
     // Until the router first reports its chats, as after a restart, its file names them.
     let topic = bound.or_else(|| {
         let mut named: Vec<(&String, &str)> = cached
-            .chats
+            .topics
             .iter()
-            .filter(|(key, _)| names(key))
-            .map(|(key, chat)| (chat, key.as_str()))
+            .filter(|(_, topic)| names(topic))
+            .filter_map(|(chat, topic)| Some((chat, topic["conversation_key"].as_str()?)))
             .collect();
         named.sort_unstable();
         shared.hub.lock().opened(named, None).cloned()
@@ -119,11 +119,10 @@ pub(super) fn linked_chat(shared: &Shared, hash: &str) -> Result<wire::LinkedCha
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|entry| entry["conversation_key"].as_str())
         .any(names);
     let reason = if listed {
         "That conversation has no chat in the app"
-    } else if cached.deleted.iter().any(|key| names(key)) {
+    } else if cached.deleted.iter().any(names) {
         "That conversation was deleted"
     } else {
         "Vendetta can't find that conversation"
@@ -202,7 +201,7 @@ pub(super) fn with_references(
                 let project = meta
                     .group
                     .as_deref()
-                    .and_then(|group| hub.group_label(group));
+                    .and_then(|group| hub.group_title(group));
                 let binding = chats.get(id);
                 let field = |key: &str| {
                     binding
@@ -211,7 +210,6 @@ pub(super) fn with_references(
                 };
                 let mut reference = String::from("Vendetta agent");
                 if let Some(project) = project.filter(|project| !project.is_empty()) {
-                    let project = project.as_ref();
                     reference.push_str(&format!(" in project {project}"));
                 }
                 if let Some(provider) = field("provider") {
@@ -264,7 +262,7 @@ pub(super) fn with_references(
             }
             _ => bail!("Invalid mention"),
         };
-        let line = format!("- @{name}: {reference}");
+        let line = wire::single_line(&format!("- @{name}: {reference}"));
         if !name.is_empty() && names(text, &name) && !lines.contains(&line) {
             lines.push(line);
         }
@@ -272,7 +270,7 @@ pub(super) fn with_references(
     Ok(if lines.is_empty() {
         text.to_owned()
     } else {
-        format!("{text}\n\nVendetta references:\n{}", lines.join("\n"))
+        format!("{text}\n\n{}\n{}", wire::REFERENCES_START, lines.join("\n"))
     })
 }
 
@@ -515,7 +513,10 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
             }
         })
         .collect();
-    wire::ProjectChoices { projects }
+    wire::ProjectChoices {
+        projects,
+        runs: listed.runs,
+    }
 }
 
 /// On the coordinator's own app, every place by its worker: the relayed
@@ -534,8 +535,9 @@ pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, worker
         name(&mut project.default_place);
         for place in &mut project.places {
             name(&mut place.place);
-            // Its own sandboxes are on it, by its name, as another worker's are.
-            if place.kind == Some(wire::PlaceKind::Sandbox) && place.on.is_none() {
+            // Its own sandboxes and runs are on it, by its name, as another worker's are.
+            let on = [Some(wire::PlaceKind::Sandbox), Some(wire::PlaceKind::Run)];
+            if on.contains(&place.kind) && place.on.is_none() {
                 place.on = Some(own.to_owned());
             }
         }

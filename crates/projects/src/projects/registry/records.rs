@@ -54,7 +54,7 @@ pub fn taken_over(
 }
 
 /// A sandbox made from folder `path` here, a project's checkout, is that
-/// project moved into it ("Run in a Sandbox", #161): the folder is its own
+/// project moved into it (`sandbox project add --existing`, #161): the folder is its own
 /// project `id`'s now, on sandbox `place`, and a record it leaves with no
 /// checkout anywhere goes, `id` taking its name and colour. Whether anything
 /// changed.
@@ -394,6 +394,11 @@ pub fn change_in(
                 && !name.chars().any(char::is_control)
                 && !name.contains('\0'),
             "Invalid project name"
+        );
+        // How lists name another person's project.
+        ensure!(
+            !name.contains(vendetta_app_wire::SHARED_BY),
+            "A project's name cannot hold \" · \", which sets off who shares it"
         );
     }
     if id == CHATS_ID && !records.iter().any(|record| record.id == CHATS_ID) {

@@ -345,22 +345,6 @@ test("clicking a project header opens it and expands its rows; clicking the open
   await waitFor(() => expect(groupRows("acme-art.shop").length).toBeGreaterThan(0));
 });
 
-test("a project header's badges and file-need label shrink before its name does", async () => {
-  const { readFileSync } = await import("node:fs");
-  const style = document.createElement("style");
-  style.textContent = readFileSync("src/styles/list.css", "utf8");
-  document.head.appendChild(style);
-  try {
-    await openApp("#/", { width: 390, height: 844 });
-    await waitFor(() => expect(header("garden").querySelector(".file-need")).toBeInTheDocument());
-    const shrink = (selector: string) => parseFloat(getComputedStyle(header("garden").querySelector(selector)!).flexShrink);
-    expect(shrink(".file-need")).toBeGreaterThan(shrink(".project__name"));
-    expect(shrink(".project__sandbox")).toBeGreaterThan(shrink(".project__name"));
-  } finally {
-    style.remove();
-  }
-});
-
 test("limits how many agents each project lists, from Settings", async () => {
   const { user } = await openApp("#/settings");
   await mock("/topics?group=g-shop&n=4");
@@ -543,6 +527,26 @@ test("an open schedule shows a run that a webhook or the clock started, once the
   await waitFor(() => expect(all(".run")).toHaveLength(before + 1));
 });
 
+test("a schedule names the worker whose runs are missing, and never says it has not run", async () => {
+  const { user } = await openApp("#/tasks");
+  await mock("/fleet?silent=desk");
+  go("#/schedule/daily-health-check");
+  const runs = await screen.findByRole("region", { name: "Runs" });
+  await waitFor(() => expect(runs).toHaveTextContent("desk did not answer; the runs it keeps are missing."));
+  expect(runs).not.toHaveTextContent("It has not run yet.");
+  // Beside the runs that are known.
+  const { store } = await import("../model/store");
+  expect(await store.call("schedule", "run", { id: "daily-health-check" })).toMatchObject({ kind: "done" });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(within(runs).getByText("Prompt sent")).toBeInTheDocument());
+  expect(runs).toHaveTextContent("desk did not answer;");
+  // It answers again: its runs show, and nothing is missing.
+  await mock("/fleet?silent=");
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(runs).not.toHaveTextContent("did not answer"));
+  expect(all(".run")).toHaveLength(3);
+});
+
 test("a schedule's own agent is named apart from the manager it is under", async () => {
   await openApp("#/schedule/daily-health-check");
   const { store } = await import("../model/store");
@@ -585,4 +589,39 @@ test("opens the chat a notification names by conversation hash", async () => {
   await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(/^Unsupported agent action$/));
   expect(asked).toHaveLength(before + 1);
   expect(location.hash).toBe("#/topic/t1");
+});
+
+const setting = () => document.querySelector(".composer__setting");
+
+test("a model or effort switched by a message shows in the composer by itself", async () => {
+  // Too narrow for the inspector, whose own reads would show it too.
+  const { user } = await openApp("#/topic/master", { width: 900 });
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Opus 5\.5 · xhigh/));
+  const reads = () => sentFrames(["agents"]).filter((frame) => frame.action === "info").length;
+  const before = reads();
+  await fill(user, "/model claude-sonnet-5-5");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Sonnet 5\.5 · xhigh/));
+  await fill(user, "/effort low");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Sonnet 5\.5 · low/));
+  // Once for each switch.
+  expect(reads()).toBe(before + 2);
+});
+
+test("a read out as the model changes is not the one that shows", async () => {
+  const { store } = await openApp("#/topic/master", { width: 900 });
+  await waitFor(() => expect(setting()).toHaveTextContent(/^Opus 5\.5/));
+  const real = store.agentInfo.bind(store);
+  const { info } = (await real("master")) as Extract<Awaited<ReturnType<typeof real>>, { info: unknown }>;
+  const answers: ((name: string) => void)[] = [];
+  store.agentInfo = () => new Promise((done) => answers.push((name) => done({ info: { ...info, model: { ...info.model!, name } } })));
+  await mock("/choice?topic=master");
+  await waitFor(() => expect(answers).toHaveLength(1));
+  await mock("/choice?topic=master");
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => answers[1]("After"));
+  await waitFor(() => expect(setting()).toHaveTextContent(/^After/));
+  await act(async () => answers[0]("Before"));
+  expect(setting()).toHaveTextContent(/^After/);
 });

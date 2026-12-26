@@ -103,14 +103,16 @@ make compost
 
 # An omp stand-in: answers each message in its transcript at once ("Answered:
 # TEXT", or MARKDOWN when the text asks for markdown), and writes a reply of its
-# own when the test leaves one in `say-PID`.
+# own when the test leaves one in `say-PID`. `--resume FILE` goes on with that transcript.
 FAKE = '''#!{python}
 import ctypes, datetime, json, os, pathlib, sys, threading, time, tty
 ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 temp = pathlib.Path({temp!r})
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
-session = "fake-" + str(pid)
+# Resumed, it goes on with the conversation of the transcript named.
+resumed = pathlib.Path(sys.argv[sys.argv.index("--resume") + 1]) if "--resume" in sys.argv else None
+session = json.loads(resumed.read_text().splitlines()[0])["id"] if resumed else "fake-" + str(pid)
 # Raw before it says it is ready: going raw drops whatever was typed before it.
 tty.setraw(0)
 hook_path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
@@ -120,9 +122,9 @@ hook_path.with_suffix(".tmp").write_text(json.dumps(record))
 hook_path.with_suffix(".tmp").replace(hook_path)
 folder = pathlib.Path({sessions!r}) / "sessions" / "fake"
 folder.mkdir(parents=True, exist_ok=True)
-transcript = folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
+transcript = resumed or folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
 lock = threading.Lock()
-turns = [0]
+turns = [len(transcript.read_text().splitlines()) if transcript.exists() else 0]
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 def append(record):
@@ -1512,7 +1514,7 @@ def main():
                         'Esc did not close the chat')
             plugin.stdin.close()
             plugin.wait(timeout=30)
-            asker.shows('Offline', description='The chooser did not go offline with the app plugin')
+            asker.shows('Offline · trying again', description='The chooser did not go offline with the app plugin')
             open_chat('Asker')
 
             def failed_message(words):
@@ -1552,8 +1554,10 @@ def main():
             sent = len(stand_in.called('send_message'))
             plugin = subprocess.Popen([str(APP)], env=app_env, stdin=subprocess.PIPE, stdout=app_log,
                                       stderr=subprocess.STDOUT)
-            menu = asker.until(lambda text: 'Offline' not in text and 'Connecting' not in text
-                               and 'Send again' in text, 'The chooser did not connect again with the menu open')
+            # Back online the message still says why it was not sent, until it is sent again.
+            menu = asker.until(lambda text: 'Offline · ' not in text and 'Connecting' not in text
+                               and 'Offline. Not sent.' in chat_of(text) and 'Send again' in text,
+                               'The chooser did not connect again with the menu open')
             asker.keys(number(menu, 'Send again'))
             wait(lambda: len(stand_in.called('send_message')) > sent,
                  lambda: f'Send again did not reach the worker:\n{asker.screen()}')

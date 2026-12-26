@@ -7,27 +7,121 @@ What each release contains. `vendetta --version` names yours; `vendetta release`
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
-## 0.1.0
+## Latest changes
+
+- A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
+- [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) leaves out the [hosts you made](/running/hosts/) and names them. With one in the fleet, every rollout failed and went back. Once it is done, update each with `vendetta host update NAME`.
+
+## 0.3.0
 
 The current version.
 
-### Latest changes
+### Agents
 
-- **Antigravity CLI replaces Gemini CLI.** The `harness-agy` plugin finds Antigravity CLI (`agy`) agents, installs its hooks with `vendetta install agy`, and starts, resumes, and prompts them. `harness-gemini` is gone.
-- omp's plan limits show in the apps, with the time its usage limit resets.
-- Search in the iPhone app is one search over chats, messages, and exited conversations, from the list's field or :kbd[Cmd+K].
+- [GitHub Actions](/running/hosts/#github-actions): an agent can run on a runner of its project's repository, with `vendetta agent create --place github` or **New GitHub run** in the apps and the chooser.
+- A plugin can add [runs](/building/plugin-reference/#runs) of its own: machines another service starts for an agent.
+
+### With a coordinator
+
+- An app or chooser on one worker works in every worker's chats. It showed the other workers' as read-only before.
+- [Approval cards for secrets](/using/secrets/) show in every worker's apps, chats, and chooser, and your answer goes to the worker whose agent asks.
+- Receipts, **Cancel**, cancelling a timer, and `/delete` work for agents on other workers.
+- `vendetta sandbox` commands take [`--at WORKER`](/running/sandboxes/): the sandboxes of another of your workers start, stop, update, and are added or removed from here.
+- A sandbox or host command with `--at` keeps following its work for up to 2 minutes while the link is down. It ended before, though the work went on.
+
+### Fixes
+
+- When an app moves to another server, a message nobody confirmed no longer goes again by itself. It reads "Not confirmed", and **Send again** says when it may run twice.
+- A model or effort you switch in the agent's own terminal shows in the apps by itself.
+- On iPhone, holding a link in a chat lifts the link, not the whole message.
+- A stop no longer waits for a Telegram or Discord request that hangs. A reply it cuts goes on at the next start, or the chat says the rest could not be sent.
+- Your answer to a sandbox agent's request for a secret arrives even if the sandbox lost its link meanwhile.
+- Back from the background or a lost network, the apps go to the coordinator at once. The iPhone app could show every worker as offline for about 20 seconds.
+- A message sent right after Claude Code refused one is no longer refused with it.
+- An agent on another worker is listed under its manager on yours.
+- The effort shown for a Claude model is your organization's default where it sets one.
+- A worker reaches its coordinator when only some of the addresses its name has answer: it tries each of them.
+
+### Updating and going back
+
+- 0.2.0 and 0.3.0 link with each other, so [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) can make this update. From 0.1.0, or with a [host you made](/running/hosts/) in the fleet, it can't: update the coordinator and every worker with [the installer](/start/install/), and each such host with `vendetta host update NAME`.
+- GitHub Actions needs 0.3.0 on the coordinator and on the worker that starts the run.
+- What is new under With a coordinator needs 0.3.0 on the coordinator and on each worker it involves.
+- 0.3.0 reads what 0.2.0 saved. To go back, end every run first with `vendetta host destroy NAME`: 0.2.0's coordinator does not start with one in its list.
+- 0.2.0 refuses chat state saved while a reply was partly sent in a chat that shows the Master's tasks. Its chats then stop until you install 0.3.0 again.
+
+## 0.2.0
+
+### Agents
+
+- Antigravity CLI replaces Gemini CLI: `vendetta install agy` adds its hooks. `harness-gemini` is gone.
+- [Workflows](/using/workflows/): instructions by role and team settings, installed from a Git repository. The `vendetta` workflow runs a project's issues as reviewed pull requests.
+- [Skills and MCP servers](/using/skills-and-tools/) live in one library that every harness on every host uses: `vendetta skill`, `vendetta mcp`.
+- A new agent starts on the login you pick, and [placement rules](/running/configuration/#placement) say which harnesses and logins run where.
+- `args` and `env` under `[harnesses.NAME]` reach every agent of that harness Vendetta starts, resumed and restarted ones too.
+- Model lists stay current by themselves.
+- Conversations resume at any age while their transcript exists.
+
+### Web client and iPhone app
+
+- A new look: the list by state or by project, and what there is to know about an agent behind its chat's title.
+- Snooze a chat until later, or settle it when you are done with it.
+- File edits show as diffs while the agent works, and a tool call opens to its input and output.
+- Each open approval has its own card, a Claude subagent's too. omp's approvals are answered from the apps as well.
+- Pins and the order of chats are the same on every device.
+- A [Usage](/using/usage/) page with each login's plan limits, and documents from agents as files in the chat.
+- The iPhone's bottom bar holds the screens you choose.
+- Sharing, people, secrets, and plugins are now set up with commands, and Simple mode is gone.
+
+### Terminal
+
+- `vendetta status` says what is wrong on this host and which command fixes it.
+- `vendetta config` and `vendetta plugin` change settings and turn plugins on and off.
+- The chooser lists agents by state (<kbd>U</kbd>), and answers a question or an approval in place (<kbd>K</kbd>).
+
+### Messaging and teams
+
+- [Telegram groups](/using/messaging/#telegram-group): people you list prompt one agent from a group chat.
+- A manager's replies to its team's updates are quiet unless it flags them or you turn on **Manager updates**.
+- Webhooks run only for the forge events you list, and a coordinator can serve them for every worker.
+
+### Secrets, sandboxes, and hosts
+
+- `local-secrets` keeps passwords and tokens sealed on your host, with no account.
+- An agent can ask you for a one-time code (`vendetta secret ask`) or use a GitHub App's token.
+- Sandboxes run omp, Codex, and Antigravity too, on the logins you share.
+- A coordinator shares settings and plugins with every worker, and its Codex and Google logins as well as Claude's.
+- On a Mac: Resources figures, Proton Pass, and logs for the worker, the scheduler, and the coordinator.
+
+### Fixes
+
+- The worker on a VM host that Vendetta made could ask other workers for more than its own work needs, through the coordinator. It is now [limited to that](/running/hosts/#what-its-agents-can-do).
+- A message sent while a dialog or menu is open in the agent's terminal waits, and the chat says why.
+- Codex terminals that share one background server are each an agent of their own.
+- An omp agent that leaves a server running in the background reads finished once its turn ends, and you hear of it.
+- One conversation has one chat, and a link to it opens from any host or sandbox.
+- A link made before an agent has its session still opens its conversation later.
+- A turn that failed says so, and why. After a stop or a restart, the chat says what became of waiting messages.
+- Sandboxes keep their Claude and Git logins when the worker restarts.
+
+### Updating and going back
+
+- Update the coordinator and every worker, each with [the installer](/start/install/), and each host you made with `vendetta host update NAME`: 0.1.0 and 0.2.0 don't link with each other, so `vendetta coordinator rollout` can't make this update.
+- An earlier release refuses the chat state 0.2.0 saves. If you go back to one, Telegram, Discord, and app chats stop until you install 0.2.0 again; the saved state stays as it is.
+
+## 0.1.0
 
 It contains:
 
 ### Agents
 
-- Finds Claude Code, Codex, omp, OpenCode, and Antigravity CLI sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
+- Finds Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
 - Each provider as a harness plugin, its integration installed with `vendetta install ID`. Live state from its hooks, extension, plugin, or Mod: working, waiting on a question, waiting on an approval, out of usage, ready, or exited.
 - Restart onto a newer harness build, resuming the conversation; a first prompt to an agent still starting is held and sent once it takes input.
 - Questions as buttons for Claude Code, omp, and OpenCode. Claude Code's permission dialog as a card in the apps, with Allow once and Deny.
 - Agents Vendetta starts on your computer ask before they run commands. Agents in a sandbox project don't ask.
 - Managed agents in a pinned Agents tab per project, with launch arguments, models, and efforts per provider, and an idle timeout that pauses agents and a message that resumes them.
-- History of ended conversations, restored into a new pane or by a message in their chat, at any age while the transcript exists. Muted agents are listed below the rest, under **Muted**.
+- History of ended conversations, restored into a new pane or by a message in their chat.
 - Auto-delete for stopped conversations, with a dry run, and ephemeral agents.
 
 ### Terminal
@@ -57,15 +151,14 @@ It contains:
 ### Master, managers, and teams
 
 - `vendetta agent`: list, read, prompt, answer, start, resume, restart, and rename agents. It never answers an approval.
-- A Master agent, and managers that lead teams. Teams nest, and members start muted while their manager relays what matters. An agent started in a team (**New Agent in Team**, `--in-team`) is in it from its start.
-- Workflows: instructions by role and team settings, installed from a Git repository (`vendetta workflow`) or reviewed and installed in Settings → Workflows. The `vendetta` workflow runs a project's issues as reviewed pull requests.
+- A Master agent, and managers that lead teams. Teams nest, and members start muted while their manager relays what matters.
 - `vendetta.toml`: always-running agents, teams, and schedules declared per project, run only once you trust the folder.
 
 ### Schedules and webhooks
 
 - Prompts on a cron schedule, once at a set time, or on demand, to a new agent, the same agent, or one exact conversation.
 - A history of 1,000 runs. A failed or uncertain run stops its schedule until you check it.
-- Webhooks: URLs that run a schedule when a service calls them, filtered to the forge events you list. A quiet schedule alerts you only when its agent flags the reply.
+- Webhooks: URLs that run a schedule when a service calls them.
 
 ### People, sandboxes, and hosts
 
@@ -75,12 +168,12 @@ It contains:
 - A coordinator that links the workers on several computers: one list of agents, projects, schedules, and teams, apps that fall back to a worker while it is down, signed releases (`vendetta release`, `vendetta update`) rolled out to every computer, and credentials synced sealed end to end.
 - People: a Vendetta of their own on your computer, with their agents in sandboxes.
 - Sharing a whole sandbox project with another person, with each prompt naming who sent it.
-- The Claude proxy and git proxy, which serve your logins to sandboxes through sockets without copying them in. omp takes the same shared Claude login, in a sandbox and on a host joined to a coordinator, with that login's models and usage.
+- The Claude proxy and git proxy, which serve your logins to sandboxes through sockets without copying them in.
 - Skills and MCP servers shared one by one.
 
 ### Plugins
 
-- These plugins ship: `telegram`, `discord`, `app`, `apps`, `forges`, `github`, `proton-pass`, `hud`, `hud-kitty`, `terminal-tmux`, `terminal-kitty`, `shortcuts`, `speech`, `voice-brain`, `voice-elevenlabs`, `dictation`, `dictation-hyprland`, `ntfy`, `desktop-alerts`, `webhooks`, `claude-proxy`, `git-proxy`, `tools`, `resources`, `scopes`, `personal-hub`, `dashboard`, `diff`, `tui`, `tailscale`, the harnesses `harness-claude`, `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy`, and the provisioners `provision-docker`, `provision-podman`, `provision-ssh`, `provision-vm`, and `provision-microvm`.
+- These plugins ship: `telegram`, `discord`, `app`, `apps`, `forges`, `github`, `proton-pass`, `hud`, `hud-kitty`, `terminal-tmux`, `terminal-kitty`, `shortcuts`, `speech`, `voice-brain`, `voice-elevenlabs`, `dictation`, `dictation-hyprland`, `ntfy`, `desktop-alerts`, `webhooks`, `claude-proxy`, `git-proxy`, `tools`, `resources`, `scopes`, `personal-hub`, `dashboard`, `diff`, `tui`, `tailscale`, the harnesses `harness-claude`, `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-gemini`, and the provisioners `provision-docker`, `provision-podman`, `provision-ssh`, `provision-vm`, and `provision-microvm`.
 - Plugins from a Git repository: `vendetta plugin install`, and a public index to search.
 - Ready apps for the chat from the marketplace, and passwords from your password manager behind your approval.
 - The control protocol, version 1: agent tools, events, services a plugin serves, plugin schedules, and commands a plugin adds to `vendetta`.
@@ -95,8 +188,7 @@ It contains:
 
 ### For agents
 
-- Four skills, `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts`, that tell an agent what reaches its owner, how to send it, and how to run a team.
-- Command and configuration references generated from the code.
+- Three skills, `vendetta`, `vendetta-pages`, and `vendetta-alerts`, that tell an agent what reaches its owner and how to send it.
 
 ### Platforms
 

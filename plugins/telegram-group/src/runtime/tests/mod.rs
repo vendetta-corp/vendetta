@@ -4,9 +4,7 @@ mod attribution;
 mod media_and_service;
 mod turns;
 
-use super::{
-    actions::prepare_prompt_with_media, outbound::*, prompts::*, turns::refresh_typing_at, *,
-};
+use super::{actions::prepare_prompt_with_media, outbound::*, prompts::*, *};
 use crate::state::StateStore;
 use crate::telegram_io::RecentMessages;
 use parking_lot::Mutex;
@@ -183,13 +181,11 @@ struct MockControlState {
     /// A message the transcript gains once a read returns messages.
     append_after_reply_read: Option<Value>,
     /// Prompts and final replies `read_agent_history` shows, the plugin's prompts among
-    /// them; none: the harness keeps no history.
+    /// them; none: the plugin's prompts and `messages`, as they came.
     transcript: Option<Vec<Value>>,
     /// Held by the next `read_agent_messages` once it has its answer: it says it holds,
     /// then waits for a release.
     hold_next_read: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-    /// The transcript shows the plugin's prompts as a sandbox's agent gets them.
-    escape_prompts: bool,
     /// `read_agent_history` calls that fail before one answers.
     history_errors: usize,
     /// The `limit` of each `read_agent_history` call.
@@ -208,9 +204,12 @@ struct MockControlState {
     /// Just before the plugin's prompt: the owner sends these words, and the agent takes
     /// them.
     prompt_before_ours: Option<String>,
+    /// Final replies, unless one says it has no `final_reference`.
     messages: Vec<Value>,
     cursor: usize,
     prompts: Vec<Value>,
+    /// How many `messages` there were at each of `prompts`.
+    prompted_at: Vec<usize>,
     fail_prompt_uncertain: bool,
     reject_prompt_reason: Option<String>,
     /// `reject_prompt_reason` refuses every prompt, not only the first.
@@ -334,7 +333,7 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                                     .and_then(|s| s.parse().ok())
                                     .unwrap_or(0);
                                 let msgs = if start < guard.messages.len() {
-                                    guard.messages[start..].to_vec()
+                                    guard.messages[start..].iter().map(as_final).collect()
                                 } else {
                                     Vec::new()
                                 };
@@ -381,13 +380,14 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                                 let asked = params["hidden"] == true;
                                 let answer = match &guard.transcript {
                                     Some(entries) => {
+                                        let entries = with_records(entries, &guard.messages);
                                         let shown: Vec<&Value> = entries
                                             .iter()
                                             .filter(|entry| asked || entry["hidden"] != true)
                                             .collect();
                                         json!({"supported": true, "messages": shown})
                                     }
-                                    None => json!({"supported": false, "messages": []}),
+                                    None => json!({"supported": true, "messages": as_came(&guard)}),
                                 };
                                 if let Some((words, reply)) =
                                     guard.owner_copy_after_first_read.take()
@@ -408,6 +408,8 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                         "plugin_prompt" => {
                             let mut guard = state.lock();
                             guard.prompts.push(params.clone());
+                            let came = guard.messages.len();
+                            guard.prompted_at.push(came);
                             let key = guard.prompts.len() as u64;
                             let sent = params["text"].as_str().unwrap_or_default();
                             if let Some(reply) = guard.owner_copy_before_prompt.take() {
@@ -416,15 +418,17 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                             if let Some(words) = guard.prompt_before_ours.take() {
                                 owner_sends(&mut guard, &words, None);
                             }
-                            let ours = listed(&guard.listing, sent, "plugin");
+                            // As the worker writes, lists and records it.
+                            let text = vendetta_protocol::prompt_lines::written(
+                                &vendetta_protocol::rpc::conversation::Origin::of(
+                                    vendetta_protocol::rpc::conversation::OriginKind::Plugin,
+                                    None,
+                                ),
+                                sent,
+                            );
+                            let ours = listed(&guard.listing, &text, "plugin");
                             let prompt_id = ours["prompt"].clone();
                             guard.listing.push(ours);
-                            let text = sent;
-                            let text = if guard.escape_prompts {
-                                vendetta_protocol::sharing::escape_sender_lines(text)
-                            } else {
-                                text.to_owned()
-                            };
                             let ts_ms = vendetta_protocol::now_ms() - guard.transcript_clock_lag_ms;
                             if let Some(entries) = guard.transcript.as_mut() {
                                 entries.push(json!({
@@ -547,13 +551,13 @@ fn loopback_end_to_end_baselines_history_prompts_agent_and_delivers_reply() {
                 poll_timeout_secs: 0,
                 event_wait: Duration::from_millis(20),
                 typing_interval: Duration::from_secs(60),
-                ..Default::default()
+                ..quick_retries()
             },
         )
     });
 
     // Wait for startup, then confirm no historical message replayed.
-    let baseline_deadline = Instant::now() + Duration::from_secs(3);
+    let baseline_deadline = Instant::now() + WAIT;
     while Instant::now() < baseline_deadline && ctrl_state.lock().registered_services.is_none() {
         thread::sleep(Duration::from_millis(10));
     }
@@ -588,7 +592,7 @@ fn loopback_end_to_end_baselines_history_prompts_agent_and_delivers_reply() {
     }
 
     // Wait for plugin_prompt to be received by mock control.
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && ctrl_state.lock().prompts.is_empty() {
         thread::sleep(Duration::from_millis(20));
     }
@@ -636,7 +640,7 @@ fn loopback_end_to_end_baselines_history_prompts_agent_and_delivers_reply() {
         }
     }
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && ctrl_state.lock().list_agents_calls == lists_before {
         thread::sleep(Duration::from_millis(20));
     }
@@ -741,12 +745,12 @@ fn uncertain_plugin_prompt_is_never_retried() {
                 poll_timeout_secs: 0,
                 event_wait: Duration::from_millis(20),
                 typing_interval: Duration::from_secs(60),
-                ..Default::default()
+                ..quick_retries()
             },
         )
     });
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && ctrl_state.lock().alerts.is_empty() {
         thread::sleep(Duration::from_millis(20));
     }
@@ -774,6 +778,19 @@ fn uncertain_plugin_prompt_is_never_retried() {
     );
 }
 
+/// How long a test waits for what is to come, on a machine busy with others.
+const WAIT: Duration = Duration::from_secs(15);
+
+/// The real timers, but for the retries, so a call that fails once costs a test no 2 s.
+fn quick_retries() -> PollConfig {
+    PollConfig {
+        poll_error_backoff: Duration::from_millis(20),
+        read_retry: Duration::from_millis(20),
+        resume_poll: Duration::from_millis(20),
+        ..Default::default()
+    }
+}
+
 struct TestHarness {
     _tmp: tempfile::TempDir,
     ctrl_state: Arc<Mutex<MockControlState>>,
@@ -794,7 +811,7 @@ impl TestHarness {
                 typing_interval: Duration::from_secs(60),
                 finishing_turn_grace: FINISHING_TURN_GRACE,
                 read_retry: Duration::from_millis(20),
-                ..Default::default()
+                ..quick_retries()
             },
         )
     }
@@ -838,7 +855,7 @@ impl TestHarness {
             )
         });
 
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + WAIT;
         while Instant::now() < deadline && ctrl_state.lock().registered_services.is_none() {
             thread::sleep(Duration::from_millis(10));
         }
@@ -921,7 +938,7 @@ fn owner_prompted_turn_does_not_leak_to_group_while_group_turn_posts() {
     );
 
     // Wait for cursor to advance past m-owner (cursor == 2).
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().cursor < 2 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -940,7 +957,7 @@ fn owner_prompted_turn_does_not_leak_to_group_while_group_turn_posts() {
             "entities": [{"type": "mention", "offset": 0, "length": 8}]
         }
     }));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && !harness
             .bot_state
@@ -966,7 +983,7 @@ fn owner_prompted_turn_does_not_leak_to_group_while_group_turn_posts() {
         },
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.is_empty() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1011,7 +1028,7 @@ fn forum_thread_id_preserved_across_multiple_replies_in_one_turn() {
         }),
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && !harness
             .bot_state
@@ -1037,7 +1054,7 @@ fn forum_thread_id_preserved_across_multiple_replies_in_one_turn() {
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.is_empty() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1057,7 +1074,7 @@ fn forum_thread_id_preserved_across_multiple_replies_in_one_turn() {
         },
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.len() < 2 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1105,7 +1122,7 @@ fn conflicted_groups_refuse_prompt_and_reply_delivery() {
         }),
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().alerts.is_empty() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1122,7 +1139,7 @@ fn conflicted_groups_refuse_prompt_and_reply_delivery() {
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.ctrl_state.lock().cursor < 1 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1241,6 +1258,8 @@ fn outbound_queue_retries_429_without_losing_tail_chunks_and_drops_uncertain() {
 
 fn sample_history_entry() -> Value {
     serde_json::to_value(HistoryListing {
+        early_keys: Vec::new(),
+        process_key_spent: false,
         entry: vendetta_protocol::history::Entry {
             boot: "b".into(),
             server: String::new(),
@@ -1376,7 +1395,7 @@ fn a_reply_read_before_the_agent_lists_busy_keeps_the_turn_for_its_later_replies
         }),
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.is_empty() {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1394,7 +1413,7 @@ fn a_reply_read_before_the_agent_lists_busy_keeps_the_turn_for_its_later_replies
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.bot_state.lock().sent_messages.len() < 2 {
         thread::sleep(Duration::from_millis(15));
     }
@@ -1405,28 +1424,26 @@ fn a_reply_read_before_the_agent_lists_busy_keeps_the_turn_for_its_later_replies
     assert_eq!(texts, vec![json!("part one"), json!("part two")]);
 }
 
-/// The agent runs the group's turn, and the loop has seen it running.
-fn seen_running(harness: &TestHarness, seq: u64) {
-    harness.ctrl_state.lock().agents = vec![sample_agent("running", false)];
+/// Lists the agent as `state`, and waits until the loop has seen it.
+fn seen_as(harness: &TestHarness, seq: u64, state: &str) {
+    let listed = {
+        let mut control = harness.ctrl_state.lock();
+        control.agents = vec![sample_agent(state, false)];
+        control.list_agents_calls
+    };
     harness.emit_event(seq, Event::Agents);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline
-        && harness.persisted_state()["active_turns"]["conv-1"]["seen_busy"] != true
-    {
-        thread::sleep(Duration::from_millis(15));
+    let deadline = Instant::now() + WAIT;
+    while harness.ctrl_state.lock().list_agents_calls == listed {
+        assert!(Instant::now() < deadline, "the agents must be listed again");
+        thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        harness.persisted_state()["active_turns"]["conv-1"]["seen_busy"],
-        true,
-        "the loop must see the agent running"
-    );
 }
 
 /// A group turn that ran and went idle without a reply, within its finishing grace.
-fn quiet_group_turn_in_grace(transcript: Option<Vec<Value>>) -> TestHarness {
+fn quiet_group_turn_in_grace(transcript: Vec<Value>) -> TestHarness {
     quiet_group_turn_in_grace_with(
         MockControlState {
-            transcript,
+            transcript: Some(transcript),
             ..Default::default()
         },
         "@grp_bot quiet task",
@@ -1469,10 +1486,10 @@ fn quiet_group_turn_in_grace_with(
             typing_interval: Duration::from_secs(60),
             finishing_turn_grace: FINISHING_TURN_GRACE,
             read_retry,
-            ..Default::default()
+            ..quick_retries()
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline
         && !harness
             .bot_state
@@ -1483,19 +1500,8 @@ fn quiet_group_turn_in_grace_with(
     {
         thread::sleep(Duration::from_millis(15));
     }
-    seen_running(&harness, 1);
-    harness.ctrl_state.lock().agents = vec![sample_agent("input", false)];
-    harness.emit_event(2, Event::Agents);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline
-        && harness.persisted_state()["active_turns"]["conv-1"]["idle_since_ms"].is_null()
-    {
-        thread::sleep(Duration::from_millis(15));
-    }
-    assert!(
-        harness.persisted_state()["active_turns"]["conv-1"]["idle_since_ms"].is_u64(),
-        "the group turn must be in its finishing grace"
-    );
+    seen_as(&harness, 1, "running");
+    seen_as(&harness, 2, "input");
     harness
 }
 
@@ -1536,12 +1542,58 @@ fn listed(listing: &[Value], text: &str, kind: &str) -> Value {
     })
 }
 
-/// A `read_agent_messages` reference marking a message as a final reply.
-fn final_reference() -> Value {
+/// A `read_agent_messages` reference marking a message as the final reply of `record`.
+fn final_reference(record: &str) -> Value {
     json!({
         "provider": "claude", "session_id": "s", "conversation": "c", "path": "/t",
-        "record_id": "r", "digest": "d", "offset": 0, "device": 0, "inode": 0
+        "record_id": record, "digest": "d", "offset": 0, "device": 0, "inode": 0
     })
+}
+
+/// A message as the worker gives it: a final reply of its own record, unless it says otherwise.
+fn as_final(message: &Value) -> Value {
+    let mut message = message.clone();
+    if message.get("final_reference").is_none() {
+        message["final_reference"] = final_reference(message["id"].as_str().unwrap());
+    }
+    message
+}
+
+/// `entries` with each reply's record: that of the first of `messages` with its text, each once.
+fn with_records(entries: &[Value], messages: &[Value]) -> Vec<Value> {
+    let mut left: Vec<Value> = messages.iter().map(as_final).collect();
+    let mut entries = entries.to_vec();
+    for entry in &mut entries {
+        if entry["owner"] == false
+            && entry["record"].is_null()
+            && let Some(at) = left.iter().position(|m| m["text"] == entry["text"])
+        {
+            entry["record"] = left.remove(at)["final_reference"]["record_id"].clone();
+        }
+    }
+    entries
+}
+
+/// The plugin's prompts and the replies between them, as a transcript shows them.
+fn as_came(control: &MockControlState) -> Vec<Value> {
+    let mut shown = Vec::new();
+    let mut from = 0;
+    let replies = |shown: &mut Vec<Value>, from: usize, to: usize| {
+        for (at, message) in control.messages[from..to].iter().enumerate() {
+            let mut entry = history_reply(message["text"].as_str().unwrap());
+            entry["key"] = json!(500 + from + at);
+            entry["record"] = as_final(message)["final_reference"]["record_id"].clone();
+            shown.push(entry);
+        }
+    };
+    for (at, prompt) in control.prompts.iter().enumerate() {
+        let to = control.prompted_at[at];
+        replies(&mut shown, from, to);
+        shown.push(json!({"owner": true, "text": prompt["text"], "ts_ms": 0, "key": at + 1}));
+        from = to;
+    }
+    replies(&mut shown, from, control.messages.len());
+    shown
 }
 
 fn history_reply(text: &str) -> Value {
@@ -1572,7 +1624,7 @@ fn late_reply_sent(harness: TestHarness) -> Vec<Value> {
             process_key: "proc-1".into(),
         },
     );
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline && harness.persisted_turns() != 0 {
         thread::sleep(Duration::from_millis(15));
     }

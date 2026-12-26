@@ -19,11 +19,20 @@ for name in "$@"; do
         *) echo "$name cannot be compared with the build"; bad=1 ;;
     esac
 done
-pids=$(pgrep -u "$(id -u)" -f "$bin_dir/vendetta")
-[ $? -le 1 ] || { echo "cannot read what runs"; bad=1; }
-for pid in $pids; do
-    case "$(readlink "/proc/$pid/exe")" in
-        *deleted*) echo "$pid runs a replaced binary: $(tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-80)"; bad=1 ;;
-    esac
+# A Claude proxy that handed its sockets to the new one ends once its last requests have, within
+# 10 minutes (DRAIN in plugins/claude-proxy): it alone is waited for.
+for _ in $(seq 1 130); do
+    stale="" ending=1
+    pids=$(pgrep -u "$(id -u)" -f "$bin_dir/vendetta")
+    [ $? -le 1 ] || { echo "cannot read what runs"; bad=1; }
+    for pid in $pids; do
+        exe=$(readlink "/proc/$pid/exe")
+        [[ "$exe" == *deleted* ]] || continue
+        stale+="$pid runs a replaced binary: $(tr '\0' ' ' < "/proc/$pid/cmdline" | cut -c1-80)"$'\n'
+        [[ "$exe" == */vendetta-claude-proxy\ * ]] || ending=0
+    done
+    [ -n "$stale" ] && [ "$bad" = 0 ] && [ "$ending" = 1 ] || break
+    sleep 5
 done
+[ -z "$stale" ] || { printf '%s' "$stale"; bad=1; }
 [ "$bad" = 0 ] && echo "$commit" > "$bin_dir/.vendetta-commit" && echo verified

@@ -1,7 +1,7 @@
 // A new agent's form through the kit (`crates/kit/src/new_agent.rs`): what it shows, refuses and sends for what
 // was picked, and each project's row. Every decision is the kit's; here is only its reading.
 import type { LaunchOptions, LaunchProject, Login } from "./launch";
-import { type PlaceView, placesOf } from "./places";
+import { type PlaceView, placesOf, runWords } from "./places";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -13,6 +13,10 @@ export interface Ask {
   place?: string;
   /** The place picked, as the project last listed it. */
   seen?: Wire.ProjectPlace;
+  /** The name typed for the new run the place makes. */
+  runName?: string;
+  /** The workers that are runs, by name. */
+  runWorkers?: readonly string[];
   /** Empty is the server's default. */
   provider: string;
   /** The harness the login, model, effort and team were picked for. */
@@ -59,6 +63,8 @@ export interface NewAgentForm {
   place: PlaceView | null;
   /** The place picked is no longer listed: why, as a place's `refused`. */
   lost: Wire.ProjectRefusal | null;
+  /** The place makes a new run: its name's field, and why the name typed cannot be one. */
+  run: { label: string; placeholder: string; problem: string | null } | null;
   host: HostWords;
   sandbox: boolean;
   harnesses: { id: string; name: string; reason: string | null }[];
@@ -100,9 +106,9 @@ function json(value: object | undefined): string {
   return text;
 }
 
-const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), chats: !!p.chats, sandbox, gone: !!p.gone });
+const projectOf = (p: LaunchProject, sandbox: boolean) => ({ name: p.name, cwd: p.cwd, record: p.id, group: p.group, by: p.by, default_place: p.defaultPlace ?? "", places: placesOf(p), runs: runWords(p.runs), chats: !!p.chats, sandbox, gone: !!p.gone, unshared: !!p.unshared });
 const askOf = (ask: Ask) =>
-  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, own: ask.own });
+  JSON.stringify({ project: ask.project && projectOf(ask.project, !!ask.sandbox), place: ask.place, seen: ask.seen, run_name: ask.runName, run_workers: ask.runWorkers, provider: ask.provider, picked_for: ask.pickedFor, login: ask.login, pick: ask.pick, team: ask.team, manager: ask.manager, own: ask.own });
 
 export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): NewAgentForm {
   const form = JSON.parse(kit.newAgentForm(askOf(ask), json(options), json(harnesses))) as Omit<NewAgentForm, "create"> & { create: string };
@@ -110,6 +116,6 @@ export function newAgentForm(ask: Ask, options: LaunchOptions | undefined, harne
 }
 
 /** Each project's row for the harness picked, `provider`, and the one the form shows, in their order. */
-export function projectRows(projects: readonly { project: LaunchProject; sandbox: boolean }[], ask: Pick<Ask, "provider" | "own"> & { shown: string }, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): ProjectRow[] {
+export function projectRows(projects: readonly { project: LaunchProject; sandbox: boolean }[], ask: Pick<Ask, "provider" | "manager" | "own"> & { shown: string }, options: LaunchOptions | undefined, harnesses: Wire.Harness[]): ProjectRow[] {
   return JSON.parse(kit.newAgentRows(JSON.stringify(projects.map((p) => projectOf(p.project, p.sandbox))), JSON.stringify(ask), json(options), json(harnesses))) as ProjectRow[];
 }

@@ -6,6 +6,7 @@
 
 mod build;
 mod image;
+mod left;
 mod lifecycle;
 mod project;
 #[cfg(test)]
@@ -20,24 +21,28 @@ pub use image::install_as;
 use image::refresh;
 pub use image::{Built, ImageCommand, REVISION, image_current};
 pub(crate) use image::{
-    GUEST_SUFFIX, SOURCES, binary_key, built_file, built_file_for, built_is_current,
-    container_runtime, current_images, host_image, image_runtime, installed_exe, obtain,
-    obtain_for_people,
+    GUEST_SUFFIX, HOST_SUFFIX, SOURCES, binary_key, built_file, built_file_for, built_is_current,
+    container_runtime, current_images, host_image, image_runtime, installed_exe, installed_sources,
+    obtain, obtain_for_people, published,
 };
 #[cfg(test)]
 use image::{
     Target, built_matches, context_files_of, context_hash, pinned_claude, refreshed, sources_of,
     tag_prefix, wait_moved,
 };
+pub(crate) use left::{Left, Loss, left, unfetched_here};
 pub(super) use lifecycle::recreate;
-use lifecycle::{create, finish_box, linked, status, update};
-pub(crate) use lifecycle::{ensure_created, proxies_ready, unfetched_in};
-pub use lifecycle::{fetch, finished, remove, start, unfetched, updating};
 #[cfg(test)]
 use lifecycle::{
-    mount_points_in_volumes, proxied_prefixes, remove_folder, take_down, valid_branch,
+    Held, clone, mount_points_in_volumes, proxied_prefixes, remove_folder, take_down, valid_branch,
 };
+pub(crate) use lifecycle::{Purge, ensure_created, finished, proxies_ready, untouched};
+use lifecycle::{
+    create, finish_box, linked, make_mount_points, remove, status, update, volumes_ready,
+};
+pub use lifecycle::{fetch, start, updating};
 pub use project::ProjectCommand;
+pub(super) use project::clone_url;
 use project::project;
 #[cfg(test)]
 use project::set_size;
@@ -48,6 +53,24 @@ use super::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
+/// Whose sandboxes a command is about, when not this worker's.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct Of {
+    /// In this person's Vendetta (the admin only), done there by their worker.
+    #[arg(long, value_name = "PERSON", conflicts_with = "at")]
+    pub person: Option<String>,
+    /// On another worker of the fleet, by name, done there by it.
+    #[arg(long, value_name = "WORKER")]
+    pub at: Option<String>,
+}
+
+impl Of {
+    /// The person or worker named, when it is another's.
+    pub(super) fn other(&self) -> Option<&str> {
+        self.person.as_deref().or(self.at.as_deref())
+    }
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// The sandbox image.
@@ -64,17 +87,15 @@ pub enum Command {
     Start {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Stop a sandbox; its agents end and resume later.
     Stop {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Move a stopped sandbox onto the current image, keeping its volumes and clone;
     /// with --stop, the conversations running in it resume after.
@@ -84,9 +105,8 @@ pub enum Command {
         /// Stop it first if it runs.
         #[arg(long)]
         stop: bool,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Remove a sandbox's container.
     Remove {
@@ -95,13 +115,18 @@ pub enum Command {
         /// Also delete its volumes (login, transcripts, history) and its clone.
         #[arg(long)]
         purge: bool,
-        /// With --purge, even when branches were not fetched.
+        /// With --purge, even when work would be lost: branches not fetched,
+        /// what is not committed or on no branch, or what could not be read.
         #[arg(long, requires = "purge")]
         force: bool,
     },
     /// What a new sandbox project can run on here, as JSON: the container
     /// runtime and the VMs, each available or why not.
-    Runtimes,
+    Runtimes {
+        /// On another worker of the fleet, by name.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
+    },
     /// State, image, memory, and unfetched branches.
     Status {
         /// Only this sandbox project.
@@ -119,9 +144,8 @@ pub enum Command {
     Fetch {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Send a branch of your repo into the sandbox as refs/remotes/owner/*.
     Update {
@@ -129,9 +153,8 @@ pub enum Command {
         name: String,
         /// The branch; your current one by default.
         reference: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// A shell in the sandbox's clone.
     Shell {
@@ -154,8 +177,11 @@ pub enum Command {
         #[arg(long)]
         wait: bool,
         /// Do it in this process: what the worker's job runs.
-        #[arg(long, hide = true)]
+        #[arg(long, hide = true, conflicts_with = "at")]
         run: bool,
+        /// Those of another worker of the fleet, by name.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// Sandbox projects: which of your projects run in a sandbox.
     Project {
@@ -352,24 +378,23 @@ impl Sandboxes {
     }
 
     /// Whether `container` runs the image last built: on a host, as the host
-    /// names its copy.
+    /// names its copy. A host that did not say is an error, never "another".
     pub(crate) fn runs_built(
         &self,
         sandbox: &Sandbox,
         container: &super::provisioner::Container,
         built: &Built,
-    ) -> bool {
+    ) -> Result<bool> {
         if !sandbox.remote() {
             // The runtime's socket and its CLI may word one id with or
             // without its digest's name.
             let id = |id: &str| id.trim_start_matches("sha256:").to_owned();
-            return id(&container.image) == id(&built.id);
+            return Ok(id(&container.image) == id(&built.id));
         }
-        self.on(sandbox)
-            .and_then(|runtime| runtime.image_id(&built.tag))
-            .ok()
-            .flatten()
-            .is_some_and(|id| super::ssh_hosts::same_image(&id, &container.image))
+        Ok(self
+            .on(sandbox)?
+            .image_id(&built.tag)?
+            .is_some_and(|id| super::ssh_hosts::same_image(&id, &container.image)))
     }
 
     /// The image new containers run, once it is known to exist.
@@ -385,32 +410,87 @@ impl Sandboxes {
         Ok(built)
     }
 
-    /// Makes and starts its container. Returns whether its Claude is its
-    /// own login: as the admin's resolver says when it is made.
-    fn run(&self, sandbox: &Sandbox) -> Result<bool> {
+    /// What `sandbox`'s container is made of, in place and checked before
+    /// anything of an earlier one goes: its image where it runs, with room
+    /// there for a container, its proxies' folders and instructions, and its
+    /// volumes.
+    fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
         let images = self.images_for(sandbox)?;
-        let built = images.image()?;
+        let image = images.image()?.tag;
+        if super::is_vm(&sandbox.runtime) {
+            super::container::runs_here(&self.settings, &sandbox.runtime)?;
+        }
         let mut sandbox = sandbox.clone();
         sandbox.own_claude = proxies_ready(&sandbox)?;
         sandbox.write_instructions(&self.settings.instructions)?;
-        let runtime = self.on(&sandbox)?;
-        if sandbox.remote() {
-            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &built.tag)?;
-            super::ssh_hosts::own_volumes(&runtime, &sandbox, &built.tag)?;
-        }
         // A VM's OS disk is its project's size.
-        runtime
-            .with_disk(sandbox.disk.as_deref())
-            .create(super::provisioner::spec(
-                &sandbox,
-                &built.tag,
-                &self.instance,
-            ))?;
+        let runtime = self.on(&sandbox)?.with_disk(sandbox.disk.as_deref());
+        if sandbox.remote() {
+            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &image)?;
+        }
+        runtime.prepare(&image, &sandbox.container)?;
+        volumes_ready(self, &sandbox)?;
+        make_mount_points(self, &sandbox, &image)?;
+        Ok(Ready {
+            sandbox,
+            runtime,
+            image,
+        })
+    }
+
+    /// Makes and starts its container. Returns whether its Claude is its
+    /// own login: as the admin's resolver says when it is made.
+    fn run(&self, ready: Ready) -> Result<bool> {
+        let Ready {
+            sandbox,
+            runtime,
+            image,
+        } = ready;
+        let own = if sandbox.remote() {
+            super::ssh_hosts::own_volumes(&runtime, &sandbox, &image)
+        } else {
+            Ok(())
+        };
+        let made = own.and_then(|()| {
+            runtime.create(super::provisioner::spec(&sandbox, &image, &self.instance))
+        });
+        if let Err(error) = made {
+            // Half made, the next create would find it and start it as it is.
+            let undone = self.owned(&sandbox).and_then(|half| match half {
+                Some(_) => runtime.remove(&sandbox.container, true),
+                None => Ok(()),
+            });
+            return Err(error.context(match undone {
+                Ok(()) => format!(
+                    "{0} has no container now, and what its volumes hold stays: \
+                     vendetta sandbox create {0} makes it",
+                    sandbox.name
+                ),
+                Err(unknown) => format!(
+                    "Whether {0} has a container now is not known ({unknown:#}), and what its \
+                     volumes hold stays: vendetta sandbox start {0} starts it if it has, and \
+                     says what makes it if not",
+                    sandbox.name
+                ),
+            }));
+        }
         if !sandbox.mounts() {
-            finish_box(self, &sandbox)?;
+            finish_box(self, &sandbox).with_context(|| {
+                format!(
+                    "{0} runs, but is not finished: vendetta sandbox start {0} finishes it",
+                    sandbox.name
+                )
+            })?;
         }
         Ok(sandbox.own_claude)
     }
+}
+
+/// What [`Sandboxes::ready`] put in place for [`Sandboxes::run`].
+struct Ready {
+    sandbox: Sandbox,
+    runtime: Runtime,
+    image: String,
 }
 
 pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
@@ -429,7 +509,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Detach { name } = command {
         return super::attached::detach(&name);
     }
-    if let Command::Runtimes = command {
+    if let Command::Runtimes { .. } = command {
         let settings = super::settings(config)?;
         let listed = super::runtimes::listed(&settings, |name| {
             super::provisioner::Runtime::named(&settings, name)
@@ -438,12 +518,12 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());
     }
-    if let Command::UpdateAll { wait, run } = command {
+    if let Command::UpdateAll { wait, run, at } = command {
         if run {
             let client = super::updates::worker().ok();
             return super::updates::run(config, client.as_ref());
         }
-        return super::updates::command(config, wait);
+        return super::updates::command(config, wait, at.as_deref());
     }
     // Needs no configuration: a pane must not end for want of one.
     if let Command::AttachPane { name, argv } = &command {
@@ -537,8 +617,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Fetch { name, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "fetched from")?;
-            let fetched = fetch(&context, &sandbox)?;
-            println!("Fetched {fetched} branches into refs/remotes/sandbox/");
+            println!("{}", fetch(&context, &sandbox)?.said());
             Ok(())
         }
         Command::Update {
@@ -552,7 +631,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::AttachPane { .. } => unreachable!(),
         Command::UpdateAll { .. }
-        | Command::Runtimes
+        | Command::Runtimes { .. }
         | Command::Project { .. }
         | Command::Attach { .. }
         | Command::Detach { .. }

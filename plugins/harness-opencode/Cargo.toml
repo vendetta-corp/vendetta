@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-harness-opencode"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "OpenCode as a Vendetta harness: launched and resumed by session, answered through its plugin"
 license = "AGPL-3.0-only"

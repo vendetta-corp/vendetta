@@ -34,7 +34,8 @@ From another tab of the project it shows the Agents tab side by side. tmux zooms
 unzooms the pane; Kitty switches the tab between its stack layout and the one before.
 
 Each terminal plugin binds the keys its `keys` table names in its terminal, and binds them again
-whenever you change it, with no restart:
+whenever you or your coordinator's [shared settings](coordinator.md#shared-settings) change it,
+with no restart:
 
 ```toml
 [plugins.terminal-tmux.keys]
@@ -52,6 +53,10 @@ chooser = "alt+s"   # and the same actions
 
 Use the same key for an action in both if you run tmux inside Kitty or over SSH from it:
 Kitty passes a key it does not handle to the tmux in front of it.
+
+An action whose key the terminal doesn't have stays unbound. When two actions have the same
+key, the lower one in the list above gets it. The worker's log names the action left out; a
+key Kitty doesn't have is only in Kitty's own log.
 
 ## tmux
 

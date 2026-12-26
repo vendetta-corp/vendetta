@@ -1,6 +1,7 @@
 //! `[workflows.NAME]`: where each workflow comes from and the owner's settings for it, and
 //! the checks a workflow's team, manager and params share with its manifest.
 
+use crate::source::Source;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -77,6 +78,11 @@ impl Configured {
         self.enabled != Some(false)
     }
 
+    /// Its repository, read.
+    pub fn source(&self) -> Option<Source> {
+        Source::parse(self.source.as_deref()?, self.git_ref.as_deref()).ok()
+    }
+
     /// Whether its text reaches `role`.
     pub fn for_role(&self, role: Role) -> bool {
         self.roles
@@ -112,7 +118,7 @@ pub fn check(name: &str, table: &Configured) -> Result<()> {
          roles, order, add, team, manager), not a source or path"
     );
     if let Some(source) = &table.source {
-        crate::source::Source::parse(source, table.git_ref.as_deref())
+        Source::parse(source, table.git_ref.as_deref())
             .map_err(|error| anyhow::anyhow!("[workflows.{name}] source: {error:#}"))?;
     } else {
         ensure!(

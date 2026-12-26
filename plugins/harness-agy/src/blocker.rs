@@ -87,6 +87,8 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
     Some(Blocker::Choice {
         question: (!question.is_empty()).then_some(question),
         options,
+        cursor: None,
+        words: None,
     })
 }
 
@@ -155,9 +157,9 @@ mod tests {
 
     fn labels(blocker: Option<Blocker>) -> (Option<String>, Vec<String>) {
         match blocker {
-            Some(Blocker::Choice { question, options }) => {
-                (question, options.into_iter().map(|o| o.label).collect())
-            }
+            Some(Blocker::Choice {
+                question, options, ..
+            }) => (question, options.into_iter().map(|o| o.label).collect()),
             other => panic!("not a choice: {other:?}"),
         }
     }

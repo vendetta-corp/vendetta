@@ -219,7 +219,7 @@ pub fn apps(settings: &Settings) -> vendetta_chat_router::service::Apps {
     vendetta_chat_router::service::Apps {
         endpoint: settings.endpoint(),
         pair,
-        starts: app_server::starts_call,
+        chats: app_server::chats_call,
     }
 }
 
@@ -318,6 +318,33 @@ mod tests {
         let table = "[plugins.app]\npublic_url = 'wss://example.invalid/v1'\n";
         let loaded = vendetta_chat_router::plugin::parse::<Settings>(table, PLUGIN).unwrap();
         assert!(loaded.settings.unwrap().secret_approvals);
+    }
+
+    /// A shared value the app's own rules refuse is left out, and the rest applies.
+    #[test]
+    fn a_shared_value_the_app_refuses_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'https://c.example'\n\
+             [plugins.app]\npublic_url = 'wss://example.invalid/v1'\n",
+        )
+        .unwrap();
+        let voice = |shared: &str| {
+            let shared = format!("[plugins.app.voice]\nmax_minutes = 5\n{shared}\n");
+            std::fs::write(dir.path().join("shared.toml"), shared).unwrap();
+            let loaded = vendetta_chat_router::plugin::load(Some(config.clone()), PLUGIN, validate);
+            let voice = loaded.unwrap().settings.unwrap().voice;
+            assert_eq!(voice.max_minutes, 5);
+            voice.calls().map(|calls| (calls.provider, calls.brain))
+        };
+        assert_eq!(voice("provider = 'Not A Service'\nbrain = 'b'"), None);
+        assert_eq!(voice("provider = 'p'"), None);
+        assert_eq!(
+            voice("provider = 'p'\nbrain = 'b'"),
+            Some(("p".into(), "b".into()))
+        );
     }
 
     #[test]

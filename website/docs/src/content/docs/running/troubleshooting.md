@@ -13,6 +13,20 @@ vendetta snapshot        # every agent as JSON, with where its state came from
 
 The worker and its plugins log to `~/.local/state/vendetta/notifications/worker.log`, which each `vendetta notify start` empties. Under systemd they log to the journal: `journalctl --user -u vendetta-notify.service`.
 
+On a Mac, launchd's services log to files only you can read:
+
+| Service | Log |
+| --- | --- |
+| Worker and its plugins | `~/.local/state/vendetta/notifications/worker.log` |
+| Scheduler | `~/.local/state/vendetta/schedules/scheduler.log` |
+| Coordinator | `~/.local/state/vendetta-coordinator/coordinator.log` |
+
+```sh
+tail -f ~/.local/state/vendetta/notifications/worker.log
+```
+
+A log that passes 4 MiB moves to the same name ending `.old`, replacing the one before.
+
 ## Agents
 
 ### How state is read
@@ -69,7 +83,7 @@ Its last turn ended on its provider refusing the login. When another session has
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
-The device lost its connection. **Retry** sends it again. Sending a "Not confirmed" one again is safe: Vendetta runs it at most once.
+The device lost its connection. **Retry** sends it again. A "Not confirmed" one runs at most once on the server it first went to. When another server has taken over, such as a worker while the coordinator is down, Retry warns you: check the chat first, as it may run twice.
 
 ## The worker
 

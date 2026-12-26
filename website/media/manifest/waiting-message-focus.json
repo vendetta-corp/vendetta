@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/waiting-message-focus-dark.png",
   "srcLight": "/media/waiting-message-focus-light.png",
-  "width": 1838,
+  "width": 1846,
   "height": 1400,
-  "alt": "A message sent while a question is open waits behind it, marked Waiting, with Cancel",
+  "alt": "A message sent while a question is open waits behind it, marked Queued, with Cancel",
   "frame": "browser"
 }

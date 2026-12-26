@@ -1,5 +1,5 @@
 // The web client against the mock endpoint: project files.
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { agentsSent, all, mock, openAbout, openApp, poll, screen, waitFor, within } from "../test/app";
 
@@ -60,6 +60,7 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await waitFor(() => expect(within(main()).queryByRole("region", { name: "Ended" })).toBeNull());
   expect($(".declared-row", card())).toBeNull();
   expect(card()).toHaveTextContent("2 to approve");
+  expect(within(declaredRow(agents(), "docs")).getByRole("img", { name: "Declared in vendetta.toml" })).toBeInTheDocument();
   await user.click(within(declaredRow(agents(), "docs")).getByRole("button", { name: "Approve" }));
   const confirm = await screen.findByRole("dialog", { name: "Approve docs?" });
   await waitFor(() => expect(texts("li", confirm)).toEqual(["Agent API docs: omp · low · in Billing lead's team"]));
@@ -74,6 +75,49 @@ test("places a declared agent no chat shows among the project's agents, in its d
   await user.click(within(schedule).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(card()).not.toHaveTextContent("to approve"));
   expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", kind: "schedule", id: "weekly-deps", hash: "billing-1" });
+});
+
+test("decides on the file it shows, on the worker that runs it, where two run one in the same folder", async () => {
+  const [trusts, starts, approved] = [agentsSent("trust_project"), agentsSent("start_declared"), agentsSent("approve_project_item")];
+  const { user, store } = await open("#/project/billing");
+  await waitFor(() => expect(store.projectFiles?.some((f) => f.folder === "/home/demo/billing")).toBe(true));
+  const billing = store.projectFiles!.find((f) => f.folder === "/home/demo/billing")!;
+  const on = (worker: string, ...ids: string[]) => ({
+    ...billing,
+    worker,
+    hash: `${worker}-1`,
+    pending: [{ kind: "workflow", id: `rules-${worker}` }],
+    agents: ids.map((id) => ({ id, state: "paused" as const, provider: "claude" })),
+  });
+  act(() => {
+    store.projectFiles = [on("arch", "invoices"), on("lab", "receipts", "backend")];
+    store.changed();
+  });
+  const agents = () => within(screen.getByRole("main", { name: "billing" })).getByRole("region", { name: "Agents" });
+  await waitFor(() => expect(declaredRow(agents(), "receipts")).toBeVisible());
+  await user.click(within(declaredRow(agents(), "receipts")).getByRole("button", { name: "Start" }));
+  await waitFor(() => expect(starts.at(-1)).toEqual({ folder: "/home/demo/billing", at: "lab", id: "receipts" }));
+  // The chat of another file's agent of that id is not this one's.
+  expect(declaredRow(agents(), "backend").querySelector("a")).toBeNull();
+  let info = await openFile(user, "~/billing on lab");
+  await user.click(within(info).getByRole("button", { name: "Approve" }));
+  const approving = await screen.findByRole("dialog", { name: "Approve rules-lab?" });
+  expect(approving).toHaveTextContent("~/billing/vendetta.toml on lab since you trusted");
+  await user.click(within(approving).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(approved.at(-1)).toEqual({ folder: "/home/demo/billing", at: "lab", kind: "workflow", id: "rules-lab", hash: "lab-1" }));
+  act(() => {
+    store.projectFiles = [on("arch", "invoices"), on("lab", "receipts")];
+    store.changed();
+  });
+  info = await openFile(user, "~/billing on lab");
+  await user.click(within(info).getByRole("button", { name: "Untrust" }));
+  const dialog = await screen.findByRole("dialog", { name: "Stop trusting billing?" });
+  expect(dialog).toHaveTextContent("It runs on lab.");
+  await user.click(within(dialog).getByRole("button", { name: "Untrust" }));
+  await waitFor(() => expect(trusts.at(-1)).toEqual({ folder: "/home/demo/billing", at: "lab", trusted: false, hash: "lab-1" }));
+  // A chat's own declaration names its file's worker too.
+  await store.startDeclared({ folder: "/home/demo/billing", worker: "arch" }, "invoices");
+  expect(starts.at(-1)).toEqual({ folder: "/home/demo/billing", at: "arch", id: "invoices" });
 });
 
 test("trusts a project's file with the hash it showed, and rereads it when the file changed since", async () => {
@@ -94,6 +138,7 @@ test("trusts a project's file with the hash it showed, and rereads it when the f
       "Agent Coach: claude · opus · medium · manages a team",
       "Agent Meal planner: codex · in Coach's team",
       "Schedule morning-plan: cron 30 7 * * * (Europe/Athens) · prompts coach",
+      "Workflow review-rules: applies to its agents",
     ]),
   );
   await user.click(within(dialog).getByRole("button", { name: "Trust project" }));
@@ -259,7 +304,7 @@ test("opens a project file's details from its line: state, agents, schedules in 
   const agents = () => within(info()).getByRole("region", { name: "Agents" });
   await waitFor(() => expect(all("li", agents())).toHaveLength(4));
   expect(must('li[data-declared="lead"]', agents())).toHaveTextContent("claude · opus · high · manages a team");
-  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting");
+  expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("Failed: kept exiting: it exited soon after starting, five times in a row");
   expect(must('li[data-declared="tests"]', agents())).toHaveTextContent("in Billing lead's team");
   const schedules = () => within(info()).getByRole("region", { name: "Schedules" });
   expect(must('li[data-schedule="nightly-review"]', schedules())).toHaveTextContent("Daily at 03:00, Europe/Athens (0 3 * * *)");
@@ -296,17 +341,23 @@ test("a declared agent says its id where its name differs, and the project's sea
   const main = within(screen.getByRole("main", { name: "billing" }));
   const found = () => all(".row", main.getByRole("region", { name: "Agents" })).map((r) => r.dataset.declared ?? norm($(".row__title", r)));
   const search = main.getByRole("searchbox", { name: "Search billing" });
+  // Each under its manager, whether a chat shows it or not.
   await user.type(search, "backend");
-  await waitFor(() => expect(found()).toEqual(["Invoice API"]));
-  // Once, though the list has it under each of its managers.
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Invoice API"]));
+  await user.clear(search);
+  await user.type(search, "docs");
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "docs"]));
+  // A manager that matches keeps its team, the one no chat shows too.
+  await user.clear(search);
+  await user.type(search, "billing lead");
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Ledger tests", "Invoice API", "docs"]));
   await store.setManagers("t17", ["t16", "t18"]);
   await user.clear(search);
   await waitFor(() => expect(found().filter((name) => name === "Invoice API")).toHaveLength(2));
   await user.type(search, "backend");
-  await waitFor(() => expect(found()).toEqual(["Invoice API"]));
-  await user.clear(search);
-  await user.type(search, "docs");
-  await waitFor(() => expect(found()).toEqual(["docs"]));
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Ledger tests", "Invoice API", "Invoice API"]));
+  // Listed under each of its managers, it counts once.
+  expect(norm($(".num", main.getByRole("region", { name: "Agents" })))).toBe("3");
 });
 
 test("a declared agent out of reach or in a stopped sandbox reads as unknown", async () => {
@@ -327,4 +378,44 @@ test("a declared agent out of reach or in a stopped sandbox reads as unknown", a
   expect(norm(must(".row__top", shown.container))).toBe("Billing leadlead");
   await mock("/fleet?vm=unreachable");
   await waitFor(() => expect(mark()).toBe("Unknown"));
+});
+
+test("a declared manager no chat shows folds its team, and stays folded as another team folds", async () => {
+  const { user, store } = await open("#/project/billing");
+  await waitFor(() => expect(store.projectFiles?.some((f) => f.folder === "/home/demo/billing")).toBe(true));
+  // One more in its file, in the team of the one no chat shows.
+  store.projectFiles = store.projectFiles!.map((f) => (f.folder === "/home/demo/billing" ? { ...f, agents: [...f.agents, { id: "faq", state: "paused" as const, provider: "claude", manager: "docs" }] } : f));
+  store.changed();
+  const main = within(screen.getByRole("main", { name: "billing" }));
+  const agents = () => main.getByRole("region", { name: "Agents" });
+  const found = () => all(".row", agents()).map((r) => r.dataset.declared ?? norm($(".row__title", r)));
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Ledger tests", "Invoice API", "docs", "faq", "Invoice export"]));
+  const fold = (name: string) => all<HTMLButtonElement>(".team-fold", agents()).find((b) => b.getAttribute("aria-label") === name)!;
+  await user.click(fold("Hide 1 agent"));
+  await waitFor(() => expect(found()).not.toContain("faq"));
+  expect(norm($(".num", agents()))).toBe("6");
+  await user.type(main.getByRole("searchbox", { name: "Search billing" }), "faq");
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "docs", "faq"]));
+  expect(fold("Hide 1 agent")).toBeDisabled();
+  store.toggleTeam("t16");
+  expect(store.foldedTeams).toEqual(["declared:/home/demo/billing#docs", "t16"]);
+});
+
+test("a project's search opens the folded team that holds the match, with nothing to fold there", async () => {
+  const { user } = await open("#/project/billing", { foldedTeams: JSON.stringify(["t16"]) });
+  const main = within(screen.getByRole("main", { name: "billing" }));
+  const agents = () => main.getByRole("region", { name: "Agents" });
+  const found = () => all(".row", agents()).map((r) => r.dataset.declared ?? norm($(".row__title", r)));
+  const counted = () => norm($("h2 .num, h3 .num, .num", agents()));
+  // Folded, it hides those no chat shows too, and says how many; the count stays.
+  await waitFor(() => expect(counted()).toBe("5"));
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Invoice export"]));
+  await waitFor(() => expect(all(".team-fold", agents()).map((b) => b.getAttribute("aria-label"))).toEqual(["Show 3 agents"]));
+  expect(all(".team-fold", agents()).filter((b) => !(b as HTMLButtonElement).disabled)).not.toHaveLength(0);
+  const search = main.getByRole("searchbox", { name: "Search billing" });
+  await user.type(search, "ledger");
+  await waitFor(() => expect(found()).toEqual(["Billing lead", "Ledger tests"]));
+  expect(all(".team-fold", agents()).filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(0);
+  await user.clear(search);
+  await waitFor(() => expect(found()).not.toContain("Ledger tests"));
 });

@@ -14,6 +14,7 @@ struct TopicRow: View, Equatable {
     @Environment(AppModel.self) private var model
     @Environment(\.rowSize) private var size
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     var topic: Topic
     var title: String
     /// How deep beneath a top-level chat: a member is indented under its manager.
@@ -49,6 +50,10 @@ struct TopicRow: View, Equatable {
         VStack(alignment: .leading, spacing: size.lineGap) {
             first(feed, look, shrunk: shrunk)
             if !shrunk {
+                // Beside the name they would leave it no room.
+                if typeSize.isAccessibilitySize, ChatMarks.any(topic) {
+                    HStack(spacing: 6) { ChatMarks(topic: topic, row: true) }.padding(.leading, words)
+                }
                 Group {
                     if feed.words.rests != true {
                         if let ask = feed.words.ask {
@@ -86,8 +91,12 @@ struct TopicRow: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
-                if topic.muted { MutedMark(topic: topic.id) }
-                if !shrunk { busy(look.mark) }
+                if shrunk || !typeSize.isAccessibilitySize {
+                    ChatMarks(topic: topic, row: true, only: marksBelow(feed, shrunk: shrunk) ? .muted : nil)
+                }
+                if !shrunk {
+                    if look.mark == .start { RowStartMark(topic: topic) } else { LookMark(mark: look.mark) }
+                }
                 Spacer(minLength: 4)
                 if !shrunk {
                     if look.unread {
@@ -109,6 +118,11 @@ struct TopicRow: View, Equatable {
         }
     }
 
+    /// On a phone what stays true of it goes under the name, where the row has that line.
+    private func marksBelow(_ feed: ChatFeed, shrunk: Bool) -> Bool {
+        sizeClass != .regular && !typeSize.isAccessibilitySize && !shrunk && !topic.master && feed.words.rests != true
+    }
+
     /// Where it runs, whole for its host; at the end who works with it, then what it changed, on a line of their
     /// own at accessibility sizes. Its manager's name stands where all of it fits, else not at all: the branch
     /// goes before it.
@@ -123,7 +137,11 @@ struct TopicRow: View, Equatable {
                 if hasEnds(feed) { ends(feed) }
             } else {
                 HStack(spacing: 8) {
-                    place.layoutPriority(1)
+                    HStack(spacing: 6) {
+                        place
+                        if marksBelow(feed, shrunk: false) { ChatMarks(topic: topic, row: true, only: .stays) }
+                    }
+                    .layoutPriority(1)
                     ViewThatFits(in: .horizontal) {
                         if let manager { Text(manager).foregroundStyle(Quiet.muted).fixedSize() }
                         Color.clear.frame(width: 0, height: 0)
@@ -164,14 +182,15 @@ struct TopicRow: View, Equatable {
     private var provider: String {
         topic.provider ?? model.historyProvider(for: topic.id) ?? ""
     }
+}
 
-    /// After the title: a small spinner while its agent starts or the owner's change is on its way,
-    /// a red warning once its start failed.
-    @ViewBuilder
-    private func busy(_ mark: RowLook.Mark?) -> some View {
+/// After a chat's name on its row and in its header: a small spinner while the owner's change is on its
+/// way, a red warning once its start failed. A row draws a start itself (`RowStartMark`).
+struct LookMark: View {
+    var mark: RowLook.Mark?
+
+    var body: some View {
         switch mark {
-        case .start:
-            RowStartMark(topic: topic)
         case .failed(let label):
             Image(systemName: "exclamationmark.triangle.fill")
                 .symbolSize(11, .semibold)
@@ -180,7 +199,7 @@ struct TopicRow: View, Equatable {
         case .busy(let label):
             Spinner(color: Quiet.muted, lineWidth: 1.5).symbolFrame(11)
                 .accessibilityLabel(label)
-        case nil:
+        case .start, nil:
             EmptyView()
         }
     }

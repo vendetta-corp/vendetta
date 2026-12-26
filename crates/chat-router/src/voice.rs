@@ -1,6 +1,7 @@
 //! Voice notes and marked sends: transcribing them off the router's thread, the input held behind them, refusals, and Retry buttons.
 
 use super::*;
+use vendetta_protocol::rpc::agents::EndedBy;
 
 pub(super) struct SpokenTarget<'a> {
     pub(super) key: &'a str,
@@ -39,6 +40,7 @@ impl Router {
     /// true when held. Button presses and the send's own second pass go.
     pub(super) fn hold_behind_spoken(&mut self, update: &Incoming) -> Result<bool> {
         if update.callback.is_some()
+            || self.is_stop_command(update)
             || update.heard_voice.is_some()
             || update
                 .marks
@@ -137,7 +139,11 @@ impl Router {
         let mut clips = Vec::with_capacity(recordings.len());
         for (kind, label, voice) in recordings {
             self.beat();
-            let audio = match self.transport.unrecorded().download_voice(&voice) {
+            let audio = self.transport.unrecorded().download_voice(&voice);
+            if audio.is_err() {
+                self.active()?;
+            }
+            let audio = match audio {
                 Ok(audio) => audio,
                 Err(error) if marked.is_some() => {
                     return self.rejected_input(
@@ -235,6 +241,12 @@ impl Router {
                 self.state.spoken.retain(|receipt| {
                     receipt.destination != update.destination || receipt.sequence != update.sequence
                 });
+                // Stopped meanwhile: it goes to no other, and nor does the rest.
+                if self.stopped(&agent.1) {
+                    self.spoken[index].held.push_front(update);
+                    result = result.and(self.end_waiting(&key));
+                    continue;
+                }
                 result = result.and(self.settle_spoken(
                     update,
                     SpokenTarget {
@@ -246,6 +258,14 @@ impl Router {
                     },
                     outcome,
                 ));
+            }
+            // Stopped since the tick began: what waits for it does not go.
+            if self.spoken[index].job.is_none() && !self.spoken[index].held.is_empty() {
+                let key = self.spoken[index].key.clone();
+                result = result.and(self.end_waiting(&key));
+                if !self.spoken.get(index).is_some_and(|send| send.key == key) {
+                    continue;
+                }
             }
             // The input that waited behind a settled send goes in order, whatever
             // became of it: at least one a tick, more while the tick has time.
@@ -293,6 +313,7 @@ impl Router {
             })
         }) {
             let receipt = self.state.spoken.remove(index);
+            self.recovered.push(receipt.destination.clone());
             let update = Incoming {
                 sequence: receipt.sequence,
                 message_id: receipt.message_id,
@@ -332,7 +353,7 @@ impl Router {
         let SpokenTarget {
             key,
             root,
-            agent,
+            mut agent,
             initial,
             kinds,
         } = target;
@@ -357,6 +378,33 @@ impl Router {
         }
         // Checked again as before, once the recordings are heard.
         let fresh = self.target(key, root);
+        // Restarted meanwhile, its conversation goes on in the new process; or
+        // the same one is listed from another worker's side now.
+        if let Ok(fresh) = &fresh
+            && fresh.process_key != agent.1
+            && (self.same_process(&fresh.process_key, &agent.1) || self.ended_by_restart(&agent.1))
+        {
+            agent = identity(fresh);
+        }
+        // A restart is ending the agent, or brings the new one, or failed to: it
+        // waits as it came, to be transcribed again once it goes.
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| topic.conversation_key == key && !topic.deleted);
+        if let Some(index) = index
+            && self.holds_behind_approval(index, &update)
+            && match &fresh {
+                Ok(fresh) => fresh.process_key == agent.1 && waiting::stopping(fresh),
+                Err(_) => {
+                    self.restarting(index)
+                        || self.control.process_gone(&agent.1).ended == Some(EndedBy::Unresumed)
+                }
+            }
+        {
+            return self.hold_for_exit(&update, key, &agent.1);
+        }
         let question = match &fresh {
             Ok(fresh) => {
                 fresh.question_pending

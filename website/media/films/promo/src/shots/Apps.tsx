@@ -147,7 +147,7 @@ const Label: React.FC<{ name: TextName; frame: number; last: boolean; wide: bool
   return (
     <div
       style={{
-        position: "absolute", left: 72, top: 408, width: wide ? 800 : 500, fontFamily: SANS, fontWeight: 500, fontSize: 96, lineHeight: 1.02, letterSpacing: "-0.03em", color: C.ink,
+        position: "absolute", left: 72, top: 408, width: wide ? 800 : 500, fontFamily: SANS, fontWeight: 640, fontSize: 96, lineHeight: 1.02, letterSpacing: "-0.03em", color: C.ink,
         opacity: Math.min(ramp(frame, at.from, at.from + 6, EASE.out), 1 - tout), transform: `translateX(${x.toFixed(2)}px)`, filter: soft > 0.2 ? `blur(${soft.toFixed(1)}px)` : undefined,
         textShadow: "0 2px 24px rgba(11,11,13,0.9)",
       }}
@@ -229,7 +229,7 @@ const AppsWide: React.FC = () => {
       <Vignette strength={0.24} />
 
       {/* The frame's own layer: the type stays while the world moves. */}
-      <div style={{ position: "absolute", left: 72, top: 84, width: 520, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
+      <div style={{ position: "absolute", left: 72, top: 84, width: 520, fontFamily: SANS, fontWeight: 640, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.034em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
         {words.map((word, i) => {
           const t = ramp(frame, head.from + i * 2, head.from + i * 2 + 12);
           return (
@@ -311,7 +311,7 @@ const TallLabel: React.FC<{ name: TextName; frame: number; last: boolean }> = ({
   return (
     <div
       style={{
-        position: "absolute", left: 64, bottom: 62, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: TEXT[name].text.length > 14 ? 86 : 104, lineHeight: 1.02, letterSpacing: "-0.03em", color: C.ink,
+        position: "absolute", left: 64, bottom: 62, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 640, fontSize: TEXT[name].text.length > 14 ? 86 : 104, lineHeight: 1.02, letterSpacing: "-0.03em", color: C.ink,
         opacity: Math.min(ramp(frame, at.from, at.from + 6, EASE.out), 1 - tout), transform: `translateX(${x.toFixed(2)}px)`, filter: soft > 0.2 ? `blur(${soft.toFixed(1)}px)` : undefined,
         textShadow: "0 2px 24px rgba(11,11,13,0.9)",
       }}
@@ -389,7 +389,7 @@ const AppsTall: React.FC = () => {
 
       <Vignette strength={0.24} />
 
-      <div style={{ position: "absolute", left: 64, top: 66, width: 760, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
+      <div style={{ position: "absolute", left: 64, top: 66, width: 760, fontFamily: SANS, fontWeight: 640, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.034em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
         {words.map((word, i) => {
           const t = ramp(frame, head.from + i * 2, head.from + i * 2 + 12);
           return (

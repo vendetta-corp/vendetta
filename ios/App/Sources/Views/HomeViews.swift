@@ -10,23 +10,28 @@ struct HistoryList: View {
     var query: String
     @State private var resuming: HistoryEntry?
     @State private var deleting: AgentDeletion?
-    /// The unmuted on top; the muted below, as the owner cares less how they go. Nil until worked out.
-    @State private var sections: HistorySections?
+    @State private var worked = WorkedOut<From, (HistorySections, projects: [String])>()
 
-    /// What the sections are worked out from: again when any changes, never while drawing.
+    /// What the sections are worked out from.
     private struct From: Equatable {
-        var history: [HistoryEntry], listing: Listing, resuming: Set<String>, query: String
+        var history: [HistoryEntry], chats: Listing.Shown, resuming: Set<String>, query: String
     }
 
     var body: some View {
-        let live = sections?.live ?? [], exited = sections?.ended ?? [], muted = sections?.muted ?? []
-        let projects = Array(Set((live + muted.filter { !$0.exited }).map(\.project))).sorted()
+        // The unmuted on top; the muted below, as the owner cares less how they go.
+        let (sections, projects) = worked(
+            From(history: model.history, chats: model.listing.shown, resuming: model.resumingConversations, query: query)
+        ) {
+            let sections = model.historySections($0.query)
+            return (sections, Set((sections.live + sections.muted.filter { !$0.exited }).map(\.project)).sorted())
+        }
+        let live = sections.live, exited = sections.ended, muted = sections.muted
         List {
             if !model.historyLoaded && model.history.isEmpty {
                 Section { ForEach(0..<5, id: \.self) { _ in SkeletonRow() } }.quietListRows()
             } else if let error = model.historyError, model.history.isEmpty {
                 EmptyState("History unavailable", error).aloneInScroll().quietListRows()
-            } else if let sections, sections.isEmpty, !model.history.isEmpty {
+            } else if sections.isEmpty, !model.history.isEmpty {
                 EmptyState("No matches", "Nothing in history matches “\(query)”.").aloneInScroll().quietListRows()
             } else if model.history.isEmpty {
                 EmptyState("No history yet", "Conversations appear here once Vendetta sees them.").aloneInScroll().quietListRows()
@@ -51,9 +56,6 @@ struct HistoryList: View {
         .listSectionSpacing(0)
         .environment(\.defaultMinListHeaderHeight, 0)
         .environment(\.defaultMinListRowHeight, 0)
-        .onChange(of: From(history: model.history, listing: model.listing, resuming: model.resumingConversations, query: query), initial: true) {
-            sections = model.historySections(query)
-        }
         .refreshable {
             await model.refreshHistory()
         }
@@ -73,7 +75,7 @@ struct HistoryList: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         } message: {
-            Text(model.resumeWording(resuming?.project))
+            Text(model.resumeWording(resuming?.projectTitle))
         }
         .confirmationDialog(
             deleting.map { AgentDeletion.question([$0]) } ?? "",
@@ -399,6 +401,7 @@ struct NewAgentSheet: View {
         if form.project != nil {
             Section {
                 HostRow(form: form) { pickingPlace = true }.disabled(starting != nil)
+                RunNameField(form: $form, row: true).disabled(starting != nil)
             } header: {
                 ListLabel("Host")
             }
@@ -487,16 +490,14 @@ struct NewAgentSheet: View {
     @ViewBuilder
     private var projectSection: some View {
         let managing = kind == .manager
-        let state = model.listing
-        let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
-            .mapValues(\.count)
+        let live = model.listing.roll.live
         let found: [ProjectSession] = {
             let found = search.found
             // From a project: that one alone, unless the owner looks further.
-            if !otherProjects, query.isEmpty, let project, let named = found.first(where: { $0.name == project }) {
+            if !otherProjects, query.isEmpty, let project, let named = found.first(where: { $0.title == project }) {
                 return [named]
             }
-            guard query.isEmpty, let project, let named = found.firstIndex(where: { $0.name == project }) else { return found }
+            guard query.isEmpty, let project, let named = found.firstIndex(where: { $0.title == project }) else { return found }
             var ordered = found
             ordered.insert(ordered.remove(at: named), at: 0)
             return ordered
@@ -549,14 +550,14 @@ struct NewAgentSheet: View {
                                 .lineLimit(refused == nil ? 1 : nil)
                         }
                         Spacer(minLength: 4)
-                        if let count = live[session.name], count > 0 {
+                        if let count = live[session.title], count > 0 {
                             Text(count == 1 ? "1 agent" : "\(count) agents")
                                 .font(Quiet.Fonts.time)
                                 .foregroundStyle(Quiet.ink2)
                         }
                         if starting == session.id && !managing {
                             ProgressView()
-                        } else if here && !managing && session.name == project && !session.offersPlaces && refused == nil {
+                        } else if here && !managing && session.title == project && !session.offersPlaces && refused == nil {
                             Text("Start").font(Quiet.Fonts.rowTitleUnread).foregroundStyle(Quiet.ink)
                         } else if chosen {
                             Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Quiet.ink)
@@ -821,7 +822,7 @@ struct TeamChoicesSheet: View {
             List {
                 if editor.saved != nil, let options = model.launchOptions {
                     // Its project's workflows decide Default.
-                    let project = model.state.topics[topic]?.group.flatMap { model.state.groups[$0]?.name }
+                    let project = model.state.topics[topic]?.group.flatMap { model.state.groups[$0] }.flatMap { $0.sharedBy == nil ? $0.name : nil }
                     ForEach(options.providers, id: \.provider) { choices in
                         provider(
                             choices, team: options.team(choices, in: project),
@@ -934,6 +935,33 @@ struct TeamChoicesSheet: View {
     }
 }
 
+/// What a screen shows of all the chats, worked out again only when what it is asked from changed,
+/// however often the screen draws: a letter typed, a sheet's button or a count goes through no chat.
+@MainActor
+final class WorkedOut<Asked: Equatable, Found> {
+    private var last: (asked: Asked, found: Found)?
+
+    func callAsFunction(_ asked: Asked, _ work: (Asked) -> Found) -> Found {
+        if let last, last.asked == asked { return last.found }
+        let found = work(asked)
+        last = (asked, found)
+        return found
+    }
+}
+
+/// What a searchable list of agents is worked out from.
+struct ChatsAsked: Equatable {
+    var chats: Listing.Shown
+    var query: String
+
+    var listing: Listing { chats.listing }
+
+    /// The agents that match, as the chat list orders them, but `left`.
+    func agents(exited: Bool = true, but left: Set<String> = []) -> [Topic] {
+        listing.tree(filter: query, exited: exited).sections.flatMap(\.topics).filter { !left.contains($0.id) }
+    }
+}
+
 /// Chooses the agent to manage the chosen ones: any but the Master, one of
 /// them, or one in their teams at any depth, which would make a cycle. The
 /// one chosen becomes a manager if it is not one; a member becomes a sub-manager.
@@ -945,14 +973,15 @@ struct ManagerPicker: View {
     var done: () -> Void
     @State private var query = ""
     @State private var assigning: String?
+    /// Those who can manage them: managers, and others.
+    @State private var worked = WorkedOut<ChatsAsked, (managers: [Topic], others: [Topic])>()
 
     var body: some View {
         let state = model.listing
-        let joining = Set(members)
-        let candidates = state.tree(filter: query).sections.flatMap(\.topics)
-            .filter { candidate in !joining.contains(candidate.id) && !joining.contains { state.under(candidate.id, $0) } }
-        let managers = candidates.filter(\.manager)
-        let others = candidates.filter { !$0.manager }
+        let (managers, others) = worked(ChatsAsked(chats: state.shown, query: query)) { asked in
+            let candidates = asked.agents(but: state.roll.beneath(members).union(members))
+            return (candidates.filter(\.manager), candidates.filter { !$0.manager })
+        }
         let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
         NavigationStack {
             List {
@@ -973,7 +1002,7 @@ struct ManagerPicker: View {
                     }
                     .quietFormRows()
                 }
-                if candidates.isEmpty {
+                if managers.isEmpty && others.isEmpty {
                     EmptyState(
                         searched ? "No matches" : "No agent can manage them",
                         searched ? "No agent that can manage them matches “\(query)”." : "The Master and agents in their teams can't manage them.",
@@ -994,8 +1023,7 @@ struct ManagerPicker: View {
     }
 
     private func row(_ topic: Topic) -> some View {
-        let state = model.listing
-        let team = state.topics.values.filter { $0.managers.contains(topic.id) }.count
+        let team = model.listing.roll.members[topic.id]?.count ?? 0
         return Button {
             assigning = topic.id
             Task {
@@ -1060,14 +1088,17 @@ struct ManagersSheet: View {
     @State private var chosen: [String]?
     @State private var query = ""
     @State private var saving = false
+    /// The other agents that can manage it.
+    @State private var worked = WorkedOut<ChatsAsked, [Topic]>()
 
     var body: some View {
         let state = model.listing
         let current = state.topics[topic]?.managers ?? []
         let picked = chosen ?? current
         let theirs = current.compactMap { state.topics[$0] }
-        let others = state.tree(filter: query).sections.flatMap(\.topics)
-            .filter { $0.id != topic && !$0.master && !current.contains($0.id) && !state.under($0.id, topic) }
+        let others = worked(ChatsAsked(chats: state.shown, query: query)) {
+            $0.agents(but: state.roll.beneath([topic]).union([topic]).union(current)).filter { !$0.master }
+        }
         let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
         NavigationStack {
             List {

@@ -8,9 +8,10 @@
 //! stage sets; `exec` joins its namespaces. Limits, networks,
 //! users, and ownership are not modelled: those stay with the real runtimes'
 //! tests. Every `VENDETTA_TEST_*` variable the core runs it with reaches the
-//! sandbox, so a test's timers apply inside too.
+//! sandbox, so a test's timers apply inside too. It makes runs too (`runs.rs`).
 
 mod image;
+mod runs;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,13 +27,15 @@ use std::{
 };
 use vendetta_provision::{
     Argv, Bind, Call, Container, Description, Endpoint, ImageUser, Provisioner, Request, Spec,
-    Stats, Status, VolumeInfo, bounded,
+    Stats, Status, VolumeInfo, bounded, ended::Ended,
 };
 
 /// The variable naming the scratch folder; else `XDG_STATE_HOME`'s
 /// `vendetta-provision-fake`.
 const ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_ROOT";
 const BWRAP: &str = "bwrap";
+/// Set, there is no room for one more container, as on a full disk.
+const FULL_ENV: &str = "VENDETTA_PROVISION_FAKE_FULL";
 
 struct FakeRunOnce<'a> {
     image: &'a str,
@@ -150,7 +153,17 @@ impl Fake {
         }))
     }
 
+    /// Fails where the disk is full, so nothing can be made.
+    fn has_room(&self) -> Result<()> {
+        ensure!(
+            std::env::var_os(FULL_ENV).is_none(),
+            "creating container storage: no space left on device"
+        );
+        Ok(())
+    }
+
     fn create(&self, spec: Spec) -> Result<()> {
+        self.has_room()?;
         let folder = self.container(&spec.name);
         ensure!(
             !folder.join("made.json").exists(),
@@ -481,6 +494,7 @@ impl Fake {
             root,
             deadline,
         } = run;
+        self.has_room()?;
         let found =
             image::find(self, image)?.with_context(|| format!("{image}: image not known"))?;
         let scratch = self.root.join("runs").join(std::process::id().to_string());
@@ -509,12 +523,15 @@ impl Fake {
             as_root(&mut env);
         }
         environment(&mut command, &env);
+        let ended = Ended::new();
+        let mut run = vec![entrypoint.to_owned()];
+        run.extend_from_slice(args);
         command
-            .args(["--", "/bin/sh", "-c", ONCE, "sh", entrypoint])
-            .args(args);
+            .args(["--", "/bin/sh", "-c", ONCE, "sh"])
+            .args(ended.wrap(&run));
         let ran = bounded(command, deadline);
         let _ = remove_tree(&scratch);
-        ran
+        ended.read(ran?)
     }
 
     fn stats(&self, running: &[String], sized: &[String]) -> HashMap<String, Stats> {
@@ -588,6 +605,10 @@ exit $code
 "#;
 
 impl Provisioner for Fake {
+    fn host(&self, call: vendetta_provision::host::HostCall) -> Result<Value> {
+        runs::call(self, call.request)
+    }
+
     fn call(&self, call: Call) -> Result<Value> {
         let deadline = call.deadline();
         let null = || Value::Null;
@@ -611,6 +632,20 @@ impl Provisioner for Fake {
                     }
                 }
                 json!(found)
+            }
+            Request::Prepare { image, .. } => {
+                self.run_once(FakeRunOnce {
+                    image: &image,
+                    entrypoint: "/bin/sh",
+                    args: &["-c".into(), "exit 0".into()],
+                    binds: &[],
+                    volumes: &[],
+                    network: false,
+                    root: false,
+                    deadline,
+                })?
+                .checked("Trying the image")?;
+                null()
             }
             Request::Create { spec } => {
                 self.create(spec)?;
@@ -686,10 +721,12 @@ impl Provisioner for Fake {
                 command,
             } => {
                 let root = user.as_deref() == Some("root");
+                let ended = Ended::new();
+                let command = ended.wrap(&command);
                 let argv = self.enter_command(&name, root, workdir.as_deref(), None, &command);
                 let mut process = Command::new(&argv[0]);
                 process.args(&argv[1..]);
-                json!(bounded(process, deadline)?)
+                json!(ended.read(bounded(process, deadline)?)?)
             }
             Request::ExecCommand {
                 name,

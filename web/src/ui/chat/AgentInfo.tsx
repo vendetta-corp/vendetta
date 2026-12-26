@@ -8,7 +8,7 @@ import * as chat from "../../kit/chatState";
 import { shortPath } from "../../kit/launch";
 import { chatNotes, permissionModeLabel } from "../../kit/rust";
 import { type Topic, sandboxDown, stateLabel } from "../../kit/models";
-import { placeOfChat, placeView } from "../../kit/places";
+import { placeOfChat, placeViews } from "../../kit/places";
 import { outOfReach } from "../../kit/rowLook";
 import { groupTitle } from "../../kit/sharing";
 import { managersOf, teamOrder } from "../../kit/teams";
@@ -65,6 +65,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
   const { id } = info.worker!;
   const name = useApp((s) => s.workerNameOf(info.worker));
   const icon = useApp((s) => s.listedWorkerIconOf(id));
+  const run = useApp((s) => s.runOf(id));
   const os = useApp((s) => osName(s.workerList.find((w) => w.id === id)?.os));
   const project = useApp((s) => (info.group && !info.shared ? s.state.groups[info.group]?.name : undefined));
   const record = useApp((s) => (project ? s.projectRecord(project) : undefined));
@@ -78,13 +79,13 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
     const agents = Object.values(store.state.topics)
       .filter((t) => t.worker?.id === id && t.id !== topic && t.state !== "exited")
       .sort((a, b) => chat.activity(store.state, b) - chat.activity(store.state, a));
-    const view = here && placeView(here, project, !!record?.chats);
+    const view = here && record && placeViews(record).find((v) => v.place === here.place);
     const refused = view && !view.starts ? view.status : undefined;
     const where = view?.sandbox_name ? `${name}, sandbox ${view.sandbox_name}` : name;
     return [
       ...(here && !away ? [{ label: `New ${project} agent on ${where}`, icon: <Plus size={15} />, disabled: !!refused, detail: refused, onSelect: () => setStarting(true) }] : []),
       ...(here && !away && agents.length ? [separator] : []),
-      ...agents.map((t): MenuItem => ({ label: t.master ? "Master" : t.title, icon: <TopicGlyph topic={t} size={14} />, detail: t.group ? store.state.groups[t.group]?.name : undefined, onSelect: () => store.show({ kind: "topic", topic: t.id }) })),
+      ...agents.map((t): MenuItem => ({ label: t.master ? "Master" : t.title, icon: <TopicGlyph topic={t} size={14} />, detail: t.group && store.state.groups[t.group] ? groupTitle(store.state.groups[t.group]) : undefined, onSelect: () => store.show({ kind: "topic", topic: t.id }) })),
       ...(!agents.length && (!here || away) ? [{ label: `Nothing else runs on ${name}`, disabled: true }] : []),
     ];
   };
@@ -101,7 +102,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
         aria-haspopup="menu"
         title={`What runs on ${name}`}
       >
-        {icon && <WorkerGlyph icon={icon} size={14} />}
+        {icon && <WorkerGlyph icon={icon} run={run} size={14} />}
         {name}
         <ChevronDown size={13} aria-hidden />
       </button>
@@ -199,7 +200,8 @@ function Runs({ topic, info, provider }: { topic: string; info: Topic; provider?
               {info.staleBuild && <UpdateNote topic={info} />}
             </Row>
           )}
-          <Row label="Model">{facts?.supported ? <ModelPicks topic={topic} info={facts} reread={() => void refresh()} /> : facts || error ? <span className="about__aside">{error ?? "Not recorded"}</span> : <Spinner size={13} label="Reading the agent's records" />}</Row>
+          {/* Starting, or failed to: it has no records yet, and its state above says so. */}
+          {!info.start && <Row label="Model">{facts?.supported ? <ModelPicks topic={topic} info={facts} reread={() => void refresh()} /> : facts || error ? <span className="about__aside">{error ?? "Not recorded"}</span> : <Spinner size={13} label="Reading the agent's records" />}</Row>}
           {info.permissionMode && <Row label="Permissions">{permissionModeLabel(info.permissionMode) ?? info.permissionMode}</Row>}
           {context && (
             <Row label="Context">

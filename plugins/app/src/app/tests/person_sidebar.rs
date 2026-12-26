@@ -98,6 +98,7 @@ fn running(state: &mut State, topic: &str) {
             state: TopicState::Idle,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         },
     )]);
     state.set_live_states(&live);
@@ -144,7 +145,7 @@ fn a_person_s_sidebar_lists_one_master_chats_and_the_shared_project() {
         sections,
         [
             (vendetta_protocol::CHATS.to_owned(), Vec::new()),
-            ("atlas-sandbox".to_owned(), starts),
+            ("atlas-sandbox · Ana".to_owned(), starts),
         ],
         "{snapshot}"
     );
@@ -194,7 +195,7 @@ fn a_person_s_file_from_before_lists_chats_as_chats() {
     let (top, sections) = drawn(&state.snapshot_json()["list"]);
     assert_eq!(top, Value::Null);
     let titles: Vec<&str> = sections.iter().map(|(title, _)| title.as_str()).collect();
-    assert_eq!(titles, [vendetta_protocol::CHATS, "atlas-sandbox"]);
+    assert_eq!(titles, [vendetta_protocol::CHATS, "atlas-sandbox · Ana"]);
     assert_eq!(sections[0].1.len(), 2);
 }
 

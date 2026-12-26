@@ -22,6 +22,10 @@ impl Router {
         let index = target.index;
         let ordinary_prompt = target.ordinary_prompt;
         let restore_prompt = ordinary_prompt && self.state.topics[index].session_known;
+        if restore_prompt && initial.is_none() && self.restarting(index) {
+            let process = self.state.topics[index].process_key.clone();
+            return done(self.hold_for_exit(update, &key, &process));
+        }
         let agent =
             if restore_prompt {
                 match self.prompt_target(
@@ -184,10 +188,26 @@ impl Router {
             self.state.notices.pop();
             return done(self.save());
         }
+        // A Stop or restart from elsewhere is ending it: nothing reaches it now.
+        if waiting::stopping(&current) && initial.is_none() {
+            // Held, a reset would go as a prompt.
+            let message = command != Some("/stop")
+                && !commands::new_command(text)
+                && self.holds_behind_approval(index, update);
+            // The process a restart brings takes any message.
+            let restarted = self.control.process_gone(&current.process_key).ended
+                == Some(vendetta_protocol::rpc::agents::EndedBy::Restarted);
+            let restores = if message && restarted {
+                Ok(())
+            } else {
+                self.restores(index, message && ordinary_prompt, queue && !root)
+            };
+            return done(self.input_while_stopping(update, &current, restores));
+        }
         if current.state == AgentState::Approval {
             if command == Some("/stop") {
                 // It ends no turn here, but drops what waits, as with a dialog.
-                if let Some(dropped) = self.drop_held(&key)? {
+                if let Some(dropped) = self.drop_waiting(&key)? {
                     return done(self.notice(
                         &update.destination,
                         &format!(
@@ -211,11 +231,12 @@ impl Router {
             if current.state != AgentState::Running {
                 // Nothing else drops what a terminal holds in a chat with no
                 // Cancel on its messages.
-                let dropped = if self.terminal_holds(&key) {
-                    self.drop_held(&key)?
-                } else {
-                    None
-                };
+                let dropped =
+                    if self.terminal_holds(&key) || self.spoken_pending(&update.destination) {
+                        self.drop_waiting(&key)?
+                    } else {
+                        None
+                    };
                 let idle = "Agent is not running; no interrupt was sent.";
                 return done(self.notice(
                     &update.destination,
@@ -233,12 +254,15 @@ impl Router {
                 ));
             }
             let waits = match self.held_prompts.get(&key).map_or(0, |held| held.len()) {
+                _ if self.spoken_pending(&update.destination) => {
+                    " What you sent by voice is still transcribed and then goes; /stop once the agent is idle drops it."
+                }
                 held if held == 0 || !self.terminal_holds(&key) => "",
                 1 => {
-                    " Your message still waits for the dialog in its terminal; /stop once the agent is idle drops it."
+                    " Your message still waits for its terminal; /stop once the agent is idle drops it."
                 }
                 _ => {
-                    " Your messages still wait for the dialog in its terminal; /stop once the agent is idle drops them."
+                    " Your messages still wait for its terminal; /stop once the agent is idle drops them."
                 }
             };
             return done(self.notice(
@@ -247,15 +271,11 @@ impl Router {
             ));
         }
         if slash {
-            let question = if current.question_pending {
-                true
-            } else {
-                let inspection = self.question_state(&current);
-                self.input_preflight(update, inspection)?.question.is_some()
-            };
-            // A queued prompt is typed, but waits behind a card of the terminal
-            // as a message does.
-            if question && queue && self.dialogs.contains_key(&key) {
+            self.back_from_left(&key, update);
+            let pending = self.sync_question(index, &current, false);
+            let question = self.input_preflight(update, pending)? || current.question_pending;
+            // What is typed waits behind a card of the terminal, as a message does.
+            if question && self.dialogs.contains_key(&key) {
                 return done(self.hold_behind_question(update, &current));
             }
             if question {
@@ -272,6 +292,10 @@ impl Router {
             if current.question_pending
                 || (inspection.question.is_some() && !self.goes_past_card(&current, update))
             {
+                // One opened as what waited was tried again: it waits on.
+                if self.retries(&key, update) {
+                    return done(self.hold_behind_question(update, &current));
+                }
                 self.rejected_input(update, Refusal::QuestionOpen, "A provider question is active. The first message was not submitted; resolve it in the terminal.")?;
                 return done(self.reshow_question(index, &current, &update.destination));
             }

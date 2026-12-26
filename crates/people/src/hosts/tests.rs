@@ -70,6 +70,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
         tags: Vec::new(),
         worker_id: Some("w1".into()),
         created_ms: 1,
+        ending: false,
     };
     let info = HostInfo {
         status: Status::Running,
@@ -84,6 +85,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
         id: "w1".into(),
         name: "lab".into(),
         linked: true,
+        unlinked_ms: 0,
     }];
     let listed = entry("lab", &made, Some(&info), &workers, false);
     assert_eq!((listed.state.as_str(), listed.linked), ("running", true));
@@ -145,6 +147,7 @@ fn made_vm() -> made::Made {
         tags: vec!["gpu".into()],
         worker_id: None,
         created_ms: 0,
+        ending: false,
     }
 }
 
@@ -209,23 +212,37 @@ fn a_failed_create_keeps_no_record_and_no_code_in_its_error() {
 
 #[test]
 fn destroy_is_refused_naming_the_running_agents() {
-    let refused = refuse_busy_with("lab", &["fix the build".into(), "claude".into()])
+    let refused = refuse_busy_with("lab", false, &["fix the build".into(), "claude".into()])
         .unwrap_err()
         .to_string();
     assert_eq!(
         refused,
-        "host_busy: agents run on lab: fix the build, claude. Stop them first"
+        "host_busy: agents run on lab: fix the build, claude. Stop them first, or the \
+         whole host: `vendetta host stop lab`"
     );
-    refuse_busy_with("lab", &[]).unwrap();
+    refuse_busy_with("lab", false, &[]).unwrap();
+    // A run is never stopped.
+    let refused = refuse_busy_with("svc-x", true, &["claude".into()]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "host_busy: agents run on svc-x: claude. Stop them first, or cancel it at its \
+         service: it is removed within about two minutes"
+    );
 }
 
+/// At one address, whatever network this host is on when the VM is made or
+/// started again.
 #[test]
-fn a_coordinator_on_this_host_is_reached_through_the_vms_gateway() {
-    let gateway = Some(std::net::Ipv4Addr::new(192, 168, 1, 1));
+fn a_coordinator_on_this_host_is_reached_at_an_address_of_its_own() {
     // Only a coordinator on this host's loopback gives the VM a way there.
     for (url, expected, loopback) in [
-        ("http://127.0.0.1:8787", "http://192.168.1.1:8787", true),
-        ("http://localhost:8787/x", "http://192.168.1.1:8787/x", true),
+        ("http://127.0.0.1:8787", "http://169.254.86.1:8787", true),
+        (
+            "http://localhost:8787/x",
+            "http://169.254.86.1:8787/x",
+            true,
+        ),
+        ("http://localhost", "http://169.254.86.1", true),
         (
             "https://box.example.ts.net",
             "https://box.example.ts.net",
@@ -234,32 +251,14 @@ fn a_coordinator_on_this_host_is_reached_through_the_vms_gateway() {
         ("http://10.0.0.5:8787", "http://10.0.0.5:8787", false),
     ] {
         assert_eq!(
-            super::guest_url(url, gateway).unwrap(),
+            super::guest_url(url).unwrap(),
             (expected.to_owned(), loopback),
             "{url}"
         );
     }
-    // passt takes the IPv4 gateway to 127.0.0.1 only.
-    let six = super::guest_url("http://[::1]:8787", gateway).unwrap_err();
+    // That address leads to 127.0.0.1 only.
+    let six = super::guest_url("http://[::1]:8787").unwrap_err();
     assert!(six.to_string().contains("127.0.0.1"), "{six}");
-    let none = super::guest_url("http://127.0.0.1:8787", None).unwrap_err();
-    assert!(
-        none.to_string().starts_with("host_needs_coordinator"),
-        "{none}"
-    );
-    let routes = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
-                  wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n\
-                  wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
-    let expected = if cfg!(target_endian = "little") {
-        std::net::Ipv4Addr::new(192, 168, 1, 1)
-    } else {
-        std::net::Ipv4Addr::new(1, 1, 168, 192)
-    };
-    assert_eq!(super::default_gateway(routes), Some(expected));
-    assert_eq!(
-        super::default_gateway("Iface\tDestination\tGateway\n"),
-        None
-    );
 }
 
 #[test]

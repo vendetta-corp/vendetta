@@ -82,7 +82,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
         Layout::Tree => None,
     };
     // Where each runs (#381), which the search matches too.
-    let read: Vec<(&Topic, String, &str)> = state
+    let read: Vec<(&Topic, String, String)> = state
         .topics
         .values()
         .map(|t| {
@@ -95,7 +95,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
                 .group
                 .as_ref()
                 .and_then(|id| state.groups.get(id))
-                .map_or("Other", |g| g.name.as_str());
+                .map_or("Other".to_owned(), |g| g.title());
             (t, place, group)
         })
         .collect();
@@ -148,11 +148,9 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
     }
     let projects_only = filter.layout == Layout::Projects && project.is_none();
     for section in list.sections {
-        // The title as given; a shared one's sharer is a mark beside it.
-        let title = section.title;
         rows.push(Row::Section {
             id: section.id,
-            title,
+            title: section.title,
         });
         if projects_only {
             continue;
@@ -385,15 +383,15 @@ pub(crate) fn chat_line(
     (Line::from(spans), flexible)
 }
 
-/// A chat's worker at a glance, as the apps draw its icon: the built-in
-/// icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
+/// A chat's worker at a glance, as the apps draw its icon: a run's mark, the
+/// built-in icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
 /// worker's name cut short. None off a coordinator.
 pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Option<String> {
-    let icon = model.worker_icon(topic)?;
-    Some(match icons.worker(&icon) {
-        Some(glyph) => glyph.to_owned(),
+    let place = model.place(topic);
+    let name = place.host.as_deref()?;
+    Some(match model.mark(&place, icons) {
+        Some(glyph) => glyph,
         None => {
-            let name = topic.worker.as_ref().map_or("", |w| w.name.as_str());
             let short: String = name.chars().take(WORKER_TAG).collect();
             if short.chars().count() < name.chars().count() {
                 format!("{short}…")
@@ -547,17 +545,18 @@ pub(crate) fn draw(
         .iter()
         .map(|row| match row {
             Row::Section { id, title } => {
-                let mut spans = vec![Span::styled(
-                    title.clone(),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                )];
-                if let Some(by) = model
+                // A shared one's sharer is a mark beside its name.
+                let shared = model
                     .chat
                     .state
                     .groups
                     .get(id)
-                    .and_then(|group| group.shared_by.as_ref())
-                {
+                    .and_then(|group| Some((&group.name, group.shared_by.as_ref()?)));
+                let mut spans = vec![Span::styled(
+                    shared.map_or(title, |(name, _)| name).clone(),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                )];
+                if let Some((_, by)) = shared {
                     spans.push(Span::styled(
                         format!(" {} {by}", icons.get(Icon::Received)),
                         Style::default().fg(MUTED),

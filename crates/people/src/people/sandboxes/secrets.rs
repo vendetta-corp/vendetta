@@ -12,11 +12,14 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
+use vendetta_protocol::Event;
+use vendetta_protocol::rpc::plugins::HOST_COMMAND_TIME;
 use vendetta_protocol::secrets::{
     AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_ASK, SECRET_CALLER, SECRET_GRANTS,
     SECRET_REQUEST, SECRET_REVEAL, SECRET_REVOKE, SECRET_SAVE, SECRET_SAVE_CHECK, SECRET_SEARCH,
     SECRET_STATUS,
 };
+use vendetta_secrets::Handing;
 
 /// What a sandbox's agents call; the owner's methods, `secret_config`, and
 /// `secret_confirm` (a sandbox's config is not the owner's)
@@ -68,6 +71,14 @@ fn wait_of(method: &str, params: &Value) -> Duration {
     Duration::from_millis(owner) + SLACK
 }
 
+/// How long the sandbox waits for the answer to a call its host took.
+pub(crate) fn patience(payload: &Value) -> Duration {
+    match payload["secret"].as_str() {
+        Some(method) => wait_of(method, &payload["args"]),
+        None => HOST_COMMAND_TIME,
+    }
+}
+
 struct Waiting;
 
 impl Waiting {
@@ -107,20 +118,24 @@ fn payload(method: &str, params: Value, caller: &Value) -> Result<Value> {
 }
 
 /// Inside a sandbox: hands an agent's call to the host and waits for its
-/// answer. `announce` publishes the `host_call` event for the call's number.
+/// answer, or until `gone`: its caller hung up, which ends the call there too.
+/// `announce` publishes the `host_call` and `host_call_ended` events.
 pub fn forward(
     method: &str,
     params: Value,
     caller: &Value,
-    announce: impl FnOnce(u64),
+    gone: &AtomicBool,
+    announce: impl Fn(&Event),
 ) -> Result<Value> {
     let wait = wait_of(method, &params);
     let payload = payload(method, params, caller)?;
     let _waiting = Waiting::take()
         .context("host_busy: too many secret calls wait for the host; try again shortly")?;
     let (call, answer) = host_calls::begin(payload)?;
-    announce(call);
-    host_calls::wait_for(call, &answer, wait)
+    announce(&Event::HostCall { call });
+    host_calls::wait_while(call, &answer, wait, gone, || {
+        announce(&Event::HostCallEnded { call });
+    })
 }
 
 /// Whether a call the host's link took is a secret call.
@@ -128,11 +143,16 @@ pub(crate) fn is_secret(payload: &Value) -> bool {
     payload.get("secret").is_some()
 }
 
+/// Whether it hands over values to save.
+pub(crate) fn is_save(payload: &Value) -> bool {
+    payload["secret"] == SECRET_SAVE
+}
+
 /// On the host: one of a sandbox's agents' secret calls, decided for its
 /// sandbox-wrapped key. Everything but the agent's own key is the sandbox's
 /// word and is not trusted: the core finds the agent's title and project in
 /// the host's own listing.
-pub fn serve(sandbox: &str, payload: &Value, stop: &AtomicBool) -> Result<Value> {
+pub fn serve(sandbox: &str, payload: &Value, stop: &AtomicBool) -> Result<Handing<'static>> {
     let method = payload["secret"].as_str().unwrap_or_default();
     ensure!(
         AGENT_METHODS.contains(&method),
@@ -148,14 +168,19 @@ pub fn serve(sandbox: &str, payload: &Value, stop: &AtomicBool) -> Result<Value>
             running_agent(sandbox, key).is_some(),
             "secrets_denied: not one of the sandbox's running agents"
         );
-        return vendetta_secrets::methods::serve_caller(
+        return Ok(Handing::plain(vendetta_secrets::methods::serve_caller(
             crate::secrets::worker(),
             &payload["args"],
             &wrapped,
-        );
+        )));
     }
     let agent = agent_ref(sandbox, key, wrapped, &listed(sandbox));
-    crate::people::secrets::seam::serve_agent(method, payload["args"].clone(), agent, stop)
+    Ok(crate::people::secrets::seam::serve_agent(
+        method,
+        payload["args"].clone(),
+        agent,
+        stop,
+    ))
 }
 
 /// The agents a sandbox's link lists now.
@@ -211,6 +236,7 @@ fn agent_ref(sandbox: &str, key: &str, wrapped: String, listed: &[Value]) -> Age
         project: Some(sandbox.to_owned()),
         sandbox: Some(sandbox.to_owned()),
         person: None,
+        worker: None,
     }
 }
 
@@ -264,7 +290,8 @@ mod tests {
         assert_eq!(made["secret"], SECRET_CALLER);
         // No link lists the agent: the host signs nothing.
         let error = serve("groceries", &made, &AtomicBool::new(false))
-            .unwrap_err()
+            .err()
+            .unwrap()
             .to_string();
         assert!(error.starts_with("secrets_denied"), "{error}");
         let key = agent()["conversation_key"].as_str().unwrap().to_owned();
@@ -300,7 +327,8 @@ mod tests {
         owners["secret"] = json!("secret_decide");
         assert!(
             serve("groceries", &owners, &stop)
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .to_string()
                 .starts_with("secrets_denied")
         );

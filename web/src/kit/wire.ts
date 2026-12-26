@@ -263,6 +263,8 @@ export interface SecretRequester {
 	project?: string;
 	/** The container sandbox the agent runs in. */
 	sandbox?: string;
+	/** The worker the agent runs on, another than the one that shows this card. */
+	worker?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
 }
@@ -761,6 +763,21 @@ export interface GetMessage {
 }
 
 /**
+ * What became of an owner's message, by its ID alone, as the server may no
+ * longer hold the message: the `receipt` event, and each entry of a
+ * snapshot's `waiting`.
+ */
+export interface MessageReceipt {
+	/** Absent for the root chat. */
+	topic?: string;
+	id: string;
+	/** Absent when nobody knows any more. */
+	receipt?: Receipt;
+	/** As the message's own. */
+	cancellable?: boolean;
+}
+
+/**
  * The reply to `get_message`, to that connection alone and without `seq`:
  * the message as it is now, absent when the server no longer holds it.
  */
@@ -875,12 +892,14 @@ export interface PlacementVerdict {
 export interface Declared {
 	/** The project folder. */
 	folder: string;
+	/** The worker that runs the file: `start_declared` takes it as `at`. */
+	worker?: string;
 	/** Its id in the file. */
 	id: string;
 	paused: boolean;
 	/** Stopped while idle: a prompt, schedule, or team update starts it. */
 	idle_stopped: boolean;
-	/** Why it failed: `crash_loop` or `start_uncertain`. */
+	/** Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`. */
 	failed?: string;
 }
 
@@ -928,9 +947,9 @@ export interface FileSchedule {
 	cwd?: string;
 }
 
-/** An agent or schedule a trusted project file added, waiting for approval. */
+/** An agent, schedule, or workflow a trusted project file added, waiting for approval. */
 export interface PendingItem {
-	/** `agent` or `schedule`. */
+	/** `agent`, `schedule`, or `workflow`. */
 	kind: string;
 	id: string;
 	/** What approving it starts: the agent, or the schedule. */
@@ -941,6 +960,11 @@ export interface PendingItem {
 /** A project's `vendetta.toml`, as `project_files` lists it. */
 export interface ProjectFile {
 	folder: string;
+	/**
+	 * The worker that runs it, whose folder that is: `trust_project`,
+	 * `approve_project_item`, and `start_declared` take it back as `at`.
+	 */
+	worker?: string;
 	project: string;
 	/**
 	 * The file's content hash, which `trust_project` and
@@ -965,9 +989,11 @@ export interface ProjectFile {
 	 * those in effect.
 	 */
 	schedules?: FileSchedule[];
+	/** The owner's installed workflows it applies to its agents, by name. */
+	workflows?: string[];
 	/**
-	 * Agents and schedules added to the trusted file since it was trusted:
-	 * none runs until the owner approves it (`approve_project_item`).
+	 * Agents, schedules, and workflows added to the trusted file since it was
+	 * trusted: none runs until the owner approves it (`approve_project_item`).
 	 */
 	pending?: PendingItem[];
 }
@@ -1082,6 +1108,23 @@ export interface TopicCheckout {
 /** Where a new agent's start is. */
 export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
 
+/**
+ * A kind of run: a machine a plugin starts at a service for the agents on
+ * it, gone with the last of them. Its words and mark are the plugin's.
+ */
+export interface RunKind {
+	/** What its places are named after: `KIND`, and `KIND-NAME` for one run. */
+	kind: string;
+	/** "Acme run": a new one is a "New Acme run". */
+	name: string;
+	/** Its mark in a terminal: one Nerd Font glyph. */
+	glyph: string;
+	/** Its mark elsewhere, in one colour, drawn in the text's: an SVG. */
+	svg: string;
+	/** The same as a 96×96 PNG, base64. */
+	png: string;
+}
+
 /** A new agent's start, on its chat until the agent is ready. */
 export interface Start {
 	phase: StartPhase;
@@ -1089,6 +1132,20 @@ export interface Start {
 	reason?: string;
 	/** When this phase began. */
 	since_ms: number;
+	/**
+	 * While `launching`, what its place is made with first: the step it is
+	 * on, one of `steps` (docs/protocol.md, "Jobs").
+	 */
+	step?: string;
+	steps?: string[];
+	/**
+	 * Where the agent will run, as its chat will name it: a worker, a
+	 * sandbox (`WORKER/SANDBOX`, `SANDBOX` off a coordinator), or a run once
+	 * it has a name; none for this computer's own. It stays once failed.
+	 */
+	place?: string;
+	/** The kind of the run made for it. */
+	run?: RunKind;
 	/** `agents retry {topic}` runs the start again; only while failed. */
 	retry?: boolean;
 	/** A manager's start, which reports no `waiting` or `needs_you`. */
@@ -1203,6 +1260,12 @@ export interface Topic {
 	 */
 	permission_mode?: string;
 	/**
+	 * When the model or effort its agent's next prompt runs with last changed:
+	 * a client that shows them reads `info` again when this moves; live state,
+	 * never history.
+	 */
+	choice_ms?: number;
+	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once
 	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -1305,6 +1368,25 @@ export interface ToolDetailRequest {
 	key: string;
 }
 
+/** How a [`ToolField`]'s value reads. */
+export type FieldStyle = "prose" | "code";
+
+/** One argument of a tool call, or one part of an object or array argument. */
+export interface ToolField {
+	/** The argument's name, or an array item's number from 1; empty for an input that is one string. */
+	label: string;
+	/**
+	 * Its value, with real line breaks and quotes. Empty for an object or array, whose
+	 * parts follow it one level deeper.
+	 */
+	text: string;
+	style: FieldStyle;
+	/** It fits beside its label. */
+	short?: boolean;
+	/** How many objects and arrays it is inside. */
+	depth?: number;
+}
+
 /** Where a tool call stands. */
 export type ToolStatus = "running" | "ok" | "failed";
 
@@ -1315,10 +1397,10 @@ export interface ToolDetail {
 	name: string;
 	status: ToolStatus;
 	/**
-	 * What it was given, pretty-printed: a command as it was typed, arguments
-	 * as indented JSON. At most [`DETAIL_INPUT_BYTES`], from its start.
+	 * What it was given, as fields, short ones before long ones at each depth. At most
+	 * [`DETAIL_INPUT_FIELDS`] and [`DETAIL_INPUT_BYTES`], from the first field on.
 	 */
-	input: string;
+	input: ToolField[];
 	/** `input` stops short of the whole. */
 	input_truncated?: boolean;
 	/**
@@ -1562,6 +1644,8 @@ export interface WorkerAddress {
 	 * (`vendetta_protocol::worker_icon`); absent, the default for `os`.
 	 */
 	icon?: string;
+	/** Set for a run's worker: its kind, whose name and mark its chats carry. */
+	run?: RunKind;
 	/**
 	 * Its `wss://…/v1`, on the coordinator's app only; absent for a worker
 	 * with no app endpoint, which apps never fall back to.
@@ -1626,7 +1710,7 @@ export interface ChatList {
 export interface Pinned {
 	/** Pinned agents' chats, as topic IDs, in the order pinned. */
 	agents?: string[];
-	/** Pinned projects by name, in pin order. */
+	/** Pinned projects by title (`NAME · SHARER` for a shared one), in pin order. */
 	projects?: string[];
 }
 
@@ -1651,6 +1735,13 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
+	/**
+	 * Every owner message that waits for its agent, also one past the
+	 * snapshot's messages or from before a restart. One a client holds as
+	 * waiting that is not here waits no longer. Always sent: without it a
+	 * client knows only of the messages the snapshot carries.
+	 */
+	waiting?: MessageReceipt[];
 	/**
 	 * Every worker of this server's coordinator, which a client connects to
 	 * directly, with the same token, while the coordinator does not answer.
@@ -1765,7 +1856,7 @@ export interface HistoryEntry {
 }
 
 /** What a place is (docs/protocol.md, "Projects"). */
-export type PlaceKind = "host" | "sandbox";
+export type PlaceKind = "host" | "sandbox" | "run";
 
 /** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
 export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable" | "worker_unreachable";
@@ -1774,6 +1865,8 @@ export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_c
  * A place a new agent could start on: `host`, this host, or a project
  * sandbox's name. It starts in its `checkout`, or with none, in a clone
  * when `clonable`; else it is refused, as `refused` and `reason` say.
+ * A `run` place makes a new run named after the project, and with `-NAME`
+ * added to it, the run of that name.
  */
 export interface ProjectPlace {
 	place: string;
@@ -1782,7 +1875,10 @@ export interface ProjectPlace {
 	 * a project's sandbox; pickers list hosts first.
 	 */
 	kind?: PlaceKind;
-	/** A sandbox's host by its worker's name; none for this host. */
+	/**
+	 * A sandbox's host, or the worker that makes a run, by its worker's
+	 * name; none for this host.
+	 */
 	on?: string;
 	/** `linux` or `macos`; empty when the place did not say. */
 	os: string;
@@ -1837,6 +1933,8 @@ export interface ProjectChoice {
  */
 export interface ProjectChoices {
 	projects: ProjectChoice[];
+	/** The kinds of run its places offer, by which clients word and draw them. */
+	runs?: RunKind[];
 }
 
 /** A model and effort; `None` leaves the provider's own default. */
@@ -2092,16 +2190,6 @@ export interface ProjectColor {
 export interface ProjectColors {
 	colors: ProjectColor[];
 }
-
-/**
- * Where a settings row's value comes from: a settings page's `toggle_row`
- * bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
- * "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
- * the coordinator's shared layer ("From coordinator"); `here`: this worker's
- * config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
- * is the shared layer every worker takes.
- */
-export type SettingSource = "default" | "coordinator" | "here";
 
 /**
  * Why the worker refused a request about a project sandbox, before

@@ -1,10 +1,10 @@
 import XCTest
 
-/// Plays one capture script (shots.py's language) on the Mac's Simulator. Copied into the scratch
-/// app's UI tests by mac.py, never into the repository's. The runner gets, through xcodebuild's
+/// Plays one capture script (shots.py's language) on the Mac's Simulator. Added to the scratch
+/// app's UI tests by mac.py, never to the repository's. The runner gets, through xcodebuild's
 /// TEST_RUNNER_ variables, CAPTURE_SCRIPT (one command a line) and CAPTURE_APP_ENV (a JSON object,
 /// the app's environment). Commands: wait S, tap X Y, tapid ID, holdid ID S, drag X1 Y1 X2 Y2 S,
-/// tapbutton LABEL, type TEXT, openurl URL, shot PATH, tree (prints the screen's elements), quit. Coordinates are points, as isim takes them.
+/// taptext LABEL, until WHAT, gone WHAT, tapat WHAT, type TEXT, openurl URL, shot PATH, tree (prints the screen's elements), quit. Coordinates are points, as isim takes them.
 final class CaptureTests: XCTestCase {
     func testCapture() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -34,11 +34,19 @@ final class CaptureTests: XCTestCase {
                 if let button = alertButton(app, String(rest.dropFirst("alert-".count))) { button.tap() } else { print("capture: no \(rest)") }
             case "tapid":
                 try element(app, rest).tap()
-            case "tapbutton":
+            case "taptext":
                 // A button by its label, as a menu's items are, which carry no identifier.
                 let button = app.buttons[rest].firstMatch
                 XCTAssertTrue(button.waitForExistence(timeout: 10), "no button \(rest)")
                 button.tap()
+            case "until":
+                XCTAssertTrue(shown(app, rest).waitForExistence(timeout: 90), "never showed: \(rest)")
+            case "gone":
+                XCTAssertTrue(shown(app, rest).waitForNonExistence(timeout: 90), "never went: \(rest)")
+            case "tapat":
+                let target = shown(app, rest)
+                XCTAssertTrue(target.waitForExistence(timeout: 90), "never showed: \(rest)")
+                target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             case "tree":
                 print("== UI tree\n\(app.debugDescription)\n== end of UI tree")
             case "holdid":
@@ -66,6 +74,12 @@ final class CaptureTests: XCTestCase {
 
     private func point(_ app: XCUIApplication, _ x: Double, _ y: Double) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+    }
+
+    /// What play.py's `until` waits for: an element's identifier, or part of a text.
+    private func shown(_ app: XCUIApplication, _ what: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@ OR label CONTAINS %@ OR value CONTAINS %@", what, what + "~", what, what)).firstMatch
     }
 
     /// A system alert's button by its label, if one is up.

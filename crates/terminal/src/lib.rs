@@ -67,6 +67,16 @@ pub struct LaunchReceipt {
     pub target: String,
     pub server_key: String,
     pub launch_token: Option<String>,
+    /// The pane's process, where the terminal read it as it started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<PaneProcess>,
+}
+
+/// A pane's process, identified by pid and start time together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneProcess {
+    pub pid: u32,
+    pub start: String,
 }
 
 impl LaunchReceipt {
@@ -106,6 +116,10 @@ pub struct Screen {
     pub cursor_x: u16,
     pub cursor_y: u16,
     pub cursor_visible: bool,
+    /// The title the pane's program set, as of this screen and whatever the
+    /// owner named the pane; absent from a terminal that does not tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// One place the owner can be looking in a terminal: a tmux client, a Kitty window.

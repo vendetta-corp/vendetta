@@ -3,7 +3,7 @@
 // one line, and the address. The mark's fall, press, flash and letterpress are the promo outro's.
 import React from "react";
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { C, EASE, Logo, MONO, SANS, Stage, clamp01, mix, ramp } from "../lib/look";
+import { C, EASE, Logo, MONO, SANS, Stage, TRACK, TYPE, clamp01, mix, ramp } from "../lib/look";
 import { Caption } from "../lib/Caption";
 import { Slab, slabH, type SlabDef } from "./captures";
 import { local, localSpan, shotFrames, type Text } from "./grid";
@@ -65,9 +65,8 @@ export const EndCard: React.FC<{ spec: EndSpec }> = ({ spec }) => {
 
   // The lockup, sized for the frame: the monogram's letters as tall as the wordmark's capitals, on its baseline.
   const FS = tall ? 128 : 170;
-  const TRACK = -0.02;
-  const WORD_W = FS * (4.188 + TRACK * 8);
-  const LOGO_H = Math.round(FS * 0.698 * (64 / 36));
+  const WORD_W = FS * (TYPE.wordmark + TRACK * 8);
+  const LOGO_H = Math.round(FS * TYPE.cap * (64 / 36));
   const LOGO_LAND_H = tall ? 250 : 292;
   const GAP = tall ? 34 : 46;
   const CX = width / 2;
@@ -147,7 +146,7 @@ export const EndCard: React.FC<{ spec: EndSpec }> = ({ spec }) => {
             <div style={{ position: "absolute", left: (logoH * 78) / 64, top: (logoH * 45) / 64, width: ((logoH * 18) / 64) * cursorIn, height: (logoH * 5) / 64, background: C.cursor }} />
           </div>
         ) : null}
-        <div style={{ position: "absolute", left: left + settledW + GAP, top: BASE - 0.875 * FS, height: FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
+        <div style={{ position: "absolute", left: left + settledW + GAP, top: BASE - TYPE.base * FS, height: FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 640, fontSize: FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
           {WORDMARK.split("").map((ch, i) => {
             const delay = Math.round(WORD + i * 1.8);
             const q = interpolate(frame, [delay, delay + 8], [0, 1], { ...CLAMP, easing: PRESS_EASE });
@@ -158,7 +157,7 @@ export const EndCard: React.FC<{ spec: EndSpec }> = ({ spec }) => {
             );
           })}
         </div>
-        <div style={{ position: "absolute", left: tall ? 70 : 0, right: tall ? 70 : 0, top: LINE_TOP, textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: LINE_FS, lineHeight: 1.18, letterSpacing: "-0.015em", color: "#d6d6d8", textWrap: "balance" }}>
+        <div style={{ position: "absolute", left: tall ? 70 : 0, right: tall ? 70 : 0, top: LINE_TOP, textAlign: "center", fontFamily: SANS, fontWeight: 640, fontSize: LINE_FS, lineHeight: 1.18, letterSpacing: "-0.03em", color: "#d6d6d8", textWrap: "balance" }}>
           {lineWords.map((word, i) => {
             const q = ramp(frame, LINE + i * 3, LINE + i * 3 + 14);
             return (

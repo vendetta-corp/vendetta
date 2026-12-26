@@ -14,7 +14,7 @@ const outbound: [string, string, string][] = [
   ["iPhone push", "Notice titles, and up to 150 characters of each message unless <code>preview = false</code>; Live Activity contents. To Apple's push service.", "<code>[plugins.app.apns]</code>"],
   ["Web push", "The same notices, encrypted for that browser, to its push service.", "Push notifications in the web client's Settings"],
   ["ntfy", "The provider, the event, and your label; the title and the start of the reply only when you opt in. Never prompts or paths.", "<code>[plugins.ntfy] url</code>"],
-  ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
+  ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then <code>vendetta providers connect github</code>"],
   ["A password manager plugin", "Reads and saves in the vaults you gave it, for the commands and plugins you allowed.", "<code>[plugins.proton-pass]</code>"],
   ["Forges", "Requests to the hosts you list with your token: your projects' issues and pull requests.", "<code>[plugins.forges]</code> and its <code>hosts</code>"],
   ["Claude and git proxies", "Model requests and git from your sandboxes, with your login added on your computer, never copied in.", "<code>[plugins.claude-proxy]</code>, <code>[plugins.git-proxy]</code>"],

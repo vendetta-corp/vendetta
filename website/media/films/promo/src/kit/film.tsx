@@ -4,7 +4,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Sequence, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import manifest from "../../audio/sfx/audio-manifest.json";
-import { C } from "../lib/look";
+import { C, Tone } from "../lib/look";
 import { forFrame, type CapName } from "./captures";
 import { BED, FPS, beatF, shotFrames, type Text } from "./grid";
 import { Fly, flyCues, flyTexts, titleAsFly, type FlySpec, type TitleSpec } from "./Fly";
@@ -35,6 +35,8 @@ export interface FilmDef {
   slug: string;
   /** For the manifest: what the film shows, one sentence. */
   alt: string;
+  /** The colour of the page it stands on (site/src/lib/looks.ts), which lights its stage. */
+  tone: string;
   /** The beat whose frame is the poster. */
   poster: number;
   /** One after another, each starting on the beat the one before ends on. */
@@ -175,13 +177,15 @@ const Sound: React.FC<{ film: FilmDef; bgm: boolean; sfx: boolean }> = ({ film, 
 export const filmComponent = (film: FilmDef): React.FC<{ bgm?: boolean; sfx?: boolean }> => {
   checkFilm(film);
   return ({ bgm = true, sfx = true }) => (
-    <AbsoluteFill style={{ background: C.stage }}>
-      {film.shots.map((shot, i) => (
-        <Sequence key={i} name={`${i} ${shot.kind}`} from={beatF(shot.beats[0])} durationInFrames={shotFrames(shot.beats)}>
-          <ShotView shot={shot} />
-        </Sequence>
-      ))}
-      <Sound film={film} bgm={bgm} sfx={sfx} />
-    </AbsoluteFill>
+    <Tone.Provider value={film.tone}>
+      <AbsoluteFill style={{ background: C.stage }}>
+        {film.shots.map((shot, i) => (
+          <Sequence key={i} name={`${i} ${shot.kind}`} from={beatF(shot.beats[0])} durationInFrames={shotFrames(shot.beats)}>
+            <ShotView shot={shot} />
+          </Sequence>
+        ))}
+        <Sound film={film} bgm={bgm} sfx={sfx} />
+      </AbsoluteFill>
+    </Tone.Provider>
   );
 };

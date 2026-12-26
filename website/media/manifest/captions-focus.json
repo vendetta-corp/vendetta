@@ -5,7 +5,7 @@
   "src": "/media/captions-focus-dark.png",
   "srcLight": "/media/captions-focus-light.png",
   "width": 1840,
-  "height": 1240,
+  "height": 1320,
   "alt": "A video in the viewer with its captions menu: off, the narration, or the on-screen text",
   "frame": "browser"
 }

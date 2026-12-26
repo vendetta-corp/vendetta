@@ -1,8 +1,8 @@
 //! Persistent non-sensitive metadata for `telegram-group`.
 //!
-//! Stores only `last_update_id`, in-flight turns and ids of messages addressed to the bot in
-//! `$XDG_STATE_HOME/vendetta/telegram-group/state.json` (`0700` dir, `0600` file),
-//! writing to disk only when the serialized state actually changes.
+//! Stores only `last_update_id`, in-flight turns, ids of messages addressed to the bot and
+//! notes owed to the owner in `$XDG_STATE_HOME/vendetta/telegram-group/state.json` (`0700`
+//! dir, `0600` file), writing to disk only when the serialized state actually changes.
 //! Never persists prompt text, transcripts, or credentials.
 
 use crate::{PLUGIN, telegram_io::RecentMessages};
@@ -25,19 +25,27 @@ pub struct PersistedTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_message_id: Option<i64>,
     #[serde(default)]
-    pub seen_busy: bool,
-    #[serde(default)]
     pub replied: bool,
     pub started_ms: u64,
+    /// The `prompt_hash` of the group's prompt, never its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle_since_ms: Option<u64>,
-    /// `prompt_hash`es of the group's prompt: hashes, never its text.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prompt_hashes: Vec<String>,
+    pub prompt_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_before: Option<PromptBefore>,
     #[serde(default)]
     pub listed: Listed,
+    /// Its agent, as last listed.
+    #[serde(default)]
+    pub process_key: String,
+}
+
+/// A note for the owner: fixed words and a chat's id, never what anyone wrote.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerNote {
+    /// The conversation it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    pub text: String,
 }
 
 /// The group's prompt in the worker's `prompts` listing.
@@ -85,6 +93,9 @@ pub struct PersistedState {
     /// Members' messages addressed to the bot: their replies to these go on with them.
     #[serde(skip_serializing_if = "RecentMessages::is_empty")]
     pub addressed: RecentMessages,
+    /// What the owner is owed should the process end here; told at the next start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed_notes: Vec<OwnerNote>,
 }
 
 /// Manages private state persistence in `$XDG_STATE_HOME/vendetta/telegram-group/state.json`.

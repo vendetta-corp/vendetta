@@ -67,8 +67,9 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         vendetta_kit::words::provider_name(&shared.hub.lock().harnesses, &provider)
     };
     // The first message, as the worker takes it; documents saved now.
+    let words = if manager { "task" } else { "prompt" };
     let mut prepared = Prepared {
-        prompt: arguments["prompt"].as_str().map(str::to_owned),
+        prompt: arguments[words].as_str().map(str::to_owned),
         images: arguments["images"].as_array().cloned().unwrap_or_default(),
         files: false,
         written: Vec::new(),
@@ -93,15 +94,28 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     let mut check = arguments.clone();
     check["check_only"] = json!(true);
     if let Some(prompt) = &prepared.prompt {
-        check["prompt"] = json!(prompt);
+        check[words] = json!(prompt);
     }
     if prepared.files {
         check["files"] = json!(true);
     }
-    if let Err(error) = worker_call(shared, "create_agent", check, CALL_TIMEOUT) {
-        forget_files(&prepared.written);
-        return Err(error);
+    if manager {
+        check["defer_prompt"] = json!(true);
     }
+    let checked = worker_call(shared, "create_agent", check, CALL_TIMEOUT).and_then(|checked| {
+        match checked["refused"].as_str() {
+            Some(refused) => bail!("{refused}"),
+            None => Ok(checked),
+        }
+    });
+    let checked = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            forget_files(&prepared.written);
+            return Err(error);
+        }
+    };
+    let (place, run) = shared.hub.lock().start_place(&checked);
     let mut choices = arguments.clone();
     if let Some(fields) = choices.as_object_mut() {
         for field in FIRST_FIELDS {
@@ -114,6 +128,10 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         since_ms: crate::app_devices::now_ms(),
         retry: false,
         manager,
+        step: None,
+        steps: Vec::new(),
+        place,
+        run,
         choices,
     };
     let launch = LaunchRecord {
@@ -137,11 +155,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     {
         eprintln!("app: a new agent's first message was not shown: {error:#}");
     }
-    spawn_start(
-        shared,
-        topic.clone(),
-        manager.then_some(args["task"].clone()),
-    );
+    spawn_start(shared, topic.clone());
     Ok(json!(wire::CreatedAgent { topic }))
 }
 
@@ -286,12 +300,12 @@ fn forget_files(paths: &[PathBuf]) {
     }
 }
 
-fn spawn_start(shared: &Arc<Shared>, topic: String, task: Option<Value>) {
+fn spawn_start(shared: &Arc<Shared>, topic: String) {
     let shared = shared.clone();
     std::thread::Builder::new()
         .name("app-start".into())
         .spawn(move || {
-            let outcome = run_start(&shared, &topic, task);
+            let outcome = run_start(&shared, &topic);
             let cancelled = {
                 let mut state = shared.hub.lock();
                 let run = state.run_mut(&topic);
@@ -351,11 +365,7 @@ fn cancelled(shared: &Shared, topic: &str) -> bool {
 
 /// Starts the agent behind a starting chat, or waits again on one a failed
 /// start left running, and delivers its first message.
-fn run_start(
-    shared: &Shared,
-    topic: &str,
-    task: Option<Value>,
-) -> std::result::Result<(), Failure> {
+fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     let (record, launch) = {
         let state = shared.hub.lock();
         (
@@ -379,26 +389,66 @@ fn run_start(
         ..LaunchRecord::default()
     });
     transcribe(shared, topic)?;
-    // A process an earlier start left running is waited on again.
-    let alive = launch.process_key.as_deref().is_some_and(|key| {
-        worker_call(
-            shared,
-            "process_gone",
-            json!({"process_key": key}),
-            CALL_TIMEOUT,
-        )
-        .is_ok_and(|reply| reply["gone"] == false)
-    });
-    if !alive {
+    // An agent an earlier start left running is waited on again.
+    if !still_runs(shared, topic, &mut launch)? {
         phase(shared, topic, StartPhase::Launching, None);
-        launch = self::launch(shared, topic, &record, launch, task)?;
-        if record.manager {
-            return Ok(());
-        }
+        launch = self::launch(shared, topic, &record, launch)?;
     }
-    deliver(shared, topic, &launch)?;
+    deliver(shared, topic, &launch, record.manager)?;
     watch_unbound(shared, topic, &launch);
     Ok(())
+}
+
+/// Whether the agent an earlier start began still runs: its process, or,
+/// where that was never read, the one agent of its harness listed in its
+/// pane, whose keys `launch` takes. Anything short of an answer ends the
+/// start: taken as no, it could start a second agent.
+fn still_runs(
+    shared: &Shared,
+    topic: &str,
+    launch: &mut LaunchRecord,
+) -> std::result::Result<bool, Failure> {
+    let ask = |method: &str, args: Value| {
+        worker_call(shared, method, args, CALL_TIMEOUT).map_err(|error| {
+            failed(format!(
+                "Vendetta could not check whether the agent still runs: {error:#}"
+            ))
+        })
+    };
+    if let Some(key) = &launch.process_key {
+        return Ok(ask("process_gone", json!({"process_key": key}))?["gone"] == false);
+    }
+    let (Some(server), Some(pane)) = (&launch.server_key, &launch.pane) else {
+        return Ok(false);
+    };
+    let listed = ask("list_agents", json!({}))?;
+    let mut here = listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| {
+            agent["server_key"] == **server
+                && agent["pane"] == **pane
+                && agent["provider"] == *launch.provider
+        });
+    // Not listed proves nothing: it may still be booting.
+    let (Some(agent), None) = (here.next(), here.next()) else {
+        return Err(failed(
+            "Vendetta cannot tell which agent in its terminal is this chat's, so nothing was \
+             started beside it. Check the terminal; if it is not running, delete this chat and \
+             start again.",
+        ));
+    };
+    let key = |field: &str| {
+        agent[field]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+    };
+    launch.process_key = key("process_key");
+    launch.conversation_key = key("conversation_key");
+    let _ = shared.hub.lock().set_launch(topic, Some(launch.clone()));
+    Ok(true)
 }
 
 /// After the first message, until the router binds the chat: an agent that
@@ -478,49 +528,85 @@ fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> 
     Ok(())
 }
 
-/// The worker's `create_agent`: deferring an agent's first message, or a
-/// manager's whole start with its brief. The router holds new agents of its
+/// How often the job making an agent's place is asked after.
+const PLACE_POLL: Duration = Duration::from_secs(1);
+
+/// The worker's `create_agent`, deferring the first message, a manager's
+/// brief included, once its place is made. The router holds new agents of its
 /// provider in its project until the receipt names this one.
 fn launch(
     shared: &Shared,
     topic: &str,
     record: &StartRecord,
     mut launch: LaunchRecord,
-    task: Option<Value>,
 ) -> std::result::Result<LaunchRecord, Failure> {
     let mut arguments = record.choices.clone();
-    if record.manager {
-        // A voice note's transcript is the request when nothing was typed.
-        let heard = shared
-            .hub
-            .lock()
-            .run(topic)
-            .and_then(|run| run.first.as_ref()?.prompt.clone())
-            .map(Value::String);
-        if let Some(task) = task.filter(|task| task.is_string()).or(heard) {
-            arguments["task"] = task;
-        }
-    } else {
-        let first = shared
-            .hub
-            .lock()
-            .run(topic)
-            .and_then(|run| run.first.clone())
-            .unwrap_or_default();
-        if let Some(prompt) = &first.prompt {
-            arguments["prompt"] = json!(prompt);
-        }
-        if !first.images.is_empty() {
-            arguments["images"] = json!(first.images);
-        }
-        if first.files {
-            arguments["files"] = json!(true);
-        }
-        arguments["defer_prompt"] = json!(true);
+    let first = shared
+        .hub
+        .lock()
+        .run(topic)
+        .and_then(|run| run.first.clone())
+        .unwrap_or_default();
+    if let Some(prompt) = &first.prompt {
+        arguments[if record.manager { "task" } else { "prompt" }] = json!(prompt);
     }
-    launch.in_flight = true;
-    let _ = shared.hub.lock().set_launch(topic, Some(launch.clone()));
-    let created = worker_call(shared, "create_agent", arguments, RUN_TIMEOUT);
+    if !first.images.is_empty() {
+        arguments["images"] = json!(first.images);
+    }
+    if first.files {
+        arguments["files"] = json!(true);
+    }
+    arguments["defer_prompt"] = json!(true);
+    let mut told = None;
+    let created = vendetta_protocol::rpc::projects::create_after_job(
+        |method, arguments| {
+            ensure!(!cancelled(shared, topic), "The chat was deleted");
+            // Held for the launch alone, not while its place is made.
+            launch.in_flight = method == "create_agent";
+            {
+                let mut state = shared.hub.lock();
+                if launch.in_flight {
+                    launch.replaces = state.bound_conversation(topic);
+                }
+                let _ = state.set_launch(topic, Some(launch.clone()));
+            }
+            if launch.in_flight && arguments["place"] != record.choices["place"] {
+                // Its place is made: Retry starts the agent there.
+                let place = arguments["place"].clone();
+                let _ = shared.hub.lock().set_place(topic, place);
+            }
+            let asked = arguments["place"].clone();
+            let answer = worker_call(shared, method, arguments, RUN_TIMEOUT)?;
+            if answer["job"].is_object() {
+                let mut state = shared.hub.lock();
+                if let (true, Some(run)) = (answer["run"].is_object(), answer["place"].as_str()) {
+                    // By its name, Retry joins this run while it is made. Another
+                    // worker's is asked for through its maker.
+                    let maker = asked.as_str().and_then(|at| at.split_once('/'));
+                    let place = match maker {
+                        Some((maker, _)) => format!("{maker}/{run}"),
+                        None => run.to_owned(),
+                    };
+                    let _ = state.set_place(topic, place.into());
+                }
+                let _ = state.set_start_place(topic, &answer);
+                drop(state);
+                shared.hub.changed.notify_all();
+            }
+            Ok(answer)
+        },
+        arguments,
+        vendetta_protocol::timer("PLACE_POLL", PLACE_POLL),
+        |job| {
+            let step = job["step"].as_str().map(str::to_owned);
+            if step != told {
+                told.clone_from(&step);
+                let steps = serde_json::from_value(job["steps"].clone()).unwrap_or_default();
+                let _ = shared.hub.lock().set_step(topic, step, steps);
+                shared.hub.changed.notify_all();
+            }
+        },
+    );
     launch.in_flight = false;
     let receipt = match created {
         Ok(receipt) => receipt,
@@ -532,8 +618,10 @@ fn launch(
                 ));
             }
             let text = error.to_string();
-            let sentence = wire::Refusal::parse(&text)
-                .map_or(text.clone(), |(_, sentence)| sentence.to_owned());
+            let sentence = wire::Refusal::parse(&text).map_or_else(
+                || vendetta_kit::agent_toasts::refusal_words(&text),
+                |(_, sentence)| sentence.to_owned(),
+            );
             return Err(failed(sentence));
         }
     };
@@ -547,6 +635,7 @@ fn launch(
         launch.provider = provider;
     }
     launch.process_key = text("process_key");
+    launch.process_error = text("process_error");
     launch.conversation_key = text("conversation_key");
     // A sandbox's receipt names the host's attach pane, not the agent's.
     if receipt["sandbox"].is_null() {
@@ -556,41 +645,21 @@ fn launch(
     {
         let mut state = shared.hub.lock();
         let _ = state.set_launch(topic, Some(launch.clone()));
-        if record.manager {
-            // A voice note was the brief: read once briefed.
-            state.first_outcome(
-                topic,
-                receipt["briefed"] != false,
-                Some("The manager was not briefed".into()),
-            );
-            if receipt["briefed"] == false {
-                let why = receipt["brief_error"]
-                    .as_str()
-                    .unwrap_or("it did not take input")
-                    .trim_end_matches('.');
-                state.notice(
-                    topic,
-                    &format!(
-                        "The manager started but was not briefed: {why}. Tell it its task here."
-                    ),
-                );
-            }
-            let _ = state.end_start(topic);
-        }
     }
     shared.hub.changed.notify_all();
     Ok(launch)
 }
 
 /// Waits for the agent to take input, a bounded call at a time, and sends
-/// its first message once.
+/// its first message once: a `manager`'s as its brief's request.
 fn deliver(
     shared: &Shared,
     topic: &str,
     launch: &LaunchRecord,
+    manager: bool,
 ) -> std::result::Result<(), Failure> {
     use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
-    let first = shared
+    let mut first = shared
         .hub
         .lock()
         .run(topic)
@@ -601,7 +670,15 @@ fn deliver(
         .clone()
         .or_else(|| launch.conversation_key.clone())
         .ok_or_else(|| {
-            failed("The agent's process is unknown. Check its terminal before you retry.")
+            let why = launch
+                .process_error
+                .as_deref()
+                .map_or_else(String::new, |why| {
+                    format!(": {}", why.trim_end_matches('.'))
+                });
+            failed(format!(
+                "The agent's process is unknown{why}. Check its terminal before you retry."
+            ))
         })?;
     phase(shared, topic, StartPhase::Waiting, None);
     let mut current = StartPhase::Waiting;
@@ -615,11 +692,18 @@ fn deliver(
             arguments["server_key"] = json!(server);
             arguments["pane"] = json!(pane);
         }
-        if let Some(prompt) = &first.prompt {
-            arguments["prompt"] = json!(prompt);
-        }
-        if !first.images.is_empty() {
-            arguments["images"] = json!(first.images);
+        // Its worker keeps them once it is up: asked first whether it is.
+        let elsewhere = first.files && vendetta_protocol::worker_identity(&agent).is_some();
+        if !elsewhere {
+            if let Some(prompt) = &first.prompt {
+                arguments["prompt"] = json!(prompt);
+            }
+            if !first.images.is_empty() {
+                arguments["images"] = json!(first.images);
+            }
+            if manager {
+                arguments["brief"] = json!(true);
+            }
         }
         let reply = worker_call(
             shared,
@@ -638,6 +722,12 @@ fn deliver(
                     false,
                     Some("Vendetta could not tell whether the agent got this message.".into()),
                 );
+                if manager {
+                    state.notice(
+                        topic,
+                        "Vendetta could not tell whether the manager got its brief.",
+                    );
+                }
                 let _ = state.end_start(topic);
                 return Ok(());
             }
@@ -673,11 +763,28 @@ fn deliver(
                 ready(Some((true, None)));
                 return Ok(());
             }
+            FirstOutcome::Ready if elsewhere => {
+                stage_files(shared, &agent, &mut first)
+                    .map_err(|error| failed(format!("Its files were not sent: {error:#}")))?;
+            }
             FirstOutcome::Ready => {
                 ready(None);
                 return Ok(());
             }
             FirstOutcome::Refused => {
+                if manager {
+                    let why = delivered
+                        .reason
+                        .as_deref()
+                        .unwrap_or("it did not take it")
+                        .trim_end_matches('.');
+                    shared.hub.lock().notice(
+                        topic,
+                        &format!(
+                            "The manager started but was not briefed: {why}. Tell it its task here."
+                        ),
+                    );
+                }
                 ready(Some((false, delivered.reason)));
                 return Ok(());
             }
@@ -722,6 +829,68 @@ fn deliver(
     }
 }
 
+/// Writes `first`'s files on the worker `agent` runs on, another than this
+/// one, and names them there in its prompt.
+fn stage_files(shared: &Shared, agent: &str, first: &mut Prepared) -> Result<()> {
+    let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
+    let id = listed(&client, |listed| {
+        listed["process_key"] == agent || listed["conversation_key"] == agent
+    })?;
+    let mut prompt = first.prompt.take().unwrap_or_default();
+    for path in &first.written {
+        let there = stage_file(&client, &id, path)?;
+        prompt = prompt.replace(
+            &serde_json::to_string(path)?,
+            &serde_json::to_string(&there)?,
+        );
+    }
+    first.prompt = Some(prompt);
+    first.files = false;
+    Ok(())
+}
+
+/// The file at `path`, in pieces: its path on the worker of agent `id`.
+fn stage_file(client: &vendetta_protocol_rt::Client, id: &str, path: &Path) -> Result<PathBuf> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).context("The file is no longer kept")?;
+    let size = file.metadata()?.len();
+    let mut upload = Value::Null;
+    let (mut offset, mut piece) = (
+        0,
+        vec![0u8; vendetta_protocol::rpc::people::MAX_STAGED_PIECE],
+    );
+    loop {
+        let length = (size - offset).min(piece.len() as u64) as usize;
+        file.read_exact(&mut piece[..length])
+            .context("The file changed while being sent")?;
+        let staged = client.call_timeout(
+            "stage_agent_file",
+            json!({"id": id, "upload": upload, "offset": offset, "size": size,
+                "data": STANDARD.encode(&piece[..length]),
+                "extension": path.extension().and_then(|it| it.to_str()).unwrap_or("bin")}),
+            CALL_TIMEOUT,
+        )?;
+        offset += length as u64;
+        if offset == size {
+            let there = staged["path"].as_str().context("The worker kept no file")?;
+            return Ok(there.into());
+        }
+        upload = staged["upload"].clone();
+    }
+}
+
+/// The handle `client` lists an agent under.
+fn listed(client: &vendetta_protocol_rt::Client, is: impl Fn(&Value) -> bool) -> Result<String> {
+    client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)?["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|agent| is(agent))
+        .and_then(|agent| agent["id"].as_str())
+        .map(str::to_owned)
+        .context("Its process is not listed yet")
+}
+
 /// `agents retry {topic}`: a failed start with Retry runs again.
 pub(super) fn retry(shared: &Arc<Shared>, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?.to_owned();
@@ -745,7 +914,7 @@ pub(super) fn retry(shared: &Arc<Shared>, args: &Value) -> Result<Value> {
         state.set_phase(&topic, StartPhase::Launching, None, false)?;
     }
     shared.hub.changed.notify_all();
-    spawn_start(shared, topic.clone(), None);
+    spawn_start(shared, topic.clone());
     Ok(json!(wire::RetriedStart { topic }))
 }
 
@@ -868,25 +1037,16 @@ fn snapshot(shared: &Shared, launch: &LaunchRecord) -> Result<Option<String>> {
         return Ok(None);
     }
     let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
-    let listing = client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)?;
-    let agent = listing["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|agent| {
-            keys.iter()
-                .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
-                || match (&launch.server_key, &launch.pane) {
-                    (Some(server), Some(pane)) => {
-                        agent["server_key"] == server.as_str() && agent["pane"] == pane.as_str()
-                    }
-                    _ => false,
+    let id = listed(&client, |agent| {
+        keys.iter()
+            .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
+            || match (&launch.server_key, &launch.pane) {
+                (Some(server), Some(pane)) => {
+                    agent["server_key"] == server.as_str() && agent["pane"] == pane.as_str()
                 }
-        })
-        .context("Its process is not listed yet")?;
-    let id = agent["id"]
-        .as_str()
-        .context("Its process is not listed yet")?;
+                _ => false,
+            }
+    })?;
     let read = client.call_timeout("read_agent", json!({"id": id}), CALL_TIMEOUT)?;
     ensure!(
         read["id"] == id && read["untrusted"] == true,

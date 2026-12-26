@@ -4,7 +4,7 @@
 //! mac clones there as a job, then starts there, and a second starts in the
 //! session the first made; with mac gone, A still offers it, refused
 //! `worker_unreachable` with its checkout, and the fleet's resources list
-//! it unreachable.
+//! it unreachable; removed from the fleet, it is offered no more.
 
 use super::*;
 
@@ -164,17 +164,14 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
         sessions
     );
 
-    // A's record holds mac's checkout, as the coordinator syncs it.
+    // A's own record holds mac's checkout, as the coordinator syncs it: a listing
+    // shows it sooner, from mac itself.
+    let record = a.state().join("projects.json");
     wait(
         || format!("A's record has mac's checkout: {:?}", project(&a)),
         || {
-            project(&a)?["checkouts"]
-                .as_array()?
-                .iter()
-                .any(|checkout| {
-                    checkout["worker"] == mac_id.as_str()
-                        && checkout["path"] == into.to_str().unwrap()
-                })
+            std::fs::read_to_string(&record)
+                .is_ok_and(|text| text.contains(into.to_str().unwrap()))
                 .then_some(())
         },
     );
@@ -192,7 +189,12 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
         },
     );
     assert_eq!(gone["clonable"], false, "{gone}");
-    assert_eq!(gone["checkout"], into.to_str().unwrap(), "{gone}");
+    assert_eq!(
+        gone["checkout"],
+        into.to_str().unwrap(),
+        "{gone}: {:?}",
+        project(&a)
+    );
     assert_eq!(gone["os"], std::env::consts::OS, "{gone}");
     assert_eq!(gone["kind"], "host", "{gone}");
     let fleet = a.call("fleet_resources", json!({}));
@@ -202,5 +204,12 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
             .unwrap()
             .contains(&json!({"id": mac_id, "name": "mac", "unreachable": true})),
         "{fleet}"
+    );
+
+    // mac removed from the fleet: no place any more, with nothing else changed.
+    coordinator.call("coordinator_remove", json!({"id": mac_id}));
+    wait(
+        || format!("A offers mac no more: {:?}", place(&a, "mac")),
+        || place(&a, "mac").is_none().then_some(()),
     );
 }

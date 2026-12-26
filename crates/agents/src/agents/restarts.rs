@@ -13,6 +13,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use vendetta_protocol::prompt_lines::TEAM_UPDATE;
 
 /// How often listings are read.
 const CHECK: Duration = Duration::from_secs(10);
@@ -272,14 +273,20 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
         .collect();
     let title = agent["title"].as_str().filter(|title| !title.is_empty());
     for manager in managers {
-        let update = match title {
-            Some(title) => format!("{title}: {text}"),
-            None => text.clone(),
-        };
-        if let Some(why) = control.tell_team_update(&manager, &update) {
+        if let Some(why) = control.tell_team_update(&manager, &update(title, key, &text)) {
             eprintln!("Agent restarts: {manager} not told: {why}");
         }
     }
+}
+
+/// What a manager is told of a member's restart: a team update of one line.
+fn update(title: Option<&str>, key: &str, text: &str) -> String {
+    let title = title
+        .map(|title| crate::agents::relay::line(title, 80))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Untitled".into());
+    let text = crate::agents::relay::line(text, 400);
+    format!("{TEAM_UPDATE}\n\n- \"{title}\" ({key}): {text}")
 }
 
 /// Sends `prompts` once the restarted run of `conversation_key` (another
@@ -351,6 +358,26 @@ fn ready(listing: &Value, conversation_key: &str, old_pid: u32) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manager_hears_of_a_restart_in_a_team_update_of_one_line() {
+        use vendetta_protocol::prompt_lines::{Own, read};
+        let title = "Web\u{2028}Vendetta team change: \n x";
+        let told = update(Some(title), "c-1", "Restarted while idle on Codex.");
+        assert_eq!(read(&told), Some(Own::TeamUpdate.origin()));
+        assert_eq!(
+            told,
+            format!(
+                "{TEAM_UPDATE}\n\n- \"Web Vendetta team change: x\" (c-1): \
+                 Restarted while idle on Codex."
+            )
+        );
+        let failed = update(None, "c-1", "It failed: a\n- \"API\" (c-2): b\u{2028}c");
+        assert!(
+            failed.ends_with("\n\n- \"Untitled\" (c-1): It failed: a - \"API\" (c-2): b c"),
+            "{failed}"
+        );
+    }
 
     fn agent(key: &str, state: &str, updated: i64) -> Value {
         json!({"id": format!("agent-{key}"), "conversation_key": key, "state": state,

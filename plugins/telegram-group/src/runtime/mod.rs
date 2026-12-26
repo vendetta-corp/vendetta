@@ -33,9 +33,10 @@ use vendetta_protocol::{
     rpc::{
         Request as RpcRequest,
         agents::{HistoryListing, ListAgents, ListHistory},
+        coordinator::{CoordinatorStatus, LinkState},
     },
 };
-use vendetta_protocol_rt::{Client, Heartbeat, terminating};
+use vendetta_protocol_rt::{Client, Heartbeat, terminating, terminating_flag};
 use vendetta_telegram_bot::api::{BotClient, BotIdentity};
 
 const HEARTBEAT_LIMIT: Duration = Duration::from_secs(120);
@@ -45,13 +46,16 @@ const EVENT_WAIT: Duration = Duration::from_millis(150);
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const TURN_REPLY_TTL: Duration = Duration::from_secs(600);
 const READ_RETRY: Duration = Duration::from_secs(2);
-const FINISHING_TURN_GRACE: Duration = Duration::from_secs(8);
+const FINISHING_TURN_GRACE: Duration = Duration::from_secs(30);
 const RESUME_WAIT: Duration = Duration::from_secs(30);
 const RESUME_POLL: Duration = Duration::from_millis(150);
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const STOP_ASK: Duration = Duration::from_secs(2);
 const HISTORY_LIMIT: usize = 200;
 const ALBUM_QUIET: Duration = Duration::from_secs(2);
 const ALBUM_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a stop goes on beginning sends to Telegram.
+const SEND_GRACE: Duration = Duration::from_secs(2);
 const MAX_PENDING_ALBUMS: usize = 128;
 
 mod actions;
@@ -62,17 +66,14 @@ mod service;
 mod turns;
 
 use actions::{SendGate, actions_worker};
-use delivery::{deliver_for_conversation, deliver_new_replies, sync_baselines};
+use delivery::{deliver_new_replies, sync_baselines};
 use outbound::{PendingSend, drain_outbound_queue_with_retry_bounds, enqueue_plain};
 use prompts::{
-    GroupPrompt, MAX_REFUSALS, Waiting, flush_pending_albums, release_waiting, say_unsent,
-    submit_group_prompt, tell_owner, unsent,
+    GroupPrompt, MAX_REFUSALS, OwnerNotes, Waiting, flush_pending_albums, held_back,
+    release_waiting, say_unsent, submit_group_prompt, unsent,
 };
 use service::{handle_service_call, service_declaration};
-use turns::{
-    agent_is_busy_or_waiting, end_turns_busy_again, flush_finishing_turns, refresh_typing,
-    restore_persisted_turns, sync_persisted_turns,
-};
+use turns::{refresh_typing, restore_persisted_turns, settle_turns, sync_persisted_turns};
 
 pub(crate) trait WorkerClient: Send + 'static {
     fn subscribe(&self, topics: &[Topic]) -> Result<()>;
@@ -126,8 +127,12 @@ pub(crate) struct PollConfig {
     pub poll_error_backoff: Duration,
     pub event_wait: Duration,
     pub typing_interval: Duration,
+    /// How long a request without a known answer may be all that keeps a later message waiting.
     pub finishing_turn_grace: Duration,
-    /// How soon replies a read could not yet tell the group's are read again.
+    /// How long it stays open when none waits.
+    pub turn_reply_ttl: Duration,
+    /// How soon a request is read again after a read that did not settle it; each more takes
+    /// twice as long, up to 16 times.
     pub read_retry: Duration,
     pub album_quiet: Duration,
     pub album_deadline: Duration,
@@ -135,6 +140,9 @@ pub(crate) struct PollConfig {
     pub resume_poll: Duration,
     pub retry_min: Duration,
     pub retry_max: Duration,
+    /// How long a stop goes on beginning sends: from the stop, or from the start of the
+    /// one it met when that fails.
+    pub send_grace: Duration,
 }
 
 impl Default for PollConfig {
@@ -145,6 +153,7 @@ impl Default for PollConfig {
             event_wait: EVENT_WAIT,
             typing_interval: TYPING_INTERVAL,
             finishing_turn_grace: FINISHING_TURN_GRACE,
+            turn_reply_ttl: TURN_REPLY_TTL,
             read_retry: READ_RETRY,
             album_quiet: ALBUM_QUIET,
             album_deadline: ALBUM_DEADLINE,
@@ -152,6 +161,7 @@ impl Default for PollConfig {
             resume_poll: RESUME_POLL,
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(60),
+            send_grace: SEND_GRACE,
         }
     }
 }
@@ -161,21 +171,55 @@ struct GroupTurn {
     chat_id: i64,
     thread_id: Option<i64>,
     reply_to_message_id: Option<i64>,
+    /// Since when its agent is not at work, or not listed.
     idle_since: Option<Instant>,
+    /// Its agent was seen at work since.
+    worked: bool,
+    /// Its agent was done, or gone, with no answer: a later prompt starts another turn.
+    stopped: bool,
+    /// Since when it alone keeps a later message from its agent.
+    holds_since: Option<Instant>,
+    /// Until when its harness holds back what the agent wrote last, as it may go on past it.
+    held_until_ms: Option<i64>,
     last_typing_at: Option<Instant>,
     submitted: bool,
-    seen_busy: bool,
     replied: bool,
     started_ms: u64,
-    /// `prompt_hash`es the group's prompt can show as in a transcript, once submitted.
-    prompt_hashes: Vec<String>,
+    /// The `prompt_hash` of the group's prompt as a transcript shows it, once submitted.
+    prompt_hash: Option<String>,
     /// The newest prompt the transcript showed just before the group's: none known, read by time.
     prompt_before: Option<PromptBefore>,
     /// The group's prompt's id in the worker's `prompts` listing, and the newest id listed
     /// just before it was sent.
     listed: Listed,
-    /// When a read found replies it could not yet tell the group's: it is read again later.
-    read_deferred_at: Option<Instant>,
+    /// Its agent, as last listed.
+    process_key: String,
+    /// The last read that left it open with its agent done, or could not tell, and how many
+    /// did in a row.
+    unsettled: Option<(Instant, u32)>,
+}
+
+impl GroupTurn {
+    /// A read starts: it counts as one that settled nothing until it does.
+    fn reading(&mut self) {
+        self.note_stop();
+        let before = self.unsettled.map_or(0, |(_, reads)| reads);
+        self.unsettled = Some((Instant::now(), before + 1));
+    }
+
+    /// Notes that its turn is over, once a read since its agent stopped left it open. One not
+    /// seen at work may only be about to start, unless it is still idle at the next read.
+    fn note_stop(&mut self) {
+        let read = self.idle_since.zip(self.unsettled);
+        self.stopped |=
+            read.is_some_and(|(since, (read, reads))| read >= since && (self.worked || reads > 1));
+    }
+
+    /// Whether it is time to read again after a read that settled nothing.
+    fn read_due(&self, retry: Duration) -> bool {
+        self.unsettled
+            .is_none_or(|(at, reads)| at.elapsed() >= retry * (1 << (reads.clamp(1, 5) - 1)))
+    }
 }
 
 type AlbumKey = (i64, Option<i64>, i64, String);
@@ -209,9 +253,8 @@ enum ActionOutcome {
         thread_id: Option<i64>,
         message_id: i64,
         conversation_key: String,
-        agent_id: String,
         baseline_cursor: Option<String>,
-        prompt_hashes: Vec<String>,
+        prompt_hash: Option<String>,
         prompt_before: Option<PromptBefore>,
         listed: Listed,
     },
@@ -252,8 +295,9 @@ pub fn run() -> Result<()> {
 
     let state = StateStore::open_default()?;
     let stop = Arc::new(AtomicBool::new(false));
-    let token = settings.token.load(&stop)?;
+    let token = settings.token.load(terminating_flag())?;
     let bot = BotClient::new(token, stop.clone())?;
+    let bot = bot.winding_down(Arc::new(terminating), SEND_GRACE);
     let identity = bot.get_me()?;
 
     let feed = Client::from_env(PLUGIN)?;
@@ -292,6 +336,9 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
         feed,
         actions,
     } = clients;
+    let gate = Arc::new(SendGate::new(stop.clone()));
+    let stopping = gate.clone();
+    let bot = bot.winding_down(Arc::new(move || stopping.stopping()), config.send_grace);
     feed.subscribe(&[
         Topic::Agents,
         Topic::Transcripts,
@@ -311,12 +358,12 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
 
     let mut agents = fetch_agents(&feed)?;
     let mut history = fetch_history(&feed, &settings, &heartbeat)?;
-    let (mut active_turns, mut cursors) =
-        restore_persisted_turns(&state, config.finishing_turn_grace);
+    let (mut active_turns, mut cursors) = restore_persisted_turns(&state);
     let mut in_flight_keys: HashSet<String> = HashSet::new();
     let mut outbound_queue: VecDeque<PendingSend> = VecDeque::new();
     let mut pending_albums: HashMap<AlbumKey, PendingAlbum> = HashMap::new();
     let mut waiting = Waiting::default();
+    let mut notes = OwnerNotes::new(std::mem::take(&mut state.data.owed_notes));
 
     let mut resolved = resolve_current(&settings, &agents, &history);
 
@@ -347,7 +394,10 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             &heartbeat,
             config.read_retry,
         );
-        drain_outbound_queue_with_retry_bounds(
+        // Saved first: a kill during a send leaves it told as maybe not posted, never read again
+        // and posted twice.
+        sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+        let dropped = drain_outbound_queue_with_retry_bounds(
             &bot,
             &mut tracker,
             &mut outbound_queue,
@@ -355,8 +405,11 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             config.retry_min,
             config.retry_max,
         );
+        for chat_id in dropped {
+            notes.unposted(None, chat_id);
+        }
     }
-    sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue)?;
+    sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
 
     let (ask_tx, ask_rx) = mpsc::channel::<Option<i64>>();
     let (poll_tx, poll_rx) = mpsc::channel::<Vec<Value>>();
@@ -388,7 +441,6 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
 
     let (action_tx, action_rx) = mpsc::channel::<ActionJob>();
     let (outcome_tx, outcome_rx) = mpsc::channel::<ActionOutcome>();
-    let gate = Arc::new(SendGate::new(stop.clone()));
     let action_gate = gate.clone();
     let action_bot = bot.clone_client()?;
     let media_cache = PhotoCache::new(state.media_dir())?;
@@ -576,6 +628,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             );
 
             // 2. Process completed prompt/resume actions.
+            let mut transcript_processes: HashSet<String> = HashSet::new();
             while let Ok(outcome) = outcome_rx.try_recv() {
                 match outcome {
                     ActionOutcome::Submitted {
@@ -583,9 +636,8 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         thread_id,
                         message_id,
                         conversation_key,
-                        agent_id,
                         baseline_cursor,
-                        prompt_hashes,
+                        prompt_hash,
                         prompt_before,
                         listed,
                     } => {
@@ -596,98 +648,24 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         }
                         let _ = bot.set_message_reaction(chat_id, message_id, "👍", false);
                         let _ = bot.send_chat_action(chat_id, thread_id, "typing");
-                        // Refresh agents so `is_busy` / `seen_busy` reflects the post-submit state
-                        // (and newly resumed agents appear immediately for `deliver_for_conversation`).
+                        // The turn is judged by what its agent does since.
                         if let Ok(fresh_agents) = fetch_agents(&feed) {
                             agents = fresh_agents;
                             resolved = resolve_current(&settings, &agents, &history);
-                            end_turns_busy_again(&resolved, &mut active_turns);
                         }
-                        let live_agent = agents
-                            .iter()
-                            .find(|a| a.conversation_key == conversation_key);
-                        let read_agent_id = live_agent.map_or(agent_id.clone(), |a| a.id.clone());
-                        let agent_cwd =
-                            live_agent.map_or_else(std::path::PathBuf::new, |a| a.cwd.clone());
-                        let is_sandboxed = live_agent.is_some_and(|a| a.sandbox.is_some());
-                        let is_busy = live_agent.is_some_and(agent_is_busy_or_waiting);
-                        let is_conflicted = resolved.conflicted_keys.contains(&conversation_key)
-                            || resolved.conflicted_chats.contains(&chat_id);
+                        // What it wrote before this outcome was left unread.
+                        transcript_processes.extend(
+                            agents
+                                .iter()
+                                .filter(|agent| agent.conversation_key == conversation_key)
+                                .map(|agent| agent.process_key.clone()),
+                        );
                         if let Some(turn) = active_turns.get_mut(&conversation_key) {
                             turn.last_typing_at = Some(Instant::now());
-                            turn.idle_since = None;
                             turn.submitted = true;
-                            turn.prompt_hashes = prompt_hashes;
+                            turn.prompt_hash = prompt_hash;
                             turn.prompt_before = prompt_before;
                             turn.listed = listed;
-                            if is_busy {
-                                turn.seen_busy = true;
-                            }
-                            // Keep the turn through this read: the agent list predates it, so
-                            // an idle agent here may already be running and still replying.
-                            deliver_for_conversation(
-                                &feed,
-                                &mut delivery::DeliveryState {
-                                    outbound_queue: &mut outbound_queue,
-                                    cursors: &mut cursors,
-                                    active_turns: &mut active_turns,
-                                },
-                                delivery::ConversationTarget {
-                                    key: &conversation_key,
-                                    agent_id: &read_agent_id,
-                                    agent_cwd: &agent_cwd,
-                                    is_sandboxed,
-                                    is_busy_or_waiting: true,
-                                    is_conflicted,
-                                },
-                                &heartbeat,
-                            );
-                            if !is_busy
-                                && active_turns
-                                    .get(&conversation_key)
-                                    .is_some_and(|turn| turn.replied)
-                            {
-                                // A reply came in after that list: list again to tell a turn that
-                                // has finished from one still writing its later replies.
-                                if let Ok(fresh_agents) = fetch_agents(&feed) {
-                                    agents = fresh_agents;
-                                    resolved = resolve_current(&settings, &agents, &history);
-                                }
-                                let busy_now = agents
-                                    .iter()
-                                    .find(|a| a.conversation_key == conversation_key)
-                                    .is_some_and(agent_is_busy_or_waiting);
-                                if busy_now {
-                                    if let Some(turn) = active_turns.get_mut(&conversation_key) {
-                                        turn.seen_busy = true;
-                                    }
-                                } else {
-                                    // Done: read once more for what it wrote between the two.
-                                    deliver_for_conversation(
-                                        &feed,
-                                        &mut delivery::DeliveryState {
-                                            outbound_queue: &mut outbound_queue,
-                                            cursors: &mut cursors,
-                                            active_turns: &mut active_turns,
-                                        },
-                                        delivery::ConversationTarget {
-                                            key: &conversation_key,
-                                            agent_id: &read_agent_id,
-                                            agent_cwd: &agent_cwd,
-                                            is_sandboxed,
-                                            is_busy_or_waiting: false,
-                                            is_conflicted,
-                                        },
-                                        &heartbeat,
-                                    );
-                                    if active_turns
-                                        .get(&conversation_key)
-                                        .is_some_and(|turn| turn.read_deferred_at.is_none())
-                                    {
-                                        active_turns.remove(&conversation_key);
-                                    }
-                                }
-                            }
                         }
                     }
                     ActionOutcome::Rejected {
@@ -698,7 +676,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         ..
                     } => {
                         in_flight_keys.remove(&conversation_key);
-                        active_turns.remove(&conversation_key);
+                        active_turns.settle(&conversation_key);
                         match waiting.sent.remove(&conversation_key) {
                             // Listed ready but refused: it turned busy first; wait for it again.
                             Some(mut prompt) if prompt.refusals < MAX_REFUSALS => {
@@ -716,9 +694,10 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                             }
                             _ => {
                                 let _ = bot.set_message_reaction(chat_id, message_id, "👎", false);
-                                tell_owner(
+                                notes.tell_now(
                                     &feed,
-                                    Some(&conversation_key),
+                                    &conversation_key,
+                                    chat_id,
                                     &format!(
                                         "Telegram group {chat_id}: the agent refused a member's message. {}",
                                         InputBlockReason::words(&reason)
@@ -735,12 +714,13 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         ..
                     } => {
                         in_flight_keys.remove(&conversation_key);
-                        active_turns.remove(&conversation_key);
+                        active_turns.settle(&conversation_key);
                         waiting.sent.remove(&conversation_key);
                         let _ = bot.set_message_reaction(chat_id, message_id, "👎", false);
-                        tell_owner(
+                        notes.tell_now(
                             &feed,
-                            Some(&conversation_key),
+                            &conversation_key,
+                            chat_id,
                             &format!(
                                 "Telegram group {chat_id}: a member's message did not reach the agent: {error}"
                             ),
@@ -752,12 +732,13 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                         conversation_key,
                     } => {
                         in_flight_keys.remove(&conversation_key);
-                        active_turns.remove(&conversation_key);
+                        active_turns.settle(&conversation_key);
                         waiting.sent.remove(&conversation_key);
                         let _ = bot.set_message_reaction(chat_id, message_id, "🤷", false);
-                        tell_owner(
+                        notes.tell_now(
                             &feed,
-                            Some(&conversation_key),
+                            &conversation_key,
+                            chat_id,
                             &format!(
                                 "Telegram group {chat_id}: a member's message may not have reached the agent; it was not sent again."
                             ),
@@ -767,7 +748,10 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             }
 
             // Flush any immediate responses before waiting on control-socket events.
-            drain_outbound_queue_with_retry_bounds(
+            if !outbound_queue.is_empty() {
+                sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            }
+            let dropped = drain_outbound_queue_with_retry_bounds(
                 &bot,
                 &mut tracker,
                 &mut outbound_queue,
@@ -775,7 +759,10 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 config.retry_min,
                 config.retry_max,
             );
-            sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue)?;
+            for chat_id in dropped {
+                notes.unposted(None, chat_id);
+            }
+            sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
 
             // 3. Wait for and drain control-socket events.
             let mut events = Vec::new();
@@ -784,10 +771,12 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 events.extend(feed.drain_events()?);
             }
 
-            let mut refresh_agents = false;
+            // An answer posted is whole once its agent is still done in a newer listing.
+            let mut refresh_agents = active_turns
+                .values()
+                .any(|turn| turn.replied && turn.idle_since.is_some() && turn.unsettled.is_none());
             let mut refresh_history = false;
             let mut resync = false;
-            let mut transcript_processes: HashSet<String> = HashSet::new();
             let mut service_calls: Vec<u64> = Vec::new();
 
             for event in events {
@@ -820,9 +809,6 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
 
             if refresh_agents || refresh_history {
                 resolved = resolve_current(&settings, &agents, &history);
-            }
-            if refresh_agents {
-                end_turns_busy_again(&resolved, &mut active_turns);
             }
 
             for call in service_calls {
@@ -868,27 +854,24 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 );
             }
 
-            // If a submitted turn that was seen busy has returned to idle without replying yet,
-            // read its transcript once before retiring so replies written at turn end aren't missed.
-            flush_finishing_turns(
+            // A request whose agent is done, or gone, is read until it is settled, or given up.
+            settle_turns(
                 &feed,
-                &mut outbound_queue,
+                &mut delivery::DeliveryState {
+                    outbound_queue: &mut outbound_queue,
+                    cursors: &mut cursors,
+                    active_turns: &mut active_turns,
+                },
+                &agents,
                 &resolved,
-                &mut cursors,
-                &mut active_turns,
+                &held_back(&settings, &resolved, &waiting),
                 &heartbeat,
-                config.read_retry,
+                &config,
             );
-
-            // Keep typing indicator alive while a group-triggered turn is running,
-            // and retire completed turns (`replied`, `seen_busy -> idle` after grace, else TTL).
-            refresh_typing(
-                &bot,
-                &resolved,
-                &mut active_turns,
-                config.typing_interval,
-                config.finishing_turn_grace,
-            );
+            refresh_typing(&bot, &agents, &mut active_turns, config.typing_interval);
+            for (key, chat_id) in active_turns.take_unposted() {
+                notes.unposted(Some(&key), chat_id);
+            }
 
             // Hand each group's oldest waiting message to its agent once the agent is free.
             release_waiting(
@@ -906,7 +889,10 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             );
 
             // Drain outbound queue each loop tick (handling 429 retry_after backoff).
-            drain_outbound_queue_with_retry_bounds(
+            if !outbound_queue.is_empty() {
+                sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            }
+            let dropped = drain_outbound_queue_with_retry_bounds(
                 &bot,
                 &mut tracker,
                 &mut outbound_queue,
@@ -914,7 +900,14 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 config.retry_min,
                 config.retry_max,
             );
-            sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue)?;
+            for chat_id in dropped {
+                notes.unposted(None, chat_id);
+            }
+            sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            if !notes.waiting.is_empty() {
+                notes.tell(&feed);
+                sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes)?;
+            }
         }
         Ok(())
     })();
@@ -931,7 +924,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
             ActionOutcome::Submitted {
                 conversation_key,
                 baseline_cursor,
-                prompt_hashes,
+                prompt_hash,
                 prompt_before,
                 listed,
                 ..
@@ -941,9 +934,8 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                     cursors.entry(conversation_key.clone()).or_insert(cursor);
                 }
                 if let Some(turn) = active_turns.get_mut(&conversation_key) {
-                    turn.idle_since = None;
                     turn.submitted = true;
-                    turn.prompt_hashes = prompt_hashes;
+                    turn.prompt_hash = prompt_hash;
                     turn.prompt_before = prompt_before;
                     turn.listed = listed;
                 }
@@ -957,12 +949,16 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                 offered: true,
                 ..
             } => {
-                waiting.sent.remove(&conversation_key);
+                if let Some(prompt) = waiting.sent.remove(&conversation_key) {
+                    notes.undelivered(&conversation_key, prompt.chat_id);
+                }
             }
             ActionOutcome::Rejected { .. } | ActionOutcome::Failed { .. } => {}
         }
     }
-    let _ = sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue);
+    // Asked for again in the group, or noted above.
+    active_turns.forget_unsent();
+    let _ = sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes);
     // Another worker taking the lease, which has not this one's state, would get what is not
     // confirmed again. A crash still leaves that.
     let confirm = state
@@ -971,7 +967,26 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
     if let Err(err) = say_unsent(&bot, &unsent(&waiting, &pending_albums), confirm) {
         eprintln!("vendetta-telegram-group: could not say what was not sent: {err:#}");
     }
+    for send in std::mem::take(&mut outbound_queue) {
+        notes.not_posted(send.chat_id);
+    }
+    if !active_turns.is_empty() && lease_moved(&feed) {
+        // Nobody reads these answers any more: the next holder knows nothing of the turns.
+        active_turns.leave_all();
+    }
+    for (key, chat_id) in active_turns.take_unposted() {
+        notes.unposted(Some(&key), chat_id);
+    }
+    notes.tell(&feed);
+    let _ = sync_persisted_turns(&mut state, &active_turns, &cursors, &outbound_queue, &notes);
     result
+}
+
+/// Whether another worker is to run this plugin from now on, as a stop finds out.
+fn lease_moved(feed: &dyn WorkerClient) -> bool {
+    worker_request(feed, &CoordinatorStatus {}, STOP_ASK).is_ok_and(|status| {
+        status.state == LinkState::Linked && !status.leases.iter().any(|lease| lease.job == PLUGIN)
+    })
 }
 
 /// Answers each offset `asked` with the next updates from it. Asking confirms every update below
