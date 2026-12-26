@@ -619,7 +619,7 @@ pub(crate) fn info(
         let mut state = agent_state(agent.state).to_owned();
         if let Some(reason) = &agent.reason {
             state.push_str(": ");
-            state.push_str(reason);
+            state.push_str(&vendetta_kit::files::reason_label(reason));
         }
         lines.push(Line::styled(format!("      {state}"), muted));
     }
@@ -713,7 +713,7 @@ pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
     ));
     if let Some(reason) = &agent.reason {
         spans.push(Span::styled(
-            format!(" · {reason}"),
+            format!(" · {}", vendetta_kit::files::reason_label(reason)),
             Style::default().fg(MUTED),
         ));
     }
@@ -754,6 +754,29 @@ pub(crate) mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_failed_agents_reason_is_in_words_with_what_happened() {
+        let icons = IconSet::detect(Icons::Text);
+        let files = parse(listing("/p", "trusted", ["running", "running", "failed"])).unwrap();
+        let said = "its start was not confirmed: never showed";
+        let shown = |line: &Line| -> String {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        let row = shown(&agent_line(&files[0].agents[2], &icons));
+        assert!(row.ends_with(&format!("web · {said}")), "{row}");
+        let page: Vec<_> = info(&files[0], &icons, "T", None)
+            .iter()
+            .map(shown)
+            .collect();
+        assert!(
+            page.iter().any(|line| line.ends_with(&format!(": {said}"))),
+            "{page:?}"
+        );
     }
 
     #[test]

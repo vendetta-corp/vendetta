@@ -330,7 +330,7 @@ impl Router {
         if let Some(held) = self.held_prompts.get_mut(key) {
             held.after_exit = true;
         }
-        if !self.show_waiting(update)? {
+        if !self.show_held(update)? {
             self.notice(
                 &update.destination,
                 "Held: it goes to the agent once it has exited and its conversation is restored.",
@@ -513,7 +513,7 @@ impl Router {
         self.save()?;
         for update in dropped {
             if let Some(message) = update.message_id.as_deref() {
-                let _ = self.effect()?.input_delivery(
+                self.end_held(
                     &update.destination,
                     message,
                     Some(crate::app_wire::Receipt::Cancelled),

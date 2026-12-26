@@ -904,7 +904,7 @@ export interface Declared {
 	paused: boolean;
 	/** Stopped while idle: a prompt, schedule, or team update starts it. */
 	idle_stopped: boolean;
-	/** Why it failed: `crash_loop` or `start_uncertain`. */
+	/** Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`. */
 	failed?: string;
 }
 

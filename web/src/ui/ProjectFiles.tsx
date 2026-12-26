@@ -26,7 +26,7 @@ import {
 } from "../kit/projectFiles";
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
-import { Button, ChatPicture, type Confirmation, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
+import { Button, ChatPicture, type Confirmation, DeclaredMark, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
 import { TeamFoldButton, type TeamProps } from "./TopicRow";
 
 /** The worker a decision about a file takes effect on, in a fleet. */
@@ -276,6 +276,7 @@ export function DeclaredRow({ file, agent, depth, team, folded = false, foldable
           <span className="row__title">{name}</span>
           {name !== agent.id && <DeclaredId id={agent.id} />}
           {topic?.muted && <MutedMark />}
+          <DeclaredMark />
         </span>
         {why && <span className={cx("row__says", agent.state === "failed" && "is-alarm")}>{why}</span>}
         <span className="row__bottom">

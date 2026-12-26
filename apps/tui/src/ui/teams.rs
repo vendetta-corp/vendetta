@@ -1,5 +1,6 @@
 //! Team hierarchies, project records/checkouts, project files, and mark (mute/keep) state.
-use super::{App, ENDED_ROW, Focus, Row, Shown, clean, order, row_agents};
+use super::lifecycle::Folded as _;
+use super::{App, ENDED_ROW, Focus, Row, Shown, View, clean, order, row_agents};
 use crate::dialog::{MUTED, RED, YELLOW};
 use crate::keys::Action;
 use crate::project_file_ui::FileShown as _;
@@ -854,6 +855,30 @@ impl App {
         file.agents
             .iter()
             .filter(|agent| !matches!(agent.state, "running" | "superseded"))
+    }
+
+    /// Whether the agents filter and the needs-you filter show a placeholder.
+    pub(super) fn placeholder_listed(&self, agent: &crate::project_file_ui::Agent) -> bool {
+        let shown = if agent.provider.is_empty() {
+            self.agent_filter == View::All
+        } else {
+            self.agent_filter.matches_provider(&agent.provider)
+        };
+        shown && (!self.attention_only || matches!(agent.state, "failed" | "awaiting_approval"))
+    }
+
+    /// What a search finds a placeholder by: the words its row shows and the
+    /// worker's code.
+    pub(super) fn placeholder_text(agent: &crate::project_file_ui::Agent) -> String {
+        let reason = agent.reason.as_deref().unwrap_or_default();
+        format!(
+            "{} {} {} {reason} {}",
+            agent.shown_name(),
+            agent.id,
+            agent.state,
+            vendetta_kit::files::reason_label(reason)
+        )
+        .folded()
     }
 
     /// A project row's mark for its file, while it needs the owner.

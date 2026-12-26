@@ -115,7 +115,7 @@ pub struct DeclaredMark {
     pub id: String,
     pub paused: bool,
     pub idle_stopped: bool,
-    /// Why it failed: `crash_loop` or `start_uncertain`; null when it did not.
+    /// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`; null when it did not.
     pub failed: Option<String>,
 }
 

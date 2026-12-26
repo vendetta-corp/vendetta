@@ -92,7 +92,7 @@ extension ChatBubble {
                     }
                 }
                 switch part {
-                case .kicker(let text), .text(let text, _):
+                case .kicker(let text, _), .text(let text, _):
                     var extra: CGFloat = 0
                     if case .text(_, let pad) = part { extra = pad }
                     let size = TextMeasure.size(text, width: textWidth)
@@ -414,6 +414,11 @@ enum TextMeasure {
     }
 }
 
+extension NSAttributedString {
+    /// Its words for VoiceOver, which reads out the character an icon or a gap stands on.
+    var spoken: String { string.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespaces) }
+}
+
 /// Text placed in a view, drawn in strips of a fixed height as they near the screen:
 /// a long row's bitmap is made a strip at a time, and a strip keeps its bitmap from row
 /// to row, as its size does not change.
@@ -526,7 +531,7 @@ final class TextTiles: UIView {
     func elements(in container: UIView) -> [UIAccessibilityElement] {
         texts.map { text in
             let element = UIAccessibilityElement(accessibilityContainer: container)
-            element.accessibilityLabel = text.spoken ?? text.text.string
+            element.accessibilityLabel = text.spoken ?? text.text.spoken
             element.accessibilityTraits = .staticText
             element.accessibilityFrameInContainerSpace = convert(text.frame, to: container)
             return element

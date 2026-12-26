@@ -224,7 +224,11 @@ extension MockSocket {
         if let git = MockSocket.gitTotals[id] { topic["git"] = git }
         topic["sandbox"] = Self.stoppedSandboxes.contains(id) ? ["name": "home", "state": "stopped"] : sandboxes[id]
         topic["checkout"] = checkout(id, group: group)
-        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
+        topic["declared"] = declaredChats[id].map {
+            var declared: [String: JSON] = ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false]
+            if startFailed.contains(id) { declared["failed"] = "crash_loop" }
+            return .object(declared)
+        }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
     }
