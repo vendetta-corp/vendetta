@@ -49,6 +49,9 @@ pub struct Config {
     /// The profile applied over `[tui]`, by name.
     #[serde(skip)]
     pub profile: Option<String>,
+    /// What Chats connects to, as `--host` or its picker names it; none, this computer.
+    #[serde(skip)]
+    pub host: Option<String>,
 }
 
 impl Default for Config {
@@ -76,6 +79,7 @@ impl Default for Config {
             icons: Icons::Auto,
             master: vendetta_protocol::Master::default(),
             profile: None,
+            host: None,
         }
     }
 }

@@ -1044,3 +1044,28 @@ fn callers_never_meet_on_a_channel_while_the_peer_closes_them() {
         assert!(Instant::now() < deadline, "{} numbers left", held.len());
     }
 }
+
+#[test]
+fn a_quiet_peer_is_asked_once_and_answers_until_it_is_quiet_again() {
+    let (events, _events) = mpsc::sync_channel(8);
+    let (link, lines) = end(Side::Dialer, "worker", events);
+    let pings = || {
+        let mut pings = 0;
+        while let Some(line) = lines.try_recv() {
+            pings += usize::from(matches!(Line::parse(&line), Ok(Line::Other(Own::Ping))));
+        }
+        pings
+    };
+    let (long, now) = (Duration::from_secs(600), Duration::ZERO);
+    // Just begun counts as heard.
+    assert!(link.answers(long) && pings() == 0 && !link.answered());
+    assert!(!link.answers(now));
+    assert_eq!(pings(), 1);
+    assert!(!link.answered());
+    link.hear();
+    assert!(link.answers(long));
+    assert!(link.answered() && !link.answered());
+    // Heard unasked, it answered nothing.
+    link.hear();
+    assert!(!link.answered());
+}

@@ -69,8 +69,10 @@ impl ChatView {
         self.list_area = Rect::default();
         self.transcript_area = Rect::default();
         let words = match &self.start {
+            Start::Planning(_) if self.elsewhere().is_some() => Some(self.link_words()),
             Start::Planning(_) => Some("Connecting to the app plugin…".to_owned()),
             Start::Off(off) => Some(off.words(&self.retry_label())),
+            _ if self.elsewhere().is_some() && !self.model.online() => Some(self.link_words()),
             _ if self.open().is_none() => {
                 Some("Its chat shows as soon as the app lists it.".to_owned())
             }
@@ -116,6 +118,7 @@ impl ChatView {
         compact: bool,
         status: Option<(&str, bool)>,
     ) {
+        self.offer_hosts();
         let now = now_ms();
         let [top, body, bottom] = Layout::vertical([
             Constraint::Length(1),
@@ -127,6 +130,7 @@ impl ChatView {
         if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             let words = match &self.start {
                 Start::Off(off) => off.words(&self.retry_label()),
+                _ if self.elsewhere().is_some() => self.link_words(),
                 _ => "Connecting to the app plugin…".into(),
             };
             frame.render_widget(
@@ -205,7 +209,18 @@ impl ChatView {
             "Chats",
             Style::default().fg(FG).add_modifier(Modifier::BOLD),
         )];
+        spans.push(Span::styled(
+            format!("  on {}", self.place()),
+            Style::default().fg(if self.elsewhere().is_some() {
+                crate::dialog::BLUE
+            } else {
+                MUTED
+            }),
+        ));
         let link = match (&self.start, &self.model.link) {
+            (_, Link::Waiting(_)) if self.elsewhere().is_some() => {
+                Some((self.link_words(), YELLOW))
+            }
             (Start::Live(_), Link::Online) => self
                 .model
                 .direct()
@@ -844,6 +859,7 @@ impl ChatView {
                 managers.draw(frame, &self.model);
                 return;
             }
+            Dialog::Hosts(picker) => ("Connect to", picker.body(&self.place()), false),
             Dialog::Snooze(picker) => ("Snooze", picker.body(), false),
             Dialog::Usage(view) => {
                 let info = self.model.infos.get(&view.topic);

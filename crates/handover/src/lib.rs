@@ -22,6 +22,29 @@ const BATCH: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ACK: u8 = 1;
 
+/// What a taker answers [`hand_connection`] with once it has the connection.
+pub const TAKEN: u8 = 0x06;
+
+/// Hands `client`, a connection accepted here, to the server of `control`,
+/// which serves it from then on ([`take_connection`]). Keep `client` until
+/// `control` is readable: [`TAKEN`] says it is the server's, anything else, or
+/// its end, that the server never touched it.
+pub fn hand_connection(control: &UnixStream, client: &UnixStream) -> Result<()> {
+    send_fds(control, &[], &[client.as_raw_fd()])
+}
+
+/// The connection [`hand_connection`] gave on `control`, this process's once
+/// it is told so.
+pub fn take_connection(control: &UnixStream) -> Result<UnixStream> {
+    let (_, mut fds) = recv_fds(control)?;
+    ensure!(fds.len() == 1, "One connection is handed at a time");
+    let client = UnixStream::from(fds.remove(0));
+    client.set_nonblocking(false)?;
+    let mut control = control;
+    control.write_all(&[TAKEN])?;
+    Ok(client)
+}
+
 /// Sends `meta` and `fds` over `stream` in bounded `SCM_RIGHTS` batches.
 pub fn send_fds(stream: &UnixStream, meta: &[u8], fds: &[RawFd]) -> Result<()> {
     ensure!(meta.len() <= MAX_META, "Handover metadata is too large");

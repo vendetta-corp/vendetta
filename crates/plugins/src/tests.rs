@@ -73,6 +73,18 @@ fn local_secrets_runs_with_no_table_only_where_it_is_the_coordinators_or_alone()
     assert!(!names(&none, true).contains(&"local-secrets".to_owned()));
     assert!(names(&none, true).contains(&"tools".to_owned()));
     assert!(names(&own, true).contains(&"local-secrets".to_owned()));
+    // The reserve for the coordinator's Claude login: only joined, unless its
+    // table says otherwise, and never by itself on the coordinator.
+    let reserve = "claude-proxy".to_owned();
+    assert!(names(&none, true).contains(&reserve) && !names(&none, false).contains(&reserve));
+    let mut off = Plugins::new();
+    let mut table = implicit();
+    table.enabled = false;
+    off.insert(reserve.clone(), table);
+    assert!(!names(&off, true).contains(&reserve));
+    let mut coordinator = Plugins::new();
+    with_defaults(&mut coordinator);
+    assert!(coordinator.contains_key("tools") && !coordinator.contains_key(&reserve));
 }
 
 fn load(source: &str) -> Result<Plugins> {
