@@ -101,6 +101,8 @@ impl Worker {
     }
 
     pub(super) fn event(&self, event: Value) {
+        // One the plugin can't read ends its connection.
+        let _: vendetta_protocol::Event = serde_json::from_value(event.clone()).unwrap();
         for (writer, seq) in self.subscribers.lock().unwrap().iter_mut() {
             *seq += 1;
             let frame = json!({"type":"event","seq":*seq,"event":event});

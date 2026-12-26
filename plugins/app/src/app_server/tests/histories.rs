@@ -268,6 +268,7 @@ impl Fleet {
 struct Restarted<P = Plugin> {
     plugin: P,
     worker: Arc<Worker>,
+    fleet: Arc<Mutex<Fleet>>,
     token: String,
     /// The app's topic of each chat, by the chat's number.
     topics: BTreeMap<usize, String>,
@@ -332,6 +333,7 @@ fn restarted_as<P>(
     Restarted {
         plugin: start(next),
         worker,
+        fleet: fleet.clone(),
         token,
         topics,
     }
@@ -416,6 +418,13 @@ impl Restarted {
             socket,
             json!({"type": "presence", "foreground": true, "topic": self.topics[&chat]}),
         );
+    }
+
+    /// The worker says that a chat's transcript grew.
+    fn wrote(&self, chat: usize) {
+        let process = self.fleet.lock().unwrap().chats[chat].process();
+        let event = json!({"kind": "transcript", "process_key": process});
+        self.worker.event(event);
     }
 
     /// The chats whose transcript the plugin read, in order.
@@ -934,9 +943,13 @@ fn a_prompt_typed_again_reaches_the_apps_each_time() {
             app.history(0).is_null().then_some(())
         });
         for _ in 0..2 {
-            fleet.lock().unwrap().chats[0].say(true, "continue");
+            {
+                let chat = &mut fleet.lock().unwrap().chats[0];
+                chat.say(true, "continue");
+                chat.say(false, "Done.");
+            }
             app.worker.emit("agents");
-            app.worker.emit("transcripts");
+            app.wrote(0);
             let again = |frame: &Value| texts(frame) == ["continue"];
             socket.until(&mut Vec::new(), "the prompt", again);
         }
@@ -960,7 +973,7 @@ fn a_prompt_that_could_not_be_read_is_read_later() {
         fleet.chats[0].say(true, "Typed");
         fleet.chats[0].say(false, "Answered");
     }
-    app.worker.emit("transcripts");
+    app.wrote(0);
     let mut seen = Vec::new();
     let says =
         |text: &'static str| move |frame: &Value| texts(frame).iter().any(|said| said == text);
@@ -1270,7 +1283,7 @@ fn walk(seed: u64, steps: usize) {
                 drop(fleet);
                 app.worker.emit("agents");
                 app.worker.emit("history");
-                app.worker.emit("transcripts");
+                app.wrote(chat);
             }
             // One written in an app.
             3 => {
