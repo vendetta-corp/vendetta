@@ -708,5 +708,3 @@ input[type="range"].seek:disabled {
   box-shadow: var(--shadow-card);
   animation: rise var(--dur-short) var(--ease-out);
 }
-
-/* MARK: A Home Screen pin full screen: its page, a bar to close it, and what it sent. */

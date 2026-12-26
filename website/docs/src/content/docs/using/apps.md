@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -311,9 +311,9 @@ schedules paused for your check), a card for each question and approval to answe
 have not read, then what runs next, what is due today, and your plan's usage; with nothing waiting
 it says "All caught up".
 
-On a touch screen it takes the iPhone app's gestures: swipe a message right to reply; a
-chat right for Read, or left for Delete, Stop, Pin, and Voice note; a history row left for
-Resume, Delete, and Keep; a task right for Done or left to snooze it. Keys:
+On a touch screen it takes the iPhone app's gestures for rows: swipe a chat right for Read, or
+left for Delete, Stop, Pin, and Voice note; a history row left for Resume, Delete, and Keep; a
+task right for Done or left to snooze it. Keys:
 [Search and keyboard](https://docs.vendetta.sh/using/search-keyboard/).
 
 ## Connecting

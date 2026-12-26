@@ -271,6 +271,102 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(size(.generated("gen-none")), size(.image("avatar-none")))
     }
 
+    /// While its picture loads, a chat's large mark is the neutral ground alone: no crown, no person.
+    func testALoadingPictureShowsNoSymbol() {
+        for picture in [ChatPicture.generated("gen-none"), .image("avatar-none")] {
+            XCTAssertNil(RowMark(symbol: "crown", picture: picture, size: 96).stands)
+        }
+        XCTAssertEqual(RowMark(symbol: "crown", size: 96).stands, "crown")
+    }
+
+    /// A kept, an ephemeral and a declared chat each carry their mark on their row and in their header: beside the
+    /// name where there is room, and on a phone under it, so the name keeps its width and the row its height.
+    func testAChatsRowAndHeaderShowThatItStaysOrGoes() async throws {
+        let seeded = (MockSocket.kept, MockSocket.ephemeral)
+        defer { (MockSocket.kept, MockSocket.ephemeral) = seeded }
+        (MockSocket.kept, MockSocket.ephemeral) = ([], [])
+        let bare = await synced()
+        MockSocket.kept = [MockSocket.conversationKey("t-docs")]
+        MockSocket.ephemeral = [MockSocket.conversationKey("t-grocery")]
+        let model = await synced()
+        // Wider than anything under it, so its line alone sets the width; and one narrower than what is under it.
+        let long = "A chat whose name is wider than where it runs, its team and its changes together"
+        func size(_ view: some View, _ model: AppModel, _ room: UserInterfaceSizeClass) -> CGSize {
+            UIHostingController(
+                rootView: view.environment(model).environment(AudioPlayback()).environment(\.horizontalSizeClass, room).fixedSize()
+            ).sizeThatFits(in: CGSize(width: 3000, height: 200))
+        }
+        // Its question would be the row's widest line and hide what its place's line takes: it asks nothing here.
+        var place = PlacePart.Facts()
+        (place.project, place.branch) = ("vendetta", "a-branch-longer-than-the-name-over-it")
+        func row(_ topic: Topic, _ title: String, _ room: UserInterfaceSizeClass) -> CGSize {
+            let feed = model.feed(topic.id)
+            feed.say(.init(place: place, run: nil, words: .init(state: .idle), strip: .init(state: .idle)))
+            XCTAssertNil(feed.words.ask ?? feed.words.last)
+            return size(TopicRow(topic: topic, title: title), model, room)
+        }
+        func header(_ id: String, _ title: String, _ room: UserInterfaceSizeClass, in shown: AppModel? = nil) -> CGSize {
+            size(ChatTitle(topic: id, title: title, width: nil) {}, shown ?? model, room)
+        }
+        let plain = try XCTUnwrap(model.listing.topics["t-question"])
+        XCTAssertFalse(plain.muted || plain.kept || plain.ephemeral || plain.declared != nil)
+        for (id, mark) in [("t-docs", "kept"), ("t-grocery", "ephemeral"), ("t-store", "declared")] {
+            let marked = try XCTUnwrap(model.listing.topics[id])
+            XCTAssertFalse(marked.muted, id)
+            XCTAssertEqual([marked.kept, marked.ephemeral, marked.declared != nil], ["kept", "ephemeral", "declared"].map { $0 == mark }, id)
+            var topic = plain
+            (topic.kept, topic.ephemeral, topic.declared) = (marked.kept, marked.ephemeral, marked.declared)
+            XCTAssertGreaterThan(row(topic, long, .regular).width, row(plain, long, .regular).width + 10, "\(mark) row")
+            XCTAssertEqual(row(topic, long, .compact).width, row(plain, long, .compact).width, accuracy: 0.5, "\(mark) row's name")
+            XCTAssertGreaterThan(row(topic, "A", .compact).width, row(plain, "A", .compact).width + 10, "\(mark) under the row's name")
+            XCTAssertEqual(row(topic, "A", .compact).height, row(plain, "A", .compact).height, accuracy: 0.5, "\(mark) row's height")
+            XCTAssertGreaterThan(header(id, long, .regular).width, header(id, long, .compact).width + 10, "\(mark) header")
+            XCTAssertEqual(header(id, long, .compact).width, header("t-question", long, .compact).width, accuracy: 0.5, "\(mark) header's name")
+            XCTAssertEqual(header(id, "A", .compact).height, header("t-question", "A", .compact).height, accuracy: 0.5, "\(mark) header's height")
+            // A project file always declares its agent, so only the other two have a header without their mark.
+            guard mark != "declared" else { continue }
+            XCTAssertGreaterThan(header(id, "A", .compact).width, header(id, "A", .compact, in: bare).width + 10, "\(mark) under the header's name")
+        }
+    }
+
+    /// The declared mark says why its agent is stopped unless its row does, and leaves a failed start to its warning.
+    func testADeclaredMarkLeavesAFailureToItsWarning() {
+        func label(_ paused: Bool, _ idle: Bool, _ failed: String?, state: Bool = true) -> String {
+            DeclaredMark.label(WireDeclared(folder: "/", worker: nil, id: "a", paused: paused, idle_stopped: idle, failed: failed), state: state)
+        }
+        XCTAssertEqual(label(true, false, nil, state: false), "Declared in vendetta.toml", "its row says it")
+        XCTAssertEqual(label(false, false, nil), "Declared in vendetta.toml")
+        XCTAssertEqual(label(true, false, nil), "Declared in vendetta.toml, Paused")
+        XCTAssertEqual(label(false, true, nil), "Declared in vendetta.toml, Stopped while idle")
+        XCTAssertEqual(label(false, false, "crash_loop"), "Declared in vendetta.toml")
+    }
+
+    /// A declared agent's failed start is a warning on its row and in its chat's header.
+    func testAFailedStartWarnsOnItsRowAndInItsHeader() async throws {
+        func header(_ model: AppModel) -> CGFloat {
+            // Longer than the place and mark under it, so the warning alone widens it.
+            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead with a name longer than its place", width: nil) {}.environment(model).fixedSize())
+                .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
+        }
+        let started = await synced()
+        XCTAssertNil(started.feed("t-store").headMark)
+        let seeded = MockSocket.startFailed
+        defer { MockSocket.startFailed = seeded }
+        MockSocket.startFailed = ["t-store"]
+        let failed = await synced()
+        XCTAssertEqual(failed.feed("t-store").look.mark, .failed("Failed to start: kept exiting"))
+        XCTAssertEqual(failed.feed("t-store").headMark, .failed("Failed to start: kept exiting"))
+        XCTAssertGreaterThan(header(failed), header(started) + 10)
+        // Started again, its row shows the start, and its header no longer warns.
+        let told = try XCTUnwrap(MockSocket().snapshot()["topics"].array?.first { $0["id"].string == "t-store" })
+        guard case .object(var again) = told else { return XCTFail("the chat is no object") }
+        again["start"] = ["phase": "launching", "since_ms": .number(MockSocket.base)]
+        failed.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": .object(again)]).changes }
+        for _ in 0..<80 where failed.feed("t-store").headMark != nil { try await Task.sleep(nanoseconds: 25_000_000) }
+        XCTAssertNil(failed.feed("t-store").headMark)
+        XCTAssertEqual(failed.feed("t-store").look.mark, .start)
+    }
+
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.
     func testRowsStackAtTheAccessibilitySizes() async throws {
         let model = await synced()
@@ -288,6 +384,16 @@ final class ScreenRowTests: XCTestCase {
         func fold(_ size: DynamicTypeSize) -> CGFloat {
             lines(TopicRow(topic: topic, title: topic.title, folded: false), size) - lines(TopicRow(topic: topic, title: topic.title), size)
         }
+        // A chat's marks, beneath its name once they would leave it no room.
+        var marked = topic
+        (marked.muted, marked.kept, marked.declared) = (true, true, WireDeclared(folder: "/", worker: nil, id: "a", paused: false, idle_stopped: false, failed: nil))
+        var plain = marked
+        (plain.muted, plain.kept, plain.declared) = (false, false, nil)
+        func marks(_ size: DynamicTypeSize) -> CGFloat {
+            lines(TopicRow(topic: marked, title: "Name"), size) - lines(TopicRow(topic: plain, title: "Name"), size)
+        }
+        XCTAssertEqual(marks(.large), 0, accuracy: 0.05, "beside the name")
+        XCTAssertGreaterThan(marks(.accessibility3), 0.2, "beneath it")
         // The chevron alone, lower than a line of words.
         XCTAssertEqual(fold(.large), 0, accuracy: 0.05, "beside where it runs")
         XCTAssertGreaterThan(fold(.accessibility3), 0.2, "beneath it")
@@ -811,6 +917,25 @@ final class ScreenRowTests: XCTestCase {
     func testATitleCountsEveryButtonBesideIt() {
         XCTAssertTrue(PhoneHeader.fits("Changes to review now", icons: 1, width: 390))
         XCTAssertFalse(PhoneHeader.fits("Changes to review now", icons: 3, width: 390))
+    }
+
+    /// A header's button for some picks alone shows while they are picked, and one that filters is among them.
+    func testAPhonesHeaderShowsTheButtonsItsFilterLeaves() throws {
+        let page = try XCTUnwrap(UiPage.parse([
+            "type": "ui_page", "plugin": "p", "page": "q", "rev": 1, "title": "Changes", "root": "top",
+            "nodes": [
+                "top": ["kind": "stack", "children": ["head", "bar"]],
+                "head": ["kind": "header", "title": "Changes", "trailing": ["old", "close", "new"]],
+                "old": ["kind": "button", "label": "2 from deleted chats", "on": ["filter": ["chat": ["gone"]]]],
+                "close": ["kind": "button", "label": "Close 2", "only": ["chat": ["gone"]], "on": ["action": "close"]],
+                "new": ["kind": "button", "label": "New", "show": "wide", "on": ["action": "new"]],
+                "bar": ["kind": "filter_bar", "facets": [["id": "chat", "label": "Chat", "style": "menu", "options": [["value": "gone", "label": "Deleted"]]]]],
+            ],
+        ]))
+        let head = try XCTUnwrap(page.nodes["head"])
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter()).narrow), ["old"])
+        guard case .filter(let picks)? = page.read("old").on else { return XCTFail("it filters") }
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter().setting(picks)).narrow), ["old", "close"])
     }
 
     /// Schedules with no time ahead: those run on demand apart from those whose hours never come.

@@ -164,7 +164,28 @@ extension WireDeclared {
     public var startable: Bool { paused || idle_stopped || failed != nil }
 
     /// Paused, idle-stopped, or failed, in words; nil while it runs as declared.
-    public var stateLabel: String? { declaredLine(paused: paused, idleStopped: idle_stopped, failed: failed) }
+    /// The kit's words, asked once for each state: a row's mark asks as it draws.
+    public var stateLabel: String? {
+        let state = DeclaredState(paused: paused, idleStopped: idle_stopped, failed: failed)
+        return DeclaredState.lock.withLock {
+            if let known = DeclaredState.said[state] { return known }
+            let words = declaredLine(paused: paused, idleStopped: idle_stopped, failed: failed)
+            // A failure's reason can be any text: start over well before it grows.
+            if DeclaredState.said.count >= 1000 { DeclaredState.said.removeAll() }
+            DeclaredState.said[state] = .some(words)
+            return words
+        }
+    }
+}
+
+/// What `WireDeclared.stateLabel` words, and its words so far.
+private struct DeclaredState: Hashable {
+    var paused: Bool
+    var idleStopped: Bool
+    var failed: String?
+
+    static let lock = NSLock()
+    nonisolated(unsafe) static var said: [DeclaredState: String?] = [:]
 }
 
 extension Topic {

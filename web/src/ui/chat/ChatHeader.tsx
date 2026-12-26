@@ -6,7 +6,8 @@ import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
-import { Button, ChatPicture, type Confirmation, Menu, type MenuItem, MutedMark, PlaceLine, Segmented, Spinner, type useMenu, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { usePhone } from "../viewport";
 import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
@@ -61,6 +62,7 @@ export function ChatHeader({
   updateLabel?: string;
 }) {
   const place = usePlace(info);
+  const phone = usePhone();
   const { state, dimmed } = useShown(info);
   const title = useRef<HTMLButtonElement>(null);
   const block = useRef<HTMLDivElement>(null);
@@ -70,6 +72,8 @@ export function ChatHeader({
     setAbout(undefined);
     if (refocus) title.current?.focus({ preventScroll: true });
   }, []);
+
+  const failed = failedStart(info);
 
   return (
     <header className="chat__head">
@@ -81,14 +85,14 @@ export function ChatHeader({
               <>
                 <ChatPicture avatar={info.avatar} />
                 <h1>
-                  {/* The button's own area is the whole block, its state and place included. */}
-                  <button ref={title} type="button" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={`${name}: host, model, usage, team`} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
+                  {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says what the marks mean. */}
+                  <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
                     {name}
                   </button>
                 </h1>
-                {info.muted && <MutedMark className="chat__muted" />}
-                {info.declared?.failed ? (
-                  <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={`Failed to start: ${info.declared.failed}`} />
+                <ChatMarks topic={info} untitled only={phone ? "muted" : undefined} />
+                {failed ? (
+                  <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={failed} />
                 ) : (
                   busy && <Spinner size={13} label={busy} className="chat__busy" />
                 )}
@@ -98,7 +102,14 @@ export function ChatHeader({
               <h1>{name}</h1>
             )}
           </div>
-          {info ? <PlaceLine parts={place} provider={provider} className="chat__place" /> : <span className="place chat__place">Vendetta commands</span>}
+          {info ? (
+            <span className="place-marks">
+              <PlaceLine parts={place} provider={provider} className="chat__place" />
+              {phone && <ChatMarks topic={info} untitled only="stays" />}
+            </span>
+          ) : (
+            <span className="place chat__place">Vendetta commands</span>
+          )}
         </div>
       </div>
       {command === "column" ? (
