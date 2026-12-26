@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createStore, get, keys, delMany, update } from "idb-keyval";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { MOCK, all, mock, online, openApp, reloadApp, screen, waitFor, within } from "../test/app";
+import { MOCK, all, mock, online, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const at = (host: string) => MOCK.replace(/^http:\/\/[^:]+/, `ws://${host}`) + "/v1";
 const SERVERS = [
@@ -279,6 +279,84 @@ test("what waits survives another tab still on that server, whose copy of the ch
   expect(mine("Failed here")[0].querySelector(".failed-mark")).toHaveTextContent("Not confirmed");
   // The failed one's record stays as long as the message does.
   await waitFor(async () => expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Failed here"]));
+}, 60_000);
+
+/** Another tab still on the first server saves its copy of the chats, which lacks what is unsent here. */
+const overwritten = async () => delMany((await keys<string>(state())).filter((key) => key.startsWith("chat:")), state());
+const notConfirmed = (text: string) => waitFor(() => expect(mine(text)[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+
+test("a message not confirmed stays through a reload when another tab saved its copy of the chat", async () => {
+  const { user } = await open();
+  await mock("/drop?request=send&times=2");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Never answered{Enter}");
+  await notConfirmed("Never answered");
+  await online();
+  const sent = await heard();
+  await overwritten();
+  await reloadApp();
+  await notConfirmed("Never answered");
+  expect(mine("Never answered")).toHaveLength(1);
+  // The owner's to send again: it doesn't go by itself.
+  expect(await heard()).toEqual(sent);
+}, 60_000);
+
+test("one still on its way as the tab closed waits for the owner too", async () => {
+  const { user } = await open();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Cut short{Enter}");
+  await waitFor(async () => expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Cut short"]));
+  await overwritten();
+  await mock("/link?clear");
+  await reloadApp();
+  await notConfirmed("Cut short");
+  expect(await heard()).toEqual([]);
+}, 60_000);
+
+test("one held that failed after it went again waits for the owner, whatever another tab saves", async () => {
+  let { user } = await open();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Failed on return{Enter}");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  ({ user } = await choose(user, "localhost"));
+  await mock("/link?clear");
+  await mock("/drop?request=send&times=2");
+  await choose(user, "127.0.0.1");
+  await go("t4");
+  await notConfirmed("Failed on return");
+  await online();
+  const sent = await heard();
+  expect(sent.length).toBeGreaterThan(0);
+  await overwritten();
+  await reloadApp();
+  await notConfirmed("Failed on return");
+  expect(await heard()).toEqual(sent);
+}, 60_000);
+
+test("a held message names its agents again as it goes", async () => {
+  let { user, store } = await open();
+  await mock("/link?deaf");
+  const mentions = [{ kind: "agent" as const, id: "t1" }];
+  store.send("Ask @Builder", "t4", undefined, [], mentions);
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  ({ user } = await choose(user, "localhost"));
+  await mock("/link?clear");
+  await choose(user, "127.0.0.1");
+  await waitFor(async () => expect(await heard()).toHaveLength(1));
+  expect(sentFrames(["send"]).at(-1)).toMatchObject({ text: "Ask @Builder", mentions });
+}, 60_000);
+
+test("a message stopped by a move the browser had no room for goes after all", async () => {
+  const { store } = await open();
+  vi.spyOn(store, "leave").mockImplementation(async () => {
+    store.send("Written meanwhile", "t4");
+    await waitFor(() => expect(store.held.size).toBe(1));
+    return false;
+  });
+  await store.moveTo((await import("../model/servers")).places()[1]);
+  expect(reload).not.toHaveBeenCalled();
+  await waitFor(async () => expect(await heard()).toHaveLength(1));
+  await waitFor(() => expect(mine("Written meanwhile")[0]?.querySelector(".receipt")).toBeTruthy());
+  expect(mine("Written meanwhile")).toHaveLength(1);
 }, 60_000);
 
 test("a notification of another server shows its chat there, says so, and leaves the owner's choice", async () => {

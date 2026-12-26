@@ -11,7 +11,7 @@ import type * as Wire from "../../kit/wire";
 import { answers, apart } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
-import { pushesFromHere } from "../servers";
+import { pushesFromHere, pushesOn } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
 import { base64ToBlob, credentials, draftAttachments, heldSends, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
@@ -163,8 +163,10 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    const unsubscribed = this.pushEnabled ? webPush.unsubscribe().catch(() => {}) : undefined;
-    if (this.pushEnabled) writeLocal("webPush", false);
+    // Turned on in another tab since this one opened, they end too.
+    const pushed = this.pushEnabled || pushesOn();
+    const unsubscribed = pushed ? webPush.unsubscribe().catch(() => {}) : undefined;
+    if (pushed) writeLocal("webPush", false);
     this.pushEnabled = false;
     this.session?.stop();
     this.session = undefined;
@@ -262,6 +264,7 @@ export class ConnectionSlice {
       const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys(), ...this.held]);
       if (unconfirmed.length) {
         this.state = failed;
+        this.record(unconfirmed);
         this.updateBadge();
         this.scheduleSave();
       }
@@ -514,6 +517,7 @@ export class ConnectionSlice {
           break;
         case "sendFailed":
           this.unanswered.delete(effect.clientId);
+          this.noteWent(effect.clientId, undefined, true);
           // Kept at once: a failed note must survive the page closing right after.
           this.flush();
           this.showToast(effect.message, true);

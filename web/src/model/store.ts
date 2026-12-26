@@ -491,7 +491,9 @@ export class AppStore {
         // it waits as failed for the owner to send again or discard.
         // One held since the owner chose another server goes by itself.
         this.state = this.takeHeld(saved ?? this.state, held);
-        this.state = chat.failUnconfirmed(this.state, [...this.held])[0];
+        const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.held]);
+        this.state = failed;
+        this.record(unconfirmed);
         this.settleHeld();
       }
       this.loaded = true;
