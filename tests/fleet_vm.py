@@ -268,7 +268,7 @@ def provisioned_image(packages):
              '-netdev', 'user,id=n0', '-device', 'virtio-net-pci,netdev=n0',
              '-display', 'none', '-serial', f'file:{root / "serial.log"}', '-no-reboot'], timeout=BOOT_S)
         serial = (root / 'serial.log').read_text(errors='replace')
-        assert 'finished at' in serial and 'Failed to install packages' not in serial, \
+        assert 'finished at' in serial and 'attempting to install packages' not in serial, \
             f'provisioning the VM image did not finish:\n{serial[-4000:]}'
         for old in image.parent.glob(f'{kind}-*.qcow2'):
             old.unlink()
