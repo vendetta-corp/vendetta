@@ -450,7 +450,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     let entry = crate::HistoryEntry {
         owner: true,
         text: prompt,
-        ts_ms: 1_700_000_000_000,
+        ts_ms: crate::app_devices::now_ms(),
         key: 3,
         response: false,
         thinking: false,

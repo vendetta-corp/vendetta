@@ -26,6 +26,7 @@ use vendetta_protocol::reach::STATE_READS;
 use vendetta_protocol_rt::{Answered, unanswered};
 
 /// A read that takes at least this long to fail was not answered.
+/// `VENDETTA_TEST_ROUTER_READ_MS` in a test.
 const SLOW: Duration = Duration::from_secs(5);
 /// A place heard from so lately is not asked whether it is there before a slow read.
 const HEARD: Duration = Duration::from_secs(5);
@@ -39,9 +40,9 @@ const TRANSCRIPTS: &[&str] = &[
 /// does not, up to [`LATE_MOST`].
 const LATE: Duration = Duration::from_secs(60);
 const LATE_MOST: Duration = Duration::from_secs(4 * 60);
-/// How long the thread beside waits before it asks again.
+/// How long the thread beside waits before it asks again. `VENDETTA_TEST_ROUTER_ASK_MS` in a test.
 fn pause() -> Duration {
-    crate::timer("ROUTER_REST", Duration::from_secs(1))
+    crate::timer("ROUTER_ASK", Duration::from_secs(1))
 }
 
 /// The agent elsewhere whose reads the tick makes now.
@@ -95,7 +96,7 @@ pub(super) struct Silent {
 impl Default for Silent {
     fn default() -> Self {
         Self {
-            slow: SLOW,
+            slow: crate::timer("ROUTER_READ", SLOW),
             lately: HEARD,
             asking: None,
             agents: HashMap::new(),

@@ -271,10 +271,12 @@ fn tell_owner_unreadable(control: &std::path::Path, name: &str, reason: &str) {
 
 fn rest(shutdown: &AtomicBool) {
     if !shutdown.load(Ordering::Acquire) {
-        thread::park_timeout(Duration::from_secs(5));
+        thread::park_timeout(crate::timer("ROUTER_REST", REST));
     }
 }
 
+/// How long a router waits to connect again. `VENDETTA_TEST_ROUTER_REST_MS` in a test.
+const REST: Duration = Duration::from_secs(5);
 /// How long the router thread may go without a beat: past its longest
 /// bounded operation, a Telegram download or a call to the worker (60 s).
 pub(crate) const ROUTER_WATCH: Duration = Duration::from_secs(90);

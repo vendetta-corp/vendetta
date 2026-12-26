@@ -152,6 +152,16 @@ impl Backend {
         }
     }
 
+    /// The router's own connection, for what is read beside it on another; none where a script
+    /// answers.
+    pub(crate) fn connection(&self) -> Option<Arc<Client>> {
+        match &self.worker {
+            Worker::Client(line) => Some(line.first().clone()),
+            #[cfg(any(test, feature = "testing"))]
+            Worker::Script(_) => None,
+        }
+    }
+
     /// Beats `heartbeat` before each call this thread makes from now on.
     pub(crate) fn watch(&mut self, heartbeat: Arc<Heartbeat>) {
         self.watch = Some((std::thread::current().id(), heartbeat));

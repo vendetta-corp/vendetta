@@ -144,6 +144,9 @@ pub struct HistoryRead {
     /// When the agent's process started: what one before it was at is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
+    /// Only entries up to this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
 }
 
 /// What history includes besides prompts and final replies.

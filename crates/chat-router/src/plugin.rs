@@ -8,11 +8,12 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
 use vendetta_protocol::Master;
-use vendetta_protocol_rt::Client;
+use vendetta_protocol_rt::{Heartbeat, Kept};
 
 pub use vendetta_protocol::CONFIG_ENV;
 
@@ -194,20 +195,31 @@ pub fn serve(
     let control = vendetta_protocol_rt::control_socket()?;
     vendetta_protocol_rt::exit_on_panic();
     vendetta_protocol_rt::watch_termination()?;
-    let health = Client::connect(&control, plugin)?;
-    health.call("report_health", serde_json::json!({"state":"starting"}))?;
+    let mut health = Kept::start(control.clone(), plugin, |client| {
+        client.call("report_health", serde_json::json!({"state":"starting"}))?;
+        Ok(())
+    })?;
     let directory = vendetta_protocol_rt::notifications_directory();
     vendetta_protocol_rt::private_state_directory(&directory)?;
     service::start(&control, plugin, apps, directory.clone())?;
     let runtime = start(&Serving { control, directory })?;
-    let mut reported = "starting";
-    while !vendetta_protocol_rt::terminating() {
+    // What each connection's worker was told last.
+    let mut reported = (health.client().clone(), "starting");
+    let heartbeat = Heartbeat::new(format!("{plugin} health"), Duration::from_secs(120));
+    while health.running(&heartbeat)? {
         let state = runtime.as_ref().map_or("running", Runtime::status);
-        if state != reported {
-            health.call("report_health", serde_json::json!({"state":state}))?;
-            reported = state;
+        let client = health.client();
+        if !Arc::ptr_eq(client, &reported.0) {
+            reported = (client.clone(), "starting");
         }
-        ensure!(!health.closed(), "Control connection closed");
+        if state != reported.1 && !client.closed() {
+            let told = client.call("report_health", serde_json::json!({"state":state}));
+            // Lost with its connection, it is told again on the next.
+            if told.is_ok() || !client.closed() {
+                told?;
+                reported.1 = state;
+            }
+        }
         thread::sleep(Duration::from_millis(250));
     }
     drop(runtime);

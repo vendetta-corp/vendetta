@@ -56,6 +56,7 @@ impl crate::Plugin for Calls {
             final_reference: None,
             schedule_run: None,
             error: false,
+            record: None,
         }))
     }
 }

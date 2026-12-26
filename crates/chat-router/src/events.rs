@@ -88,6 +88,8 @@ pub(super) struct History {
     masters: HashSet<String>,
     /// Every conversation it lists.
     listed: HashSet<String>,
+    /// When each conversation last did something.
+    pub(super) updated: Arc<HashMap<String, i64>>,
     /// The early keys of each conversation that has some.
     early: Arc<EarlyKeys>,
     /// The process keys that name no conversation, or not their entry's.
@@ -230,6 +232,12 @@ impl Router {
             return Ok(agents);
         }
         self.discover()
+    }
+
+    /// When each conversation last did something, while events keep the history current.
+    pub(super) fn history_updated(&mut self) -> Option<Arc<HashMap<String, i64>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.updated.clone())
     }
 
     /// The name the owner gave a conversation, if any.
@@ -388,6 +396,13 @@ impl Router {
                     .filter_map(key)
                     .collect(),
                 listed: entries.iter().filter_map(key).collect(),
+                updated: Arc::new(entries.iter().fold(HashMap::new(), |mut updated, entry| {
+                    if let Some((key, at)) = key(entry).zip(entry["updated_ms"].as_i64()) {
+                        let last = updated.entry(key).or_insert(at);
+                        *last = at.max(*last);
+                    }
+                    updated
+                })),
                 early: Arc::new(
                     entries
                         .iter()

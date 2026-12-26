@@ -50,7 +50,7 @@ fn hang(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
 
 fn never_asked_beside() {
     // SAFETY: each test runs in a process of its own, set before its threads.
-    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "3600000") };
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ASK_MS", "3600000") };
 }
 
 fn chat(router: &Router, session: &str) -> Destination {
@@ -72,6 +72,63 @@ fn agents_of_a_place_that_hangs_are_left_alone_and_the_others_read_on() {
     let asked: usize = THEIRS.iter().map(|id| reads(&harness, id, from)).sum();
     assert_eq!(asked, 1);
     assert!(reads(&harness, &own, from) >= 5);
+}
+
+/// Each worker is a place of its own: one that hangs holds up no read of another's.
+#[test]
+fn a_worker_that_hangs_holds_up_its_own_chats_alone() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    let on = ["1", "1", "2"].map(|id| id.repeat(16));
+    for (agent, worker) in harness.lock().agents[1..].iter_mut().zip(&on) {
+        for field in ["process_key", "conversation_key"] {
+            let key = agent[field].as_str().unwrap();
+            agent[field] = json!(vendetta_protocol::worker_key(worker, key).unwrap());
+        }
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    hang(&harness, &mut router);
+    harness.lock().silent.remove(THEIRS[2]);
+    let from = harness.lock().calls.len();
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    let asked = |id: &str| reads(&harness, id, from);
+    assert_eq!(asked(THEIRS[0]) + asked(THEIRS[1]), 1);
+    assert!(asked(THEIRS[2]) >= 5);
+}
+
+/// The prompts a chat still lacks are read by the tick too, those of a place that rests not.
+#[test]
+fn prompts_still_to_be_shown_are_not_asked_of_a_place_that_hangs() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    harness.lock().wants_history = true;
+    router.tick().unwrap();
+    let lack = |router: &mut Router| {
+        let agents = harness.lock().agents.clone();
+        let keys = agents
+            .iter()
+            .map(|agent| agent["conversation_key"].as_str());
+        router
+            .histories
+            .skipped
+            .extend(keys.map(|key| key.unwrap().to_owned()));
+        let from = harness.lock().calls.len();
+        router.tick().unwrap();
+        let harness = harness.lock();
+        let asked = harness.calls[from..]
+            .iter()
+            .filter(|(name, args)| name == "read_agent_history" && args["limit"].is_u64());
+        asked
+            .map(|(_, args)| args["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lack(&mut router).len(), 1 + THEIRS.len());
+    hang(&harness, &mut router);
+    let own = harness.lock().agents[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(lack(&mut router), [own]);
 }
 
 /// What an agent that is back wrote is shown at once, whatever tells of it.
@@ -134,7 +191,7 @@ fn a_rest_ends_with_the_first_sign_of_life() {
 #[test]
 fn a_place_that_is_back_is_found_without_any_sign() {
     // SAFETY: each test runs in a process of its own, set before its threads.
-    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ASK_MS", "20") };
     let (_directory, harness, mut router) = with_a_sandbox();
     let inbox = Arc::new(Inbox::default());
     router.set_inbox(inbox.clone());
@@ -157,7 +214,7 @@ fn a_place_that_is_back_is_found_without_any_sign() {
 #[test]
 fn an_agent_that_hangs_alone_rests_alone() {
     // SAFETY: each test runs in a process of its own, set before its threads.
-    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ASK_MS", "20") };
     let (_directory, harness, mut router) = with_a_sandbox();
     router.silent.slow = Duration::ZERO;
     harness.lock().silent_reads = THEIRS[..1].iter().map(|id| (*id).to_owned()).collect();
@@ -382,7 +439,7 @@ fn this_workers_own_answers_say_nothing_of_a_persons_machine() {
 #[test]
 fn a_persons_machine_that_hangs_rests_as_a_whole() {
     // SAFETY: each test runs in a process of its own, set before its threads.
-    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_ASK_MS", "20") };
     let (_directory, harness, mut router) = with_a_sandbox();
     shared_by_ana(&harness, &mut router);
     hang(&harness, &mut router);

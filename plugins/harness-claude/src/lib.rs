@@ -948,6 +948,7 @@ fn parse_content<'a>(
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     }))
 }
 

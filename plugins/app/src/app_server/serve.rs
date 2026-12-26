@@ -408,11 +408,13 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     let handshake = Handshake {
         epoch,
         cursor,
-        known: known
-            .into_iter()
-            .take(MAX_KNOWN)
-            .filter(|key| key.len() <= 64)
-            .collect(),
+        known: crate::app::Known::new(
+            known
+                .into_iter()
+                .take(MAX_KNOWN)
+                .filter(|key| key.len() <= 128),
+            crate::app_devices::now_ms(),
+        ),
         stream,
     };
     {

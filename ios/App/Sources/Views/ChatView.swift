@@ -450,10 +450,6 @@ struct ChatView: View {
         let rows = drawn.rows
         var items: [ChatItem] = []
         items.reserveCapacity(rows.count + 3)
-        // Its history could not be read: said above what it has, never an empty chat.
-        if let history = info?.history, !messages.isEmpty {
-            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
-        }
         if !messages.isEmpty, feed.hasOlder || drawn.earlier {
             // Earlier ones load as the reader reaches the top.
             items.append(ChatItem(id: "~older", look: .line("older \(feed.loadingOlder || drawn.earlier)")))
@@ -509,6 +505,11 @@ struct ChatView: View {
         let lastMarked = messages.last.map { drawn.interrupted.contains($0.id) } ?? false
         if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }), !lastMarked {
             items.append(ChatItem(id: "~interrupted", look: .line("interrupted")))
+        }
+        // Its history is not read yet, or could not be: said below what it has, where the chat
+        // opens, as what it lacks is most often its newest.
+        if let history = info?.history, !messages.isEmpty {
+            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
         }
         return items
     }

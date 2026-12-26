@@ -69,6 +69,48 @@ both! {
     }
 }
 
+/// The page before a time, and the entry a reply read live is: the chat apps' history has no
+/// other way to it.
+#[test]
+fn a_page_ends_at_a_time_and_a_reply_names_its_entry() {
+    let dir = tempdir();
+    let (path, mut file) = claude_file(dir.path());
+    let cursor = {
+        let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None);
+        base.unwrap().cursor
+    };
+    for at in 0..6 {
+        let text = json!([{"type": "text", "text": format!("Reply {at}")}]);
+        let mut record = claude_record(dir.path(), &at.to_string(), "assistant", "end_turn", text);
+        record["timestamp"] = json!(format!("2026-10-13T18:00:0{at}.000Z"));
+        writeln!(file, "{record}").unwrap();
+    }
+    let all = history("claude", CLAUDE_SESSION, Some(&path), 6, false);
+    let all = all.unwrap().unwrap();
+    let live = read(
+        "claude",
+        CLAUDE_SESSION,
+        "conversation",
+        Some(&path),
+        Some(&cursor),
+    );
+    let live = live.unwrap().messages;
+    let records = live.iter().map(|message| message.record.unwrap());
+    let named: Vec<_> = records.map(|record| (record.ts_ms, record.key)).collect();
+    let entries: Vec<_> = all.iter().map(|entry| (entry.ts_ms, entry.key)).collect();
+    assert_eq!(named, entries);
+
+    let page = vendetta_harness::testing::history_before(
+        harness(),
+        CLAUDE_SESSION,
+        Some(&path),
+        2,
+        all[3].ts_ms,
+    );
+    let texts: Vec<_> = page.unwrap().unwrap().into_iter().map(|e| e.text).collect();
+    assert_eq!(texts, ["Reply 2", "Reply 3"]);
+}
+
 both! {
     fn a_task_notification_is_hidden_input_unless_it_follows_a_call_of_the_same_turn() {
         let dir = tempdir();

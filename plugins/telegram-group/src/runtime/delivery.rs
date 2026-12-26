@@ -425,6 +425,7 @@ pub(super) fn prompt_before(client: &dyn WorkerClient, agent_id: &str) -> Option
     let history = worker_request(
         client,
         &ReadAgentHistory {
+            before_ms: None,
             id: agent_id.to_owned(),
             limit: Some(HISTORY_READS[0]),
             responses: false,
@@ -582,6 +583,7 @@ fn group_replies(
         let history = match worker_request(
             feed,
             &ReadAgentHistory {
+                before_ms: None,
                 id: agent_id.to_owned(),
                 limit: Some(limit),
                 responses: false,

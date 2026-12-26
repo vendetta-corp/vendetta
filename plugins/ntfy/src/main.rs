@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{Ipv4Addr, Ipv6Addr},
     sync::{
         Arc,
@@ -20,7 +20,7 @@ use std::{
 use vendetta_credentials::TokenSource;
 use vendetta_plugin_rt::{checked_table, terminating};
 use vendetta_protocol::Topic;
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Client, Heartbeat, Kept, control_socket};
 
 /// Alerts waiting for delivery; more are dropped.
 const QUEUE: usize = 32;
@@ -320,13 +320,44 @@ impl Ntfy {
     }
 }
 
+/// An alert to post, and the connection that listed it, which is told of it.
+struct Due {
+    id: u64,
+    push: Push,
+    client: Arc<Client>,
+}
+
+/// Which alerts were sent or are not to be: by the ID the connection's worker gives each, and
+/// by what it says, as another worker lists the same alert under an ID of its own.
+#[derive(Default)]
+struct Sent {
+    ids: HashSet<u64>,
+    said: HashMap<u64, i64>,
+}
+
+impl Sent {
+    /// Whether `notice` was not sent yet; it is from now on.
+    fn add(&mut self, id: u64, push: &Push) -> bool {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        (&push.title, &push.body, &push.chat, push.expires_ms).hash(&mut hasher);
+        let same = self.said.insert(hasher.finish(), push.expires_ms).is_some();
+        self.ids.insert(id) && !same
+    }
+
+    fn keep(&mut self, listed: &HashSet<u64>) {
+        self.ids.retain(|id| listed.contains(id));
+        self.said.retain(|_, expires_ms| *expires_ms > now_ms());
+    }
+}
+
 /// Posts each due alert in turn and tells the worker whether it arrived.
-fn deliveries(mut ntfy: Ntfy, queue: Receiver<(u64, Push)>, client: Arc<Client>) -> Result<()> {
+fn deliveries(mut ntfy: Ntfy, queue: Receiver<Due>) {
     let heartbeat = Heartbeat::new("ntfy deliveries", Duration::from_secs(120));
     let mut failing = false;
     while !terminating() {
         heartbeat.beat();
-        let (id, push) = match queue.recv_timeout(Duration::from_secs(1)) {
+        let Due { id, push, client } = match queue.recv_timeout(Duration::from_secs(1)) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -347,9 +378,7 @@ fn deliveries(mut ntfy: Ntfy, queue: Receiver<(u64, Push)>, client: Arc<Client>)
             "notification_delivered",
             json!({"id": id, "delivered": result.is_ok()}),
         );
-        ensure!(!client.closed(), "Control connection closed");
     }
-    Ok(())
 }
 
 fn read(client: &Client) -> Result<Vec<Notice>> {
@@ -360,6 +389,16 @@ fn read(client: &Client) -> Result<Vec<Notice>> {
         .flatten()
         .filter_map(|notice| serde_json::from_value(notice.clone()).ok())
         .collect())
+}
+
+/// Waits a quarter second for events, short, so the worker's SIGTERM ends it soon: `dirty`
+/// once its notifications changed.
+fn turn(client: &Client, dirty: &mut bool) -> Result<()> {
+    if client.next_event(Duration::from_millis(250))?.is_some() {
+        client.drain_events()?;
+        *dirty = true;
+    }
+    Ok(())
 }
 
 fn main() {
@@ -378,62 +417,79 @@ fn run() -> Result<()> {
         validate(settings, local_http)
     })?;
     let settings = config.settings.context("Configure [plugins.ntfy] url")?;
-    let client = Arc::new(Client::from_env("ntfy")?);
-    client.subscribe(&[Topic::Notifications, Topic::Resync])?;
-    // What was due before this start is never sent.
-    let mut sent: HashSet<u64> = read(&client)?
-        .into_iter()
-        .filter(|notice| notice.push.is_some())
-        .map(|notice| notice.id)
-        .collect();
-    client.call("deliver_notifications", json!({}))?;
+    let mut control = Kept::start(control_socket()?, "ntfy", |client| {
+        client.subscribe(&[Topic::Notifications, Topic::Resync])
+    })?;
+    let mut client = control.client().clone();
+    // A new connection, and one before it; what was due before the first is never sent.
+    let (mut fresh, mut started) = (true, false);
+    let mut sent = Sent::default();
     let (jobs, queue) = mpsc::sync_channel(QUEUE);
     let ntfy = Ntfy::new(settings);
-    let reporter = client.clone();
     thread::Builder::new()
         .name("ntfy-deliveries".into())
-        .spawn(move || {
-            if let Err(error) = deliveries(ntfy, queue, reporter) {
-                eprintln!("vendetta-ntfy: {error:#}");
-                std::process::exit(1);
-            }
-        })?;
-    client.call("report_health", json!({"state": "running"}))?;
+        .spawn(move || deliveries(ntfy, queue))?;
     let heartbeat = Heartbeat::new("ntfy", Duration::from_secs(120));
     let mut warned = false;
     let mut dirty = true;
     // A worker linked to a coordinator sends nothing: the coordinator's ntfy
     // delivers for every worker. Unlinked, it delivers its own again.
-    let own = std::env::var_os("VENDETTA_COORDINATOR_PLUGIN").is_some();
+    let own = vendetta_protocol_rt::on_coordinator();
     let poll = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let (mut quiet, mut checked) = (false, None::<std::time::Instant>);
-    while !terminating() {
-        heartbeat.beat();
+    while control.running(&heartbeat)? {
+        if client.closed() {
+            // Lost: the next one takes over, and what came due meanwhile is sent.
+            if Arc::ptr_eq(&client, control.client()) {
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            client = control.client().clone();
+            sent.ids.clear();
+            (fresh, dirty) = (true, true);
+        }
+        match turn(&client, &mut dirty) {
+            Err(_) if client.closed() => continue,
+            turned => turned?,
+        }
         if !own && checked.is_none_or(|at| at.elapsed() >= poll) {
             checked = Some(std::time::Instant::now());
             quiet = client
                 .call("coordinator_status", json!({}))
                 .is_ok_and(|status| status["state"] == "linked");
         }
-        ensure!(!client.closed(), "Control connection closed");
-        // Short, so the worker's SIGTERM ends it within a quarter second.
-        if client.next_event(Duration::from_millis(250))?.is_some() {
-            client.drain_events()?;
-            dirty = true;
-        }
         if !dirty {
             continue;
         }
-        let notices = read(&client)?;
+        let notices = match read(&client) {
+            Err(_) if client.closed() => continue,
+            notices => notices?,
+        };
         dirty = false;
+        if fresh {
+            let told = client
+                .call("deliver_notifications", json!({}))
+                .and_then(|_| client.call("report_health", json!({"state": "running"})));
+            if told.is_err() && client.closed() {
+                continue;
+            }
+            told?;
+            fresh = false;
+        }
+        let first = !std::mem::replace(&mut started, true);
         let listed: HashSet<u64> = notices.iter().map(|notice| notice.id).collect();
         // Oldest first, each once.
         for notice in notices.into_iter().rev() {
             let Some(push) = notice.push else { continue };
-            if !sent.insert(notice.id) || quiet {
+            if !sent.add(notice.id, &push) || quiet || first {
                 continue;
             }
-            match jobs.try_send((notice.id, push)) {
+            let due = Due {
+                id: notice.id,
+                push,
+                client: client.clone(),
+            };
+            match jobs.try_send(due) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {
                     if !warned {
@@ -450,7 +506,7 @@ fn run() -> Result<()> {
                 Err(TrySendError::Disconnected(_)) => anyhow::bail!("Deliveries ended"),
             }
         }
-        sent.retain(|id| listed.contains(id));
+        sent.keep(&listed);
     }
     Ok(())
 }
