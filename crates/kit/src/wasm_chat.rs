@@ -663,6 +663,12 @@ impl WebChatEngine {
         self.chat.loading_older(topic.as_deref())
     }
 
+    /// What is held, for a hello's `known` (`Chat::known_keys`).
+    #[wasm_bindgen(js_name = knownKeys)]
+    pub fn known_keys(&self) -> Vec<String> {
+        self.chat.known_keys(chat::KNOWN_KEYS)
+    }
+
     #[wasm_bindgen(js_name = markRead)]
     pub fn mark_read(&mut self, topic: Option<String>, upto: f64) -> String {
         self.chat.mark_read(topic.as_deref(), upto as u64);

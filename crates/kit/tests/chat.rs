@@ -1180,3 +1180,78 @@ fn a_waiting_message_waits_only_on_the_server_that_follows_it() {
     chat.apply(&json!({"type": "topic", "seq": 2, "topic": topic}));
     assert_eq!(chat.find(Some("t5"), "101").unwrap().receipt, None);
 }
+
+/// What came of a chat before its history was read bounds no gap, whichever way it came: the
+/// messages before it are asked for down to the last one known to have its neighbours.
+#[test]
+fn what_came_of_an_unread_chat_bounds_no_gap() {
+    let unread = |mut frame: Value| {
+        frame["topics"][0]["history"] = json!("retrying");
+        frame["older"] = json!(["t1"]);
+        frame
+    };
+    let own = || said("owner", "Own", 500, false);
+    let prompt = || said("owner", "Prompt", 500, true);
+    type Came<'a> = &'a dyn Fn(&mut Chat);
+    let ways: [(&str, Came); 4] = [
+        ("snapshot", &|chat| {
+            let mut frame = unread(restarted("e2", &[own()]));
+            frame["joined"] = json!(["t1"]);
+            chat.apply(&frame);
+        }),
+        ("message", &|chat| told(chat, own())),
+        ("prompts", &|chat| {
+            let messages = [prompt()];
+            chat.apply(&json!({"type": "messages", "seq": next_seq(), "messages": messages}));
+        }),
+        ("sent", &|chat| {
+            chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 500_000, "text": "Own"}));
+            chat.apply(&json!({"type": "sent", "client_id": "c1", "id": "500000000"}));
+        }),
+    ];
+    for (way, came) in ways {
+        let mut chat = Chat::new();
+        chat.apply(&restarted("e1", &[said("owner", "First", 1, true)]));
+        chat.apply(&unread(restarted("e2", &[])));
+        came(&mut chat);
+        // Away as it is read.
+        let mut back = restarted("e2", &[said("agent", "Newest", 900, true)]);
+        back["older"] = json!(["t1"]);
+        let mut asked = asks(&chat.apply(&back));
+        asked.extend(asks(&chat.apply(&json!({"type": "resynced"}))));
+        asked.dedup();
+        assert_eq!(asked, ["900000500"], "{way}");
+        // A page that ends before the one that came early asks on, to the last known whole.
+        let page = |before: &str, at: u64| {
+            let messages = [said("agent", "Paged", at, true)];
+            json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+                   "messages": messages, "more": true})
+        };
+        let on = asks(&chat.apply(&page("900000500", 400)));
+        assert_eq!(on, ["400000500"], "{way}");
+        assert!(asks(&chat.apply(&page("400000500", 1))).is_empty(), "{way}");
+    }
+}
+
+/// An app new to a chat still unread is shown the newest of a burst of prompts with a reply: what
+/// came between them, and before, is asked for once the rest is read.
+#[test]
+fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
+    let mut chat = Chat::new();
+    let messages = [
+        said("agent", "First", 1, true),
+        said("owner", "Prompt 46", 546, true),
+        said("owner", "Prompt 47", 547, true),
+        said("agent", "Answer 3", 600, false),
+    ];
+    let mut frame = restarted("e1", &messages);
+    frame["topics"][0]["history"] = json!("retrying");
+    frame["older"] = json!(["t1"]);
+    chat.apply(&frame);
+    let mut back = restarted("e1", &[said("agent", "Answer 47", 900, false)]);
+    back["older"] = json!(["t1"]);
+    assert_eq!(asks(&chat.apply(&back)), ["900000000"]);
+    let page = json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "900000000", "messages": [said("agent", "Answer 14", 514, true)], "more": true});
+    assert_eq!(asks(&chat.apply(&page)), ["514000500"]);
+}

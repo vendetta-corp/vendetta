@@ -14,10 +14,10 @@ use vendetta_app_wire as wire;
 use vendetta_app_wire::copies::Copies;
 
 /// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
-/// maybe before the prompt it answers, and all from `early` on came before the chat was read.
+/// maybe before the prompt it answers, and from `early` on others may be missing between any two.
 fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
     let early = early.is_some_and(|(at, _)| sort_key(m) >= *at);
-    sent(m) && (m.history || m.from == Sender::Owner && !early)
+    sent(m) && !early && (m.history || m.from == Sender::Owner)
 }
 
 impl Chat {
@@ -203,16 +203,23 @@ impl Chat {
             receipt: m.receipt,
             cancellable: m.cancellable,
         }));
+        self.came_early(&messages);
         // Read whole, revisions included.
         self.upsert_all(messages);
+        let mut noted = BTreeSet::new();
         for (k, at, id) in oldest {
             self.reach(&k, at, id.clone());
             if !joined.contains(&k) && !held.contains(&k) {
                 self.note_gap(&k, at, id);
+                noted.insert(k);
             }
         }
         for k in early {
-            self.doubt(&k);
+            if noted.contains(&k) {
+                self.state.early.remove(&k);
+            } else {
+                self.doubt(&k);
+            }
         }
         self.settle_waiting(&waiting, &unsaid);
         let gaps: Vec<(String, u64)> = self
@@ -285,6 +292,7 @@ impl Chat {
                 && self.state.older.contains(&k)
                 && !self.list(&k).iter().any(held)
         });
+        self.came_early(std::slice::from_ref(&message));
         self.upsert_all(vec![message]);
         let Some(first) = first else {
             return vec![];
@@ -339,14 +347,31 @@ impl Chat {
         }
     }
 
-    /// What chat `k` holds from before its history was read may have others missing between: they
-    /// are asked for, if the server didn't say yet from where on it is whole.
+    /// Notes from where on what came of chats still unread may have others missing between, before
+    /// `messages` join those held.
+    fn came_early(&mut self, messages: &[Message]) {
+        for m in messages.iter().filter(|m| sent(m)) {
+            if self.find(m.topic.as_deref(), &m.id).is_none() {
+                self.early_from(key(m.topic.as_deref()), sort_key(m));
+            }
+        }
+    }
+
+    /// One of chat `k` joins those held at `at`: from there on in doubt, if the chat is unread.
+    pub(super) fn early_from(&mut self, k: String, at: u64) {
+        if unread(&self.state.topics, &k) {
+            let early = self.state.early.entry(k).or_insert((at, false));
+            early.0 = early.0.min(at);
+        }
+    }
+
+    /// What came of chat `k` before its history was read may have others missing between: they
+    /// are asked for.
     fn doubt(&mut self, k: &str) {
         let newest = self.list(k).iter().rfind(|m| sent(m));
         let newest = newest.map(|m| (sort_key(m), m.id.clone()));
         if let Some((at, id)) = newest
             && self.state.older.contains(k)
-            && !self.state.gaps.contains_key(k)
         {
             self.note_gap(k, at, id);
         }
@@ -423,6 +448,7 @@ impl Chat {
         }
         let first = messages.iter().min_by_key(|m| sort_key(m));
         let Some(first) = first.filter(|_| is("catch_up")) else {
+            self.came_early(&messages);
             self.upsert_all(messages);
             return vec![];
         };
@@ -701,11 +727,6 @@ impl Chat {
                     && !message.is_hidden()
                     && !message.history;
                 let alerted = brings_alert(&message, previous.as_ref());
-                let k = key(topic.as_deref());
-                if previous.is_none() && !message.history && unread(&self.state.topics, &k) {
-                    let from = (sort_key(&message), false);
-                    self.state.early.entry(k).or_insert(from);
-                }
                 let mut effects = self.take(message);
                 if incoming {
                     effects.push(Effect::Incoming {

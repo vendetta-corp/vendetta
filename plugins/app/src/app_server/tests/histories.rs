@@ -148,7 +148,7 @@ struct Fleet {
     /// Calls that name this worker's chats have no answer while it is set, for `bound`.
     hung: Arc<AtomicBool>,
     bound: Duration,
-    /// No harness is listed.
+    /// The chats' harness is not listed.
     unlisted: bool,
 }
 
@@ -252,8 +252,14 @@ impl Fleet {
             "ui_contributions" => ok(json!({"version": 1, "contributions": []})),
             "deletions_list" => ok(json!({"requests": []})),
             "teams" => ok(json!({"managers": []})),
-            "harnesses" if held.unlisted => ok(json!({"harnesses": []})),
-            "harnesses" => ok(json!({ "harnesses": harnesses() })),
+            "harnesses" => {
+                let mut listed = harnesses();
+                if held.unlisted {
+                    let listed = listed.as_array_mut().unwrap();
+                    listed.retain(|harness| harness["id"] != "claude");
+                }
+                ok(json!({ "harnesses": listed }))
+            }
             "launch_options" => ok(json!({"default_provider": "claude",
                 "ephemeral_after_ms": 1_800_000, "master_start": false,
                 "providers": [{"provider": "claude"}]})),
