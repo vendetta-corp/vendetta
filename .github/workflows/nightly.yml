@@ -138,8 +138,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # The web's checks run bun, node and Chrome, which the runner or a later step has.
       - uses: ./.github/actions/ubuntu
+        if: matrix.group != 'web' && matrix.group != 'e2e'
         timeout-minutes: 12
+        with:
+          group: ${{ matrix.group }}
       - name: KVM
         if: matrix.group == 'vm'
         timeout-minutes: 12
