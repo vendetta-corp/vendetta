@@ -207,6 +207,12 @@ enum Operation<'a> {
     Withdraw {
         prompt: &'a str,
     },
+    Type {
+        text: &'a str,
+    },
+    Alone {
+        prompt: &'a str,
+    },
 }
 
 #[derive(Serialize)]
@@ -506,6 +512,40 @@ pub fn send_text(
             .output
             .filter(|output| vendetta_protocol::text_ok(output, 64 * 1024)),
     })
+}
+
+/// Has a Mod put `text` in its harness's own prompt, where only the owner's
+/// input goes on after Escape, for Enter to be pressed there: the command id
+/// its fate and its [`withdraw`] go by. An error leaves nothing to enter.
+pub(super) fn type_text(agent: &Agent, start: &str, text: &str) -> Result<String> {
+    ensure!(
+        crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
+        "Only a harness with a Mod is typed into through it"
+    );
+    let response = Client::new(agent, start, directory()?)?
+        .exchange(Operation::Type { text })?
+        .context("Native typing outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native typing was not acknowledged"
+    );
+    response
+        .prompt
+        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("Native typing names no prompt")
+}
+
+/// Whether what [`type_text`] put there as `command` stands in the prompt
+/// alone, with nothing typed beside it since; an error when that is not known.
+pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<bool> {
+    match Client::new(agent, start, directory()?)?.exchange(Operation::Alone { prompt: command }) {
+        Ok(response) => Ok(response
+            .context("Native prompt state is unknown")?
+            .submitted
+            == Some(true)),
+        Err(error) if rejected(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The fates the Mod reported of the prompts it accepted, newest last.

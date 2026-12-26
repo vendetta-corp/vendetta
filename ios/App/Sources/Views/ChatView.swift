@@ -508,7 +508,7 @@ struct ChatView: View {
         }
         // Its history is not read yet, or could not be: said below what it has, where the chat
         // opens, as what it lacks is most often its newest.
-        if let history = info?.history, !messages.isEmpty {
+        if let history = info?.history, history != .missing, !messages.isEmpty {
             items.append(ChatItem(id: "~history", look: .line("history \(history)")))
         }
         return items

@@ -326,8 +326,19 @@ struct OlderRow: View {
     }
 }
 
+extension WireTopicHistory {
+    /// Why a chat with nothing more to load lacks messages.
+    var lacks: String? {
+        switch self {
+        case .missing: "History not found"
+        case .unconnected: "Not connected to its agent"
+        case .failed, .retrying: nil
+        }
+    }
+}
+
 /// A chat with no messages whose history could not be read: says so with
-/// Retry, or that it is read again.
+/// Retry, or that it is read again, or why it has none.
 struct ChatHistoryUnavailable: View {
     let history: WireTopicHistory
     let retry: () -> Void
@@ -346,6 +357,9 @@ struct ChatHistoryUnavailable: View {
             ProgressView("Loading history")
                 .padding(.top, 40)
                 .accessibilityIdentifier("chat-history-retrying")
+        case .missing, .unconnected:
+            EmptyState(history.lacks ?? "")
+                .accessibilityIdentifier("chat-history-lacks")
         }
     }
 }
@@ -372,6 +386,10 @@ struct ChatHistoryRow: View {
                 ProgressView().controlSize(.small)
                 Text("Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                     .accessibilityIdentifier("chat-history-retrying")
+                Spacer(minLength: 0)
+            case .missing, .unconnected:
+                Text(history.lacks ?? "").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    .accessibilityIdentifier("chat-history-lacks")
                 Spacer(minLength: 0)
             }
         }

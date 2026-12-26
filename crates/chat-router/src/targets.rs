@@ -373,8 +373,7 @@ impl Router {
         Some((format!("This chat's agent runs on {why}"), once))
     }
 
-    /// What a chat needs whose computer is not known ([`Self::unnamed`]): the
-    /// app's start looks for it, once every computer answers.
+    /// What a chat needs whose computer is not known ([`Self::unnamed`]).
     pub(super) fn unnamed_sentence(&self) -> String {
         let Ok(listed) = self.control.call("list_workers", json!({})) else {
             return UNCHECKED_WORKER.into();

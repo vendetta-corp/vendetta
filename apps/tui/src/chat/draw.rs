@@ -801,8 +801,9 @@ impl ChatView {
         }
     }
 
-    /// Above the transcript while the chat's history could not be read, or
-    /// is being read again: never an empty chat.
+    /// Above the transcript while the chat's history could not be read or
+    /// found, or is being read again, or the chat has no agent: never an
+    /// empty chat.
     pub(super) fn history_note(&self, topic: &Topic) -> Option<Line<'static>> {
         match topic.history? {
             TopicHistory::Failed => {
@@ -821,6 +822,14 @@ impl ChatView {
             TopicHistory::Retrying => {
                 Some(Line::styled("Loading history…", Style::default().fg(MUTED)))
             }
+            TopicHistory::Missing => Some(Line::styled(
+                "History not found",
+                Style::default().fg(YELLOW),
+            )),
+            TopicHistory::Unconnected => Some(Line::styled(
+                "Not connected to its agent",
+                Style::default().fg(YELLOW),
+            )),
         }
     }
 

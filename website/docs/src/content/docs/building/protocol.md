@@ -217,7 +217,8 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
-`stop_scheduler`. Guards against an agent controlling itself check the calling
+`stop_scheduler`. A listed schedule another worker fires has its `conversation` by that worker's
+key. Guards against an agent controlling itself check the calling
 process and its ancestors. A worker that begins to stop ends a `wait_for_agent` under way
 with `worker_stopping`: call it again once the worker is back. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
@@ -323,7 +324,11 @@ the session's input until someone closed it there: an info-only one run bare (`/
 and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
 refused, `reason: "terminal_only"` with the Mod's line in `message`.
 After Escape in Claude's terminal, over a turn or a command, Claude takes no prompt from Vendetta
-until someone types there: refused, `reason: "stopped"` with a sentence for the sender in `message`.
+until someone types there. The owner's own message (`origin` `owner`) is typed there for them: put in
+the terminal's message box, entered, and the draft it held put back. Anyone else's is refused,
+`reason: "stopped"` with a sentence for the sender in `message`, and so is the owner's where it cannot
+be typed: no terminal Vendetta types in, an image or a long paste in the draft, a message that starts
+with `!` or `&`, or `/model`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):
@@ -331,7 +336,9 @@ The worker records who sent each accepted prompt other than a slash command
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
 brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
-`plugin_prompt`, named by its label). A caller no agent runs may say it is
+`plugin_prompt`, named by its label). Relayed to another worker or a sandbox, a
+prompt is `owner` only from the owner's terminal or a plugin relaying them, else
+`unconfirmed`, shown as the owner's. A caller no agent runs may say it is
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
@@ -650,6 +657,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. One still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. A manager's brief waits for that call too. Not for `placement: "terminal"`. Every tmux receipt carries `process_key`; a receipt whose process could not be read says why in `process_error` instead. |
 | `create_agent {…, managed_by?}` | The new agent joins `managed_by`'s team (a conversation or process key; an agent of a manager there becomes a manager), muted, from its start, as one a manager creates joins its own: no listing, event, alert, or relay on this worker sees it without that manager, here, in a sandbox (a host manager's team), or on another worker, which puts it in the team itself. Without it, an agent caller's team; none for the owner. With `manager: true`, a sub-manager in that team. Refused for `placement: "terminal"`, the Master, and a key no listing has, before anything starts. A manager that is not the caller is told, as by `assign_agents`. The receipt adds `team` (whether it joined) and `team_error`. |
+| `create_agent {…, chat?}` | The id of the chat the agent is started for, a UUID the caller made, on any place, a sandbox and another worker or person's too: the agent carries it in its environment (`VENDETTA_CHAT`) and `list_agents` returns it as `chat` while that process runs. A resume does not repeat it. |
 | `create_agent {…, caller?}` | The agent that creates it, a conversation or process key, for a caller no agent runs, such as a script an agent started detached: the new agent joins its team as one it created itself would. The agent among the caller and its ancestors wins; a key no listing or history has is refused, before anything starts. `delete_agent` takes it too. `vendetta agent create` and `delete` pass `VENDETTA_AGENT`. |
 | `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
 | `deliver_first {agent, server_key?, pane?, prompt?, images?, brief?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there, as long as one agent of its harness is in the pane) to take input, then `prompt` and `images` sent once as `create_agent` sends them. `brief: true` for a manager whose brief was deferred: the brief goes, with `prompt` as its request and the photos, and one briefed already gets the message alone. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. One started in a project shared with this worker is delivered by its sharer, as `send_message` across a share is. |

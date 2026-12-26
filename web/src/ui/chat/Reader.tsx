@@ -44,12 +44,22 @@ export function Reader({ message, onClose }: { message: Message; onClose: () => 
   );
 }
 
-/** A chat whose history could not be read: says so with Retry, or that it is being read; `below` its messages, in place of the empty chat without. */
+/** Why a chat with nothing more to load lacks messages. */
+export const LACKS: Partial<Record<Wire.TopicHistory, string>> = {
+  missing: "History not found",
+  unconnected: "Not connected to its agent",
+};
+
+/** A chat whose history could not be read: says so with Retry, or that it is being read, or why it has none; `below` its messages, in place of the empty chat without. */
 export function HistoryUnread({ topic, state, below }: { topic: string; state: Wire.TopicHistory; below: boolean }) {
+  // What it has is no lack: only an empty chat says its history is gone.
+  if (state === "missing" && below) return null;
   return (
     <div className={cx("chat__history", below && "is-below")} data-testid="chat-history">
       {state === "retrying" ? (
         <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />
+      ) : LACKS[state] ? (
+        <Empty title={LACKS[state]} />
       ) : (
         <Empty
           title="Couldn't load this chat's history"

@@ -21,6 +21,7 @@ import { useHint } from "./shortcuts";
 import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { TeamChoicesDialog } from "./TeamChoices";
+import { LACKS } from "./chat/Reader";
 import { type SwipeAction, type SwipeSet } from "./touch";
 import { UsageDialog } from "./Usage";
 import { allows } from "../kit/sharing";
@@ -55,7 +56,7 @@ function ChatPreview({ topic }: { topic: string }) {
           })
         ) : (
           <p className="muted">
-            {history === "failed" ? "Couldn't load this chat's history." : history ? "Loading history…" : "No messages yet."}
+            {history === "failed" ? "Couldn't load this chat's history." : history ? (LACKS[history] ? `${LACKS[history]}.` : "Loading history…") : "No messages yet."}
           </p>
         )}
       </div>
