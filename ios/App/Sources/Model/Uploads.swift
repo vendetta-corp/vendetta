@@ -539,11 +539,12 @@ extension AppModel {
 
     private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    /// Waits up to `seconds` for a connection; false when none came, or the upload was stopped.
-    private func waitOnline(seconds: Double) async -> Bool {
+    /// Waits up to `seconds` for a connection, or as long as another computer is chosen; false when none
+    /// came, or the upload was stopped.
+    func waitOnline(seconds: Double) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while !isOnline {
-            if Task.isCancelled || Date() >= end { return false }
+            if Task.isCancelled || (left == nil && Date() >= end) { return false }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
         return true

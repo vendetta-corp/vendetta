@@ -1,3 +1,4 @@
+import ShareQueue
 import VendettaKit
 import XCTest
 
@@ -27,6 +28,8 @@ final class ComputersTests: XCTestCase {
     override func tearDown() {
         MockFleet.on = false
         MockFleet.setDown(false)
+        MockSocket.cutSends = []
+        MockSocket.uploads = MockUploads()
         defaults.removePersistentDomain(forName: suite)
         UserDefaults.standard.removePersistentDomain(forName: "vendetta-computer-\(desk)")
         try? FileManager.default.removeItem(at: directory)
@@ -110,6 +113,106 @@ final class ComputersTests: XCTestCase {
         again.model.leave()
     }
 
+    private func message(_ model: AppModel, _ text: String) -> Message? {
+        model.state.messages["t-running"]?.last { $0.from == .owner && $0.text == text }
+    }
+
+    private func sends(_ text: String) -> Int { MockSocket.sends.filter { $0["text"].string == text }.count }
+
+    /// Not answered, not sent, or still uploading: each waits for the computer it was written to.
+    func testMessagesWaitForTheirComputerAndNoneGoesTwice() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockSocket.uploads.chunk = 4096
+        MockSocket.uploads.delay = 300
+        func clip() throws -> OutgoingAttachment {
+            .uploaded(
+                kind: .video, file: try Staging.write(Data(repeating: 1, count: 12_288), name: "clip.mov"), mime: "video/quicktime",
+                fileName: "clip.mov", durationMs: 4_000)
+        }
+        home.send(text: "failed", topic: "t-running", attachments: [try clip()])
+        home.cancelUpload(try XCTUnwrap(message(home, "failed")))
+        home.send(text: "with a clip", topic: "t-running", attachments: [try clip()])
+        let uploading = try XCTUnwrap(message(home, "with a clip")?.clientId)
+        await until("its first piece went") { (home.uploadProgress[uploading] ?? 0) > 0 }
+        MockSocket.cutSends = [.unheard]
+        home.send(text: "not answered", topic: "t-running")
+        await until("it went, and its link dropped") { self.sends("not answered") == 1 && !home.isOnline }
+        home.send(text: "no link", topic: "t-running")
+
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        for text in ["with a clip", "not answered", "no link", "failed"] {
+            XCTAssertNil(message(computers.model, text), "none of desk's")
+        }
+        for text in ["with a clip", "not answered", "no link"] { XCTAssertEqual(message(home, text)?.delivery, .sending, text) }
+        XCTAssertEqual(sends("not answered"), 1, "never sent to desk")
+
+        computers.choose(computers.all[0])
+        XCTAssertTrue(computers.model === home)
+        await until("all are answered") {
+            ["with a clip", "not answered", "no link"].allSatisfy { self.message(home, $0)?.delivery == .accepted }
+        }
+        XCTAssertEqual(sends("not answered"), 2, "once more")
+        XCTAssertEqual(Set(MockSocket.sends.filter { $0["text"] == "not answered" }.map { $0["client_id"].string }).count, 1)
+        XCTAssertEqual(sends("with a clip"), 1)
+        XCTAssertEqual(sends("no link"), 1)
+        let failed = try XCTUnwrap(message(home, "failed"))
+        XCTAssertEqual(failed.delivery, .failed)
+        XCTAssertEqual(sends("failed"), 0)
+        home.resend(failed)
+        await until("sent again, with its file") { self.message(home, "failed")?.delivery == .accepted }
+    }
+
+    /// Vendetta forgets a message's ID after a day, and would run it again.
+    func testAMessageHeldForADayIsNotSentByItself() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockSocket.cutSends = [.unheard]
+        home.send(text: "long ago", topic: "t-running")
+        await until("it went") { self.sends("long ago") == 1 }
+        computers.choose(try worker(computers, desk))
+        home.left = Date(timeIntervalSinceNow: -86_400)
+        computers.choose(computers.all[0])
+        await online(computers)
+        await until("it says so") { self.message(home, "long ago")?.error == ChatState.unconfirmed }
+        XCTAssertEqual(sends("long ago"), 1)
+    }
+
+    func testAnUploadsWaitForALinkDoesNotRunOutWhileAnotherComputerIsChosen() async throws {
+        let computers = await started()
+        let home = computers.model
+        computers.choose(try worker(computers, desk))
+        let waited = Task { await home.waitOnline(seconds: 0) }
+        await online(computers)
+        computers.choose(computers.all[0])
+        let linked = await waited.value
+        XCTAssertTrue(linked)
+    }
+
+    /// Each computer numbers its own chats: one's share is no other's.
+    func testAShareForAChatWaitsForThatChatsComputer() async throws {
+        let computers = await started()
+        let home = computers.model
+        let queue = ShareQueue(root: directory.appendingPathComponent("Share"))
+        computers.shares = { queue }
+        MockFleet.setDown(true)
+        await until("offline") { !home.isOnline }
+        let share = try queue.begin()
+        try share.commit(target: .chat(id: "t-running"), caption: "shared words")
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        computers.model.takeShares(from: queue)
+        XCTAssertEqual(queue.pendingShares().count, 1)
+        XCTAssertNil(message(computers.model, "shared words"))
+        MockFleet.setDown(false)
+        computers.choose(computers.all[0])
+        await online(computers)
+        computers.model.takeShares(from: queue)
+        await until("it went") { self.message(home, "shared words")?.delivery == .accepted }
+        XCTAssertTrue(queue.pendingShares().isEmpty)
+    }
+
     func testAChosenCoordinatorIsNeverLeftByItselfAndSaysItCantBeReached() async throws {
         let computers = await started()
         computers.choose(computers.all[0])
@@ -117,8 +220,9 @@ final class ComputersTests: XCTestCase {
         XCTAssertNil(computers.unreached)
         MockFleet.setDown(true)
         await until("it says so") { computers.unreached == "Can't reach Coordinator. Choose another" }
-        // Well past the time after which it moved before a choice.
+        // Well past the time after which it moved before a choice, saying so through every try.
         for _ in 0..<60 {
+            XCTAssertNotNil(computers.unreached)
             XCTAssertNil(computers.model.direct)
             try await Task.sleep(nanoseconds: 20_000_000)
         }

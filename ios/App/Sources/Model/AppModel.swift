@@ -257,6 +257,8 @@ final class AppModel {
     /// History's coming reread after chats changed state, once for a burst.
     @ObservationIgnored var historyRereading: Task<Void, Never>?
     var link: LinkState = .idle
+    /// Why the server can't be reached, empty for no answer, until it can: it stands while each try connects.
+    var missed: String?
     /// The worker serving directly while the coordinator does not answer; nil on the paired server.
     var direct: KitWorker? {
         didSet {
@@ -676,6 +678,8 @@ final class AppModel {
     /// Sends whose attachments this device keeps until Vendetta passes them
     /// on, by client ID, kept across launches: one a restart lost goes again.
     @ObservationIgnored var heldSends: [String: HeldSend]
+    /// When the owner chose another computer; nil once this one is connected again.
+    @ObservationIgnored var left: Date?
     /// Lost sends this device could not send again, said once: the server
     /// lists them on every connection until they arrive.
     @ObservationIgnored var lostUnsendable: Set<String> = []

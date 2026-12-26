@@ -21,9 +21,13 @@ extension AppModel {
         let from = sharedFrom ?? here()
         var waits = false
         for record in queue.pendingShares() {
-            if case .chat = record.target, !isOnline {
-                waits = true
-                continue
+            if case .chat = record.target {
+                // Another computer's chat: it waits for that one.
+                if computers?.keepsShare(record.id, from: self) == true { continue }
+                if !isOnline {
+                    waits = true
+                    continue
+                }
             }
             guard let taken = queue.take(record.id) else { continue }
             preparing += 1

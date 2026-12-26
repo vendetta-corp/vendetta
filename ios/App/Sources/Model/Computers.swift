@@ -1,5 +1,6 @@
 import Foundation
 import LiveActivity
+import ShareQueue
 import VendettaKit
 
 /// What the app can connect to: the server it is paired with, or a worker that server's coordinator named.
@@ -53,8 +54,8 @@ struct ComputerStores {
 /// The computers this device can connect to and the one it shows, each with a model of its own.
 @MainActor @Observable
 final class Computers {
-    private static let chosenKey = "computer", workersKey = "computers", usedKey = "computersUsed"
-    static let keys = [chosenKey, workersKey, usedKey]
+    private static let chosenKey = "computer", workersKey = "computers", usedKey = "computersUsed", sharesKey = "computerShares"
+    static let keys = [chosenKey, workersKey, usedKey, sharesKey]
 
     private(set) var model: AppModel
     /// The coordinator's workers, as it last listed them; none when the paired server is a worker itself.
@@ -65,6 +66,8 @@ final class Computers {
     /// The paired server's address, for while another computer is shown.
     @ObservationIgnored private var server: URL?
     @ObservationIgnored private let defaults: UserDefaults
+    /// What other apps shared with this one; none in tests that name no queue.
+    @ObservationIgnored var shares: () -> ShareQueue? = { VendettaApp.testing || VendettaApp.hostsUnitTests ? nil : .shared() }
 
     init(
         factory: SocketFactory, keychain: CredentialStore, defaults: UserDefaults = .standard,
@@ -109,12 +112,8 @@ final class Computers {
 
     /// What to say while the chosen one can't be reached; nil while it can, and before a choice.
     var unreached: String? {
-        guard model.chosen != nil else { return nil }
-        switch model.link {
-        case .waiting: return "Can't reach \(name). Choose another"
-        case .refused(_, let message): return "\(name): \(message) Choose another"
-        default: return nil
-        }
+        guard model.chosen != nil, let missed = model.missed else { return nil }
+        return missed.isEmpty ? "Can't reach \(name). Choose another" : "\(name): \(missed) Choose another"
     }
 
     /// The coordinator's list; an empty one keeps those known.
@@ -163,6 +162,20 @@ final class Computers {
         }
         workers = []
         Self.keys.forEach(defaults.removeObject)
+    }
+
+    /// The shares waiting for one of `model`'s chats stay its own: another computer has other chats by those ids.
+    func keepShares(in queue: ShareQueue, for model: AppModel) {
+        let waiting = queue.pendingShares().filter { if case .chat = $0.target { true } else { false } }.map(\.id)
+        let kept = defaults.dictionary(forKey: Self.sharesKey) as? [String: String] ?? [:]
+        let id = model.chosen?.id ?? Computer.paired
+        defaults.set(Dictionary(uniqueKeysWithValues: waiting.map { ($0, kept[$0] ?? id) }), forKey: Self.sharesKey)
+    }
+
+    /// Whether the share waits for another computer than `model`'s.
+    func keepsShare(_ share: String, from model: AppModel) -> Bool {
+        let owner = (defaults.dictionary(forKey: Self.sharesKey) as? [String: String])?[share]
+        return owner != nil && owner != model.chosen?.id ?? Computer.paired
     }
 
     private func held(_ computer: Computer) -> AppModel {

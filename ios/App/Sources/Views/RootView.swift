@@ -440,7 +440,18 @@ struct ConnectionBanner: View {
     @State private var slow = false
 
     var body: some View {
-        content.task(id: model.link == .connecting) {
+        Group {
+            // One view through every try, which would close its menu.
+            if let unreached = model.computers?.unreached {
+                Menu { ComputerItems(retry: true) } label: {
+                    banner(unreached, icon: "wifi.slash", id: "unreached-banner")
+                }
+                .buttonStyle(.plain)
+            } else {
+                content
+            }
+        }
+        .task(id: model.link == .connecting) {
             slow = false
             guard model.link == .connecting else { return }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -481,11 +492,6 @@ struct ConnectionBanner: View {
             EmptyView()
         case .connecting:
             if slow { banner("Connecting…", icon: nil) }
-        case .waiting where model.computers?.unreached != nil, .refused where model.computers?.unreached != nil:
-            Menu { ComputerItems(retry: true) } label: {
-                banner(model.computers?.unreached ?? "", icon: "wifi.slash", id: "unreached-banner")
-            }
-            .buttonStyle(.plain)
         case .waiting:
             Button {
                 model.reconnectNow()

@@ -58,16 +58,22 @@ extension AppModel {
         start()
     }
 
-    /// Another computer is chosen: this one's link ends, with what is kept of it saved.
+    /// Another computer is chosen: this one's link ends, with what is kept of it saved. Its messages wait here
+    /// for when it is chosen again; a stop would come too late then, so it is not asked again.
     func leave() {
+        left = left ?? Date()
         leaveCommand()
         endVoiceMode()
         endVoiceCall()
         speaker.stop()
         setForeground(false)
-        // The share sheet offers no chat of the computer left.
-        if !VendettaApp.testing { try? ShareQueue.shared()?.saveTargets(ShareTargets(master: nil, recent: [], projects: [])) }
+        // The share sheet offers no chat of the computer left; what it was given for one waits for that computer.
+        if let queue = computers?.shares() {
+            computers?.keepShares(in: queue, for: self)
+            try? queue.saveTargets(ShareTargets(master: nil, recent: [], projects: []))
+        }
         linkChanged(.idle)
+        for id in Array(requests.keys) { settle(id, .uncertain(Self.droppedReply)) }
         sendsOut.keys.forEach(letSleep)
         session.map { session in Task { await session.stop() } }
         session = nil
@@ -493,17 +499,24 @@ extension AppModel {
 
     private func linkChanged(_ state: LinkState) {
         link = state
+        switch state {
+        case .waiting: missed = ""
+        case .refused(_, let message): missed = message
+        case .online, .idle: missed = nil
+        case .connecting: break
+        }
         if state != .online {
             offersKnown = false
             // Sends the old connection carried will hear nothing more. One not
             // yet sent again stays on its way, to go once more under its ID when
             // the app reconnects; any other waits as failed for the owner,
             // cleared if Vendetta had it after all. A link that changes and
-            // leaves nothing unconfirmed redraws no view.
+            // leaves nothing unconfirmed redraws no view. One still uploading
+            // goes on with the next link.
             let again = Set(unanswered.filter { !$0.value.resent }.keys)
             var unconfirmed: [String] = []
             change { state in
-                let failed = state.failingUnconfirmed(except: Array(again))
+                let failed = state.failingUnconfirmed(except: again.union(uploadTasks.keys).sorted())
                 unconfirmed = failed.clients
                 return failed.changes
             }
@@ -854,6 +867,9 @@ extension AppModel {
             case .notSent where entry.resent, .unconfirmed where entry.resent:
                 // Its first time may have reached Vendetta.
                 failLocal(clientId: clientId, message: ChatState.unconfirmed)
+            case .notSent where left != nil:
+                // It waited for a link as another computer was chosen: it waits for this one.
+                unanswered[clientId]?.due = true
             case .notSent:
                 failLocal(clientId: clientId, message: "Offline. Not sent.")
             case .unconfirmed:
@@ -885,8 +901,11 @@ extension AppModel {
     /// had them, and would run what the last one ran already: there they are
     /// not confirmed.
     private func sendUnansweredAgain() {
+        // Vendetta forgets a send's ID after a day: one held longer waits for the owner.
+        let forgotten = left.map { Date().timeIntervalSince($0) > 23 * 3600 } ?? false
+        left = nil
         for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
-            guard entry.server == directId else {
+            guard entry.server == directId, !forgotten else {
                 failLocal(clientId: client, message: ChatState.unconfirmed)
                 continue
             }
