@@ -142,7 +142,7 @@
   {"text": "costs $5 and $6, `$x_1$` echo $PATH",
    "blocks": [{"type": "paragraph", "runs": [{"text": "costs $5 and $6, "}, {"text": "$x_1$", "code": true}, {"text": " echo $PATH"}]}]},
   {"text": "a  \nb\\\nc",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "a\nb\nc"}]}]},
+   "blocks": [{"type": "paragraph", "runs": [{"text": "a\nb\\\nc"}]}]},
   {"text": "AT&T &amp; &lt;b&gt;",
    "blocks": [{"type": "paragraph", "runs": [{"text": "AT&T & <b>"}]}]},
   {"text": "\\*no\\* [x] (y)",
@@ -196,5 +196,7 @@
   {"text": "key:\n  sub: 1\n    list: 2",
    "blocks": [{"type": "paragraph", "runs": [{"text": "key:\n  sub: 1\n    list: 2"}]}]},
   {"text": "- def f():\n      return 1\n\n> a:\n>   b",
-   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "def f():\n    return 1"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "a:\n  b"}]}]}]}
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "def f():\n    return 1"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "a:\n  b"}]}]}]},
+  {"text": "docker run \\\n  -it foo",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "docker run \\\n  -it foo"}]}]}
 ]

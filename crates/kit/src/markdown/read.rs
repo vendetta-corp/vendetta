@@ -458,6 +458,10 @@ impl<'a> Reader<'a> {
         let text = next.trim_start_matches(['>', ' ', '\t']);
         let indent = column(&next[..next.len() - text.len()]);
         let more = indent.saturating_sub(self.edge.unwrap_or(0));
+        if source.starts_with('\\') {
+            // Most often a command going on on the next line.
+            self.push("\\", false);
+        }
         self.push("\n", false);
         self.push(&" ".repeat(more), false);
     }

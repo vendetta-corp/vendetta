@@ -462,6 +462,12 @@ fn lines_keep_their_indent() {
     assert_eq!(said("- a\n  b\nc"), "a\nbc");
 }
 
+#[test]
+fn a_line_keeps_the_backslash_it_ends_with() {
+    assert_eq!(said("docker run \\\n  -it foo"), "docker run \\\n  -it foo");
+    assert_eq!(said("a  \nb"), "a\nb");
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
