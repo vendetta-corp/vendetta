@@ -109,13 +109,15 @@ it("a browser with no room for a pairing says so before the code is spent", asyn
   expect(connect).toHaveBeenCalledOnce();
 });
 
-it("unpairing ends the browser's pushes before the page reloads", async () => {
+it("unpairing ends the browser's pushes, turned on in another tab since, before the page reloads", async () => {
+  localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "one", server: "wss://hub.example/v1", token: "t" }]));
   await open(true);
   const [{ store }, push] = await Promise.all([import("../model/store"), import("../model/push")]);
   let ended = () => {};
   vi.spyOn(push, "unsubscribe").mockReturnValue(new Promise((resolve) => (ended = resolve)));
   const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
-  store.pushEnabled = true;
+  expect(store.pushEnabled).toBe(false);
+  localStorage.setItem("vendetta.webPush", '"one"');
   location.hash = "#/settings";
   const unpaired = store.unpair();
   // The last thing it does before it reloads.

@@ -14,8 +14,6 @@ import { UNCONFIRMED, routePath } from "./types";
 
 /** How long after it first went a send goes by itself: past a day its server forgets it had it, and would run it twice. */
 const KNOWN_MS = 23 * 60 * 60 * 1000;
-/** How long the time of a send is kept once its message is nowhere here. */
-const STRAY_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The owner's messages Vendetta has not confirmed: on their way, or failed. */
 const unsent = (state: chat.ChatState): Message[] =>
@@ -79,6 +77,9 @@ export class ServersSlice {
     this.changed();
     if (await this.leave()) return choose(place, to);
     document.body.inert = this.leaving = false;
+    // What still uploads or waits for an answer goes on by itself; what was stopped goes now.
+    for (const id of this.held) if (this.uploading.has(id) || this.unanswered.has(id)) this.held.delete(id);
+    if (this.isOnline) void this.sendHeld();
     this.showToast(`This browser has no room to keep what you haven't sent. Send or discard it before you leave ${placeHere()?.name ?? "this server"}.`, true);
   }
 
@@ -98,13 +99,24 @@ export class ServersSlice {
 
   /** Whether this browser kept all that is unsent here. */
   async keepUnsent(this: AppStore): Promise<boolean> {
-    const own = unsent(this.state).map((m) => ({ id: m.clientId!, message: JSON.parse(JSON.stringify(m)) as Message }));
-    for (const { id } of own) if (!this.firstSent.has(id)) this.firstSent.set(id, {});
-    if (own.length) void heldSends.add(Object.fromEntries(own.map(({ id, message }): [string, HeldSend] => [id, { ...this.firstSent.get(id), message }])));
+    const own = unsent(this.state).map((m) => m.clientId!);
+    this.record(own, true);
     this.cancelSave();
     await persistence.save(this.state);
     // Without anything unsent, only a copy of what the server has was not kept.
     return (await allKept()) || !(own.length || [this.drafts, this.draftMedia, this.marks.drafts, this.marks.sends].some((held) => Object.keys(held).length));
+  }
+
+  /** Keeps these unconfirmed messages as they now are, beside the chats, of which another tab saves its own copy. */
+  record(this: AppStore, ids: readonly string[], leaving = false) {
+    const sends: Record<string, HeldSend> = {};
+    for (const id of ids) {
+      const message = chat.findLocal(this.state, id);
+      if (message?.delivery !== "sending" && message?.delivery !== "failed") continue;
+      if (!this.firstSent.has(id)) this.firstSent.set(id, {});
+      sends[id] = { ...this.firstSent.get(id), message: JSON.parse(JSON.stringify(message)) as Message, ...(leaving && message.delivery === "sending" ? { left: true } : {}) };
+    }
+    if (Object.keys(sends).length) void heldSends.keep(sends);
   }
 
   /**
@@ -112,29 +124,32 @@ export class ServersSlice {
    * back. Those on their way as this server was left go again (`sendHeld`) while they may.
    */
   takeHeld(this: AppStore, state: chat.ChatState, kept: Record<string, HeldSend>): chat.ChatState {
-    for (const [id, { message, ...first }] of Object.entries(kept)) {
-      if (!message && !chat.findLocal(state, id) && Date.now() - (first.at ?? 0) > STRAY_MS) {
-        void heldSends.drop([id]);
-        continue;
-      }
+    for (const [id, { message, left, ...first }] of Object.entries(kept)) {
       this.firstSent.set(id, first);
-      if (!message) continue;
       if (!chat.findLocal(state, id)) {
         state = chat.addOutgoing(state, { ...message, clientId: id });
+        for (const server of first.to ?? []) state = chat.wentTo(state, id, server || undefined);
         if (message.delivery === "failed") state = chat.failLocal(state, id, message.error ?? "Not sent");
       }
-      if (message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
+      if (left && message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
     }
     return state;
   }
 
-  /** Notes that a send goes now, unless it went before from this pairing: only the first time counts. */
+  /** Notes that a send goes now; of when, only the first time from this pairing counts. */
   noteSent(this: AppStore, id: string) {
     const first = this.firstSent.get(id);
-    if (first?.at !== undefined && first.device === this.device) return;
-    const now = { at: Date.now(), device: this.device };
-    this.firstSent.set(id, now);
-    void heldSends.went(id, now);
+    if (first?.at === undefined || first.device !== this.device) this.firstSent.set(id, { ...first, at: Date.now(), device: this.device });
+    this.record([id]);
+  }
+
+  /** Notes the server a send was written to, or with `refused` that the last one ran nothing. */
+  noteWent(this: AppStore, id: string, server = "", refused = false) {
+    const known = this.firstSent.get(id);
+    if (!known) return;
+    const { to = [], ...first } = known;
+    this.firstSent.set(id, { ...first, to: refused ? to.slice(0, -1) : [...to.filter((other) => other !== server), server] });
+    this.record([id]);
   }
 
   /** Whether a send may go by itself: it never went, or its server still knows it and would run it once. */

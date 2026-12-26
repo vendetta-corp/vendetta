@@ -198,6 +198,49 @@ describe("the servers a page at its own address keeps", () => {
     expect((await page()).credentials.load()).toBeNull();
   });
 
+  it("ends the pairing it uses, where a computer moved from one coordinator to another", async () => {
+    const one = await hub("x");
+    one.choose(one.places().find((place) => place.key === "x"));
+    // The first lists it no more; the second does, at a new address.
+    localStorage.setItem(`vendetta.${one.places()[0].key}.endpoints`, JSON.stringify(coordinatorOf()));
+    const other = "wss://second.example/v1";
+    const two = await pair(other, "second-token");
+    const listed = new Endpoints(other);
+    listed.workers([{ id: "x", name: "x-desk", os: "linux", url: "wss://x.new/v1", state: "linked" }]);
+    two.writeHere("endpoints", listed.save());
+    const x = two.places().filter((place) => place.key === "x");
+    expect(x.map((place) => [place.url, place.pairing.server])).toEqual([["wss://x.new/v1", other]]);
+    two.choose(x[0]);
+    const on = await page();
+    expect(on.credentials.load()).toMatchObject({ server: "wss://x.new/v1", token: "second-token" });
+    on.writeHere("drafts", { root: "for x" });
+    expect(JSON.parse(localStorage.getItem("vendetta.servers")!).map((pairing: { used?: object[] }) => pairing.used?.length ?? 0)).toEqual([0, 1]);
+    on.credentials.clear();
+    expect(JSON.parse(localStorage.getItem("vendetta.servers")!).map((pairing: { token: string }) => pairing.token)).toEqual(["hub-token"]);
+    expect(JSON.stringify(localStorage)).not.toMatch(/for x/);
+  });
+
+  it("listed by two coordinators, a computer goes on with the one it was chosen under", async () => {
+    await pair("wss://second.example/v1", "second-token");
+    const list = (await page()).places()[0].key;
+    localStorage.setItem(`vendetta.${list}.endpoints`, JSON.stringify(coordinatorOf("x")));
+    const servers = await hub("x");
+    servers.choose({ key: "x", name: "x-desk", url: "wss://x.example/v1", coordinator: false, pairing: servers.placeHere()!.pairing });
+    const on = await page();
+    expect(on.places().filter((place) => place.key === "x")).toHaveLength(1);
+    expect(on.credentials.load()?.token).toBe("hub-token");
+    // Unpaired from that one, it is the other's.
+    on.credentials.clear();
+    expect((await page()).places().find((place) => place.key === "x")?.pairing.token).toBe("second-token");
+  });
+
+  it("forgets, as it unpairs, the server Pair was pressed for", async () => {
+    const servers = await hub();
+    servers.pairNext({ url: "wss://other.example/v1", code: "CODE" });
+    servers.credentials.clear();
+    expect((await page()).nextPairing()).toBeUndefined();
+  });
+
   it("leaves a page a host serves as it was: one pairing, under the names it always had", async () => {
     const servers = await page({ apart: false });
     servers.credentials.save({ server: HUB, token: "t" });

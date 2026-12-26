@@ -2,6 +2,7 @@
 // and unsent things; and narrated audio, for all of them.
 import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
+import type { MentionRef } from "../kit/mentions";
 import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
 import { keeping, refuse, unneeded } from "./local";
@@ -222,11 +223,16 @@ export const keptVoice = {
 export interface FirstSent {
   at?: number;
   device?: string;
+  /** The servers it was written to and may run on: a worker serving directly, or "" for the paired one. */
+  to?: string[];
+  /** The agents and tasks it names, which its words alone don't tell the server. */
+  mentions?: MentionRef[];
 }
 
-/** A send Vendetta has not confirmed; with the message itself once its server was left. */
+/** A send Vendetta has not confirmed: the message as it is now, `left` when its server was left with it on its way. */
 export interface HeldSend extends FirstSent {
-  message?: Message;
+  message: Message;
+  left?: boolean;
 }
 
 /**
@@ -235,9 +241,7 @@ export interface HeldSend extends FirstSent {
  */
 export const heldSends = {
   load: async (): Promise<Record<string, HeldSend>> => (await get<Record<string, HeldSend>>("held", state).catch(() => undefined)) ?? {},
-  /** Notes when a send first went; without room for it, `add` says so as the server is left. */
-  went: (id: string, first: FirstSent) => update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, [id]: { ...kept?.[id], ...first } }), state).catch(() => {}),
-  add: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
+  keep: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
   drop: (ids: string[]) =>
     keeping(
       "held",

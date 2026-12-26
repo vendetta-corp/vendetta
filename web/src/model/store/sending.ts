@@ -23,6 +23,8 @@ export class SendingSlice {
     }
     // Its photo references show as chips while it goes, as Vendetta's copy will.
     const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page, sameAs);
+    if (mentions.length) this.firstSent.set(clientId, { ...this.firstSent.get(clientId), mentions });
+    if (attachments.length) this.record([clientId]);
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
@@ -36,7 +38,8 @@ export class SendingSlice {
         } catch (error) {
           this.setUploading(clientId, undefined);
           // Stopped by the owner, or failed: it waits, failed, for Send again, which resumes it.
-          if (!this.leaving && chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
+          if (this.leaving) this.held.add(clientId);
+          else if (chat.findLocal(this.state, clientId)?.delivery === "sending") this.failLocal(clientId, error instanceof UploadStopped ? "Upload stopped" : error instanceof UploadFailed ? error.message : "It could not be uploaded.");
           return;
         }
         this.setUploading(clientId, undefined);
@@ -91,7 +94,10 @@ export class SendingSlice {
    */
   async sendOwned(this: AppStore, frame: Record<string, unknown>, clientId: string, again = false): Promise<SendDelivery> {
     const byItself = this.byItself.delete(clientId) || again;
-    if (this.leaving) return "notSent";
+    if (this.leaving) {
+      this.held.add(clientId);
+      return "notSent";
+    }
     if (byItself && !this.mayRepeat(clientId)) {
       this.unanswered.delete(clientId);
       this.failLocal(clientId, UNCONFIRMED);
@@ -99,9 +105,10 @@ export class SendingSlice {
     }
     this.noteSent(clientId);
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
+    const server = this.direct?.id;
+    if (delivery !== "notSent") this.noteWent(clientId, server);
     // Held as the owner leaves this server: it goes again there.
     if (this.leaving) return delivery;
-    const server = this.direct?.id;
     if (delivery !== "notSent") this.state = chat.wentTo(this.state, clientId, server);
     if (delivery === "written") this.unanswered.set(clientId, { frame, again, server });
     else {
@@ -211,6 +218,7 @@ export class SendingSlice {
   failLocal(this: AppStore, clientId: string, message: string) {
     this.state = chat.failLocal(this.state, clientId, message);
     const unconfirmed = chat.findLocal(this.state, clientId)?.error === UNCONFIRMED;
+    this.record([clientId]);
     this.settlePageSend(clientId, unconfirmed ? { kind: "uncertain", message: PAGE_SEND_DROPPED } : { kind: "failed", message });
     this.flush();
     this.changed();
@@ -269,8 +277,9 @@ export class SendingSlice {
     this.removeCopy(current);
     // A voice note is kept again as it goes.
     this.release(clientId);
-    // It names the same photos again, as it did the first time.
-    this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments), undefined, clientId);
+    // It names the same agents, tasks and photos again, as it did the first time.
+    const named = this.firstSent.get(clientId)?.mentions?.filter((mention) => mention.kind !== "photo") ?? [];
+    this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, [...named, ...photoRefs(message.text, attachments)], undefined, clientId);
     return undefined;
   }
 
