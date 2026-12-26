@@ -814,6 +814,8 @@ pub(crate) struct App {
     quiet: bool,
     /// What is delivered now answers a team update: its final reply is routine.
     routine: bool,
+    /// What is sent is a reply its agent flagged: its push rings.
+    flagged: bool,
     /// What is delivered now is an approval: it pushes even in a muted chat.
     alerting: bool,
     /// What is delivered now is a worker's note: a quiet message, never unread.

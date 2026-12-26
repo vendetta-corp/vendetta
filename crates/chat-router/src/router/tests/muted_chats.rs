@@ -466,6 +466,27 @@ fn only_a_team_updates_quiet_reply_is_routine_and_a_quiet_schedules_is_not() {
 }
 
 #[test]
+fn only_a_flagged_reply_is_sent_flagged() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().agents[0]["flagged"] = json!(true);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("first", &[("reply-1", "Needs you.")], false),
+    );
+    router.tick().unwrap();
+    assert_eq!(harness.lock().sent_flagged.last(), Some(&true));
+    assert!(!harness.lock().flagged, "the switch is off again");
+    harness.lock().agents[0]["flagged"] = json!(false);
+    harness.lock().batches.insert(
+        Some("first".into()),
+        batch("second", &[("reply-2", "Done.")], false),
+    );
+    router.tick().unwrap();
+    assert_eq!(harness.lock().sent_flagged.last(), Some(&false));
+}
+
+#[test]
 fn a_mark_a_send_left_set_does_not_outlive_its_tick() {
     let (_directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();

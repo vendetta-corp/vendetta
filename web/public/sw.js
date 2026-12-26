@@ -41,6 +41,8 @@ self.addEventListener("push", (event) => {
         // A chat's newer message replaces its older one, as the page's own notifications do.
         tag: notice.alert ? `vendetta-alert-${Date.now()}` : `vendetta-${topic ?? "root"}`,
         renotify: !notice.alert,
+        // Only what needs the owner rings, as on the iPhone; a server that does not say rings.
+        silent: notice.rings === false,
         requireInteraction: notice.alert === "alarm",
         data: { topic, fleetKey, message: typeof notice.message === "string" ? notice.message : null },
       });
