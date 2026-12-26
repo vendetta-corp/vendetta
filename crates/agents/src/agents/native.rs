@@ -231,5 +231,16 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     })
 }
 
+/// Whether any native record of harness `id`'s root `root`, started at `start`,
+/// names background work still running, whatever its state reads.
+pub fn works(id: &str, root: u32, start: &str) -> bool {
+    let dir = vendetta_protocol_rt::records_directory();
+    native::earlier_records(&dir, id, root, start, Path::new(""))
+        .iter()
+        .filter_map(|(path, _)| fs::read(path).ok())
+        .filter_map(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
+        .any(|record| record.hook.process_start == start && record.hook.background_jobs() > 0)
+}
+
 #[cfg(test)]
 mod tests;

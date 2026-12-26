@@ -189,6 +189,24 @@ pub fn history_of(
     Ok(entries.map(|entries| entries.into_iter().map(HistoryEntry::from).collect()))
 }
 
+/// When the newest turn of an exact transcript ended, if it has: the newest
+/// record is its reply, or says it failed or was stopped. A call still running,
+/// a question and an approval all leave their turn's newest record another.
+pub fn turn_over(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<i64>> {
+    let content = HistoryContent {
+        responses: true,
+        reasoning: true,
+        hidden: true,
+    };
+    let entries = history_of(provider, session_id, hint, 1, content, None, None)?;
+    Ok(entries.unwrap_or_default().last().and_then(ended))
+}
+
+fn ended(entry: &HistoryEntry) -> Option<i64> {
+    let reply = !(entry.owner || entry.response || entry.thinking || entry.hidden);
+    (reply || entry.error || entry.interrupted).then_some(entry.ts_ms)
+}
+
 /// A conversation's newest prompts, replies, and in-between text, as of its
 /// transcript's size and modification time.
 #[derive(Clone, Debug)]

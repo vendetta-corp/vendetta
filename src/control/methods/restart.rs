@@ -29,6 +29,10 @@ fn refused(id: &str, reason: &str) -> Restarted {
     }
 }
 
+/// How long the newest turn of an agent of unknown state has been over before
+/// it counts as at rest; `VENDETTA_TEST_UNKNOWN_QUIET_MS` in a test.
+const UNKNOWN_QUIET: Duration = Duration::from_secs(60);
+
 pub(crate) const GONE: &str = "gone: It is no longer running; nothing was restarted.";
 pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval is open; \
      nothing was restarted. Force restarts it anyway.";
@@ -73,7 +77,13 @@ impl Control {
                 "master: The Master is not restarted this way; nothing was restarted.",
             ));
         }
-        if !force {
+        // Unknown to its bridge, what else tells that nothing is open.
+        let unknown = !force && idle_state(&agent, &identity.start).0 == State::Unknown;
+        if unknown {
+            if !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
+                return Ok(refused(id, BUSY));
+            }
+        } else if !force {
             let (state, question, _) = idle_state(&agent, &identity.start);
             if !matches!(state, State::Idle | State::Input | State::Limited)
                 || question
@@ -148,8 +158,11 @@ impl Control {
             Err(_) => return Ok(refused(id, GONE)),
         };
         // The pidfd pins a process: check it is still the one listed.
-        if self.controllable(id).is_err() {
+        let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
+        };
+        if unknown && !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
+            return Ok(refused(id, BUSY));
         }
         let resend = self.withdraw_for_restart(id, failed_since);
         let (conversation, process_key) = self.identity_keys(id)?;
@@ -214,6 +227,34 @@ impl Control {
             continues: continues.map(str::to_owned),
             ..Restarted::default()
         })
+    }
+
+    /// Whether an agent whose bridge no longer says what it does has nothing
+    /// open: its transcript's newest turn ended a while ago, no background work
+    /// is recorded, and its terminal shows its prompt, empty, which a turn's
+    /// question, an approval, and any other dialog cover.
+    fn settled_unseen(&self, pane: Option<&Pane>, agent: &Agent, start: &str) -> bool {
+        let quiet = vendetta_protocol::timer("UNKNOWN_QUIET", UNKNOWN_QUIET);
+        let hint = history::session_file(
+            vendetta_ui_common::process::boot_id(),
+            agent.provider.as_str(),
+            agent.pid,
+            start,
+            &agent.session_id,
+        );
+        let ended = vendetta_agents::agents::transcripts::turn_over(
+            agent.provider.as_str(),
+            &agent.session_id,
+            hint.as_deref(),
+        );
+        !agent.question_pending
+            && !vendetta_agents::agents::native::works(agent.provider.as_str(), agent.pid, start)
+            && ended.ok().flatten().is_some_and(|at| {
+                chrono::Utc::now().timestamp_millis().saturating_sub(at)
+                    >= i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX)
+            })
+            && pane.is_some_and(|pane| self.composer_empty(agent, pane, true).is_ok())
+            && vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
     }
 
     /// Resumes the conversation of `entry` once its `process`, told to end, and

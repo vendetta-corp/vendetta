@@ -311,7 +311,8 @@ impl Host {
         // background shell running under Claude is its work all the same, as a
         // Mod a deploy reloaded knows nothing of the turn that started it. While
         // a subagent works, the Mod's list stands: its own commands run there too.
-        if matches!(state, State::Idle | State::Input) && background.iter().all(|work| work.serving)
+        if matches!(state, State::Idle | State::Input | State::Unknown)
+            && background.iter().all(|work| work.serving)
         {
             for id in &self.shells {
                 if background.len() < MAX_BACKGROUND
