@@ -201,6 +201,11 @@ apps. The agent keeps its chat, team, and project.
 restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes
 ```
 
+A Claude agent whose state Vendetta has lost for two minutes is restarted by the worker, with a
+note in its chat, once its last turn is over, its background work has ended, and its prompt is
+empty; at most once in 30 minutes. Messages wait meanwhile. One you started by hand in a terminal
+is left alone: a note in its chat says so, and **Restart agent** brings it back.
+
 ## Usage limits
 
 An agent whose turn ended on its provider's usage limit reads *limited*, with when the
@@ -216,7 +221,8 @@ resume_after_limit = true   # prompt it to continue a minute after the reset, on
 
 A Claude agent whose login was refused reads *Login expired*. When another session has
 renewed the shared login since it started, the worker restarts it once and sends the
-refused message again, with a note in its chat; otherwise sign in with `/login`.
+refused message again, with a note in its chat; otherwise sign in with `/login`. One you started
+by hand in a terminal is yours to restart: a note in its chat says so.
 
 ## Waiting for the organization policy
 

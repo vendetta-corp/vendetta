@@ -79,7 +79,7 @@ A prompt sent to an agent that is still starting is held in the worker's memory 
 
 ### An agent shows "Login expired"
 
-Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
+Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat; one you started by hand in a terminal is yours to restart. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
 
 ### A message reads "Offline. Not sent." or "Not confirmed"
 

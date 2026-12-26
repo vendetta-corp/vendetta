@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use super::super::Kit;
@@ -67,15 +67,7 @@ fn history_within(
     let Some(path) = provider.resolve(session_id, hint)? else {
         return Ok(Some(Vec::new()));
     };
-    let mut file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
-    let header = provider
-        .session_metadata_file(&mut file, session_id)
-        .context("Transcript header does not match this conversation")?;
-    ensure!(
-        header.0 == session_id,
-        "Transcript header does not match this conversation"
-    );
-    let blob_root = provider.blob_root(&path, &header.1);
+    let (mut file, blob_root) = opened(provider, session_id, &path)?;
     let len = file.metadata()?.len();
     let end = complete_end(&mut file, len)?;
     let mut entries = Vec::new();
@@ -88,7 +80,7 @@ fn history_within(
             started_ms,
             before_ms,
         };
-        entries = scan_history(&mut file, provider, session_id, window, limit, content)?;
+        (entries, _) = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
             break;
         }
@@ -104,6 +96,57 @@ fn history_within(
         })
         .count();
     Ok(Some(entries.split_off(entries.len() - keep)))
+}
+
+/// The transcript at `path`, checked to be this conversation's, and where its images are.
+fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option<PathBuf>)> {
+    let mut file = File::open(path).context("Exact transcript is temporarily unavailable")?;
+    let header = provider
+        .session_metadata_file(&mut file, session_id)
+        .context("Transcript header does not match this conversation")?;
+    ensure!(
+        header.0 == session_id,
+        "Transcript header does not match this conversation"
+    );
+    let blob_root = provider.blob_root(path, &header.1);
+    Ok((file, blob_root))
+}
+
+/// When a transcript was last written, if its newest turn is over by it: ended,
+/// with nothing given to the agent since that it goes on with. `None` with no
+/// turn, or one whose end the newest part of the file does not show.
+pub(crate) fn turn_over(
+    provider: &Kit,
+    session_id: &str,
+    hint: Option<&Path>,
+) -> Result<Option<i64>> {
+    if !provider.capabilities.transcripts || session_id.is_empty() {
+        return Ok(None);
+    }
+    let Some(path) = provider.resolve(session_id, hint)? else {
+        return Ok(None);
+    };
+    let (mut file, blob_root) = opened(provider, session_id, &path)?;
+    let len = file.metadata()?.len();
+    let end = complete_end(&mut file, len)?;
+    if end < len {
+        // A record is being written.
+        return Ok(None);
+    }
+    let window = Window {
+        start: end.saturating_sub(HISTORY_SCAN_BYTES[0]),
+        end,
+        blob_root: blob_root.as_deref(),
+        started_ms: None,
+        before_ms: None,
+    };
+    let content = HistoryContent {
+        responses: false,
+        reasoning: false,
+        hidden: true,
+    };
+    let (_, over) = scan_history(&mut file, provider, session_id, window, 1, content)?;
+    Ok(over)
 }
 
 /// How many of a conversation's newest messages the overview shows, and how
@@ -174,6 +217,8 @@ enum Stage {
     Over,
 }
 
+/// The newest entries of the window, oldest first, and when its last record was
+/// written if the turn it shows is over ([`turn_over`]).
 fn scan_history(
     file: &mut File,
     provider: &Kit,
@@ -181,7 +226,7 @@ fn scan_history(
     window: Window<'_>,
     limit: usize,
     content: HistoryContent,
-) -> Result<Vec<HistoryEntry>> {
+) -> Result<(Vec<HistoryEntry>, Option<i64>)> {
     let Window {
         mut start,
         end,
@@ -212,6 +257,9 @@ fn scan_history(
     } else {
         Stage::Working
     };
+    // A turn was seen to end, and when the newest record was written.
+    let mut any_ended = false;
+    let mut newest_ms = 0;
     // Its process ended, and nothing came since: it stopped its work itself.
     let mut exited = false;
     // Tool calls made since the last prompt shown, and their jobs: a follow-up of one continues
@@ -239,6 +287,7 @@ fn scan_history(
         if before_ms.is_some_and(|before| ts_ms > before) {
             break;
         }
+        newest_ms = newest_ms.max(ts_ms);
         let key = hash_bytes(&line);
         // The first record of the agent's process, or the last of one before it.
         let starts = started_ms.take_if(|started| ts_ms >= *started).is_some();
@@ -430,6 +479,7 @@ fn scan_history(
             || stage == Stage::Working && provider.is_turn_end_record(&value);
         if ends || closes || provider.is_final_record(&value) {
             stage = Stage::Over;
+            any_ended = true;
         } else if works {
             stage = Stage::Working;
         } else if prompted && !is_command {
@@ -453,7 +503,8 @@ fn scan_history(
     entries.extend(ended);
     let excess = entries.len().saturating_sub(limit);
     entries.drain(..excess);
-    Ok(entries)
+    let over = any_ended && stage == Stage::Over && !goes_on && !woken_goes_on;
+    Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0)))
 }
 
 /// Whether a record is the agent's own work, not the stopping or failing of it.

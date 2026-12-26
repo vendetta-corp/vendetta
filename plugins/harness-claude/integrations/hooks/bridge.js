@@ -79,6 +79,8 @@ const DIALOG_CLOSED_LOOKS = 2;
 // Heartbeats Claude waits on the person in a running turn, with nothing told
 // of what it asks, before that is told: 2 s, for what describes itself.
 const WAITING_BEATS = 4;
+// How many heartbeats the main loop's state stays unknown before Claude is asked for it.
+const UNKNOWN_BEATS = 4;
 // What Claude's state says it waits on while a permission dialog is open.
 const PERMISSION_PROMPT = 'permission prompt';
 // Dialogs closed lately, by what raised them, never told again.
@@ -603,6 +605,9 @@ export class NativeBridge {
     // Reading the session failed when an event bound it: the heartbeat binds it.
     this.unbound = false;
     this.heartbeatBusy = false;
+    // How long the loop's state is lost, and what Claude then says of it.
+    this.unknownBeats = 0;
+    this.told = null;
     // Ticks of the heartbeat, in all, since it was last looked after, while one
     // is still busy, and since a quiet session was last looked at whole: Claude
     // ends an interval without a word when it refuses one of its periods, and a
@@ -1017,6 +1022,8 @@ export class NativeBridge {
     if (this.asking()) return 'approval';
     // Waiting on the person in the terminal.
     if (this.dialog) return 'input';
+    // Not seen by this instance: Claude's own word, which lets nothing in.
+    if (this.lost() && this.told) return this.told;
     // The main loop's own state: the worker reads a turn that ended while
     // background work it waits on runs as working (`background`). One of them
     // waking it later starts an ordinary new turn. A prompt still entering as
@@ -1210,6 +1217,7 @@ export class NativeBridge {
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
       await this.restoreLoop(api);
+      await this.askState(api);
       await this.watchDialog(api);
       // With no poll held, this is what tells the helper the Mod is there.
       await this.publish(api, !this.polling);
@@ -1262,6 +1270,25 @@ export class NativeBridge {
         this.openDialog(api, `covered:${id}`, { ...shown, options: [] }, id);
       }
     } catch { /* Unknown stays unknown until the prompt is drawn. */ }
+  }
+  // Nothing this instance saw says what the main loop does: a Mod reloaded
+  // with nothing kept, or an error since.
+  lost() {
+    return this.state === 'unknown' && this.currentTurn === null && this.tools.size === 0 &&
+      !this.pending && !this.suspended;
+  }
+  // Lost for a while, it asks Claude: idle is taken up, and takes prompts; at
+  // work or waiting on the person shows as such until it is over. What stays
+  // unknown is what Claude does not say, which the worker restarts.
+  async askState(api) {
+    this.unknownBeats = this.lost() ? this.unknownBeats + 1 : 0;
+    if (this.unknownBeats < UNKNOWN_BEATS) { this.told = null; return; }
+    const activity = this.activity;
+    let status;
+    try { status = (await api.session.info())?.state?.status; } catch { /* It does not say. */ }
+    if (!this.lost() || this.activity !== activity) return;
+    this.told = { busy: 'running', waiting: 'input' }[status] ?? null;
+    if (status === 'idle') this.state = 'idle';
   }
   // The helper keeps the session's command list for Vendetta to read: sent to
   // each new helper or session, then again only when it changes. Reading it
