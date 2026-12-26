@@ -43,7 +43,8 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
         let line = line.trim();
         line.chars().count() >= 8 && line.chars().all(|x| x == c)
     };
-    // The prompt's upper rule can end in the session's name: `──── name ─`.
+    // The prompt's upper rule can end in the session's name: `──── name ─`, and
+    // either says how much of a long text it cuts off: `─── ↓ 46 more ───`.
     let upper = |line: &str| {
         let line = line.trim();
         line.starts_with("──") && line.ends_with('─') && line.chars().count() >= 8
@@ -53,7 +54,7 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
         lines[index].trim_start().starts_with('\u{276f}') && upper(lines[index - 1])
     });
     if prompt.is_some_and(|index| {
-        top.is_none_or(|top| top < index) && lines[index + 1..].iter().any(|line| rule(line, '─'))
+        top.is_none_or(|top| top < index) && lines[index + 1..].iter().any(|line| upper(line))
     }) {
         return None;
     }
@@ -222,6 +223,14 @@ mod tests {
         format!(
             " ▐▛███▛█   Claude Code v2.1.336\n❯ /rename ok\n  ⎿  Session renamed to: ok\n{RULE}\n{panel}\n"
         )
+    }
+
+    /// A text longer than the prompt shows is cut off at either end.
+    #[test]
+    fn a_prompt_that_scrolls_holds_nothing() {
+        let below =
+            "──── name ─\n❯ first\n  second\n─── ↓ 46 more ───────────────\n  ⏸ manual mode on";
+        assert_eq!(blocker(below), None);
     }
 
     #[test]

@@ -317,7 +317,11 @@ the session's input until someone closed it there: an info-only one run bare (`/
 and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
 refused, `reason: "terminal_only"` with the Mod's line in `message`.
 After Escape in Claude's terminal, over a turn or a command, Claude takes no prompt from Vendetta
-until someone types there: refused, `reason: "stopped"` with a sentence for the sender in `message`.
+until someone types there. The owner's own message (`origin` `owner`) is typed there for them: put in
+the terminal's message box, entered, and the draft it held put back. Anyone else's is refused,
+`reason: "stopped"` with a sentence for the sender in `message`, and so is the owner's where it cannot
+be typed: no terminal Vendetta types in, an image or a long paste in the draft, a message that starts
+with `!` or `&`, or `/model`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):
@@ -325,7 +329,9 @@ The worker records who sent each accepted prompt other than a slash command
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
 brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
-`plugin_prompt`, named by its label). A caller no agent runs may say it is
+`plugin_prompt`, named by its label). Relayed to another worker or a sandbox, a
+prompt is `owner` only from the owner's terminal or a plugin relaying them, else
+`unconfirmed`, shown as the owner's. A caller no agent runs may say it is
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
