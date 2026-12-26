@@ -11,7 +11,7 @@ use super::{
     Sandboxes,
     build::private_directory,
     image::built_is_current,
-    left::{Left, clone_holds, left, unfetched},
+    left::{Left, holds, left, unfetched},
     running,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -98,8 +98,8 @@ pub(crate) fn finished(
     if sandbox.mounts() {
         return Ok(sandbox.clone.join(".git").try_exists()?);
     }
-    clone_holds(context, sandbox, Some(container), false)
-        .map(|holds| holds.is_some())
+    holds(context, sandbox, Some(container), false)
+        .and_then(|(clone, _)| Ok(clone?.is_some()))
         .with_context(|| format!("Whether {}'s clone was made is not known", sandbox.name))
 }
 
@@ -979,7 +979,11 @@ pub(super) fn remove(
     if purge {
         let agreed = |left: &Left| left.nothing(&sandbox.name);
         let agreed: Option<&Agreed> = if force { None } else { Some(&agreed) };
-        Purge::begin(context, sandbox, agreed)?.finish()?;
+        let purge = Purge::begin(context, sandbox, agreed)?;
+        for loss in purge.left.losses(&sandbox.name) {
+            println!("{}", loss.said);
+        }
+        purge.finish()?;
     } else {
         let _held = Held::take(&context.state, &sandbox.name)?;
         if context.owned(sandbox)?.is_some() {
@@ -1008,6 +1012,8 @@ pub(crate) struct Purge<'a> {
     held: Held,
     container: bool,
     volumes: Vec<&'a String>,
+    /// What goes with it, once it was asked about.
+    left: Left,
 }
 
 impl<'a> Purge<'a> {
@@ -1027,22 +1033,20 @@ impl<'a> Purge<'a> {
                 volumes.push(volume);
             }
         }
-        let before = agreed
-            .map(|agreed| {
-                let left = left(context, sandbox, container.as_ref());
-                agreed(&left).map(|()| left)
-            })
-            .transpose()?;
+        let mut goes = Left::default();
+        if let Some(agreed) = agreed {
+            goes = left(context, sandbox, container.as_ref());
+            agreed(&goes)?;
+        }
         // One whose process is gone too, as its runtime still calls it running.
         if container
             .as_ref()
             .is_some_and(|container| container.status != Status::Stopped || container.lost)
         {
             halt(context, sandbox)?;
-            if let (Some(agreed), Some(before)) = (agreed, before) {
-                let after = left(context, sandbox, context.owned(sandbox)?.as_ref());
-                agreed(&after.since(&before))
-                    .with_context(|| format!("{} is stopped now", sandbox.name))?;
+            if let Some(agreed) = agreed {
+                goes = left(context, sandbox, context.owned(sandbox)?.as_ref()).since(&goes);
+                agreed(&goes).with_context(|| format!("{} is stopped now", sandbox.name))?;
             }
         }
         Ok(Self {
@@ -1051,6 +1055,7 @@ impl<'a> Purge<'a> {
             held,
             container: container.is_some(),
             volumes,
+            left: goes,
         })
     }
 

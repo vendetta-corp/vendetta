@@ -112,11 +112,13 @@ pub enum Command {
     Remove {
         /// The sandbox project's name.
         name: String,
-        /// Also delete its volumes (login, transcripts, history) and its clone.
+        /// Also delete its volumes (login, transcripts, history, ~/projects) and
+        /// its clone.
         #[arg(long)]
         purge: bool,
         /// With --purge, even when work would be lost: branches not fetched,
-        /// what is not committed or on no branch, or what could not be read.
+        /// what is not committed, not pushed or on no branch, or what could not be
+        /// read.
         #[arg(long, requires = "purge")]
         force: bool,
     },

@@ -386,6 +386,7 @@ fn a_purge_names_all_that_would_go_and_refuses() {
                 commits: vec!["a".repeat(40), "b".repeat(40)],
                 unpushed: ["c".repeat(40)].into(),
                 unseen: vec!["/tmp/tree".into()],
+                ..Loose::default()
             },
         )
     };
@@ -395,9 +396,9 @@ fn a_purge_names_all_that_would_go_and_refuses() {
          no branch, 1 commit not pushed, and 2 branches not fetched (work, x) would be lost. In \
          demo, changes could not be read (gone): work there that is nowhere else would be lost. \
          In demo, changes in /tmp/tree could not be read (only the running sandbox reads a \
-         worktree that is not all in its clone: start it first): work there that is nowhere else would be \
-         lost. vendetta sandbox fetch demo brings its branches, and only those; --force deletes \
-         it all, ignored files too"
+         worktree outside its clone and ~/projects: start it first): work there that is nowhere \
+         else would be lost. vendetta sandbox fetch demo brings its branches, and only those; \
+         --force deletes it all, ignored files too"
     );
     // Any one of them is enough.
     let one = |change: fn(&mut Loose)| {
@@ -422,7 +423,120 @@ fn a_purge_names_all_that_would_go_and_refuses() {
     }
 }
 
-/// Only the running sandbox reads a worktree that is not all in its clone.
+/// In the same words, each by its name.
+#[test]
+fn a_purge_names_what_is_beside_the_clone() {
+    use super::super::clone::Loose;
+    let with = |beside: Vec<(&str, Loose)>| Left {
+        beside: (beside.into_iter())
+            .map(|(name, loose)| (name.to_owned(), loose))
+            .collect(),
+        ..Left::default()
+    };
+    let changes = |count| Loose {
+        changes: [("/p/shop".to_owned(), count)].into(),
+        ..Loose::default()
+    };
+    let files = |files| Loose {
+        files,
+        ..Loose::default()
+    };
+    // Files alone are named, and need no `--force`.
+    let some = with(vec![("chats", files(1)), ("~/projects/shop", changes(0))]);
+    some.nothing("demo").unwrap();
+    let said: Vec<String> = (some.losses("demo").into_iter())
+        .map(|loss| loss.said)
+        .collect();
+    assert_eq!(said, ["In demo's chats, 1 file in no repository goes too"]);
+    let late = Loose {
+        unread: Some("it takes too long".to_owned()),
+        ..Loose::default()
+    };
+    let all = with(vec![
+        ("~/projects", late),
+        ("~/projects/notes", files(3)),
+        ("~/projects/shop", changes(1)),
+    ]);
+    let refused = all.nothing("demo").unwrap_err().to_string();
+    assert!(
+        refused.starts_with(
+            "In demo, not all of the other folders could be read in time: everything in them goes. \
+             In demo's ~/projects, some of it could not be read (it takes too long): work there \
+             that is nowhere else would be lost. In demo's ~/projects/notes, 3 files in no \
+             repository go too. In demo's ~/projects/shop, 1 change not committed would be lost. "
+        ),
+        "{refused}"
+    );
+    // No fetch brings those.
+    assert!(
+        refused.ends_with(
+            " vendetta sandbox fetch demo brings its clone's branches, and only those; push the \
+             rest from inside it. --force deletes it all, ignored files too"
+        ),
+        "{refused}"
+    );
+    // Once one was not read in time the consent is to all of them, whichever it was; else to each.
+    let agreed = |left: &Left| {
+        let agreed = left.losses("demo").into_iter();
+        let mut agreed: Vec<_> = agreed.filter_map(|loss| loss.agreed).collect();
+        agreed.dedup();
+        agreed
+    };
+    let unread = |why: &str| Loose {
+        unread: Some(why.to_owned()),
+        ..Loose::default()
+    };
+    let read = |name, why, count| {
+        let shop = ("~/projects/a", changes(count));
+        agreed(&with(vec![shop, (name, unread(why))]))
+    };
+    let late = super::super::clone::LATE;
+    assert_eq!(read("~/projects/b", late, 1), read("~/projects/c", late, 2));
+    let damaged = "git cannot read it whole";
+    assert_ne!(read("b", damaged, 1), read("b", damaged, 2));
+    assert_ne!(read("b", damaged, 1), read("c", damaged, 1));
+    // No text of a sandbox's reaches the terminal as it came.
+    let mut failed = Left::default();
+    failed.missed("changes", &anyhow::anyhow!("in \u{1b}[2Ja\u{9b}b"));
+    assert_eq!(failed.unread[0].1, "in ?[2Ja?b");
+    // Where nothing beside the clone would be lost, a fetch is enough.
+    let mut fetched = with(vec![("chats", files(1)), ("~/projects/shop", changes(0))]);
+    fetched.branches = vec!["work".to_owned()];
+    assert_eq!(
+        fetched.nothing("demo").unwrap_err().to_string(),
+        "In demo, 1 branch not fetched (work) would be lost. In demo's chats, 1 file in no \
+         repository goes too. vendetta sandbox fetch demo brings its branches, and only those; \
+         --force deletes it all, ignored files too"
+    );
+    // Its worktree elsewhere is as it was while the sandbox ran.
+    let unseen = Loose {
+        unseen: vec!["/p/shop".into()],
+        ..Loose::default()
+    };
+    let now = with(vec![("shop", unseen.clone())]).since(&with(vec![("shop", changes(0))]));
+    now.nothing("demo").unwrap();
+    let now = with(vec![("shop", unseen.clone())]).since(&with(vec![]));
+    assert_eq!(now.losses("demo").len(), 1);
+    // One whose repository is elsewhere has its commits there too.
+    let mut ran = changes(0);
+    ran.unpushed_beside = 2;
+    let ran = with(vec![("shop", ran)]);
+    let now = with(vec![("shop", unseen)]).since(&ran);
+    let said = now.nothing("demo").unwrap_err().to_string();
+    assert!(
+        said.starts_with("In demo's shop, 2 commits not pushed would be lost. "),
+        "{said}"
+    );
+    assert_eq!(now.losses("demo"), ran.losses("demo"));
+    // In a project's own folder it is a path.
+    let own = with(vec![("/p/shop/deps/lib", files(1))]);
+    assert_eq!(
+        own.losses("/p/shop")[0].said,
+        "In /p/shop/deps/lib, 1 file in no repository goes too"
+    );
+}
+
+/// Only the running sandbox reads a worktree outside its clone and `~/projects`.
 #[test]
 fn a_stopped_sandboxes_worktrees_are_as_they_were_while_it_ran() {
     use super::super::clone::Loose;
@@ -438,7 +552,7 @@ fn a_stopped_sandboxes_worktrees_are_as_they_were_while_it_ran() {
     };
     let said = |left: Left| -> Vec<String> {
         let losses = left.losses("demo").into_iter();
-        losses.map(|loss| loss.agreed).collect()
+        losses.filter_map(|loss| loss.agreed).collect()
     };
     let now = left(&[], unseen(&["/tmp/tree"])).since(&ran(0));
     assert!(said(now).is_empty());

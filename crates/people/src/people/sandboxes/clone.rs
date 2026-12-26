@@ -5,8 +5,8 @@
 //! only ever parsed. An answer that did not come is an error, never "none".
 
 use super::{
-    Sandbox,
-    provisioner::{RunOnce, Runtime},
+    HOME, Sandbox, TOOLS,
+    provisioner::{Output, RunOnce, Runtime},
     ssh_hosts::{BUNDLE_TIME, Sent, run, send},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -68,19 +68,21 @@ const INSIDE: &str = "export PATH=/usr/bin:/bin HOME=/dev/null XDG_CONFIG_HOME=/
 /// submodule's, which no remote has, some of them twice; `stash SHA`;
 /// `unfinished` for a rebase or a merge; and `changes N FOLDER` for a
 /// worktree's or submodule's uncommitted ones. A worktree that is not all in
-/// the clone, itself or the repository it is of, is there only in the sandbox,
-/// `$2` then `running`: anywhere else it is `unseen FOLDER`. With `$2` as
-/// `folder` it is a project's own, and `unpushed` says its branches' too, and
-/// those a sandbox's fetch brought. `end` closes every answer, so one cut short
-/// is never taken for a shorter one. Files that are not the clone's, with no
-/// `.git` beside them, are nobody's to call nothing, and neither is a
-/// repository git cannot read whole.
+/// the clone or the volume `$share`, itself or the repository it is of, is there
+/// only in the sandbox, `$2` then `running`: anywhere else it is `unseen
+/// FOLDER`. With `$2` as `folder` it is a project's own, and `unpushed` says its
+/// branches' too, and those a sandbox's fetch brought. `end` closes every
+/// answer, so one cut short is never taken for a shorter one. Files that are not
+/// the clone's, with no `.git` beside them, are nobody's to call nothing, and
+/// neither is a repository git cannot read whole. With a `$3` it is another
+/// repository, maybe a bare one, read as a submodule is: those lines alone.
 const READ: &str = r#"cd "$1" && here=$(pwd -P) || exit 1
 # Its own repository alone: git takes the one above for a damaged one. And any byte is text, in any encoding.
 export GIT_CEILING_DIRECTORIES="${here%/*}" LC_ALL=C
-if ! [ -e .git ]; then
+if [ -z "$3" ] && ! [ -e .git ]; then
   t=.vendetta-clone.whole
-  if [ -e "$t" ]; then
+  # The owner's git reads none a sandbox left half made.
+  if [ "$2" != folder ] && [ -e "$t" ]; then
     there=$(git --git-dir="$t/.git" --work-tree=. --no-optional-locks status --porcelain) || exit 1
     other=$(printf "%s\n" "$there" | grep -vxE -e "" -e " D .*" -e "[?]{2} (lost[+]found|[.]vendetta-clone([.]whole)?)/")
   else
@@ -95,19 +97,93 @@ sound() {
   said=$("$1" for-each-ref 2>&1 > /dev/null) && [ -z "$said" ] || { printf "%s\n" "$said" >&2; return 1; }
 }
 sound git || exit 1
-echo clone
-git for-each-ref --format="%(objectname)%09%(refname)" refs/heads/ || exit 1
+[ -n "$3" ] || { echo clone; git for-each-ref --format="%(objectname)%09%(refname)" refs/heads/; } || exit 1
 [ -n "$2" ] || { echo end; exit 0; }
-what=$2 root=$(git rev-parse --absolute-git-dir) || exit 1
+what=$2 own=$(git rev-parse --absolute-git-dir) || exit 1
+root=$own kept=--remotes; [ -z "$3" ] || root=
+# With a project's folder goes no ref of a worktree's repository: that is outside it, or read itself.
+[ "$what" != folder ] || kept="--glob=refs/*"
 # Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
 repo() { git --git-dir=. --work-tree=. "$@"; }
 # Its refs are files here, and some gits ask which is meant.
-commits() {
-  kind=$1; shift
-  repo rev-list --no-commit-header --format="$kind %H" "$@" --
+commits() { kind=$1; shift; listed "$kind %H" "$@"; }
+# A commit counts as pushed when a remote that stays can have it: --remotes is what is known here of those.
+listed() {
+  format=$1; shift
+  for arg; do
+    shift
+    if [ "$arg" = --remotes ]; then set -- "$@" $theirs $lent; else set -- "$@" "$arg"; fi
+  done
+  repo rev-list --no-commit-header --format="$format" "$@" --
+}
+# Of each remote of the git folder $1, the names its branches get here: `far GLOB` for one that stays, `near GLOB` for one
+# at a path that goes too, or is gone, and `goes FOLDER` where that is read itself. The owner's repository stays.
+remotes() {
+  from=${1%/.git}
+  git --git-dir="$1" --work-tree=. remote | while IFS= read -r name; do
+    kind=far
+    urls=$(git --git-dir="$1" --work-tree=. remote get-url --all -- "$name" 2> /dev/null
+      git --git-dir="$1" --work-tree=. remote get-url --push --all -- "$name" 2> /dev/null)
+    while IFS= read -r url; do
+      case $url in
+        "") kind=near; continue ;;
+        "${owner:--}") continue ;;
+        file://*) url=${url#file://} ;;
+        *://*) continue ;;
+        *:*) case ${url%%:*} in */*) ;; *) continue ;; esac ;;
+      esac
+      case $url in /*) ;; *) url=$from/$url ;; esac
+      d=$(cd "$url" 2> /dev/null && pwd -P) || d=
+      p=$d; [ ! -e "$p/.git" ] || d=$p/.git
+      if [ -n "$p" ] && git --git-dir="$d" --work-tree=. rev-parse --git-dir > /dev/null 2>&1; then
+        case $p/ in
+          "${whole:-$here}"/* | "${share:--}"/projects/* | "${share:--}"/vendetta/chats/*) printf "goes %s\n" "$d" ;;
+          *) [ "$what" != folder ] || continue ;;
+        esac
+      fi
+      kind=near
+    done <<LIST
+$urls
+LIST
+    git --git-dir="$1" --work-tree=. config --get-all "remote.$name.fetch" | sed -n "s,^[^:]*:refs/remotes/,$kind ,p"
+  done
+}
+# The options that name what $1, an answer of that, knows of the remotes that stay.
+staying() {
+  near=$(printf "%s\n" "$1" | sed -n "s/^near //p")
+  [ "$what" != folder ] || near="$near sandbox/* sandbox-kept/*"
+  for glob in $(printf "%s\n" "$1" | sed -n "s/^far //p"); do
+    [ -z "$near" ] || printf -- "--exclude=%s\n" $near
+    # Without one of its own git would add a "/*".
+    case $glob in *"*"*) ;; *) start=${glob%?} glob="${start}[${glob#"$start"}]" ;; esac
+    printf -- "--remotes=%s\n" "$glob"
+  done
+}
+# What the repository in $1, which goes too, has from those of its own.
+lends() {
+  options=$(staying "$(remotes "$1")")
+  [ -z "$options" ] || git --git-dir="$1" --work-tree=. rev-parse $options
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
+# In a project's folder this is the owner's git. Only that folder itself, by its path, keeps its filters: what any other
+# there says of its repository is its own word, and a filter of the owner's may do what its config says.
+tame() {
+  [ "$what" = folder ] || return 0
+  [ -z "$root" ] || [ "$at" != "$here" ] || return 0
+  n=${GIT_CONFIG_COUNT:-0}
+  filters=$(git -C "$at" config --name-only --get-regexp "^filter[.]") || [ "$?" = 1 ] || return 1
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    for set in clean= process= required=false; do
+      export "GIT_CONFIG_KEY_$n=${key%.*}.${set%%=*}" "GIT_CONFIG_VALUE_$n=${set#*=}"
+      n=$((n + 1))
+    done
+  done <<LIST
+$filters
+LIST
+  export GIT_CONFIG_COUNT="$n"
+}
 # Those of the worktree $1, less the worktrees inside it, which are read as their own.
 changes() {
   at=$1 GIT_CEILING_DIRECTORIES=${1%/*}; set -- .
@@ -119,42 +195,56 @@ changes() {
   done <<LIST
 $trees
 LIST
-  s=$(git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
+  s=$(tame && git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
   count "$s" "$at"
 }
 # Each repository in the git folder $1, the submodules' it keeps too, and each worktree of theirs: all have a HEAD.
 repositories() (
+  set -f
   heads=$(find "$1" ! -type d -name HEAD) || exit 1
   [ -n "$heads" ] || unreadable "$1"
   while IFS= read -r g; do
     case $g in "$1"/HEAD | "$1"/*/HEAD) g=${g%/HEAD} ;; *) exit 1 ;; esac
     cd "$g" || exit 1
+    known=$(remotes "$g" 2> /dev/null)
+    theirs=$(staying "$known")
+    # Not more than a program's arguments may be: less of it only names more.
+    lent=$(printf "%s\n" "$known" | sed -n "s/^goes //p" | while IFS= read -r d; do lends "$d"; done | sort -u \
+      | head -n 500 | repo cat-file --batch-check="%(objectname)" 2> /dev/null | grep -v missing)
     if [ -f gitdir ]; then
       sound repo && t=$(cat gitdir) && t=${t%/.git} || exit 1
-      # The folder itself is one: its repository stays.
-      [ "$g" != "$root" ] || ! repo rev-parse --quiet --verify HEAD > /dev/null \
-        || commits unpushed HEAD --not --glob="refs/*" || exit 1
+      if [ "$g" = "$own" ]; then
+        # The folder itself is one, and may have been moved.
+        t=$here
+        ! repo rev-parse --quiet --verify HEAD > /dev/null || commits unpushed HEAD --not "$kept" || exit 1
+      fi
     elif [ -d objects ] && [ -d refs ]; then
-      sound repo || exit 1
+      sound repo && bare=$(repo config --type=bool --default=false core.bare) || exit 1
       if [ "$g" = "$root" ] && [ "$what" != folder ]; then
         commits commit --exclude=refs/stash --exclude="refs/prefetch/*" --all --not --branches --remotes || exit 1
       else
         if [ "$g" = "$root" ]; then
           commits unpushed --exclude="refs/[!h]*" --all --remotes=sandbox --remotes=sandbox-kept \
-            --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes
+            --not --remotes
         else
-          # Its tags came with it, and so did a commit that was fetched by name.
-          cut -f1 FETCH_HEAD 2> /dev/null | repo cat-file --batch-check="^%(objectname)" | grep -v missing \
-            | commits unpushed --stdin --exclude=refs/stash --all --not --remotes --tags
+          # Its tags came with it, and so did a commit that was fetched by name, but from a path: that may go too.
+          fetched=$(sed -n "/[	 ]file:/d
+s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /dev/null | repo cat-file --batch-check="^%(objectname)" | grep -v missing)
+          # A tag hides no branch's, as it may be made here: a release that is on no remote's branch counts too.
+          printf "%s\n" "$fetched" | commits unpushed --stdin --branches --not --remotes \
+            && printf "%s\n" "$fetched" | commits unpushed --stdin --exclude=refs/stash --all --not --remotes --tags
         fi || exit 1
         # What a tag alone has came with it too, but for what a HEAD's log has at the commit's own time: that was
         # made here.
-        tagged=$(repo rev-list --no-commit-header --format="%H %ct" \
-          --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes) || exit 1
+        tagged=$(listed "%H %ct" \
+          --tags --not --remotes) || exit 1
         {
-          sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
+          set +f; sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
           printf "%s\n" "$tagged"
         } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
+        # None came with one that was made here, nor with a bare one without worktrees: a copy, or pushed to.
+        [ -n "$theirs" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
+          || commits unpushed --tags --not --remotes || exit 1
       fi
       if repo rev-parse --quiet --verify refs/stash > /dev/null; then
         some=$(commits stash --walk-reflogs refs/stash) || exit 1
@@ -162,7 +252,7 @@ repositories() (
         [ -n "$some" ] || some=$(commits stash --max-count=1 refs/stash) || exit 1
         printf "%s\n" "$some"
       fi
-      case $g in "$root") t=$here ;; */.git) t=.. ;; *) t=$(repo config core.worktree) ;; esac
+      case $g in "$own") t=$here; [ -n "$root" ] || { [ -e "$here/.git" ] && [ "$bare" = false ]; } || t= ;; */.git) t=.. ;; *) t=$(repo config core.worktree) ;; esac
     else
       # A branch's, or a log's.
       case ${g#"$1"} in */refs | */refs/* | */logs | */logs/*) continue ;; esac
@@ -199,14 +289,128 @@ repositories() (
       done || exit 1
     elif [ "$what" != folder ]; then
       t=$(realpath -m -- "$t") || exit 1
-      case $what$t in running* | "stopped$here"/*) printf "changes 0 %s\n" "$t" ;; *) printf "unseen %s\n" "$t" ;; esac
+      case $what$t in running* | "stopped$here"/* | "stopped${share:--}"/*) printf "changes 0 %s\n" "$t" ;; *) printf "unseen %s\n" "$t" ;; esac
     fi
   done <<LIST
 $heads
 LIST
 )
-repositories "$root" || exit 1
+repositories "$own" || exit 1
+[ -n "$3" ] || echo end"#;
+
+/// Runs [`READ`], its text `$1`, on the clone `$2`, `$3` as its own, and then
+/// `beside CODE`; and with a `$3` on every other repository in the clone, an
+/// ignored folder's too, and in `~/projects` and the chats' folders, both in the
+/// volume `$4`. What it says comes after `beside PLACE`, `count N` for its
+/// `unpushed` ones. So does `files N` for those in no repository, of each folder
+/// in `~/projects` and of all chats, and `unread WHY` for what was not looked
+/// at: `$5` seconds are for all of it, and none keeps the clone from being
+/// read. `$6` is the owner's repository. `end` closes the answer. An empty `$2` or `$4` is not there.
+const ALL: &str = r#"export LC_ALL=C share=$4 owner=$6 whole=
+[ -z "$2" ] || whole=$(cd "$2" 2> /dev/null && pwd -P)
+stop=$(($(date +%s) + $5)) script=$1 what=$3 late="unread it takes too long" clone= folders= inside= over= nl="
+"
+said="none${nl}end" code=0
+[ -z "$2" ] || { said=$(/bin/sh -c "$1" sh "$2" "$3"); code=$?; }
+printf "%s\n\nbeside %s\n" "$said" "$code"
+[ -n "$3" ] || { echo end; exit 0; }
+# Not every system that has a project's own folder has these.
+command -v timeout > /dev/null || timeout() {
+  perl -e '$t = shift; $p = fork; defined $p or exit 1; if (!$p) { setpgrp; exec @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm $t; waitpid $p, 0; exit($? >> 8 || ($? ? 1 : 0))' "$@"
+}
+closed="-type d ( ! -readable -o ! -executable ) -prune"
+if find / -prune -readable > /dev/null 2>&1; then closed="-ignore_readdir_race $closed"; else closed=; fi
+# A program in what is left of the time.
+within() { left=$((stop - $(date +%s))); [ "$left" -gt 0 ] || return 124; timeout "$left" "$@"; }
+why() { [ "$1" = 124 ] && echo "$late" || echo "unread it cannot be opened"; }
+say() {
+  case $1 in
+    projects*) printf "beside ~/%s\n" "$1" ;;
+    vendetta/*) printf "beside %s\n" "${1#vendetta/}" ;;
+    "$clone"/*) [ "$what" = folder ] && printf "beside %s\n" "$1" || printf "beside clone%s\n" "${1#"$clone"}" ;;
+    *) printf "beside %s\n" "$1" ;;
+  esac
+  printf "%s\n" "$2"
+}
+# The folders an answer names.
+known=$nl
+knows() { known=$known$(printf "%s\n" "$1" | sed -n "s/^changes [0-9]* //p")$nl; }
+knows "$said"
+[ ! -e "$2/.git" ] || clone=$(cd "$2" && pwd -P) || exit 1
+set -- ${clone:+"$clone"}
+if [ -n "$share" ]; then
+  cd "$share" && share=$(pwd -P) || exit 1
+  for d in projects vendetta/chats; do
+    if [ -e "$d" ]; then folders="$folders $d"
+    elif [ -L "$d" ]; then say "$d" "unread it cannot be opened"
+    fi
+  done
+fi
+[ -n "$clone$folders" ] || { echo end; exit 0; }
+# Each .git, and each bare repository by its objects; a line break in a name is none that is there.
+found=$({ within find -H "$@" $folders $closed ${closed:+-print0 -o} -name .git -prune -print0 -o -type d -name objects -print0; printf "%s\0" "$?"; } \
+  2> /dev/null | tr "\n\0" "?\n")
+[ "${found##*"$nl"}" = 0 ] || say "other folders" "$(why "${found##*"$nl"}")"
+# Worktrees and submodules last: the others name theirs.
+list=$(printf "%s\n" "$found" | sed "\$d" | while IFS= read -r g; do
+  if [ ! -r "$g" ] || { [ -d "$g" ] && [ ! -x "$g" ]; }; then k=x
+  elif [ -f "$g" ]; then k=c
+  elif [ "${g##*/}" = .git ]; then k=a
+  elif [ -f "${g%/*}/HEAD" ] || { [ -d "${g%/*}/refs" ] && [ -f "${g%/*}/config" ]; }; then k=b
+  else continue
+  fi
+  printf "%s%s\n" "$k" "$g"
+done | sort)
+while IFS= read -r g; do
+  k=${g%"${g#?}"} g=${g#?}
+  t=${g%/*} own=
+  [ -n "$k" ] || continue
+  [ "$k" != x ] || { say "$g" "unread it cannot be opened"; continue; }
+  [ -z "$over" ] || { say "$t" "$late"; continue; }
+  if [ "$k" = b ]; then
+    # One in the files of the repository around it, which says what changed in them.
+    ! within git --literal-pathspecs -C "${t%/*}" ls-files --error-unmatch "./${t##*/}/HEAD" > /dev/null 2>&1 || continue
+  else own=$(within git --git-dir="$g" rev-parse --is-bare-repository --absolute-git-dir 2> /dev/null) || own=
+  fi
+  # What is around a bare one is in no repository.
+  case $own in true*) ;; *) inside="$inside$nl//$t/" ;; esac
+  [ "$t" != "$clone" ] || continue
+  if [ "$k" = c ]; then
+    here=$(cd "$t" && pwd -P)
+    # Read with its repository, if that is one of these and knows that it is here.
+    case /${own#*/} in
+      "${clone:--}"/* | "$share"/projects/* | "$share"/vendetta/chats/*) case $known in *"$nl$here$nl"*) continue ;; esac ;;
+    esac
+    [ "$what$own" != stopped ] || { say "$t" "unseen $here"; continue; }
+  fi
+  said=$(within /bin/sh -c "$script" sh "$t" "$what" beside 2> /dev/null)
+  case $? in
+    0) knows "$said"; say "$t" "count $(printf "%s\n" "$said" | sort -u | grep -c "^unpushed ")"; printf "%s\n" "$said" | grep -v "^unpushed " ;;
+    124) over=1; say "$t" "$late" ;;
+    *) say "$t" "unread git cannot read it whole" ;;
+  esac
+done <<LIST
+$list
+LIST
+[ -z "$folders" ] || {
+  within find -H $folders $closed ${closed:+-o} -name .git -prune -o ! -type d ! -type l -printf "//%p\0" || printf "//%s\0" "$?"
+} 2> /dev/null | tr "\n\0" "?\n" | grep -vF -f /dev/fd/3 3<<LIST \
+  | sed "s,^//\(vendetta/chats\)/.*,\1,;s,^//\(projects/[^/]*\)/.*,\1,;s,^//\(projects\)/.*,\1," \
+  | sort | uniq -c | while read -r n t; do
+///$inside
+LIST
+  case $t in //*) say "other folders" "$(why "${t#//}")" ;; *) say "$t" "files $n" ;; esac
+done
 echo end"#;
+/// Why [`ALL`] did not read what it had no time for.
+pub(crate) const LATE: &str = "it takes too long";
+/// How long [`ALL`] reads, from its start: a little less than a call to a
+/// running sandbox may take.
+const BESIDE_TIME: &str = "25";
+/// How long a project's own folder may take, all of it: what it reads there may
+/// never answer, as a pipe or a dead mount does not.
+const FOLDER_TIME: Duration = Duration::from_secs(40);
 
 /// The bundle of its branches on stdout, its length last on stderr; exit 3,
 /// alone, says it has none.
@@ -228,8 +432,13 @@ cd "$1" && git fetch --quiet --no-tags "$f" "$2""#;
 pub(crate) enum At<'a> {
     /// In the sandbox, which runs.
     Running,
-    /// In a throwaway run of this image on the clone alone, with no network.
-    Image(&'a str),
+    /// In a throwaway run of this image, with no network, on what is there: the
+    /// clone, the volume of `~/projects` and the chats.
+    Image {
+        image: &'a str,
+        clone: bool,
+        tools: bool,
+    },
 }
 
 /// What a finished clone holds.
@@ -255,9 +464,24 @@ pub(crate) struct Loose {
     /// The commits no remote has, where a branch does not help: a
     /// submodule's, and a folder's that goes.
     pub unpushed: BTreeSet<String>,
-    /// Worktrees not all in the clone, which only the running sandbox can read.
+    /// How many such one beside it has: there may be more than an answer holds.
+    pub unpushed_beside: usize,
+    /// Worktrees not all in the clone and the volume of `~/projects`, which only
+    /// the running sandbox can read.
     pub unseen: Vec<String>,
+    /// How many files are in no repository.
+    pub files: usize,
+    /// Why some of it was not read.
+    pub unread: Option<String>,
 }
+
+/// What is beside the clone, by its place: `~/projects/NAME`, `chats/ID/NAME`,
+/// and `clone/NAME` for a repository in it, or its path in a project's folder.
+pub(crate) type Beside = BTreeMap<String, Loose>;
+
+/// What a sandbox holds: its clone, as [`read`] says, and what is beside it.
+/// One that cannot be read says nothing of the other.
+pub(crate) type All = (Result<Option<Holds>>, Result<Beside>);
 
 /// Whether the running sandbox has its clone, finished.
 pub(crate) fn made(runtime: &Runtime, sandbox: &Sandbox) -> Result<bool> {
@@ -328,35 +552,40 @@ fn bundle_all(repo: &Path, into: &Path) -> Result<()> {
     super::container::run(create, "Bundling your repository").map(|_| ())
 }
 
-/// What the clone holds, all of it or its branches alone; `None` when no clone
-/// was ever finished there.
-pub(crate) fn read(
-    runtime: &Runtime,
-    sandbox: &Sandbox,
-    at: At<'_>,
-    all: bool,
-) -> Result<Option<Holds>> {
+/// What the sandbox holds: `all` of it, or its clone's branches alone.
+pub(crate) fn read(runtime: &Runtime, sandbox: &Sandbox, at: At<'_>, all: bool) -> Result<All> {
     let clone = sandbox.clone.display().to_string();
-    let what = match (all, at) {
-        (false, _) => "",
-        (true, At::Running) => "running",
-        (true, At::Image(_)) => "stopped",
+    let volume = format!("{HOME}/{TOOLS}");
+    let (what, cloned, beside) = match at {
+        _ if !all => ("", true, false),
+        At::Running => ("running", true, true),
+        At::Image { clone, tools, .. } => ("stopped", clone, tools),
     };
-    let script = format!("{INSIDE}{READ}");
-    let arguments = ["-c", &script, "sh", &clone, what];
+    let script = format!("{INSIDE}{ALL}");
+    let owner = sandbox.repo.display().to_string();
+    let arguments = [
+        "-c",
+        &script,
+        "sh",
+        READ,
+        if cloned { clone.as_str() } else { "" },
+        what,
+        if beside { volume.as_str() } else { "" },
+        BESIDE_TIME,
+        &owner,
+    ];
     let ran = match at {
         At::Running => {
             let mut command = vec!["/bin/sh"];
             command.extend(arguments);
             runtime.exec(&sandbox.container, None, &command)?
         }
-        At::Image(image) => runtime.run_once(RunOnce {
+        At::Image { image, .. } => runtime.run_once(RunOnce {
             user: None,
             image,
             entrypoint: "/bin/sh",
             args: &arguments,
-            binds: sandbox
-                .mounts()
+            binds: (cloned && sandbox.mounts())
                 .then(|| Bind {
                     source: sandbox.clone.clone(),
                     path: sandbox.clone.clone(),
@@ -364,30 +593,92 @@ pub(crate) fn read(
                 })
                 .into_iter()
                 .collect(),
-            volumes: (!sandbox.mounts())
+            volumes: (cloned && !sandbox.mounts())
                 .then(|| Volume {
                     volume: sandbox.clone_volume.clone(),
                     path: clone.clone(),
                 })
                 .into_iter()
+                .chain(beside.then(|| Volume {
+                    volume: sandbox.tools_volume.clone(),
+                    path: volume.clone(),
+                }))
                 .collect(),
             network: false,
             deadline: READ_TIME,
         })?,
     };
-    holds(&ran.checked("Reading the clone")?)
+    answers(ran)
+}
+
+/// [`ALL`]'s two answers.
+fn answers(ran: Output) -> Result<All> {
+    let Some((clone, beside)) = ran.stdout.split_once("\nbeside ") else {
+        ran.checked("Reading the sandbox")?;
+        bail!("The sandbox's answer was not whole");
+    };
+    let clone = Output {
+        code: beside.lines().next().unwrap_or_default().parse()?,
+        stdout: clone.to_owned(),
+        stderr: ran.stderr.clone(),
+    };
+    let clone = clone.checked("Reading it");
+    let beside = ran.checked("Reading what is beside the clone");
+    Ok((
+        clone.and_then(|said| holds(&said)),
+        beside.and_then(|said| neighbours(&said)),
+    ))
+}
+
+/// The second of [`ALL`]'s answers, in the whole that it ends.
+fn neighbours(said: &str) -> Result<Beside> {
+    let whole = said
+        .strip_suffix("\nend\n")
+        .context("The list of what is beside the clone was not whole")?;
+    let (_, list) = whole.split_once("\nbeside ").unwrap_or_default();
+    let mut beside = Beside::new();
+    let mut name = "";
+    // The owner reads the names.
+    let list = list.replace(|c: char| c.is_control() && c != '\n', "?");
+    for line in list.lines().skip(1).filter(|line| !line.is_empty()) {
+        if let Some(next) = line.strip_prefix("beside ") {
+            name = next;
+            beside.entry(name.to_owned()).or_default();
+        } else {
+            let one = beside.get_mut(name).and_then(|one| one.add(line));
+            one.context("The list of what is beside the clone cannot be read")?;
+        }
+    }
+    Ok(beside)
 }
 
 /// What only `folder` has, a project's own: read here, as a clone is, by the
-/// owner's git and its settings. Nothing when it is gone.
-pub(crate) fn read_folder(folder: &Path) -> Result<Loose> {
+/// owner's git and its settings, but nothing a repository in it names is run.
+/// Nothing when it is gone.
+pub(crate) fn read_folder(folder: &Path) -> Result<All> {
     if !folder.try_exists()? {
-        return Ok(Loose::default());
+        return Ok((Ok(None), Ok(Beside::new())));
     }
+    answer_within(folder_command(folder, BESIDE_TIME), FOLDER_TIME)
+}
+
+/// [`ALL`] on a project's own `folder`, `seconds` long.
+fn folder_command(folder: &Path, seconds: &str) -> Command {
     let mut read = owners("/bin/sh");
-    read.args(["-c", READ, "sh"]).arg(folder).arg("folder");
-    let said = super::container::run(read, "Reading it")?;
-    Ok(holds(&said)?.unwrap_or_default().loose)
+    read.args(["-c", ALL, "sh", READ]).arg(folder);
+    read.args(["folder", "", seconds]);
+    read.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_1", "/dev/null");
+    read
+}
+
+/// Its answers, all it started ended past `deadline`.
+fn answer_within(read: Command, deadline: Duration) -> Result<All> {
+    answers(vendetta_provision::bounded_whole(read, deadline)?)
 }
 
 /// [`READ`]'s answer. One cut short, wherever that is, is an error.
@@ -436,6 +727,9 @@ impl Loose {
                 self.changes.insert(folder.to_owned(), count.parse().ok()?);
             }
             "unseen" => self.unseen.push(rest.to_owned()),
+            "count" => self.unpushed_beside += rest.parse::<usize>().ok()?,
+            "files" => self.files += rest.parse::<usize>().ok()?,
+            "unread" => self.unread = Some(rest.to_owned()),
             _ => return None,
         }
         Some(())

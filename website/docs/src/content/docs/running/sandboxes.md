@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -203,7 +203,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
 | `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not resumed. A person's Master that ran starts again, turn or not. |
-| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
+| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history, `~/projects`) and the clone. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches, or why they could not be read (`unfetched` is `null` then). |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. One the sandbox no longer has goes from there too, unless nothing else has its commits: then it stays, and `fetch` names it. For one rewritten there, `fetch` says how to keep the commits it had, when nothing else has them. When a sandbox gets a new clone, what only the last one's fetches brought moves to `refs/remotes/sandbox-kept/NAME-COMMIT` first, and a line says so. |
@@ -369,12 +369,18 @@ your branch, and the sandbox fetches it from there.
 - and whatever could not be read, with why.
 
 For a project's folder that goes too, it is every commit that no remote has. Of the commits that
-only a tag has, in that folder or a submodule, it names those made there in the last 90 days:
-the others came with the tag.
+only a tag has, in that folder or a submodule, it names those made there in the last 90 days, while
+the worktree they were made in is still there: it takes the others to have come with the tag. In a
+repository without a remote it names them all.
 
-Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. So do other
-repositories that agents cloned into `~/projects`, which a purge deletes too. A file only the
-agent's own `~/.gitconfig` ignores counts as a change.
+The sandbox's `~/projects` goes too, and so do the folders of agents started without a project
+(`chats`): each repository there is named the same way, by the commits that no remote has. So is one
+in an ignored folder of the clone or of a project's folder. A bare clone keeps no record of what its
+remote has, so all its commits count. A remote at a path in the sandbox does
+not count, as it goes too. Files in no repository are only counted, and need no `--force`.
+
+Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. A file only
+the agent's own `~/.gitconfig` ignores counts as a change.
 
 **The clone belongs to the container.** Anything that runs git in it, or reads its
 config, can run what the container put there (`core.fsmonitor`, hooks). Vendetta only
