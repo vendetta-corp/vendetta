@@ -92,6 +92,7 @@ fn normalized(message: &Value) -> Value {
 }
 
 mod avatars;
+mod gaps;
 mod lifecycle;
 mod links;
 mod list;

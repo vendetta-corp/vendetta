@@ -80,6 +80,9 @@ pub struct State {
     /// Where what came after each gap begins, by its order: its next page goes before it.
     #[serde(default)]
     pub gap_ends: BTreeMap<String, (u64, String)>,
+    /// Chats whose gap may hold several, with messages between: only its pages say where it ends.
+    #[serde(default)]
+    pub unsure: BTreeSet<String>,
     /// Chats some of whose messages came before their history was read, from which one on, by its
     /// order, and whether the connection was lost since: these say nothing of what is missing.
     #[serde(default)]

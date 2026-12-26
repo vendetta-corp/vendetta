@@ -109,7 +109,9 @@ owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a chat a snapshot or `messages` event lists as
 `older` is not `joined`: it asks before the oldest message that came until it reaches what it
 held, or `joined` is true or `more` false, so a reconnect leaves no gap. A live message, the
-owner's too, says nothing of what is before it, so only a transcript entry counts as held.
+owner's too, says nothing of what is before it, so only a transcript entry counts as held. One with an
+older gap not filled yet, or that got messages while the chat's `history` was unread and lost its
+connection, goes on past `joined`: the server knows what is held, not what is missing between.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its

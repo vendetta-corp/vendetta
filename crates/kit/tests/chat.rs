@@ -1255,3 +1255,32 @@ fn the_newest_prompts_of_an_unread_chat_hide_none_before_them() {
         "before": "900000000", "messages": [said("agent", "Answer 14", 514, true)], "more": true});
     assert_eq!(asks(&chat.apply(&page)), ["514000500"]);
 }
+
+/// Where the server says that a page meets what is held (`joined`), a gap ends; not one that may
+/// hold several, as when an edit brought a message from before it.
+#[test]
+fn a_gap_ends_where_the_server_says_so_unless_it_may_hold_several() {
+    let page = |before: &str, at: u64| {
+        json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+            "messages": [said("agent", "Paged", at, true)], "more": true, "joined": true})
+    };
+    let mut back = restarted("e1", &[said("agent", "Newest", 900, true)]);
+    back["older"] = json!(["t1"]);
+    let start = || {
+        let mut chat = Chat::new();
+        chat.apply(&restarted("e1", &[said("owner", "First", 100, true)]));
+        told(&mut chat, said("agent", "Live", 200, false));
+        assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
+        chat
+    };
+    let mut chat = start();
+    // The same one, noted again on the next connection.
+    assert_eq!(asks(&chat.apply(&back)), ["900000500"]);
+    assert!(asks(&chat.apply(&page("900000500", 800))).is_empty());
+    assert!(chat.state.gaps.is_empty());
+    let mut chat = start();
+    let early = said("owner", "Edited", 50, true);
+    chat.apply(&json!({"type": "edit", "seq": next_seq(), "message": early}));
+    let on = asks(&chat.apply(&page("900000500", 800)));
+    assert_eq!(on, ["800000500"]);
+}
