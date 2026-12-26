@@ -280,6 +280,23 @@ impl Names {
     }
 }
 
+/// What a chat needs whose computer is not known, `away` being those that can't
+/// be asked: the app's start looks for it, once every computer answers.
+pub fn unnamed_sentence(away: &[&str]) -> String {
+    if away.is_empty() {
+        return "Which computer this chat's agent runs on isn't known. Vendetta looks for it \
+            when it restarts on the coordinator. If this chat still says so then, no single \
+            computer has its conversation: start a new chat"
+            .into();
+    }
+    format!(
+        "Which computer this chat's agent runs on isn't known, and {} can't be asked. Bring \
+         each of them back or remove it from the coordinator, then restart Vendetta there, \
+         which looks for this chat's computer again",
+        away.join(", ")
+    )
+}
+
 /// The worker `topic`'s key names.
 fn holder(topic: &Topic) -> Option<&str> {
     worker_identity(&topic.conversation_key).map(|(worker, _)| worker)

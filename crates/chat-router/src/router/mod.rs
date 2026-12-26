@@ -922,6 +922,9 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        if let Some(refused) = self.unnamed_target(name, &args) {
+            return Err(refused);
+        }
         self.asked(name, |router| {
             router.heard(name, args, crate::backend::CALL)
         })

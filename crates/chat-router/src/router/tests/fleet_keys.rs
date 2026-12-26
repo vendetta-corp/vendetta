@@ -164,6 +164,20 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     router.handle(&delete_click(&router, true)).unwrap();
     assert_eq!(times(&harness, missing), 3);
     assert!(router.state.topics[0].pending.is_none());
+    // What acts on it by its key alone changes no worker's copy of it.
+    let said = times(&harness, missing);
+    for (sequence, words) in [(4, "/mute"), (5, "/keep"), (6, "/usage")] {
+        update(&mut router, &harness, sequence, words, false);
+        router.tick().unwrap();
+    }
+    assert_eq!(
+        times(&harness, missing),
+        said + 3,
+        "{:?}",
+        sent_text(&harness)
+    );
+    let changed = |(name, _): &(String, Value)| name == "mute_agents" || name == "keep_agents";
+    assert!(!mutations(&harness).iter().any(changed));
     assert!(!router.state.topics[0].deleted);
     // Opened, it says so too, once.
     {
@@ -173,7 +187,7 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     }
     router.tick().unwrap();
     router.tick().unwrap();
-    assert_eq!(times(&harness, missing), 4);
+    assert_eq!(times(&harness, missing), said + 4);
     harness.lock().wants_history = false;
     // Back, B has it: still not over, though which worker it is stays open.
     harness.lock().workers =
@@ -192,10 +206,19 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     harness.lock().history.clear();
     due(&mut router);
     assert!(told_ended(&harness).is_some());
-    update(&mut router, &harness, 4, "again", false);
+    update(&mut router, &harness, 7, "again", false);
     router.tick().unwrap();
     assert_eq!(times(&harness, "conversation is gone"), 1);
     assert!(sent_prompts(&harness).is_empty());
+    // Over, it takes no stop and goes by command.
+    update(&mut router, &harness, 8, "/stop", false);
+    router.tick().unwrap();
+    assert_eq!(times(&harness, missing), said + 4);
+    assert_eq!(times(&harness, "isn't known"), said + 4);
+    update(&mut router, &harness, 9, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    assert!(router.state.topics[0].deleted);
 }
 
 /// B's agent with what it asks shown; and its card's chat.

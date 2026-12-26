@@ -683,6 +683,10 @@ impl Router {
                 None => {}
             }
             if self.unnamed(index) {
+                // Every computer that could have it said it is gone.
+                if self.ended_already(&key).is_some() {
+                    return Ok(Ok(None));
+                }
                 let sentence = self.unnamed_sentence();
                 return Ok(Err(format!("The agent was not ended. {sentence}.")));
             }

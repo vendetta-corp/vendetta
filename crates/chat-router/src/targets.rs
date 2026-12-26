@@ -320,7 +320,7 @@ impl Router {
                 .topics
                 .iter()
                 .position(|topic| topic.conversation_key == key && !topic.deleted);
-            if chat.is_some_and(|index| self.unnamed(index)) {
+            if chat.is_some_and(|index| self.unnamed(index)) && self.ended_already(key).is_none() {
                 return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
             }
             anyhow::bail!("Selected agent is no longer live");
@@ -386,18 +386,22 @@ impl Router {
             .filter(|worker| worker["state"] != "linked")
             .filter_map(|worker| worker["name"].as_str())
             .collect();
-        if away.is_empty() {
-            return "Which computer this chat's agent runs on isn't known. Vendetta looks for it \
-                when it restarts on the coordinator. If this chat still says so then, no single \
-                computer has its conversation: start a new chat"
-                .into();
+        names::unnamed_sentence(&away)
+    }
+
+    /// Why the call `name` can't go: it acts on a conversation of `args` whose
+    /// computer is not known, and the worker it reaches would take that for its
+    /// own copy. A listing only looks for it.
+    pub(super) fn unnamed_target(&self, name: &str, args: &Value) -> Option<anyhow::Error> {
+        if name.starts_with("list_") || !self.transport.capabilities().away_from_worker {
+            return None;
         }
-        format!(
-            "Which computer this chat's agent runs on isn't known, and {} can't be asked. Bring \
-             each of them back or remove it from the coordinator, then restart Vendetta there, \
-             which looks for this chat's computer again",
-            away.join(", ")
-        )
+        let several = args["agents"].as_array().into_iter().flatten();
+        let mut keys = several
+            .chain([&args["agent"], &args["conversation_key"]])
+            .filter_map(Value::as_str);
+        keys.any(|key| vendetta_protocol::worker_identity(key).is_none())
+            .then(|| sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into())
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
