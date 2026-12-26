@@ -1,7 +1,7 @@
 ---
 title: "Overview"
 description: "The overview shows your agents in four lanes: Needs you, Working, Ready, and Ended today, ordered with the newest reply or finished turn first."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-23
 lead: false
 ---
 

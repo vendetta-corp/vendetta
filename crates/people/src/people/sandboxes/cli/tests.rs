@@ -474,6 +474,28 @@ fn a_purge_names_what_is_beside_the_clone() {
         ),
         "{refused}"
     );
+    // Which it had no time for is another one each time, and the consent the same.
+    let agreed = |left: &Left| {
+        let mut agreed: Vec<_> = (left.losses("demo").into_iter())
+            .filter_map(|loss| loss.agreed)
+            .collect();
+        agreed.dedup();
+        agreed
+    };
+    let unread = || Loose {
+        unread: Some(super::super::clone::LATE.to_owned()),
+        ..Loose::default()
+    };
+    let other = with(vec![
+        ("~/projects/a", changes(2)),
+        ("~/projects/b", unread()),
+    ]);
+    assert_eq!(agreed(&all), agreed(&other));
+    assert_eq!(agreed(&other).len(), 1);
+    // No text of a sandbox's reaches the terminal as it came.
+    let mut failed = Left::default();
+    failed.missed("changes", &anyhow::anyhow!("in \u{1b}[2Ja\u{9b}b"));
+    assert_eq!(failed.unread[0].1, "in ?[2Ja?b");
     // Where nothing beside the clone would be lost, a fetch is enough.
     let mut fetched = with(vec![("chats", files(1)), ("~/projects/shop", changes(0))]);
     fetched.branches = vec!["work".to_owned()];

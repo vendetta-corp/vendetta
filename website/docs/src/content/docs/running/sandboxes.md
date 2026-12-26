@@ -375,7 +375,8 @@ repository without a remote it names them all.
 The sandbox's `~/projects` goes too, and so do the folders of agents started without a project
 (`chats`): each repository there is named the same way, by the commits that no remote has. So is one
 in an ignored folder of the clone or of a project's folder. A bare clone keeps no record of what its
-remote has, so all its commits count. Files in no repository are only counted, and need no `--force`.
+remote has, so all its commits count. A remote at a path in the sandbox counts only in these same
+folders: what was pushed to `/tmp` goes too. Files in no repository are only counted, and need no `--force`.
 
 Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. A file only
 the agent's own `~/.gitconfig` ignores counts as a change.

@@ -173,8 +173,10 @@ impl Left {
         clone.map(Option::unwrap_or_default)
     }
 
-    fn missed(&mut self, what: &'static str, error: &anyhow::Error) {
-        self.unread.push((what, format!("{error:#}")));
+    pub(super) fn missed(&mut self, what: &'static str, error: &anyhow::Error) {
+        // It may quote what an agent named.
+        let why = format!("{error:#}").replace(char::is_control, "?");
+        self.unread.push((what, why));
     }
 
     /// The same, read once it was stopped, `before` while it ran: a worktree
@@ -274,6 +276,10 @@ impl Left {
                 agreed: None,
             });
         }
+        // Which ones it had time for differs from one reading to the next: the
+        // consent is then to all of them.
+        let late = (self.beside.values()).any(|loose| loose.unread.as_deref() == Some(clone::LATE));
+        let first = losses.len();
         for (name, loose) in &self.beside {
             let one = Self {
                 loose: loose.clone(),
@@ -284,6 +290,12 @@ impl Left {
             } else {
                 one.losses(&format!("{place}'s {name}"))
             });
+        }
+        if late {
+            let all = format!("In {place}'s other folders, not all read");
+            for loss in &mut losses[first..] {
+                loss.agreed = loss.agreed.is_some().then(|| all.clone());
+            }
         }
         losses
     }

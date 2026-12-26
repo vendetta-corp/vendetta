@@ -701,10 +701,12 @@ fn losing(folder: Option<&Path>, left: &cli::Left) -> Vec<cli::Loss> {
     losing
 }
 
-/// What of it needs consent.
+/// What of it needs consent, each once.
 fn agreed(losing: &[cli::Loss]) -> Vec<String> {
     let agreed = losing.iter().filter_map(|loss| loss.agreed.clone());
-    agreed.collect()
+    let mut agreed: Vec<String> = agreed.collect();
+    agreed.dedup();
+    agreed
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the

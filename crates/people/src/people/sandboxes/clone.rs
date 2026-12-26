@@ -105,12 +105,67 @@ root=$own kept=--remotes; [ -z "$3" ] || root=
 # Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
 repo() { git --git-dir=. --work-tree=. "$@"; }
 # Its refs are files here, and some gits ask which is meant.
-commits() {
-  kind=$1; shift
-  repo rev-list --no-commit-header --format="$kind %H" "$@" --
+commits() { kind=$1; shift; listed "$kind %H" "$@"; }
+# Nothing counts as pushed to a remote of $astray.
+listed() {
+  format=$1; shift
+  for arg; do
+    shift
+    [ "$arg" != --remotes ] || for name in $astray; do set -- "$@" "--exclude=$name/*"; done
+    set -- "$@" "$arg"
+  done
+  repo rev-list --no-commit-header --format="$format" "$@" --
+}
+# Each remote at a path that the git folder $1 has, with that path, but the owner's repository, which is asked itself.
+paths() {
+  git --git-dir="$1" config --get-regexp "^remote[.].*[.](push)?url$" | while read -r name url; do
+    case $url in
+      "" | "${owner:--}") continue ;;
+      file://*) url=${url#file://} ;;
+      *://*) continue ;;
+      *:*) case ${url%%:*} in */*) ;; *) continue ;; esac ;;
+    esac
+    name=${name#remote.}
+    printf "%s %s\n" "${name%.*}" "$url"
+  done
+}
+# Those of the git folder this is in that may go too, or are gone: only one outside a project's folder stays, and one
+# that is read itself, and has no such remote in turn, names what it has.
+strays() {
+  paths . | while read -r name url; do
+    case $url in /*) ;; *) url=./$url ;; esac
+    case $PWD in */.git) from=.. ;; *) from=. ;; esac
+    if p=$(cd "$from" && cd "$url" 2> /dev/null && pwd -P); then
+      d=$p; [ ! -e "$p/.git" ] || d=$p/.git
+      if git --git-dir="$d" rev-parse --git-dir > /dev/null 2>&1; then
+        case $p/ in
+          "${whole:-$here}"/* | "${share:--}"/projects/* | "${share:--}"/vendetta/chats/*) [ -n "$(paths "$d")" ] || continue ;;
+          *) [ "$what" != folder ] || continue ;;
+        esac
+      fi
+    fi
+    printf "%s\n" "$name"
+  done
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
+# In a project's folder this is the owner's git: it runs no filter that another repository there brings.
+tame() {
+  [ "$what" = folder ] || return 0
+  [ -z "$root" ] || [ "$(git -C "$at" rev-parse --path-format=absolute --git-common-dir)" != "${own%/worktrees/*}" ] || return 0
+  n=${GIT_CONFIG_COUNT:-0}
+  filters=$(git -C "$at" config --show-scope --name-only --get-regexp "^filter[.]")
+  while read -r scope key; do
+    case $scope in local | worktree) ;; *) continue ;; esac
+    for set in clean= process= required=false; do
+      export "GIT_CONFIG_KEY_$n=${key%.*}.${set%%=*}" "GIT_CONFIG_VALUE_$n=${set#*=}"
+      n=$((n + 1))
+    done
+  done <<LIST
+$filters
+LIST
+  export GIT_CONFIG_COUNT="$n"
+}
 # Those of the worktree $1, less the worktrees inside it, which are read as their own.
 changes() {
   at=$1 GIT_CEILING_DIRECTORIES=${1%/*}; set -- .
@@ -122,7 +177,7 @@ changes() {
   done <<LIST
 $trees
 LIST
-  s=$(git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
+  s=$(tame; git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
   count "$s" "$at"
 }
 # Each repository in the git folder $1, the submodules' it keeps too, and each worktree of theirs: all have a HEAD.
@@ -132,6 +187,7 @@ repositories() (
   while IFS= read -r g; do
     case $g in "$1"/HEAD | "$1"/*/HEAD) g=${g%/HEAD} ;; *) exit 1 ;; esac
     cd "$g" || exit 1
+    astray=$(strays | tr "\n" " ")
     if [ -f gitdir ]; then
       sound repo && t=$(cat gitdir) && t=${t%/.git} || exit 1
       if [ "$g" = "$own" ]; then
@@ -157,14 +213,15 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
         fi || exit 1
         # What a tag alone has came with it too, but for what a HEAD's log has at the commit's own time: that was
         # made here.
-        tagged=$(repo rev-list --no-commit-header --format="%H %ct" \
+        tagged=$(listed "%H %ct" \
           --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes) || exit 1
         {
           sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
           printf "%s\n" "$tagged"
         } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
         # None came with one that was made here, nor with a bare one without worktrees: a copy, or pushed to.
-        [ -n "$(repo remote)" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
+        some=; for name in $(repo remote); do case " $astray" in *" $name "*) ;; *) some=1 ;; esac; done
+        [ -n "$some" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
           || commits unpushed --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes || exit 1
       fi
       if repo rev-parse --quiet --verify refs/stash > /dev/null; then
@@ -226,8 +283,9 @@ repositories "$own" || exit 1
 /// `unpushed` ones. So does `files N` for those in no repository, of each folder
 /// in `~/projects` and of all chats, and `unread WHY` for what was not looked
 /// at: `$5` seconds are for all of it, and none keeps the clone from being
-/// read. `end` closes the answer. An empty `$2` or `$4` is not there.
-const ALL: &str = r#"export LC_ALL=C share=$4
+/// read. `$6` is the owner's repository. `end` closes the answer. An empty `$2` or `$4` is not there.
+const ALL: &str = r#"export LC_ALL=C share=$4 owner=$6 whole=
+[ -z "$2" ] || whole=$(cd "$2" 2> /dev/null && pwd -P)
 stop=$(($(date +%s) + $5)) script=$1 what=$3 late="unread it takes too long" clone= folders= inside= over= nl="
 "
 said="none${nl}end" code=0
@@ -320,6 +378,8 @@ LIST
   case $t in //*) say "other folders" "$(why "${t#//}")" ;; *) say "$t" "files $n" ;; esac
 done
 echo end"#;
+/// Why [`ALL`] did not read what it had no time for.
+pub(crate) const LATE: &str = "it takes too long";
 /// How long [`ALL`] reads, from its start: a little less than a call to a
 /// running sandbox may take.
 const BESIDE_TIME: &str = "25";
@@ -474,6 +534,7 @@ pub(crate) fn read(runtime: &Runtime, sandbox: &Sandbox, at: At<'_>, all: bool) 
         At::Image { clone, tools, .. } => ("stopped", clone, tools),
     };
     let script = format!("{INSIDE}{ALL}");
+    let owner = sandbox.repo.display().to_string();
     let arguments = [
         "-c",
         &script,
@@ -483,6 +544,7 @@ pub(crate) fn read(runtime: &Runtime, sandbox: &Sandbox, at: At<'_>, all: bool) 
         what,
         if beside { volume.as_str() } else { "" },
         BESIDE_TIME,
+        &owner,
     ];
     let ran = match at {
         At::Running => {
@@ -563,13 +625,20 @@ fn neighbours(said: &str) -> Result<Beside> {
 }
 
 /// What only `folder` has, a project's own: read here, as a clone is, by the
-/// owner's git and its settings. Nothing when it is gone.
+/// owner's git and its settings, but nothing a repository in it names is run.
+/// Nothing when it is gone.
 pub(crate) fn read_folder(folder: &Path) -> Result<All> {
     if !folder.try_exists()? {
         return Ok((Ok(None), Ok(Beside::new())));
     }
     let mut read = owners("/bin/sh");
     read.args(["-c", ALL, "sh", READ]).arg(folder);
+    read.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_CONFIG_KEY_1", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_1", "/dev/null");
     let ran = read.args(["folder", "", BESIDE_TIME]).output()?;
     answers(Output {
         code: ran.status.code().unwrap_or(-1),
