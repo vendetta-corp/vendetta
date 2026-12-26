@@ -296,8 +296,14 @@ final class ScreenRowTests: XCTestCase {
                 rootView: view.environment(model).environment(AudioPlayback()).environment(\.horizontalSizeClass, room).fixedSize()
             ).sizeThatFits(in: CGSize(width: 3000, height: 200))
         }
+        // Its question would be the row's widest line and hide what its place's line takes: it asks nothing here.
+        var place = PlacePart.Facts()
+        (place.project, place.branch) = ("vendetta", "a-branch-longer-than-the-name-over-it")
         func row(_ topic: Topic, _ title: String, _ room: UserInterfaceSizeClass) -> CGSize {
-            size(TopicRow(topic: topic, title: title), model, room)
+            let feed = model.feed(topic.id)
+            feed.say(.init(place: place, run: nil, words: .init(state: .idle), strip: .init(state: .idle)))
+            XCTAssertNil(feed.words.ask ?? feed.words.last)
+            return size(TopicRow(topic: topic, title: title), model, room)
         }
         func header(_ id: String, _ title: String, _ room: UserInterfaceSizeClass, in shown: AppModel? = nil) -> CGSize {
             size(ChatTitle(topic: id, title: title, width: nil) {}, shown ?? model, room)
