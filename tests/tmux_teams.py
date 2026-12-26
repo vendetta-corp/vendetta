@@ -30,7 +30,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import chooser_rows  # noqa: E402
+from fixtures import chooser_rows, codex_screen  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -42,18 +42,16 @@ HELD_MS = int(os.environ.get('VENDETTA_TEST_TEAMS_HELD_MS', '1500'))
 for name in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE', 'NO_COLOR'):
     ENV.pop(name, None)
 
-# A process named like Codex that keeps what it is sent in its own log.
-FIXTURE = '''import ctypes, os, sys, tty
-received = sys.argv[1]
+# A process named like Codex that keeps what it is sent in its own log, with Codex's composer:
+# Vendetta types into none without one.
+FIXTURE = '''import ctypes, sys
+received, fixtures = sys.argv[1:]
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
-tty.setraw(0)
+sys.path.append(fixtures)
+from codex_screen import Box
 with open(received, "ab", buffering=0) as log:
-    os.write(1, b"\\x1b[2J\\x1b[HTEAM FIXTURE READY")
-    while True:
-        data = os.read(0, 4096)
-        if not data:
-            break
-        log.write(data)
+    print("\\x1b[2J\\x1b[HTEAM FIXTURE READY", flush=True)
+    Box().serve(log)
 '''
 
 # A fake omp a manager starts as: idle with a conversation, so it takes its
@@ -100,6 +98,7 @@ def main():
         ENV['XDG_STATE_HOME'] = str(state)
         fixture = temp / 'fixture.py'
         fixture.write_text(FIXTURE)
+        fixtures = str(Path(codex_screen.__file__).parent)
         ENV['XDG_CONFIG_HOME'] = str(temp / 'config')
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -184,14 +183,14 @@ def main():
                 repos[session].mkdir()
                 subprocess.run(['git', 'init', '-q', str(repos[session])], check=True, env=git_env.clean())
             tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(repos['alpha']), '-n', 'lead',
-                 '-x', '160', '-y', '44', sys.executable, str(fixture), str(temp / 'lead.log'))
+                 '-x', '160', '-y', '44', sys.executable, str(fixture), str(temp / 'lead.log'), fixtures)
             panes = {'lead': tmux('display-message', '-p', '-t', 'alpha:lead', '#{pane_id}')}
             for name, session in (('one', 'alpha'), ('two', 'alpha'), ('remote', 'beta')):
                 if session == 'beta':
                     command = ('new-session', '-d', '-s', 'beta', '-c', str(repos['beta']), '-n', name, '-P', '-F', '#{pane_id}')
                 else:
                     command = ('new-window', '-d', '-t', f'{session}:', '-c', str(repos[session]), '-n', name, '-P', '-F', '#{pane_id}')
-                panes[name] = tmux(*command, sys.executable, str(fixture), str(temp / f'{name}.log'))
+                panes[name] = tmux(*command, sys.executable, str(fixture), str(temp / f'{name}.log'), fixtures)
             tmux('new-session', '-d', '-s', 'chooser-home', '-c', str(temp), '-n', 'home', 'sleep 600')
             titles = {'lead': 'Lead task', 'one': 'Worker one', 'two': 'Worker two', 'remote': 'Remote task'}
             pids = {}
