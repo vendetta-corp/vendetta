@@ -275,7 +275,9 @@ pub const FLEET: Bounds = Bounds {
 fn read_time(method: &str) -> Option<Duration> {
     match method {
         // Opened by the owner, whose apps wait 20 s. `VENDETTA_TEST_FLEET_PAGE_MS` in a test.
-        "read_agent_page" | "read_page" => Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE)),
+        "page_state" | "read_agent_page" | "read_page" | "save_page_state" => {
+            Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE))
+        }
         _ => STATE_READS.contains(&method).then_some(STATE),
     }
 }
@@ -563,7 +565,9 @@ mod tests {
             bounds.timeout("read_agent_messages", &json!({})),
             Duration::from_secs(70)
         );
-        assert_eq!(bounds.timeout("read_page", &json!({})), PAGE);
+        for method in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(bounds.timeout(method, &json!({})), PAGE, "{method}");
+        }
         assert_eq!(bounds.timeout("read_agent", &json!({})), STATE);
     }
 

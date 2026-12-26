@@ -117,7 +117,8 @@ The state lives beside the page as `<page>.state.json` (same name, `.state.json`
 instead of `.html`). Read it to see what the owner entered, such as last
 session's sets. Write it to prefill the next one, keeping the shape the page
 expects: write a temporary file and rename it over the old one. An open page
-that uses `onchange` shows it at once; otherwise it reads it when it next opens.
+that uses `onchange` shows it within seconds; otherwise it reads it when it next
+opens.
 
 For a page the owner will reuse (a tracker, a checklist, a log), tell them they
 can pin it in the chat: pinned pages stay above the chat's messages, and

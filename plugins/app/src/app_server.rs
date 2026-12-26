@@ -157,6 +157,7 @@ struct Shared {
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     connections: Connections,
+    page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
     /// Tool calls being read, by connection.
@@ -314,6 +315,7 @@ pub(crate) fn start(
         tasks: AtomicBool::new(tasks_served(&options.control)),
         web,
         connections: Connections::new(options.control.clone()),
+        page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
         tool_reads: handle::ToolReads::default(),

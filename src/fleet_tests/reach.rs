@@ -578,7 +578,7 @@ fn a_call_passed_on_and_cut_off_may_have_run() {
 }
 
 /// The coordinator stops waiting for a worker that has the call and never answers,
-/// for a page, which someone waits for, much sooner.
+/// for a page or its state, which someone waits for, much sooner.
 #[test]
 fn a_call_its_worker_never_answers_may_have_run() {
     timers(&[("FLEET_HOST", "1500"), ("FLEET_PAGE", "100")]);
@@ -599,7 +599,9 @@ fn a_call_its_worker_never_answers_may_have_run() {
     );
     let mut waited = Vec::new();
     for (method, params) in [
+        ("page_state", json!({"page": "plan"})),
         ("read_page", json!({"page": "plan"})),
+        ("save_page_state", json!({"page": "plan", "state": 1})),
         ("sandbox_stop", json!({"name": "box"})),
     ] {
         let call = json!({"worker": "other", "method": method, "params": params});
@@ -610,7 +612,8 @@ fn a_call_its_worker_never_answers_may_have_run() {
         assert!(said.contains("did not answer in time"), "{said}");
     }
     gone.store(true, Ordering::Release);
-    assert!(waited[0] < Duration::from_millis(1500), "{waited:?}");
+    let soon = |waited: &Duration| *waited < Duration::from_millis(1500);
+    assert!(waited[..3].iter().all(soon), "{waited:?}");
 }
 
 /// A linked worker that opens no channel, as a frozen one, was sent nothing.

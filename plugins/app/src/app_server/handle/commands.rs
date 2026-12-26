@@ -404,14 +404,16 @@ pub(in super::super) fn page_request(
         Some("open") => shared.hub.lock().open_page(text("page")?, false).map(Some),
         Some("load") => {
             let pages = shared.hub.lock().pages.clone();
-            crate::app::load_page_state(&pages, text("blob")?).map(Some)
+            let page = crate::app::page_name(text("blob")?).context("That is not a page")?;
+            vendetta_protocol_rt::page_state::load(&pages, page).map(Some)
         }
         Some("save") => {
             let pages = shared.hub.lock().pages.clone();
             let data = args.data.as_ref().context("Missing data")?;
             let blob = text("blob")?;
-            super::super::page_state::save(shared, connection, blob, data, || {
-                crate::app::save_page_state(&pages, blob, data)
+            let page = crate::app::page_name(blob).context("That is not a page")?;
+            super::super::page_state::save(shared, connection, page, data, || {
+                vendetta_protocol_rt::page_state::save(&pages, page, data)
             })?;
             Ok(None)
         }
