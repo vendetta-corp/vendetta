@@ -56,6 +56,8 @@ const REVALIDATE: Duration = Duration::from_secs(5);
 const REVALIDATE: Duration = Duration::from_millis(200);
 /// Request calls running at once, across all connections; more wait their turn.
 const MAX_CALLS: usize = 8;
+/// Of those, changes: a few that take minutes, as starts of agents, hold up no read.
+const MAX_CHANGES: usize = 5;
 /// Calls waiting across all connections; past it a request is refused `busy`.
 const MAX_WAITING: usize = 128;
 /// Calls one connection may have waiting, so one device cannot starve others.

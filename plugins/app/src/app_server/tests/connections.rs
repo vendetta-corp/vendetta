@@ -154,6 +154,44 @@ fn a_run_waits_for_its_devices_changes_and_holds_up_none() {
     released.lock().unwrap().insert("run_schedule".into());
 }
 
+/// Starts that take minutes, on machines that hang, leave room for what the devices read.
+#[test]
+fn slow_changes_hold_up_no_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(AtomicBool::new(false));
+    let hung = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, _| {
+        while method == "run_schedule" && !hung.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let runs = MAX_CALLS + 2;
+    for run in 0..runs {
+        let run = format!("run {run}");
+        write(
+            &mut socket,
+            json!({"type": "schedule", "action": "run", "request": run, "args": {"id": run}}),
+        );
+    }
+    let begun = || worker.called("run_schedule").len();
+    wait_for("the runs", || (begun() == MAX_CHANGES).then_some(()));
+    let (mut other, _, _) = pair(&fixture);
+    for socket in [&mut socket, &mut other] {
+        write(
+            socket,
+            json!({"type": "agents", "action": "project_colors", "request": "read", "args": {}}),
+        );
+        assert_eq!(next_of(socket, "agents_result")["request"], "read");
+    }
+    assert_eq!(begun(), MAX_CHANGES);
+    released.store(true, Ordering::Release);
+    wait_for("the rest", || (begun() == runs).then_some(()));
+}
+
 #[test]
 fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     let (_directory, path, worker, released) = hanging();

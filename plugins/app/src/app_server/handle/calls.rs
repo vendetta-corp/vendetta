@@ -130,11 +130,13 @@ struct Waiting {
     call: Call,
 }
 
-/// Request calls: those running, at most [`MAX_CALLS`], and those waiting
-/// their turn in order, at most [`MAX_WAITING`].
+/// Request calls: those running, at most [`MAX_CALLS`] and among them at most
+/// [`MAX_CHANGES`] changes, and those waiting their turn in order, at most
+/// [`MAX_WAITING`].
 #[derive(Default)]
 pub(in super::super) struct Calls {
     running: usize,
+    changing: usize,
     waiting: VecDeque<Waiting>,
     /// The lanes with a call running that holds them.
     busy: HashSet<String>,
@@ -144,16 +146,19 @@ impl Calls {
     /// Whether `call` waits for none before it, among those running.
     fn free(&self, call: &Waiting) -> bool {
         let lane = call.lane.as_ref();
-        lane.is_none_or(|lane| !self.busy.contains(&lane.of))
+        (!call.change || self.changing < MAX_CHANGES)
+            && lane.is_none_or(|lane| !self.busy.contains(&lane.of))
     }
 
     fn begin(&mut self, call: &Waiting) {
+        self.changing += usize::from(call.change);
         if let Some(Lane { of, holds: true }) = &call.lane {
             self.busy.insert(of.clone());
         }
     }
 
-    fn end(&mut self, lane: Option<&Lane>) {
+    fn end(&mut self, lane: Option<&Lane>, change: bool) {
+        self.changing -= usize::from(change);
         if let Some(Lane { of, holds: true }) = lane {
             self.busy.remove(of);
         }
@@ -237,7 +242,7 @@ pub(in super::super) fn spawn_in(
     if spawned.is_err() {
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
         calls.running -= 1;
-        calls.end(lane.as_ref());
+        calls.end(lane.as_ref(), change);
         bail!("Could not start the request");
     }
     Ok(())
@@ -263,7 +268,7 @@ fn run_calls(shared: &Shared, first: Waiting) {
             shared.hub.changed.notify_all();
         }
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-        calls.end(lane.as_ref());
+        calls.end(lane.as_ref(), change);
         next = calls.next();
         if next.is_none() {
             calls.running -= 1;
