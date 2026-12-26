@@ -293,6 +293,7 @@ fn unreachable(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}");
     [
         "worker_unreachable",
+        "worker_uncertain",
         "coordinator_unreachable",
         "coordinator_busy",
         "Control connection",

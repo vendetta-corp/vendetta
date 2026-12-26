@@ -31,7 +31,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
 use vendetta_protocol::{Event, Frame, rpc::coordinator::COORDINATOR_UNREACHABLE};
@@ -549,14 +549,19 @@ impl Link {
         } else {
             json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
         };
-        self.request(c, "hello", hello, hello_time())
-            .map_err(|error| match error.downcast::<Uncertain>() {
+        let (began, whole) = (Instant::now(), hello_time());
+        self.request(c, "hello", hello, whole).map_err(|error| {
+            match error.downcast::<Uncertain>() {
                 Ok(unanswered) => {
-                    self.unanswered();
+                    // A caller with less time left says nothing of the peer.
+                    if began.elapsed() >= whole {
+                        self.unanswered();
+                    }
                     Unsent(unanswered.0).into()
                 }
                 Err(error) => error,
-            })?;
+            }
+        })?;
         Ok(lease)
     }
 

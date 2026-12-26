@@ -34,7 +34,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::deletions::{BoundChatsDeleted, DeletedConversation};
 use vendetta_protocol::{Frame, rpc::coordinator::ListWorkersReply};
@@ -276,7 +276,8 @@ fn relayed(
     link: &Arc<super::link::Link>,
 ) -> Result<Hello> {
     let mut channel = link.open_stream()?;
-    channel.set_read_timeout(Some(relay_hello_time()))?;
+    let (began, whole) = (Instant::now(), relay_hello_time());
+    channel.set_read_timeout(Some(whole))?;
     let mut from_worker = BufReader::new(channel.try_clone()?);
     vendetta_protocol::write_frame(
         &mut channel,
@@ -288,7 +289,9 @@ fn relayed(
     )?;
     let answer = vendetta_protocol::read_frame(&mut from_worker);
     if answer.is_err() {
-        link.unanswered();
+        if began.elapsed() >= whole {
+            link.unanswered();
+        }
         let _ = channel.shutdown(std::net::Shutdown::Both);
     }
     Ok(match answer? {

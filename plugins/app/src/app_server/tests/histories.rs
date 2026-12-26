@@ -706,6 +706,26 @@ fn a_worker_that_hangs_holds_up_only_its_own_chats() {
     });
 }
 
+/// An answer that never came says its worker is away: none of its other chats is tried as well.
+#[test]
+fn a_worker_that_leaves_a_read_unanswered_is_away_for_all_its_chats() {
+    let mut all = chats(12, 1, 4);
+    for chat in &mut all[..6] {
+        chat.worker = Some(WORKER);
+    }
+    let fleet = Fleet::new(all);
+    let cut = "worker_uncertain: the link ended; it may have run";
+    fleet.lock().unwrap().fails = (0..6).map(|chat| (chat, cut)).collect();
+    let app = restarted(&fleet, &[], active(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
+    wait_for("the other chats are read", || {
+        (6..13)
+            .all(|chat| app.history(chat).is_null())
+            .then_some(())
+    });
+    let tried = app.read().into_iter().filter(|chat| *chat < 6).count();
+    assert_eq!(tried, 1);
+}
+
 /// Counts of `texts` that begin with `chat`'s name.
 fn of(chat: usize, texts: &[String]) -> usize {
     let begins = format!("Chat {chat} ");
@@ -1443,13 +1463,17 @@ fn measures_a_restart() {
             chat.turns = (0..400).map(|at| turn(chat.number, at)).collect();
         }
         let fleet = Fleet::new(all.clone());
-        let unread: Vec<usize> = (100..110).collect();
+        let unread: Vec<usize> = (1330..1340).collect();
         let recent = active(&[1340, 1341, 1342, 1343, 1344]);
         let app = restarted_as(&fleet, &unread, recent, |folder| Alone::start(folder, pace));
         let (mut alone, worker) = (app.plugin, app.worker);
         let began = Instant::now();
-        // As much as an app keeps of a `hello`: the newest chats' lines.
-        let known: Vec<String> = all.iter().rev().flat_map(known).take(8000).collect();
+        // As an app lists them: each chat's newest, then the rest, as many as a `hello` takes.
+        let held: Vec<Vec<String>> = all.iter().rev().map(known).collect();
+        let newest = held.iter().filter_map(|lines| lines.first());
+        let rest = held.iter().flat_map(|lines| lines.iter().skip(1));
+        let known = newest.chain(rest).take(vendetta_kit::chat::KNOWN_KEYS);
+        let known: Vec<String> = known.cloned().collect();
         let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", alone.address)).unwrap();
         if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
             let wait = Some(Duration::from_millis(200));
