@@ -445,7 +445,7 @@ present_plugins() {
             fi
         done < <(group_lines "$list" "$name")
     done < <(plugin_groups "$list")
-    (IFS=,; printf '%s\n' "${chosen[*]}")
+    (IFS=,; printf '%s\n' "${chosen[*]-}")
 }
 
 # Every group but the core, comma-separated.
@@ -461,9 +461,10 @@ all_plugins() {
 # one of them needs added, each said on stderr. An unknown name fails.
 resolve_plugins() (
     set -euo pipefail
+    # ${list[@]+...}: macOS's bash 3.2 calls an empty list unset.
     local list="$1" chosen=() word group name default label kind needed added=1
     IFS=, read -r -a words <<<"${2// /}"
-    for word in "${words[@]}"; do
+    for word in ${words[@]+"${words[@]}"}; do
         [[ -z "$word" || "$word" == core || "$word" == none ]] && continue
         group="$(group_of "$list" "$word")"
         if [[ -z "$group" ]]; then
@@ -474,7 +475,7 @@ resolve_plugins() (
     done
     while [[ -n "$added" ]]; do
         added=""
-        for group in "${chosen[@]}"; do
+        for group in ${chosen[@]+"${chosen[@]}"}; do
             while read -r kind needed _; do
                 [[ "$kind" == needs ]] || continue
                 if [[ " ${chosen[*]} " != *" $needed "* ]]; then
