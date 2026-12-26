@@ -6,10 +6,16 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The open screen, restored when the app relaunches.
-    @SceneStorage("route") private var savedRoute = ""
+    @SceneStorage private var savedRoute: String
     @State private var restored = false
     /// The mock's previews of every official app (`vendetta://mock-previews`).
     @State private var previewGallery = false
+
+    /// Each computer has its own open screen.
+    init(computer: Computer? = nil) {
+        let key = computer.map { $0.isPaired ? "route" : "route-\($0.id)" } ?? "route"
+        _savedRoute = SceneStorage(wrappedValue: "", key)
+    }
 
     var body: some View {
         content
@@ -120,7 +126,8 @@ struct RootView: View {
                     // its conversation's hash, as notification taps do.
                     Task { await model.openReference(reference) }
                 } else if let route = Route(url: url) {
-                    model.openLink(route)
+                    // A Live Activity's, which the paired server fills.
+                    model.openLink(route, sender: .paired)
                 }
             }
     }
@@ -474,6 +481,11 @@ struct ConnectionBanner: View {
             EmptyView()
         case .connecting:
             if slow { banner("Connecting…", icon: nil) }
+        case .waiting where model.computers?.unreached != nil, .refused where model.computers?.unreached != nil:
+            Menu { ComputerItems(retry: true) } label: {
+                banner(model.computers?.unreached ?? "", icon: "wifi.slash", id: "unreached-banner")
+            }
+            .buttonStyle(.plain)
         case .waiting:
             Button {
                 model.reconnectNow()

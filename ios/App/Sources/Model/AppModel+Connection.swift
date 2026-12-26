@@ -1,5 +1,5 @@
 import Foundation
-import LiveActivity
+import ShareQueue
 import VendettaKit
 import UIKit
 import UserNotifications
@@ -18,14 +18,6 @@ extension AppModel {
         return id
     }
 
-    /// The lock screen's answers run here, even when iOS started the app only for
-    /// one: installed at launch, before any window, and connecting on demand.
-    func installLiveAnswers() {
-        LiveAnswer.handler = { [weak self] topic, message, data in
-            await self?.answerFromLiveActivity(topic: topic, message: message, data: data) ?? "Not sent: Vendetta is not running"
-        }
-    }
-
     /// iOS started the app with no window: it is away, not on screen, until a scene says otherwise.
     func launchedInBackground() {
         foreground = false
@@ -41,15 +33,55 @@ extension AppModel {
         ProjectColor.warm()
         // Sends the agent accepted while the app was away settle from the saved state.
         if !markSends.isEmpty { settleAcceptedMarks() }
-        if !VendettaApp.testing { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
+        // Live Activities are the paired server's, which pushes them for every computer.
+        if !VendettaApp.testing, !away { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
         guard session == nil, let credentials = keychain.load() else { return }
-        connect(url: credentials.server, credentials: .token(credentials.token))
+        connect(url: address(credentials), credentials: .token(credentials.token))
+    }
+
+    /// Whether this is a chosen computer other than the paired server.
+    var away: Bool { chosen?.isPaired == false }
+
+    /// Where this device's token is taken: the chosen computer, else the paired server.
+    func address(_ credentials: StoredCredentials) -> URL { away ? chosen?.url ?? credentials.server : credentials.server }
+
+    /// Connects to the computer the owner chose, and stays with it.
+    func hold(_ computer: Computer) {
+        if session != nil { linkChanged(.idle) }
+        // Direct to a worker until now, the chats and drafts have its ids: they move over as when it answers again.
+        if direct != nil { carry.switched(from: EndpointCarry.topics(state.topics.values)) }
+        chosen = computer
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        KnownHarnesses.current = harnesses
+        badge = nil
+        start()
+    }
+
+    /// Another computer is chosen: this one's link ends, with what is kept of it saved.
+    func leave() {
+        leaveCommand()
+        endVoiceMode()
+        endVoiceCall()
+        speaker.stop()
+        setForeground(false)
+        // The share sheet offers no chat of the computer left.
+        if !VendettaApp.testing { try? ShareQueue.shared()?.saveTargets(ShareTargets(master: nil, recent: [], projects: [])) }
+        linkChanged(.idle)
+        sendsOut.keys.forEach(letSleep)
+        session.map { session in Task { await session.stop() } }
+        session = nil
+        pendingPush?.expiry.cancel()
+        pendingPush = nil
+        (toast, pushNotice, alertNotice) = (nil, nil, nil)
+        flush()
     }
 
     /// Pairs with a link or code, whatever this device holds: a token the server
     /// refused, or none. Another server's pairing starts afresh; the same server's
     /// keeps this device's history, and its token serves again if the code is refused.
     func pair(_ link: PairingLink, deviceName: String) {
+        if away, let computers { return computers.paired().pair(link, deviceName: deviceName) }
         if hasCredentials, server != link.url { unpair() }
         pairingError = nil
         session.map { session in Task { await session.stop() } }
@@ -61,7 +93,7 @@ extension AppModel {
     static let endpointsKey = "endpoints"
 
     /// A pairing's endpoints, with the coordinator's workers kept from the last run.
-    private static func endpoints(_ url: URL) -> KitEndpoints {
+    private func endpoints(_ url: URL) -> KitEndpoints {
         var fallback: Int64 = 10_000
         var retry: Int64 = 30_000
         #if DEBUG
@@ -69,13 +101,15 @@ extension AppModel {
             fallback = environment["VENDETTA_TEST_FALLBACK_MS"].flatMap(Int64.init) ?? fallback
             retry = environment["VENDETTA_TEST_RETRY_MS"].flatMap(Int64.init) ?? retry
         #endif
+        // Chosen by the owner, it is never left by itself.
+        if chosen != nil { fallback = .max / 4 }
         let endpoints = KitEndpoints(coordinator: url.absoluteString, fallbackMs: fallback, retryMs: retry)
-        if let saved = UserDefaults.standard.string(forKey: endpointsKey) { _ = endpoints.load(json: saved) }
+        if let saved = defaults.string(forKey: Self.endpointsKey) { _ = endpoints.load(json: saved) }
         return endpoints
     }
 
     func connect(url: URL, credentials: Credentials) {
-        let endpoints = Self.endpoints(url)
+        let endpoints = endpoints(url)
         self.endpoints = endpoints
         direct = nil
         workerLinks = [:]
@@ -137,6 +171,7 @@ extension AppModel {
     }
 
     func unpair() {
+        if away, let computers { return computers.paired().unpair() }
         session.map { session in Task { await session.stop() } }
         session = nil
         dropUnanswered()
@@ -157,7 +192,7 @@ extension AppModel {
         navPages = []
         leftPage = nil
         navKnown = false
-        UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
+        defaults.removeObject(forKey: NavPage.storageKey)
         uiPages = [:]
         uiOpen = [:]
         uiAsked = [:]
@@ -167,11 +202,11 @@ extension AppModel {
         draftAttached = [:]
         draftKept = [:]
         draftStore.clearAll()
-        UserDefaults.standard.removeObject(forKey: Self.draftAttachedKey)
+        defaults.removeObject(forKey: Self.draftAttachedKey)
         collapsed = []
         markDrafts = [:]
         markSends = [:]
-        UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
+        defaults.removeObject(forKey: Self.markSendsKey)
         mediaGrants.clear()
         refreshGone()
         takeWorkers(.null)
@@ -184,11 +219,13 @@ extension AppModel {
         subtitles.clear()
         MarkedFrames.clear()
         SoundPeaks.kept = [:]
-        UserDefaults.standard.removeObject(forKey: Self.markDraftsKey)
-        UserDefaults.standard.removeObject(forKey: Self.draftsKey)
-        UserDefaults.standard.removeObject(forKey: Self.collapsedKey)
-        UserDefaults.standard.removeObject(forKey: Self.endpointsKey)
+        defaults.removeObject(forKey: Self.markDraftsKey)
+        defaults.removeObject(forKey: Self.draftsKey)
+        defaults.removeObject(forKey: Self.collapsedKey)
+        defaults.removeObject(forKey: Self.endpointsKey)
         direct = nil
+        chosen = nil
+        computers?.forget()
         server = nil
         hasCredentials = false
         link = .idle
@@ -329,8 +366,8 @@ extension AppModel {
 
     static let workersKey = "workerList"
 
-    static func savedWorkers() -> [WireWorkerAddress] {
-        guard let data = UserDefaults.standard.object(forKey: workersKey) as? Data else { return [] }
+    static func savedWorkers(_ defaults: UserDefaults = .standard) -> [WireWorkerAddress] {
+        guard let data = defaults.object(forKey: workersKey) as? Data else { return [] }
         return (try? JSONDecoder().decode([WireWorkerAddress].self, from: data)) ?? []
     }
 
@@ -340,9 +377,9 @@ extension AppModel {
         guard listed != workers else { return }
         workers = listed
         if listed.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.workersKey)
+            defaults.removeObject(forKey: Self.workersKey)
         } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
+            defaults.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
         }
     }
 
@@ -365,8 +402,8 @@ extension AppModel {
 
     static let fleetWorkersKey = "fleetWorkers"
 
-    static func savedFleetWorkers() -> [String: WireTopicWorker] {
-        let saved = UserDefaults.standard.dictionary(forKey: fleetWorkersKey) as? [String: [String]] ?? [:]
+    static func savedFleetWorkers(_ defaults: UserDefaults = .standard) -> [String: WireTopicWorker] {
+        let saved = defaults.dictionary(forKey: fleetWorkersKey) as? [String: [String]] ?? [:]
         return saved.compactMapValues { pair in pair.count == 2 ? WireTopicWorker(id: pair[0], name: pair[1]) : nil }
     }
 
@@ -378,7 +415,7 @@ extension AppModel {
         }
         guard next != fleetWorkers else { return }
         fleetWorkers = next
-        UserDefaults.standard.set(next.mapValues { [$0.id, $0.name] }, forKey: Self.fleetWorkersKey)
+        defaults.set(next.mapValues { [$0.id, $0.name] }, forKey: Self.fleetWorkersKey)
     }
 
     /// The worker `topic` runs on: as its endpoint names it, else, direct to a worker,
@@ -395,7 +432,7 @@ extension AppModel {
 
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
         forgetReach()
-        UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
+        defaults.set(endpoints.save(), forKey: Self.endpointsKey)
         let away = Set(workers.map(\.id).filter { endpoints.workerUnreachable(worker: $0) })
         if away != workersAway { workersAway = away }
         guard direct != worker else { return }
@@ -439,7 +476,7 @@ extension AppModel {
         let carried = moves.drafts
         if carried != drafts {
             drafts = carried
-            UserDefaults.standard.set(drafts, forKey: Self.draftsKey)
+            defaults.set(drafts, forKey: Self.draftsKey)
         }
         let routes = path.compactMap { route -> Route? in
             guard case .topic(let id?) = route else { return route }
@@ -507,7 +544,8 @@ extension AppModel {
             sendLiveActivities()
         case .refused(let code, let message):
             let saved = hasCredentials ? keychain.load() : nil
-            let refusal = linkRefusal(code: code, saved: saved?.server.absoluteString, tried: server?.absoluteString ?? "")
+            // Refused by a chosen computer, the pairing stays: it says so, and never goes back by itself.
+            let refusal = linkRefusal(code: code, saved: (away ? server : saved?.server)?.absoluteString, tried: server?.absoluteString ?? "")
             if refusal == .savedToken, let saved {
                 // A refused code leaves this device's pairing as it was.
                 toast = Toast(text: message, isError: true)
@@ -582,7 +620,7 @@ extension AppModel {
             default: nil
             }
         }
-        if !clears.isEmpty, !VendettaApp.testing { DeliveredNotices.remove(clears) }
+        if !clears.isEmpty, !VendettaApp.testing { DeliveredNotices.remove(clears) { [away, id = chosen?.id] in !away || $0 == id } }
         if let registered = events.last(where: { $0["type"] == "live_registered" }) {
             liveRegistration = (registered["start"].bool == true, registered["status"].bool != false)
         }
@@ -593,6 +631,7 @@ extension AppModel {
             if !links.isEmpty, links != workerLinks { workerLinks = links }
             for worker in listed where worker.name != worker.id { knownWorkerNames[worker.id] = worker.name }
             takeWorkers(latest["workers"])
+            if !away, directId == nil, endpoints?.pairedWorker() == nil { computers?.remember(workers) }
         }
         // The session told the endpoints first: a server naming `self_worker` is a worker's pairing.
         if events.contains(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {

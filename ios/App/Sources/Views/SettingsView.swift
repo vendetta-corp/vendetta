@@ -34,6 +34,14 @@ struct SettingsView: View {
             if let device = model.state.device {
                 RuledRow("This device", device, divider: false).quietSettingsRow()
             }
+            if let computers = model.computers, model.hasCredentials {
+                Menu { ComputerItems() } label: {
+                    RuledRow("Computer", computers.name, divider: false)
+                }
+                .disabled(computers.workers.isEmpty)
+                .accessibilityIdentifier("settings-computer")
+                .quietSettingsRow()
+            }
             Button {
                 Haptics.select()
                 model.reconnectNow()
@@ -223,6 +231,9 @@ struct SettingsView: View {
         }
         if !model.liveStatusOn {
             return "Status off: only agents' own activities show, such as a training's rest timer."
+        }
+        if model.away {
+            return "Your coordinator keeps the status up to date while this iPhone is connected to another computer."
         }
         if model.link != .online {
             return "Not registered yet: this iPhone registers when it connects to Vendetta."

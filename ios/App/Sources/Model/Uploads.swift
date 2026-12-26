@@ -396,8 +396,8 @@ extension AppModel {
     /// send of it again, so Vendetta resumes, or answers at once for, one it holds.
     static func uploadId(_ client: String, _ index: Int) -> String { "\(client.prefix(56))-u\(index)" }
 
-    static func loadHeldSends() -> [String: HeldSend] {
-        guard let data = UserDefaults.standard.object(forKey: heldSendsKey) as? Data,
+    static func loadHeldSends(_ defaults: UserDefaults = .standard) -> [String: HeldSend] {
+        guard let data = defaults.object(forKey: heldSendsKey) as? Data,
             let sends = try? JSONDecoder().decode([String: HeldSend].self, from: data)
         else { return [:] }
         return sends
@@ -405,9 +405,9 @@ extension AppModel {
 
     func saveHeldSends() {
         if heldSends.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.heldSendsKey)
+            defaults.removeObject(forKey: Self.heldSendsKey)
         } else if let data = try? JSONEncoder().encode(heldSends) {
-            UserDefaults.standard.set(data, forKey: Self.heldSendsKey)
+            defaults.set(data, forKey: Self.heldSendsKey)
         }
     }
 
@@ -441,8 +441,8 @@ extension AppModel {
     static let uploadTimeout = UInt64(uploadLimits.replyMs) * 1_000_000
     static let uploadCancelled = "Upload cancelled."
 
-    static func loadUploadSends() -> [String: UploadSend] {
-        guard let data = UserDefaults.standard.object(forKey: uploadSendsKey) as? Data,
+    static func loadUploadSends(_ defaults: UserDefaults = .standard) -> [String: UploadSend] {
+        guard let data = defaults.object(forKey: uploadSendsKey) as? Data,
             let sends = try? JSONDecoder().decode([String: UploadSend].self, from: data)
         else { return [:] }
         return sends
@@ -450,9 +450,9 @@ extension AppModel {
 
     func saveUploadSends() {
         if uploadSends.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.uploadSendsKey)
+            defaults.removeObject(forKey: Self.uploadSendsKey)
         } else if let data = try? JSONEncoder().encode(uploadSends) {
-            UserDefaults.standard.set(data, forKey: Self.uploadSendsKey)
+            defaults.set(data, forKey: Self.uploadSendsKey)
         }
     }
 

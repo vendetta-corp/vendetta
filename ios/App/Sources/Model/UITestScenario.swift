@@ -29,7 +29,7 @@ struct UITestScenario {
     }
 
     @MainActor
-    func makeModel() -> AppModel {
+    func makeComputers() -> Computers {
         // `-UITestKeepData NAME` keeps the chats and kept files across launches.
         let name = Self.argument("-UITestKeepData").map { "uitest-\($0)" } ?? "uitest-\(UUID().uuidString)"
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -40,11 +40,10 @@ struct UITestScenario {
         if Self.argument("-UITestKeepData") == nil {
             UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
             UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
+            Computers.keys.forEach(UserDefaults.standard.removeObject)
         }
-        let model = AppModel(
-            factory: MockServer(), keychain: MemoryCredentialStore(credentials),
-            persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        let computers = Computers(factory: MockServer(), keychain: MemoryCredentialStore(credentials)) { .at(base, $0) }
+        let model = computers.model
         // Each launch starts with no page marks drafted, as kept drafts outlive the mock's data.
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("ui-marks:") {
             UserDefaults.standard.removeObject(forKey: key)
@@ -80,7 +79,7 @@ struct UITestScenario {
             }
         }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
-        return model
+        return computers
     }
 }
 
