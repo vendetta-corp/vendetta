@@ -244,7 +244,9 @@ impl Control {
     /// The origin a prompt this caller sends a sandbox's agent has: checked
     /// and decided here, as for the host's own agents (`send_message`): a
     /// worker relaying over the coordinator's link, or a sandbox's host,
-    /// decided it; anyone else may only claim a schedule or dictation.
+    /// decided it; anyone else may only claim a schedule or dictation. The
+    /// owner's only when it is their own (`owners_own`), as the receiver takes
+    /// this worker's word for it.
     pub(crate) fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
@@ -257,7 +259,16 @@ impl Control {
             }
             None => None,
         };
-        Ok(serde_json::to_value(self.prompt_origin(claimed)?)?)
+        use vendetta_agents::agents::prompts::{Origin, OriginKind};
+        let mut origin = self.prompt_origin(claimed.clone())?;
+        // Unknown while this worker starts, the message still goes, unconfirmed.
+        if origin.kind == OriginKind::Owner
+            && !conversation::prompts::owners_own(self, "send_message", claimed.as_ref())
+                .unwrap_or(false)
+        {
+            origin = Origin::of(OriginKind::Unconfirmed, None);
+        }
+        Ok(serde_json::to_value(origin)?)
     }
 
     /// Whether the text this control sends is as the agent gets it already: a
