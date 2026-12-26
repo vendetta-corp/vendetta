@@ -690,7 +690,8 @@ pub struct ListReleasesReply {
 /// Installs `revision` on the coordinator, then on every enrolled worker at
 /// once, each with its triple's release. If any fails its health check,
 /// every one rolls back. Owner only, on the coordinator; refused while a
-/// rollout runs or a linked worker's triple has no release.
+/// rollout runs, or while a worker of the owner's is not linked or its triple
+/// has no release. The hosts workers made have no part in it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutStart {
@@ -757,6 +758,27 @@ pub struct RolloutWorker {
     pub sandboxes_error: Option<String>,
 }
 
+/// A host a worker made, which a rollout leaves out: it runs its image's
+/// Vendetta, so `vendetta host update` moves it on, and a run ends instead.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RolloutLeftOut {
+    pub id: String,
+    pub name: String,
+    /// The name of the worker that made it; none once that one is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
+    /// Whether it is a run, which is never updated: it ends with its agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
+    /// The link protocol it last linked with; for one that has not linked, the
+    /// coordinator's as it was left out.
+    pub link_protocol: u32,
+    /// The coordinator's release no longer speaks `link_protocol`: it links
+    /// again once updated. Known once the coordinator runs the release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Rollout {
     pub revision: String,
@@ -770,6 +792,9 @@ pub struct Rollout {
     pub coordinator: UpdateState,
     #[serde(default)]
     pub workers: Vec<RolloutWorker>,
+    /// The hosts workers made, as they come and go until it ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<RolloutLeftOut>,
 }
 
 #[cfg(test)]
@@ -987,6 +1012,14 @@ mod tests {
                         sandboxes_error: None,
                     },
                 ],
+                left_out: vec![RolloutLeftOut {
+                    id: "0123456789abcdef".into(),
+                    name: "lab".into(),
+                    made_by: Some("desk".into()),
+                    run: false,
+                    link_protocol: LINK_PROTOCOL_MIN,
+                    cut_off: true,
+                }],
             }),
         });
         assert_eq!(

@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -388,8 +388,10 @@ vendetta schedule add --id review --cron '30 9 * * 1-5' \
 `run-now` runs it on its worker. While the coordinator is down, each worker still
 runs its own schedules, and the coordinator hears what ran once it is back; adding,
 changing, or removing one waits for it. Each worker keeps the history of the runs it
-made. Joining, a worker's schedules become the coordinator's; leaving, it keeps
-those it ran.
+made. `history`, the chooser, and the apps show those of every linked worker, and name
+each that did not answer. A schedule that prompts the Master is run from another worker
+by you alone, and its runs there are shown only to you. Joining, a worker's schedules
+become the coordinator's; leaving, it keeps those it ran.
 
 ## Teams and mutes
 
@@ -575,8 +577,13 @@ vendetta coordinator rollout REVISION   # update everything to it
 vendetta coordinator rollout            # how the last rollout went
 ```
 
-A rollout needs every worker linked. The coordinator installs the release on itself
-first and restarts on it. Then every worker fetches it, installs it, and restarts its
+A rollout needs every worker of yours linked. The [hosts](/running/hosts/) workers made have no
+part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
+under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
+updated: it ends with its agents. If the release changes the link protocol, the list says
+which of them stop linking until updated; this shows once the coordinator runs the
+release. The coordinator installs the release on itself
+first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,
