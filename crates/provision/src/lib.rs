@@ -3,7 +3,8 @@
 //! core runs once per call (`vendetta-provision-NAME call REQUEST`), never a
 //! supervised process: [`Driver`] is the core's side, [`run`] a provisioner's
 //! `main`. Each call is bounded by its deadline, ended with all it started past
-//! it; nothing retries. [`host`] is the host contract the same programs
+//! it, and what the provisioner runs for it shares that one deadline and ends
+//! with the provisioner; nothing retries. [`host`] is the host contract the same programs
 //! may answer as `host REQUEST`. Shared OCI runtime (`oci`) and SSH (`ssh`)
 //! helpers live here for provisioner binaries and VM backends.
 
@@ -20,12 +21,14 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::Read,
+    ops::DerefMut,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
-use vendetta_protocol_rt::child::LastingChild;
+use vendetta_protocol_rt::child::{LastingChild, OwnedChild};
 
 #[cfg(feature = "test-hooks")]
 /// A provisioner a test runs in its own process, found by [`Driver::find`]
@@ -613,6 +616,19 @@ enum Answer {
 const MAX_ANSWER: u64 = 16 << 20;
 /// Time a provisioner has past its deadline to say it ran out.
 const GRACE: Duration = Duration::from_secs(5);
+/// The part of [`GRACE`] in which it may undo what it had begun.
+const UNDOING: Duration = Duration::from_secs(4);
+
+/// When the request this process answers must be done: set in a provisioner,
+/// which answers one and exits, never in the core.
+static REQUEST_ENDS: OnceLock<Instant> = OnceLock::new();
+
+/// What a call that may take `most` has of the time until `ends`; one made after
+/// that, to undo what was begun, has what is left of [`UNDOING`].
+fn left(most: Duration, ends: Instant, now: Instant) -> Duration {
+    let ends = if now < ends { ends } else { ends + UNDOING };
+    most.min(ends.saturating_duration_since(now))
+}
 
 /// A provisioner as the core calls it.
 #[derive(Clone, Debug)]
@@ -823,14 +839,15 @@ pub fn run(provisioner: &impl Provisioner) -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let answer = match arguments.as_slice() {
         [verb, request] if verb == "call" => request_text(request).and_then(|request| {
-            serde_json::from_str::<Call>(&request)
-                .context("A malformed call")
-                .and_then(|call| provisioner.call(call))
+            let call: Call = serde_json::from_str(&request).context("A malformed call")?;
+            let _ = REQUEST_ENDS.set(Instant::now() + call.deadline());
+            provisioner.call(call)
         }),
         [verb, request] if verb == "host" => request_text(request).and_then(|request| {
-            serde_json::from_str::<host::HostCall>(&request)
-                .context("A malformed host call")
-                .and_then(|call| provisioner.host(call))
+            let call: host::HostCall =
+                serde_json::from_str(&request).context("A malformed host call")?;
+            let _ = REQUEST_ENDS.set(Instant::now() + call.deadline());
+            provisioner.host(call)
         }),
         _ => {
             eprintln!("Usage: {} call|host REQUEST", program_name("NAME"));
@@ -849,7 +866,10 @@ pub fn run(provisioner: &impl Provisioner) -> ! {
 }
 
 /// Runs `command` with no input, ending it with all it started past `deadline`;
-/// its output is bounded too.
+/// its output is bounded too. In a provisioner it ends with the request's own
+/// deadline as well, and with the provisioner, however that ends: nobody is left
+/// to read its answer. In the core it goes on, so that a restart leaves no
+/// sandbox half made.
 pub fn bounded(command: Command, deadline: Duration) -> Result<Ran> {
     bounded_input(command, None, deadline, true, MAX_ANSWER)
 }
@@ -888,8 +908,29 @@ fn bounded_input(
         })
         // Out of a terminal's reach: a Ctrl+C would leave a sandbox half made.
         .process_group(0);
-    let mut child = LastingChild::spawn(&mut command)
-        .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
+    let named = format!("Run {}", command.get_program().to_string_lossy());
+    match REQUEST_ENDS.get() {
+        Some(&ends) => {
+            let deadline = left(deadline, ends, Instant::now());
+            let child = OwnedChild::spawn(&mut command).context(named)?;
+            answered(child, OwnedChild::wait_until, input, deadline, max_stdout)
+        }
+        None => {
+            let child = LastingChild::spawn(&mut command).context(named)?;
+            answered(child, LastingChild::wait_until, input, deadline, max_stdout)
+        }
+    }
+}
+
+/// What `child` printed and how it ended, `wait` waiting for it; past
+/// `deadline` it is dropped, and so ended.
+fn answered<C: DerefMut<Target = Child>>(
+    mut child: C,
+    wait: fn(&mut C, Instant) -> std::io::Result<Option<ExitStatus>>,
+    input: Option<Vec<u8>>,
+    deadline: Duration,
+    max_stdout: u64,
+) -> Result<Ran> {
     let writer = match (input, child.stdin.take()) {
         (Some(input), Some(mut stdin)) => Some(vendetta_instance::spawn(move || {
             use std::io::Write;
@@ -908,11 +949,11 @@ fn bounded_input(
         .stderr
         .take()
         .map(|mut stderr| vendetta_instance::spawn(move || tail(&mut stderr, 1 << 20)));
-    let Some(status) = child.wait_until(Instant::now() + deadline)? else {
+    let Some(status) = wait(&mut child, Instant::now() + deadline)? else {
         drop(child);
         bail!(
-            "timed out after {} s{}",
-            deadline.as_secs(),
+            "timed out after {:.0} s{}",
+            deadline.as_secs_f64(),
             ended_with(out, err)
         );
     };
@@ -1108,35 +1149,63 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&argv).unwrap(), "host -\n");
     }
 
-    /// What a runtime's failed call started may serve other sandboxes.
     #[test]
-    fn a_failed_call_leaves_what_it_started() {
-        use std::{io::Write, os::unix::ffi::OsStrExt};
-        let temp = tempfile::tempdir().unwrap();
-        // Named pipes, open here both ways, so no one waits to open them.
-        let pipe = |name: &str| {
-            let path = temp.path().join(name);
-            let named = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-            // SAFETY: a live NUL-terminated path, which mkfifo does not keep.
-            assert_eq!(unsafe { libc::mkfifo(named.as_ptr(), 0o600) }, 0);
-            let mut open = std::fs::OpenOptions::new();
-            open.read(true).write(true).open(path).unwrap()
+    fn a_requests_calls_share_its_time() {
+        let now = Instant::now();
+        let s = Duration::from_secs;
+        assert_eq!(left(s(3), now + s(10), now), s(3));
+        assert_eq!(left(s(1800), now + s(10), now), s(10));
+        // Over, there is time to undo what was begun, before the core ends it all.
+        assert_eq!(left(s(3), now, now), s(3));
+        assert_eq!(left(s(1800), now, now + s(1)), UNDOING - s(1));
+        assert_eq!(left(s(1800), now, now + GRACE), Duration::ZERO);
+    }
+
+    /// A provisioner in the middle of a request: a copy of this test binary, which runs only this.
+    #[test]
+    #[ignore = "run by a_killed_provisioners_calls_end_with_it"]
+    fn a_provisioner_to_kill() {
+        let Some(folder) = vendetta_instance::var_os("VENDETTA_TEST_PROVISIONER") else {
+            return;
         };
-        let (mut asked, mut answered) = (pipe("asked"), pipe("answered"));
-        let mut command = vendetta_instance::command("/bin/sh");
-        command.current_dir(temp.path()).args([
-            "-c",
-            "(read -r line <asked; echo \"$line\" >answered) >/dev/null 2>&1 & exit 3",
-        ]);
-        assert_eq!(bounded(command, Duration::from_secs(10)).unwrap().code, 3);
-        asked.write_all(b"on\n").unwrap();
-        let (sender, said) = std::sync::mpsc::channel();
+        let _ = REQUEST_ENDS.set(Instant::now() + Duration::from_secs(60));
+        let mut call = vendetta_instance::command("/bin/sh");
+        // Reads a pipe it holds open itself, so only a signal ends it.
+        let script = "exec 3>said 4<>never; echo up >&3; read -r line <&4";
+        call.current_dir(folder).args(["-c", script]);
+        let _ = bounded(call, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_killed_provisioners_calls_end_with_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["said", "never"] {
+            let path = temp.path().join(name);
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a live NUL-terminated path, which mkfifo does not keep.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        }
+        let mut provisioner = vendetta_instance::command(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::a_provisioner_to_kill"])
+            .env("VENDETTA_TEST_PROVISIONER", temp.path())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (sender, read) = std::sync::mpsc::channel();
+        let said = temp.path().join("said");
         std::thread::spawn(move || {
-            let mut line = [0; 3];
-            let _ = sender.send(answered.read_exact(&mut line).map(|()| line));
+            let mut said = std::fs::File::open(said).unwrap();
+            let mut up = [0; 3];
+            sender.send(said.read_exact(&mut up).map(|()| 3)).unwrap();
+            // Its end, once nothing of the call holds the pipe any more.
+            sender.send(said.read(&mut up)).unwrap();
         });
-        let said = said.recv_timeout(Duration::from_secs(10));
-        assert_eq!(&said.expect("it ended with the call").unwrap(), b"on\n");
+        let next = || read.recv_timeout(Duration::from_secs(20));
+        assert_eq!(next().expect("the call never ran").unwrap(), 3);
+        provisioner.kill().unwrap();
+        provisioner.wait().unwrap();
+        assert_eq!(next().expect("the call goes on").unwrap(), 0);
     }
 
     #[test]
