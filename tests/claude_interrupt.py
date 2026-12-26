@@ -198,7 +198,8 @@ def main():
 
         tmux('new-session', '-d', '-s', 'interrupt', '-x', '160', '-y', '40', '-c', str(project),
              'claude', '--permission-mode', 'default')
-        screen = lambda: tmux('capture-pane', '-p', '-t', 'interrupt')
+        # Claude's message box has a no-break space after its mark.
+        screen = lambda: tmux('capture-pane', '-p', '-t', 'interrupt').replace('\u00a0', ' ')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         rpc = tmux_control.Worker(socket, env)
 
