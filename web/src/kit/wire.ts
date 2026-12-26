@@ -658,6 +658,11 @@ export interface Message {
 	 */
 	same?: string[];
 	/**
+	 * On a live message, the ID its transcript entry has as a history message, once the server
+	 * knows it: that entry's only live copy, whatever else shares its content keys.
+	 */
+	copy_of?: string;
+	/**
 	 * An agent's alert: clients play this sound when the message arrives
 	 * live, even with notifications muted.
 	 */
@@ -1279,10 +1284,10 @@ export interface Topic {
 	stale_build?: StaleBuild;
 	/**
 	 * Its conversation's history could not be read from its transcript
-	 * (`failed`), or is being read again at the owner's `retry_history`
+	 * (`failed`), or is not read yet, as after a restart or `retry_history`
 	 * (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	 * history" with Retry while `failed`, never an empty chat; live state,
-	 * never history.
+	 * history" with Retry, or "Loading history", never an empty chat; live
+	 * state, never history.
 	 */
 	history?: TopicHistory;
 	/**
@@ -1735,6 +1740,11 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
+	/**
+	 * Of those, the chats where what the client holds (`known`) reaches into what the snapshot
+	 * carries or left out as held: nothing between is missing.
+	 */
+	joined?: string[];
 	/**
 	 * Every owner message that waits for its agent, also one past the
 	 * snapshot's messages or from before a restart. One a client holds as

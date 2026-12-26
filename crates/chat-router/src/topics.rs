@@ -958,7 +958,7 @@ impl Router {
         self.archived_names.remove(key);
         self.live_text.remove(key);
         self.history_shown.remove(key);
-        self.history_retry.remove(key);
+        self.histories.forget(key);
     }
 
     /// The worker an unwrapped key bound now belongs to: this endpoint's.
@@ -1272,9 +1272,15 @@ impl Router {
         self.synced_titles.remove(&old);
         self.archived_names.remove(&old);
         self.live_text.remove(&old);
+        let named = |key| vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own);
+        // The same conversation as the relay moved: its chat holds what was read.
+        let shown = self.history_shown.contains(&old) && !self.histories.pending(&old);
         for read in [old.as_str(), key] {
             self.history_shown.remove(read);
-            self.history_retry.remove(read);
+        }
+        self.histories.rekey(&old, key);
+        if shown && named(&old) == named(key) {
+            self.history_shown.insert(key.to_owned());
         }
     }
 
@@ -1438,234 +1444,6 @@ impl Router {
         self.active()
     }
 
-    /// Once per conversation and process, for transports without their own history.
-    /// Failures only cost the backfill; routing never depends on it.
-    pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.capabilities().wants_history
-            || !self.has(agent.provider.as_str(), Capability::Transcripts)
-            || !self.history_due(&agent.conversation_key)
-            || !self.history_shown.insert(agent.conversation_key.clone())
-        {
-            return;
-        }
-        let result = self
-            .call(
-                "read_agent_history",
-                // The app always shows thinking, marked for each device to show or hide.
-                json!({"id": agent.id, "responses": true, "reasoning": true}),
-            )
-            .and_then(|value| {
-                Ok(serde_json::from_value::<Vec<crate::HistoryEntry>>(
-                    value["messages"].clone(),
-                )?)
-            })
-            .and_then(|mut entries| {
-                self.label_prompts(&agent.conversation_key, &mut entries);
-                // A sandbox's files are inside it; its replies show as text.
-                if self.transport.capabilities().takes_media && agent.sandbox.is_none() {
-                    for entry in entries
-                        .iter_mut()
-                        .filter(|entry| !entry.owner && !entry.response)
-                    {
-                        entry.files = crate::replies::reply_files(&entry.text, &agent.cwd);
-                    }
-                }
-                self.effect()
-                    .and_then(|transport| transport.show_history(destination, &entries))
-            });
-        match result {
-            Ok(()) => {
-                self.history_retry.remove(&agent.conversation_key);
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(destination, false);
-                }
-            }
-            Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
-                // Over this tick's budget: shown on a later one.
-                self.history_shown.remove(&agent.conversation_key);
-            }
-            Err(error) => {
-                // A sandbox or harness restarting, a link down: the chat would
-                // stay without its history, so it is read again later.
-                let after = self.history_failed(&agent.conversation_key);
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(destination, true);
-                }
-                eprintln!(
-                    "Conversation history unavailable for an app topic ({}), read again in {} s: {error:#}",
-                    crate::router::delivery_diagnostics::cause_of(&error),
-                    after.as_secs()
-                );
-            }
-        }
-    }
-
-    /// Whether a chat's history may be read now: not waiting after a failed read.
-    fn history_due(&self, key: &str) -> bool {
-        self.history_retry
-            .get(key)
-            .is_none_or(|(due, _)| Instant::now() >= *due)
-    }
-
-    /// A chat's history read failed: it is read again after a wait that doubles
-    /// with each failure in a row. Returns the wait.
-    fn history_failed(&mut self, key: &str) -> Duration {
-        self.history_shown.remove(key);
-        let failures = self
-            .history_retry
-            .get(key)
-            .map_or(0, |(_, failures)| *failures);
-        let after = HISTORY_RETRY
-            .saturating_mul(1 << failures.min(12))
-            .min(HISTORY_RETRY_MAX);
-        self.history_retry
-            .insert(key.to_owned(), (Instant::now() + after, failures + 1));
-        after
-    }
-
-    /// The owner's Retry: each chat's history is read again now, a live
-    /// agent's at once, an exited one's with the next few; a chat with no
-    /// failed read waiting says so at once.
-    pub(super) fn retry_history(&mut self, agents: &[Agent]) {
-        for destination in self.transport.unrecorded().take_history_retries() {
-            let Some(key) = self
-                .state
-                .topics
-                .iter()
-                .find(|topic| topic.destination.as_ref() == Some(&destination))
-                .map(|topic| topic.conversation_key.clone())
-            else {
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(&destination, false);
-                }
-                continue;
-            };
-            if self.history_retry.remove(&key).is_none() {
-                // Read since, or never failed in this process.
-                if let Some(transport) = self.effect_or_skip() {
-                    transport.history_failed(&destination, false);
-                }
-                continue;
-            }
-            self.history_shown.remove(&key);
-            if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
-                let agent = agent.clone();
-                self.show_history(&destination, &agent);
-            }
-        }
-    }
-
-    /// Every chat waiting after a failed history read is due now.
-    #[cfg(feature = "testing")]
-    pub fn retry_history_now(&mut self) {
-        let now = Instant::now();
-        for (due, _) in self.history_retry.values_mut() {
-            *due = now;
-        }
-    }
-
-    /// A chat whose conversation has exited shows its history too, read once
-    /// from its transcript, so a device that comes after a restart sees it;
-    /// a few chats a tick. Failures only cost the backfill; a sandbox that
-    /// cannot answer now is asked again later.
-    pub(super) fn show_exited_history(&mut self, agents: &[Agent]) {
-        if !self.transport.capabilities().wants_history {
-            return;
-        }
-        let harnesses = self.harnesses().clone();
-        let waiting: Vec<(String, String, Destination)> = self
-            .state
-            .topics
-            .iter()
-            .filter(|topic| {
-                !topic.deleted
-                    && !topic.superseded
-                    && harnesses.has(&topic.provider, Capability::Transcripts)
-                    && !self.history_shown.contains(&topic.conversation_key)
-                    && self.history_due(&topic.conversation_key)
-                    && !agents
-                        .iter()
-                        .any(|agent| agent.conversation_key == topic.conversation_key)
-            })
-            .filter_map(|topic| {
-                Some((
-                    topic.conversation_key.clone(),
-                    topic.process_key.clone(),
-                    topic.destination.clone()?,
-                ))
-            })
-            .take(EXITED_HISTORY_PER_TICK)
-            .collect();
-        for (key, process_key, destination) in waiting {
-            self.history_shown.insert(key.clone());
-            let result = (|| -> Result<()> {
-                let listed = self.call("list_history", json!({"conversation_key": key}))?;
-                let entries = listed["entries"].as_array().cloned().unwrap_or_default();
-                let Some(entry) = entries
-                    .iter()
-                    .filter(|entry| entry["conversation_key"] == key.as_str())
-                    .find(|entry| entry["process_key"] == process_key.as_str())
-                    .or_else(|| {
-                        entries
-                            .iter()
-                            .find(|entry| entry["conversation_key"] == key.as_str())
-                    })
-                else {
-                    return Ok(());
-                };
-                let id = entry["id"]
-                    .as_str()
-                    .context("A history entry without an id")?;
-                let read = self.call(
-                    "read_agent_history",
-                    json!({"id": id, "responses": true, "reasoning": true}),
-                )?;
-                let mut messages: Vec<crate::HistoryEntry> =
-                    serde_json::from_value(read["messages"].clone())?;
-                self.label_prompts(&key, &mut messages);
-                // A sandbox's files are inside it; its replies show as text.
-                let cwd = entry["cwd"].as_str().unwrap_or_default();
-                if self.transport.capabilities().takes_media
-                    && entry.get("sandbox").is_none_or(Value::is_null)
-                    && !cwd.is_empty()
-                {
-                    for message in messages
-                        .iter_mut()
-                        .filter(|message| !message.owner && !message.response)
-                    {
-                        message.files = crate::replies::reply_files(&message.text, Path::new(cwd));
-                    }
-                }
-                self.effect()
-                    .and_then(|transport| transport.show_history(&destination, &messages))
-            })();
-            match result {
-                Ok(()) => {
-                    self.history_retry.remove(&key);
-                    if let Some(transport) = self.effect_or_skip() {
-                        transport.history_failed(&destination, false);
-                    }
-                }
-                Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
-                    // Over this tick's budget: later.
-                    self.history_shown.remove(&key);
-                }
-                Err(error) => {
-                    let after = self.history_failed(&key);
-                    if let Some(transport) = self.effect_or_skip() {
-                        transport.history_failed(&destination, true);
-                    }
-                    if sandboxes::refused(&error).is_none() {
-                        eprintln!(
-                            "An exited chat's history is unavailable, read again in {} s: {error:#}",
-                            after.as_secs()
-                        );
-                    }
-                }
-            }
-        }
-    }
-
     /// The newest prompts, as the Master or the agent's terminal sent them,
     /// join a chat that shows history once their turn is seen; one the chat
     /// sent or already shows stays as it is.
@@ -1673,6 +1451,15 @@ impl Router {
         if !self.transport.capabilities().wants_history
             || !self.has(agent.provider.as_str(), Capability::Transcripts)
         {
+            return;
+        }
+        // Its history still to be read brings them, each in its place.
+        if self.histories.pending(&agent.conversation_key)
+            || !self.history_shown.contains(&agent.conversation_key)
+        {
+            self.histories
+                .skipped
+                .insert(agent.conversation_key.clone());
             return;
         }
         let result = self
@@ -1686,12 +1473,20 @@ impl Router {
                 )?)
             })
             .and_then(|entries| {
+                let more = entries.len() >= PROMPT_HISTORY;
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                self.effect()?.show_history(destination, &prompts)
+                let joined = self.effect()?.show_prompts(destination, &prompts)?;
+                if more && !joined {
+                    // Others came before them: its history read again brings those.
+                    self.read_again(&agent.conversation_key, destination);
+                }
+                Ok(())
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");
+            // Its history read again brings them.
+            self.read_again(&agent.conversation_key, destination);
         }
     }
 
@@ -1708,7 +1503,6 @@ impl Router {
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.show_history(&destination, agent);
         if self.state.topics[index].closed {
             // The same process seen again, as after a worker restart, resumed nothing.
             let resumed = self.state.topics[index].process_key != agent.process_key;

@@ -55,6 +55,22 @@ pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
+/// What a chat router asks between its chats' messages, one after another: a worker slow to
+/// answer holds up every other's chats meanwhile.
+const BETWEEN_CHATS: &[&str] = &[
+    "prompts",
+    "list_history",
+    "prepare_agent_messages",
+    "read_agent_messages",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_dialog",
+    "read_agent_approval",
+    "read_agent_todos",
+    "agent_info",
+    "idle_agent_status",
+];
+
 /// How long a worker has for its approval cards, its channel's hello included:
 /// the owner's press on another waits for them. `VENDETTA_TEST_SECRET_CARDS_MS`
 /// in a test.
@@ -341,12 +357,17 @@ impl Router {
             }
             lease => lease?,
         };
+        let between_chats = BETWEEN_CHATS.contains(&method);
+        let handle_time = match between_chats {
+            true => LISTING_TIME,
+            false => Duration::from_secs(30),
+        };
         if let Some(inner) = agent
             && args.get("id").is_some()
         {
             let id = vendetta_people::people::remote::inner_handle(
                 |method, params| {
-                    let listing = lease.call(method, params, Duration::from_secs(30));
+                    let listing = lease.call(method, params, handle_time);
                     // Asking for its handle ran nothing, answered or not.
                     listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
                         true => unsent(&error),
@@ -358,10 +379,9 @@ impl Router {
             )?;
             args["id"] = json!(id);
         }
-        // Asked by a router between its chats' messages.
-        let timeout = match method {
-            "prompts" => LISTING_TIME,
-            _ => BOUNDS.timeout(method, &args),
+        let timeout = match between_chats {
+            true => LISTING_TIME,
+            false => BOUNDS.timeout(method, &args),
         };
         let mut result = passed(&mut lease, method, args, timeout)?;
         WRAPPING.wrap_answer(id, method, &mut result);

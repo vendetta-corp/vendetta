@@ -41,11 +41,22 @@ pub(crate) fn start(control: PathBuf, hub: Arc<Hub>, stop: Arc<AtomicBool>) -> R
         .name("app-voice-calls".into())
         .spawn(move || {
             let heartbeat = Heartbeat::new("app voice calls", Duration::from_secs(60));
+            // Said once for each reason, not every second no worker is linked.
+            let mut said = String::new();
             while !stop.load(Ordering::Acquire) {
                 heartbeat.beat();
                 match connect(&control) {
-                    Ok(client) => serve(client, &hub, &stop, &heartbeat),
-                    Err(error) => eprintln!("voice calls: {error:#}"),
+                    Ok(client) => {
+                        said.clear();
+                        serve(client, &hub, &stop, &heartbeat);
+                    }
+                    Err(error) => {
+                        let why = format!("{error:#}");
+                        if said != why {
+                            eprintln!("voice calls: {why}");
+                            said = why;
+                        }
+                    }
                 }
                 hub.worker_gone();
                 thread::sleep(Duration::from_secs(1));

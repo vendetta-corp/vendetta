@@ -28,6 +28,10 @@ pub struct Snapshot {
     /// request reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub older: Vec<String>,
+    /// Of those, the chats where what the client holds (`known`) reaches into what the snapshot
+    /// carries or left out as held: nothing between is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<String>,
     /// Every owner message that waits for its agent, also one past the
     /// snapshot's messages or from before a restart. One a client holds as
     /// waiting that is not here waits no longer. Always sent: without it a

@@ -5,6 +5,7 @@
 use crate::chat::{PAIRED, UNCONFIRMED};
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::Copies;
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
@@ -203,7 +204,7 @@ pub struct Topic {
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is read again.
+    /// history" with Retry), or is not read yet.
     #[serde(default)]
     pub history: Option<wire::TopicHistory>,
     /// Its exited conversation can't continue: why, shown with Delete in
@@ -479,6 +480,12 @@ pub struct Message {
     pub secret: Option<wire::SecretCard>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
+    /// The ID its transcript entry has, on a live message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+    /// The transcript entries a live message stands for: the chat shows none of them.
+    #[serde(default, skip_serializing_if = "Copies::is_empty")]
+    pub copies: Copies,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
     pub alert: Option<wire::AlertSound>,
@@ -636,6 +643,8 @@ impl Message {
             secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),
+            copy_of: message.copy_of,
+            copies: Copies::default(),
             step: false,
             alert: message.alert,
             page: message.page,

@@ -127,6 +127,8 @@ pub struct Harness {
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
+    /// How long an agent's worker takes to answer nothing, by the agent's id.
+    pub hung: HashMap<String, Duration>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
     /// The conversations the worker says nothing was ever saved of.
