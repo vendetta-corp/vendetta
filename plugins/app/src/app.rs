@@ -445,6 +445,8 @@ pub(crate) struct State {
     /// This worker is linked to a coordinator, whose own app pushes for the
     /// fleet: this one sends no push (`app_server/coordinator.rs`).
     pub quiet: bool,
+    /// The coordinator's page, which uses this worker while the coordinator is down.
+    pub coordinator_page: crate::origin::Pages,
     /// The coordinator's workers and their app endpoints, for snapshots and
     /// welcomes; empty on a worker.
     pub workers: Vec<wire::WorkerAddress>,
@@ -678,6 +680,7 @@ impl Hub {
                 harnesses: Vec::new(),
                 logos: HashMap::new(),
                 quiet: false,
+                coordinator_page: Default::default(),
                 workers: Vec::new(),
                 worker_names: Vec::new(),
                 worker_ids: Vec::new(),

@@ -14,6 +14,7 @@ use std::{
 };
 
 use crate::media_store::Meta;
+use crate::origin::{Asker, Sent};
 
 pub(crate) const PREFIX: &str = "/media/";
 /// Media connections at once, apart from the app's own: players open several
@@ -63,6 +64,8 @@ struct Serving<'a> {
     lookup: &'a dyn Fn(&str) -> Found,
     /// Whether a token still grants its copy, rechecked while a response is sent.
     granted: &'a dyn Fn(&str) -> bool,
+    /// The page a request comes from, and whether it may read the answer.
+    page: &'a dyn Fn(&Sent) -> Asker,
 }
 const CHUNK: usize = 64 * 1024;
 
@@ -324,8 +327,9 @@ pub(crate) fn serve(
     stream: TcpStream,
     lookup: impl Fn(&str) -> Found,
     granted: impl Fn(&str) -> bool,
+    page: impl Fn(&Sent) -> Asker,
 ) -> Result<()> {
-    serve_within(stream, Bounds::default(), lookup, granted)
+    serve_within(stream, Bounds::default(), lookup, granted, page)
 }
 
 pub(crate) fn serve_within(
@@ -333,12 +337,14 @@ pub(crate) fn serve_within(
     bounds: Bounds,
     lookup: impl Fn(&str) -> Found,
     granted: impl Fn(&str) -> bool,
+    page: impl Fn(&Sent) -> Asker,
 ) -> Result<()> {
     let born = Instant::now();
     let serving = Serving {
         bounds,
         lookup: &lookup,
         granted: &granted,
+        page: &page,
     };
     // Short, so a reader that waits still has its URL checked.
     stream.set_write_timeout(Some(bounds.revalidate.max(Duration::from_millis(10))))?;
@@ -397,9 +403,28 @@ fn answer(
     serving: &Serving,
 ) -> Result<()> {
     let stall = serving.bounds.stall;
-    let plain = |out: &mut TcpStream, status: &str, extra: &[(&str, String)]| {
-        respond(out, status, extra, 0, close, stall)
+    let all = |name: &str| -> Vec<&[u8]> {
+        let values = headers.iter().filter(|(found, _)| found == name);
+        values.map(|(_, value)| value.as_bytes()).collect()
     };
+    let asker = (serving.page)(&Sent {
+        origin: all("origin"),
+        host: all("host"),
+        proto: all("x-forwarded-proto"),
+    });
+    // Said always: a copy cached for an `<img>`, which names no page, must
+    // not answer the page's own read of the same bytes.
+    let mut shared = vec![("Vary", "Origin".to_owned())];
+    if let Asker::Page(origin) = &asker {
+        shared.push(("Access-Control-Allow-Origin", origin.clone()));
+        shared.push(("Access-Control-Expose-Headers", "Content-Range".to_owned()));
+    }
+    let plain = |out: &mut TcpStream, status: &str, extra: &[(&str, String)]| {
+        respond(out, status, &[&shared, extra].concat(), 0, close, stall)
+    };
+    if asker == Asker::Refused {
+        return plain(out, "403 Forbidden", &[]);
+    }
     if method != "GET" && method != "HEAD" {
         return plain(
             out,
@@ -469,6 +494,7 @@ fn answer(
             );
         }
     };
+    fields.extend(shared.iter().cloned());
     respond(out, status, &fields, length, close, stall)?;
     if method == "HEAD" {
         return Ok(());

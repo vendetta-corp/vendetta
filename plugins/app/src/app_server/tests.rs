@@ -73,6 +73,7 @@ fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixtu
         apns: None,
         web_push: Default::default(),
         web: Some(web),
+        web_address: Some("https://web.example.invalid".into()),
     };
     let options = Options {
         directory: state.clone(),

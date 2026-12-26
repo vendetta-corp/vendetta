@@ -306,6 +306,22 @@ own paired device. It keeps unsent attachments and voice notes, the most recentl
 256 MiB of downloaded files, and played videos and audio up to 1 GiB, and asks the
 browser not to evict them.
 
+A computer takes browser pages from its own addresses, its coordinator's, and
+`[plugins.app] web_address`, and refuses any other website. For a web app served at an address of its
+own, set it in `coordinator.toml`, for the coordinator's app and for every worker's:
+
+```toml
+# coordinator.toml
+[plugins.app]
+web_address = "https://vendetta.example.ts.net"
+
+[[shared]]
+settings.plugins.app.web_address = "https://vendetta.example.ts.net"
+```
+
+`vendetta people update` gives it to each person too. Behind a proxy that sends no
+`X-Forwarded-Proto` (Tailscale and Caddy do), open the web client at `public_url`.
+
 With no chat open it shows **Home**: a line for what waits on you (project files to trust,
 schedules paused for your check), a card for each question and approval to answer in place, the replies you
 have not read, then what runs next, what is due today, and your plan's usage; with nothing waiting
