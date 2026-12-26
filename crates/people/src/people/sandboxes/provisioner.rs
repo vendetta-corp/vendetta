@@ -933,7 +933,7 @@ pub(crate) fn build_args(claude: Option<&str>, proxy: super::ProxyMode) -> Vec<(
                 format!("http://{}", crate::claude_proxy::FORWARD),
             ),
             (
-                "CLAUDE_PROXY_TOKEN".into(),
+                "CLAUDE_PROXY_PLACEHOLDER".into(),
                 crate::claude_proxy::TOKEN_MODE_TOKEN.into(),
             ),
         ]);
@@ -1226,6 +1226,11 @@ mod tests {
         assert!(args.contains(&("CLAUDE_PROXY".into(), "token".into())));
         assert!(args.contains(&("CLAUDE_PROXY_BASE".into(), "http://127.0.0.1:47111".into())));
         assert!(build_args(None, super::super::ProxyMode::Socket).is_empty());
+        // Each is an argument the Dockerfile takes: a build ignores another.
+        let dockerfile = include_str!("../../../../../integrations/sandbox/Dockerfile");
+        for (name, _) in &args {
+            assert!(dockerfile.contains(&format!("\nARG {name}=")), "{name}");
+        }
     }
 
     #[test]

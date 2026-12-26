@@ -1,13 +1,13 @@
 //! Read receipts for the owner's prompts. The worker tracks what became of
 //! each prompt it accepted (waiting, read, dropped); the router remembers which
-//! owner message each one was, in memory only, ids and no text, and hands each
-//! change to its transport once. A dropped prompt is never sent again: the
-//! owner is told, and may.
+//! owner message each one was, ids and no text, saved so that a restart follows
+//! on, and hands each change to its transport once. A dropped prompt is never
+//! sent again: the owner is told, and may.
 
 use super::{AgentState, Capability, Incoming, Pending, Router};
 use crate::app_wire::Receipt;
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -47,8 +47,65 @@ struct Tracked {
     destination: Destination,
     message: String,
     sent: u64,
+    /// It shows as waiting; not yet, for one a restart brought back.
+    shown: bool,
     /// Cancel is offered on its owner message.
     cancellable: bool,
+}
+
+/// A waiting prompt as the state file keeps it, oldest first.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Followed {
+    prompt: String,
+    destination: Destination,
+    message: String,
+}
+
+impl Receipts {
+    /// Follows on what `state` kept, but for a deleted chat's.
+    pub(super) fn restored(state: &super::State) -> Self {
+        let mut receipts = Self::default();
+        for kept in state.waiting.iter().rev().take(MAX_TRACKED).rev() {
+            let gone = state.topics.iter().any(|topic| {
+                topic.deleted && topic.destination.as_ref() == Some(&kept.destination)
+            });
+            if gone {
+                continue;
+            }
+            receipts.sent += 1;
+            receipts.tracked.insert(
+                kept.prompt.clone(),
+                Tracked {
+                    destination: kept.destination.clone(),
+                    message: kept.message.clone(),
+                    sent: receipts.sent,
+                    shown: false,
+                    cancellable: false,
+                },
+            );
+        }
+        receipts.due = !receipts.tracked.is_empty();
+        receipts
+    }
+
+    /// Follows on what waits in chats whose destination changed.
+    pub(super) fn move_chats(&mut self, moved: impl Fn(&mut Destination)) {
+        for tracked in self.tracked.values_mut() {
+            moved(&mut tracked.destination);
+        }
+    }
+
+    fn followed(&self) -> Vec<Followed> {
+        let mut tracked: Vec<_> = self.tracked.iter().collect();
+        tracked.sort_by_key(|(_, tracked)| tracked.sent);
+        let followed = tracked.into_iter().map(|(prompt, tracked)| Followed {
+            prompt: prompt.clone(),
+            destination: tracked.destination.clone(),
+            message: tracked.message.clone(),
+        });
+        followed.collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,10 +209,49 @@ fn not_withdrawn(reason: &str) -> &'static str {
     }
 }
 
+/// What Cancel says of a waiting message nothing here follows any more.
+const LOST_TRACK: &str = "Vendetta no longer knows what became of this message, so it can't cancel it. It may still be delivered: check the chat before sending again.";
+
+/// What a chat says of `count` messages that were waiting when their worker
+/// forgot them.
+fn unknown_fate(count: usize) -> String {
+    let what = match count {
+        1 => "a message that was waiting for the agent".to_owned(),
+        _ => format!("{count} messages that were waiting for the agent"),
+    };
+    let it = if count == 1 { "It" } else { "They" };
+    format!(
+        "Vendetta no longer knows what became of {what}. {it} may still be delivered: check the chat before sending again."
+    )
+}
+
 /// How long this person's display name is kept before it is read again.
 const ME_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Router {
+    /// Saves which prompts are followed, for a restart.
+    fn keep_followed(&mut self) {
+        self.state.waiting = self.receipts.followed();
+        let _ = self.save();
+    }
+
+    /// Whether the owner's message is being sent, goes right after one that is,
+    /// or is held as a resumed agent's first prompt, which `cancel_held` leaves.
+    fn on_its_way(&self, destination: &Destination, message: &str) -> bool {
+        let at = |update: &Incoming| {
+            update.destination == *destination && update.message_id.as_deref() == Some(message)
+        };
+        let sending = self.sending.iter().map(|send| (&send.update, &send.held));
+        let spoken = self.spoken.iter().map(|send| (&send.update, &send.held));
+        sending
+            .chain(spoken)
+            .any(|(update, held)| at(update) || held.iter().any(at))
+            || self
+                .held_prompts
+                .values()
+                .any(|held| held.updates.iter().any(at))
+    }
+
     /// The worker's id of the prompt the owner's message holds, while it waits.
     pub(super) fn waiting_prompt(&self, destination: &Destination, message: &str) -> Option<&str> {
         self.receipts
@@ -176,7 +272,10 @@ impl Router {
             .waiting_prompt(&update.destination, &callback.message_id)
             .map(str::to_owned)
         else {
-            self.callback_refusal(update, "That message is no longer waiting.");
+            self.callback_refusal(
+                update,
+                "Vendetta isn't following that message in the agent's queue, so it can't send it sooner. If it still shows as queued, it may still be delivered.",
+            );
             return Ok(());
         };
         let Some(index) = self.state.topics.iter().position(|topic| {
@@ -273,12 +372,30 @@ impl Router {
             .waiting_prompt(&update.destination, &message)
             .map(str::to_owned)
         else {
-            self.callback_notice(update, "That message is no longer waiting.");
+            if self.on_its_way(&update.destination, &message) {
+                self.callback_notice(
+                    update,
+                    "It is on its way to the agent, so Vendetta can't take it back.",
+                );
+                return Ok(());
+            }
+            // Nothing would ever settle it: it stops waiting here.
+            let waited = self
+                .effect()?
+                .input_delivery(&update.destination, &message, None)
+                .unwrap_or(false);
+            let why = if waited {
+                LOST_TRACK
+            } else {
+                "That message is no longer waiting."
+            };
+            self.callback_notice(update, why);
             return Ok(());
         };
         match self.call("cancel_prompt", json!({"prompt": prompt})) {
             Ok(reply) if reply["cancelled"] == true => {
                 self.receipts.tracked.remove(&prompt);
+                self.keep_followed();
                 let _ = self.effect()?.input_delivery(
                     &update.destination,
                     &message,
@@ -345,17 +462,19 @@ impl Router {
                 destination: destination.clone(),
                 message: message.to_owned(),
                 sent: self.receipts.sent,
+                shown: true,
                 cancellable: false,
             },
         );
+        self.keep_followed();
         // It may have been read before this router followed it.
         self.receipts.due = true;
     }
 
     /// Rereads the prompts followed after a worker reports a change and shows
     /// each waiting prompt's fate once. A prompt no longer listed (its worker
-    /// restarted) reads unknown, never read; one whose worker did not answer
-    /// waits on. A dropped one is marked on the owner's message; a transport
+    /// restarted) reads unknown, never read, and its chat says so; one whose
+    /// worker did not answer waits on. A dropped one is marked on the owner's message; a transport
     /// that shows no delivery says so in its chat instead. A failed read is
     /// retried on the next tick; a display never is.
     pub(super) fn deliver_receipts(&mut self) {
@@ -390,6 +509,30 @@ impl Router {
             .iter()
             .filter_map(|listed| Some((listed.prompt.as_str(), listed.delivery?)))
             .collect();
+        // One a restart brought back shows as waiting again.
+        let back: Vec<String> = self
+            .receipts
+            .tracked
+            .iter()
+            .filter(|(prompt, tracked)| {
+                !tracked.shown
+                    && (unanswered.contains(*prompt)
+                        || deliveries.get(prompt.as_str()) == Some(&Receipt::Waiting))
+            })
+            .map(|(prompt, _)| prompt.clone())
+            .collect();
+        for prompt in back {
+            if self.commit_or_skip()
+                && let Some(tracked) = self.receipts.tracked.get_mut(&prompt)
+            {
+                tracked.shown = true;
+                let _ = self.transport.unrecorded().input_delivery(
+                    &tracked.destination,
+                    &tracked.message,
+                    Some(Receipt::Waiting),
+                );
+            }
+        }
         // Cancel goes on each waiting one the worker can still keep from its agent.
         for listed in listed
             .iter()
@@ -420,11 +563,20 @@ impl Router {
                 delivery => Some((tracked.sent, prompt.clone(), delivery.copied())),
             })
             .collect();
+        if settled.is_empty() {
+            return;
+        }
         settled.sort_by_key(|(sent, _, _)| *sent);
-        for (_, prompt, delivery) in settled {
-            let Some(tracked) = self.receipts.tracked.remove(&prompt) else {
-                continue;
-            };
+        let settled: Vec<(Tracked, Option<Receipt>)> = settled
+            .into_iter()
+            .filter_map(|(_, prompt, delivery)| {
+                Some((self.receipts.tracked.remove(&prompt)?, delivery))
+            })
+            .collect();
+        self.keep_followed();
+        // The chats that showed one waiting whose fate nobody knows, and how many.
+        let mut unknown: Vec<(Destination, usize)> = Vec::new();
+        for (tracked, delivery) in settled {
             let shown = self.commit_or_skip()
                 && self
                     .transport
@@ -441,6 +593,18 @@ impl Router {
                 }
                 let _ = self.notice(&tracked.destination, DROPPED);
             }
+            if delivery.is_none() && shown {
+                match unknown
+                    .iter_mut()
+                    .find(|(to, _)| *to == tracked.destination)
+                {
+                    Some((_, count)) => *count += 1,
+                    None => unknown.push((tracked.destination, 1)),
+                }
+            }
+        }
+        for (destination, count) in unknown {
+            let _ = self.notice(&destination, &unknown_fate(count));
         }
     }
 

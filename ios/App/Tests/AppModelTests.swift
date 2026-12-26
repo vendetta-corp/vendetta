@@ -2339,6 +2339,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(MockSocket.asked.held.isEmpty)
     }
 
+    /// Vendetta restarted while messages waited (issue 879): one it still follows by its ID stays
+    /// queued, with Cancel; one nobody follows counts no more, and never shows as read.
+    func testARestartLeavesQueuedOnlyWhatStillWaits() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let socket = try XCTUnwrap(connection(of: model))
+        let ids = ["8790000000000000001", "8790000000000000002"]
+        let queued = { ids.filter { id in model.feed("t-coach").cards?.cards.contains { $0.id == id } == true } }
+        for id in ids {
+            let message: JSON = [
+                "id": .string(id), "topic": "t-coach", "from": "owner", "ts": .number(MockSocket.base), "kind": "text",
+                "format": "plain", "text": .string("waits \(id)"), "outcome": "accepted", "receipt": "waiting", "cancellable": true,
+            ]
+            socket.event(["type": "message", "message": message])
+        }
+        let both = await wait { queued() == ids }
+        XCTAssertTrue(both)
+        guard case .object(var snapshot) = socket.snapshot() else { return XCTFail("a snapshot") }
+        snapshot["epoch"] = "restarted"
+        snapshot["waiting"] = [["topic": "t-coach", "id": .string(ids[0]), "receipt": "waiting", "cancellable": true]]
+        socket.push(.object(snapshot))
+        let one = await wait { queued() == [ids[0]] }
+        XCTAssertTrue(one)
+        XCTAssertTrue(model.canCancel(try XCTUnwrap(model.state.find("t-coach", id: ids[0]))))
+        let forgotten = try XCTUnwrap(model.state.find("t-coach", id: ids[1]), "it stays in the chat")
+        XCTAssertNil(forgotten.receipt)
+        XCTAssertFalse(model.canCancel(forgotten))
+        // A press from a card still on screen: nobody follows the other either, and its card goes.
+        socket.event(["type": "buttons_cleared", "topic": "t-coach", "id": .string(ids[0])])
+        let none = await wait { queued().isEmpty }
+        XCTAssertTrue(none)
+        XCTAssertNil(model.state.find("t-coach", id: ids[0])?.receipt)
+    }
+
     /// Send now on a prompt waiting mid-turn presses `n:now` on it: the turn
     /// stops, and the prompt goes as the next turn.
     func testSendNowStopsTheTurnSoAWaitingPromptGoesNext() async throws {

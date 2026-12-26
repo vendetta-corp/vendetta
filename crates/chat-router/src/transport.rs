@@ -952,7 +952,8 @@ pub trait Transport: Send {
         anyhow::bail!("Rejection reasons are not supported by this transport")
     }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
-    /// it with `None`; false when the transport shows none. Best effort, never replayed.
+    /// it with `None`; false when the transport shows none, and for `None` on
+    /// a message it shows as settled. Best effort, never replayed.
     fn input_delivery(
         &mut self,
         _destination: &Destination,

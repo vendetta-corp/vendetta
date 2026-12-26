@@ -4102,7 +4102,7 @@ vendetta coordinator releases [OPTIONS]
 
 ### `vendetta coordinator rollout`
 
-Update the coordinator, then every enrolled worker together, to REVISION, all rolled back if any is not healthy; without REVISION, the last rollout
+Update the coordinator, then every worker but made hosts together, to REVISION, all rolled back if any is not healthy; without REVISION, the last rollout
 
 ```text
 vendetta coordinator rollout [OPTIONS] [REVISION]

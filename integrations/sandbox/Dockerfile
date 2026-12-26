@@ -29,7 +29,7 @@ COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-term
 FROM quay.io/fedora/fedora-bootc:45 AS sandbox
 ARG UID=1000
 ARG GID=1000
-ARG CLAUDE_VERSION=2.1.337
+ARG CLAUDE_VERSION=2.1.356
 # omp, pinned by version and checksum, per architecture.
 ARG OMP_VERSION=18.12.6
 ARG OMP_SHA256_AMD64=85d9daf3a05fc76e8cd425ae1904eb576af8d21cc85fcf4690742626e07ccfa4

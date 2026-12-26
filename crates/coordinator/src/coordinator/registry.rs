@@ -16,7 +16,8 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, Worker, WorkerState, valid_worker_id,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker, WorkerState,
+        valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -141,6 +142,8 @@ pub struct Registry {
     /// Linked workers: the link session that holds each.
     live: Mutex<HashMap<String, u64>>,
     next_session: AtomicU64,
+    /// The link protocol each worker last linked with, since this coordinator started.
+    spoken: Mutex<HashMap<String, u32>>,
     /// When each worker's last link ended, since this coordinator started.
     gone: Mutex<HashMap<String, i64>>,
     /// When each linked worker's link began.
@@ -164,6 +167,7 @@ impl Registry {
             former: Mutex::new(file.former),
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
+            spoken: Mutex::default(),
             gone: Mutex::default(),
             linked_at: Mutex::default(),
             opened_ms: now_ms(),
@@ -463,6 +467,10 @@ impl Registry {
         self.save(&records)?;
         drop(records);
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
+        self.spoken
+            .lock()
+            .unwrap()
+            .insert(hello.worker_id.clone(), hello.protocol);
         // A newer link of the same worker replaces the older, which then ends.
         self.live
             .lock()
@@ -535,6 +543,32 @@ impl Registry {
         made.map(|record| record.id.clone()).collect()
     }
 
+    /// The hosts workers made, for a rollout to leave out; `before` is what it
+    /// knew of them, kept across the coordinator's restart.
+    pub(super) fn left_out(&self, before: &[RolloutLeftOut]) -> Vec<RolloutLeftOut> {
+        let spoken = self.spoken.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        let made = records.iter().filter(|record| record.made());
+        made.map(|record| {
+            let link_protocol = spoken.get(&record.id).copied().unwrap_or_else(|| {
+                let known = before.iter().find(|host| host.id == record.id);
+                known.map_or(LINK_PROTOCOL, |host| host.link_protocol)
+            });
+            let maker = records
+                .iter()
+                .find(|maker| Some(&maker.id) == record.provisioned_by.as_ref());
+            RolloutLeftOut {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                made_by: maker.map(|maker| maker.name.clone()),
+                run: record.run.is_some(),
+                link_protocol,
+                cut_off: link_protocol < LINK_PROTOCOL_MIN,
+            }
+        })
+        .collect()
+    }
+
     /// Refuses `what` for worker `id` when it runs on a host another worker
     /// made: such a worker is never sealed a synced credential, granted a
     /// lease, nor makes hosts itself.
@@ -602,6 +636,7 @@ impl Registry {
         self.save(&records)?;
         drop(records);
         self.live.lock().unwrap().remove(id);
+        self.spoken.lock().unwrap().remove(id);
         self.changed();
         Ok(true)
     }
