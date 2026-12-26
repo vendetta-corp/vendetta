@@ -82,18 +82,21 @@ export function DeclaredMark({ declared, untitled }: Untitled & { declared?: Dec
   );
 }
 
-type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral">;
+type Marked = Pick<Topic, "muted" | "declared" | "kept" | "ephemeral" | "start">;
 
-/** A declared agent's failed start and why, as its row's warning says it; none where it did not fail. */
-export const failedStart = (declared?: Declared): string | undefined => (declared?.failed ? `Failed to start: ${reasonText(declared.failed)}` : undefined);
+/** A declared agent's failed start and why, as its row's warning says it; none where it did not fail, or starts again. */
+export const failedStart = (topic?: Pick<Topic, "declared" | "start">): string | undefined => (topic?.declared?.failed && !topic.start ? `Failed to start: ${reasonText(topic.declared.failed)}` : undefined);
 
 /** What a chat's marks mean, for a tooltip where something lies over them: each on a line of its own. */
-export const marksSay = (topic: Marked): string[] => [
-  ...(topic.declared?.failed ? [failedStart(topic.declared)!] : []),
-  ...(topic.muted ? [MARK_SAYS.muted] : []),
-  ...(topic.declared ? [MARK_SAYS.declared] : []),
-  ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
-];
+export function marksSay(topic: Marked): string[] {
+  const failed = failedStart(topic);
+  return [
+    ...(failed ? [failed] : []),
+    ...(topic.muted ? [MARK_SAYS.muted] : []),
+    ...(topic.declared ? [MARK_SAYS.declared] : []),
+    ...(topic.kept ? [MARK_SAYS.kept] : topic.ephemeral ? [MARK_SAYS.ephemeral] : []),
+  ];
+}
 
 /**
  * What stays true of a chat, on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral.

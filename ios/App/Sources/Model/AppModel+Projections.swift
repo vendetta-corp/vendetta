@@ -158,9 +158,10 @@ extension AppModel {
             facts.muting = muting.contains(id)
             facts.keeping = keeping.contains(id)
             facts.teamUpdating = teamUpdating.contains(id)
-            // The chat's header: what is on its way and a failed start alone.
+            // The chat's header: what is on its way and a failed start alone, until it starts again.
             var header = facts
             header.header = true
+            if header.starting { header.failed = nil }
             header.starting = false
             header.unread = 0
             if headerFacts[id] != header {

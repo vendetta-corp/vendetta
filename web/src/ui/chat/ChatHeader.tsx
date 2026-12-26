@@ -73,7 +73,7 @@ export function ChatHeader({
     if (refocus) title.current?.focus({ preventScroll: true });
   }, []);
 
-  const failed = failedStart(info?.declared);
+  const failed = failedStart(info);
 
   return (
     <header className="chat__head">

@@ -338,7 +338,8 @@ final class ScreenRowTests: XCTestCase {
     /// A declared agent's failed start is a warning on its row and in its chat's header.
     func testAFailedStartWarnsOnItsRowAndInItsHeader() async throws {
         func header(_ model: AppModel) -> CGFloat {
-            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead", width: nil) {}.environment(model).fixedSize())
+            // Longer than the place and mark under it, so the warning alone widens it.
+            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead with a name longer than its place", width: nil) {}.environment(model).fixedSize())
                 .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
         }
         let started = await synced()
@@ -350,6 +351,14 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(failed.feed("t-store").look.mark, .failed("Failed to start: kept exiting"))
         XCTAssertEqual(failed.feed("t-store").headMark, .failed("Failed to start: kept exiting"))
         XCTAssertGreaterThan(header(failed), header(started) + 10)
+        // Started again, its row shows the start, and its header no longer warns.
+        let told = try XCTUnwrap(MockSocket().snapshot()["topics"].array?.first { $0["id"].string == "t-store" })
+        guard case .object(var again) = told else { return XCTFail("the chat is no object") }
+        again["start"] = ["phase": "launching", "since_ms": .number(MockSocket.base)]
+        failed.change { $0.applying(["type": "topic", "seq": .number(Double($0.seq + 1)), "topic": .object(again)]).changes }
+        for _ in 0..<80 where failed.feed("t-store").headMark != nil { try await Task.sleep(nanoseconds: 25_000_000) }
+        XCTAssertNil(failed.feed("t-store").headMark)
+        XCTAssertEqual(failed.feed("t-store").look.mark, .start)
     }
 
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.

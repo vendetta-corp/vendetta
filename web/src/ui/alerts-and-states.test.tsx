@@ -2,6 +2,7 @@
 // Where a reply shows in the chat's scroll, a card's height until Show more, a timer's size as it
 // ticks, and an alarm that rings only once: e2e/alerts-and-states.spec.ts.
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { failedStart, marksSay } from "./common";
 import { type Opened, all, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, strip, waitFor, within, showHistory } from "../test/app";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
@@ -258,6 +259,15 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   expect(within(chatHead("Ledger tests")).getByLabelText(warning)).toBeInTheDocument();
   await waitFor(() => expect(within(row("Ledger tests")).getByLabelText(warning)).toBeInTheDocument());
   expect(tooltip("Ledger tests")).toEqual([warning, "Muted: no notifications but its alerts", "Declared in the project's vendetta.toml: never deleted automatically"]);
+});
+
+test("a declared agent's failed start stops warning in the header once it starts again", () => {
+  const declared = { folder: "/home/demo/billing", id: "tests", paused: false, idle_stopped: false, failed: "crash_loop" };
+  const start = { phase: "launching", since_ms: 0 } as const;
+  expect(failedStart({ declared })).toBe("Failed to start: kept exiting");
+  expect(failedStart({ declared, start })).toBeUndefined();
+  expect(marksSay({ kept: false, muted: false, ephemeral: false, declared })).toHaveLength(2);
+  expect(marksSay({ kept: false, muted: false, ephemeral: false, declared, start })).toEqual(["Declared in the project's vendetta.toml: never deleted automatically"]);
 });
 
 test("on a phone the declared, kept and ephemeral marks go under the name, which keeps its bell", async () => {
