@@ -750,6 +750,9 @@ jq -r "$2" {root}/$file
         mac, other, result = ('build / mac 1/2', 'cancelled', short), ('nightly / web', 'success', ''), ('result', 'failure', '')
         check('a run red only for want of a runner asks again', asked(mac, other, ('gate / rust', 'cancelled', short), ('gate / gate', 'failure', ''), result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
         check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
+        check("nor one whose gate failed", asked(mac, ('gate / rust', 'failure', ''), ('gate / gate', 'failure', ''), result) == '')
+        for name in ('gate / gate', 'result'):
+            check(f'one whose {name} had no runner asks', asked(other, (name, 'cancelled', short)) != '')
         check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
         check('not one a newer run that ended follows', asked(mac, result, newest=8) == '')
         for status in ('pending', 'in_progress'):
