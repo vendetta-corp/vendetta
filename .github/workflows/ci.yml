@@ -190,12 +190,11 @@ jobs:
             --exclude vendetta-dictation-hyprland \
             --exclude vendetta-hud-kitty \
             --exclude vendetta-provision-fake
-      # Apart from the tests, whose steps have limits of their own: each as its step builds it.
+      # Apart from the tests, whose steps have limits of their own. The three packages in one build, here and
+      # in those steps: each by itself has other features, and builds the crates they share again.
       - name: Build the tests
         run: |
-          cargo test --locked --no-run -p vendetta-transcription
-          cargo test --locked --no-run -p vendetta-protocol-rt
-          cargo test --locked --no-run -p vendetta-base
+          cargo test --locked --no-run -p vendetta-transcription -p vendetta-protocol-rt -p vendetta-base
       # The runner has no ffmpeg, and Homebrew builds it from source on Intel, for longer than all the rest.
       - name: ffmpeg
         timeout-minutes: 5
@@ -211,14 +210,15 @@ jobs:
       - name: Audio decoding
         timeout-minutes: 10
         run: |
-          cargo test --locked -p vendetta-transcription audio:: -- --include-ignored --skip ffmpeg_cuts_twenty_minutes
+          cargo test --locked -p vendetta-transcription -p vendetta-protocol-rt -p vendetta-base \
+            audio:: -- --include-ignored --skip ffmpeg_cuts_twenty_minutes
       # What only macOS can tell: a send there blocks but for a flag its headers don't name.
       # A regression hangs, so the step has a limit of its own.
       - name: Sends that must not wait
         timeout-minutes: 10
         run: |
-          cargo test --locked -p vendetta-protocol-rt bounded::
-          cargo test --locked -p vendetta-base conduit::
+          cargo test --locked -p vendetta-transcription -p vendetta-protocol-rt -p vendetta-base \
+            -- bounded:: conduit::
 
   dictation-macos:
     needs: plan
