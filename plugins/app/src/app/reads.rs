@@ -222,11 +222,12 @@ pub(super) fn quiet_turn_skip(state: &State, message: &wire::Message) -> Option<
 
 /// Queue a push notification for an agent message when no device is looking.
 pub(super) fn notify(state: &mut State, message: &wire::Message) {
-    notify_alerting(state, message, false);
+    notify_as(state, message, false, false);
 }
 
-/// [`notify`], `alerting` for an approval, which sounds even in a muted chat.
-pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerting: bool) {
+/// [`notify`], `alerting` for an approval, which sounds even in a muted chat,
+/// and `flagged` for a reply its agent flagged for the owner, which rings.
+pub(super) fn notify_as(state: &mut State, message: &wire::Message, alerting: bool, flagged: bool) {
     if state.push.is_empty() {
         return;
     }
@@ -312,6 +313,7 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
         topic,
         fleet_key,
         question,
+        flagged,
         badge,
         sound: message.alert,
         except,
@@ -381,6 +383,7 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         topic,
         fleet_key,
         question: false,
+        flagged: false,
         badge: state.unread(),
         sound: None,
         except,

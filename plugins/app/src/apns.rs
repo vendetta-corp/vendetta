@@ -105,6 +105,8 @@ pub(crate) struct Notice {
     /// on another endpoint, whose `topic` ids differ, opens the chat by it.
     pub fleet_key: Option<String>,
     pub question: bool,
+    /// A reply its agent flagged for the owner (`vendetta agent notify`).
+    pub flagged: bool,
     pub badge: usize,
     /// An agent's alert plays its own sound, time-sensitive.
     pub sound: Option<crate::app_wire::AlertSound>,
@@ -144,6 +146,7 @@ impl Notice {
             topic: None,
             fleet_key: None,
             question: false,
+            flagged: false,
             badge,
             sound: None,
             except: Vec::new(),
@@ -153,6 +156,13 @@ impl Notice {
             clear,
             quiet: false,
         }
+    }
+
+    /// Only what needs the owner rings: a question, an approval, a secret
+    /// request (all `question`), a mention, a flagged reply, or an alert. Any
+    /// other reply arrives silently.
+    pub(crate) fn rings(&self) -> bool {
+        self.question || self.flagged || self.mention.is_some() || self.sound.is_some()
     }
 
     pub(crate) fn is_clear(&self) -> bool {
@@ -450,9 +460,7 @@ pub(crate) fn payload(settings: &ApnsSettings, notice: &Notice) -> String {
         "badge": notice.badge,
         "thread-id": notice.topic.clone().unwrap_or_else(|| "root".into()),
     });
-    // Only what needs the owner rings: a question, an approval, a secret request
-    // (all `question`), a mention, or an alert's own sound. A reply arrives silently.
-    if notice.question || notice.mention.is_some() {
+    if notice.rings() {
         aps["sound"] = json!("default");
     }
     if notice.question {
@@ -701,6 +709,7 @@ mod tests {
                 topic: None,
                 fleet_key: None,
                 question: false,
+                flagged: false,
                 badge: 1,
                 sound: None,
                 except: Vec::new(),
@@ -898,6 +907,7 @@ mod tests {
             topic: Some("t1".into()),
             fleet_key: None,
             question: true,
+            flagged: false,
             badge: 3,
             sound: None,
             except: Vec::new(),
@@ -956,6 +966,7 @@ mod tests {
             topic: Some("t1".into()),
             fleet_key: None,
             question,
+            flagged: false,
             badge: 1,
             sound: None,
             except: Vec::new(),
@@ -973,6 +984,11 @@ mod tests {
         assert_eq!(sound(&notice(true, None)), Some(json!("default")));
         assert_eq!(sound(&notice(false, Some("Ana"))), Some(json!("default")));
         assert_eq!(sound(&notice(false, None)), None, "a reply is silent");
+        let flagged = Notice {
+            flagged: true,
+            ..notice(false, None)
+        };
+        assert_eq!(sound(&flagged), Some(json!("default")));
     }
 
     #[test]
@@ -999,6 +1015,7 @@ mod tests {
                 topic: Some("t1".into()),
                 fleet_key: None,
                 question: false,
+                flagged: false,
                 badge: 1,
                 sound: Some(sound),
                 except: Vec::new(),
@@ -1022,6 +1039,7 @@ mod tests {
             topic: None,
             fleet_key: None,
             question: false,
+            flagged: false,
             badge: 1,
             sound: Some(crate::app_wire::AlertSound::Bell),
             except: Vec::new(),

@@ -31,6 +31,8 @@ struct Quiet {
     ended_seen_ms: i64,
     /// One for each quiet prompt sent for it.
     marks: Vec<Mark>,
+    /// The agent flagged it while it ran: quiet no more, its reply rings.
+    flagged: bool,
     /// The quiet turn this one was marked after, over or still open: listed
     /// until this one runs, and back if this one's prompts do not go out.
     last: Option<Box<Quiet>>,
@@ -46,6 +48,7 @@ impl Quiet {
             started_ms: None,
             ended_seen_ms: 0,
             marks: Vec::new(),
+            flagged: false,
             last: None,
         }
     }
@@ -79,8 +82,10 @@ impl Quiet {
         if let Some(last) = self.last.take() {
             let marks = std::mem::take(&mut self.marks);
             let sent_ms = self.sent_ms;
+            let flagged = self.flagged;
             *self = *last;
             self.sent_ms = sent_ms;
+            self.flagged |= flagged;
             self.marks.extend(marks);
         }
     }
@@ -132,7 +137,8 @@ pub fn begin_scheduled_quiet(agent: &str, now_ms: i64, schedule: &str) {
 fn begin(manager: &str, now_ms: i64, mark: Mark) {
     quiet_turns(|quiet| {
         let mut next = Quiet::new(now_ms);
-        if let Some(mut turn) = quiet.remove(manager) {
+        // A flagged turn is quiet no more: nothing of it to keep.
+        if let Some(mut turn) = quiet.remove(manager).filter(|turn| !turn.flagged) {
             if turn.ran || turn.ended {
                 next.last = (!turn.over(now_ms)).then(|| Box::new(turn));
             } else {
@@ -148,9 +154,13 @@ fn begin(manager: &str, now_ms: i64, mark: Mark) {
 }
 
 /// Someone prompted `agent`: its turn is no quiet one, unless the prompt is
-/// the one of the quiet schedule `by_schedule` that started the turn.
+/// the one of the quiet schedule `by_schedule` that started the turn. A turn
+/// flagged and still running stays flagged.
 pub fn prompted(agent: &str, by_schedule: Option<&str>) {
     quiet_turns(|quiet| {
+        let flagged = quiet
+            .get(agent)
+            .is_some_and(|turn| turn.flagged && !turn.ended);
         let own = by_schedule.is_some_and(|sender| {
             let mark = Mark::Schedule(sender.to_owned());
             quiet.get(agent).is_some_and(|turn| {
@@ -161,7 +171,7 @@ pub fn prompted(agent: &str, by_schedule: Option<&str>) {
                         .is_some_and(|last| last.marks.contains(&mark))
             })
         });
-        if !own {
+        if !own && !flagged {
             quiet.remove(agent);
         }
     });
@@ -213,16 +223,21 @@ pub fn quiet(agent: &str, now_ms: i64) -> bool {
             quiet.remove(agent);
             false
         }
-        turn => turn.is_some(),
+        turn => turn.is_some_and(|turn| !turn.flagged),
     })
 }
 
+/// Whether `agent` flagged its current or latest turn for the owner.
+fn flagged(agent: &str) -> bool {
+    quiet_turns(|quiet| quiet.get(agent).is_some_and(|turn| turn.flagged))
+}
+
 /// Flags the caller's quiet turn as needing the owner, while it runs: its
-/// reply alerts as any does. False when no quiet turn of `agent` runs.
+/// reply alerts, and rings. False when no quiet turn of `agent` runs.
 pub fn flag(agent: &str) -> bool {
-    quiet_turns(|quiet| match quiet.get(agent) {
+    quiet_turns(|quiet| match quiet.get_mut(agent) {
         Some(turn) if !turn.ended => {
-            quiet.remove(agent);
+            turn.flagged = true;
             true
         }
         _ => false,
@@ -238,7 +253,8 @@ fn paused(agent: &serde_json::Value) -> bool {
 
 /// Follows each quiet turn through a full `list_agents` listing, and marks
 /// every entry `quiet`: true from the update's sending until the agent's next
-/// turn starts, unless flagged or prompted by another.
+/// turn starts, unless flagged or prompted by another; `flagged` instead, as
+/// long, once flagged.
 pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
     quiet_turns(|quiet| {
         let listed: std::collections::HashSet<&str> = agents
@@ -350,6 +366,9 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
         let scheduled = |turn: &Quiet| turn.last.as_deref().unwrap_or(turn).by_schedule();
         if quiet && quiet_turns(|turns| turns.get(&key).is_some_and(scheduled)) {
             agent["quiet_schedule"] = serde_json::json!(true);
+        }
+        if !quiet && flagged(&key) {
+            agent["flagged"] = serde_json::json!(true);
         }
     }
 }
