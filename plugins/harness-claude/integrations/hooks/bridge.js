@@ -1284,11 +1284,11 @@ export class NativeBridge {
     this.unknownBeats = this.lost() ? this.unknownBeats + 1 : 0;
     if (this.unknownBeats < UNKNOWN_BEATS) { this.told = null; return; }
     const activity = this.activity;
-    let state;
-    try { state = (await api.session.info())?.state; } catch { /* It does not say. */ }
+    let status;
+    try { status = (await api.session.info())?.state?.status; } catch { /* It does not say. */ }
     if (!this.lost() || this.activity !== activity) return;
-    this.told = { busy: 'running', waiting: 'input' }[state] ?? null;
-    if (state === 'idle') this.state = 'idle';
+    this.told = { busy: 'running', waiting: 'input' }[status] ?? null;
+    if (status === 'idle') this.state = 'idle';
   }
   // The helper keeps the session's command list for Vendetta to read: sent to
   // each new helper or session, then again only when it changes. Reading it

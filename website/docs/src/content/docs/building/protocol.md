@@ -438,7 +438,8 @@ conversation included; an exit it cannot confirm is an error, never retried.
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
-Without `force` it is refused mid-turn, or with a question or approval open. Prompts its
+Without `force` it is refused mid-turn, or with a question or approval open, or while its
+state is unknown unless its transcript and its terminal show it at rest. Prompts its
 bridge still held are withdrawn first and sent again, once, as their senders sent them, once
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,

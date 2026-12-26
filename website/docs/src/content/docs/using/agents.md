@@ -201,6 +201,9 @@ apps. The agent keeps its chat, team, and project.
 restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes
 ```
 
+A Claude agent whose state Vendetta has lost for two minutes is restarted by the worker, with a
+note in its chat, once its last turn is over and its prompt is empty. Messages wait meanwhile.
+
 ## Usage limits
 
 An agent whose turn ended on its provider's usage limit reads *limited*, with when the

@@ -523,7 +523,7 @@ mod tests {
         let mut seen = Seen::default();
         let ms = |time: Duration| i64::try_from(time.as_millis()).unwrap();
         let mut lost = agent("a", "unknown", 5);
-        lost["provider"] = json!("claude");
+        lost["provider"] = json!(vendetta_layers_testing::BRIDGED);
         let after = ms(UNKNOWN_FOR);
         assert_eq!(seen.due(&lost, 0, false), None);
         assert_eq!(seen.due(&lost, after - 1, false), None);

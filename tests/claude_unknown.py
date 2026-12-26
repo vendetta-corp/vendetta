@@ -6,7 +6,8 @@ installed, and a synthetic loopback model. The idle session's Mod is rewritten i
 one that takes up nothing the Mod before it kept, as a reload that loses the state:
 it asks Claude, reads idle in the same process, and takes a prompt. Then one that
 cannot ask either: the session stays unknown, is left alone while its prompt holds
-unsent text, and once cleared is restarted by the worker, its conversation going on.
+unsent text, and once cleared is restarted by the worker, its conversation going on;
+so is one whose Mod goes silent.
 """
 import json
 import os
@@ -25,8 +26,8 @@ from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
-FIRST, ASKED, RESTARTED = (f'SYNTHETIC {name} PROMPT about the owned fixture'
-                           for name in ('FIRST', 'ASKED', 'RESTARTED'))
+FIRST, ASKED, RESTARTED, SILENT = (f'SYNTHETIC {name} PROMPT about the owned fixture'
+                                   for name in ('FIRST', 'ASKED', 'RESTARTED', 'SILENT'))
 UNSENT = 'half a thought'
 TITLE_ASK = 'Write a title of 3 to 6 words'
 # What each prompt's request held, by prompt.
@@ -36,7 +37,7 @@ seen = {}
 def reply(text, request):
     if TITLE_ASK in text:
         return 'Synthetic unknown fixture'
-    newest = max((FIRST, ASKED, RESTARTED), key=text.rfind)
+    newest = max((FIRST, ASKED, RESTARTED, SILENT), key=text.rfind)
     if newest not in text:
         return 'ok'
     seen[newest] = text
@@ -138,6 +139,17 @@ def main():
             ask(RESTARTED)
             assert FIRST in seen[RESTARTED] and ASKED in seen[RESTARTED], 'The restarted session lost its conversation'
             print('PASS a session that stays unknown is restarted by the worker, its conversation going on')
+
+            # A Mod that says nothing any more, not even that it is there.
+            start = '  start(api) {\n    if (this.enabled) return;\n    this.enabled = true;\n'
+            assert source.count(start) == 1, 'The Mod has no start to quiet'
+            bridge.write_text(source.replace(start, start + '    return;\n'))
+            again = wait(lambda: (a := listed()) and a['pid'] != fresh['pid'] and a,
+                         lambda: f'The silent one was not restarted: {listed()}\n{screen()}', timeout=120)
+            assert again['conversation_key'] == before['conversation_key'], (before, again)
+            bridge.write_text(source)
+            ask(SILENT)
+            print('PASS one whose Mod went silent is restarted too')
     finally:
         if rpc is not None:
             rpc.socket.close()

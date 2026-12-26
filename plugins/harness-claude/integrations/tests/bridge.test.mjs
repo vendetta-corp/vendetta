@@ -3810,7 +3810,7 @@ test('a reloaded Mod takes up the idle loop the one before it kept, in the same 
 
 test('a Mod that lost the loop asks Claude: idle takes prompts, busy and waiting only show', async () => {
   let says = 'busy';
-  const api = { session: { info: async () => { if (says instanceof Error) throw says; return { state: says }; } } };
+  const api = { session: { info: async () => { if (says instanceof Error) throw says; return { state: { status: says } }; } } };
   const lost = () => Object.assign(new NativeBridge(), { session: 'session', root: '42:100' });
   const beats = async (bridge, count = 4) => { for (let beat = 0; beat < count; beat++) await bridge.askState(api); };
   const bridge = lost();
@@ -3837,7 +3837,7 @@ test('a Mod that lost the loop asks Claude: idle takes prompts, busy and waiting
   assert.equal(working.state, 'unknown');
   const begins = lost();
   await beats(begins, 3);
-  api.session.info = async () => { begins.activity++; return { state: 'idle' }; };
+  api.session.info = async () => { begins.activity++; return { state: { status: 'idle' } }; };
   await beats(begins, 1);
   assert.equal(begins.state, 'unknown');
 });

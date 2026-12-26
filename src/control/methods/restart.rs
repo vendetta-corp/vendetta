@@ -78,7 +78,7 @@ impl Control {
             ));
         }
         // Unknown to its bridge, what else tells that nothing is open.
-        let unknown = !force && idle_state(&agent, &identity.start).0 == State::Unknown;
+        let unknown = !force && agent.state == State::Unknown;
         if unknown {
             if !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
                 return Ok(refused(id, BUSY));
