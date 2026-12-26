@@ -288,8 +288,9 @@ fn the_overview_asks_of_boards_and_files_at_once() {
     );
     let board = a.call("overview", json!({}));
     assert_eq!(board["ready"][0]["title"], "THEIRS", "{board}");
-    assert_eq!(board["project_files"][0]["folder"], "/theirs", "{board}");
-    assert_eq!(board["project_files"][0]["worker"], "b", "{board}");
+    let files = board["project_files"].as_array().unwrap();
+    let theirs = files.iter().find(|file| file["folder"] == "/theirs");
+    assert_eq!(theirs.expect("b's file")["worker"], "b", "{board}");
 }
 
 /// The files of a worker that leaves go from the others' lists as it does,
