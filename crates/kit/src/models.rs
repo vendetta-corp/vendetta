@@ -587,9 +587,9 @@ impl Message {
             }
             None => None,
         };
-        let reason = message
-            .reason
-            .filter(|_| delivery == Some(Delivery::Rejected));
+        let reason = message.reason.filter(|_| {
+            delivery == Some(Delivery::Rejected) || message.receipt == Some(wire::Receipt::Waiting)
+        });
         let mut shown = Message {
             id: message.id,
             topic: message.topic,

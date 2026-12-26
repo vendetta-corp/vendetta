@@ -756,7 +756,9 @@ pub fn open_with(
                     return Ok(receipt.clone());
                 }
                 if harness.reject_input {
-                    return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
+                    return Ok(
+                        json!({"id":args["id"],"submitted":false,"rejected":true,"reason":"unavailable"}),
+                    );
                 }
                 if let Some(stop) = &harness.stop_after_input {
                     stop.store(true, Ordering::Release);

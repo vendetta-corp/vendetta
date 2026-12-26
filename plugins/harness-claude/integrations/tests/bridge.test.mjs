@@ -123,7 +123,7 @@ test('submit guards are atomic and preserve input on failure', async () => {
     const { bridge, $, calls } = fixture(); let submitted = 0; $.prompt.submit = async () => { submitted++; return { text: 'hello' }; };
     if (guard === 'running' || guard === 'unknown') bridge.state = guard;
     if (guard === 'question') bridge.tools.set('question', { tool: 'AskUserQuestion' });
-    if (guard === 'permission') bridge.tools.set('permission-pending', { tool: 'Bash', checking: true });
+    if (guard === 'permission') bridge.asks.set('permission-open', { shown: true });
     if (guard === 'suspended') bridge.suspended = true;
     await bridge.dispatch($, { id: commandId, session_id: guard === 'stale' ? 'old' : 'session', op: 'submit', text: 'hello', require_idle: true }, bridge.socket);
     assert.equal(submitted, 0); assert.equal(calls.at(-1).body.status, 'rejected');
@@ -757,7 +757,7 @@ test('a root question dialog is input even when drawn with reordered keys after 
   }
 });
 
-test('a prompt entering takes others, and a running tool once its check allows it, without waiting for a heartbeat', { timeout: 2000 }, async () => {
+test('a prompt entering takes others, and a running tool while it is checked, without waiting for a heartbeat', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
   let call;
@@ -774,7 +774,7 @@ test('a prompt entering takes others, and a running tool once its check allows i
     await settle();
     assert.equal(harness.states.at(-1).state, 'running');
     await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-3', input: {} }, async () => {
-      assert.equal(harness.states.at(-1).can_submit, false);
+      assert.equal(harness.states.at(-1).can_submit, true);
       return { decision: 'allow' };
     });
     assert.equal(harness.states.at(-1).state, 'running');
@@ -786,7 +786,7 @@ test('a prompt entering takes others, and a running tool once its check allows i
   }
 });
 
-test('an ask for the person blocks remote input until its call ends, its turn running after', { timeout: 2000 }, async () => {
+test('a dialog for the person blocks remote input until its call ends, its turn running after', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
   let call;
@@ -795,10 +795,12 @@ test('an ask for the person blocks remote input until its call ends, its turn ru
     const e = { tool: 'Bash', tool_use_id: 'tool-2', command: 'true' };
     call = harness.invoke('tool.call', e, () => local.promise);
     await settle();
-    // An ordinary running tool accepts a queued prompt until its permission check asks.
+    // An ordinary running tool accepts a queued prompt until its dialog opens.
     await harness.stateWhere(state => state.state === 'running' && state.can_submit);
     await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {}, approver: 'person' }, async () => ({ decision: 'ask' }));
-    assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false);
+    assert.equal(harness.states.at(-1).can_submit, true);
+    await harness.invoke('classic.PermissionRequest', { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }, async () => ({}));
+    assert.equal((await harness.stateWhere(state => state.state === 'approval')).can_submit, false);
     // Answered in the terminal, the call runs and ends; the model goes on (#225).
     local.resolve({ result: 'ok' });
     await call;
@@ -812,7 +814,7 @@ test('an ask for the person blocks remote input until its call ends, its turn ru
   }
 });
 
-test('a call that runs after its ask, as auto mode reviews it, reads running through the run; a refused one once it ends (#225)', { timeout: 2000 }, async () => {
+test('a call reads running and takes prompts while auto mode reviews it, through its run or refusal (#225, #1056)', { timeout: 2000 }, async () => {
   for (const decision of ['ask', 'deny']) {
     const harness = await nativeHookHarness();
     const local = deferred();
@@ -822,15 +824,15 @@ test('a call that runs after its ask, as auto mode reviews it, reads running thr
       call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, () => local.promise);
       await settle();
       await harness.stateWhere(state => state.state === 'running' && state.can_submit);
+      const before = harness.states.length;
       // Auto mode's check reads as an ask for the person; its classifier decides after.
       await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-4', input: {}, approver: 'person' }, async () => ({ decision }));
-      assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false, decision);
-      if (decision === 'ask') {
-        const before = harness.states.length;
-        await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, async () => ({ text: '' }));
-        const running = await harness.stateWhere(state => harness.states.length > before && state.state === 'running');
-        assert.equal(running.can_submit, true);
-      }
+      // Sent during the review, it is held for the call's result.
+      harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'meanwhile' });
+      assert.equal((await harness.settled.promise).status, 'accepted', decision);
+      assert.deepEqual(harness.store.get('held').value.map(held => held.text), ['meanwhile']);
+      if (decision === 'ask') await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, async () => ({ text: '' }));
+      assert.ok(harness.states.slice(before).every(state => state.state === 'running'), decision);
       local.resolve({ result: decision === 'ask' ? 'built' : 'refused' });
       await call;
       assert.equal(harness.states.at(-1).state, 'running', decision);
@@ -3060,14 +3062,14 @@ test('an interrupt aborts only the running main turn, once, and settles by the a
   for (const setup of [
     () => {},
     bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'AskUserQuestion' }); },
-    bridge => { running(bridge); bridge.tools.set('tool-1', { tool: 'Bash', checking: true }); },
+    bridge => { running(bridge); bridge.asks.set('tool-1', { shown: true }); },
   ]) {
     const { bridge, $, calls } = fixture();
     const aborts = [];
     $.turn = { abort: async args => { aborts.push(args); } };
     setup(bridge);
     await bridge.dispatch($, interrupt, bridge.socket);
-    assert.deepEqual(aborts, [], 'idle, a question, or a permission check aborts nothing');
+    assert.deepEqual(aborts, [], 'idle, a question, or a permission dialog aborts nothing');
     assert.deepEqual(settled(calls), ['rejected']);
   }
 

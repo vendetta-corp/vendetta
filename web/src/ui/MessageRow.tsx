@@ -50,7 +50,7 @@ function ReceiptMark({ message }: { message: Message }) {
     case "waiting":
       return (
         <span className="receipt" title="Vendetta has it; the agent has not read it yet">
-          <Clock size={12} aria-hidden /> Queued
+          <Clock size={12} aria-hidden /> {message.reason ?? "Queued"}
         </span>
       );
     case "read":

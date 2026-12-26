@@ -315,6 +315,14 @@ impl Router {
                 let sentence = format!("{why}. Try again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
             }
+            let chat = self
+                .state
+                .topics
+                .iter()
+                .position(|topic| topic.conversation_key == key && !topic.deleted);
+            if chat.is_some_and(|index| self.unnamed(index)) {
+                return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
+            }
             anyhow::bail!("Selected agent is no longer live");
         };
         ensure!(

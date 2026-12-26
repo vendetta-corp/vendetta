@@ -683,9 +683,8 @@ impl Router {
                 None => {}
             }
             if self.unnamed(index) {
-                return Ok(Err(format!(
-                    "Which worker the agent runs on can't be checked now, so it was not ended. Send {again} again shortly."
-                )));
+                let sentence = self.unnamed_sentence();
+                return Ok(Err(format!("The agent was not ended. {sentence}.")));
             }
             let history = self.call("list_history", json!({"conversation_key": key}))?;
             let recorded = history["entries"].as_array().is_some_and(|entries| {
