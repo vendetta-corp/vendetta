@@ -1014,12 +1014,10 @@ impl Accepting {
         }
         let reach = Reach::now();
         let mut next = now + LOOK;
-        // One that waited out its grace speaks for the rest.
-        if (state.awaiting.iter()).any(|one| now >= one.reserve_at)
-            && reach
-                .link
-                .as_ref()
-                .is_none_or(|link| link.closed() || !link.answers(reserve::FRESH))
+        // One that waited out its grace speaks for the rest; not one waiting
+        // for a login a coordinator in reach has not served yet.
+        if (state.awaiting.iter())
+            .any(|one| now >= one.reserve_at && reach.unreached(&one.target, &one.socket))
         {
             state.set_away(true);
         }
@@ -1119,6 +1117,18 @@ impl Reach {
         }
     }
 
+    /// Whether the coordinator can't be reached for `target`'s `socket`.
+    fn unreached(&self, target: &str, socket: &str) -> bool {
+        self.link.as_ref().is_none_or(|link| {
+            link.closed() || (told_of(target, socket) && self.silent(link, target, socket))
+        })
+    }
+
+    /// Whether the coordinator hangs, asked only where the reserve could serve.
+    fn silent(&self, link: &vendetta_base::link::Link, target: &str, socket: &str) -> bool {
+        self.reserve && reserve::may(target, socket) && !link.answers(reserve::FRESH)
+    }
+
     /// Puts a connection to `target`'s `socket` on the link if the
     /// coordinator takes it, and this worker has the socket `served`.
     fn route(&self, target: &str, socket: &str, stream: UnixStream, served: bool) -> Routed {
@@ -1137,7 +1147,7 @@ impl Reach {
         }
         // A link that is up though the coordinator hangs would keep the request
         // till it is dropped.
-        if self.reserve && reserve::may(target, socket) && !link.answers(reserve::FRESH) {
+        if self.silent(link, target, socket) {
             return Routed::Waits(stream, UNREACHABLE);
         }
         match link.try_open_pipe(target, socket, stream) {

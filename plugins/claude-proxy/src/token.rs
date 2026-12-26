@@ -389,6 +389,10 @@ impl Login {
         if matches!(self.synced(), Synced::Follower(_)) {
             return;
         }
+        // Locked, Claude would bring up the keychain's unlock dialog.
+        if (self.keychain.as_ref()).is_some_and(|keychain| (keychain.locked)() != Some(false)) {
+            return;
+        }
         let claude = self.claude.clone();
         let config_dir = self.config_dir.clone();
         {
@@ -715,6 +719,26 @@ mod tests {
         assert_eq!(login.current().unwrap().access, "keychain");
         write(&path, "file", now_ms() + 7_200_000);
         assert_eq!(login.current().unwrap().access, "file");
+    }
+
+    #[test]
+    fn behind_a_locked_keychain_claude_is_not_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        write(&path, "file", now_ms() + 1_000);
+        for (locked, runs) in [(true, false), (false, true)] {
+            let login = Login::new(path.clone(), "/bin/false".into(), None);
+            let login = Arc::new(login.with_keychain(Some(Keychain {
+                security: "/bin/false".into(),
+                locked: if locked {
+                    || Some(true)
+                } else {
+                    || Some(false)
+                },
+            })));
+            login.keep_ready();
+            assert_eq!(login.status().1.is_some(), runs, "locked: {locked}");
+        }
     }
 
     #[test]

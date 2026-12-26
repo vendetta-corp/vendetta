@@ -477,3 +477,50 @@ fn a_connection_for_one_request_ends_after_it() {
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert!(answer.contains(RESERVE_UNAVAILABLE), "{answer}");
 }
+
+/// A reserve's login revoked before it expired answers what Claude retries.
+#[test]
+fn a_reserve_the_api_signs_out_answers_503() {
+    for (reserve, status) in [(true, "503"), (false, "401")] {
+        for path in ["/v1/messages?beta=true", policy::PATH] {
+            let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let mut context = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+            (context.single, context.reserve) = (true, reserve);
+            context.upstream =
+                Upstream::parse(&format!("http://{}", api.local_addr().unwrap())).unwrap();
+            let api = std::thread::spawn(move || {
+                let (mut stream, _) = api.accept().unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let refused = b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\n\r\n{}";
+                stream.write_all(refused).unwrap();
+            });
+            let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let served = std::thread::spawn(move || serve(server, &context));
+            let method = if path == policy::PATH { "GET" } else { "POST" };
+            let length = if method == "GET" {
+                ""
+            } else {
+                "content-length: 0\r\n"
+            };
+            write!(
+                client,
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{length}\r\n"
+            )
+            .unwrap();
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            served.join().unwrap().unwrap();
+            api.join().unwrap();
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {status}")),
+                "{path}: {answer}"
+            );
+        }
+    }
+}

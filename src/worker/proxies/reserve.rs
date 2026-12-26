@@ -152,7 +152,7 @@ mod tests {
             source,
             targets: Vec::new(),
         };
-        claude_proxy::report(&report, false).unwrap();
+        claude_proxy::report(&report, Some(1)).unwrap();
     }
 
     /// Its socket for the host's agents: closes the first `busy` connections
@@ -238,6 +238,27 @@ mod tests {
             assert!(link.answered());
             wake_awaiting();
             assert!(!away());
+        });
+    }
+
+    #[test]
+    fn a_login_the_coordinator_does_not_serve_says_nothing_of_whether_it_is_there() {
+        use super::super::{CODEX_SOCKET, bind, stop};
+        joined_worker(&[("PROXY_RESERVE", "50"), ("PROXY_TOLD", "600")], |path| {
+            own_proxy(0);
+            told_of_claude();
+            let codex = path.with_file_name("x.sock");
+            let listening = bind(HOST, CODEX_SOCKET, &codex).unwrap();
+            let (link, _lines) = link_up();
+            wait("it still counts as heard", || !link.answers(FRESH));
+            let asked = std::thread::spawn(move || answer(&mut client(&codex, REQUEST)));
+            let mut marked = false;
+            while !asked.is_finished() {
+                marked |= away();
+            }
+            assert!(asked.join().unwrap().starts_with("HTTP/1.1 503"));
+            assert!(!marked, "a coordinator in reach was marked away");
+            stop(listening);
         });
     }
 

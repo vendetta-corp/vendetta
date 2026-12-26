@@ -280,7 +280,12 @@ pub const LOGIN_UNAVAILABLE: &str = "Vendetta: the owner's Claude login is unava
 
 /// What a reserve with no usable login answers: 503, which Claude retries
 /// until the coordinator is back, where a 401 would stop it.
-pub const RESERVE_UNAVAILABLE: &str = "Vendetta: the coordinator is unreachable, and this computer's own Claude login has expired. On this computer, run claude, then /login.";
+pub const RESERVE_UNAVAILABLE: &str = "Vendetta: the coordinator is unreachable, and this computer's own Claude login has expired or was signed out. On this computer, run claude, then /login.";
+
+fn reserve_unavailable(client: &mut impl Write, last: bool) -> Result<()> {
+    let (reason, kind) = ("Service Unavailable", "api_error");
+    respond(client, 503, reason, kind, RESERVE_UNAVAILABLE, last)
+}
 
 /// Serves one connection's requests until it ends.
 pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Result<()> {
@@ -429,15 +434,21 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         };
         let Some(token) = token else {
             discard(request_framing, &mut reader)?;
-            let (status, reason, kind, why) = if context.reserve {
-                let kind = "api_error";
-                (503, "Service Unavailable", kind, RESERVE_UNAVAILABLE)
-            } else {
-                let kind = "authentication_error";
-                (401, "Unauthorized", kind, LOGIN_UNAVAILABLE)
-            };
-            respond(reader.get_mut(), status, reason, kind, why, context.single)?;
-            log(status, 0);
+            if context.reserve {
+                reserve_unavailable(reader.get_mut(), context.single)?;
+                log(503, 0);
+                continue;
+            }
+            let (kind, why) = ("authentication_error", LOGIN_UNAVAILABLE);
+            respond(
+                reader.get_mut(),
+                401,
+                "Unauthorized",
+                kind,
+                why,
+                context.single,
+            )?;
+            log(401, 0);
             continue;
         };
         if request.method == "GET" && path == policy::PATH && request_framing == Framing::None {
@@ -448,6 +459,11 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                 &request.target,
                 &token.access,
             ) {
+                Ok(answer) if context.reserve && answer.status == 401 => {
+                    reserve_unavailable(reader.get_mut(), context.single)?;
+                    log(503, 0);
+                    continue;
+                }
                 Ok(answer) => {
                     let answer = Arc::new(answer);
                     context.policy.keep(&answer);
@@ -531,6 +547,12 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         }
         upstream.get_mut().flush()?;
         let (status, reason, response_headers) = read_response_head(&mut upstream)?;
+        // Revoked before it expired: Claude retries here too, where a 401 would stop it.
+        if context.reserve && status == 401 {
+            reserve_unavailable(reader.get_mut(), context.single)?;
+            log(503, 0);
+            continue;
+        }
         let no_body = request.method == "HEAD"
             || status == 204
             || status == 304

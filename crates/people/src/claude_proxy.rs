@@ -283,23 +283,18 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let store = crate::people::sharing::store::read(&state)?;
     let default = default_login();
     let mut targets = targets(&sandboxes, &people, &reported, &store, default);
-    let Given {
-        login: host_login,
-        shared: host_shared,
-        ..
-    } = given(&store, &crate::people::sharing::To::Host, default);
+    let host = given(&store, &crate::people::sharing::To::Host, default);
     // The agents this worker starts on its own host take the
     // coordinator's logins through sockets of their own (`worker::proxies`),
     // there while joined so any one agent may (`agents::logins`); with this
     // worker's, their own Claude's login as it is.
-    if host_login == Login::Coordinator || vendetta_base::proxies::joined() {
-        targets.push(host_target());
+    if host.login == Login::Coordinator || vendetta_base::proxies::joined() {
+        targets.push(host_target(Some(&host)));
     }
     // The agents this worker starts on its own host: what the owner
     // picked for `host`, from the tools plugin alone.
     {
         let dir = host_tools_dir();
-        let shared = host_shared;
         targets.push(Target {
             id: HOST_TOOLS.into(),
             kind: "host",
@@ -310,16 +305,18 @@ pub fn current_targets() -> Result<Vec<Target>> {
             claude: false,
             codex: false,
             agy: false,
-            login: host_login,
+            login: host.login,
             reserve: false,
-            shared,
+            shared: host.shared,
             bridge: std::env::current_exe().ok(),
         });
     }
     Ok(targets)
 }
 
-fn host_target() -> Target {
+/// The host's own agents', by what the rules give it; none while they can't be
+/// read, and then no reserve, which they may forbid.
+fn host_target(host: Option<&Given>) -> Target {
     let dir = vendetta_base::proxies::dir();
     Target {
         id: vendetta_base::proxies::HOST.into(),
@@ -332,7 +329,7 @@ fn host_target() -> Target {
         codex: true,
         agy: true,
         login: Login::Coordinator,
-        reserve: true,
+        reserve: host.is_some_and(|host| !host.pinned),
         shared: std::default::Default::default(),
         bridge: None,
     }
@@ -360,7 +357,7 @@ pub fn served_targets() -> Vec<Target> {
             target.reserve = false;
         }
         if vendetta_base::proxies::joined() {
-            targets.push(host_target());
+            targets.push(host_target(None));
         }
         targets
     })
@@ -501,10 +498,16 @@ fn valid(report: &Value) -> bool {
 
 /// A proxy's report, this worker's own or the coordinator's, kept until
 /// the next. Returns whether it changed.
-pub fn report(report: &ProxyReport, coordinator: bool) -> Result<bool> {
+/// `from` is the connection of this worker's own plugin; none is the coordinator's.
+pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
     let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
-    Ok(if coordinator { &COORDINATOR } else { &REPORT }.keep(report))
+    let Some(from) = from else {
+        return Ok(COORDINATOR.keep(report));
+    };
+    let mut reporter = REPORTER.lock().unwrap();
+    *reporter = Some(from);
+    Ok(REPORT.keep(report))
 }
 
 /// A kept report, as it was given.
@@ -514,9 +517,19 @@ fn kept(report: &crate::proxies::Report) -> Option<ProxyReport> {
         .and_then(|report| serde_json::from_value(report).ok())
 }
 
-/// This worker's own plugin ended: its report goes with it.
-pub fn forget() {
-    REPORT.forget();
+vendetta_instance::instance_local! {
+    /// The connection [`REPORT`] came on.
+    static REPORTER: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+}
+
+/// This worker's own plugin's connection `from` ended: its report goes with
+/// it, unless a newer connection's took its place.
+pub fn forget(from: u64) {
+    let mut reporter = REPORTER.lock().unwrap();
+    if *reporter == Some(from) {
+        *reporter = None;
+        REPORT.forget();
+    }
 }
 
 /// The coordinator no longer runs the Claude proxy for this worker.
@@ -914,7 +927,11 @@ mod tests {
             .map(|person| (person.clone(), vec!["shop".to_owned()]))
             .collect();
         let mut served = targets(&sandboxes, &people, &reported, &store, Login::Coordinator);
-        served.push(host_target());
+        let host = |store: &_| {
+            let host = given(store, &crate::people::sharing::To::Host, Login::Coordinator);
+            host_target(Some(&host))
+        };
+        served.push(host(&store));
         let reserved: Vec<_> = served.iter().filter_map(Target::reserve_wire).collect();
         let ids: Vec<_> = reserved.iter().map(|target| target.id.as_str()).collect();
         assert_eq!(ids, ["sandbox:garden", "instance:ana/sandbox:shop", "host"]);
@@ -924,6 +941,32 @@ mod tests {
             assert!(served.iter().all(|other| other.dir != target.dir));
         }
         assert_eq!(reserved[1].instance.as_deref(), Some("ana"));
+        // The host's agents too, once its rule names a login.
+        store.add(crate::people::sharing::Entry::parse("host", "claude@coordinator").unwrap());
+        assert!(host(&store).reserve_wire().is_none());
+    }
+
+    #[test]
+    fn with_unreadable_rules_the_hosts_agents_get_no_reserve() {
+        let host = host_target(None);
+        assert!(host.claude, "its agents keep the coordinator's");
+        assert!(host.reserve_wire().is_none());
+    }
+
+    #[test]
+    fn an_ending_session_takes_only_its_own_report() {
+        vendetta_instance::Instance::new("reports").run(|| {
+            let report = ProxyReport {
+                source: vendetta_protocol::rpc::ui::ClaudeSource::default(),
+                targets: Vec::new(),
+            };
+            super::report(&report, Some(1)).unwrap();
+            super::report(&report, Some(2)).unwrap();
+            forget(1);
+            assert!(kept(&REPORT).is_some());
+            forget(2);
+            assert!(kept(&REPORT).is_none());
+        });
     }
 
     #[test]

@@ -467,7 +467,7 @@ impl Session {
         let connection = self.connection;
         // This worker's own Claude proxy ended: its report goes; the coordinator's stays.
         if self.registrations.proxy_reported {
-            vendetta_people::claude_proxy::forget();
+            vendetta_people::claude_proxy::forget(connection);
         }
         if self.registrations.git_reported
             && !crate::worker::proxies::elsewhere(vendetta_base::proxies::GIT_PLUGIN)
