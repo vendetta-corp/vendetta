@@ -8,13 +8,13 @@ Checks: the worker's status names the proxies and it serves `claude.sock`,
 through its `claude.sock` reaches the API with the coordinator's token; real git
 clones and pushes through its `gitconfig` the way a host agent's environment
 includes it; many connections at once, and bodies far past a pipe's window;
-the coordinator down ending connections at once while the sockets stay, and
-the relink carrying them again; leaving taking the sockets away; and no
+the coordinator down, the worker's own login serving behind the same sockets, and
+the relink giving them back; leaving taking the sockets away; and no
 synthetic token in the worker's state or any log. Prints the worker's and the
 coordinator's CPU and memory, idle and under load.
 
 The worker keeps proxy tables of its own, on other synthetic logins (#54):
-alone it runs them; joined they wait in standby, and its people's sandboxes
+alone it runs them; joined, git's waits in standby and Claude's login is the reserve, and its people's sandboxes
 (ana and bo, added by the real `vendetta people add`) take the coordinator's
 proxies through the folders the worker mirrors: ana's Claude and git with the
 coordinator's logins, bo, whose Git is off, Claude only. Left, the worker's
@@ -22,11 +22,10 @@ own proxies serve ana's sandbox again.
 
 Each target's login has a source (`claude@own`, `claude@coordinator`, else the
 worker's `[claude] login`): ana's Claude set to this worker's while joined
-starts the worker's own Claude proxy for her sandbox alone, bo's staying the
+gives her sandbox alone the worker's login, bo's staying the
 coordinator's; `vendetta claude-proxy status` names each one's source. The
-coordinator down, bo's sandbox and the host's agents get an API error saying
-it is unreachable while ana's keeps working; back on the default, the
-worker's own proxy stands by again; and, left, the host's agents set to the
+coordinator down and the worker without a login, bo's sandbox and the host's agents
+get an API error saying what to do; and, left, the host's agents set to the
 coordinator's get one saying this worker is not joined.
 
 Joined, `launch_options` offers a new Claude agent the models the coordinator's login lists,
@@ -388,10 +387,14 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         for path in (claude_socket, git_socket, gitconfig):
             assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
         assert f'socks5h://localhost{git_socket}' in gitconfig.read_text(), gitconfig.read_text()
-        waiting.wait(lambda: own_proxies(worker.pid) == [],
-                     lambda: f'joined, the worker still runs its own proxies: {children(worker.pid)}', 30)
+        waiting.wait(lambda: own_proxies(worker.pid) == ['vendetta-claude'],
+                     lambda: f'joined, the worker runs more than its reserve: {children(worker.pid)}', 30)
+
+        def reserve():
+            return (control.call('claude_login').get('reserve') or {}).get('state')
+        waiting.wait(lambda: reserve() == 'ready', lambda: f'its own login is no reserve: {reserve()}', 30)
         print('PASS joined, the worker serves the coordinator\'s Claude and git sockets, private, '
-              'its own proxies in standby')
+              'its own git proxy in standby and its own Claude login a ready reserve')
 
         # The coordinator's plugins start once a worker links; its target comes on their next read.
         waiting.wait(lambda: answers(claude_socket) == 200,
@@ -578,39 +581,54 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
                 work=load)
         print('PASS 120 requests, 24 at once, each past a pipe\'s window')
 
-        # The coordinator down: a connection waits PROXY_TOLD for it to come back, then is refused saying
-        # why; the sockets stay.
+        # The coordinator down: this worker's own login takes over behind the same sockets, the first
+        # request after a moment's wait and the next at once. Without one, a connection waits PROXY_TOLD
+        # for the coordinator to come back, then is refused saying why.
         stop_coordinator()
         waiting.wait(lambda: control.call('coordinator_status')['state'] != 'linked', 'still linked', 30)
         assert claude_socket.exists() and git_socket.exists()
+        before = len(proxy.seen)
+        for path, most in ((claude_socket, 5), (claude_socket, 1), (bo_shop / 'claude.sock', 1)):
+            started = time.monotonic()
+            code = answers(path)
+            took = time.monotonic() - started
+            assert code == 200 and took < most, (path, code, took)
+        assert {request['authorization'] for request in proxy.seen[before:]} == {f'Bearer {WORKER_CLAUDE_TOKEN}'}, \
+            proxy.seen[before:]
+        assert reserve() == 'in_use', reserve()
+        print('PASS the coordinator down, its targets go on with this worker\'s own login behind the same sockets')
+
+        worker_login.unlink()
+        waiting.wait(lambda: reserve() == 'missing', lambda: f'a login gone is still a reserve: {reserve()}', 60)
         started = time.monotonic()
         code = answers(claude_socket)
         took = time.monotonic() - started
         assert code == 503 and told_ms / 1000 - 0.2 <= took < told_ms / 1000 + 3, (code, took)
         assert 'unreachable' in (refused(claude_socket) or ''), refused(claude_socket)
-        assert 'unreachable' in (refused(bo_shop / 'claude.sock') or ''), refused(bo_shop / 'claude.sock')
+        assert 'run claude, then /login' in (refused(bo_shop / 'claude.sock') or ''), refused(bo_shop / 'claude.sock')
         assert offered() == ['Opus 5.6'], f'the last models went with the coordinator: {offered()}'
+        print('PASS with no login of its own, they get an API error saying what to do after PROXY_TOLD, the sockets stay')
+        proxy.credentials(worker_login, WORKER_CLAUDE_TOKEN, int(time.time() * 1000) + 8 * 3600 * 1000)
         before = len(proxy.seen)
-        assert answers(shop / 'claude.sock') == 200
+        waiting.wait(lambda: answers(shop / 'claude.sock') == 200, 'ana\'s own login did not come back', 60)
         assert proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}', proxy.seen[before:]
-        print('PASS the coordinator down, its targets get an API error saying so after PROXY_TOLD, the sockets stay, '
-              'and ana\'s on this worker\'s login keeps working')
 
         coordinator = start_coordinator()
         waiting.wait(lambda: control.call('coordinator_status')['state'] == 'linked', 'did not relink', 60)
-        waiting.wait(lambda: answers(claude_socket) == 200, 'no answer after the relink', 30)
+        before = len(proxy.seen)
+        waiting.wait(lambda: answers(claude_socket) == 200
+                     and proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}',
+                     lambda: f'not back on the coordinator\'s login: {proxy.seen[before:]}', 30)
         print('PASS relinked, the same sockets carry connections again')
 
-        # Back on the default: the coordinator's for ana too, the worker's own proxy standing by.
+        # Back on the default: the coordinator's for ana too.
         shared = base.cli(env, config, 'share', 'person:ana', '--claude-login', 'default')
         assert shared.returncode == 0, shared
-        waiting.wait(lambda: own_proxies(worker.pid) == [],
-                     lambda: f'on the default, the worker still runs its Claude proxy: {children(worker.pid)}', 30)
         before = len(proxy.seen)
         waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
                      and proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}',
                      'ana\'s sandbox is not back on the coordinator\'s login', 30)
-        print('PASS ana back on the default takes the coordinator\'s login, the worker\'s own proxy in standby')
+        print('PASS ana back on the default takes the coordinator\'s login')
 
         left = base.cli(env, config, 'coordinator', 'leave')
         assert left.returncode == 0, left

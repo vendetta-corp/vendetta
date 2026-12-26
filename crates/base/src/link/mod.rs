@@ -133,6 +133,13 @@ pub struct Link {
     seq: AtomicU64,
     /// Lines and pings heard from the peer.
     heard: AtomicU64,
+    /// When it was last heard, and last asked whether it is there
+    /// ([`Self::answers`]), in milliseconds from `began`.
+    began: Instant,
+    heard_ms: AtomicU64,
+    asked_ms: AtomicU64,
+    /// It was heard since it was asked.
+    answered: AtomicBool,
     /// `heard` when a channel's hello went unanswered: nothing more is asked of a peer that
     /// hangs until it is heard again, so it costs each caller nothing.
     hung: Mutex<Option<u64>>,
@@ -180,6 +187,10 @@ impl Link {
                 on_event,
                 seq: AtomicU64::new(0),
                 heard: AtomicU64::new(0),
+                began: Instant::now(),
+                heard_ms: AtomicU64::new(0),
+                asked_ms: AtomicU64::new(0),
+                answered: AtomicBool::new(false),
                 hung: Mutex::default(),
                 pipes: {
                     let this = this.clone();
@@ -518,8 +529,38 @@ impl Link {
         self.lease_for_caller(false)
     }
 
-    pub(super) fn hear(&self) {
+    /// The peer said something.
+    pub fn hear(&self) {
         self.heard.fetch_add(1, Ordering::AcqRel);
+        self.heard_ms.store(self.now_ms(), Ordering::Release);
+        if self.asked_ms.swap(0, Ordering::AcqRel) != 0 {
+            self.answered.store(true, Ordering::Release);
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+
+    /// Whether the peer was heard within `fresh`. If not it is asked, once
+    /// each `fresh` until it is heard: a peer that hangs, or that the network
+    /// lost, keeps its link up until its silence ends it.
+    pub fn answers(&self, fresh: Duration) -> bool {
+        let (now, fresh) = (self.now_ms(), fresh.as_millis() as u64);
+        if now.saturating_sub(self.heard_ms.load(Ordering::Acquire)) < fresh {
+            return true;
+        }
+        let asked = self.asked_ms.load(Ordering::Acquire);
+        if asked == 0 || now.saturating_sub(asked) >= fresh {
+            self.asked_ms.store(now.max(1), Ordering::Release);
+            let _ = self.send(&Line::Other(Own::Ping));
+        }
+        false
+    }
+
+    /// Whether the peer was heard since [`Self::answers`] asked it, once.
+    pub fn answered(&self) -> bool {
+        self.answered.swap(false, Ordering::AcqRel)
     }
 
     /// The peer left a hello unanswered.

@@ -748,7 +748,7 @@ jq -r "$2" {root}/$file
             check('ask-again ends well', done.returncode == 0, done)
             return (root / 'asked').read_text() if (root / 'asked').exists() else ''
         mac, other, result = ('build / mac 1/2', 'cancelled', short), ('nightly / web', 'success', ''), ('result', 'failure', '')
-        check('a run red only for want of a Mac asks again', asked(mac, other, result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
+        check('a run red only for want of a runner asks again', asked(mac, other, ('gate / rust', 'cancelled', short), ('gate / gate', 'failure', ''), result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
         check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
         check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
         check('not one a newer run that ended follows', asked(mac, result, newest=8) == '')
@@ -781,14 +781,27 @@ def cache_cases():
         pull = lambda number: {'state': 'closed' if closed else 'open', 'head': {'ref': 'mine'}}
         return [each['key'] for each, _, kept in drop.choose(caches, runs, pull, drop.when(at('12:00'))) if bool(kept) == stays]
     name = 'v0-rust-gate-Linux-x64-e55c3c94-'
-    old, new = cache(name + 'aaaaaaaa', '02:00'), cache(name + 'bbbbbbbb', '10:00')
+    old, new = cache(name + 'aaaaaaaa', '02:00'), cache(name + 'bbbbbbbb', '10:00', read='11:00')
     check('of two copies the older goes', goes([old, new]) == goes([new, old]) == [old['key']])
     check('a run begun before the newer was saved keeps it', goes([old, new], run('09:59')) == []
           and goes([old, new], run('09:59', 'pull_request', 'mine')) == [])
     check('one begun later does not', goes([old, new], run('10:01'), run('10:01', 'pull_request', 'mine')) == [old['key']])
     check('unless it may have an older lock', goes([old, new], run('11:00', 'workflow_dispatch', 'mine')) == []
           and goes([old, new], run('11:00', 'pull_request', 'mine', 'stack')) == [])
-    check('one just read stays', goes([{**old, 'last_accessed_at': at('11:50')}, new]) == [])
+    check('the one read last stays', goes([{**old, 'last_accessed_at': at('11:10')}, new]) == [])
+    check('one just read stays', goes([{**old, 'last_accessed_at': at('11:50')}, {**new, 'last_accessed_at': at('11:55')}]) == [])
+    tried = []
+
+    def api(path, *flags):
+        tried.append(path)
+        if path.endswith('/1'):
+            raise subprocess.CalledProcessError(1, 'gh')
+    listed = {'actions_caches': [{**old, 'id': 1}, {**old, 'id': 2}, new], 'workflow_runs': []}
+    with mock.patch.multiple(drop, api=api, pages=lambda path, key: listed[key]), \
+            mock.patch.object(sys, 'argv', ['drop', '--delete']), contextlib.redirect_stdout(io.StringIO()) as said:
+        code = drop.main()
+    check('one that cannot be dropped does not stop the rest', code == 1 and len(tried) == 2 and 'Dropped: 1 caches' in said.getvalue(),
+          said.getvalue())
     check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
     others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
               cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]

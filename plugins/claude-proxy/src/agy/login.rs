@@ -132,6 +132,11 @@ fn read_keyring(secret_tool: &Path) -> Option<Vec<u8>> {
     for (key, value) in KEYRING {
         command.args([key, value]);
     }
+    read_secret(&mut command)
+}
+
+/// What `command`, a keyring's own tool, prints, if it succeeds in time.
+pub(crate) fn read_secret(command: &mut Command) -> Option<Vec<u8>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

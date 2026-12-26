@@ -85,6 +85,7 @@ impl Target {
             // SAFETY: getuid has no failure mode.
             uid: unsafe { libc::getuid() },
             owner: self.instance.clone().unwrap_or_default(),
+            handed: false,
         }
     }
 

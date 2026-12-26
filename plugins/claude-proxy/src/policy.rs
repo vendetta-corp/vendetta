@@ -35,12 +35,16 @@ pub struct Answer {
 }
 
 impl Answer {
-    pub fn send(&self, client: &mut impl Write) -> Result<()> {
+    /// `last`: the connection ends with it.
+    pub fn send(&self, client: &mut impl Write, last: bool) -> Result<()> {
         let mut out = format!("HTTP/1.1 {} {}\r\n", self.status, self.reason).into_bytes();
         if let Some(kind) = &self.content_type {
             out.extend_from_slice(b"content-type: ");
             out.extend_from_slice(kind);
             out.extend_from_slice(b"\r\n");
+        }
+        if last {
+            out.extend_from_slice(b"connection: close\r\n");
         }
         out.extend_from_slice(format!("content-length: {}\r\n\r\n", self.body.len()).as_bytes());
         out.extend_from_slice(&self.body);
@@ -265,7 +269,7 @@ mod tests {
     #[test]
     fn an_answer_is_sent_with_its_type_and_length_only() {
         let mut out = Vec::new();
-        answer(200).send(&mut out).unwrap();
+        answer(200).send(&mut out, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 19\r\n\r\n{\"restrictions\":{}}"

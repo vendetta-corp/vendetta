@@ -427,6 +427,7 @@ impl App {
                 // Back to the switcher at the open chat's agent.
                 Some(Action::Chats) => {
                     let chat = chats.open_name();
+                    chats.close_picker();
                     self.chats_shown = false;
                     self.select_chat_agent(chat.as_ref());
                     return Ok(None);
@@ -448,8 +449,30 @@ impl App {
         terminals: &Terminals,
         launch_terminal: &Option<String>,
     ) -> Result<Option<Flow>> {
+        self.say_local(&outcome);
         match outcome {
             Outcome::Stay => {}
+            Outcome::Connect(host) => {
+                self.config.host = (!host.here).then(|| host.id.clone());
+                self.notice.clear();
+                // The last one holds what it could not send for when it is chosen again.
+                if let Some(mut last) = self.chats.take()
+                    && let Some(id) = last.leave()
+                {
+                    self.notice = last.waiting_words().unwrap_or_default();
+                    self.chats_left.insert(id, last);
+                }
+                if let Some(mut back) = self.chats_left.remove(&self.config.host) {
+                    back.come_back(self.config.host.clone());
+                    back.set_graphics(self.graphics);
+                    self.chats = Some(back);
+                }
+                self.show_chats();
+                self.name_chats_worker();
+                if let Some(chats) = self.chats.as_mut() {
+                    chats.heading_to(host);
+                }
+            }
             Outcome::ToChats(key) => {
                 self.show_chats();
                 return self.chat_event(Event::Key(key), terminals, launch_terminal);
@@ -513,6 +536,21 @@ impl App {
             Outcome::Schedules => self.open_schedules(terminals.socket()),
         }
         Ok(None)
+    }
+
+    /// Says that what a key opens is this computer's while Chats shows another.
+    fn say_local(&mut self, outcome: &Outcome) {
+        let what = match outcome {
+            Outcome::NewAgent { .. } | Outcome::NewSharedAgent { .. } => "New agent starts",
+            Outcome::Overview | Outcome::Page { .. } => "This page is",
+            Outcome::Tasks | Outcome::Calendar => "These tasks are",
+            Outcome::Schedules => "These schedules are",
+            Outcome::TeamChoices { .. } => "These choices are",
+            _ => return,
+        };
+        if let Some(place) = self.chats.as_ref().and_then(ChatView::elsewhere) {
+            self.notice = format!("{what} from this computer; Chats is on {place}.");
+        }
     }
 
     /// A launch from the Chats view reached its pane: its chat opens once
