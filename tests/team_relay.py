@@ -577,6 +577,9 @@ def main():
                 assert reloaded.returncode == 0, reloaded.stderr
                 assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
 
+            # What the manager was told of so far would be due at once.
+            old = [key[name] for name in ('finisher', 'asker', 'approver')]
+            assert run_as_manager('ack', *old)['agents'] == old
             teams_config('remind_after = "3s"', f'hold_background = "{HOLD}s"')
             for name in ('manager', 'co'):
                 set_state(name, state='idle', question_pending=False, detail='Done')
