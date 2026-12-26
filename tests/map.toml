@@ -2804,6 +2804,7 @@ note = "An owned worker running from a folder with vendetta alone and the dashbo
 
 [[test]]
 run = "python3 tests/deploy_round.py"
+budget = 60  # 45 to 60 s beside others on a runner
 tier = "gate"
 paths = ["scripts/deploy/**", "tests/deploy_round.py"]
 note = "Dry-runs scripts/deploy/round.sh and config validation against a fake [deploy] config and git repo; runs the steps that go on after a round, and round.sh's rollback, verification and loops over hosts, with stand-ins for ssh, systemd-run and vendetta."
