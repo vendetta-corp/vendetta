@@ -331,6 +331,21 @@ linked workers, 20 status writes and history changes a second for 10 s:
 - A client reading `list_agents`, `list_history` and `overview` after each of its worker's own
   changes, 58 reads each: 58 → 1 relayed asks of each.
 
+## After a restart, read and send only what is lacking
+
+The app plugin keeps messages in memory only, so a restart loses every chat's history. It reads
+back the chats an app opens, running agents', and the exited ones unread or active in the last day
+(`crates/chat-router/src/histories.rs`): one read a worker and four in all, a worker out of reach
+asked at most every 5 s, then less often. An app is not sent what its `known` says it holds.
+1,400 chats, 40 of them running, 7 of 400 messages; debug build, the first 45 s
+(`measures_a_restart`):
+
+- An app that is up to date: 7,080 messages → 0; 277 → 96 KB after the snapshot; 168 → 45
+  transcripts read, and no more later, where every chat's was; CPU 6.7 → 5.7 s, peak memory
+  110 → 95 MB. The list shows in 480 ms, as before.
+- One a message behind in each chat: the open chat's newest message 5.8 → 1.1 s; 6,961 messages →
+  45.
+
 ## Keep JSON as text
 
 A `serde_json::Value` object costs a 640-byte B-tree leaf however small it is. Plugin pages kept

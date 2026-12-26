@@ -45,7 +45,8 @@ worker (the Master's first) and is served there, in the worker's process, as plu
   `coordinator.toml`, and a fleet install is confirmed from a terminal (`plugin-install.md`).
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels see only the
   worker's own and never relay.
-- Failover: when the relay worker's link ends, the plugin reconnects to the next linked worker.
+- Failover: a link that drops, flaps or hangs never ends a plugin (`Kept`); its connections move
+  to the next linked worker.
 - Badge: one read state. A linked worker's app writes read markers by `fleet_key` (a deleted
   chat's at its last message) and sends them whole on its link (`reads`); the coordinator merges
   them and its app reads its chats up to them. Format: `vendetta_protocol_rt::app_reads`.

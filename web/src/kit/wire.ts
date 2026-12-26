@@ -1279,10 +1279,10 @@ export interface Topic {
 	stale_build?: StaleBuild;
 	/**
 	 * Its conversation's history could not be read from its transcript
-	 * (`failed`), or is being read again at the owner's `retry_history`
+	 * (`failed`), or is not read yet, as after a restart or `retry_history`
 	 * (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	 * history" with Retry while `failed`, never an empty chat; live state,
-	 * never history.
+	 * history" with Retry, or "Loading history", never an empty chat; live
+	 * state, never history.
 	 */
 	history?: TopicHistory;
 	/**

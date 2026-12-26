@@ -1761,7 +1761,7 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 public enum WireTopicHistory: String, Codable, Equatable, Sendable {
 	/// The read failed; the server reads it again later, or now at `retry_history`.
 	case failed
-	/// The owner asked to read it again; it ends read (absent) or `failed`.
+	/// Not read yet, or being read again; it ends read (absent) or `failed`.
 	case retrying
 }
 
@@ -1990,10 +1990,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// state, never history.
 	public let stale_build: WireStaleBuild?
 	/// Its conversation's history could not be read from its transcript
-	/// (`failed`), or is being read again at the owner's `retry_history`
+	/// (`failed`), or is not read yet, as after a restart or `retry_history`
 	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
-	/// history" with Retry while `failed`, never an empty chat; live state,
-	/// never history.
+	/// history" with Retry, or "Loading history", never an empty chat; live
+	/// state, never history.
 	public let history: WireTopicHistory?
 	/// Its agent exited and its conversation can't continue (its saved
 	/// conversation or project is gone): why, as a sentence. Clients show it

@@ -236,7 +236,7 @@ pub struct ProgressDelta {
 pub enum TopicHistory {
     /// The read failed; the server reads it again later, or now at `retry_history`.
     Failed,
-    /// The owner asked to read it again; it ends read (absent) or `failed`.
+    /// Not read yet, or being read again; it ends read (absent) or `failed`.
     Retrying,
 }
 

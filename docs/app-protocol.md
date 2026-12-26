@@ -74,14 +74,17 @@ Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
-recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
-history is read again from its conversation's transcript, an exited one's too, so a
-device paired later sees it; a read that fails, as while a sandbox restarts, is tried
-again after 30 s, then less often, up to hourly. Meanwhile the chat's topic carries
-`history: "failed"`: clients show "Couldn't load this chat's history" with Retry, above
-any messages it has, never an empty chat. Retry sends `retry_history {topic}`, which has
-no reply: the topic reads `retrying` while the server reads it again at once, then loses
-`history` and the messages arrive, or reads `failed` again.
+recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, histories
+are read again from the conversations' transcripts, a few at a time: the chats an app
+opens first (`presence`), then running agents' chats, then the exited ones that are unread
+or were active in the last day. Any other is read once an app opens it. Until then the
+chat's topic carries `history: "retrying"`; a read that fails makes it `failed` and is tried
+again after 30 s, then less often, up to hourly, or once its worker can be reached.
+Clients show "Loading history", or "Couldn't load this chat's history" with Retry, below
+any messages the chat has, and never call such a chat empty. Retry sends
+`retry_history {topic}`, which has no reply: the topic reads `retrying` while the server
+reads it at once. Once read, it loses `history` and the messages arrive, without those
+the client's `known` said it holds.
 
 A snapshot's `older` lists the chats whose older messages the server holds
 past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
@@ -222,8 +225,8 @@ Events (`type`):
   an older build of its harness than a launch starts now: clients show "Claude 2.1.330 ·
   update available" (the kit's `update_label`) with Restart: see `restart`.
   `history`, live state, is `failed` while the chat's history could not be read from its
-  transcript, and `retrying` once the owner pressed Retry, until it is read (absent) or
-  fails again: see [Synchronization](#synchronization).
+  transcript, and `retrying` while it is not read yet, as after a restart, until it is read
+  (absent) or fails: see [Synchronization](#synchronization).
   `ended`, live state, only on an `exited` chat, is why its conversation can't continue
   (its saved conversation or its project is gone), the sentence a `send` to it would be
   refused with: clients show it with Delete in place of the composer. The server reads

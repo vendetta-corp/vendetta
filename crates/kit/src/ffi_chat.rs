@@ -336,7 +336,7 @@ pub struct KitTopic {
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
-    /// "failed" while its history could not be read, "retrying" after Retry.
+    /// "failed" while its history could not be read, "retrying" until it is read.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,

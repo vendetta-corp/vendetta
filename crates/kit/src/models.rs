@@ -203,7 +203,7 @@ pub struct Topic {
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is read again.
+    /// history" with Retry), or is not read yet.
     #[serde(default)]
     pub history: Option<wire::TopicHistory>,
     /// Its exited conversation can't continue: why, shown with Delete in

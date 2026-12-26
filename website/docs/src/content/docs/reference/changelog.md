@@ -9,6 +9,8 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 
 ## Latest changes
 
+- The apps no longer miss new messages, or a whole chat, after a worker's link to the coordinator drops. The coordinator's app, ntfy, and webhooks keep running when a link drops or hangs.
+- After a restart, a chat whose history isn't loaded yet says "Loading history" instead of "No messages yet". The chat you open loads first.
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
 
 ## 0.3.0
