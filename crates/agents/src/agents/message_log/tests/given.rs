@@ -254,3 +254,27 @@ fn no_log_takes_no_message_and_a_command_is_none() {
     given::open(true);
     assert_eq!(given::give(&agent, &start, "/compact"), None);
 }
+
+#[test]
+fn a_new_conversation_is_looked_for_and_its_rows_stay_known_until_it_is_read() {
+    for runs in [true, false] {
+        let desk = Desk::new("log-given-new");
+        let _entered = desk.instance.enter();
+        let mut keeper = desk.giving();
+        keeper.targets.clear();
+        let id = give(&mut keeper, &agent(runs), "words");
+        // Looked for before the harness wrote it.
+        desk.read(&mut keeper);
+        tell(&[(&id, "row", 0)], &[]);
+        keeper.next_list = Instant::now() + Duration::from_secs(60);
+        keeper.follow_given().unwrap();
+        assert_eq!(messages(&keeper)[0].2, State::Given, "{runs}");
+        assert!(keeper.next_list <= Instant::now(), "{runs}");
+        // The bridge names newer ones alone by now, and it is no row of ours by its mark.
+        tell(&[("other", "newer", 0)], &[]);
+        desk.write(&[desk.prompt("row", "words", false)]);
+        keeper.targets = desk.targets_of(runs);
+        desk.read(&mut keeper);
+        assert_eq!(messages(&keeper), [read("row", 0, &id)], "{runs}");
+    }
+}

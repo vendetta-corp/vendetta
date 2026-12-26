@@ -148,6 +148,12 @@ pub(super) struct Open {
     to: Option<(Agent, String)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Look {
+    Named,
+    Ended,
+}
+
 /// What is known of one conversation's messages.
 #[derive(Default)]
 pub(super) struct Messages {
@@ -157,6 +163,8 @@ pub(super) struct Messages {
     pub(super) refused: Vec<(Open, Instant)>,
     /// What its bridge last said, which outlives it.
     rows: Vec<StoredRow>,
+    /// Why its transcript, unknown until then, was last looked for.
+    looked: Option<Look>,
     /// Since when a row waits for the bridge's word.
     waits: Option<Instant>,
 }
@@ -314,10 +322,16 @@ impl Keeper {
             return Ok(());
         };
         if let Some(messages) = self.given.get_mut(key) {
-            messages.rows = rows;
-            for row in &mut messages.rows {
+            // It keeps the newest alone, and a message may be read long after it was named.
+            let mut told = std::mem::take(&mut messages.rows);
+            told.retain(|row| messages.open.iter().any(|open| open.request == row.id));
+            for mut row in rows {
                 row.id = message_of(&row.id);
+                if !told.contains(&row) {
+                    told.push(row);
+                }
             }
+            messages.rows = told;
         }
         for (id, fate) in fates {
             let (to, why) = match fate {
@@ -351,7 +365,27 @@ impl Keeper {
             };
             let ended = messages.open.iter().filter(|open| self.ended(&key, open));
             let ended: Vec<String> = ended.map(|open| open.request.clone()).collect();
-            if ended.is_empty() || self.queue.contains(&key) {
+            if self.queue.contains(&key) {
+                continue;
+            }
+            // A new conversation is listed at once when it has a row, and again when its agent
+            // ended: its next listing may be a minute away.
+            let found = self
+                .targets
+                .get(&key)
+                .is_none_or(|target| target.path.is_some());
+            let why = match (found, ended.is_empty(), messages.rows.is_empty()) {
+                (true, ..) | (false, true, true) => None,
+                (false, false, _) => Some(Look::Ended),
+                (false, true, false) => Some(Look::Named),
+            };
+            if why > messages.looked {
+                self.given.entry(key.clone()).or_default().looked = why;
+                self.read.remove(&key);
+                self.next_list = Instant::now();
+                continue;
+            }
+            if ended.is_empty() {
                 continue;
             }
             // Nothing is written there for them after this look.
