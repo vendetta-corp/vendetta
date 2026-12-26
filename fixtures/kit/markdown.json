@@ -54,7 +54,7 @@
   {"text": "   3. indented",
    "blocks": [{"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "indented"}]}]}]}]},
   {"text": "text\n  continued indent",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "text\ncontinued indent"}]}]},
+   "blocks": [{"type": "paragraph", "runs": [{"text": "text\n  continued indent"}]}]},
   {"text": "- item\n  continuation\nnot continuation",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "item\ncontinuation"}]}]}]}, {"type": "paragraph", "runs": [{"text": "not continuation"}]}]},
   {"text": "***\n___\n- - -",
@@ -192,5 +192,9 @@
   {"text": "1. a\n\n   b\n2. c\n\n3. d",
    "blocks": [{"type": "list", "items": [{"marker": "1.", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}, {"type": "paragraph", "runs": [{"text": "b"}]}]}, {"marker": "2.", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "d"}]}]}]}]},
   {"text": "Then:\n3. three\n4. four",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "Then:"}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "three"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Then:"}]}, {"type": "list", "items": [{"marker": "3.", "blocks": [{"type": "paragraph", "runs": [{"text": "three"}]}]}, {"marker": "4.", "blocks": [{"type": "paragraph", "runs": [{"text": "four"}]}]}]}]},
+  {"text": "key:\n  sub: 1\n    list: 2",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "key:\n  sub: 1\n    list: 2"}]}]},
+  {"text": "- def f():\n      return 1\n\n> a:\n>   b",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "def f():\n    return 1"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "a:\n  b"}]}]}]}
 ]

@@ -123,6 +123,8 @@ struct Reader<'a> {
     /// Bytes of link addresses still to give out: a long one on every word of a text would
     /// make far more than was written.
     budget: usize,
+    /// The column the paragraph's first line starts at, in its quote if it is in one.
+    edge: Option<usize>,
     /// The text up to here is a bare address already taken.
     taken: usize,
     /// Labels of the definitions links led by.
@@ -145,6 +147,7 @@ impl<'a> Reader<'a> {
             last_link: None,
             open: Vec::new(),
             budget: 4 * text.len() + 100_000,
+            edge: None,
             taken: 0,
             used: HashSet::new(),
             code: None,
@@ -177,6 +180,7 @@ impl<'a> Reader<'a> {
     fn take_runs(&mut self) -> Vec<TextRun> {
         self.open.clear();
         self.last_link = None;
+        self.edge = None;
         inline::emails(std::mem::take(&mut self.runs))
     }
 
@@ -261,6 +265,22 @@ impl<'a> Reader<'a> {
     }
 
     fn event(&mut self, event: Event<'a>, range: Range<usize>) {
+        let inline = match &event {
+            Event::Start(tag) => matches!(
+                tag,
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            ),
+            Event::End(_) | Event::Rule => false,
+            _ => self.code.is_none(),
+        };
+        if inline && self.edge.is_none() && self.cell.is_none() {
+            let line = self.text[..range.start].rfind('\n').map_or(0, |at| at + 1);
+            self.edge = Some(column(&self.text[line..range.start]));
+        }
         match event {
             Event::Start(tag) => self.start(tag, range),
             Event::End(tag) => self.end(tag, range),
@@ -272,7 +292,7 @@ impl<'a> Reader<'a> {
             Event::Text(text) => self.write(&text, range),
             Event::Code(code) => self.write_code(&code),
             Event::Html(text) | Event::InlineHtml(text) => self.push(&text, false),
-            Event::SoftBreak | Event::HardBreak => self.push("\n", false),
+            Event::SoftBreak | Event::HardBreak => self.line_break(range),
             Event::Rule => {
                 self.paragraph();
                 self.add(Block::Rule);
@@ -429,6 +449,17 @@ impl<'a> Reader<'a> {
             linked: false,
             raw: None,
         })
+    }
+
+    /// The next line, as far in from the paragraph's first as it was written.
+    fn line_break(&mut self, range: Range<usize>) {
+        let source = &self.text[range.start..];
+        let next = source.find('\n').map_or("", |at| &source[at + 1..]);
+        let text = next.trim_start_matches(['>', ' ', '\t']);
+        let indent = column(&next[..next.len() - text.len()]);
+        let more = indent.saturating_sub(self.edge.unwrap_or(0));
+        self.push("\n", false);
+        self.push(&" ".repeat(more), false);
     }
 
     fn style(&mut self, range: Range<usize>, marks: usize, set: impl Fn(&mut TextRun)) {
@@ -593,6 +624,19 @@ impl<'a> Reader<'a> {
         }
         self.push(&source[at..range.end], false);
     }
+}
+
+/// How many columns wide the start of a line is, from the last quote mark in it.
+fn column(lead: &str) -> usize {
+    let lead = match lead.rfind('>') {
+        Some(at) => lead[at + 1..].strip_prefix(' ').unwrap_or(&lead[at + 1..]),
+        None => lead,
+    };
+    let mut columns = 0;
+    for c in lead.chars().filter(|c| *c != GUARD) {
+        columns += if c == '\t' { 4 - columns % 4 } else { 1 };
+    }
+    columns
 }
 
 /// Whether the line before the one at `at` is blank, in its quote if it is in one; one of a tab

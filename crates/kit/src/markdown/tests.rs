@@ -433,6 +433,35 @@ fn a_list_under_text_may_start_at_any_number() {
     }
 }
 
+#[test]
+fn lines_keep_their_indent() {
+    for text in [
+        "key:\n  sub: 1\n    list: 2",
+        "def f():\n    return 1",
+        "a\n\n b\n   c",
+    ] {
+        let shown = text.replace("\n\n b\n   c", "b\n  c");
+        assert_eq!(said(text), shown);
+    }
+    // From its item's or quote's own edge.
+    for text in [
+        "- key:\n    sub: 1",
+        "- [ ] key:\n    sub: 1",
+        "1. key:\n     sub: 1",
+        "> key:\n>   sub: 1",
+        "> - key:\n>     sub: 1",
+        "- > key:\n  >   sub: 1",
+        "- a\n\n  key:\n    sub: 1",
+    ] {
+        assert!(
+            said(text).ends_with("key:\n  sub: 1"),
+            "{text:?}: {:?}",
+            said(text)
+        );
+    }
+    assert_eq!(said("- a\n  b\nc"), "a\nbc");
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
