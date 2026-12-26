@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { cardOf } from "./approval";
 import { type SlashCommand, matchCommands, slashQuery, sourceBadge } from "./commands";
-import { blocks } from "./markdown";
+import { rendered } from "./markdown";
 import * as kit from "./rust";
 import { type Mention, insertMention, mentionMatches, mentionRefs, mentionedAgents, queuedEdited, queuedShown, typingMention } from "./mentions";
 import { markSummary, markTime, simplified, strokeBounds } from "./marks";
@@ -68,7 +68,7 @@ describe("the shared kit's cases", () => {
   });
 
   it("splits Markdown into blocks", () => {
-    for (const { text, blocks: expected } of fixture("markdown")) expect(blocks(text), JSON.stringify(text)).toEqual(expected);
+    for (const { text, blocks: expected } of fixture("markdown")) expect(rendered(text).blocks, JSON.stringify(text)).toEqual(expected);
   });
 
   it("finds what Foundation finds", () => {

@@ -250,7 +250,12 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             scrollCount += 1
             return view
         }
-        for (part, placed) in zip(content.parts, layout.parts) {
+        for bar in layout.bars { shape(bar.frame, bar.color, radius: 1) }
+        for (whole, placed) in zip(content.parts, layout.parts) {
+            let (part, nest) = whole.unnested
+            for (marker, frame) in zip(nest.markers, placed.itemMarkers) {
+                texts.append(.init(text: marker.text, frame: frame, width: layout.columnWidth))
+            }
             switch part {
             case .kicker(let value, let spoken):
                 texts.append(.init(text: value, frame: placed.frame, spoken: spoken))
@@ -258,14 +263,6 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 texts.append(.init(text: value, frame: placed.frame))
             case .lines(let value, let lines):
                 texts.append(.init(text: value, frame: placed.frame, lines: lines))
-            case .quote(let value):
-                if let frame = placed.bar { shape(frame, Quiet.rule2UI, radius: 1) }
-                texts.append(.init(text: value, frame: placed.frame))
-            case .list(let items):
-                for (item, (marker, frame)) in zip(items, zip(placed.markers, placed.items)) {
-                    texts.append(.init(text: item.marker, frame: marker, width: layout.columnWidth))
-                    texts.append(.init(text: item.text, frame: frame))
-                }
             case .changes(let lines):
                 for (line, (marker, frame)) in zip(lines, zip(placed.markers, placed.items)) {
                     texts.append(.init(text: line.mark, frame: marker))
@@ -384,6 +381,8 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
                 }
                 button.frame = placed.frame
                 buttonCount += 1
+            case .nested:
+                break
             }
         }
         text.set(texts)
@@ -400,7 +399,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         guard linked.indices.contains(button.tag) else { return }
         Haptics.select()
         let link = linked[button.tag]
-        if actions?.open(link.url, link.refs) != true { UIApplication.shared.open(link.url) }
+        if actions?.open(link.url, link.refs) != true { MessageLink.open(link.url) }
     }
 
     @objc private func replyItem(_ button: UIButton) {
@@ -487,7 +486,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             actions?.chat(String(url.absoluteString.dropFirst("vendetta-chat:".count)))
             return
         }
-        if actions?.open(url, message.refs) != true { UIApplication.shared.open(url) }
+        if actions?.open(url, message.refs) != true { MessageLink.open(url) }
     }
 
     func contextMenuInteraction(
