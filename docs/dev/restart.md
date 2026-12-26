@@ -6,10 +6,10 @@ The owner's rules, as `agents.md`'s are (`src/control/methods/restart.rs`, `agen
 - When anything is uncertain, don't restart. Refused mid-turn or with a question or approval open unless forced; of unknown state, unless its transcript shows its turn over (`turn_over`), no background work was last named, and its prompt is empty.
 - Prompts the bridge held are withdrawn first and sent again exactly once, never on failure; their text stays in memory only.
 - The worker restarts on its own only:
-  - an agent whose turn ended on a refused login renewed since it started, resending only a prompt read in the ten minutes before;
+  - an agent whose turn ended on a refused login renewed since it started, resending only a prompt read within ten minutes before;
   - one with a Mod, unknown two minutes;
   - with `[harnesses] restart_stale_when_idle`, one idle ten minutes on an older build, once per build;
   - one whose native bridge (no Mod) reports `replaced`, once idle a minute, once per process.
 - The first two are once per 30 minutes, and only of agents Vendetta launched: the chat of one started by hand is told once what its owner can do.
-- A stop asked for at the same moment wins over the worker's restart.
+- A stop at the same moment wins over the worker's restart.
 - Each restart is noted in its chat and told to its managers.
