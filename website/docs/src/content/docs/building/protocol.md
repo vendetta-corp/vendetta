@@ -2832,15 +2832,18 @@ anything else is refused `release_refused`. A coordinator cannot make a worker r
 the owner's workers did not sign.
 
 A rollout installs one revision everywhere together: the coordinator first, then every
-enrolled worker at once, each with its triple's release. Each is healthy once it relinks
+enrolled worker but the [hosts](#hosts) workers made at once, each with its triple's release. Each is healthy once it relinks
 with the new build, answers, and its plugins are up. If any fails, every one returns to
-the previous revision. `rollout_start` is refused while one runs or while a linked
-worker's triple has no release. A rollout is `{revision, previous?, phase:
+the previous revision. `rollout_start` is refused while one runs, or while one of
+those workers is not linked or its triple has no release. A rollout is `{revision, previous?, phase:
 "coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
-coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
+coordinator, workers: [{id, state, error?}], left_out?: [{id, name, made_by?, run?,
+link_protocol, cut_off?}]}`, each state `waiting`, `applying`,
 `healthy`, `failed`, or `rolled_back`. A worker also has `sandboxes`, what its sandboxes'
 update did once it was healthy (`started`, `running`, `done`, `failed`, or `unreachable`),
-and `sandboxes_error`; it never moves the phase. `list_workers` lists each linked worker's
+and `sandboxes_error`; it never moves the phase. `left_out` is the made hosts, followed as
+they come and go until the rollout ends: `made_by` names the worker that made it, `run` marks
+a run, and `cut_off` one whose last `link_protocol` the coordinator's release no longer speaks. `list_workers` lists each linked worker's
 `sandboxes` with `outdated`, and `list_sandboxes` marks a sandbox made from another image
 than this install's `outdated`.
 

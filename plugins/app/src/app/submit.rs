@@ -772,6 +772,18 @@ impl Hub {
         let destination = state
             .destination(topic.as_deref())
             .context("Unknown or deleted app topic")?;
+        let waits = data == crate::SEND_NOW || data == crate::CANCEL_WAITING;
+        let followed = state.followed(&topic, message);
+        if let Some(held) = followed.filter(|_| waits) {
+            ensure!(
+                data != crate::CANCEL_WAITING || held.cancellable,
+                "It waits in the agent's own input, and Vendetta can't take it back."
+            );
+            press_on(&mut state, connection, destination, message, data, None);
+            drop(state);
+            self.input_queued();
+            return Ok(());
+        }
         let Some(target) = state.message(&topic, message) else {
             // Shown before Vendetta restarted, which forgot it: its card says
             // so on every device, and the press fails with why.
@@ -779,14 +791,17 @@ impl Hub {
                 state.issued(message).is_some(),
                 "The message is no longer available"
             );
-            let answerable =
-                wire::Answerable::no_longer(wire::UnanswerableReason::VendettaRestarted);
             let mut frame =
                 serde_json::json!({"type": "buttons_cleared", "topic": topic, "id": message});
-            frame["answerable"] = serde_json::to_value(&answerable)?;
+            let answerable =
+                wire::Answerable::no_longer(wire::UnanswerableReason::VendettaRestarted);
+            if !waits {
+                frame["answerable"] = serde_json::to_value(&answerable)?;
+            }
             state.emit(frame);
             drop(state);
             self.changed.notify_all();
+            ensure!(!waits, NOT_FOLLOWED);
             anyhow::bail!(vendetta_chat_router::app_wire::unanswerable_notice(
                 &answerable
             ));
@@ -844,20 +859,35 @@ impl Hub {
             None if asks => anyhow::bail!("Type the value first"),
             None => None,
         };
-        let id = state.register_callback(connection);
-        let mut update = incoming(destination);
-        update.secret_value = value;
-        update.sequence = state.next_id() as i64;
-        update.callback = Some(crate::Callback {
-            id,
-            data: data.into(),
-            message_id: message.into(),
-        });
-        state.incoming.push_back(update);
+        press_on(&mut state, connection, destination, message, data, value);
         drop(state);
         self.input_queued();
         Ok(())
     }
+}
+
+/// Why Send now or Cancel did nothing to a message nobody follows any more.
+const NOT_FOLLOWED: &str = "Vendetta no longer follows this message, so it can't be cancelled or sent sooner. It may still be delivered.";
+
+/// Queues a press for the router, answered on `connection`.
+fn press_on(
+    state: &mut State,
+    connection: u64,
+    destination: Destination,
+    message: &str,
+    data: &str,
+    value: Option<vendetta_protocol::secrets::SecretValue>,
+) {
+    let id = state.register_callback(connection);
+    let mut update = incoming(destination);
+    update.secret_value = value;
+    update.sequence = state.next_id() as i64;
+    update.callback = Some(crate::Callback {
+        id,
+        data: data.into(),
+        message_id: message.into(),
+    });
+    state.incoming.push_back(update);
 }
 
 pub(super) fn incoming(destination: Destination) -> crate::Incoming {

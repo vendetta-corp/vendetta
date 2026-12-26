@@ -1245,6 +1245,26 @@ public struct WireGetMessage: Codable, Equatable, Sendable {
 	}
 }
 
+/// What became of an owner's message, by its ID alone, as the server may no
+/// longer hold the message: the `receipt` event, and each entry of a
+/// snapshot's `waiting`.
+public struct WireMessageReceipt: Codable, Equatable, Sendable {
+	/// Absent for the root chat.
+	public let topic: String?
+	public let id: String
+	/// Absent when nobody knows any more.
+	public let receipt: WireReceipt?
+	/// As the message's own.
+	public let cancellable: Bool?
+
+	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?) {
+		self.topic = topic
+		self.id = id
+		self.receipt = receipt
+		self.cancellable = cancellable
+	}
+}
+
 /// The reply to `get_message`, to that connection alone and without `seq`:
 /// the message as it is now, absent when the server no longer holds it.
 public struct WireMessageCopy: Codable, Equatable, Sendable {
@@ -2645,6 +2665,11 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
 	public let older: [String]?
+	/// Every owner message that waits for its agent, also one past the
+	/// snapshot's messages or from before a restart. One a client holds as
+	/// waiting that is not here waits no longer. Always sent: without it a
+	/// client knows only of the messages the snapshot carries.
+	public let waiting: [WireMessageReceipt]?
 	/// Every worker of this server's coordinator, which a client connects to
 	/// directly, with the same token, while the coordinator does not answer.
 	/// Empty from a worker with no coordinator.
@@ -2659,7 +2684,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2672,6 +2697,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.queues = queues
 		self.progress = progress
 		self.older = older
+		self.waiting = waiting
 		self.workers = workers
 		self.self_worker = self_worker
 		self.list = list

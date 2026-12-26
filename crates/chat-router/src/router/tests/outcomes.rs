@@ -577,7 +577,12 @@ fn send_now(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destinati
     harness.lock().rich_updates.push(press);
 }
 
-fn cancel(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, message: &str) {
+pub(super) fn cancel(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+    destination: Destination,
+    message: &str,
+) {
     let mut press = rich_update(sequence, destination);
     press.message_id = None;
     press.callback = Some(crate::Callback {
@@ -621,11 +626,11 @@ fn cancel_withdraws_a_prompt_the_worker_holds_and_marks_it_cancelled() {
     router.receipts.due = true;
     router.tick().unwrap();
     assert_eq!(harness.lock().cancellables, ["owner-message-42"]);
-    // A message that does not wait cancels nothing.
+    // One nothing here follows cancels nothing.
     cancel(&harness, 43, destination.clone(), "owner-message-7");
     router.tick().unwrap();
     assert!(cancels(&harness).is_empty());
-    assert!(told(&harness, "no longer waiting"));
+    assert!(!told(&harness, "no longer waiting"));
     cancel(&harness, 44, destination.clone(), "owner-message-42");
     router.tick().unwrap();
     assert_eq!(cancels(&harness), [json!({"prompt":"p1"})]);
@@ -641,6 +646,90 @@ fn cancel_withdraws_a_prompt_the_worker_holds_and_marks_it_cancelled() {
     cancel(&harness, 45, destination, "owner-message-42");
     router.tick().unwrap();
     assert_eq!(cancels(&harness).len(), 1);
+    assert!(told(&harness, "no longer waiting"));
+}
+
+/// Issue 879: the message shows waiting, and nothing here follows it.
+#[test]
+fn cancel_on_a_prompt_no_longer_followed_ends_its_wait() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    cancel(&harness, 43, destination, "owner-message-42");
+    router.tick().unwrap();
+    // Lost track of, it may still go: nothing says that it doesn't wait.
+    assert!(told(&harness, "may still be delivered"));
+    assert!(!told(&harness, "no longer waiting"));
+    assert!(cancels(&harness).is_empty());
+    assert_eq!(
+        harness.lock().input_deliveries,
+        [("owner-message-42".into(), None)]
+    );
+}
+
+/// What waited is followed over a restart by its ID, its text never saved.
+#[test]
+fn a_restarted_router_follows_what_waits_and_says_what_nobody_knows() {
+    let (directory, harness, mut router) = platform_fixture("running", true);
+    harness.lock().holds_behind_questions = true;
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    for (sequence, id) in [(42, "p1"), (43, "p2"), (44, "p3")] {
+        harness.lock().input_receipt =
+            Some(json!({"id":"live-a","submitted":true,"prompt":id,"delivery":"waiting"}));
+        harness
+            .lock()
+            .prompts
+            .push(json!({"prompt":id,"delivery":"waiting","cancellable":true}));
+        update(&mut router, &harness, sequence, "a private prompt", false);
+        router.tick().unwrap();
+    }
+    drop(router);
+    let saved = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(saved.contains("p1") && !saved.contains("a private prompt"));
+    // Meanwhile the agent took one, and the worker forgot another.
+    harness.lock().prompts = vec![
+        json!({"prompt":"p1","delivery":"waiting","cancellable":true}),
+        json!({"prompt":"p2","delivery":"read"}),
+    ];
+    harness.lock().input_deliveries.clear();
+    harness.lock().cancellables.clear();
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    use crate::app_wire::Receipt;
+    assert_eq!(
+        harness.lock().input_deliveries,
+        [
+            ("owner-message-42".into(), Some(Receipt::Waiting)),
+            ("owner-message-43".into(), Some(Receipt::Read)),
+            ("owner-message-44".into(), None),
+        ]
+    );
+    assert_eq!(harness.lock().cancellables, ["owner-message-42"]);
+    let said = |harness: &Arc<Mutex<Harness>>| {
+        let sent = &harness.lock().sent;
+        let told = sent.iter().filter_map(|value| value["text"].as_str());
+        told.filter(|text| text.contains("may still be delivered"))
+            .count()
+    };
+    assert_eq!(said(&harness), 1);
+    // Its worker may have left, or its sandbox gone: that is all that is known.
+    let restarted = |value: &Value| value["text"].to_string().contains("restarted");
+    assert!(!harness.lock().sent.iter().any(restarted));
+    cancel(&harness, 45, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(cancels(&harness), [json!({"prompt":"p1"})]);
+    // Settled, each is told once: another restart says nothing more.
+    let shown = harness.lock().input_deliveries.len();
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().input_deliveries.len(), shown);
+    assert_eq!(said(&harness), 1);
+    let harness = harness.lock();
+    let sends = harness.calls.iter().filter(|(to, _)| to == "send_message");
+    assert_eq!(sends.count(), 3, "nothing is sent again");
 }
 
 #[test]
@@ -750,6 +839,7 @@ fn send_now_stops_the_turn_for_a_waiting_prompt_only() {
     // A message that never waited, or another chat's, stops nothing.
     send_now(&harness, 43, destination.clone(), "owner-message-7");
     router.tick().unwrap();
+    assert!(told(&harness, "can't send it sooner"));
     assert_eq!(interrupts(&harness), 0);
     // The waiting one stops the running turn, once, so it goes next.
     send_now(&harness, 44, destination.clone(), "owner-message-42");

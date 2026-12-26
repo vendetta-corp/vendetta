@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -216,7 +216,7 @@ started, when GitHub has ended any job of it.
 |---|---|
 | `vendetta host list [--json]` | Hosts made here (kind, state, sizes, disk used, linked) and your `[hosts]` SSH hosts. |
 | `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
-| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. This updates the Vendetta inside too, which is the image's. A [rollout](/running/coordinator/#update-every-host) can't: with a made host in the fleet it fails, and every worker goes back. |
+| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Refused while its agents run, as `destroy` is; one you stopped first stays stopped. This updates the Vendetta inside too, which is the image's. A [rollout](/running/coordinator/#update-every-host) leaves made hosts out, linked or not: update each after it, once its maker has the release. |
 | `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
 | `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them: `vendetta host stop NAME` first gets around it. A run goes once it is over at its service, whatever runs there. |
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
