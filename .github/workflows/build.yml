@@ -10,13 +10,11 @@ on:
     outputs:
       artifact:
         value: ${{ jobs.pack.outputs.artifact }}
-  pull_request:
-    paths: [.github/workflows/build.yml, scripts/release/**]
+  workflow_dispatch:  # a branch's: `gh workflow run build.yml --ref BRANCH`; never a pull request's, as it takes two Macs
 permissions:
   contents: read
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag }}
@@ -71,7 +69,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: build-${{ matrix.target }}
-          save-if: ${{ startsWith(matrix.part, '1/') }}
+          save-if: ${{ github.ref == 'refs/heads/main' && startsWith(matrix.part, '1/') }}
       - name: Build
         run: |
           git config --global --add safe.directory "$PWD"
