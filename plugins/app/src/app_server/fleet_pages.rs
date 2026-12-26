@@ -5,6 +5,11 @@
 use super::*;
 use crate::app::PageHome;
 
+/// How long a page's worker has to hand it over, past what the coordinator
+/// gives that worker: the apps wait 20 s for what opens then, a copy too.
+/// `VENDETTA_TEST_PAGE_OPEN_MS` in a test.
+const OPEN_TIME: Duration = Duration::from_secs(15);
+
 type Call = Box<dyn FnOnce(&Shared) -> Result<Option<Value>> + Send>;
 
 /// What `request` asks of a page another worker keeps, to run off the
@@ -34,11 +39,10 @@ pub(super) fn call(shared: &Shared, request: &wire::PageRequest) -> Option<Call>
 /// Copies the page as `worker` has it now, under the fleet's name for it:
 /// whether what it has is itself a copy, of a sandbox's it could not ask.
 fn fetch(shared: &Shared, worker: &str, page: &str, name: &str) -> Result<bool> {
-    let reply = client(shared)?.call_timeout(
-        "read_page",
-        json!({"page": page, "at": worker}),
-        CALL_TIMEOUT,
-    )?;
+    let within = vendetta_protocol::deadline("PAGE_OPEN", OPEN_TIME);
+    let reply = vendetta_protocol_rt::deadline::by(Instant::now() + within, || {
+        client(shared)?.call("read_page", json!({"page": page, "at": worker}))
+    })?;
     let pages = shared.hub.lock().pages.clone();
     crate::router::keep_page(&pages, name, &reply)?;
     Ok(reply["copy"] == true)

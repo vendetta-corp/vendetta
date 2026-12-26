@@ -3,14 +3,16 @@
 use super::plugin::{Reply, Worker, wait_for};
 use super::*;
 
-/// A worker that hangs on `list_projects` and `ui_page` until told, and its socket.
+/// A worker that hangs on a few methods until told, and its socket.
 fn hanging() -> (tempfile::TempDir, PathBuf, Arc<Worker>, Arc<AtomicBool>) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("control.sock");
     let released = Arc::new(AtomicBool::new(false));
     let hung = released.clone();
     let worker = Worker::serve(path.clone(), move |method, _| {
-        while matches!(method, "list_projects" | "ui_page") && !hung.load(Ordering::Acquire) {
+        while matches!(method, "list_projects" | "read_page" | "ui_page")
+            && !hung.load(Ordering::Acquire)
+        {
             thread::sleep(Duration::from_millis(5));
         }
         Reply::Ok(json!({}))
@@ -102,6 +104,36 @@ fn a_frame_asks_a_worker_that_hangs_no_longer_than_its_time() {
     );
     let answer = next_of(&mut socket, "send_failed");
     assert_eq!(answer["client_id"], "marked", "{answer}");
+    assert!(asked.elapsed() < Duration::from_secs(10));
+    released.store(true, Ordering::Release);
+}
+
+/// The apps wait 20 s for a page: its copy comes before that when its worker hangs.
+#[test]
+fn a_page_whose_worker_hangs_opens_from_its_copy_before_the_app_gives_up() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_PAGE_OPEN_MS", "200") };
+    let (directory, path, _worker, released) = hanging();
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    std::fs::write(
+        directory.path().join("mini~plan.html"),
+        "<title>Plan</title>",
+    )
+    .unwrap();
+    {
+        let mut state = fixture.hub.lock();
+        state.pages = directory.path().to_owned();
+        state.set_worker_names(vec!["b".into()], vec!["mini".into()]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    let asked = Instant::now();
+    write(
+        &mut socket,
+        json!({"type": "page", "action": "open", "request": "o", "args": {"page": "mini~plan"}}),
+    );
+    let opened = next_of(&mut socket, "page_result");
+    assert_eq!(opened["data"]["title"], "Plan", "{opened}");
+    assert_eq!(opened["data"]["copy"], true, "{opened}");
     assert!(asked.elapsed() < Duration::from_secs(10));
     released.store(true, Ordering::Release);
 }
