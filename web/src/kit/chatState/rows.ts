@@ -47,6 +47,8 @@ export interface QueuedCard {
   /** "queue": goes after the turn (`queue` requests); "harness": the agent's harness has it (`press`). */
   waits: "queue" | "harness";
   sending: boolean;
+  /** What it waits for, in place of "Queued", where Vendetta knows it. */
+  reason?: string;
   /** "send_now": `press` n:now; "edit": `queue` edit; "remove": `queue` remove, or `press` n:cancel on a harness card. */
   actions: ("send_now" | "edit" | "remove")[];
 }

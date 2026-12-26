@@ -48,6 +48,11 @@ pub(super) struct HeldPrompt {
     /// Its agent has exited, and its last answer is not known to have arrived:
     /// once that settles, the first restores the conversation.
     pub(super) behind_last_answer: bool,
+    /// What it waits for, as its messages show it.
+    pub(super) why: Option<String>,
+    /// Since when it waits on a state that passes by itself, and whether the
+    /// chat was told; `None` for any other wait.
+    pub(super) passing: Option<(Instant, bool)>,
 }
 
 impl HeldPrompt {
@@ -552,6 +557,7 @@ impl Router {
     /// behind a resume, or behind a marked send being transcribed.
     pub(super) fn held_in_memory(&self, key: &str) -> bool {
         self.held_prompts.contains_key(key)
+            || self.held_stops.contains_key(key)
             || self.spoken.iter().any(|send| send.key == key)
             || self.sending.iter().any(|send| send.key == key)
     }
@@ -621,6 +627,8 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
+                why: None,
+                passing: None,
             },
         );
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
@@ -673,6 +681,8 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
+                why: None,
+                passing: None,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
@@ -713,6 +723,7 @@ impl Router {
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
         self.show_held(update)?;
+        self.show_why(key, update);
         Ok(())
     }
 
@@ -845,6 +856,10 @@ impl Router {
             }
         }
         self.album_targets().for_each(rebind);
+        if let Some(mut stop) = self.held_stops.remove(old) {
+            stop.process_key = topics::same_form(&stop.process_key, key);
+            self.held_stops.insert(key.to_owned(), stop);
+        }
         if let Some(dialog) = self.dialogs.remove(old) {
             self.dialogs.insert(key.to_owned(), dialog);
         }
@@ -895,6 +910,10 @@ impl Router {
         let keys: Vec<_> = self.held_prompts.keys().cloned().collect();
         for key in keys {
             self.refused = None;
+            // What came after a /stop that waits goes after it.
+            if self.held_stops.contains_key(&key) {
+                continue;
+            }
             let held = &self.held_prompts[&key];
             let update = held.updates.front().context("Empty held prompt queue")?;
             // `settle_exits` sends or drops these once their agent has exited.
@@ -965,11 +984,15 @@ impl Router {
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
             {
+                self.say_why(&key, agent)?;
                 continue;
             }
             // Not known to be ready: it waits, and the other chats' go on.
-            if !self.reading(agent, |router| router.takes_input(agent)) {
+            if let Some(blocked) = self.reading(agent, |router| router.input_block(agent)) {
                 self.active()?;
+                if waiting::passing(blocked) {
+                    self.say_why(&key, agent)?;
+                }
                 continue;
             }
             if self.held_prompts[&key].after_exit && agent.stopping_ms.is_some() {

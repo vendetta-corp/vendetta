@@ -337,16 +337,26 @@ impl Router {
     /// Whether the agent takes a message now, as its worker says; false when
     /// that is not known.
     pub(super) fn takes_input(&mut self, agent: &Agent) -> bool {
-        self.call(
+        self.input_block(agent).is_none()
+    }
+
+    /// Why the agent takes no message now, as its worker says, or that this is
+    /// not known; `None` when it takes one.
+    pub(super) fn input_block(
+        &mut self,
+        agent: &Agent,
+    ) -> Option<Option<vendetta_protocol::InputBlockReason>> {
+        let read = self.call(
             "read_agent",
             json!({"id": agent.id, "lines": 1, "check_input": true}),
-        )
-        .is_ok_and(|checked| {
-            checked["id"] == agent.id
-                && checked["untrusted"] == true
-                && checked["input_ready"] == true
-                && checked["input_blocked_reason"].is_null()
-        })
+        );
+        let checked = match read {
+            Ok(checked) if checked["id"] == agent.id && checked["untrusted"] == true => checked,
+            _ => return Some(None),
+        };
+        let reason = &checked["input_blocked_reason"];
+        (checked["input_ready"] != true || !reason.is_null())
+            .then(|| serde_json::from_value(reason.clone()).ok())
     }
 
     /// Whether `update` goes past the card shown: one of the agent's terminal,
@@ -534,6 +544,118 @@ impl Router {
         self.hold_behind(update, agent, "the call waiting for approval is done")
     }
 
+    /// Holds a message the agent cannot take this moment for a reason that
+    /// passes by itself (its state unknown, its bridge settling), nothing of it
+    /// typed. False for the plain refusal: it cannot wait, or its agent read
+    /// ready and refused it again and again.
+    pub(super) fn hold_passing(
+        &mut self,
+        index: usize,
+        update: &Incoming,
+        agent: &Agent,
+    ) -> Result<bool> {
+        let key = &agent.conversation_key;
+        let tried = self.retried.get(key).map_or(0, |(_, times)| *times);
+        if !self.holds_behind_approval(index, update)
+            || (self.retries(key, update) && tried >= MAX_REFUSED_FREE)
+        {
+            return Ok(false);
+        }
+        let key = key.clone();
+        self.hold(update, agent)?;
+        if self.held_prompts.contains_key(&key) {
+            self.say_why(&key, agent)?;
+        }
+        Ok(true)
+    }
+
+    /// Holds a message behind what `agent` reads now: its permission dialog, or
+    /// a state that is not known this moment. False when it does neither.
+    pub(super) fn hold_behind_state(
+        &mut self,
+        index: usize,
+        update: &Incoming,
+        agent: &Agent,
+    ) -> Result<bool> {
+        match agent.state {
+            AgentState::Approval if self.holds_behind_approval(index, update) => {
+                self.hold_behind_approval(update, agent)?;
+                Ok(true)
+            }
+            AgentState::Unknown => self.hold_passing(index, update, agent),
+            _ => Ok(false),
+        }
+    }
+
+    /// Shows on each message held for `key` what it waits for, as `agent` reads
+    /// now. A chat that marks no message is told once, of a wait that lasts.
+    pub(super) fn say_why(&mut self, key: &str, agent: &Agent) -> Result<()> {
+        let name = self.harnesses().name(agent.provider.as_str()).to_owned();
+        let Some(held) = self.held_prompts.get_mut(key) else {
+            return Ok(());
+        };
+        let passes = !agent.question_pending
+            && matches!(
+                agent.state,
+                AgentState::Unknown | AgentState::Idle | AgentState::Input | AgentState::Running
+            );
+        if !passes {
+            held.passing = None;
+        }
+        let waited = passes.then(|| *held.passing.get_or_insert_with(|| (Instant::now(), false)));
+        let lasts = waited.is_some_and(|(since, _)| since.elapsed() >= self.passing_wait);
+        let told = waited.is_some_and(|(_, told)| told);
+        let does = match agent.state {
+            _ if agent.question_pending => "asks a question",
+            AgentState::Approval => "asks for approval",
+            AgentState::Limited => "is at its usage limit",
+            AgentState::Unknown if lasts => "does not say what it is doing",
+            AgentState::Unknown => "is between two steps",
+            AgentState::Running => "is checking a command",
+            AgentState::Idle | AgentState::Input => "is finishing a step",
+        };
+        let why = format!("Waiting: {name} {does}");
+        if held.why.as_ref() != Some(&why) {
+            held.why = Some(why.clone());
+            for update in held.updates.clone() {
+                self.show_why(key, &update);
+            }
+        }
+        if !lasts || told {
+            return Ok(());
+        }
+        let held = self.held_prompts.get_mut(key).unwrap();
+        if let Some((_, told)) = &mut held.passing {
+            *told = true;
+        }
+        let goes = match held.len() {
+            1 => "Your message goes",
+            _ => "Your messages go",
+        };
+        let first = held.updates.front().context("Empty held prompt queue")?;
+        let (destination, message) = (first.destination.clone(), first.message_id.clone());
+        // Its message says so already.
+        if message.is_some_and(|message| self.shows_held(&destination, &message)) {
+            return Ok(());
+        }
+        let stop = if self.transport.capabilities().owner_chat {
+            "/stop drops what waits and ends the agent."
+        } else {
+            "/stop drops what waits."
+        };
+        self.notice(&destination, &format!("{why}. {goes} once it can. {stop}"))
+    }
+
+    /// Shows on `update`, held for `key`, what it waits for.
+    pub(super) fn show_why(&mut self, key: &str, update: &Incoming) {
+        let why = self.held_prompts.get(key).and_then(|held| held.why.clone());
+        if let (Some(why), Some(message)) = (why, update.message_id.as_deref())
+            && let Some(transport) = self.effect_or_skip()
+        {
+            let _ = transport.input_waits(&update.destination, message, &why);
+        }
+    }
+
     /// Whether `update` is one that waited, tried again: its chat was told.
     pub(super) fn retries(&self, key: &str, update: &Incoming) -> bool {
         let tried = self.retried.get(key);
@@ -591,7 +713,7 @@ impl Router {
     /// shows that already: marked waiting, or refused, its queue full.
     fn hold(&mut self, update: &Incoming, agent: &Agent) -> Result<bool> {
         let key = agent.conversation_key.clone();
-        if !self.hold_input(update, &key, &agent.process_key, "16 messages already wait for what the agent asks. This one was not sent or held; answer the agent first.")? {
+        if !self.hold_input(update, &key, &agent.process_key, "16 messages already wait for the agent. This one was not sent or held; send it again once they went.")? {
             return Ok(true);
         }
         self.show_held(update)

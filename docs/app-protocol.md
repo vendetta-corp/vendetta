@@ -329,7 +329,9 @@ names, as when Cancel is pressed on one nobody follows. When the agent's worker 
 what became of one, the chat says that it may still be delivered.
 Photos and albums carry none, nor do history copies; a slash command only while the agent's harness holds it mid-turn, as Claude's does.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
-it from the message's failure mark. The chat gets no notice for it, nor for a
+it from the message's failure mark. On a `waiting` one it says what it waits for
+("Waiting: Claude is between two steps"), where Vendetta knows; clients show it
+in place of "Queued". The chat gets no notice for it, nor for a
 change that only reports the agent's state (resumed, unknown, a question only its
 terminal can answer), which the topic state shows.
 `page` is the title of the page an owner message was sent from. `timer`

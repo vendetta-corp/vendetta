@@ -406,7 +406,7 @@ export const register = on => {
     const api = nativeApi($);
     readiness.activity();
     bridge.activity++;
-    bridge.state = 'unknown';
+    if (bridge.currentTurn === null) bridge.state = 'unknown';
     await bind(api);
     const epoch = bridge.epoch;
     const entry = { tool: e.tool };
@@ -489,30 +489,12 @@ export const register = on => {
       try { now = Math.floor(await nativeApi($).clock.now()); } catch { return result; /* Unknown time approves nothing. */ }
       return bridge.takeApproval(e, result, now) ? { decision: 'allow', reason: 'The owner approved this call from Vendetta.' } : result;
     };
-    if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
-      const result = await decided();
-      if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
-      return result;
-    }
-    const api = nativeApi($);
-    // Remain non-submittable through the permission check and any dialog it
-    // opens; never return a decision other than next's own.
-    const entry = bridge.tools.get(e.tool_use_id);
-    entry.checking = true;
-    void bridge.publish(api);
-    try {
-      const result = await decided();
-      bridge.checked(e, result);
-      // An allowed call takes queued prompts again: told now, not at the next heartbeat.
-      if (result.decision === 'allow') { entry.checking = false; void bridge.publish(api); }
-      // A root question asks through its own dialog, which is remote input, not an approval.
-      // Any other ask or refusal reads unknown until the call runs (`tool.run`) or ends.
-      const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
-        bridge.tools.get(e.tool_use_id)?.wire;
-      if (result.decision !== 'allow' && !question) { bridge.state = 'unknown'; void bridge.publish(api); }
-      return result;
-    }
-    catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+    // The check, and auto mode's review after an ask, are the turn at work: it
+    // takes prompts, which are held. Only a dialog told of (`asking`) or a
+    // question holds the session.
+    const result = await decided();
+    if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
+    return result;
   });
   // A call runs: its check, and the dialog or auto mode's review of an ask,
   // are behind it, and the main loop's turn runs (#225).

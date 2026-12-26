@@ -404,6 +404,8 @@ pub struct Harness {
     pub delivered_to: Option<Destination>,
     /// The owner's messages Cancel was offered on.
     pub cancellables: Vec<String>,
+    /// What each waiting message was shown to wait for.
+    pub waits: Vec<(String, String)>,
     /// The worker's answer to `cancel_prompt`; it cancels when none.
     pub cancel_reply: Option<Value>,
     /// The permission dialog open in the agent, as its bridge reads it.

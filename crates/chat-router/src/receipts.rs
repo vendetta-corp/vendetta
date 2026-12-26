@@ -478,6 +478,12 @@ impl Router {
         }
     }
 
+    /// Whether the owner's message shows that it waits here.
+    pub(super) fn shows_held(&self, destination: &Destination, message: &str) -> bool {
+        let mut held = self.receipts.held.iter();
+        held.any(|(to, id)| to == destination && id == message)
+    }
+
     fn forget_held(&mut self, destination: &Destination, message: &str) -> bool {
         let before = self.receipts.held.len();
         self.receipts

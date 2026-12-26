@@ -67,7 +67,8 @@ pub struct Message {
     pub client_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
-    /// Why the worker refused this owner message, on a `rejected` outcome.
+    /// Why the worker refused this owner message, on a `rejected` outcome; on
+    /// a `waiting` receipt, what it waits for, where Vendetta knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Whether the agent has read an accepted owner prompt; absent when

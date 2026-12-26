@@ -35,7 +35,102 @@ fn outlived_stop(agent: &Agent) -> bool {
         .is_some_and(|since| vendetta_protocol::now_ms_i64().saturating_sub(since) >= most)
 }
 
+/// Whether a worker's refusal, nothing typed, passes by itself: the state not
+/// known this moment, the harness's bridge settling, or no reason at all.
+pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bool {
+    use vendetta_protocol::InputBlockReason::{NativeInspection, UnknownState};
+    matches!(reason, None | Some(NativeInspection | UnknownState))
+}
+
+/// A `/stop` that waits until its agent's state is known.
+pub(super) struct HeldStop {
+    update: Incoming,
+    pub(super) process_key: String,
+    since: Instant,
+}
+
 impl Router {
+    /// Takes a `/stop` for an agent whose state is not known this moment: what
+    /// waited for it is dropped at once, and the stop follows as soon as it is.
+    pub(super) fn hold_stop(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
+        let key = agent.conversation_key.clone();
+        let dropped = self.drop_waiting(&key)?;
+        let stop = HeldStop {
+            update: update.clone(),
+            process_key: agent.process_key.clone(),
+            since: Instant::now(),
+        };
+        if let Some(earlier) = self.held_stops.insert(key.clone(), stop) {
+            self.release_held_input(&key, earlier.update.sequence);
+        }
+        self.record_held_input(&key, &update.destination, update.sequence)?;
+        let dropped = dropped.map_or(String::new(), |dropped| format!("{dropped} "));
+        self.notice(
+            &update.destination,
+            &format!("{dropped}The stop follows as soon as Vendetta sees what the agent is doing."),
+        )
+    }
+
+    /// Carries out each `/stop` that waited, once its agent's state is known or
+    /// it is no longer that agent's, then what was sent after it. One waited
+    /// for in vain is said.
+    pub(super) fn retry_stops(&mut self) -> Result<()> {
+        if self.held_stops.is_empty() {
+            return Ok(());
+        }
+        let agents = self.discover()?;
+        let keys: Vec<String> = self.held_stops.keys().cloned().collect();
+        for key in keys {
+            let stop = &self.held_stops[&key];
+            let unknown = agents.iter().any(|agent| {
+                agent.conversation_key == key
+                    && agent.process_key == stop.process_key
+                    && agent.state == AgentState::Unknown
+                    && !stopping(agent)
+            });
+            if unknown && stop.since.elapsed() < self.stop_wait {
+                continue;
+            }
+            let stop = self.held_stops.remove(&key).unwrap();
+            self.release_held_input(&key, stop.update.sequence);
+            self.save()?;
+            if unknown {
+                self.notice(&stop.update.destination, "Not stopped: Vendetta still can't see what the agent is doing. Send /stop to try again.")?;
+                continue;
+            }
+            // Sent after the stop, it goes as if it came now: to the agent, or
+            // to its conversation once that has ended.
+            let later = self.held_prompts.remove(&key);
+            let later = later.map(|held| held.updates).unwrap_or_default();
+            for update in &later {
+                self.release_held_input(&key, update.sequence);
+            }
+            for update in std::iter::once(stop.update).chain(later) {
+                self.refused = None;
+                self.state.update = Some(UpdateClaim {
+                    sequence: update.sequence,
+                    destination: update.destination.clone(),
+                });
+                self.save()?;
+                let mut result = self.handle_input(&update, None);
+                if let Err(error) = &result {
+                    self.active()?;
+                    delivery_event(DeliveryEvent::HandlerFailed, &update, Some(error));
+                    if self.release_unconfirmed(&update, error)? {
+                        result = Ok(());
+                    }
+                }
+                self.settle_held(&key, &update);
+                self.state.update = None;
+                self.save()?;
+                if result.is_err() && !self.notice_pending(&update.destination) {
+                    self.notice(&update.destination, "What waited here could not be completed and will not be repeated by itself. Check the agent before you send it again.")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a Stop ended `process`, or is ending it now. One that outlived
     /// its stop is not being ended, also while a listing misses it.
     pub(super) fn stopped(&mut self, process: &str) -> bool {
@@ -174,7 +269,8 @@ impl Router {
             .sending
             .iter_mut()
             .flat_map(|send| std::iter::once(&mut send.update).chain(&mut send.held));
-        for update in held.chain(spoken).chain(sending) {
+        let stops = self.held_stops.values_mut().map(|stop| &mut stop.update);
+        for update in held.chain(spoken).chain(sending).chain(stops) {
             moved(&mut update.destination);
         }
     }

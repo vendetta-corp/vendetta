@@ -215,9 +215,12 @@ impl Router {
                         ),
                     ));
                 }
-            } else if self.holds_behind_approval(index, update) {
-                return done(self.hold_behind_approval(update, &current));
             }
+        } else if current.state == AgentState::Unknown && command == Some("/stop") {
+            return done(self.hold_stop(update, &current));
+        }
+        if command != Some("/stop") && self.hold_behind_state(index, update, &current)? {
+            return Ok(None);
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
             let reason = if current.state == AgentState::Approval {
@@ -335,12 +338,11 @@ impl Router {
                     "Agent transcript is not ready; input was not sent"
                 );
                 let fresh = self.target(&key, root && initial.is_none())?;
-                // An approval opened meanwhile: it waits behind it.
+                // An approval opened meanwhile, or its state is not known now: it waits.
                 if fresh.id == current.id
                     && fresh.process_key == current.process_key
                     && fresh.conversation_key == current.conversation_key
-                    && fresh.state == AgentState::Approval
-                    && self.holds_behind_approval(index, update)
+                    && self.hold_behind_state(index, update, &fresh)?
                 {
                     return Ok(true);
                 }
@@ -359,7 +361,7 @@ impl Router {
             Ok(false)
         })();
         if self.input_preflight(update, baseline)? {
-            return done(self.hold_behind_approval(update, &current));
+            return Ok(None);
         }
         // A Retry goes only to the exact agent its voice was for.
         if let Some(expected) = &update.expected_agent

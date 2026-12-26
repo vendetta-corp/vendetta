@@ -1383,7 +1383,11 @@ fn receipt(message: &Message) -> (Vec<Span<'static>>, Option<String>) {
     };
     let (text, style, why) = match (message.receipt, message.delivery) {
         (Some(receipt), _) if !failed => match receipt {
-            Receipt::Waiting => ("◷ Queued", Style::default().fg(YELLOW), None),
+            Receipt::Waiting => (
+                "◷ Queued",
+                Style::default().fg(YELLOW),
+                reason(message.reason.as_deref()),
+            ),
             Receipt::Read => ("Read", dim(), None),
             Receipt::Dropped => ("Not delivered", Style::default().fg(RED), None),
             Receipt::Cancelled => ("Cancelled", dim(), None),

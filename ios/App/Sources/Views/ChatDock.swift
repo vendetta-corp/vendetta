@@ -372,8 +372,8 @@ struct QueuedCardView: View {
                 .modifier(moves)
             let actions = model.outOfReach(model.feed(topic).topic) == nil ? card.actions : []
             HStack(spacing: 20) {
-                if card.sending || !headed {
-                    Text(card.sending ? "Sending" : "Queued").font(.footnote).foregroundStyle(Quiet.muted)
+                if card.sending || card.reason != nil || !headed {
+                    Text(card.sending ? "Sending" : card.reason ?? "Queued").font(.footnote).foregroundStyle(Quiet.muted)
                 }
                 Spacer(minLength: 0)
                 ForEach(actions, id: \.self) { action in

@@ -339,6 +339,17 @@ impl Router {
             return done(self.confirm_delete(index, update.sequence));
         }
         if command == Some("/stop") && self.transport.capabilities().owner_chat {
+            if self.transport.capabilities().stop_guards_state
+                && let Ok(agents) = self.discover()
+                && let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key)
+                && unique(&agents, agent)
+                && agent.process_key == self.state.topics[index].process_key
+                && agent.state == AgentState::Unknown
+                && !agent.question_pending
+                && !waiting::stopping(agent)
+            {
+                return done(self.hold_stop(update, agent));
+            }
             let ended = self.terminate_topic(index, update.sequence, true)?;
             let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),

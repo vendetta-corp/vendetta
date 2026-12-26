@@ -322,6 +322,14 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long input waits on a state that passes by itself before a chat
+    /// that marks no message says so.
+    pub(crate) passing_wait: std::time::Duration,
+    /// Each `/stop` sent while its agent's state was not known, by
+    /// conversation: carried out once it is (`waiting.rs`).
+    held_stops: HashMap<String, waiting::HeldStop>,
+    /// How long that is waited for.
+    pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
     pub(crate) lost_wait: std::time::Duration,
     /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
@@ -571,6 +579,9 @@ impl Router {
             uncarded_every: std::time::Duration::from_secs(1),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            passing_wait: std::time::Duration::from_secs(5),
+            held_stops: HashMap::new(),
+            stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),
             last_master: None,
@@ -1209,7 +1220,7 @@ pub fn status(state: AgentState) -> &'static str {
             "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."
         }
         AgentState::Unknown => {
-            "Agent state is unknown. Inspect its provider terminal; messaging input and interrupts are blocked."
+            "What the agent is doing is not known this moment. Messages and /stop wait until it is."
         }
         AgentState::Running => "Agent is running.",
         AgentState::Input => "Agent is waiting for input. Reply in its topic to send a message.",
