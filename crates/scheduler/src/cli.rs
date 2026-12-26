@@ -2,14 +2,15 @@
 //! or as `--id`, and `list`, `status`, and `history` print lines at a terminal,
 //! JSON elsewhere or with `--json`.
 
-use crate::commands::{Command, ScheduleArgs, command, print_json, request};
-use crate::state::absolute;
+use crate::commands::{Command, ScheduleArgs, command, print_json, request, request_at};
+use crate::state::{Paths, absolute};
+use crate::sync::fires_here;
 use crate::{Agents, Outcome, Status, StatusRecord};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Local};
-use serde_json::json;
-use std::path::PathBuf;
-use vendetta_protocol::{rpc::schedules::ScheduleRuns, secrets::SilentWorker};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use vendetta_protocol::rpc::schedules::ScheduleRuns;
 use vendetta_protocol_rt::{person_reads, table};
 use vendetta_schedule::History;
 
@@ -156,36 +157,14 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
         Cli::Tick => (Command::Tick, true),
         Cli::RunNow { id } => (Command::RunNow { id: id.take() }, true),
     };
-    // Another worker's schedule runs there, and its past runs are kept there.
-    let mut silent: Vec<SilentWorker> = Vec::new();
-    let asked = match &command_ {
-        Command::RunNow { id } => {
-            let answer = agents.ask_worker("run_schedule", json!({"id": id}))?;
-            answer.map(|answer| answer["outcomes"].clone())
-        }
-        Command::History { id } => {
-            let args = id.as_ref().map_or(json!({}), |id| json!({"id": id}));
-            let answer = agents.ask_worker("schedule_history", args)?;
-            let answer: Option<ScheduleRuns> = answer.map(serde_json::from_value).transpose()?;
-            match answer {
-                Some(answer) => {
-                    silent = answer.unanswered;
-                    Some(serde_json::to_value(answer.history)?)
-                }
-                None => None,
-            }
-        }
-        _ => None,
-    };
-    // Beside the runs, so what reads them as JSON still can.
-    for worker in &silent {
-        eprintln!("{}", silent_text(worker));
+    if let Command::RunNow { id } = &command_
+        && let Some(outcomes) = run_elsewhere(agents, &Paths::new()?, id)?
+    {
+        return print_json(&outcomes);
     }
-    if json {
-        return match asked {
-            Some(answer) => print_json(&answer),
-            None => command(agents, socket, command_),
-        };
+    let past = matches!(&command_, Command::History { .. });
+    if json && !past {
+        return command(agents, socket, command_);
     }
     let socket = absolute(&agents.resolve_socket(socket)?)?;
     // The status knows each schedule's next run and its cron in words.
@@ -196,18 +175,21 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
             Command::Status,
         )?)?)
     };
-    if let Command::History { id } = &command_ {
-        let id = id.clone();
-        let events = match asked {
-            Some(events) => events,
-            None => request(agents, &socket, command_)?,
-        };
-        let events: Vec<History> = serde_json::from_value(events)?;
-        if events.is_empty() {
+    if let Command::History { id } = command_ {
+        let past = past_runs(agents, &Paths::new()?, &socket, id.as_deref())?;
+        // Beside the runs, so what reads them as JSON still can.
+        for said in &past.missing {
+            eprintln!("{said}");
+        }
+        if json {
+            return print_json(&serde_json::to_value(past.runs)?);
+        }
+        if past.runs.is_empty() {
             let schedules = status()?.schedules;
-            println!("{}", no_runs(id.as_deref(), &schedules, silent.is_empty()));
+            let whole = past.missing.is_empty();
+            println!("{}", no_runs(id.as_deref(), &schedules, whole));
         } else {
-            print!("{}", history_text(&events));
+            print!("{}", history_text(&past.runs));
         }
         return Ok(());
     }
@@ -218,6 +200,85 @@ pub fn cli(agents: &dyn Agents, socket: Option<PathBuf>, typed: Cli) -> Result<(
     }
     print!("{}", list_text(&status.schedules));
     Ok(())
+}
+
+/// Runs schedule `id` through the worker when another one fires it; none when
+/// this one does, or no worker runs here to ask.
+pub(crate) fn run_elsewhere(agents: &dyn Agents, paths: &Paths, id: &str) -> Result<Option<Value>> {
+    let me = agents.coordinated();
+    let records = paths.state()?.records;
+    let Some(record) = records
+        .iter()
+        .find(|record| record.schedule.id == id && !fires_here(me.as_deref(), record))
+    else {
+        return Ok(None);
+    };
+    match agents.ask_worker("run_schedule", json!({"id": id})) {
+        Ok(answer) => Ok(answer.map(|answer| answer["outcomes"].clone())),
+        Err(error) if record.schedule.master && hidden(&error) => {
+            bail!("{id} prompts the Master from another worker: only the owner runs it there")
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the worker refused a caller the schedule it named, as it does every
+/// one but the owner those that prompt the Master.
+fn hidden(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("Schedule ID not found")
+}
+
+/// Past runs, oldest first, and why any are missing.
+pub(crate) struct Past {
+    pub(crate) runs: Vec<History>,
+    pub(crate) missing: Vec<String>,
+}
+
+/// This worker's runs, as without a coordinator, and with one the other
+/// workers', which the worker reads for this caller.
+pub(crate) fn past_runs(
+    agents: &dyn Agents,
+    paths: &Paths,
+    socket: &Path,
+    id: Option<&str>,
+) -> Result<Past> {
+    let named = Command::History {
+        id: id.map(ToOwned::to_owned),
+    };
+    let mut runs: Vec<History> =
+        serde_json::from_value(request_at(agents, paths, socket, named, None)?)?;
+    if agents.coordinated().is_none() {
+        let missing = Vec::new();
+        return Ok(Past { runs, missing });
+    }
+    let args = id.map_or(json!({}), |id| json!({"id": id}));
+    let missing = match agents.ask_worker("schedule_history", args) {
+        Ok(Some(answer)) => {
+            let every: ScheduleRuns = serde_json::from_value(answer)?;
+            let missing = every.missing();
+            for run in every.history {
+                let known = |own: &History| {
+                    (&own.id, &own.occurrence, own.started_ms)
+                        == (&run.id, &run.occurrence, run.started_ms)
+                };
+                if !runs.iter().any(known) {
+                    runs.push(run);
+                }
+            }
+            runs.sort_by_key(|run| run.started_ms);
+            missing
+        }
+        Ok(None) => {
+            vec!["The worker is not running here; the runs other workers keep are missing.".into()]
+        }
+        Err(error) if hidden(&error) => vec![
+            "It prompts the Master: only the owner reads the runs other workers keep of it.".into(),
+        ],
+        Err(error) => vec![format!(
+            "The runs other workers keep are missing: {error:#}"
+        )],
+    };
+    Ok(Past { runs, missing })
 }
 
 fn running_text(status: &Status) -> String {
@@ -286,9 +347,8 @@ fn last(outcome: &Outcome) -> String {
     format!("{} {}", outcome.status, at_ms(outcome.at_ms))
 }
 
-/// What `history` says with no run to show, of `id`'s when it names one.
-/// Why no run is listed; that there is none is known only when every worker
-/// answered, `whole`.
+/// What `history` says with no run to show, of `id`'s when it names one. That
+/// there is none is known only when every worker answered, `whole`.
 fn no_runs(id: Option<&str>, schedules: &[StatusRecord], whole: bool) -> String {
     match id {
         Some(id) if !schedules.iter().any(|entry| entry.record.schedule.id == id) => {
@@ -297,11 +357,6 @@ fn no_runs(id: Option<&str>, schedules: &[StatusRecord], whole: bool) -> String 
         _ if !whole => "No runs are listed.".into(),
         _ => "No runs yet.".into(),
     }
-}
-
-fn silent_text(worker: &SilentWorker) -> String {
-    let SilentWorker { name, why, .. } = worker;
-    format!("{name} did not answer; the runs it keeps are missing. {why}")
 }
 
 fn history_text(events: &[History]) -> String {
@@ -395,16 +450,6 @@ mod tests {
         );
         // A worker that did not answer may keep some.
         assert_eq!(no_runs(None, &schedules, false), "No runs are listed.");
-        let silent = SilentWorker {
-            id: "w2".into(),
-            name: "mini".into(),
-            why: "Not linked to the coordinator now".into(),
-            asked: false,
-        };
-        assert_eq!(
-            silent_text(&silent),
-            "mini did not answer; the runs it keeps are missing. Not linked to the coordinator now"
-        );
         let text = list_text(&schedules);
         assert!(text.starts_with("ID      STATE  RUNS"), "{text}");
         assert!(
