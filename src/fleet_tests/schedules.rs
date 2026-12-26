@@ -399,6 +399,9 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
     by_folder["schedule"]["cwd"] = json!("/tmp");
     by_folder["schedule"]["tmux_session"] = json!("Work");
     by_folder["schedule"]["at"] = schedule("", 1, None).1["at"].clone();
+    let own = vendetta_protocol::conversation_key("", "fixture", 0, "", "on-b");
+    by_folder["conversation"] = json!({"provider": "fixture", "session_id": "on-b",
+        "conversation_key": own, "since_ms": 1});
     b_link
         .call(
             "schedules_commit",
@@ -414,6 +417,18 @@ fn schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator() {
         },
         || listed(&a, "by-folder").filter(|record| record["target"]["worker"] == b.id.as_str()),
     );
+    // Its conversation is listed as b's, by the key b's chats have.
+    let theirs = vendetta_protocol::worker_key(&b.id, &own).unwrap();
+    for method in ["list_schedules", "scheduler_status"] {
+        let listed = a.call(method, json!({}));
+        let schedules = listed["schedules"].as_array().unwrap();
+        let of = |record: &&Value| record["schedule"]["id"] == "by-folder";
+        let record = schedules.iter().find(of).unwrap();
+        assert_eq!(
+            record["conversation"]["conversation_key"], theirs,
+            "{method}"
+        );
+    }
 
     // A claim from a worker that is not the target is refused lease_stale;
     // the target's own is recorded.

@@ -452,7 +452,7 @@ agy_userinfo_upstream = "{origin}"
             self.stored_login('import', str(temp / 'stored.json'))
         self.socket = str(temp / 'tmux.sock')
         self.config = temp / 'w/worker.toml'
-        self.config.write_text(owned_worker.tmux_table(self.socket) + (
+        self.config.write_text(owned_worker.tmux_table(self.socket) + owned_worker.NO_RESERVE + (
             '\n[harnesses.omp]\nlogins = { codex = "coordinator" }\n' if 'omp-codex' in harnesses else ''))
         subprocess.run(['tmux', '-S', self.socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'work',
                         '-x', '160', '-y', '40', '-c', str(self.workdir), 'sleep 900'], env=env, check=True)

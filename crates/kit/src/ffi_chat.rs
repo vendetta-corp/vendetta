@@ -336,7 +336,8 @@ pub struct KitTopic {
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
-    /// "failed" while its history could not be read, "retrying" until it is read.
+    /// "failed" while its history could not be read, "retrying" until it is read, "missing"
+    /// when it is found nowhere, "unconnected" when the chat has no agent.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
@@ -419,6 +420,8 @@ fn topic(t: &Topic) -> KitTopic {
         history: t.history.map(|history| match history {
             wire::TopicHistory::Failed => "failed".to_owned(),
             wire::TopicHistory::Retrying => "retrying".to_owned(),
+            wire::TopicHistory::Missing => "missing".to_owned(),
+            wire::TopicHistory::Unconnected => "unconnected".to_owned(),
         }),
         ended: t.ended.clone(),
         deletes_ms: t.deletes_ms,

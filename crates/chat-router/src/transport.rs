@@ -481,6 +481,8 @@ pub struct ReplyDocument {
 /// The press an app sends for Send now on the owner's waiting message:
 /// the agent's turn stops, and what waits for it goes next.
 pub const SEND_NOW: &str = "n:now";
+/// Deletes the chat it is pressed for, which is over and whose computer is not known.
+pub const DELETE_OVER: &str = "x:over";
 
 /// The press an app sends to cancel the owner's message while it waits:
 /// never sent to the agent.
@@ -1031,9 +1033,8 @@ pub trait Transport: Send {
         Ok(())
     }
     /// A chat the platform opened for this agent before it started, as the
-    /// app opens a new agent's chat on Create: matched exactly by the
-    /// launch (its server, pane, provider, and process or conversation key),
-    /// never by name or folder.
+    /// app opens a new agent's chat on Create: matched by the chat's id, which
+    /// the agent carries.
     fn opened_for(&mut self, _agent: &crate::router::Agent) -> Opened {
         Opened::None
     }
@@ -1437,6 +1438,19 @@ pub trait Transport: Send {
     }
     /// The chats whose history is still to be read, once as a router starts: no other has any.
     fn histories_waiting(&mut self, _waiting: &std::collections::HashSet<Destination>) {}
+    /// A chat's conversation is in no worker's history any more.
+    fn history_missing(&mut self, _destination: &Destination) {}
+    /// Chats that named no computer have their names now, and those `joined` went into others:
+    /// `bound` is what every chat is of.
+    fn chats_named(
+        &mut self,
+        _bound: &[crate::router::names::Bound],
+        _joined: Vec<crate::router::names::Joined>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    /// The agents just listed, once a tick, after each got its chat.
+    fn agents_listed(&mut self, _agents: &[crate::router::Agent]) {}
     /// The chats still without their history that an app opened, the latest first.
     fn opened_histories(&mut self) -> Vec<Destination> {
         Vec::new()
@@ -1522,10 +1536,14 @@ mod tests;
 pub enum Opened {
     /// No chat was opened for it: the router makes one.
     None,
-    /// A launch that may be this agent's has no receipt yet: not now.
-    Hold,
     /// Its chat: the router binds the agent there.
     Bind(Destination),
+    /// The chat another process was started for, which this agent, begun by that process,
+    /// carries the id of too: the router binds it there only once `started` is gone.
+    BindAfter {
+        destination: Destination,
+        started: String,
+    },
     /// The chat the platform still holds for this conversation from before the
     /// router's state named it (that state was reset): the router binds the
     /// agent there rather than making a second, its replies from now on.

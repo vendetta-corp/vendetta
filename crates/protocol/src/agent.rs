@@ -344,6 +344,10 @@ pub struct AgentInfo {
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
+    /// The id of the chat it was started for (`create_agent`'s `chat`), carried
+    /// by its process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     /// The terminal that shows it.
     #[serde(default)]
     pub server_key: Option<String>,

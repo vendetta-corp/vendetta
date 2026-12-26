@@ -62,6 +62,10 @@ impl ChatView {
             self.help_scroll = (self.help_scroll as isize).saturating_add(by).max(0) as usize;
             return Outcome::Stay;
         }
+        if let Some(Dialog::Hosts(picker)) = &mut self.dialog {
+            let picked = picker.key(key);
+            return self.host_picked(picked);
+        }
         if self.dialog.is_some() {
             self.dialog_key(key);
             return Outcome::Stay;
@@ -79,11 +83,12 @@ impl ChatView {
                     self.help_scroll = 0;
                     Outcome::Stay
                 }
+                Some(ChatAction::Connect) => self.pick_host(None),
                 Some(ChatAction::RetryHistory) => {
                     if let Start::Off(off) = &mut self.start
                         && off.again.is_none()
                     {
-                        off.again = Some(planning(self.wake.clone()));
+                        off.again = Some(planning(self.wake.clone(), self.chosen.clone()));
                     }
                     Outcome::Stay
                 }
@@ -451,6 +456,7 @@ impl ChatView {
                 };
             }
             ChatAction::OpenPane => return self.terminal(),
+            ChatAction::Connect => return self.pick_host(None),
             ChatAction::ChatActions => self.open_chat_menu(),
             ChatAction::Switcher => return Outcome::Switcher,
             ChatAction::SelectPrevious | ChatAction::SelectNext => {
@@ -882,7 +888,8 @@ impl ChatView {
                 | ChatAction::PreviousWaiting
                 | ChatAction::ListPage(_)
                 | ChatAction::Master
-                | ChatAction::TalkToMaster,
+                | ChatAction::TalkToMaster
+                | ChatAction::Connect,
             ) => Outcome::ToChats(key),
             // A digit presses the open card's button, never opens a row.
             Some(ChatAction::Row(digit)) if self.focus == Focus::Chat => {

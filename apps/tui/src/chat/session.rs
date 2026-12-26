@@ -4,6 +4,7 @@
 //! first time), deflated frames inflated, pings, reconnects with the kit's
 //! backoff, and the coordinator's workers through the kit's `Endpoints`. The
 //! chat state is the model's, on the UI thread; this only carries frames.
+use super::hosts::{self, Host};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -85,6 +86,8 @@ pub(crate) struct Settings {
     pub timers: Timers,
     /// Whether this connection asks the server for live diffs (`hello` `live_diffs`).
     pub live_diffs: bool,
+    /// The coordinator or other computer it connects to; none on this one.
+    pub host: Option<Host>,
 }
 
 /// What the chat view starts from, as the worker's control socket says it.
@@ -123,8 +126,8 @@ fn local_url(endpoint: &Value) -> Option<String> {
 }
 
 /// Reads where to connect, pairing first when this device has no token.
-/// Blocking: run it off the UI thread.
-pub(crate) fn plan() -> Plan {
+/// `wanted` names the computer the owner chose. Blocking: run it off the UI thread.
+pub(crate) fn plan(wanted: Option<&str>) -> Plan {
     if let Ok(url) = std::env::var(URL_ENV) {
         let token = std::env::var(TOKEN_ENV).unwrap_or_default();
         return Plan::Ready(Settings {
@@ -135,20 +138,97 @@ pub(crate) fn plan() -> Plan {
             keep: false,
             timers: Timers::default(),
             live_diffs: true,
+            host: None,
         });
     }
-    match plan_with_worker(load_device()) {
+    let saved = load_device();
+    let plan = match wanted {
+        Some(wanted) => plan_to(control(), saved, wanted),
+        None => plan_with(control(), saved),
+    };
+    match plan {
         Ok(plan) => plan,
         Err(error) => Plan::Failed(format!("{error:#}")),
     }
 }
 
-fn plan_with_worker(saved: Option<Device>) -> Result<Plan> {
-    let socket = vendetta_protocol_rt::socket_path()?;
-    plan_with(
-        vendetta_protocol_rt::Client::connect(&socket, "chooser"),
-        saved,
-    )
+fn control() -> Result<vendetta_protocol_rt::Client> {
+    vendetta_protocol_rt::Client::connect(&vendetta_protocol_rt::socket_path()?, "chooser")
+}
+
+/// How often, and for how long, a computer is asked whether it knows a
+/// device paired just now: the coordinator hands it on within seconds, and
+/// ten refusals in a minute would make every device wait.
+const SPREADS_EVERY: Duration = Duration::from_secs(3);
+const SPREADS_WITHIN: Duration = Duration::from_secs(12);
+
+/// The plan for the computer the owner named, which the link never leaves.
+fn plan_to(
+    control: Result<vendetta_protocol_rt::Client>,
+    saved: Option<Device>,
+    wanted: &str,
+) -> Result<Plan> {
+    let control = control.context(hosts::NO_WORKER)?;
+    let known = hosts::known(&control)?;
+    let host = hosts::find(&known, wanted)?;
+    if host.here {
+        return plan_with(Ok(control), saved);
+    }
+    if let Some(why) = host.no_app() {
+        bail!(why);
+    }
+    let url = host.url.clone().expect("it has an app");
+    let token = match saved {
+        Some(saved) => saved.token,
+        // This computer's app pairs the terminal, for every computer of the owner's.
+        None => match plan_with(Ok(control), None)? {
+            Plan::Ready(here) => {
+                let token = pair_here(&here)?;
+                let paired = Instant::now();
+                loop {
+                    std::thread::sleep(SPREADS_EVERY);
+                    if answers(&url, &token) || paired.elapsed() >= SPREADS_WITHIN {
+                        break;
+                    }
+                }
+                token
+            }
+            other => return Ok(other),
+        },
+    };
+    let own = known.into_iter().find(|host| host.here);
+    Ok(Plan::Ready(Settings {
+        url,
+        local: None,
+        own_worker: own.map(|host| host.id).filter(|id| !id.is_empty()),
+        credentials: Credentials::Token(token),
+        keep: true,
+        // The owner chose it: no fallback, however long it is down.
+        timers: Timers {
+            fallback_ms: i64::MAX,
+            ..Timers::default()
+        },
+        live_diffs: true,
+        host: Some(host),
+    }))
+}
+
+/// Pairs with this computer's app and keeps the device; its token.
+fn pair_here(here: &Settings) -> Result<String> {
+    let first = first_frame(&here.credentials, &Resume::default(), true, true);
+    let paired = first_answer(&here.url, &first, &["paired"])
+        .context("Could not pair with the app plugin")?;
+    let token = paired["token"]
+        .as_str()
+        .context("The app plugin gave no token")?;
+    if here.keep {
+        save_device(&Device {
+            token: token.to_owned(),
+            device: paired["device"].as_str().unwrap_or_default().to_owned(),
+            url: here.url.clone(),
+        })?;
+    }
+    Ok(token.to_owned())
 }
 
 fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device>) -> Result<Plan> {
@@ -165,6 +245,7 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
                 keep: true,
                 timers: Timers::default(),
                 live_diffs: true,
+                host: None,
             }));
         }
         Err(error) => {
@@ -195,6 +276,7 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
             keep: true,
             timers: Timers::default(),
             live_diffs: true,
+            host: None,
         }));
     }
     let paired = control.call(
@@ -230,6 +312,7 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
         keep: true,
         timers: Timers::default(),
         live_diffs: true,
+        host: None,
     }))
 }
 
@@ -791,33 +874,33 @@ impl Connection {
 
 /// Whether `url` welcomes this device now.
 fn answers(url: &str, token: &str) -> bool {
-    let deadline = Instant::now() + CONNECT_TIMEOUT;
-    let Ok(mut socket) = connect(url, deadline) else {
-        return false;
-    };
     let hello = json!({"type": "hello", "token": token, "epoch": "", "cursor": "0"});
-    if socket.send(Message::text(hello.to_string())).is_err() {
-        return false;
-    }
+    first_answer(url, &hello, &["welcome", "snapshot"]).is_some()
+}
+
+/// The first frame of one of `kinds` that `url` answers `first` with.
+fn first_answer(url: &str, first: &Value, kinds: &[&str]) -> Option<Value> {
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    let mut socket = connect(url, deadline).ok()?;
+    socket.send(Message::text(first.to_string())).ok()?;
     while Instant::now() < deadline {
         match socket.read() {
             Ok(message) => {
                 let Ok(Some(text)) = frame_text(message) else {
                     continue;
                 };
-                let kind = serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|frame| frame["type"].as_str().map(str::to_owned));
-                if matches!(kind.as_deref(), Some("welcome" | "snapshot")) {
+                let frame: Value = serde_json::from_str(&text).unwrap_or_default();
+                let kind = frame["type"].as_str().unwrap_or_default();
+                if kinds.contains(&kind) {
                     let _ = socket.close(None);
-                    return true;
+                    return Some(frame);
                 }
             }
             Err(error) if would_block(&error) => {}
-            Err(_) => return false,
+            Err(_) => return None,
         }
     }
-    false
+    None
 }
 
 #[cfg(test)]
@@ -910,6 +993,91 @@ mod tests {
             panic!("{plan:?}")
         };
         assert_eq!(settings.url, "ws://127.0.0.1:2/v1");
+    }
+
+    fn plan_named(wanted: &str) -> Result<Plan> {
+        let folder = crate::test_support::tempdir().unwrap();
+        let worker = crate::server::fake::Worker::serve(&folder.path().join("tmux"));
+        hosts::tests::fleet(&worker);
+        worker.reply("service_call", json!({"listen": "127.0.0.1:2"}));
+        let control = vendetta_protocol_rt::Client::over(worker.connect(), "chooser");
+        let saved = Device {
+            token: "kept".into(),
+            device: "d".into(),
+            url: "ws://127.0.0.1:1/v1".into(),
+        };
+        plan_to(control, Some(saved), wanted)
+    }
+
+    #[test]
+    fn a_named_computer_is_connected_to_and_never_left() {
+        for (wanted, url, host) in [
+            ("coordinator", "wss://hub.example/v1", Some("coordinator")),
+            ("pi", "wss://pi.example/v1", Some("w3")),
+            // This computer's own name is its own app.
+            ("box", "ws://127.0.0.1:2/v1", None),
+        ] {
+            let Plan::Ready(settings) = plan_named(wanted).unwrap() else {
+                panic!("{wanted} was not planned");
+            };
+            assert_eq!(settings.url, url);
+            assert_eq!(settings.credentials, Credentials::Token("kept".into()));
+            assert_eq!(settings.own_worker.as_deref(), Some("w1"));
+            assert_eq!(settings.host.as_ref().map(|h| h.id.as_str()), host);
+            if host.is_none() {
+                continue;
+            }
+            // Down for a year, with other computers to fall back to.
+            let mut endpoints = Endpoints::new(&settings.url, settings.timers);
+            endpoints.target(0);
+            endpoints.workers(vec![
+                serde_json::from_value(json!(
+                    {"id": "w2", "name": "attic", "url": "wss://attic.example/v1", "state": "linked"}
+                ))
+                .unwrap(),
+            ]);
+            endpoints.answered(0);
+            endpoints.failed(1);
+            assert_eq!(endpoints.target(31_536_000_000).url, url);
+        }
+    }
+
+    #[test]
+    fn a_named_computer_that_cant_be_found_is_said_and_not_replaced() {
+        let why = |wanted| plan_named(wanted).unwrap_err().to_string();
+        assert_eq!(why("shed"), "No computer is named shed.");
+        assert_eq!(why("attic"), "There is no app to connect to on attic.");
+        let down = plan_to(Err(anyhow!("down")), None, "pi").unwrap_err();
+        assert!(down.to_string().contains("is not running"), "{down}");
+    }
+
+    #[test]
+    fn a_new_terminal_pairs_with_this_computers_app_for_the_others() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let here = Settings {
+            url: format!("ws://{}/v1", listener.local_addr().unwrap()),
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Pair {
+                code: "123456".into(),
+                device_name: "Terminal on box".into(),
+            },
+            keep: false,
+            timers: Timers::default(),
+            live_diffs: true,
+            host: None,
+        };
+        let app = std::thread::spawn(move || {
+            let mut served = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            let first = served.read().unwrap().into_text().unwrap();
+            say(
+                &mut served,
+                &json!({"type": "paired", "token": "new", "device": "d"}),
+            );
+            first
+        });
+        assert_eq!(pair_here(&here).unwrap(), "new");
+        assert!(app.join().unwrap().contains("123456"));
     }
 
     #[test]
@@ -1063,6 +1231,7 @@ mod tests {
                 keep: false,
                 timers: Timers::default(),
                 live_diffs: true,
+                host: None,
             },
             None,
         );

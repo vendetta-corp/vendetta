@@ -106,6 +106,17 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
     }
     // Hung with its link open, it holds up a new connection no longer than one hello.
     coordinator.hold(true);
+    // Several at once wait side by side, and all go to one worker.
+    let together: Vec<_> = (0..4)
+        .map(|_| {
+            let socket = scratch.path().join("app.sock");
+            vendetta_instance::spawn(move || Client::connect(&socket, "app").unwrap())
+        })
+        .collect();
+    for fresh in together {
+        let fresh = fresh.join().unwrap();
+        assert_eq!(relayed_to(&fresh, &workers).as_deref(), Some("b"));
+    }
     for _ in 0..2 {
         let began = Instant::now();
         let fresh = Client::connect(&scratch.path().join("app.sock"), "app").unwrap();

@@ -631,7 +631,7 @@ pub(super) fn try_handle(
             if !crate::worker::proxies::counts(as_proxy, vendetta_base::proxies::CLAUDE_PLUGIN) {
                 return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
             }
-            vendetta_people::claude_proxy::report(&args, as_proxy.is_some())?;
+            vendetta_people::claude_proxy::report(&args, as_proxy.is_none().then_some(connection))?;
             *proxy_reported = as_proxy.is_none();
             Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
         })(),

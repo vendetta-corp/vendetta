@@ -786,7 +786,8 @@ ephemeral_after = "30m" # 1m to 6d
 # "personal-hub", or "forges" (docs/plugins.md, Leases). When the coordinator runs the
 # Claude and git proxies, this worker's agents, sandboxes, and people's sandboxes use its
 # logins, and [plugins.git-proxy] here waits unused until it leaves; [plugins.claude-proxy]
-# runs only for targets that take this worker's own login ([claude] login, People);
+# runs, with or without a table, for targets that take this worker's own login ([claude]
+# login, People) and as the reserve while the coordinator does not answer;
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
