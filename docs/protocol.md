@@ -328,7 +328,9 @@ The worker records who sent each accepted prompt other than a slash command
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
 brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
-`plugin_prompt`, named by its label). A caller no agent runs may say it is
+`plugin_prompt`, named by its label). Relayed to another worker or a sandbox, a
+prompt is `owner` only from the owner's terminal or a plugin relaying them, else
+`unconfirmed`, shown as the owner's. A caller no agent runs may say it is
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the

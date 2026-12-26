@@ -18,6 +18,8 @@ const LOOKS: Duration = Duration::from_millis(100);
 trait Prompt {
     /// Puts `text` alone in the prompt, answering the id it goes by.
     fn put(&self, text: &str) -> Result<String>;
+    /// Whether it stands there alone, nothing typed beside it.
+    fn alone(&self, id: &str) -> Result<bool>;
     /// Takes it back out, unless it was entered.
     fn take_back(&self, id: &str) -> Result<()>;
     fn fate(&self, id: &str) -> Option<Delivery>;
@@ -32,6 +34,9 @@ impl Prompt for Mod<'_> {
     fn put(&self, text: &str) -> Result<String> {
         interactive::type_text(self.agent, self.start, text)
     }
+    fn alone(&self, id: &str) -> Result<bool> {
+        interactive::typed_alone(self.agent, self.start, id)
+    }
     fn take_back(&self, id: &str) -> Result<()> {
         interactive::withdraw(self.agent, self.start, id)
     }
@@ -45,7 +50,8 @@ impl Prompt for Mod<'_> {
 
 /// Enters `text`, the owner's alone (the caller's to know), at the prompt of
 /// `agent`: its Mod puts it there, and Enter is pressed once the screen shows
-/// the prompt with text in it and nothing over it. Answers its command id and
+/// the prompt with text in it and nothing over it, and the Mod says it is that
+/// message alone: `Busy` while someone types beside it. Answers its command id and
 /// fate, `Waiting` while that is not known; an error sent nothing, and the
 /// prompt is as it was.
 pub fn enter(
@@ -79,8 +85,10 @@ fn enter_with(
     let limit = vendetta_protocol::deadline("ESCAPED", WAIT);
     // Its shell line, or another view, is no prompt to press Enter at.
     let shown = within(limit, || stands(agent, pane, host).then_some(())).is_some() && free();
-    let preempted = typing_lock.as_ref().is_some_and(TypingLock::preempted);
-    let unknown = shown && !preempted && {
+    // Asked last, right before the key.
+    let alone = if shown { prompt.alone(&id).ok() } else { None };
+    let busy = alone == Some(false) || typing_lock.as_ref().is_some_and(TypingLock::preempted);
+    let unknown = alone == Some(true) && !busy && {
         let _typing = typing_lock.as_ref().map(TypingLock::typing);
         let pressed = input.key(KeyPress {
             key: "enter".into(),
@@ -95,7 +103,7 @@ fn enter_with(
         pressed.is_err()
     };
     if !unknown && prompt.take_back(&id).is_ok() {
-        return Err(if preempted {
+        return Err(if busy {
             InputBlockReason::Busy
         } else {
             STOPPED
@@ -138,6 +146,7 @@ mod tests {
         host: &'a Stub,
         fate: Option<Delivery>,
         entered: bool,
+        alone: Option<bool>,
         calls: Mutex<Vec<String>>,
     }
 
@@ -145,6 +154,9 @@ mod tests {
         fn put(&self, text: &str) -> Result<String> {
             self.calls.lock().unwrap().push(format!("put {text}"));
             Ok("id".into())
+        }
+        fn alone(&self, _: &str) -> Result<bool> {
+            self.alone.ok_or_else(|| anyhow::anyhow!("unknown"))
         }
         fn take_back(&self, _: &str) -> Result<()> {
             self.calls.lock().unwrap().push("back".into());
@@ -228,6 +240,7 @@ mod tests {
                 host: &host,
                 fate,
                 entered,
+                alone: Some(true),
                 calls: Mutex::default(),
             };
             let agent = &pane.agents[0];
@@ -236,11 +249,33 @@ mod tests {
             assert_eq!(host.typed(), vec!["enter"; typed], "{what}");
             assert_eq!(prompt.calls.lock().unwrap().join(", "), calls, "{what}");
         }
+        // The owner typing beside it is waited for; what the Mod cannot tell is not entered.
+        for (alone, entered, answer) in [
+            (Some(false), false, Err(InputBlockReason::Busy)),
+            (Some(false), true, Ok(("id".to_owned(), Delivery::Waiting))),
+            (None, false, Err(STOPPED)),
+        ] {
+            let host = Stub::new(Some(BOX));
+            let pane = shown_in(&format!("escaped beside {alone:?} {entered}"), "idle");
+            let prompt = Fake {
+                host: &host,
+                fate: read,
+                entered,
+                alone,
+                calls: Mutex::default(),
+            };
+            let agent = &pane.agents[0];
+            let got = enter_with(&prompt, agent, Some(&pane), &host, &mut None, "hello");
+            assert_eq!(got, answer, "{alone:?} {entered}");
+            assert!(host.typed().is_empty(), "{alone:?} {entered}");
+            assert_eq!(prompt.calls.lock().unwrap().join(", "), "put hello, back");
+        }
         let host = Stub::new(Some(BOX));
         let prompt = Fake {
             host: &host,
             fate: read,
             entered: true,
+            alone: Some(true),
             calls: Mutex::default(),
         };
         let agent = &shown_in("escaped nowhere", "idle").agents[0];

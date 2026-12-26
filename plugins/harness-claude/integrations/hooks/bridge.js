@@ -1422,6 +1422,7 @@ export class NativeBridge {
     if (command.op === 'interrupt') return this.interrupt(api, command, socket);
     if (command.op === 'approve') return this.approve(api, command, socket);
     if (command.op === 'type') return this.type(api, command, socket);
+    if (command.op === 'alone') return this.alone(api, command, socket);
     if (command.op === 'withdraw') return this.withdraw(api, command, socket);
     if (command.op === 'answer') {
       const wire = this.question();
@@ -1553,19 +1554,20 @@ export class NativeBridge {
       // One with an attachment in it would come back without it.
       if (may() && !ATTACHED.test(draft)) {
         this.pending = command;
-        const typing = this.typing = { id: command.id, slash, drawn: drawn(text), draft: { text: draft, cursor }, timer: null };
+        const typing = this.typing = { id: command.id, slash, drawn: drawn(text), placed: text, draft: { text: draft, cursor }, timer: null };
         // Whatever becomes of the worker, no message of ours is left there.
         typing.timer = api.clock.after(TYPING_MS, () => void this.untype(api, typing, true)
           .then(back => back && this.delivered(api, [typing.id], 'dropped')).catch(() => {}));
         // From its start, a long one shows Claude's `❯`, which the worker looks for, and no
         // list under the prompt opens for Enter to pick from.
         const box = await api.prompt.fill({ text, mode: 'replace', ...(slash ? {} : { cursor: 0 }) });
-        if (box?.isFilled && drawn(box.text) === typing.drawn && this.typing === typing) status = 'accepted';
-        else {
-          if (box?.refusal === 'dialog') this.forgetTyping(typing);
-          else await this.untype(api, typing, true);
-          if (box?.refusal === 'dialog') status = 'terminal';
-        }
+        if (box?.isFilled) typing.placed = box.text;
+        if (box?.refusal === 'dialog') {
+          this.forgetTyping(typing);
+          status = 'terminal';
+        // Entered already, its fate follows; not whole there, it is taken back out.
+        } else if (this.typing !== typing || (box?.isFilled && drawn(box.text) === typing.drawn) ||
+          !await this.untype(api, typing, true)) status = 'accepted';
       }
     } catch { /* The timer takes back what may stand there. */ }
     if (this.pending === command) this.pending = null;
@@ -1575,33 +1577,58 @@ export class NativeBridge {
     typing.timer?.cancel();
     if (this.typing === typing) this.typing = null;
   }
-  // The owner's message entered at the prompt: Claude has it now.
+  // Just before Enter: whether the box holds the message and nothing the owner
+  // typed since.
+  async alone(api, command, socket) {
+    this.pending = command;
+    const { typing } = this;
+    let status = 'rejected';
+    try {
+      const box = await api.prompt.read();
+      if (typing && typing.id === command.prompt && this.typing === typing && drawn(box.text) === typing.drawn) status = 'accepted';
+    } catch { status = 'uncertain'; }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+  }
+  // The owner's message entered at the prompt, with whatever they typed around
+  // it at that moment: Claude has it now.
   takeTyped(e) {
     const { typing } = this;
     if (!typing || e.origin?.kind !== 'composer') return null;
     // A command is told by its name, which an alias is not.
-    if (typeof e.command === 'string' ? !typing.slash : drawn(e.text) !== typing.drawn) return null;
+    if (typeof e.command === 'string' ? !typing.slash : !drawn(e.text).includes(typing.drawn)) return null;
     this.forgetTyping(typing);
+    typing.entered = typeof e.command === 'string' ? typing.drawn : drawn(e.text);
     return typing;
   }
   async typedOver(api, typing, state) {
     // Escape puts back the prompt it stopped: sent again, it is no draft.
-    this.draft = typing.draft.text && drawn(typing.draft.text) !== typing.drawn ? { ...typing.draft, over: typing.drawn } : null;
+    this.draft = typing.draft.text && drawn(typing.draft.text) !== typing.drawn ? { ...typing.draft, over: typing.entered ?? typing.drawn } : null;
     if (state) void this.delivered(api, [typing.id], state);
     await this.restoreDraft(api);
   }
-  // Takes the message out of the box again, the draft back in its place. False
-  // once the box holds something else: Claude may have the message. `over`
-  // gives up on it all the same.
+  // Takes the message out of the box again, the draft back in its place after
+  // what the owner typed there meanwhile. True only once it is out: gone from
+  // the box, Claude may have it. `over` gives up on it all the same.
   async untype(api, typing, over = false) {
     const box = await api.prompt.read();
     if (this.typing !== typing) return false;
-    const stands = drawn(box.text) === typing.drawn;
-    if (!stands && !over) return false;
-    this.forgetTyping(typing);
-    if (stands) await api.prompt.fill({ text: typing.draft.text, mode: 'replace', cursor: typing.draft.cursor });
-    else await this.typedOver(api, typing, null);
-    return true;
+    const { draft, placed } = typing;
+    const at = box.text.indexOf(placed);
+    const rest = drawn(box.text) === typing.drawn ? '' : at < 0 ? null : box.text.slice(0, at) + box.text.slice(at + placed.length);
+    // An attachment pasted beside it would come back without itself.
+    if (rest !== null && !ATTACHED.test(rest)) {
+      const put = await api.prompt.fill(rest ? { text: draft.text ? `${rest}\n${draft.text}` : rest, mode: 'replace', cursor: Math.min(box.cursor, rest.length) }
+        : { text: draft.text, mode: 'replace', cursor: draft.cursor });
+      // Entered in between, its fate is told by `takeTyped`.
+      if (this.typing !== typing) return false;
+      if (put?.isFilled) { this.forgetTyping(typing); return true; }
+    }
+    if (over) {
+      this.forgetTyping(typing);
+      await this.typedOver(api, typing, null);
+    }
+    return false;
   }
   // The draft goes back once the message has left the box, after whatever was
   // typed there since; each heartbeat tries again.
@@ -1612,6 +1639,8 @@ export class NativeBridge {
       const box = await api.prompt.read();
       if (this.draft !== draft || drawn(box.text) === draft.over) return;
       this.draft = null;
+      // Put back already, as the message was entered.
+      if (box.text === draft.text) return;
       const put = await api.prompt.fill(box.text ? { text: `\n${draft.text}`, mode: 'append', cursor: box.cursor }
         : { text: draft.text, mode: 'replace', cursor: draft.cursor });
       if (put?.refusal === 'dialog') this.draft = draft;

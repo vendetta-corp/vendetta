@@ -327,7 +327,10 @@ impl Prompts {
         if self.epoch == 0 {
             self.epoch = prompt.changed_ms;
         }
-        if prompt.origin.kind != OriginKind::Owner {
+        if !matches!(
+            prompt.origin.kind,
+            OriginKind::Owner | OriginKind::Unconfirmed
+        ) {
             self.remember(Remembered {
                 conversation_key: prompt.conversation_key.clone(),
                 text_hash: prompt.text_hash.clone(),

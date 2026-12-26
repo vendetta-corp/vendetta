@@ -210,6 +210,9 @@ enum Operation<'a> {
     Type {
         text: &'a str,
     },
+    Alone {
+        prompt: &'a str,
+    },
 }
 
 #[derive(Serialize)]
@@ -530,6 +533,19 @@ pub(super) fn type_text(agent: &Agent, start: &str, text: &str) -> Result<String
         .prompt
         .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
         .context("Native typing names no prompt")
+}
+
+/// Whether what [`type_text`] put there as `command` stands in the prompt
+/// alone, with nothing typed beside it since; an error when that is not known.
+pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<bool> {
+    match Client::new(agent, start, directory()?)?.exchange(Operation::Alone { prompt: command }) {
+        Ok(response) => Ok(response
+            .context("Native prompt state is unknown")?
+            .submitted
+            == Some(true)),
+        Err(error) if rejected(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The fates the Mod reported of the prompts it accepted, newest last.

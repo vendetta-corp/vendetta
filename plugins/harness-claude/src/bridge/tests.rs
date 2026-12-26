@@ -504,6 +504,17 @@ fn a_message_is_typed_only_into_an_idle_session() {
         json!({"op":"type","text":"go on"})
     );
     assert!(typed(&host, " ").is_err());
+    let alone = |prompt: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"alone","prompt":prompt});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+    };
+    let id = "1".repeat(32);
+    assert_eq!(
+        alone(&id).unwrap().unwrap(),
+        json!({"op":"alone","prompt":id})
+    );
+    assert!(alone("another").is_err());
     host.snapshot.as_mut().unwrap().state = State::Running;
     assert!(typed(&host, "go on").is_err());
 }

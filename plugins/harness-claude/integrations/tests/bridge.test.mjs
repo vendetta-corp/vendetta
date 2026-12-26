@@ -2891,6 +2891,44 @@ test('a message not entered is taken back out: by the worker, or by itself; one 
   covered.box.refusal = null;
   await covered.bridge.restoreDraft(covered.$);
   assert.equal(covered.box.text, 'draft');
+  // The owner typed beside it: said before Enter, and kept as the message is taken out.
+  const beside = await start();
+  const alone = async () => {
+    await beside.bridge.dispatch(beside.$, submit(3, '', { op: 'alone', prompt: '1'.repeat(32) }), beside.bridge.socket);
+    return beside.said('/settle').status;
+  };
+  assert.equal(await alone(), 'accepted');
+  Object.assign(beside.box, { text: 'xhello', cursor: 1 });
+  assert.equal(await alone(), 'rejected');
+  assert.equal(await beside.withdraw(), 'accepted');
+  assert.deepEqual([beside.box.text, beside.box.cursor], ['x\ndraft', 1]);
+  assert.equal(await alone(), 'rejected', 'taken out');
+  // Their key went with it: Claude has the message, and it is told so.
+  const joined = await start();
+  joined.box.text = '';
+  const both = joined.bridge.takeTyped({ text: 'xhello', origin: { kind: 'composer' } });
+  await joined.bridge.typedOver(joined.$, both, 'read');
+  assert.deepEqual([joined.box.text, joined.said('/delivery').state], ['draft', 'read']);
+  assert.equal(await joined.withdraw(), 'rejected');
+  // Entered while it is taken out: Claude's word stands, and the draft is there once.
+  const raced = await start();
+  const { fill } = raced.$.prompt;
+  raced.$.prompt.fill = async input => {
+    raced.$.prompt.fill = fill;
+    const taken = raced.bridge.takeTyped({ text: 'hello', origin: { kind: 'composer' } });
+    const put = await fill(input);
+    await raced.bridge.typedOver(raced.$, taken, 'read');
+    return put;
+  };
+  assert.equal(await raced.withdraw(), 'rejected');
+  assert.deepEqual([raced.box.text, raced.said('/delivery').state], ['draft', 'read']);
+  // Gone from the box with no word from Claude: never said to be dropped.
+  const gone = await start();
+  gone.box.text = 'something else';
+  gone.timers[0]();
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(gone.said('/delivery'), undefined);
+  assert.equal(gone.bridge.typing, null);
   // Only what came from the prompt is the owner's message.
   const other = await start();
   assert.equal(other.bridge.takeTyped({ text: 'hello', origin: { kind: 'plugin', name: 'x' } }), null);

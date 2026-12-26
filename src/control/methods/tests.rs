@@ -555,7 +555,14 @@ fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
         .origin_for_sandbox(Some(json!({"kind": "schedule", "name": "daily"})))
         .unwrap();
     assert_eq!(schedule["kind"], "schedule");
-    assert_eq!(control.origin_for_sandbox(None).unwrap()["kind"], "owner");
+    assert_eq!(
+        control.origin_for_sandbox(None).unwrap()["kind"],
+        "unconfirmed"
+    );
+    let mut owner = control
+        .peer(std::process::id())
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    assert_eq!(owner.origin_for_sandbox(None).unwrap()["kind"], "owner");
 }
 
 #[test]
@@ -567,8 +574,13 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
-    let mut control = Control::new(host).coordinator_link(true);
-    for claim in [json!({"kind": "owner"}), json!({"kind": "worker"})] {
+    let owner = |host| {
+        Control::new(host)
+            .peer(std::process::id())
+            .owner(vendetta_agents::agents::owner::Owner::Always)
+    };
+    let mut control = owner(host).coordinator_link(true).linked_owner(true);
+    for claim in ["owner", "worker", "unconfirmed"].map(|kind| json!({"kind": kind})) {
         assert_eq!(
             control.origin_for_sandbox(Some(claim.clone())).unwrap(),
             claim
@@ -576,7 +588,7 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     }
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
-    let mut control = Control::new(host).sandbox_link(true);
+    let mut control = owner(host).sandbox_link(true);
     assert_eq!(
         control
             .origin_for_sandbox(Some(json!({"kind": "owner"})))
@@ -603,6 +615,7 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
         OriginKind::Agent,
         OriginKind::Worker,
         OriginKind::Plugin,
+        OriginKind::Unconfirmed,
     ] {
         assert!(claimed_origin(&Origin::of(kind, None)).is_err(), "{kind:?}");
     }
@@ -2803,7 +2816,8 @@ fn previous_agent_moves_a_client_so_it_scans_afresh() {
 }
 
 /// After Escape only the owner's own words go on from there: never an agent's,
-/// a schedule's, another person's, a plugin's, or what the worker sends itself.
+/// a schedule's, another person's, a script's, a plugin's, or what the worker
+/// sends itself; and the same here as on the worker or sandbox it is relayed to.
 #[test]
 fn only_the_owners_own_message_is_entered_after_escape() {
     use super::conversation::prompts::owners_own;
@@ -2822,6 +2836,16 @@ fn only_the_owners_own_message_is_entered_after_escape() {
         let mut control = owner();
         control.speak_for(Some(Origin::of(OriginKind::Person, Some("Ana".into()))));
         control
+    };
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let script = || {
+        let gate = vendetta_agents::agents::owner::Gate::new(pid);
+        control().peer(pid).owner(Owner::Gate(gate.into()))
     };
     let of = |kind| Some(Origin::of(kind, Some("name".into())));
     let own = Some(Origin::owner());
@@ -2857,7 +2881,12 @@ fn only_the_owners_own_message_is_entered_after_escape() {
             true,
         ),
         ("a person it is shared with", person(), None, false),
-        ("no owner", control().peer(std::process::id()), None, false),
+        (
+            "a script without a terminal, an agent's detached one too",
+            script(),
+            None,
+            false,
+        ),
         (
             "the worker itself",
             control().owner(Owner::Always),
@@ -2867,5 +2896,21 @@ fn only_the_owners_own_message_is_entered_after_escape() {
     ] {
         let got = owners_own(&mut control, "send_message", origin.as_ref());
         assert_eq!(got.unwrap_or(false), is, "{what}");
+        let claim = origin.map(|origin| json!(origin));
+        let Ok(sent) = control.origin_for_sandbox(claim) else {
+            assert!(!is, "{what}");
+            continue;
+        };
+        assert_eq!(sent["kind"] == "owner", is, "{what}: {sent}");
+        let sent: Origin = serde_json::from_value(sent).unwrap();
+        for (route, mut there) in [
+            ("another worker", link(true)),
+            ("a sandbox", owner().sandbox_link(true)),
+        ] {
+            let got = owners_own(&mut there, "send_message", Some(&sent));
+            assert_eq!(got.unwrap(), is, "{what}, relayed to {route}");
+        }
     }
+    let _ = child.kill();
+    let _ = child.wait();
 }
