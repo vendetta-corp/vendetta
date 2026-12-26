@@ -119,6 +119,7 @@ def main():
         (kept / 'workers.json').write_text(json.dumps({'workers': [{
             'id': '00112233aabbccdd', 'name': 'lab', 'os': 'linux', 'arch': 'none', 'identity_pub': 'lab',
             'seal_pub': 'lab', 'token_sha256': '', 'enrolled_ms': 1, 'provisioned_by': 'ffeeddccbbaa9988'}]}))
+        (kept / 'workers.json').chmod(0o600)  # The coordinator reads no other.
         log = open(temp / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen(
             [str(temp / 'coordinator/prefix/bin/vendetta'), 'coordinator', 'run'],
