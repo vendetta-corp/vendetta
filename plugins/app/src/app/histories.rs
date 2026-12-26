@@ -251,7 +251,10 @@ impl State {
         let limit = older_limit(&request);
         let more = oldest.is_some() || messages.len() > limit;
         let messages = messages.split_off(messages.len().saturating_sub(limit));
-        self.reply(connection, older_result(request, messages, more));
+        let copies = self.copies_beside(&request.topic, &messages);
+        let mut result = older_result(request, messages, more);
+        note_copies(&mut result, copies);
+        self.reply(connection, result);
     }
 
     /// The router reads a chat's history: one with nothing to show says so.
@@ -387,6 +390,22 @@ impl State {
                 let copies = copies.into_iter().flat_map(|copies| copies.ids());
                 copies.chain([message.id.as_str()]).map(str::to_owned)
             })
+            .collect()
+    }
+
+    /// The entries the owner's messages stand for that say what one of `messages` says, by those
+    /// messages: an app that holds one would take that other for its entry.
+    pub(super) fn copies_beside(
+        &self,
+        topic: &Option<String>,
+        messages: &[wire::Message],
+    ) -> BTreeMap<String, String> {
+        let entries = messages.iter().filter(|message| message.history);
+        let said: HashSet<&String> = entries.flat_map(|message| &message.same).collect();
+        let own = self.messages.get(topic).into_iter().flatten();
+        own.filter(|message| message.from == Sender::Owner && !message.history)
+            .filter(|message| message.same.iter().any(|key| said.contains(key)))
+            .filter_map(|message| Some((message.id.clone(), message.copy_of.clone()?)))
             .collect()
     }
 
@@ -603,6 +622,13 @@ impl State {
         } else {
             event
         })
+    }
+}
+
+/// Adds to a frame of messages what others stand for (`copies`), if any.
+pub(super) fn note_copies(frame: &mut Value, copies: BTreeMap<String, String>) {
+    if !copies.is_empty() {
+        frame["copies"] = json!(copies);
     }
 }
 

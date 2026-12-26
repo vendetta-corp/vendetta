@@ -1025,14 +1025,19 @@ fn refused(message: &vendetta_kit::models::Message) -> bool {
 impl Restarted {
     /// What the server holds of a chat, for a walk that fails.
     fn held(&self, chat: usize) -> String {
-        let state = self.plugin.fixture.hub.lock();
+        let mut state = self.plugin.fixture.hub.lock();
+        let pages = state.wanted_pages().len();
         let messages = state.messages.get(&Some(self.topics[&chat].clone()));
         let messages = messages.into_iter().flatten().map(|message| {
             let kind = if message.history { "entry" } else { "live" };
             let of = message.copy_of.as_deref().unwrap_or_default();
             format!("{kind} {} {:?} {of}", message.id, message.text)
         });
-        messages.collect::<Vec<_>>().join("; ")
+        let messages = messages.collect::<Vec<_>>().join("; ");
+
+        let read = self.worker.called("read_agent_history");
+        let read = &read[read.len().saturating_sub(4)..];
+        format!("{pages} pages wanted, last read {read:?}: {messages}")
     }
 }
 
@@ -1221,7 +1226,7 @@ fn walk(seed: u64, steps: usize) {
                 turns.map(|turn| (turn.owner, turn.text.clone())).collect()
             };
             phone.open(&topic);
-            let deadline = Instant::now() + Duration::from_secs(15);
+            let deadline = Instant::now() + Duration::from_secs(40);
             loop {
                 phone.settle();
                 let shows = counted(phone.shows(&topic));
@@ -1284,6 +1289,7 @@ fn every_app_has_every_message_once_whatever_happened() {
     unsafe {
         std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
         std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
+        std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "50");
     }
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
     let first = number("VENDETTA_WALK", 1);

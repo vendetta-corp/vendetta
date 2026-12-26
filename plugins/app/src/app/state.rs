@@ -1,5 +1,6 @@
 //! The hub's state: its bounded, resumable event log, messages, blobs, and
 //! snapshots, and the deltas a message's edits send.
+use super::histories::note_copies;
 use super::known::Known;
 use super::*;
 use std::borrow::Cow;
@@ -575,7 +576,10 @@ impl State {
         if messages.is_empty() && self.want_page(connection, &request) {
             return None;
         }
-        Some(older_result(request, messages, more))
+        let copies = self.copies_beside(&request.topic, &messages);
+        let mut result = older_result(request, messages, more);
+        note_copies(&mut result, copies);
+        Some(result)
     }
 
     /// The Progress of each chat a snapshot lists.

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::Copies;
 
 /// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
 /// maybe before the prompt it answers.
@@ -282,10 +283,12 @@ impl Chat {
     /// came between those and the ones held here is missing.
     fn note_gap(&mut self, k: &str, oldest: u64, id: String) {
         let held = self.state.messages.get(k).into_iter().flatten();
-        let mut before = held.filter(|m| sent(m) && sort_key(m) < oldest).peekable();
-        if before.peek().is_some() {
-            let held = before.filter(|m| settles(m)).map(sort_key).max();
-            let held = held.unwrap_or(0);
+        let before = held.filter(|m| sent(m) && sort_key(m) < oldest);
+        let settled = |m: &Message| (settles(m).then(|| sort_key(m)), sort_key(m));
+        let (settled, held): (Vec<_>, Vec<_>) = before.map(settled).unzip();
+        // Holding replies alone, what is missing may be between any of them.
+        let settled = settled.into_iter().flatten().max();
+        if let Some(held) = settled.or_else(|| held.into_iter().min()) {
             let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
             self.state.gaps.insert(k.to_owned(), boundary);
             self.state.gap_ends.insert(k.to_owned(), (oldest, id));
@@ -303,11 +306,32 @@ impl Chat {
         end.or_else(|| self.frontier(k, boundary))
     }
 
+    /// Which entries the owner's messages of chat `k` stand for, as a frame's `copies` says.
+    fn note_copies(&mut self, k: &str, frame: &Value) {
+        let copies = frame.get("copies").and_then(Value::as_object);
+        let list = self.state.messages.get_mut(k);
+        for (list, copies) in list.zip(copies) {
+            for message in list.iter_mut().filter(|m| m.from == Sender::Owner) {
+                if let Some(entry) = copies.get(&message.id).and_then(Value::as_str)
+                    && !message.copies.has(entry)
+                {
+                    message.copy_of = Some(entry.to_owned());
+                    message.copies = Copies::default();
+                    let same = message.same.clone().unwrap_or_default();
+                    message.copies.add(&same, entry);
+                }
+            }
+        }
+    }
+
     /// A chat's transcript history as the server read it, without what it knows is held here;
     /// what it says is missing before it is asked for.
     fn apply_history(&mut self, frame: &Value) -> Vec<Effect> {
         let is = |field: &str| frame.get(field) == Some(&Value::Bool(true));
         let mut messages = messages_of(frame.get("messages"));
+        if let Some(first) = messages.first() {
+            self.note_copies(&key(first.topic.as_deref()), frame);
+        }
         let mut paged = false;
         if is("between")
             && let Some(first) = messages.first()
@@ -393,6 +417,7 @@ impl Chat {
             return vec![];
         };
         let k = key(result.topic.as_deref());
+        self.note_copies(&k, frame);
         if self.state.refetch.remove(&k) {
             return vec![Effect::Older {
                 topic: result.topic,

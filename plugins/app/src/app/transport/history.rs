@@ -384,6 +384,7 @@ impl App {
             for message in &batch {
                 state.push_quiet(message.clone());
             }
+            let copies = state.copies_beside(&topic, &batch);
             // What the chat says twice goes without content keys: a client would take the
             // second for the first.
             let mut sent = batch;
@@ -393,6 +394,7 @@ impl App {
                 }
             }
             let mut event = json!({"type": "messages", "messages": sent});
+            crate::app::histories::note_copies(&mut event, copies);
             if catch_up {
                 event["catch_up"] = json!(true);
                 if between {

@@ -470,7 +470,9 @@ fn an_endpoint_switch_reports_every_carried_message() {
 fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
     let mut chat = Chat::new();
     // Held from before: 100..110. The server restarted and sent 300..320.
-    chat.apply(&snapshot("e1", 100..110, false));
+    let mut held = snapshot("e1", 100..110, false);
+    held["messages"][9]["from"] = json!("owner");
+    chat.apply(&held);
     let effects = chat.apply(&snapshot("e2", 300..320, true));
     assert_eq!(asks(&effects), ["300"]);
     assert!(chat.loading_older(Some("t1")));
