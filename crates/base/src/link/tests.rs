@@ -784,3 +784,263 @@ fn pipe_requests_bench() {
         );
     }
 }
+
+/// A worker whose connections are numbered as they open, linked to a coordinator.
+struct Numbered {
+    coordinator: Arc<Link>,
+    /// The number of each connection a call came on, and the caller it names.
+    came: Arc<Mutex<Vec<(usize, String)>>>,
+    open: Open,
+}
+
+/// The worker's end of each connection, by its number, until it is ended.
+type Open = Arc<Mutex<Vec<Option<UnixStream>>>>;
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Its calls answer with their connection's number; `end` ends the connection instead.
+fn numbered() -> Numbered {
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let open = Open::default();
+    let calls = calls();
+    let (worker, worker_out) = {
+        let (came, open) = (came.clone(), open.clone());
+        Link::new(
+            Side::Dialer,
+            Box::new(move || {
+                let (near, far) = UnixStream::pair()?;
+                let mut opened = open.lock().unwrap();
+                opened.push(Some(far.try_clone()?));
+                let (number, came, open) = (opened.len(), came.clone(), open.clone());
+                let handle: Arc<Handler> = Arc::new(move |method: &str, params: Value| {
+                    let caller = params["caller"].as_str().unwrap().to_owned();
+                    came.lock().unwrap().push((number, caller));
+                    if method == "end" {
+                        end_one(&open, number - 1);
+                    }
+                    Ok(json!({"connection": number, "caller": params["caller"]}))
+                });
+                calls.serve(far, handle)?;
+                Ok(near)
+            }),
+            Box::new(|_| {}),
+        )
+    };
+    let (unheard, _) = mpsc::sync_channel(1);
+    let (coordinator, coordinator_out) = end(Side::Listener, "coordinator", unheard);
+    pump(worker_out, coordinator.clone());
+    pump(coordinator_out, worker);
+    Numbered {
+        coordinator,
+        came,
+        open,
+    }
+}
+
+/// Ends the connection at `at`, unless it was.
+fn end_one(open: &Open, at: usize) {
+    if let Some(stream) = open.lock().unwrap()[at].take() {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+impl Numbered {
+    /// Every connection was one caller's alone.
+    fn each_had_one_caller(&self) {
+        let mut callers = HashMap::new();
+        for (connection, caller) in self.came.lock().unwrap().iter() {
+            let first = callers.entry(*connection).or_insert(caller.clone());
+            assert_eq!(first, caller, "both on connection {connection}");
+        }
+    }
+}
+
+/// `caller`'s call over `lease`: the number of the connection that answered.
+fn asked(lease: &mut Lease, caller: &str) -> Result<u64> {
+    let answer = lease.call("ask", json!({"caller": caller}), LIMIT)?;
+    assert_eq!(answer["caller"], caller);
+    Ok(answer["connection"].as_u64().unwrap())
+}
+
+/// Writes `caller`'s request `id` to `stream`, `times` over in one piece.
+fn write(stream: &UnixStream, id: u64, method: &str, caller: &str, times: usize) -> Result<()> {
+    let request = Frame::Request {
+        id,
+        method: method.into(),
+        params: json!({"caller": caller}),
+    };
+    let mut line = Vec::new();
+    vendetta_protocol::write_frame(&mut line, &request)?;
+    Ok((&*stream).write_all(&line.repeat(times))?)
+}
+
+/// [`asked`] over a stream of its own; its other lines are read by `reader`.
+fn streamed(reader: &mut BufReader<UnixStream>, id: u64, caller: &str) -> Result<u64> {
+    write(reader.get_ref(), id, "ask", caller, 1)?;
+    match vendetta_protocol::read_frame(reader)? {
+        Some(Frame::Response { id: at, result, .. }) => {
+            assert_eq!(at, id, "an answer to another's call");
+            let answer = result.context("refused")?;
+            assert_eq!(answer["caller"], caller);
+            Ok(answer["connection"].as_u64().unwrap())
+        }
+        Some(other) => panic!("unexpected {other:?}"),
+        None => bail!("The connection ended"),
+    }
+}
+
+fn stream(link: &Arc<Link>) -> Result<BufReader<UnixStream>> {
+    let stream = link.open_stream()?;
+    stream.set_read_timeout(Some(LIMIT))?;
+    Ok(BufReader::new(stream))
+}
+
+/// The peer closed a lease's channel: the lease calls no more, and neither its calls nor its
+/// end reach the channel opened next.
+#[test]
+fn a_lease_the_peer_closed_leaves_the_next_channel_alone() {
+    let ends = numbered();
+    for next_is_a_stream in [false, true] {
+        let mut old = ends.coordinator.lease().unwrap();
+        let before = asked(&mut old, "old").unwrap();
+        // Answered by the close alone.
+        let ended = old.call("end", json!({"caller": "old"}), LIMIT);
+        assert!(vendetta_protocol_rt::uncertain(&ended.unwrap_err()));
+
+        let mut lease = None;
+        let mut reader = None;
+        let mut next = |id| match next_is_a_stream {
+            false => asked(
+                lease.get_or_insert_with(|| ends.coordinator.lease().unwrap()),
+                "next",
+            ),
+            true => streamed(
+                reader.get_or_insert_with(|| stream(&ends.coordinator).unwrap()),
+                id,
+                "next",
+            ),
+        };
+        let connection = next(1).unwrap();
+        assert_ne!(connection, before);
+        let began = Instant::now();
+        let error = asked(&mut old, "old").unwrap_err();
+        assert!(error.is::<Unsent>(), "{error:#}");
+        assert!(began.elapsed() < LIMIT / 2);
+        assert_eq!(next(2).unwrap(), connection);
+        drop(old);
+        assert_eq!(next(3).unwrap(), connection);
+    }
+    ends.each_had_one_caller();
+}
+
+/// The lines a stream's caller wrote before the peer closed it go to no channel opened next,
+/// though the link still passes them on.
+#[test]
+fn a_stream_the_peer_closed_leaves_the_next_channel_alone() {
+    let (unheard, _) = mpsc::sync_channel(1);
+    let (link, lines) = end(Side::Listener, "coordinator", unheard);
+    let sent = || Line::parse(&lines.recv().unwrap()).unwrap();
+    for _ in 0..200 {
+        let old = link.open_stream().unwrap();
+        let Line::Open { c } = sent() else {
+            panic!("not opened")
+        };
+        // Read in one piece, and passed on line by line.
+        write(&old, 1, "ask", "old", 100).unwrap();
+        assert!(matches!(sent(), Line::Frame { .. }));
+        link.received(Line::Closed { c, error: None }).unwrap();
+        let next = link.open_stream().unwrap();
+        write(&next, 1, "ask", "next", 1).unwrap();
+        let mut opened = None;
+        loop {
+            match sent() {
+                Line::Open { c } => opened = Some(c),
+                Line::Frame { c, frame } if frame.get().contains("next") => {
+                    assert_eq!(opened, Some(c));
+                    break;
+                }
+                Line::Frame { c, .. } => assert_ne!(opened, Some(c), "old lines on the next"),
+                _ => panic!("the peer closed it already"),
+            }
+        }
+        drop((old, next));
+        assert!(matches!(sent(), Line::Close { .. }));
+        let c = opened.unwrap();
+        link.received(Line::Closed { c, error: None }).unwrap();
+    }
+}
+
+/// Many callers at once, leases and streams, while the peer closes connections unasked: each
+/// connection has one caller, every close is told at once, and the numbers all come back.
+#[test]
+fn callers_never_meet_on_a_channel_while_the_peer_closes_them() {
+    let ends = numbered();
+    let calling = std::sync::atomic::AtomicBool::new(true);
+    let slowest = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut random = 7_usize;
+            while calling.load(Ordering::Acquire) {
+                random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 1;
+                // One of the latest: those before have mostly ended.
+                let opened = ends.open.lock().unwrap().len();
+                if let Some(at) = opened.checked_sub(1 + random % 16) {
+                    end_one(&ends.open, at);
+                }
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        let callers: Vec<_> = (0..16)
+            .map(|thread| {
+                let ends = &ends;
+                scope.spawn(move || {
+                    let mut slowest = Duration::ZERO;
+                    for turn in 0..100 {
+                        let caller = format!("{thread}/{turn}");
+                        let mut lease = None;
+                        let mut reader = None;
+                        let mut connection = None;
+                        for id in 0..4 {
+                            let began = Instant::now();
+                            let answered = if (thread + turn) % 2 == 0 {
+                                match &mut lease {
+                                    Some(lease) => asked(lease, &caller),
+                                    None => ends
+                                        .coordinator
+                                        .lease()
+                                        .and_then(|new| asked(lease.insert(new), &caller)),
+                                }
+                            } else {
+                                match &mut reader {
+                                    Some(reader) => streamed(reader, id, &caller),
+                                    None => stream(&ends.coordinator)
+                                        .and_then(|new| streamed(reader.insert(new), id, &caller)),
+                                }
+                            };
+                            slowest = slowest.max(began.elapsed());
+                            if let Ok(on) = answered {
+                                assert_eq!(*connection.get_or_insert(on), on);
+                            }
+                        }
+                    }
+                    slowest
+                })
+            })
+            .collect();
+        let slowest = callers.into_iter().map(|caller| caller.join());
+        let slowest = slowest.collect::<Vec<_>>();
+        calling.store(false, Ordering::Release);
+        slowest.into_iter().map(|slow| slow.unwrap()).max().unwrap()
+    });
+    ends.each_had_one_caller();
+    assert!(slowest < LIMIT / 2, "a close was not told: {slowest:?}");
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let held: Vec<_> = (1..vendetta_link::MAX_CHANNELS)
+            .map_while(|_| ends.coordinator.lease().ok())
+            .collect();
+        if held.len() + 1 == vendetta_link::MAX_CHANNELS as usize {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{} numbers left", held.len());
+    }
+}

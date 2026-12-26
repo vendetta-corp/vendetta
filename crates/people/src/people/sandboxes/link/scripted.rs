@@ -3,7 +3,7 @@
 
 use super::*;
 use host_calls::Sent;
-use std::{io::Write, os::unix::net::UnixStream};
+use std::{collections::HashSet, io::Write, os::unix::net::UnixStream};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
 type Answer = std::result::Result<Value, String>;
@@ -20,6 +20,8 @@ struct Sandboxed {
     answers: Mutex<HashMap<String, Answer>>,
     /// The connection and id of each request answered [`HELD`], by method.
     held: Mutex<Vec<(String, u32, u64)>>,
+    /// The host's channels that are open here.
+    open: Mutex<HashSet<u32>>,
 }
 
 impl Sandboxed {
@@ -32,6 +34,13 @@ impl Sandboxed {
     fn frame(&self, c: u32, frame: &Frame) {
         let frame = serde_json::value::to_raw_value(frame).unwrap();
         self.line(&Up::Frame { c, frame });
+    }
+
+    /// Ends channel `c` and says so, as a reporter does; nothing for one that is not open.
+    fn close(&self, c: u32, error: Option<String>) {
+        if self.open.lock().unwrap().remove(&c) {
+            self.line(&Up::Closed { c, error });
+        }
     }
 
     fn event(&self, event: Event) {
@@ -109,6 +118,13 @@ impl Sandboxed {
                     };
                     self.frame(c, &Frame::Response { id, result, error });
                 }
+                Ok(Down::Open { c }) => {
+                    if !self.open.lock().unwrap().insert(c) {
+                        let error = Some("Channel in use".into());
+                        self.line(&Up::Closed { c, error });
+                    }
+                }
+                Ok(Down::Close { c }) => self.close(c, None),
                 Ok(Down::Other(ToSandbox::Op { id, .. })) => {
                     self.line(&Up::Other(FromSandbox::Result {
                         id,
@@ -169,6 +185,7 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         asked: Mutex::default(),
         answers: Mutex::new(answers),
         held: Mutex::default(),
+        open: Mutex::default(),
     });
     {
         let scripted = scripted.clone();
@@ -908,8 +925,7 @@ fn an_answer_that_may_have_arrived_is_sent_again_only_while_the_sandbox_waits_fo
             // Its channel ends before the sandbox says it has it.
             linked.sandbox.answer("host_reply", Ok(json!({})));
             let (_, c, _) = linked.sandbox.held.lock().unwrap().remove(0);
-            let error = Some("cut".into());
-            linked.sandbox.line(&Up::Closed { c, error });
+            linked.sandbox.close(c, Some("cut".into()));
             assert_eq!(over.join().unwrap(), became, "{holds}");
         });
         assert_eq!(linked.sandbox.asked("host_reply").len(), sent, "{holds}");
@@ -945,8 +961,7 @@ fn an_answer_whose_late_first_try_ended_the_call_is_not_taken_for_missed() {
             let (_, c, _) = held();
             let gone = "host_gone: no such call: it ended first";
             linked.sandbox.answer("host_reply", Err(gone.into()));
-            let error = Some("cut".into());
-            linked.sandbox.line(&Up::Closed { c, error });
+            linked.sandbox.close(c, Some("cut".into()));
             // It waits still when asked, and has its answer by the second try.
             let (method, c, id) = held();
             assert_eq!(method, "host_calls");
@@ -959,4 +974,85 @@ fn an_answer_whose_late_first_try_ended_the_call_is_not_taken_for_missed() {
         });
         assert_eq!(linked.sandbox.asked("host_reply").len(), 2);
     }
+}
+
+/// The sandbox closed a channel a caller holds: the caller asks nothing more on it, and its
+/// number is another's only once it let it go.
+#[test]
+fn a_lease_the_sandbox_closed_leaves_the_next_channel_alone() {
+    const LIMIT: Duration = Duration::from_secs(10);
+    let linked = linked(&[("last", Err(HELD.into()))]);
+    running(&linked);
+    let mut old = linked.link.lease().unwrap();
+    let c = old.c;
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let held = || linked.sandbox.held.lock().unwrap().len() == 1;
+            wait("its last call", held);
+            linked.sandbox.close(c, None);
+        });
+        let error = old.call("last", json!({}), LIMIT).unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    });
+    // Every other number there is.
+    let others: Vec<_> = std::iter::from_fn(|| linked.link.lease().ok()).collect();
+    assert!(others.len() > 32);
+    assert!(others.iter().all(|other| other.c != c));
+    let error = old.call("more", json!({}), LIMIT).unwrap_err();
+    assert!(!vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert!(error.to_string().starts_with("sandbox_unreachable"));
+    assert!(linked.sandbox.asked("more").is_empty());
+    drop(old);
+    let mut next = None;
+    wait("its number", || {
+        next = linked.link.lease().ok().filter(|next| next.c == c);
+        next.is_some()
+    });
+    next.unwrap().call("next", json!({}), LIMIT).unwrap();
+}
+
+/// One the sandbox closed while its holder asked nothing is no call's afterwards.
+#[test]
+fn a_lease_closed_while_it_was_idle_goes_to_no_other_call() {
+    let linked = linked(&[]);
+    running(&linked);
+    let idle = linked.link.lease().unwrap();
+    let (c, conn) = (idle.c, idle.conn().clone());
+    linked.sandbox.close(c, None);
+    wait("the close", || conn.numbers.is_closed(c));
+    drop(idle);
+    assert!(!conn.free.lock().unwrap().contains(&c));
+    let mut next = linked.link.lease().unwrap();
+    next.call("next", json!({}), Duration::from_secs(10))
+        .unwrap();
+}
+
+/// A sandbox on an earlier version may tell a close twice, the second time when the number is
+/// another channel's already: that one is closed there too, so the number serves again.
+#[test]
+fn a_close_told_twice_leaves_no_channel_open_in_the_sandbox() {
+    let linked = linked(&[]);
+    running(&linked);
+    let first = linked.link.lease().unwrap();
+    let (c, conn) = (first.c, first.conn().clone());
+    let closed = || wait("the close", || conn.numbers.is_closed(c));
+    let on_its_number = || {
+        let mut found = None;
+        wait("a channel on its number", || {
+            let all: Vec<_> = std::iter::from_fn(|| linked.link.lease().ok()).collect();
+            found = all.into_iter().find(|lease| lease.c == c);
+            found.is_some()
+        });
+        found.unwrap()
+    };
+    linked.sandbox.close(c, None);
+    closed();
+    drop(first);
+    let second = on_its_number();
+    linked.sandbox.line(&Up::Closed { c, error: None });
+    closed();
+    drop(second);
+    on_its_number()
+        .call("next", json!({}), Duration::from_secs(10))
+        .unwrap();
 }

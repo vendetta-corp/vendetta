@@ -609,7 +609,8 @@ impl State {
 
     /// `frame` for the device that `known`s these: a page of earlier messages goes whole, those
     /// that say what another it shows live says without their content keys. That one's own entry
-    /// was kept from the device, which would take the page's for it.
+    /// was kept from the device, which would take the page's for it. One that begins in what the
+    /// device holds whole says so (`joined`).
     pub(crate) fn page_without_known(&self, mut frame: Value, known: &Known) -> Value {
         if frame["type"] != "older_result" {
             return frame;
@@ -619,7 +620,7 @@ impl State {
         let texts = known.texts(&conversation);
         let page = Vec::<wire::Message>::deserialize(&frame["messages"]).unwrap_or_default();
         let says = |message: &wire::Message| message.same.iter().any(|key| texts.says(key));
-        if !texts.exact || !page.iter().any(|message| message.history && says(message)) {
+        if !texts.exact || !texts.any() {
             return frame;
         }
         let brought: HashSet<&str> = page.iter().map(|message| message.id.as_str()).collect();
@@ -634,6 +635,9 @@ impl State {
             if message.history && says(message) && !overlap.holds(message) {
                 frame["messages"][at]["same"] = json!([]);
             }
+        }
+        if overlap.meets(page.iter()) {
+            frame["joined"] = json!(true);
         }
         frame
     }

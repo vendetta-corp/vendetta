@@ -260,8 +260,8 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
     let mut input = BufReader::new(input);
     loop {
         let Some(line) = read_line(&mut input)? else {
-            for (_, stream) in channels.streams.lock().unwrap().drain() {
-                let _ = stream.shutdown(std::net::Shutdown::Both);
+            for (_, serving) in channels.streams.lock().unwrap().drain() {
+                let _ = serving.stream.shutdown(std::net::Shutdown::Both);
             }
             return Ok(());
         };
@@ -283,7 +283,8 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
                 match connect() {
                     Ok(stream) => {
                         let reader = stream.try_clone()?;
-                        streams.insert(c, stream);
+                        let failed = None;
+                        streams.insert(c, Serving { stream, failed });
                         let (out, channels) = (out.clone(), channels.clone());
                         vendetta_instance::spawn(move || forward(c, reader, &out, &channels));
                     }
@@ -305,7 +306,7 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
                     .lock()
                     .unwrap()
                     .get(&c)
-                    .and_then(|stream| stream.try_clone().ok());
+                    .and_then(|serving| serving.stream.try_clone().ok());
                 // The host's frame, verbatim: the sandbox's worker reads it.
                 let written = stream.context("No such channel").and_then(|mut stream| {
                     let frame = frame.get().as_bytes();
@@ -319,23 +320,17 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
                     Ok(())
                 });
                 if let Err(error) = written
-                    && let Some(stream) = channels.streams.lock().unwrap().remove(&c)
+                    && let Some(serving) = channels.streams.lock().unwrap().get_mut(&c)
                 {
-                    let _ = stream.shutdown(std::net::Shutdown::Both);
-                    channels.numbers.ended(c);
-                    send_up(
-                        &out,
-                        &Up::Closed {
-                            c,
-                            error: Some(format!("{error:#}")),
-                        },
-                    );
+                    // Its reader sees the end and reports it closed, with this.
+                    serving.failed.get_or_insert(format!("{error:#}"));
+                    let _ = serving.stream.shutdown(std::net::Shutdown::Both);
                 }
             }
             Down::Close { c } => {
-                if let Some(stream) = channels.streams.lock().unwrap().remove(&c) {
+                if let Some(serving) = channels.streams.lock().unwrap().remove(&c) {
                     // Its reader sees the end and reports it closed.
-                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    let _ = serving.stream.shutdown(std::net::Shutdown::Both);
                 }
             }
             // The reporter opens no channels.
@@ -366,11 +361,18 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
 
 /// The host's channels, each a connection to this sandbox's control socket.
 struct Open {
-    streams: Mutex<HashMap<u32, UnixStream>>,
+    streams: Mutex<HashMap<u32, Serving>>,
     numbers: Channels,
 }
 
-/// Copies one connection's frames to stdout, verbatim inside their envelope.
+struct Serving {
+    stream: UnixStream,
+    /// Why a frame of the host's could not be passed on, which ends it.
+    failed: Option<String>,
+}
+
+/// Copies one connection's frames to stdout, verbatim inside their envelope, then reports
+/// it closed: here alone, so once, as its number may be open again right after.
 fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
     let mut reader = BufReader::new(stream);
     let error = loop {
@@ -380,11 +382,12 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
             Err(error) => break Some(format!("{error:#}")),
         }
     };
-    {
+    let failed = {
         let mut streams = channels.streams.lock().unwrap();
-        streams.remove(&c);
         channels.numbers.ended(c);
-    }
+        streams.remove(&c).and_then(|serving| serving.failed)
+    };
+    let error = failed.or(error);
     send_up(out, &Up::Closed { c, error });
 }
 
@@ -564,5 +567,54 @@ mod tests {
         let (program, argument) = (own.next().unwrap(), own.next().unwrap_or_default());
         assert!(runs(std::process::id(), &program, &argument));
         assert!(!runs(std::process::id(), GUEST_AGENT, &argument));
+    }
+
+    /// A frame that cannot be passed on ends its channel, told once: what comes after that on
+    /// its number is the next channel's.
+    #[test]
+    fn a_channel_that_failed_is_closed_once_and_its_number_serves_the_next() {
+        let (input, mut host) = UnixStream::pair().unwrap();
+        let (output, up) = UnixStream::pair().unwrap();
+        up.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let (connected, workers) = std::sync::mpsc::channel();
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        let connect = move || {
+            let (near, far) = UnixStream::pair()?;
+            // The first only shows that the worker is up; the second takes no frames.
+            if made.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                near.shutdown(std::net::Shutdown::Write)?;
+            }
+            let _ = connected.send(far);
+            Ok(near)
+        };
+        let instance = vendetta_instance::Instance::new("reporter");
+        instance.set_var(INSIDE_ENV, "m");
+        let reporter = std::thread::spawn(move || {
+            instance.run(|| serve(input, Box::new(output), Box::new(connect)))
+        });
+        let mut up = BufReader::new(up);
+        let mut told = || Up::parse(&read_line(&mut up).unwrap().unwrap()).unwrap();
+        assert!(matches!(told(), Up::Other(FromSandbox::Hello(_))));
+        let _up = workers.recv().unwrap();
+
+        let ask = b"{\"open\":{\"c\":1}}\n{\"frame\":{\"c\":1,\"frame\":{}}}\n";
+        host.write_all(ask).unwrap();
+        let _deaf = workers.recv().unwrap();
+        assert!(matches!(
+            told(),
+            Up::Closed {
+                c: 1,
+                error: Some(_)
+            }
+        ));
+        host.write_all(ask).unwrap();
+        let mut worker = BufReader::new(workers.recv().unwrap());
+        assert_eq!(read_line(&mut worker).unwrap().unwrap(), b"{}");
+        worker.get_mut().write_all(b"{\"answer\":1}\n").unwrap();
+        assert!(matches!(told(), Up::Frame { c: 1, .. }));
+        drop(worker);
+        assert!(matches!(told(), Up::Closed { c: 1, error: None }));
+        drop(host);
+        reporter.join().unwrap().unwrap();
     }
 }
