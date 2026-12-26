@@ -169,10 +169,10 @@ pub fn exited(child: &Child) -> std::io::Result<Option<bool>> {
 
 /// What `exit` gives, or `None` when it still gives nothing at `deadline`. Asked
 /// after a millisecond, and ever less often.
-pub fn until(
+pub fn until<T>(
     deadline: Instant,
-    mut exit: impl FnMut() -> std::io::Result<Option<ExitStatus>>,
-) -> std::io::Result<Option<ExitStatus>> {
+    mut exit: impl FnMut() -> std::io::Result<Option<T>>,
+) -> std::io::Result<Option<T>> {
     let started = Instant::now();
     loop {
         if let Some(status) = exit()? {
