@@ -4,12 +4,15 @@
 After cargo build --profile itest --locked, tests/fixtures/sandbox_build.py, and
 `bun install` in web/:
     python3 tests/person_sidebar.py [--keep]
+`--frame` only reads the list the app's own test built (web/mock/fixtures/person-sidebar.json)
+as this test reads a real one: no build, no container.
 The admin, an owned worker on rootless Podman with a sandbox project (`atlas`) whose
 Claude talks to a synthetic loopback model through its proxy, and a person added by
 the real `vendetta people add` (tests/people.py) with their Chats sandbox and Master.
 The admin shares `atlas` with them. In the real web client, built and served from
 the person's own app endpoint (tests/person_sidebar_browser.mjs, one browser profile
-throughout), "+" starts an agent in the shared project and one in a sandbox project
+throughout), its list switched from By state, a new browser's, to By project with every
+project open, "+" starts an agent in the shared project and one in a sandbox project
 of their own. Then their units restart; their project's container loses its
 process, which Podman 5 brings back and Podman 4 leaves stopped; and stopped,
 `vendetta people update` brings it back.
@@ -52,7 +55,32 @@ def snapshot(port, token):
         client.send({'type': 'hello', 'token': token})
         return client.until(lambda f: f['type'] == 'snapshot', 'a snapshot', timeout=30)
     finally:
-        client.sock.close()
+        client.leave()
+
+
+def title(name, sharer=None):
+    """A project's title in the list: another person's says whose it is."""
+    return f'{name} · {sharer}' if sharer else name
+
+
+def group_of(frame, wanted):
+    """The group the list's section titled `wanted` is of, as listed now, or None: an own
+    project's first chat makes its group, in place of the empty project's row."""
+    return next((s['id'] for s in frame['list']['sections'] if s['title'] == wanted), None)
+
+
+def chats_in(frame, wanted):
+    """The chats of the project titled `wanted`, the Master's aside."""
+    group = group_of(frame, wanted)
+    return [t for t in frame['topics'] if group and t.get('group') == group and not t.get('master')]
+
+
+def brief(frame, topic=None):
+    """The list in a line, for a wait that timed out, and `topic` as it stands."""
+    said = {s['title']: [r['topic'] for r in s['rows']] for s in frame['list']['sections']}
+    chat = next((t for t in frame['topics'] if t['id'] == topic), None)
+    return f'the list: {said}' + (f'; {topic}: ' + str(
+        chat and {k: chat.get(k) for k in ('state', 'group', 'start')}) if topic else '')
 
 
 def pair(plugin, env, port):
@@ -69,7 +97,7 @@ def pair(plugin, env, port):
             client.send({'type': 'pair', 'code': code, 'device_name': 'Sidebar test'})
             return client.until(lambda f: f['type'] == 'paired', 'paired', timeout=30)['token']
         finally:
-            client.sock.close()
+            client.leave()
     return wait(paired, 'the person\'s app endpoint', timeout=120)
 
 
@@ -85,7 +113,7 @@ def browser(url, token, profile, *args, timeout=180):
 
 def listed(frame, shared, own):
     """What is wrong with the list the snapshot carries, or None: `shared` and `own`
-    are each `(group name, topic)`."""
+    are each `(title, topic)`."""
     topics = {t['id']: t for t in frame['topics']}
     groups = {g['id']: g for g in frame['groups']}
     plan = frame['list']
@@ -105,29 +133,51 @@ def listed(frame, shared, own):
         return f'a Master in a section: {rows}'
     if any((topics[t].get('start') or {}).get('phase') == 'failed' for t in rows):
         return f'a failed start listed: {rows}'
-    want = {}
     for (name, topic), is_shared in ((shared, True), (own, False)):
         found = [s for s in sections if s['title'] == name
                  and bool((groups.get(s['id']) or {}).get('shared_by')) == is_shared]
         if len(found) != 1 or [r['topic'] for r in found[0]['rows']] != [topic]:
             return f'{name} (shared {is_shared}) does not hold just {topic}: {sections}'
-        want[found[0]['id']] = name
-    if [s['title'] for s in sections if s['title'] == shared[0]] != [shared[0]]:
-        return f'a group of the shared project\'s name of their own: {titles}'
+    # Such as one of their own by the shared project's plain name.
     if len(sections) != 3:
         return f'other sections: {titles}'
     return None
 
 
-def drawn(view, shared_label, shared, own):
+def check_frame():
+    """The reading above, on the frame plugins/app's person_sidebar test built: three failed
+    starts in a shared project. One made ready, beside a project of their own, is right; a
+    second project by the shared one's plain name is not."""
+    frame = json.loads((ROOT / 'web/mock/fixtures/person-sidebar.json').read_text())
+    group = next(g for g in frame['groups'] if g.get('shared_by'))
+    shared = title(group['name'], group['shared_by'])
+    starts = chats_in(frame, shared)
+    assert len(starts) == 3, brief(frame)
+    ready, mine = starts[0], {**starts[0], 'id': 'mine', 'group': 'g-mine'}
+    for chat in (ready, mine):
+        chat.update(state='idle', start=None)
+    frame['topics'] = [t for t in frame['topics'] if t not in starts[1:]] + [mine]
+    frame['groups'].append({'id': 'g-mine', 'name': 'demo'})
+    sections = frame['list']['sections']
+    section = next(s for s in sections if s['title'] == shared)
+    section['rows'] = [{'topic': ready['id']}]
+    sections.append({'id': 'g-mine', 'title': 'demo', 'rows': [{'topic': 'mine'}]})
+    expected = (shared, ready['id']), ('demo', 'mine')
+    assert listed(frame, *expected) is None, listed(frame, *expected)
+    sections.append({'id': f'project:{group["name"]}', 'title': group['name'], 'rows': []})
+    assert listed(frame, *expected).startswith('other sections'), listed(frame, *expected)
+    print('PASS the app\'s own frame reads as this test reads one')
+
+
+def drawn(view, shared, own):
     """What is wrong with the rendered sidebar, or None."""
     labels = [s['label'] for s in view['sections']]
     if len(view['master']) != 1 or not view['master'][0]['text'].startswith('Master'):
         return f'not one Master on top: {view["master"]}'
-    if labels != ['Chats', *labels[1:]] or sorted(labels[1:]) != sorted([shared_label, own[0]]):
+    if labels != ['Chats', *labels[1:]] or sorted(labels[1:]) != sorted([shared[0], own[0]]):
         return f'sections: {labels}'
     by = {s['label']: [r['topic'] for r in s['rows']] for s in view['sections']}
-    if by['Chats'] or by[shared_label] != [shared[1]] or by[own[0]] != [own[1]]:
+    if by['Chats'] or by[shared[0]] != [shared[1]] or by[own[0]] != [own[1]]:
         return f'rows: {by}'
     if any('start' in r['text'].lower() and 'didn' in r['text'].lower()
            for s in view['sections'] for r in s['rows']):
@@ -138,7 +188,10 @@ def drawn(view, shared_label, shared, own):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    parser.add_argument('--frame', action='store_true', help='only read the app\'s own fixture')
     options = parser.parse_args()
+    if options.frame:
+        return check_frame()
     plugin = BINARY.parent / 'vendetta-app'
     assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first, then tests/fixtures/sandbox_build.py'
     assert shutil.which(RUNTIME) and shutil.which('node'), 'Podman and Node are needed'
@@ -157,7 +210,6 @@ def main():
     env.update(VENDETTA_TEST_LINK_SILENCE_MS='12000', VENDETTA_TEST_PROJECT_READ_MS='2000',
                VENDETTA_TEST_PEER_RELOAD_MS='250',
                VENDETTA_TEST_SKIP_IMAGE_CHECKS='1')
-    # The person's state is under the admin's, and their native bridges' sockets under it: short.
     home = scratch
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
@@ -237,29 +289,25 @@ listen = "{relay_socket}"
         group = wait(lambda: next((g for g in snapshot(port, token)['groups']
                                    if g['name'] == shared_name and g.get('shared_by')), None),
                      'the shared group at theirs', timeout=120, every=2)
-        shared_label = f'{shared_name} · {group["shared_by"]}'
+        shared_title = title(shared_name, group['shared_by'])
         run([str(BINARY), 'person', person, 'sandbox', 'project', 'add', own_name, '--new'],
             env=env, timeout=900)
         wait(lambda: any(s['title'] == own_name for s in snapshot(port, token)['list']['sections']),
              'their own project listed', timeout=120, every=2)
 
         started = {}
-        for label, name in ((shared_label, shared_name), (own_name, own_name)):
-            def chat():
-                # The project's section as listed now: an own project's first
-                # chat makes its group, in place of the empty project's row.
-                frame = snapshot(port, token)
-                sections = {s['id'] for s in frame['list']['sections'] if s['title'] == name
-                            and bool(next((g for g in frame['groups'] if g['id'] == s['id']), {}).get('shared_by'))
-                            == (name == shared_name)}
-                return next((t['id'] for t in frame['topics']
-                             if t.get('group') in sections and not t.get('master')), None)
-            clicked = browser(url, token, profile, 'start', label, f'hello from {name}')
-            started[name] = wait(chat,
-                                 lambda: f'the chat "+" started in {name} ({clicked}); its chat now: '
-                                         f'{next((t for t in snapshot(port, token)["topics"] if t["id"] == clicked["topic"]), None)}',
-                                 timeout=START_S, every=2)
-            assert clicked['topic'] in (None, started[name]), (clicked, started)
+        for project in (shared_title, own_name):
+            clicked = browser(url, token, profile, 'start', project, f'hello from {project}')
+            topic, asked = clicked['topic'], clicked.pop('frames')
+            try:
+                started[project] = wait(
+                    lambda: next((t['id'] for t in chats_in(snapshot(port, token), project)), None),
+                    lambda: f'the chat "+" started in {project}: {clicked}; {brief(snapshot(port, token), topic)}',
+                    timeout=START_S, every=2)
+            except AssertionError:
+                print('--- what the browser asked and was told', *asked, sep='\n')
+                raise
+            assert topic in (None, started[project]), (clicked, started)
 
         def ready():
             frame = snapshot(port, token)
@@ -273,7 +321,7 @@ listen = "{relay_socket}"
         print(f'PASS "+" started an agent in the shared project and one in their own: {started}')
 
         def checked(phase):
-            expected = ((shared_name, started[shared_name]), (own_name, started[own_name]))
+            expected = tuple(started.items())
             last = {}
 
             def right():
@@ -286,7 +334,7 @@ listen = "{relay_socket}"
             shot = Path(SHOTS or scratch) / f'person-sidebar-{phase}.png'
             for _ in range(20):
                 view = browser(url, token, profile, 'read', str(shot))
-                last['drawn'] = drawn(view, shared_label, *expected)
+                last['drawn'] = drawn(view, *expected)
                 if last['drawn'] is None:
                     break
                 time.sleep(3)
@@ -330,7 +378,10 @@ listen = "{relay_socket}"
         log = scratch / 'worker.log'
         if log.exists():
             print('--- admin.log', log.read_text(errors='replace')[-5000:], sep='\n')
-        print('--- their worker', people.log(person)[-5000:], sep='\n')
+        # Not this test's own reads of the list, two lines each.
+        said = [line for line in people.log(person).splitlines()
+                  if not re.search(r'app connection \d+ of device \S+ (opened|ended after 0s: closed)$', line)]
+        print('--- their worker', '\n'.join(said)[-5000:], sep='\n')
         raise
     finally:
         stack.close()

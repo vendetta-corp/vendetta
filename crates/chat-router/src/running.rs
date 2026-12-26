@@ -752,6 +752,7 @@ impl Router {
                     self.transport
                         .unrecorded()
                         .set_routine(agent.quiet && !agent.quiet_schedule);
+                    self.transport.unrecorded().set_record(message.record);
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
                     let delivery = (|| -> Result<()> {
@@ -786,6 +787,7 @@ impl Router {
                     })();
                     self.transport.unrecorded().set_quiet(false);
                     self.transport.unrecorded().set_routine(false);
+                    self.transport.unrecorded().set_record(None);
                     if let Err(error) = delivery {
                         eprintln!(
                             "{} reply delivery failed ({})",

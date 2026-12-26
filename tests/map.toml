@@ -144,6 +144,12 @@ deploy = false  # every merged branch ran it in its gate; nightly runs the whole
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Nightly runs the whole workspace."
 
 [[test]]
+run = "VENDETTA_WALK=100 VENDETTA_WALKS=40 cargo test -p vendetta-app --lib every_app_has_every_message_once"
+tier = "nightly"
+paths = ["plugins/app/src/app/**", "crates/chat-router/src/histories.rs", "crates/kit/src/chat/**", "crates/app-wire/src/copies.rs"]
+note = "More random orders of lost links, restarts, turns, opens and retries than the gate's three; a failure prints its seed."
+
+[[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
@@ -813,6 +819,14 @@ note = "The Node unit tests importing a changed web/src file (vitest related), o
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
+run = "cd web && bun run test:related src/ui/person-sidebar.test.tsx"
+paths = ["web/src/App.tsx", "web/src/ui/Sidebar.tsx", "web/src/ui/ProjectHeader.tsx", "web/src/ui/TopicRow.tsx", "web/src/ui/Sharing.tsx", "web/src/ui/NewChat.tsx", "web/src/ui/RichField.tsx", "web/src/ui/common/controls.tsx", "web/src/model/store.ts", "web/src/model/store/preferences.ts", "web/src/model/store/navigation.ts", "web/src/test/app.tsx", "web/src/test/personSidebar.ts", "web/mock/sharing.ts", "web/src/ui/person-sidebar.test.tsx"]
+within = "cd web && bun run test"
+before = ["web"]
+note = "What tests/person_sidebar.py finds on the page (web/src/test/personSidebar.ts) is there, against the mock: that one runs nightly only."
+budget = 120  # as test:related: it builds the kit when crates/kit changed
+
+[[test]]
 run = "cd web && bun run e2e"
 tier = "nightly"
 rerun = "cd web && bun run e2e --failed"
@@ -865,6 +879,14 @@ before = ["web"]
 needs = "Chrome"
 
 [[test]]
+run = "cd web && bun run e2e e2e/markdown-perf.spec.ts --project=chrome"
+tier = "nightly"
+exclusive = true  # timing, beside no other web check; the full suite leaves it out
+paths = []
+before = ["web"]
+needs = "Chrome"
+
+[[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
 tier = "nightly"
 exclusive = true  # timing, beside no other web check; the full suite leaves it out
@@ -872,6 +894,15 @@ paths = []
 before = ["web"]
 needs = "Chrome"
 note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=1 measures it sent with every hunk on the page. On its own ports."
+
+[[test]]
+run = "ios/scripts/kit.sh check"
+deploy = false  # every merged branch ran it in its gate, and main does
+# Cargo.lock: UniFFI's version, and main's run with a new one fills the web job's cache.
+paths = ["crates/kit/src/**", "crates/kit/Cargo.toml", "crates/kit/uniffi*", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "Cargo.lock", "ios/scripts/kit.sh", "ios/Packages/VendettaKit/Sources/VendettaKit/KitFFI.swift", "ios/Packages/VendettaKit/FFI/include/VendettaKitFFI.h"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
+note = "The kit compiles with its FFI feature, and the committed Swift bindings are what it generates: else run `ios/scripts/kit.sh bindings` and commit them."
+budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minute cold
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
@@ -1461,9 +1492,14 @@ needs = "bwrap"
 note = "Nightly: the in-process `world::people_overview` covers every field and people_connect; this keeps `vendetta people list` and `connect` in the terminal. People's sandboxes' logic on the fake provisioner (VENDETTA_TEST_PEOPLE_RUNTIME): Masters, apps, labels, refusals, project files, proxies, sharing, removal."
 
 [[test]]
+run = "python3 tests/person_sidebar.py --frame"
+paths = ["web/mock/fixtures/person-sidebar.json", "tests/person_sidebar.py"]
+note = "How the nightly tests/person_sidebar.py reads a person's list, on the frame plugins/app's own test built."
+
+[[test]]
 run = "python3 tests/person_sidebar.py"
 tier = "nightly"
-paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
+paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "web/src/test/personSidebar.ts", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
 before = ["itest", "sandbox", "web"]
 needs = "Podman, Chrome, and Node"
 dirs = "real"  # rootless Podman

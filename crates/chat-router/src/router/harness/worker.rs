@@ -31,18 +31,34 @@ pub fn open_with(
             harness.record_effect(name);
         }
         let process = args["process_key"].as_str();
-        let about = harness
-            .agents
-            .iter()
-            .find(|agent| process.is_some() && agent["process_key"].as_str() == process)
-            .map_or(&args["id"], |agent| &agent["id"]);
+        let conversation = args["conversation_key"].as_str();
+        let about = harness.agents.iter().find(|agent| {
+            process.is_some() && agent["process_key"].as_str() == process
+                || conversation.is_some() && agent["conversation_key"].as_str() == conversation
+                || args["id"].is_string() && agent["id"] == args["id"]
+        });
+        let id = about.map_or(&args["id"], |agent| &agent["id"]).clone();
+        let key = about.and_then(|agent| agent["process_key"].as_str());
+        // This worker's own answers of another person's agent: nobody asks that person's machine.
+        let own = key.and_then(vendetta_protocol::peer_identity).is_some()
+            && !vendetta_protocol::reach::SHARED.contains(&name);
         if super::super::is_observation(name)
-            && about.as_str().is_some_and(|id| {
+            && !own
+            && id.as_str().is_some_and(|id| {
                 harness.silent.contains(id)
+                    || harness.silent_places && name == "process_gone"
                     || harness.silent_reads.contains(id) && process.is_none()
             })
         {
+            let id = id.as_str().unwrap_or_default().to_owned();
+            harness.hung.push((name.to_owned(), id));
             return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
+        }
+        if own && args["id"].is_string() {
+            return Err(vendetta_protocol_rt::Answered(format!(
+                "peer_unsupported: {name} is not offered across a share"
+            ))
+            .into());
         }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"

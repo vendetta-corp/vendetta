@@ -321,9 +321,9 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         WRAPPING.unwrap_prompts(id, method, &mut args);
-        // Asked by a router between its chats' messages.
+        // Asked by a router between its chats' messages, as what an agent does now is (`FLEET`).
         let within = match method {
-            "prompts" => LISTING_TIME,
+            "prompts" | "list_history" => LISTING_TIME,
             _ => FLEET.timeout(method, &args),
         };
         // Its handle there is part of the call's time.

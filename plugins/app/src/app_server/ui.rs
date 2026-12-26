@@ -10,8 +10,8 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use super::{
-    CALL_TIMEOUT, Shared, cached_bindings, client, overview_agent, put_away, resubscribe, spawn_in,
-    spawn_reply,
+    CALL_TIMEOUT, Lane, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
+    spawn_in, spawn_reply,
 };
 use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
@@ -601,7 +601,7 @@ pub(crate) fn action(
     if let Some(fields) = typed_fields(context.fields.as_ref(), &multiline)? {
         typed.insert("fields".into(), fields);
     }
-    let lane = Some(format!("{device} {plugin}"));
+    let lane = Some(Lane::of(format!("{device} {plugin}")));
     spawn_in(shared, connection, lane, true, move |shared| {
         let mut reply = wire::UiActionResult {
             request,

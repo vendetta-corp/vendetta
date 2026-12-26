@@ -78,8 +78,7 @@ impl Router {
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
             crate::trace::phase("sync_chats");
-            self.retry_history(agents);
-            self.show_exited_history(agents);
+            self.read_histories(agents);
             crate::trace::phase("history");
         }
         // An uncertain operation holds back only its own chat, never the others.

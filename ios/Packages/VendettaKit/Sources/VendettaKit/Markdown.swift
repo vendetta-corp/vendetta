@@ -1,51 +1,37 @@
 import Foundation
 
-/// Block structure of agent Markdown. Inline styling is left to the renderer.
-public enum MarkdownBlock: Equatable, Sendable {
-    case heading(level: Int, text: String)
-    case paragraph(String)
-    case code(language: String?, text: String)
-    case quote(String)
-    case list([ListItem])
-    case table(header: [String], rows: [[String]])
-    case rule
-    /// A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
-    case tool(name: String, detail: String?)
-
-    public struct ListItem: Equatable, Sendable {
-        public var marker: String
-        public var depth: Int
-        public var text: String
-        public var checked: Bool?
-    }
-}
-
-/// The shared Rust kit splits the blocks; fixtures/kit/markdown.json holds cases.
+/// Agent Markdown as the shared Rust kit reads it: blocks whose text is styled runs, their links
+/// already checked (`link_target`). Clients only draw them; fixtures/kit/markdown.json holds cases.
 public enum Markdown {
-    public static func blocks(_ text: String) -> [MarkdownBlock] {
-        markdownBlocks(text: text).map(block)
+    public static func blocks(_ text: String) -> [Block] {
+        markdownBlocks(text: text)
+    }
+
+    /// Text that is inline Markdown whatever its lines start with, as a thought is.
+    public static func inline(_ text: String) -> [TextRun] {
+        markdownInline(text: text)
+    }
+
+    /// Plain text with its web and email addresses, written bare, as links.
+    public static func linked(_ text: String) -> [TextRun] {
+        // Every address has one of these: most text crosses to the kit for nothing.
+        guard text.contains("@") || text.contains("://") || text.contains("www.") else {
+            return [TextRun(text: text, bold: false, italic: false, strike: false, code: false, image: false, link: nil)]
+        }
+        return markdownLinked(text: text)
+    }
+
+    /// Whether a message's link may open: a chat, a page or an address, and nothing the app does.
+    public static func opens(_ link: URL) -> Bool {
+        messageLinkOpens(link: link.absoluteString)
     }
 
     /// A message's blocks, and the blocks that show collapsed: from the start,
     /// and for a running turn from the end; nil where it is too short to collapse.
-    public static func rendered(_ text: String) -> (blocks: [MarkdownBlock], start: Range<Int>?, end: Range<Int>?) {
+    public static func rendered(_ text: String) -> (blocks: [Block], start: Range<Int>?, end: Range<Int>?) {
         let kit = markdownRendered(text: text)
         func range(_ shown: KitShown) -> Range<Int>? { shown.collapsible ? Int(shown.start)..<Int(shown.end) : nil }
-        return (kit.blocks.map(block), range(kit.start), range(kit.end))
-    }
-
-    private static func block(_ block: Block) -> MarkdownBlock {
-            switch block {
-            case let .heading(level, text): .heading(level: Int(level), text: text)
-            case let .paragraph(text): .paragraph(text)
-            case let .code(language, text): .code(language: language, text: text)
-            case let .quote(text): .quote(text)
-            case let .list(items):
-                .list(items.map { .init(marker: $0.marker, depth: Int($0.depth), text: $0.text, checked: $0.checked) })
-            case let .table(header, rows): .table(header: header, rows: rows)
-            case .rule: .rule
-            case let .tool(name, detail): .tool(name: name, detail: detail)
-            }
+        return (kit.blocks, range(kit.start), range(kit.end))
     }
 }
 

@@ -9,6 +9,7 @@ pub mod deadline;
 pub mod deletion;
 pub mod dirs;
 pub mod idle;
+mod kept;
 mod kept_log;
 mod lasting;
 mod open_files;
@@ -31,6 +32,7 @@ pub use client::{
     Answered, Client, Uncertain, WORKER_STOPPED, nobody_listens, unanswered, uncertain, worker,
 };
 pub use dirs::config_path;
+pub use kept::{COORDINATOR_PLUGIN_ENV, Kept, on_coordinator};
 pub use kept_log::keep_log;
 pub use open_files::raise_open_files;
 pub use retried::{RETRIED, ask_once, valid_request_id, with_request_id};

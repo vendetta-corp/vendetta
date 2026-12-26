@@ -23,14 +23,14 @@ pub struct Attached {
 }
 
 impl Attached {
-    pub fn new(settings: &ssh::Settings) -> Result<Self> {
-        Ok(Self {
-            ssh: Ssh::new(settings)?,
+    pub fn new(settings: &ssh::Settings, ssh: Ssh) -> Self {
+        Self {
+            ssh,
             vendetta: settings
                 .vendetta_path
                 .clone()
                 .unwrap_or_else(|| "vendetta".into()),
-        })
+        }
     }
 
     fn argv(&self, arguments: &[String], terminal: bool) -> Vec<String> {

@@ -11,6 +11,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::Copies;
+
+/// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
+/// maybe before the prompt it answers, and from `early` on others may be missing between any two.
+fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
+    let early = early.is_some_and(|(at, _)| sort_key(m) >= *at);
+    sent(m) && !early && (m.history || m.from == Sender::Owner)
+}
 
 impl Chat {
     pub(super) fn apply_snapshot(&mut self, frame: &Value) -> Vec<Effect> {
@@ -126,27 +134,48 @@ impl Chat {
         // A chat whose snapshot starts after the newest message held here has
         // a gap the server can fill: what came between.
         let older: BTreeSet<String> = each::<String>(frame.get("older")).into_iter().collect();
-        for k in &older {
-            let newest_held = self
-                .state
-                .messages
-                .get(k)
-                .and_then(|list| list.iter().filter(|m| sent(m)).map(sort_key).max());
-            let oldest_sent = messages
-                .iter()
-                .filter(|m| key(m.topic.as_deref()) == *k)
-                .map(sort_key)
-                .min();
-            if let (Some(held), Some(sent)) = (newest_held, oldest_sent)
-                && held < sent
-            {
-                let boundary = self.state.gaps.get(k).map_or(held, |&o| o.min(held));
-                self.state.gaps.insert(k.clone(), boundary);
-            }
-            self.reach(k, messages.iter().filter(|m| key(m.topic.as_deref()) == *k));
+        // Where what is held here reaches into what the server holds, nothing is missing.
+        let mut joined: BTreeSet<String> =
+            each::<String>(frame.get("joined")).into_iter().collect();
+        let topics = &self.state.topics;
+        let early = self.state.early.keys();
+        let early: Vec<String> = early.filter(|k| !unread(topics, k)).cloned().collect();
+        joined.retain(|k| !early.contains(k));
+        let mut oldest: BTreeMap<&str, (u64, &str)> = BTreeMap::new();
+        for m in messages.iter().filter(|m| sent(m)) {
+            let k = m.topic.as_deref().unwrap_or(ROOT);
+            let at = (sort_key(m), m.id.as_str());
+            oldest
+                .entry(k)
+                .and_modify(|oldest| *oldest = at.min(*oldest))
+                .or_insert(at);
         }
-        // Chats the server holds nothing more of have no gap left to fill.
-        self.state.gaps.retain(|k, _| older.contains(k));
+        let oldest: Vec<(String, u64, String)> = oldest
+            .into_iter()
+            .filter(|(k, _)| older.contains(*k))
+            .map(|(k, (at, id))| (k.to_owned(), at, id.to_owned()))
+            .collect();
+        // Nor where one it carries is held here already.
+        let mut held = self.settled_in(&messages);
+        held.retain(|k| !early.contains(k));
+        // Chats the server holds nothing more of have no gap left to fill; of one whose
+        // history it has yet to read, it can't say.
+        let topics = &self.state.topics;
+        self.state
+            .gaps
+            .retain(|k, _| older.contains(k) || unread(topics, k));
+        let gaps = &self.state.gaps;
+        self.state.gap_ends.retain(|k, _| gaps.contains_key(k));
+        // Of a chat whose history the server has yet to read, what it said before holds.
+        let topics = &self.state.topics;
+        let mut older = older;
+        older.extend(
+            self.state
+                .older
+                .iter()
+                .filter(|k| unread(topics, k))
+                .cloned(),
+        );
         self.state.older = older;
         self.state.list = read_list(frame.get("list"));
         self.changes.list = true;
@@ -174,8 +203,24 @@ impl Chat {
             receipt: m.receipt,
             cancellable: m.cancellable,
         }));
+        self.came_early(&messages);
         // Read whole, revisions included.
         self.upsert_all(messages);
+        let mut noted = BTreeSet::new();
+        for (k, at, id) in oldest {
+            self.reach(&k, at, id.clone());
+            if !joined.contains(&k) && !held.contains(&k) {
+                self.note_gap(&k, at, id);
+                noted.insert(k);
+            }
+        }
+        for k in early {
+            if noted.contains(&k) {
+                self.state.early.remove(&k);
+            } else {
+                self.doubt(&k);
+            }
+        }
         self.settle_waiting(&waiting, &unsaid);
         let gaps: Vec<(String, u64)> = self
             .state
@@ -220,30 +265,226 @@ impl Chat {
 
     /// The oldest message of chat `k` read so far after `boundary`, to ask before.
     fn frontier(&self, k: &str, boundary: u64) -> Option<String> {
+        self.first_after(k, boundary).map(|(_, id)| id)
+    }
+
+    fn first_after(&self, k: &str, boundary: u64) -> Option<(u64, String)> {
         let held = self.state.messages.get(k).into_iter().flatten();
         held.filter(|m| sent(m))
             .map(|m| (sort_key(m), &m.id))
             .chain(self.state.reached.get(k).map(|(at, id)| (*at, id)))
             .filter(|(at, _)| *at > boundary)
             .min()
-            .map(|(_, id)| id.clone())
+            .map(|(at, id)| (at, id.clone()))
     }
 
-    /// Notes how far back `messages` of chat `k` go when the oldest is one the chat doesn't hold,
-    /// so what came before it can still be asked for.
-    fn reach<'a>(&mut self, k: &str, messages: impl Iterator<Item = &'a Message>) {
-        if let Some(hidden) = messages
-            .min_by_key(|m| sort_key(m))
-            .filter(|m| m.is_hidden())
+    /// Takes one message told as it happens. An edit may bring one from before all that is held,
+    /// where the chat goes on: what is between the two is asked for.
+    fn take(&mut self, message: Message) -> Vec<Effect> {
+        let k = key(message.topic.as_deref());
+        let at = sort_key(&message);
+        let own = |m: &Message| m.client_id.is_some() && m.client_id == message.client_id;
+        let held = |m: &Message| m.id == message.id || own(m);
+        let first = self.first_after(&k, 0).filter(|(first, _)| {
+            at < *first
+                && sent(&message)
+                && !message.is_hidden()
+                && self.state.older.contains(&k)
+                && !self.list(&k).iter().any(held)
+        });
+        self.came_early(std::slice::from_ref(&message));
+        self.upsert_all(vec![message]);
+        let Some(first) = first else {
+            return vec![];
+        };
+        self.state.gaps.insert(k.clone(), at);
+        self.state.gap_ends.entry(k.clone()).or_insert(first);
+        self.fill_gap(&k, at)
+    }
+
+    /// Notes how far back what the server brought of chat `k` goes, to its message `id`, when the
+    /// chat doesn't hold that one, so what came before it can still be asked for.
+    fn reach(&mut self, k: &str, at: u64, id: String) {
+        if !self.list(k).iter().any(|m| m.id == id) {
+            self.state.reached.insert(k.to_owned(), (at, id));
+        }
+    }
+
+    /// The chats of `messages` of which one is held here that nothing before is missing of.
+    fn settled_in(&self, messages: &[Message]) -> BTreeSet<String> {
+        let (mut settled, mut lacking) = (BTreeSet::new(), BTreeSet::new());
+        for m in messages {
+            let k = key(m.topic.as_deref());
+            if lacking.contains(&k) || settled.contains(&k) {
+                continue;
+            }
+            let holds = |held: &&Message| held.id == m.id || held.copies.has(&m.id);
+            let early = self.state.early.get(&k);
+            match self.list(&k).iter().find(holds) {
+                Some(held) if settles(held, early) => settled.insert(k),
+                // One before those held is missing: so may be others.
+                None if m.history => lacking.insert(k),
+                _ => false,
+            };
+        }
+        settled
+    }
+
+    /// The server brings chat `k`'s messages from `oldest` on, and it goes on before them: what
+    /// came between those and the ones held here is missing.
+    fn note_gap(&mut self, k: &str, oldest: u64, id: String) {
+        let held = self.state.messages.get(k).into_iter().flatten();
+        let before = held.filter(|m| sent(m) && sort_key(m) < oldest);
+        let early = self.state.early.get(k);
+        let settled = |m: &Message| (settles(m, early).then(|| sort_key(m)), sort_key(m));
+        let (settled, held): (Vec<_>, Vec<_>) = before.map(settled).unzip();
+        // Holding replies alone, what is missing may be between any of them.
+        let settled = settled.into_iter().flatten().max();
+        if let Some(held) = settled.or_else(|| held.into_iter().min()) {
+            let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
+            self.state.gaps.insert(k.to_owned(), boundary);
+            self.state.gap_ends.insert(k.to_owned(), (oldest, id));
+        }
+    }
+
+    /// Notes from where on what came of chats still unread may have others missing between, before
+    /// `messages` join those held.
+    fn came_early(&mut self, messages: &[Message]) {
+        for m in messages.iter().filter(|m| sent(m)) {
+            if self.find(m.topic.as_deref(), &m.id).is_none() {
+                self.early_from(key(m.topic.as_deref()), sort_key(m));
+            }
+        }
+    }
+
+    /// One of chat `k` joins those held at `at`: from there on in doubt, if the chat is unread.
+    pub(super) fn early_from(&mut self, k: String, at: u64) {
+        if unread(&self.state.topics, &k) {
+            let early = self.state.early.entry(k).or_insert((at, false));
+            early.0 = early.0.min(at);
+        }
+    }
+
+    /// What came of chat `k` before its history was read may have others missing between: they
+    /// are asked for.
+    fn doubt(&mut self, k: &str) {
+        let newest = self.list(k).iter().rfind(|m| sent(m));
+        let newest = newest.map(|m| (sort_key(m), m.id.clone()));
+        if let Some((at, id)) = newest
+            && self.state.older.contains(k)
         {
-            let at = (sort_key(hidden), hidden.id.clone());
-            self.state.reached.insert(k.to_owned(), at);
+            self.note_gap(k, at, id);
+        }
+        self.state.early.remove(k);
+    }
+
+    fn close_gap(&mut self, k: &str) {
+        self.state.gaps.remove(k);
+        self.state.gap_ends.remove(k);
+    }
+
+    /// The message to ask before for what is missing of chat `k` after `boundary`.
+    fn gap_end(&self, k: &str, boundary: u64) -> Option<String> {
+        let end = self.state.gap_ends.get(k).map(|(_, id)| id.clone());
+        end.or_else(|| self.frontier(k, boundary))
+    }
+
+    /// Which entries the owner's messages of chat `k` stand for, as a frame's `copies` says.
+    fn note_copies(&mut self, k: &str, frame: &Value) {
+        let copies = frame.get("copies").and_then(Value::as_object);
+        if let Some((list, copies)) = self.state.messages.get_mut(k).zip(copies) {
+            for message in list.iter_mut().filter(|m| m.from == Sender::Owner) {
+                if let Some(entry) = copies.get(&message.id).and_then(Value::as_str)
+                    && !message.copies.has(entry)
+                {
+                    message.copy_of = Some(entry.to_owned());
+                    message.copies = Copies::default();
+                    let same = message.same.clone().unwrap_or_default();
+                    message.copies.add(&same, entry);
+                }
+            }
+        }
+    }
+
+    /// Entry `id` of chat `k` shows by itself: no message of the owner's stands for it.
+    fn free_entry(&mut self, k: &str, id: &str) {
+        let list = self.state.messages.get_mut(k).into_iter().flatten();
+        for message in list.filter(|m| m.from == Sender::Owner && m.copies.has(id)) {
+            message.copy_of = None;
+            message.copies = Copies::default();
+        }
+    }
+
+    /// A chat's transcript history as the server read it, without what it knows is held here;
+    /// what it says is missing before it is asked for.
+    fn apply_history(&mut self, frame: &Value) -> Vec<Effect> {
+        let is = |field: &str| frame.get(field) == Some(&Value::Bool(true));
+        let mut messages = messages_of(frame.get("messages"));
+        if let Some(first) = messages.first() {
+            self.note_copies(&key(first.topic.as_deref()), frame);
+        }
+        let mut paged = false;
+        if is("between")
+            && let Some(first) = messages.first()
+        {
+            // The server holds others between these: what goes before what is held, or in a
+            // gap, comes by pages, whole.
+            let k = key(first.topic.as_deref());
+            if self.state.older.contains(&k) {
+                paged = true;
+                // One on its way may be from before these.
+                if self.state.fetching.contains(&k) {
+                    self.state.refetch.insert(k.clone());
+                }
+                let start = self.frontier(&k, 0).and_then(|id| id.parse().ok());
+                let gap = self.state.gaps.get(&k).copied();
+                let end = gap.and_then(|gap| self.gap_end(&k, gap)?.parse::<u64>().ok());
+                messages.retain(|m| {
+                    let at = sort_key(m);
+                    let missing = gap.zip(end).is_some_and(|(gap, end)| at > gap && at < end);
+                    start.is_none_or(|start: u64| at > start) && !missing
+                });
+            }
+        }
+        let first = messages.iter().min_by_key(|m| sort_key(m));
+        let Some(first) = first.filter(|_| is("catch_up")) else {
+            self.came_early(&messages);
+            self.upsert_all(messages);
+            return vec![];
+        };
+        let (k, at, id) = (
+            key(first.topic.as_deref()),
+            sort_key(first),
+            first.id.clone(),
+        );
+        // What it held as it connected may be from before its history was read.
+        let doubted = self.state.early.get(&k).is_some_and(|(_, lost)| *lost);
+        let held = !doubted && !self.settled_in(&messages).is_empty();
+        self.upsert_all(messages);
+        self.reach(&k, at, id.clone());
+        if is("older") {
+            self.state.older.insert(k.clone());
+            if doubted || !is("joined") && !held {
+                self.note_gap(&k, at, id);
+            }
+        } else if !paged {
+            self.state.older.remove(&k);
+            self.close_gap(&k);
+        }
+        self.state.early.remove(&k);
+        match self.state.gaps.get(&k) {
+            Some(&boundary) => self.fill_gap(&k, boundary),
+            None => vec![],
         }
     }
 
     /// A new connection: no page asked for on the last one comes, so those chats
     /// no longer load, which changes what they draw above their messages.
     pub(super) fn forget_requests(&mut self) {
+        self.state.refetch.clear();
+        for (_, lost) in self.state.early.values_mut() {
+            *lost = true;
+        }
         for k in std::mem::take(&mut self.state.fetching) {
             self.changes.chat(&k).reordered = true;
         }
@@ -254,8 +495,8 @@ impl Chat {
         if self.state.fetching.contains(k) {
             return vec![];
         }
-        let Some(before) = self.frontier(k, boundary) else {
-            self.state.gaps.remove(k);
+        let Some(before) = self.gap_end(k, boundary) else {
+            self.close_gap(k);
             return vec![];
         };
         self.state.fetching.insert(k.to_owned());
@@ -273,6 +514,13 @@ impl Chat {
             return vec![];
         };
         let k = key(result.topic.as_deref());
+        self.note_copies(&k, frame);
+        if self.state.refetch.remove(&k) {
+            return vec![Effect::Older {
+                topic: result.topic,
+                before: result.before,
+            }];
+        }
         self.state.fetching.remove(&k);
         let messages: Vec<Message> = frame
             .get("messages")
@@ -282,24 +530,34 @@ impl Chat {
             .cloned()
             .filter_map(Message::from_json)
             .collect();
-        let oldest = messages.iter().map(sort_key).min();
+        let first = messages.iter().min_by_key(|m| sort_key(m));
+        let first = first.map(|m| (sort_key(m), m.id.clone()));
+        let oldest = first.as_ref().map(|(at, _)| *at);
         self.state.reached.remove(&k);
-        self.reach(&k, messages.iter());
         // The flags change what the chat draws above its messages.
         self.changes.chat(&k).reordered = true;
         self.upsert_all(messages);
-        if !result.more {
-            self.state.older.remove(&k);
-            self.state.gaps.remove(&k);
-            return vec![];
+        if let Some((at, id)) = first.clone() {
+            self.reach(&k, at, id);
         }
-        self.state.older.insert(k.clone());
+        if result.more {
+            self.state.older.insert(k.clone());
+        } else {
+            self.state.older.remove(&k);
+        }
         let Some(&boundary) = self.state.gaps.get(&k) else {
             return vec![];
         };
-        if oldest.is_none_or(|oldest| oldest <= boundary) {
-            self.state.gaps.remove(&k);
-            return vec![];
+        // One asked for before the gap was there says nothing of it.
+        let end = self.state.gap_ends.get(&k);
+        if end.is_none_or(|(_, end)| *end == result.before) {
+            if !result.more || oldest.is_none_or(|oldest| oldest <= boundary) {
+                self.close_gap(&k);
+                return vec![];
+            }
+            self.state
+                .gap_ends
+                .extend(first.map(|first| (k.clone(), first)));
         }
         self.fill_gap(&k, boundary)
     }
@@ -398,6 +656,9 @@ impl Chat {
                         .read
                         .max(self.state.topics.get(&topic.id).map_or(0, |t| t.read));
                     self.changes.topics.insert(topic.id.clone());
+                    let k = topic.id.clone();
+                    let waited = |topic: &Topic| topic.history.is_some();
+                    let read = !waited(&topic) && self.state.topics.get(&k).is_some_and(waited);
                     let held = topic
                         .fleet_key
                         .as_deref()
@@ -406,6 +667,15 @@ impl Chat {
                     self.state.topics.insert(topic.id.clone(), topic);
                     if let Some(held) = held {
                         self.upsert_all(held);
+                    }
+                    if read && self.state.early.get(&k).is_some_and(|(_, lost)| *lost) {
+                        self.doubt(&k);
+                    } else if read {
+                        self.state.early.remove(&k);
+                    }
+                    // Its history is read: what was missing here before can be had again.
+                    if read && let Some(&boundary) = self.state.gaps.get(&k) {
+                        return self.fill_gap(&k, boundary);
                     }
                 }
             }
@@ -457,8 +727,7 @@ impl Chat {
                     && !message.is_hidden()
                     && !message.history;
                 let alerted = brings_alert(&message, previous.as_ref());
-                self.upsert_all(vec![message]);
-                let mut effects = vec![];
+                let mut effects = self.take(message);
                 if incoming {
                     effects.push(Effect::Incoming {
                         topic: topic.clone(),
@@ -472,7 +741,7 @@ impl Chat {
             }
             "messages" => {
                 // A revived conversation's transcript, all at once; never incoming.
-                self.upsert_all(messages_of(frame.get("messages")));
+                return self.apply_history(frame);
             }
             "progress" => return self.apply_progress(frame),
             "edit" => {
@@ -483,10 +752,14 @@ impl Chat {
                 let previous = self.find(message.topic.as_deref(), &message.id).cloned();
                 let alerted = brings_alert(&message, previous.as_ref());
                 let (topic, id) = (message.topic.clone(), message.id.clone());
-                self.upsert_all(vec![message]);
-                if alerted {
-                    return vec![Effect::Alerted { topic, id }];
+                if message.history {
+                    self.free_entry(&key(topic.as_deref()), &id);
                 }
+                let mut effects = self.take(message);
+                if alerted {
+                    effects.push(Effect::Alerted { topic, id });
+                }
+                return effects;
             }
             "receipt" => {
                 if let Ok(told) = wire::MessageReceipt::deserialize(frame) {
@@ -610,9 +883,9 @@ impl Chat {
 
     /// The answer to `get_message`: the message as it is now replaces a copy
     /// not newer than it; held events that follow on from it apply in order.
-    pub(super) fn apply_copy(&mut self, frame: &Value) {
+    pub(super) fn apply_copy(&mut self, frame: &Value) -> Vec<Effect> {
         let Some(id) = text(frame, "id") else {
-            return;
+            return vec![];
         };
         let topic = text(frame, "topic");
         let held = self
@@ -625,11 +898,12 @@ impl Chat {
             .filter(|m| !m.is_null())
             .cloned()
             .and_then(Message::from_json);
+        let mut effects = vec![];
         if let Some(message) = message {
             let current = self.find(topic.as_deref(), &id).map_or(0, |m| m.rev);
             // A copy older than the one held, as after a newer full edit, leaves it.
             if message.rev >= current {
-                self.upsert_all(vec![message]);
+                effects = self.take(message);
             }
         }
         for event in held {
@@ -643,7 +917,13 @@ impl Chat {
                 self.upsert_all(vec![next]);
             }
         }
+        effects
     }
+}
+
+/// Whether the server has yet to read chat `k`'s history.
+fn unread(topics: &BTreeMap<String, Topic>, k: &str) -> bool {
+    topics.get(k).is_some_and(|topic| topic.history.is_some())
 }
 
 /// The owner's message waits for its agent.

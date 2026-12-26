@@ -31,6 +31,31 @@ final class MentionLinkTests: XCTestCase {
         XCTAssertEqual(start.runs.filter { $0.link?.scheme == "vendetta" }.count, 1)
     }
 
+    /// Plain text's links are the kit's to allow, and a tap opens no link the app acts on.
+    func testPlainTextLinksOnlyWhatMayOpen() throws {
+        func links(_ value: AttributedString) -> [String] { value.runs.compactMap { $0.link?.absoluteString } }
+        let own = "vendetta://conversation/\(String(repeating: "c", count: 32))"
+        XCTAssertEqual(
+            links(Linkify.plain("🇧🇬 See https://e.x/a, www.e.xy, a@e.xy and \(own).")),
+            ["https://e.x/a", "http://www.e.xy", "mailto:a@e.xy", own])
+        for text in [
+            "vendetta://voice", "vendetta://command", "vendetta://pair?url=wss://e.x&code=a", "javascript://e.x/a",
+            "sms://1", "tel:123", "email.md",
+        ] {
+            XCTAssertEqual(links(Linkify.plain(text)), [], text)
+            XCTAssertEqual(links(RenderedMarkdown.inline("[docs](\(text))")), [], text)
+            XCTAssertFalse(MessageLink.opens(try XCTUnwrap(URL(string: text))), text)
+        }
+        XCTAssertFalse(MessageLink.opens(URL(fileURLWithPath: "/a")))
+        for text in [own, "vendetta://page/gym/log", "https://e.x", "mailto:a@e.xy"] {
+            XCTAssertTrue(MessageLink.opens(try XCTUnwrap(URL(string: text))), text)
+        }
+        var code = AttributedString("https://e.x")
+        code.inlinePresentationIntent = .code
+        Linkify.apply(&code)
+        XCTAssertEqual(links(code), [])
+    }
+
     /// Holding a link in a chat message lifts the link alone, from where it sits (wrapped, in a list,
     /// in a table scrolled sideways), and closing its menu puts it back there; holding other words
     /// lifts the message.

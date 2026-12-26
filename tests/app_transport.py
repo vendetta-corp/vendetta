@@ -219,6 +219,18 @@ class Client:
     def close(self):
         self.sock.close()
 
+    def leave(self):
+        """Closes as an app does that says so: its close frame, then the server's end."""
+        try:
+            self.sock.settimeout(5)
+            self.sock.sendall(bytes([0x88, 0x80]) + os.urandom(4))
+            while self.sock.recv(65536):
+                pass
+        except OSError:
+            pass
+        finally:
+            self.sock.close()
+
 
 def delete_history(client, env, root, binary):
     """An exited conversation is planned, deleted with its app chat, and gone from history."""

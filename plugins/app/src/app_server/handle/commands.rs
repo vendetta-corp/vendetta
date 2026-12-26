@@ -40,14 +40,15 @@ pub(super) fn changes(kind: &str, action: &str) -> bool {
 /// agent alone, which only what else is done to that chat waits for.
 pub(super) fn lane(device: &str, kind: &str, action: &str, args: &Value) -> Option<Lane> {
     match (kind, action) {
-        // Each is an agent's or a run's of its own, and a stop waits for nothing.
-        ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt")
-        | ("schedule", "run") => None,
+        // Each is an agent's of its own, and a stop waits for nothing.
+        ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt") => None,
+        // With what the owner last wrote in it.
+        ("schedule", "run") => Some(Lane::behind(device)),
         ("agents", "restart" | "delete" | "set_choice") => {
             let chat = args["topic"].as_str().or(args["conversation_key"].as_str());
-            Some(format!("{device} {}", chat.unwrap_or_default()))
+            Some(Lane::of(format!("{device} {}", chat.unwrap_or_default())))
         }
-        _ => Some(device.to_owned()),
+        _ => Some(Lane::of(device)),
     }
 }
 
@@ -499,7 +500,7 @@ pub(in super::super) fn spawn_call(
         action,
     } = call;
     let timeout = if matches!(method, "run_schedule" | "create_agent") {
-        RUN_TIMEOUT
+        run_time()
     } else {
         CALL_TIMEOUT
     };

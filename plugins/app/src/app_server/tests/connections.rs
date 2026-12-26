@@ -99,6 +99,111 @@ fn one_devices_changes_run_in_the_order_they_were_made() {
     assert_eq!(begun(), ["first", "theirs", "second"]);
 }
 
+/// A run goes with what the owner last wrote in its schedule. What they change next waits for no
+/// run, and for each change made before it: the last one stays.
+#[test]
+fn a_run_waits_for_the_changes_before_it_and_those_after_it_only_for_each_other() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let gate = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, args| {
+        // An edit goes by its text, a run by its method.
+        let held = match method {
+            "update_schedule" => args["prompt"].as_str().unwrap().to_owned(),
+            "run_schedule" => method.to_owned(),
+            _ => return Reply::Ok(json!({})),
+        };
+        while !gate.lock().unwrap().contains(&held) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let ask = |socket: &mut Client, kind: &str, action: &str, request: &str, args: Value| {
+        write(
+            socket,
+            json!({"type": kind, "action": action, "request": request, "args": args}),
+        );
+    };
+    let edit = |socket: &mut Client, prompt: &str| {
+        let args = json!({"id": "one", "prompt": prompt});
+        ask(socket, "schedule", "update", prompt, args);
+    };
+    // Answered after what was asked before it could have begun, had it not waited.
+    let settled = |socket: &mut Client| {
+        ask(socket, "agents", "project_colors", "read", json!({}));
+        assert_eq!(next_of(socket, "agents_result")["ok"], true);
+    };
+    let edits = || -> Vec<String> {
+        let edits = worker.called("update_schedule");
+        let prompts = edits.iter().map(|args| args["prompt"].as_str().unwrap());
+        prompts.map(str::to_owned).collect()
+    };
+    let runs = || worker.called("run_schedule").len();
+    let release = |held: &str| released.lock().unwrap().insert(held.into());
+
+    edit(&mut socket, "bread");
+    wait_for("the first edit", || (edits().len() == 1).then_some(()));
+    ask(&mut socket, "schedule", "run", "run", json!({"id": "one"}));
+    edit(&mut socket, "milk");
+    settled(&mut socket);
+    assert_eq!((edits(), runs()), (vec!["bread".to_owned()], 0));
+
+    release("bread");
+    wait_for("the run", || (runs() == 1).then_some(()));
+    wait_for("the second edit", || (edits().len() == 2).then_some(()));
+    edit(&mut socket, "eggs");
+    settled(&mut socket);
+    assert_eq!(edits(), ["bread", "milk"]);
+    release("milk");
+    wait_for("the third edit", || (edits().len() == 3).then_some(()));
+    assert_eq!(edits(), ["bread", "milk", "eggs"]);
+    assert_eq!(runs(), 1);
+    for held in ["eggs", "run_schedule"] {
+        release(held);
+    }
+}
+
+/// Starts that take minutes, on machines that hang, leave room for what the devices read.
+#[test]
+fn slow_changes_hold_up_no_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(AtomicBool::new(false));
+    let hung = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, _| {
+        while method == "run_schedule" && !hung.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let runs = MAX_CALLS + 2;
+    for run in 0..runs {
+        let run = format!("run {run}");
+        write(
+            &mut socket,
+            json!({"type": "schedule", "action": "run", "request": run, "args": {"id": run}}),
+        );
+    }
+    let begun = || worker.called("run_schedule").len();
+    wait_for("the runs", || (begun() == MAX_CHANGES).then_some(()));
+    let (mut other, _, _) = pair(&fixture);
+    for socket in [&mut socket, &mut other] {
+        write(
+            socket,
+            json!({"type": "agents", "action": "project_colors", "request": "read", "args": {}}),
+        );
+        assert_eq!(next_of(socket, "agents_result")["request"], "read");
+    }
+    assert_eq!(begun(), MAX_CHANGES);
+    released.store(true, Ordering::Release);
+    wait_for("the rest", || (begun() == runs).then_some(()));
+}
+
 #[test]
 fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     let (_directory, path, worker, released) = hanging();

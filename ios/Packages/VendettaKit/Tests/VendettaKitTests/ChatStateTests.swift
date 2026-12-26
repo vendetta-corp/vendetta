@@ -40,45 +40,31 @@ final class ChatStateTests: XCTestCase {
         new.same = ["b", "c"]
         state.upsert(old)
         state.upsert(new)
-        XCTAssertEqual(state.knownKeys(), ["u/b", "u/c", "t/a"])
-        XCTAssertEqual(state.knownKeys(limit: 2), ["u/b", "u/c"])
+        XCTAssertEqual(state.knownKeys(), ["u/b@20", "u/c@20", "t/a@10"])
     }
 
-    /// Known keys come out as sorting every held message newest first gave
-    /// them, ties and messages without keys included.
-    func testKnownKeysAreThoseOfTheNewestMessages() {
+    func testKnownKeysNameHistoryByItsID() {
         var state = ChatState()
-        var seed: UInt64 = 3
-        func next() -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33)
-        }
-        for index in 0..<3000 {
-            var message = Message(
-                id: String(index + 1), topic: "t\(next() % 7)", from: .agent, ts: Int64(next() % 500), text: "m")
-            message.same = next() % 4 == 0 ? nil : (0..<(1 + next() % 3)).map { "k\(index)-\($0)" }
+        for id in 1...3 {
+            var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "m")
+            message.same = ["k\(id)"]
+            message.history = id < 3
             state.upsert(message)
         }
-        // Each key with its chat: these chats have no fleet_key.
-        func held(_ message: Message) -> [String] { (message.same ?? []).map { "\(message.topic!)/\($0)" } }
-        func reference(limit: Int) -> [String] {
-            var keys: [String] = []
-            for message in state.messages.values.joined().sorted(by: { $0.ts > $1.ts }) {
-                keys += held(message)
-                if keys.count >= limit { break }
-            }
-            return Array(keys.prefix(limit))
+        XCTAssertEqual(state.knownKeys(), ["t/k3@3", "t/#2", "t/#1"])
+    }
+
+    /// The entry a live message stands for goes by its ID (`+`): the server would else take a
+    /// repeat of its words for it.
+    func testKnownKeysNameTheEntryALiveMessageShows() {
+        var state = ChatState()
+        for id in 1...3 {
+            var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "Done.")
+            message.same = ["done"]
+            message.history = id < 3
+            state.upsert(message)
         }
-        let times = Dictionary(
-            state.messages.values.joined().flatMap { message in held(message).map { ($0, message.ts) } },
-            uniquingKeysWith: { $1 })
-        for limit in [1, 10, 999, 1000, 100_000] {
-            let keys = state.knownKeys(limit: limit), expected = reference(limit: limit)
-            XCTAssertEqual(keys.count, expected.count)
-            // Equal times may come in either order; the times themselves match, newest first.
-            XCTAssertEqual(keys.map { times[$0]! }, expected.map { times[$0]! })
-            if limit == 100_000 { XCTAssertEqual(Set(keys), Set(expected)) }
-        }
+        XCTAssertEqual(state.knownKeys(), ["t/#2+", "t/#1"])
     }
 
     /// The default chats as the server lists them: shop, then vendetta.
@@ -1043,6 +1029,6 @@ final class AppTestFixtureTests: XCTestCase {
             XCTAssertEqual(try? Data(contentsOf: copy), try? Data(contentsOf: original), "ios/App/Tests/Fixtures/\(path) differs from fixtures/\(path)")
             checked += 1
         }
-        XCTAssertEqual(checked, 6, "the copies the App tests read")
+        XCTAssertEqual(checked, 8, "the copies the App tests read")
     }
 }

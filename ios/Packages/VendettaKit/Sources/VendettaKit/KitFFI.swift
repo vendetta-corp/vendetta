@@ -665,6 +665,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func hasOlder(topic: String?)  -> Bool
     
+    /**
+     * What is held, for a hello's `known` (`Chat::known_keys`).
+     */
+    func knownKeys()  -> [String]
+    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
@@ -1028,6 +1033,16 @@ open func hasOlder(topic: String?) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_has_older(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
+    /**
+     * What is held, for a hello's `known` (`Chat::known_keys`).
+     */
+open func knownKeys() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_known_keys(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -5467,17 +5482,15 @@ public func FfiConverterTypeAsking_lower(_ value: Asking) -> RustBuffer {
  */
 public struct BlockItem {
     public var marker: String
-    public var depth: UInt32
-    public var text: String
     public var checked: Bool?
+    public var blocks: [Block]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(marker: String, depth: UInt32, text: String, checked: Bool?) {
+    public init(marker: String, checked: Bool?, blocks: [Block]) {
         self.marker = marker
-        self.depth = depth
-        self.text = text
         self.checked = checked
+        self.blocks = blocks
     }
 }
 
@@ -5491,13 +5504,10 @@ extension BlockItem: Equatable, Hashable {
         if lhs.marker != rhs.marker {
             return false
         }
-        if lhs.depth != rhs.depth {
-            return false
-        }
-        if lhs.text != rhs.text {
-            return false
-        }
         if lhs.checked != rhs.checked {
+            return false
+        }
+        if lhs.blocks != rhs.blocks {
             return false
         }
         return true
@@ -5505,9 +5515,8 @@ extension BlockItem: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(marker)
-        hasher.combine(depth)
-        hasher.combine(text)
         hasher.combine(checked)
+        hasher.combine(blocks)
     }
 }
 
@@ -5521,17 +5530,15 @@ public struct FfiConverterTypeBlockItem: FfiConverterRustBuffer {
         return
             try BlockItem(
                 marker: FfiConverterString.read(from: &buf), 
-                depth: FfiConverterUInt32.read(from: &buf), 
-                text: FfiConverterString.read(from: &buf), 
-                checked: FfiConverterOptionBool.read(from: &buf)
+                checked: FfiConverterOptionBool.read(from: &buf), 
+                blocks: FfiConverterSequenceTypeBlock.read(from: &buf)
         )
     }
 
     public static func write(_ value: BlockItem, into buf: inout [UInt8]) {
         FfiConverterString.write(value.marker, into: &buf)
-        FfiConverterUInt32.write(value.depth, into: &buf)
-        FfiConverterString.write(value.text, into: &buf)
         FfiConverterOptionBool.write(value.checked, into: &buf)
+        FfiConverterSequenceTypeBlock.write(value.blocks, into: &buf)
     }
 }
 
@@ -17081,7 +17088,7 @@ public struct KitTopic {
      */
     public var staleBuild: String?
     /**
-     * "failed" while its history could not be read, "retrying" after Retry.
+     * "failed" while its history could not be read, "retrying" until it is read.
      */
     public var history: String?
     /**
@@ -17141,7 +17148,7 @@ public struct KitTopic {
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
         /**
-         * "failed" while its history could not be read, "retrying" after Retry.
+         * "failed" while its history could not be read, "retrying" until it is read.
          */history: String?, 
         /**
          * Why its exited conversation can't continue.
@@ -21010,6 +21017,131 @@ public func FfiConverterTypeSwitcherChoice_lower(_ value: SwitcherChoice) -> Rus
 
 
 /**
+ * A stretch of text in one style. Raw HTML is text like any other.
+ */
+public struct TextRun {
+    public var text: String
+    public var bold: Bool
+    public var italic: Bool
+    public var strike: Bool
+    public var code: Bool
+    /**
+     * An image, by its description: clients link to it.
+     */
+    public var image: Bool
+    /**
+     * Where it leads: only what [`link_target`] lets through.
+     */
+    public var link: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, bold: Bool, italic: Bool, strike: Bool, code: Bool, 
+        /**
+         * An image, by its description: clients link to it.
+         */image: Bool, 
+        /**
+         * Where it leads: only what [`link_target`] lets through.
+         */link: String?) {
+        self.text = text
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.code = code
+        self.image = image
+        self.link = link
+    }
+}
+
+#if compiler(>=6)
+extension TextRun: Sendable {}
+#endif
+
+
+extension TextRun: Equatable, Hashable {
+    public static func ==(lhs: TextRun, rhs: TextRun) -> Bool {
+        if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.bold != rhs.bold {
+            return false
+        }
+        if lhs.italic != rhs.italic {
+            return false
+        }
+        if lhs.strike != rhs.strike {
+            return false
+        }
+        if lhs.code != rhs.code {
+            return false
+        }
+        if lhs.image != rhs.image {
+            return false
+        }
+        if lhs.link != rhs.link {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(text)
+        hasher.combine(bold)
+        hasher.combine(italic)
+        hasher.combine(strike)
+        hasher.combine(code)
+        hasher.combine(image)
+        hasher.combine(link)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTextRun: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TextRun {
+        return
+            try TextRun(
+                text: FfiConverterString.read(from: &buf), 
+                bold: FfiConverterBool.read(from: &buf), 
+                italic: FfiConverterBool.read(from: &buf), 
+                strike: FfiConverterBool.read(from: &buf), 
+                code: FfiConverterBool.read(from: &buf), 
+                image: FfiConverterBool.read(from: &buf), 
+                link: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TextRun, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.bold, into: &buf)
+        FfiConverterBool.write(value.italic, into: &buf)
+        FfiConverterBool.write(value.strike, into: &buf)
+        FfiConverterBool.write(value.code, into: &buf)
+        FfiConverterBool.write(value.image, into: &buf)
+        FfiConverterOptionString.write(value.link, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTextRun_lift(_ buf: RustBuffer) throws -> TextRun {
+    return try FfiConverterTypeTextRun.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTextRun_lower(_ value: TextRun) -> RustBuffer {
+    return FfiConverterTypeTextRun.lower(value)
+}
+
+
+/**
  * What a toast is about, beyond how it went.
  */
 public struct ToastSubject {
@@ -21861,17 +21993,24 @@ public func FfiConverterTypeVoiceNudgeTick_lower(_ value: VoiceNudgeTick) -> Rus
 
 public enum Block {
     
-    case heading(level: UInt32, text: String
+    case heading(level: UInt32, runs: [TextRun]
     )
-    case paragraph(text: String
+    case paragraph(runs: [TextRun]
     )
     case code(language: String?, text: String
     )
-    case quote(text: String
+    case quote(callout: Callout?, blocks: [Block]
     )
-    case list(items: [BlockItem]
+    /**
+     * Items with no blank line between them; after one, a new list goes on.
+     */
+    case list(items: [BlockItem], 
+        /**
+         * It goes on from the list before it, parted only where a collapsed message is cut
+         * (`excerpt::rendered`): drawn as close as one item to the next.
+         */joined: Bool
     )
-    case table(header: [String], rows: [[String]]
+    case table(header: [[TextRun]], rows: [[[TextRun]]]
     )
     case rule
     /**
@@ -21896,22 +22035,22 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .heading(level: try FfiConverterUInt32.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 1: return .heading(level: try FfiConverterUInt32.read(from: &buf), runs: try FfiConverterSequenceTypeTextRun.read(from: &buf)
         )
         
-        case 2: return .paragraph(text: try FfiConverterString.read(from: &buf)
+        case 2: return .paragraph(runs: try FfiConverterSequenceTypeTextRun.read(from: &buf)
         )
         
         case 3: return .code(language: try FfiConverterOptionString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 4: return .quote(text: try FfiConverterString.read(from: &buf)
+        case 4: return .quote(callout: try FfiConverterOptionTypeCallout.read(from: &buf), blocks: try FfiConverterSequenceTypeBlock.read(from: &buf)
         )
         
-        case 5: return .list(items: try FfiConverterSequenceTypeBlockItem.read(from: &buf)
+        case 5: return .list(items: try FfiConverterSequenceTypeBlockItem.read(from: &buf), joined: try FfiConverterBool.read(from: &buf)
         )
         
-        case 6: return .table(header: try FfiConverterSequenceString.read(from: &buf), rows: try FfiConverterSequenceSequenceString.read(from: &buf)
+        case 6: return .table(header: try FfiConverterSequenceSequenceTypeTextRun.read(from: &buf), rows: try FfiConverterSequenceSequenceSequenceTypeTextRun.read(from: &buf)
         )
         
         case 7: return .rule
@@ -21927,15 +22066,15 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .heading(level,text):
+        case let .heading(level,runs):
             writeInt(&buf, Int32(1))
             FfiConverterUInt32.write(level, into: &buf)
-            FfiConverterString.write(text, into: &buf)
+            FfiConverterSequenceTypeTextRun.write(runs, into: &buf)
             
         
-        case let .paragraph(text):
+        case let .paragraph(runs):
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(text, into: &buf)
+            FfiConverterSequenceTypeTextRun.write(runs, into: &buf)
             
         
         case let .code(language,text):
@@ -21944,20 +22083,22 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
             FfiConverterString.write(text, into: &buf)
             
         
-        case let .quote(text):
+        case let .quote(callout,blocks):
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(text, into: &buf)
+            FfiConverterOptionTypeCallout.write(callout, into: &buf)
+            FfiConverterSequenceTypeBlock.write(blocks, into: &buf)
             
         
-        case let .list(items):
+        case let .list(items,joined):
             writeInt(&buf, Int32(5))
             FfiConverterSequenceTypeBlockItem.write(items, into: &buf)
+            FfiConverterBool.write(joined, into: &buf)
             
         
         case let .table(header,rows):
             writeInt(&buf, Int32(6))
-            FfiConverterSequenceString.write(header, into: &buf)
-            FfiConverterSequenceSequenceString.write(rows, into: &buf)
+            FfiConverterSequenceSequenceTypeTextRun.write(header, into: &buf)
+            FfiConverterSequenceSequenceSequenceTypeTextRun.write(rows, into: &buf)
             
         
         case .rule:
@@ -21990,6 +22131,100 @@ public func FfiConverterTypeBlock_lower(_ value: Block) -> RustBuffer {
 
 
 extension Block: Equatable, Hashable {}
+
+
+
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a quote that starts with `[!NOTE]` and the like is.
+ */
+
+public enum Callout {
+    
+    case note
+    case tip
+    case important
+    case warning
+    case caution
+}
+
+
+#if compiler(>=6)
+extension Callout: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCallout: FfiConverterRustBuffer {
+    typealias SwiftType = Callout
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Callout {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .note
+        
+        case 2: return .tip
+        
+        case 3: return .important
+        
+        case 4: return .warning
+        
+        case 5: return .caution
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Callout, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .note:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .tip:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .important:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .warning:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .caution:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallout_lift(_ buf: RustBuffer) throws -> Callout {
+    return try FfiConverterTypeCallout.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCallout_lower(_ value: Callout) -> RustBuffer {
+    return FfiConverterTypeCallout.lower(value)
+}
+
+
+extension Callout: Equatable, Hashable {}
 
 
 
@@ -25844,6 +26079,30 @@ fileprivate struct FfiConverterOptionTypeToolCallParts: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCallout: FfiConverterRustBuffer {
+    typealias SwiftType = Callout?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCallout.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCallout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeCollapse: FfiConverterRustBuffer {
     typealias SwiftType = Collapse?
 
@@ -28206,6 +28465,31 @@ fileprivate struct FfiConverterSequenceTypeSwitcherChoice: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeTextRun: FfiConverterRustBuffer {
+    typealias SwiftType = [TextRun]
+
+    public static func write(_ value: [TextRun], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeTextRun.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [TextRun] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [TextRun]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeTextRun.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBlock: FfiConverterRustBuffer {
     typealias SwiftType = [Block]
 
@@ -28306,31 +28590,6 @@ fileprivate struct FfiConverterSequenceTypeVoiceModeAction: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceSequenceString: FfiConverterRustBuffer {
-    typealias SwiftType = [[String]]
-
-    public static func write(_ value: [[String]], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterSequenceString.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[String]] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [[String]]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterSequenceString.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceSequenceTypeKitChoice: FfiConverterRustBuffer {
     typealias SwiftType = [[KitChoice]]
 
@@ -28373,6 +28632,56 @@ fileprivate struct FfiConverterSequenceSequenceTypeKitMenuItem: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterSequenceTypeKitMenuItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceSequenceTypeTextRun: FfiConverterRustBuffer {
+    typealias SwiftType = [[TextRun]]
+
+    public static func write(_ value: [[TextRun]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterSequenceTypeTextRun.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[TextRun]] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [[TextRun]]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterSequenceTypeTextRun.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceSequenceSequenceTypeTextRun: FfiConverterRustBuffer {
+    typealias SwiftType = [[[TextRun]]]
+
+    public static func write(_ value: [[[TextRun]]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterSequenceSequenceTypeTextRun.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[[TextRun]]] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [[[TextRun]]]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterSequenceSequenceTypeTextRun.read(from: &buf))
         }
         return seq
     }
@@ -29337,6 +29646,26 @@ public func markdownBlocks(text: String) -> [Block]  {
 })
 }
 /**
+ * One stretch of text whose lines are all inline Markdown: a thought, a choice's label.
+ */
+public func markdownInline(text: String) -> [TextRun]  {
+    return try!  FfiConverterSequenceTypeTextRun.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_markdown_inline(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
+ * Plain text with its bare web and email addresses as links.
+ */
+public func markdownLinked(text: String) -> [TextRun]  {
+    return try!  FfiConverterSequenceTypeTextRun.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_markdown_linked(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
  * A message's Markdown as it draws, parsed once.
  */
 public func markdownRendered(text: String) -> KitMarkdown  {
@@ -29502,6 +29831,16 @@ public func mentionTyping(text: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mention_typing(
         FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
+ * Whether a client may open the address a message's link has, by [`link_target`].
+ */
+public func messageLinkOpens(link: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_message_link_opens(
+        FfiConverterString.lower(link),$0
     )
 })
 }
@@ -31219,7 +31558,6 @@ public func voiceTimeLeft(elapsed: Double, limit: Double) -> UInt32?  {
 })
 }
 /**
- * The blocks as JSON, as the web client reads them.
  * The text without its tool-call lines (`⏺ Bash(cargo test)`), as a device
  * that hides tool calls shows it: blank lines they leave collapse, code is
  * kept as written, and text with no tool line comes back unchanged. Empty
@@ -31658,6 +31996,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_markdown_blocks() != 27411) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_markdown_inline() != 62908) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_markdown_linked() != 47527) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_markdown_rendered() != 20464) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -31713,6 +32057,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mention_typing() != 5140) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_message_link_opens() != 20317) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_message_live_alert() != 55382) {
@@ -32216,7 +32563,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_voice_time_left() != 59002) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_without_tool_calls() != 48362) {
+    if (uniffi_vendetta_kit_checksum_func_without_tool_calls() != 30810) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_countdown() != 46240) {
@@ -32292,6 +32639,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_known_keys() != 22435) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {

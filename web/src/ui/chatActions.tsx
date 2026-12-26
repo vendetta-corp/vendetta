@@ -36,6 +36,7 @@ function ChatPreview({ topic }: { topic: string }) {
   const drawn = useMemo(() => chat.rows(store.state, topic, { rows: 12, showThinking: true, showToolCalls: true, running }), [messages, topic, running, zone]);
   const shown = drawn.shown;
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
+  const history = useApp((s) => s.state.topics[topic]?.history);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -53,7 +54,9 @@ function ChatPreview({ topic }: { topic: string }) {
             return look && <MessageRow key={m.id} message={m} look={look} gallery={[]} preview />;
           })
         ) : (
-          <p className="muted">No messages yet.</p>
+          <p className="muted">
+            {history === "failed" ? "Couldn't load this chat's history." : history ? "Loading history…" : "No messages yet."}
+          </p>
         )}
       </div>
     </div>

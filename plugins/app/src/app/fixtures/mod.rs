@@ -137,6 +137,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             queues: Vec::new(),
             progress: Vec::new(),
             older: Vec::new(),
+            joined: Vec::new(),
             waiting: Vec::new(),
             workers: Vec::new(),
             self_worker: None,

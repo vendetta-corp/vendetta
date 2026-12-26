@@ -127,6 +127,8 @@ pub struct Message {
     pub(super) final_reference: Option<vendetta_protocol::FinalReference>,
     #[serde(default)]
     pub(super) schedule_run: Option<String>,
+    #[serde(default)]
+    pub(super) record: Option<vendetta_protocol::relayed::Record>,
 }
 
 #[derive(Deserialize)]
