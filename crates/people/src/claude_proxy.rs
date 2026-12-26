@@ -329,7 +329,9 @@ fn host_target(host: Option<&Given>) -> Target {
         codex: true,
         agy: true,
         login: Login::Coordinator,
-        reserve: host.is_some_and(|host| !host.pinned),
+        // Their own login pinned still leaves older agents, and ones started
+        // on it by name, on the coordinator's.
+        reserve: host.is_some_and(|host| !(host.pinned && host.login == Login::Coordinator)),
         shared: std::default::Default::default(),
         bridge: None,
     }
@@ -593,10 +595,18 @@ pub fn reserve_missing() -> Option<String> {
     Some(format!("{text} {SIGN_IN}"))
 }
 
-fn reserve() -> Option<ClaudeReserve> {
-    let state = reserve_state()?;
+/// Said of a reserve this host's own agents don't get.
+const NOT_THE_HOSTS: &str =
+    "This computer's own agents don't use it: they keep to the coordinator's login.";
+
+/// `targets` are the ones now, to say when the host's agents are left out.
+fn reserve(targets: &[Target]) -> Option<ClaudeReserve> {
+    Some(described(reserve_state()?, targets))
+}
+
+fn described(state: ReserveState, targets: &[Target]) -> ClaudeReserve {
     let stops = "Claude here stops while the coordinator does not answer.";
-    let (label, text) = match state {
+    let (label, mut text) = match state {
         ReserveState::Off => (
             "Off",
             format!("{stops} [plugins.claude-proxy] is turned off on this computer."),
@@ -620,11 +630,17 @@ fn reserve() -> Option<ClaudeReserve> {
                 .into(),
         ),
     };
-    Some(ClaudeReserve {
+    if matches!(state, ReserveState::Ready | ReserveState::InUse)
+        && (targets.iter())
+            .any(|target| target.id == vendetta_base::proxies::HOST && !target.reserve)
+    {
+        text = format!("{text} {NOT_THE_HOSTS}");
+    }
+    ClaudeReserve {
         state,
         label: label.into(),
         text,
-    })
+    }
 }
 
 /// The coordinator's side now: `serving`, `unreachable` (joined, its link
@@ -682,10 +698,10 @@ pub fn status_answer() -> ClaudeStatus {
     let own = kept(&REPORT);
     let coordinator_state = coordinator_state();
     let coordinator = kept(&COORDINATOR).filter(|_| vendetta_base::proxies::claude());
-    let reserve = reserve();
+    let listed = current_targets().unwrap_or_default();
+    let reserve = reserve(&listed);
     let standing_in = (reserve.as_ref()).is_some_and(|one| one.state == ReserveState::InUse);
     let mut targets = Vec::new();
-    let listed = current_targets().unwrap_or_default();
     // Joined, this worker's own agents on their own login: no proxy, but a row.
     if coordinator_state != CoordinatorProxy::Off
         && !listed
@@ -941,9 +957,16 @@ mod tests {
             assert!(served.iter().all(|other| other.dir != target.dir));
         }
         assert_eq!(reserved[1].instance.as_deref(), Some("ana"));
-        // The host's agents too, once its rule names a login.
+        // The host's agents too, once its rule names the coordinator's login;
+        // naming their own leaves those on the coordinator's a reserve.
+        let ready = |target: Target| described(ReserveState::Ready, &[target]).text;
+        let mut own = store.clone();
+        own.add(crate::people::sharing::Entry::parse("host", "claude@own").unwrap());
+        assert!(host(&own).reserve_wire().is_some());
+        assert!(!ready(host(&own)).contains(NOT_THE_HOSTS));
         store.add(crate::people::sharing::Entry::parse("host", "claude@coordinator").unwrap());
         assert!(host(&store).reserve_wire().is_none());
+        assert!(ready(host(&store)).contains(NOT_THE_HOSTS));
     }
 
     #[test]
