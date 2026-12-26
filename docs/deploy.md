@@ -31,11 +31,15 @@ ssh = "me@coordinator.example"
 - **What restarts:** those services alone. Agents go on, those in micro VMs too.
 - **A check fails:** that machine goes back to what it ran. By hand: `deploy.py --back COMMIT`, the last one
   deployed there.
+- **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
+  install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
+- **A version whose files the one before cannot read:** `--repair PROGRAM` is copied along and run on going back,
+  with the services stopped. `PROGRAM --try` must change nothing; it is run before the install.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.
 - **Chats** are never put back; a copy of before is in `~/.cache/vendetta-deploy/COMMIT/before/chats`, with the
   message log's database only when the new version may use another format: that copy stops the worker for a moment.
-- **A machine is off:** it is left out and named; run it again later.
+- **A machine is off:** it is left out and named, and the deploy ends with an error; run it again later.
 - **The coordinator** is found by itself, and goes first only when the link between it and the workers changed.
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
   run has ended.

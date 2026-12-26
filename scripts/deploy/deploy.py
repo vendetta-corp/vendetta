@@ -208,7 +208,7 @@ class Host:
     def step(self, name, commit, limit, *more):
         return self.host_sh(name, commit, limit, RUN, *more)
 
-    def take(self, commit, folder):
+    def take(self, commit, folder, repair=None):
         """Copies the commit beside the install and checks it there."""
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
@@ -216,6 +216,11 @@ class Host:
                          f"vendetta-plugins-{self.target}.tar.gz"):
                 tar.add(folder / name, name)
             tar.add(HOST_SH, "host.sh")
+            # Always there, as an earlier try's would stay: empty for none.
+            text = Path(repair).read_bytes() if repair else b""
+            entry = tarfile.TarInfo("repair")
+            entry.size, entry.mode = len(text), 0o755
+            tar.addfile(entry, io.BytesIO(text))
         there = f".cache/vendetta-deploy/{commit}"
         for last in (False, True):
             done = self.shell(f"mkdir -p {there} && tar -xf - -C {there}", packed.getvalue(), 900)
@@ -453,7 +458,7 @@ def deploy(args):
     if bad := damaged(folder):
         raise Failed(f"{bad} does not match SHA256SUMS: nothing changed anywhere")
     say("deploy", "downloaded and checked")
-    _, failed = together(hosts, lambda host: host.take(commit, folder))
+    _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair))
     if failed:
         raise Failed("nothing installed anywhere")
     done = []
@@ -470,11 +475,11 @@ def deploy(args):
                 unlike = others(host, [other for other in done if not other.coordinator], commit)
             except Failed as error:  # its deploy stays open: the next one checks it again
                 failed[host.name] = str(error)
-                host.say(f"FAILED: {error}")
+                host.say(f"FAILED: {error}; it goes back by itself unless it is deployed again")
     _, late = together([host for host in done if host.name in unlike], lambda host: host.go_back(commit, unlike[host.name]))
     failed |= late
     good = [host for host in done if host.name not in failed]
-    _, late = together(good, lambda host: host.step("done", commit, 120))
+    _, late = together(good, lambda host: host.step("done", commit, 420))
     failed |= late
     _, late = together([host for host in good if int(host.before["people"] or 0)], lambda host: host.people(commit))
     if not failed and not args.archives:
@@ -492,14 +497,22 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
+    parser.add_argument("--repair", metavar="PROGRAM", help="makes what COMMIT saved readable for the version before: run "
+                        "by a machine that goes back, its services stopped; with --try it changes nothing")
+    args = parser.parse_args()
+    if args.back and args.dry_run:
+        parser.error("--back has no --dry-run: it goes back")
+    if args.repair and not Path(args.repair).is_file():
+        parser.error(f"no file {args.repair}")
     try:
-        failed, off = deploy(parser.parse_args())
+        failed, off = deploy(args)
     except Failed as error:
         sys.exit(f"deploy: {error}")
     for name in off:
-        say(name, "NOT DEPLOYED: it did not answer")
-    if failed:
-        sys.exit("deploy: failed on " + ", ".join(failed))
+        say(name, ("NOT PUT BACK" if args.back else "NOT DEPLOYED") + ": it did not answer")
+    if failed or off:
+        sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed),
+                                                      off and "no answer from " + ", ".join(off)))))
     say("deploy", "all done")
 
 
