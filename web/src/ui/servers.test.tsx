@@ -86,6 +86,20 @@ test("a message held for more than a day waits for the owner, as its server no l
   expect(await heard()).toEqual([]);
 }, 60_000);
 
+test("a message held since before stays as old as it is when its server is left again", async () => {
+  const { user, store } = await open();
+  await mock("/link?deaf");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Still waiting{Enter}");
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).unread).toHaveLength(1));
+  const held = () => JSON.parse(localStorage.getItem("vendetta.one.held")!);
+  await store.leave();
+  const at = held().at - 20 * 60 * 60 * 1000;
+  localStorage.setItem("vendetta.one.held", JSON.stringify({ ...held(), at }));
+  await store.leave();
+  expect(held().at).toBe(at);
+  await mock("/link?clear");
+}, 60_000);
+
 test("a failed message keeps its Send again, its file and its id", async () => {
   let { user } = await open("#/topic/t5");
   await mock("/drop?request=send&times=2");

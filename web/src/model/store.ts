@@ -471,7 +471,7 @@ export class AppStore {
       if (saved && this.state.epoch === "") {
         // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
-        // one held since the owner chose another server goes by itself.
+        // One held since the owner chose another server goes by itself.
         this.readHeld();
         this.state = chat.failUnconfirmed(saved, [...this.held])[0];
       }

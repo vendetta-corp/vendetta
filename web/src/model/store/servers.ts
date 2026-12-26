@@ -41,7 +41,10 @@ export class ServersSlice {
   async leave(this: AppStore): Promise<boolean> {
     const own = Object.values(this.state.messages).flatMap((list) => list.filter((m) => m.from === "owner" && m.clientId));
     const ids = own.flatMap((m) => (m.delivery === "sending" ? m.clientId! : []));
-    writeHere("held", ids.length ? ({ at: Date.now(), ids } satisfies HeldSends) : null);
+    // One held before, its server silent ever since, is as old as it was then.
+    const before = readHere<HeldSends | null>("held", null);
+    const at = before?.ids.some((id) => ids.includes(id)) ? before.at : Date.now();
+    writeHere("held", ids.length ? ({ at, ids } satisfies HeldSends) : null);
     this.held = new Set(ids);
     this.flush();
     if (await allKept()) return true;
