@@ -40,6 +40,26 @@ pub fn set_ended(key: &str, by: Option<EndedBy>) {
     }
 }
 
+/// Process `key` is about to be ended to be resumed, unless a stop of it was
+/// asked for: whether it is.
+pub fn restarts(key: &str) -> bool {
+    let mut ended = ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, by)) = ended.iter_mut().find(|(other, _)| other == key) {
+        if *by == EndedBy::Stopped {
+            return false;
+        }
+        *by = EndedBy::Restarted;
+        return true;
+    }
+    if ended.len() >= MOST {
+        ended.pop_front();
+    }
+    ended.push_back((key.to_owned(), EndedBy::Restarted));
+    true
+}
+
 /// How process `key` was ended here, or is being ended.
 pub fn ended(key: &str) -> Option<EndedBy> {
     ENDED
@@ -196,6 +216,19 @@ mod tests {
         }
         assert_eq!(ended("stopped"), None, "the oldest goes first");
         assert_eq!(ended("0"), Some(EndedBy::Stopped));
+    }
+
+    #[test]
+    fn a_stop_asked_for_wins_over_a_restart_whichever_comes_first() {
+        set_ended("stop first", Some(EndedBy::Stopped));
+        assert!(!restarts("stop first"));
+        assert_eq!(ended("stop first"), Some(EndedBy::Stopped));
+        assert!(restarts("restart first"));
+        assert!(restarts("restart first"));
+        assert_eq!(ended("restart first"), Some(EndedBy::Restarted));
+        // Seen once the process is gone, before it is resumed.
+        set_ended("restart first", Some(EndedBy::Stopped));
+        assert_eq!(ended("restart first"), Some(EndedBy::Stopped));
     }
 
     /// A process of its own, ended with the test.

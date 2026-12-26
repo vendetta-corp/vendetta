@@ -8,7 +8,8 @@ Restart=always
 RestartSec=5
 # Draining proxy plugins and handover holders must survive coordinator restarts.
 KillMode=process
-TimeoutStopSec=15
+# Its plugins have 20 s to end.
+TimeoutStopSec=35
 
 [Install]
 WantedBy=default.target

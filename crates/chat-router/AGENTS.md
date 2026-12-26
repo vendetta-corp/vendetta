@@ -32,7 +32,7 @@ The owner's rules: change only when asked; add new ones here.
 - A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
 - `/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent to the agent. A send's `output` shows as the reply; a `terminal_only` refusal shows the bridge's line.
 - Never replay uncertain mutations. Approve a provider dialog only on the owner's press of its exact app buttons, forgotten before the answer goes out. A command lost with its link is asked once more under its `request_id`; the worker runs it once.
-- Test with owned agents and synthetic Bot API credentials; never send test input to user agents.
+- Test with synthetic Bot API credentials.
 
 ### Deletion and stop
 

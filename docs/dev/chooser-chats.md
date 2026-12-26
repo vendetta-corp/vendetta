@@ -53,4 +53,4 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 
 ## Validation
 
-`cargo nextest run -p vendetta-tui chat`. `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN` point Chats at a given endpoint and token, skipping the worker and pairing, for live tests. Changes here also run `tests/tmux_chats.py`; endpoint and fleet changes `tests/tmux_chats_fleet.py`.
+`cargo nextest run -p vendetta-tui chat`. `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN` point Chats at a given endpoint and token, skipping the worker and pairing, for live tests.

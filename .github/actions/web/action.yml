@@ -11,6 +11,9 @@ runs:
         rustup target add wasm32-unknown-unknown
         want=$(sed -n 's/^wasm-bindgen = { version = "=\([^"]*\)".*/\1/p' crates/kit/Cargo.toml)
         url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$want/wasm-bindgen-$want-x86_64-unknown-linux-musl.tar.gz"
+        # Of the version crates/kit pins: a new version needs its own.
+        sum=b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
         .github/scripts/retry curl -fsSL -o /tmp/wasm-bindgen.tar.gz "$url"
+        echo "$sum  /tmp/wasm-bindgen.tar.gz" | sha256sum -c
         tar xzf /tmp/wasm-bindgen.tar.gz -C "$HOME/.cargo/bin" --strip-components=1 "wasm-bindgen-$want-x86_64-unknown-linux-musl/wasm-bindgen"
         echo "CHROME_PATH=/usr/bin/google-chrome-stable" >> "$GITHUB_ENV"
