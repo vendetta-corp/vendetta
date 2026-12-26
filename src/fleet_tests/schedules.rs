@@ -176,7 +176,7 @@ fn an_agent_reads_no_run_another_worker_made_for_the_master() {
             let runs: Vec<Value> = ["hub-tea", "review"]
                 .into_iter()
                 .filter(named)
-                .map(|id| ran(id))
+                .map(ran)
                 .collect();
             Ok(json!({ "history": runs }))
         }),
