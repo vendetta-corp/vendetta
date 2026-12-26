@@ -577,7 +577,7 @@ vendetta coordinator rollout            # how the last rollout went
 
 A rollout needs every worker of yours linked. The [hosts](/running/hosts/) workers made have no
 part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
-under `Left out`, each with the `vendetta host update` that updates it. A run is not
+under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
 updated: it ends with its agents. If the release changes the link protocol, the list says
 which of them stop linking until updated; this shows once the coordinator runs the
 release. The coordinator installs the release on itself

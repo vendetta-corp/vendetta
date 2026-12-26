@@ -22,8 +22,7 @@ use std::{
 };
 use tungstenite::{Message, WebSocket};
 use vendetta_protocol::rpc::coordinator::{
-    LINK_PROTOCOL_MIN, Release, ReleaseManifest, Rollout, RolloutLeftOut, RolloutPhase,
-    RolloutWorker, UpdateState,
+    LINK_PROTOCOL_MIN, Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState,
 };
 use vendetta_protocol_rt::write_private;
 
@@ -160,7 +159,13 @@ impl Rollouts {
                     ..RolloutWorker::default()
                 })
                 .collect(),
-            left_out: registry.left_out(&[]),
+            // What the last one knew of a host stopped since: this
+            // coordinator started anew after that host's last link.
+            left_out: registry.left_out(
+                state
+                    .as_ref()
+                    .map_or(&[][..], |last| last.left_out.as_slice()),
+            ),
         };
         self.save(&rollout)?;
         *state = Some(rollout.clone());
@@ -618,6 +623,7 @@ pub(crate) fn rollout_command(revision: Option<String>, json: bool) -> Result<()
         words(&rollout.phase),
         words(&rollout.coordinator)
     );
+    let left_out = left_out_lines(&rollout);
     for worker in rollout.workers {
         println!(
             "  {}  {}{}{}",
@@ -639,26 +645,35 @@ pub(crate) fn rollout_command(revision: Option<String>, json: bool) -> Result<()
                 .unwrap_or_default()
         );
     }
-    print!("{}", left_out_lines(&rollout.left_out));
+    print!("{left_out}");
     Ok(())
 }
 
-/// What the owner reads of the hosts a rollout leaves out.
-fn left_out_lines(hosts: &[RolloutLeftOut]) -> String {
+/// What the owner reads of the hosts a rollout leaves out: how to update one
+/// only once it is done, for until then their makers have the old release.
+fn left_out_lines(rollout: &Rollout) -> String {
     use std::fmt::Write;
+    let hosts = &rollout.left_out;
     let mut lines = String::new();
     if !hosts.is_empty() {
         lines.push_str("Left out, for a host a worker made runs its image's Vendetta:\n");
     }
     for host in hosts {
-        let how = if host.run {
-            "a run, which ends with its agents".to_owned()
+        let _ = write!(lines, "  {}  ", host.name);
+        if host.run {
+            lines.push_str("a run, which ends with its agents");
+        } else if rollout.phase == RolloutPhase::Done {
+            let mut update = ["vendetta", "host", "update", &host.name]
+                .map(str::to_owned)
+                .to_vec();
+            if let Some(at) = &host.made_by {
+                update.extend(["--at".to_owned(), at.clone()]);
+            }
+            let update = vendetta_base::install::shell_words(&update);
+            let _ = write!(lines, "update it with `{update}`");
         } else {
-            let at = host.made_by.as_ref();
-            let at = at.map(|at| format!(" --at {at}")).unwrap_or_default();
-            format!("update it with `vendetta host update {}{at}`", host.name)
-        };
-        let _ = write!(lines, "  {}  {how}", host.name);
+            lines.push_str("to be updated once this is done");
+        }
         if host.cut_off {
             let _ = write!(
                 lines,
@@ -667,7 +682,7 @@ fn left_out_lines(hosts: &[RolloutLeftOut]) -> String {
                 if host.run {
                     "no longer links"
                 } else {
-                    "links again only then"
+                    "links again only once updated"
                 }
             );
         }
@@ -960,12 +975,26 @@ mod tests {
         fleet.made(LAB, "lab", "owned", None);
         fleet.made(RUN, "run", "owned", Some(RunKind::default()));
         fleet.rollouts.start(&fleet.registry, "r1").unwrap();
-        let said = left_out_lines(&fleet.now().left_out);
+        let ended = |phase, maker: &str| {
+            let mut rollout = fleet.now();
+            rollout.phase = phase;
+            rollout.left_out[0].made_by = Some(maker.into());
+            left_out_lines(&rollout)
+        };
+        // Its maker has the release only once the rollout is done.
+        for phase in [RolloutPhase::Coordinator, RolloutPhase::RolledBack] {
+            let said = ended(phase, "owner");
+            assert!(!said.contains("host update"), "{said}");
+            assert!(said.contains("  lab  to be updated once"), "{said}");
+        }
+        let said = ended(RolloutPhase::Done, "owner");
         assert!(
             said.contains("  lab  update it with `vendetta host update lab --at owner`\n")
                 && said.contains("  run  a run, which ends with its agents\n"),
             "{said}"
         );
+        let said = ended(RolloutPhase::Done, "my desk");
+        assert!(said.contains("--at 'my desk'`"), "{said}");
         // Begun by a coordinator whose link protocol this one no longer speaks.
         fleet.restart(|rollout| {
             for host in &mut rollout.left_out {
@@ -973,14 +1002,35 @@ mod tests {
             }
         });
         fleet.on_the_release();
-        let said = left_out_lines(&fleet.now().left_out);
+        let said = left_out_lines(&fleet.now());
         assert_eq!(said.matches("changes the link protocol").count(), 2);
-        assert!(said.contains("so it links again only then\n"), "{said}");
+        assert!(
+            said.contains("so it links again only once updated\n"),
+            "{said}"
+        );
         // One updated meanwhile links again.
         fleet.link(LAB, "lab", "new");
         fleet.tick();
         let lab = fleet.now().left_out.remove(0);
         assert_eq!((lab.link_protocol, lab.cut_off), (LINK_PROTOCOL, false));
-        assert_eq!(left_out_lines(&[]), "");
+        assert_eq!(left_out_lines(&Rollout::default()), "");
+    }
+
+    #[test]
+    fn the_next_rollout_knows_the_protocol_a_stopped_host_last_spoke() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        // Ended, with `lab` last heard on an older protocol; it never links to
+        // the coordinator that starts the next one.
+        fleet.restart(|rollout| {
+            rollout.phase = RolloutPhase::Done;
+            rollout.left_out[0].link_protocol = LINK_PROTOCOL_MIN - 1;
+        });
+        let next = fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        assert_eq!(next.left_out[0].link_protocol, LINK_PROTOCOL_MIN - 1);
+        assert!(next.left_out[0].cut_off);
     }
 }
