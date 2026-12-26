@@ -2851,13 +2851,13 @@ test('a message Claude\'s prompt cannot take whole, or as a message, leaves the 
 });
 
 test('a message not entered is taken back out: by the worker, or by itself; one entered never is', async () => {
-  const start = async () => {
+  const start = async (text = 'hello') => {
     const f = fixture();
     const { box, prompt } = composerBox('draft', 2);
     const timers = [];
     Object.assign(f.$, { prompt, clock: { after: (ms, fn) => { timers.push(fn); return { cancel() {} }; } }, held: heldStore() });
     f.bridge.stopped = true;
-    await f.bridge.dispatch(f.$, typing(1, 'hello'), f.bridge.socket);
+    await f.bridge.dispatch(f.$, typing(1, text), f.bridge.socket);
     const said = path => f.calls.findLast(c => c.url.endsWith(path))?.body;
     const withdraw = async () => {
       await f.bridge.dispatch(f.$, submit(2, '', { op: 'withdraw', prompt: '1'.repeat(32) }), f.bridge.socket);
@@ -2892,11 +2892,12 @@ test('a message not entered is taken back out: by the worker, or by itself; one 
   await covered.bridge.restoreDraft(covered.$);
   assert.equal(covered.box.text, 'draft');
   // The owner typed beside it: said before Enter, and kept as the message is taken out.
-  const beside = await start();
-  const alone = async () => {
-    await beside.bridge.dispatch(beside.$, submit(3, '', { op: 'alone', prompt: '1'.repeat(32) }), beside.bridge.socket);
-    return beside.said('/settle').status;
+  const asked = async f => {
+    await f.bridge.dispatch(f.$, submit(3, '', { op: 'alone', prompt: '1'.repeat(32) }), f.bridge.socket);
+    return f.said('/settle').status;
   };
+  const beside = await start();
+  const alone = () => asked(beside);
   assert.equal(await alone(), 'accepted');
   Object.assign(beside.box, { text: 'xhello', cursor: 1 });
   assert.equal(await alone(), 'rejected');
@@ -2905,11 +2906,26 @@ test('a message not entered is taken back out: by the worker, or by itself; one 
   assert.equal(await alone(), 'rejected', 'taken out');
   // Their key went with it: Claude has the message, and it is told so.
   const joined = await start();
+  assert.equal(await asked(joined), 'accepted');
   joined.box.text = '';
   const both = joined.bridge.takeTyped({ text: 'xhello', origin: { kind: 'composer' } });
   await joined.bridge.typedOver(joined.$, both, 'read');
   assert.deepEqual([joined.box.text, joined.said('/delivery').state], ['draft', 'read']);
   assert.equal(await joined.withdraw(), 'rejected');
+  // The owner's own prompt with the message's letters in it, sent before Enter was due, is not it;
+  // nor is any once the box no longer held it.
+  const cleared = await start('y');
+  cleared.box.text = '';
+  assert.equal(cleared.bridge.takeTyped({ text: 'yes', origin: { kind: 'composer' } }), null);
+  assert.equal(await asked(cleared), 'rejected');
+  assert.equal(cleared.bridge.takeTyped({ text: 'y', origin: { kind: 'composer' } }), null);
+  assert.equal(await cleared.withdraw(), 'rejected');
+  assert.deepEqual([cleared.box.text, cleared.said('/delivery')], ['draft', undefined]);
+  // Their letters may be the message's own: what stands last is it.
+  const same = await start('y');
+  Object.assign(same.box, { text: 'yesy', cursor: 3 });
+  assert.equal(await same.withdraw(), 'accepted');
+  assert.deepEqual([same.box.text, same.box.cursor], ['yes\ndraft', 3]);
   // Entered while it is taken out: Claude's word stands, and the draft is there once.
   const raced = await start();
   const { fill } = raced.$.prompt;

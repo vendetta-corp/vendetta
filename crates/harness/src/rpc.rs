@@ -151,7 +151,7 @@ impl Request {
             Self::Hello => limits(64, 4 * KIB, 2),
             Self::Locate(_) | Self::Peek(_) => limits(8 * KIB, 256 * KIB, 2),
             Self::Unsaved(_) => limits(8 * KIB, 64, 5),
-            Self::TurnOver(_) => limits(64 * KIB, 64, 5),
+            Self::TurnOver(_) => limits(64 * KIB, KIB, 5),
             Self::Messages(_) | Self::Progress(_) => {
                 limits(64 * KIB, vendetta_protocol::MAX_FRAME, 10)
             }

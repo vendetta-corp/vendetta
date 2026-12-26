@@ -101,6 +101,35 @@ both! {
     }
 }
 
+/// Claude moves a transcript as its session enters a worktree: the path known
+/// before then still leads to it, and to no other conversation's.
+#[test]
+fn a_transcript_that_moved_is_found_by_its_id() {
+    let dir = tempdir();
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", dir.path()) };
+    let project = dir.path().join("projects/project");
+    let worktree = dir.path().join("projects/project--claude-worktrees-owned");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&worktree).unwrap();
+    let before = project.join(format!("{CLAUDE_ID}.jsonl"));
+    let after = worktree.join(format!("{CLAUDE_ID}.jsonl"));
+    let located = || {
+        harness().locate(&vendetta_harness::wire::SessionRef {
+            session_id: CLAUDE_ID.into(),
+            hint: Some(before.clone()),
+        })
+    };
+    let gone = located().unwrap_err().to_string();
+    assert!(gone.contains("Transcript file is unavailable"), "{gone}");
+    fs::write(&after, format!("{}\n", claude_root(dir.path()))).unwrap();
+    let found = located().unwrap().unwrap();
+    assert_eq!(found.path, fs::canonicalize(&after).unwrap());
+    // One still there that is not this conversation's is no reason to look elsewhere.
+    fs::write(&before, "{}\n").unwrap();
+    assert!(located().is_err());
+}
+
 /// Absence is proved by name: a transcript the header checks pass over still
 /// counts, and so does one under the config folder a process was given.
 #[test]

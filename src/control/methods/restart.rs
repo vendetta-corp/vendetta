@@ -266,8 +266,9 @@ impl Control {
 
     /// Whether an agent whose bridge no longer says what it does has nothing
     /// open: its transcript's newest turn ended a while ago, and before it all
-    /// background work its bridge last named, no shell of it runs, and its terminal shows its prompt, empty, which a turn's
-    /// question, an approval, and any other dialog cover.
+    /// background work its bridge last named, no shell of it runs, and its
+    /// terminal shows its prompt, empty, which a turn's question, an approval,
+    /// and any other dialog cover.
     fn settled_unseen(&self, pane: Option<&Pane>, agent: &Agent, start: &str) -> bool {
         let quiet = vendetta_protocol::timer("UNKNOWN_QUIET", UNKNOWN_QUIET);
         let hint = history::session_file(

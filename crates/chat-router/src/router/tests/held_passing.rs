@@ -68,10 +68,15 @@ fn messages_wait_while_the_state_is_unknown_and_go_once_in_order() {
     );
 }
 
-/// The bridge refused it, nothing typed: it goes at the next try.
+/// The bridge refused it, or the owner types there: it goes at the next try.
 #[test]
 fn a_message_refused_as_the_bridge_settles_waits_and_goes_once() {
-    for reason in [None, Some("native_inspection"), Some("unknown_state")] {
+    for reason in [
+        None,
+        Some("native_inspection"),
+        Some("unknown_state"),
+        Some("busy"),
+    ] {
         let (_directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
         harness.lock().input_receipt = refused(reason);

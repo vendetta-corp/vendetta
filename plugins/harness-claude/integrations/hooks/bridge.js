@@ -69,6 +69,13 @@ const ATTACHED = /\[[^\]\n]+ #\d+[^\]\n]*\]/;
 // Text as told apart in the prompt, which drops what a terminal draws as nothing.
 const drawn = text => (typeof text === 'string' ? text : '').normalize('NFC')
   .replace(/\s+/g, ' ').replace(/[\p{C}\p{Variation_Selector}]/gu, '').trim();
+// What a box that holds the message put there holds beside it, which goes in
+// front of it: the cursor stands there. Null when it no longer holds it.
+const beside = (text, { drawn: message, placed }) => {
+  if (drawn(text) === message) return '';
+  const at = text.endsWith(placed) ? text.length - placed.length : text.indexOf(placed);
+  return at < 0 ? null : text.slice(0, at) + text.slice(at + placed.length);
+};
 const steering = text => `The user sent a new message while you were working:\n${text}`;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
@@ -1578,25 +1585,34 @@ export class NativeBridge {
     if (this.typing === typing) this.typing = null;
   }
   // Just before Enter: whether the box holds the message and nothing the owner
-  // typed since.
+  // typed since. Once the box no longer holds it, sent by them or cleared, it
+  // is forgotten: their next prompt is not it.
   async alone(api, command, socket) {
     this.pending = command;
     const { typing } = this;
     let status = 'rejected';
     try {
       const box = await api.prompt.read();
-      if (typing && typing.id === command.prompt && this.typing === typing && drawn(box.text) === typing.drawn) status = 'accepted';
+      if (typing && typing.id === command.prompt && this.typing === typing) {
+        const rest = beside(box.text, typing);
+        if (rest === '') { typing.due = true; status = 'accepted'; }
+        else if (rest === null) {
+          this.forgetTyping(typing);
+          await this.typedOver(api, typing, null);
+        }
+      }
     } catch { status = 'uncertain'; }
     if (this.pending === command) this.pending = null;
     await this.settle(api, command, status, socket);
   }
   // The owner's message entered at the prompt, with whatever they typed around
-  // it at that moment: Claude has it now.
+  // it once Enter was due: Claude has it now.
   takeTyped(e) {
     const { typing } = this;
     if (!typing || e.origin?.kind !== 'composer') return null;
     // A command is told by its name, which an alias is not.
-    if (typeof e.command === 'string' ? !typing.slash : !drawn(e.text).includes(typing.drawn)) return null;
+    if (typeof e.command === 'string' ? !typing.slash
+      : drawn(e.text) !== typing.drawn && !(typing.due && drawn(e.text).includes(typing.drawn))) return null;
     this.forgetTyping(typing);
     typing.entered = typeof e.command === 'string' ? typing.drawn : drawn(e.text);
     return typing;
@@ -1613,9 +1629,8 @@ export class NativeBridge {
   async untype(api, typing, over = false) {
     const box = await api.prompt.read();
     if (this.typing !== typing) return false;
-    const { draft, placed } = typing;
-    const at = box.text.indexOf(placed);
-    const rest = drawn(box.text) === typing.drawn ? '' : at < 0 ? null : box.text.slice(0, at) + box.text.slice(at + placed.length);
+    const { draft } = typing;
+    const rest = beside(box.text, typing);
     // An attachment pasted beside it would come back without itself.
     if (rest !== null && !ATTACHED.test(rest)) {
       const put = await api.prompt.fill(rest ? { text: draft.text ? `${rest}\n${draft.text}` : rest, mode: 'replace', cursor: Math.min(box.cursor, rest.length) }

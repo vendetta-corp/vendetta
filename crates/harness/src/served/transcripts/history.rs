@@ -116,8 +116,7 @@ fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option
 
 /// When a transcript was last written, if its newest turn is over by it: ended,
 /// with nothing given to the agent since that it goes on with, and all of `work`
-/// ended before that. `None` with no
-/// turn, or one whose end the newest part of the file does not show.
+/// ended before that. `None` with no turn, or one whose end the newest part of the file does not show.
 pub(crate) fn turn_over(
     provider: &Kit,
     session_id: &str,
