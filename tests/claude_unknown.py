@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import tmux_end  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
-from fixtures.waiting import wait  # noqa: E402
+from fixtures.waiting import soon, wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -143,10 +143,15 @@ def main():
                         owned_worker.native_records(env).glob(f'claude-native-{agent["pid"]}-*.json')}
 
             def reload(agent, changed):
-                """Installs that Mod under `agent` and waits until its own helper serves it."""
+                """Installs that Mod under `agent` and waits until its own helper serves it. A Claude just
+                started reads its Mods before it watches them, and never sees a change made in between:
+                it is written again, differently, until one is taken up."""
                 old = helpers(agent)
-                bridge.write_text(changed)
-                wait(lambda: helpers(agent) - old, lambda: f'Claude did not reload the Mod: {listed()}', timeout=60)
+                for again in range(12):
+                    bridge.write_text(changed + '// again\n' * again)
+                    if soon(lambda: helpers(agent) - old, timeout=5):
+                        return
+                raise AssertionError(f'Claude did not reload the Mod: {listed()}\n{screen()}')
 
             def restarted_from(agent):
                 return wait(lambda: (a := listed()) and a['pid'] != agent['pid'] and helpers(a) and a,
