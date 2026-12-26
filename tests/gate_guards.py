@@ -755,6 +755,30 @@ jq -r "$2" {root}/$file
         check('not one cancelled before a job began', asked(other) == '')
 
 
+
+def retry_cases():
+    """A runner's download that fails is tried again, and one that hangs once more (.github/scripts/retry)."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'sudo').write_text(f'#!/bin/sh\necho "$1" >> {root}/root\nexec "$@"\n')
+        (root / 'sudo').chmod(0o755)
+
+        def tried(script, *before):
+            (root / 'tries').write_text('')
+            done = subprocess.run([ROOT / '.github/scripts/retry', *before, 'sh', '-c', f'echo x >> {root}/tries; {script}'],
+                                  capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1', 'RETRY_PAUSE': '0'})
+            return done.returncode, len((root / 'tries').read_text().split())
+        check('what fails twice and then works is tried three times', tried(f'[ $(wc -l < {root}/tries) -ge 3 ]') == (0, 3))
+        check('what always fails, five times', tried('exit 7') == (1, 5))
+        if not shutil.which('timeout'):
+            print('skipped: no `timeout` here, so nothing stops what hangs')
+            return
+        check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
+        check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
+              and (root / 'root').read_text() == 'timeout\ntimeout\n')
+
+
 def tools_cases():
     """A change to the tools plugin or the worker's tools module selects the tools checks: no hub of
     run.py's map leaves it with none."""
@@ -812,6 +836,7 @@ def main():
     spec_cases()
     last_green_cases()
     ask_again_cases()
+    retry_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()

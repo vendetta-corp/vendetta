@@ -87,14 +87,16 @@ jobs:
       image: fedora:43
       # An init reaps the agents the tests orphan, as on a host: a zombie still reads as running.
       options: --init
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
-      - run: dnf -y -q install git
+      # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+      - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/fedora
+        timeout-minutes: 12
         with:
           cache: gate-rust  # ci.yml's, which main keeps filled
       - name: Checks
@@ -109,7 +111,11 @@ jobs:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    # Near twice what each takes: a job that hangs costs minutes, not the run. A part of the web e2e takes 12
+    # minutes, all of it (at 01:00) 40.
+    timeout-minutes: >-
+      ${{ matrix.group == 'e2e' && endsWith(matrix.shard, '/4') && 30
+      || fromJSON('{"web": 25, "desktop": 25, "other": 40, "e2e": 80, "containers": 80, "vm": 180}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
@@ -132,8 +138,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/ubuntu
+        timeout-minutes: 12
       - name: KVM
         if: matrix.group == 'vm'
+        timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -163,7 +171,7 @@ jobs:
           chmod 755 "$HOME/.local/bin/cloud-hypervisor-static" "$HOME/.local/bin/ch-remote-static"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
-          sudo apt-get install -yq libarchive-dev
+          $retry sudo apt-get install -yq libarchive-dev
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.group == 'vm'
         id: e2fsprogs
@@ -180,9 +188,10 @@ jobs:
           key: ${{ steps.e2fsprogs.outputs.cache-primary-key }}
       - name: Kitty and PipeWire
         if: matrix.group == 'desktop'
+        timeout-minutes: 12
         run: |
           # Kitty's X11 libraries, which its bundle leaves to the system.
-          sudo apt-get install -yq libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1
+          .github/scripts/retry sudo apt-get install -yq libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1
           .github/scripts/retry sh -c 'curl -fsSL https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n'
           mkdir -p "$HOME/.local/bin"
           ln -sf "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/kitty.app/bin/kitten" "$HOME/.local/bin/"
@@ -198,6 +207,7 @@ jobs:
       # build copies this host's), at the sandbox image's versions; Claude Code and OpenCode at the owner's. They run
       # on loopback models and synthetic logins in the tests; never signed in.
       - name: Harnesses
+        timeout-minutes: 12
         run: |
           pin() { sed -n "s/^ARG $1=//p" integrations/sandbox/Dockerfile; }
           bin="$HOME/.local/bin"
