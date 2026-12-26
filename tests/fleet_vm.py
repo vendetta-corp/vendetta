@@ -19,7 +19,8 @@ has its system tools made macOS's (no `timeout`, `nproc`, `setsid`, `flock`,
 `mv`, `readlink`, `grep`, `xargs`, `base64`, `mktemp`, `head` refusing their
 GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: at a terminal,
 `curl vendetta.sh/install.sh | bash` as docs/install.md says (integrations/get.sh), its release
-this commit's own: the archives scripts/release/pack.sh makes, of the test build, served here. Enter at the plugin picker, yes to the worker's service. Then: exactly the defaults
+this commit's own: the archives scripts/release/pack.sh makes, of the test build, served here.
+Enter at the plugin picker, yes to the worker's service. Then: exactly the defaults
 installed (tmux detected, Kitty not), the record, the worker running; `vendetta plugin
 install` adding a group (and what it needs), `remove` and `uninstall` taking only the
 group named; a rerun keeping the choice; `install.sh --all` (any error fails); the
@@ -36,7 +37,7 @@ reinstalled; `install.sh --uninstall` leaving only the config and chats and the
 owner's own hooks, and `--purge` those too. Every macOS-shim refusal fails the run.
 
 The VM's packages are installed once into a provisioned copy of the cloud image
-(~/.cache/vendetta-tests/fleet-vm-provisioned-KEY.qcow2, KEY naming the image and the package list;
+(~/.cache/vendetta-tests/fleet-vm-ready-KEY.qcow2, KEY naming the image and the package list;
 its users, keys, and machine id are made fresh each run).
 Skipped without /dev/kvm, qemu, or xorriso.
 
@@ -235,7 +236,9 @@ def provisioned_image(packages):
     base = base_image()
     key = hashlib.sha256(json.dumps([str(base), base.stat().st_size, int(base.stat().st_mtime), packages])
                          .encode()).hexdigest()[:12]
-    image = Path.home() / f'.cache/vendetta-tests/fleet-vm-provisioned-{key}.qcow2'
+    # Each list's own name: a new image takes the place of the last of its list.
+    kind = 'fleet-vm-provisioned' if packages != PACKAGES else 'fleet-vm-ready'
+    image = Path.home() / f'.cache/vendetta-tests/{kind}-{key}.qcow2'
     if image.is_file():
         return image
     with tempfile.TemporaryDirectory(prefix='vfp-', dir=image.parent) as folder:
@@ -267,7 +270,7 @@ def provisioned_image(packages):
         serial = (root / 'serial.log').read_text(errors='replace')
         assert 'finished at' in serial and 'Failed to install packages' not in serial, \
             f'provisioning the VM image did not finish:\n{serial[-4000:]}'
-        for old in image.parent.glob('fleet-vm-provisioned-*.qcow2'):
+        for old in image.parent.glob(f'{kind}-*.qcow2'):
             old.unlink()
         disk.rename(image)
     return image
