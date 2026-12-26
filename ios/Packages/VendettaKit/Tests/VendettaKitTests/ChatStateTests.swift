@@ -48,11 +48,11 @@ final class ChatStateTests: XCTestCase {
         var state = ChatState()
         for id in 1...3 {
             var message = Message(id: String(id), topic: "t", from: .agent, ts: Int64(id), text: "m")
-            message.same = ["same"]
+            message.same = ["k\(id)"]
             message.history = id < 3
             state.upsert(message)
         }
-        XCTAssertEqual(state.knownKeys(), ["t/same@3", "t/#2", "t/#1"])
+        XCTAssertEqual(state.knownKeys(), ["t/k3@3", "t/#2", "t/#1"])
     }
 
     /// Known keys come out as sorting every held message newest first gave
