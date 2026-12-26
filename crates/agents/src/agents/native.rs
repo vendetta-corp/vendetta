@@ -214,7 +214,19 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     }
     let record = newest?;
     let known = match record.hook.state {
-        State::Unknown => record.known?,
+        // As shown too: work it last named, or a shell, may still run.
+        State::Unknown => {
+            let known = record.known?;
+            native::Known {
+                state: vendetta_harness::status::shown_state(
+                    known.state,
+                    known.question,
+                    "",
+                    &record.hook.background,
+                ),
+                ..known
+            }
+        }
         _ => {
             // As shown: background work keeps an ended turn running.
             let shown = record.hook.clone().background_shown();
@@ -229,6 +241,17 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
         state: known.state,
         question: known.question,
     })
+}
+
+/// Whether any native record of harness `id`'s root `root`, started at `start`,
+/// names background work still running, whatever its state reads.
+pub fn works(id: &str, root: u32, start: &str) -> bool {
+    let dir = vendetta_protocol_rt::records_directory();
+    native::earlier_records(&dir, id, root, start, Path::new(""))
+        .iter()
+        .filter_map(|(path, _)| fs::read(path).ok())
+        .filter_map(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
+        .any(|record| record.hook.process_start == start && record.hook.background_jobs() > 0)
 }
 
 #[cfg(test)]

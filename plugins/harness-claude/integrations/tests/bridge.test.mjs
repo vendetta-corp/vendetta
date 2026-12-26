@@ -3808,6 +3808,40 @@ test('a reloaded Mod takes up the idle loop the one before it kept, in the same 
   assert.equal(next.state, 'unknown');
 });
 
+test('a Mod that lost the loop asks Claude: idle takes prompts, busy and waiting only show', async () => {
+  let says = 'busy';
+  const api = { session: { info: async () => { if (says instanceof Error) throw says; return { state: { status: says } }; } } };
+  const lost = () => Object.assign(new NativeBridge(), { session: 'session', root: '42:100' });
+  const beats = async (bridge, count = 4) => { for (let beat = 0; beat < count; beat++) await bridge.askState(api); };
+  const bridge = lost();
+  // Unknown for a moment is not asked about.
+  await beats(bridge, 3);
+  assert.equal(bridge.snapshot().state, 'unknown');
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['running', false]);
+  says = 'waiting';
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['input', false]);
+  // What Claude does not say stays unknown.
+  for (const none of [new Error('Not ready'), undefined, 'asleep']) {
+    says = none;
+    await beats(bridge, 1);
+    assert.equal(bridge.snapshot().state, 'unknown');
+  }
+  says = 'idle';
+  await beats(bridge, 1);
+  assert.deepEqual([bridge.snapshot().state, bridge.snapshot().can_submit], ['idle', true]);
+  // Never over what the Mod sees itself, nor over what began while it asked.
+  const working = lost(); working.currentTurn = 't';
+  await beats(working);
+  assert.equal(working.state, 'unknown');
+  const begins = lost();
+  await beats(begins, 3);
+  api.session.info = async () => { begins.activity++; return { state: { status: 'idle' } }; };
+  await beats(begins, 1);
+  assert.equal(begins.state, 'unknown');
+});
+
 test('a session unread when bound is bound by the next heartbeat', { timeout: 2000 }, async () => {
   let reads = 0;
   const harness = await nativeHookHarness({ wait: false,

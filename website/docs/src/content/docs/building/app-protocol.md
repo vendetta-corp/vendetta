@@ -21,6 +21,16 @@ WebSocket share an origin. Only regular files inside that folder are served.
 `/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
 or without a web folder.
 
+A browser names the page a request comes from in `Origin`. `/v1` and `/media/…` take the page of:
+
+- the address the request came to: over `https` when the proxy says so (`X-Forwarded-Proto: https`,
+  as Tailscale does), over `http` only at `localhost` or an IP address;
+- `public_url`, `[plugins.app] web_address`, or the coordinator's app.
+
+Any other, `null` too, gets `403` before the WebSocket opens, and counts as no failed attempt. A client that
+is no browser sends no `Origin` and needs none. An allowed page reads `/media/…` across addresses
+(`Access-Control-Allow-Origin`).
+
 `vendetta api schema --app --json` prints the frames as JSON Schema, published at
 <https://docs.vendetta.sh/schema/app.schema.json>: what a client sends as `oneOf`, each
 with the type it is read as, the frames the server answers with as `x-replies`, and every

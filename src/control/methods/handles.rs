@@ -86,8 +86,8 @@ impl agents::Handle for Control {
         Control::integration_replaced(self, id)
     }
 
-    fn restart(&mut self, id: &str, force: bool, failed_since: Option<i64>) -> Result<Restarted> {
-        Control::restart(self, id, force, failed_since)
+    fn restart(&mut self, id: &str, by: agents::RestartBy) -> Result<Restarted> {
+        Control::restart(self, id, by)
     }
 
     fn send_as(

@@ -8,7 +8,7 @@ use super::wire::{
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
     background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
-    valid_cwd, valid_session,
+    valid_cwd, valid_session, without_shells,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -43,6 +43,8 @@ pub(super) struct Host {
     pub(super) unwritten: bool,
     /// The persisted observation and when it last changed.
     pub(super) observed: Option<Observed>,
+    /// The session, and the work other than shells its Mod last named there.
+    pub(super) working: (String, Vec<Background>),
     /// The session's slash commands, as the Mod last sent them.
     pub(super) commands: Option<Vec<Reported>>,
     /// The newest fates the Mod reported of accepted prompts, by command id.
@@ -302,6 +304,19 @@ impl Host {
             Some(s) => (s.state, s.background.clone()),
             None => (State::Unknown, Vec::new()),
         };
+        // While the Mod can't say, what it last named still counts as working.
+        if state == State::Unknown && self.working.0 == self.identity.session_id {
+            for work in &self.working.1 {
+                if background.len() < MAX_BACKGROUND && !background.iter().any(|w| w.id == work.id)
+                {
+                    background.push(work.clone());
+                }
+            }
+        }
+        self.working = (
+            self.identity.session_id.clone(),
+            without_shells(&background),
+        );
         // A server is judged here, never by the Mod.
         let serves = |id: &str| self.serving.get(id).is_some_and(|judge| judge.serving());
         for work in &mut background {
@@ -311,7 +326,8 @@ impl Host {
         // background shell running under Claude is its work all the same, as a
         // Mod a deploy reloaded knows nothing of the turn that started it. While
         // a subagent works, the Mod's list stands: its own commands run there too.
-        if matches!(state, State::Idle | State::Input) && background.iter().all(|work| work.serving)
+        if matches!(state, State::Idle | State::Input | State::Unknown)
+            && background.iter().all(|work| work.serving)
         {
             for id in &self.shells {
                 if background.len() < MAX_BACKGROUND

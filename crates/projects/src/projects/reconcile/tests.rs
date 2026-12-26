@@ -296,8 +296,7 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         fn restart(
             &mut self,
             _: &str,
-            _: bool,
-            _: Option<i64>,
+            _: vendetta_agents::agents::handle::RestartBy,
         ) -> Result<vendetta_protocol::rpc::agents::Restarted> {
             unreachable!()
         }

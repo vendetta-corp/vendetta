@@ -158,6 +158,11 @@ struct Shared {
     control: PathBuf,
     /// A plugin serves tasks, as `services` last said.
     tasks: AtomicBool,
+    /// The pages allowed beside this endpoint's own: at its public address,
+    /// and the web app's.
+    pages: crate::origin::Pages,
+    /// The addresses whose pages were refused, and when each was last logged.
+    refused_said: Mutex<std::collections::HashMap<String, Instant>>,
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     connections: Connections,
@@ -318,6 +323,13 @@ pub(crate) fn start(
         store: crate::app_devices::store_for(&options.directory),
         control: options.control.clone(),
         tasks: AtomicBool::new(tasks_served(&options.control)),
+        pages: crate::origin::Pages::at(
+            [Some(&settings.public_url), settings.web_address.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        ),
+        refused_said: Mutex::default(),
         web,
         connections: Connections::new(options.control.clone()),
         page_saves: fleet_pages::Saves::default(),

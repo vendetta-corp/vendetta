@@ -13,6 +13,8 @@ Run: python3 tests/gate_guards.py
 """
 
 import contextlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -557,6 +559,7 @@ def plan_cases():
 def after_gate_cases():
     """What nightly.yml runs for a change the gate passed: its nightly checks, no gate check, and of the Rust
     tests those of the packages it reaches that have slow ones; its jobs, few for a few checks."""
+    import run
     def listed(*paths, flags=('--after-gate',)):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / 'plan.json'
@@ -570,6 +573,8 @@ def after_gate_cases():
     rust = [run for run in runs if run.startswith('tests/rust-tests')]
     check('the Rust tests of the packages it reaches with slow ones', len(rust) == 1 and ' -p vendetta-agents' in rust[0]
           and ' -p vendetta-tmux' not in rust[0], runs)
+    check('a web check that needs the worker runs where it is built', run.group(
+        {'run': 'cd website/docs && x', 'before': ['itest']}, 'nightly') == 'other')
     check('the jobs it needs', {'group': 'other', 'shard': '1/1'} in plan['jobs'] or {'group': 'other', 'shard': '1/2'} in plan['jobs'], plan)
     check('Cargo.lock, whose tests the gate does not run: every Rust test', 'tests/rust-tests' in listed('Cargo.lock')[0])
     runs, plan = listed('docs/dev/gate.md')
@@ -602,10 +607,10 @@ def own_group_cases():
         bare, bun = tools('bare'), tools('bun', 'bun')
         code, out = ran(tools('cargo', 'cargo'), '--group', 'lint', '--group', 'rust')
         check('the Rust job without bun leaves the web e2e to its own', code == 0 and 'tests/rust-tests' in out and 'bun run e2e' not in out, out)
-        code, out = ran(bun, '--group', 'web')
-        check('the web job without cargo runs the web e2e, cut to its specs', code == 0 and 'bun run e2e e2e/chat.spec.ts' in out, out)
-        code, out = ran(bare, '--group', 'web')
-        check('the web job without bun fails, and does not leave the web e2e out', code != 0, out)
+        code, out = ran(bun, '--group', 'e2e')
+        check('the e2e job without cargo runs the web e2e, cut to its specs', code == 0 and 'bun run e2e e2e/chat.spec.ts' in out, out)
+        code, out = ran(bare, '--group', 'e2e')
+        check('the e2e job without bun fails, and does not leave the web e2e out', code != 0, out)
         code, out = ran(bare)
         check('by hand without bun the web e2e is skipped, and named', code == 0 and 'Skipped, needs bun, not installed here: cd web' in out, out)
 
@@ -663,8 +668,8 @@ def spec_cases():
                 found.append([line for line in ran('--group', job['group'], '--shard', job['shard']) if 'e2e' in line])
         return found
     long, short = shared(2400), shared(300)
-    check('a long web e2e after the gate goes into four jobs, a shard of it in each', [len(job) for job in long] == [1] * 4
-          and sorted(job[0][-11:] for job in long) == [f'--shard={k}/4' for k in range(1, 5)], long)
+    check('a long web e2e after the gate goes into four jobs, a shard of it in each, and the other web checks beside them',
+          sorted(len(job) for job in long) == [0, 1, 1, 1, 1] and sorted(job[0][-11:] for job in long if job) == [f'--shard={k}/4' for k in range(1, 5)], long)
     check('a short one into one', sum(len(job) for job in short) == 1 and '--shard' not in str(short), short)
     count = lambda text: text.count('.spec.ts')
     check('by hand at most ten specs, after the gate all of them', count(narrowed(chosen)) == run.IMPACT_SPECS
@@ -703,7 +708,7 @@ jq -r "$2" $files
             for name, runs in (('green', green), ('page1', page1), ('page2', page2)):
                 (root / name).write_text(json.dumps({'workflow_runs': [
                     {'head_sha': sha, 'event': event} for sha, event in runs]}))
-            done = subprocess.run([ROOT / '.github/scripts/last-green', 'ci.yml'], cwd=folder, env=env, capture_output=True, text=True)
+            done = subprocess.run([ROOT / '.github/scripts/last-green', 'after-merge.yml'], cwd=folder, env=env, capture_output=True, text=True)
             return done.stdout.strip() or done.stderr
         a, b, c, d, e = shas
         check('a red merge between is in the next run: it starts at the newest green one',
@@ -729,14 +734,15 @@ jq -r "$2" {root}/$file
 """)
         (root / 'gh').chmod(0o755)
 
-        def asked(*jobs, newest=7, workflow='after-merge', event='push'):
+        def asked(*jobs, newest=7, workflow='after-merge', event='push', status='completed', ended='failure'):
             (root / 'asked').unlink(missing_ok=True)
             (root / 'jobs').write_text(json.dumps({'jobs': [{'id': 100 + at, 'name': name, 'conclusion': conclusion}
                                                             for at, (name, conclusion, _) in enumerate(jobs)]}))
             for at, (*_, message) in enumerate(jobs):
                 (root / str(100 + at)).write_text(json.dumps([{'message': message}] if message else []))
             (root / 'run').write_text(json.dumps({'workflow_id': 5, 'head_branch': 'a&b', 'path': f'.github/workflows/{workflow}.yml'}))
-            (root / 'newest').write_text(json.dumps({'workflow_runs': [{'id': newest, 'event': event}, {'id': 7, 'event': 'push'}]}))
+            (root / 'newest').write_text(json.dumps({'workflow_runs': [
+                {'id': newest, 'event': event, 'status': status, 'conclusion': ended}, {'id': 7, 'event': 'push', 'status': 'completed'}]}))
             done = subprocess.run([ROOT / '.github/scripts/ask-again', '7'], capture_output=True, text=True,
                                   env={**os.environ, 'GITHUB_REPOSITORY': 'x/y', 'PATH': f'{root}:{os.environ["PATH"]}'})
             check('ask-again ends well', done.returncode == 0, done)
@@ -745,11 +751,86 @@ jq -r "$2" {root}/$file
         check('a run red only for want of a Mac asks again', asked(mac, other, result) == 'repos/x/y/actions/runs/7/rerun-failed-jobs\n')
         check('not one with a check that failed', asked(mac, ('nightly / rust', 'failure', ''), result) == '')
         check('not one whose job ran out of time', asked(mac, ('macos', 'cancelled', 'exceeded the maximum execution time'), result) == '')
-        check('not one a newer run follows', asked(mac, result, newest=8) == '')
+        check('not one a newer run that ended follows', asked(mac, result, newest=8) == '')
+        for status in ('pending', 'in_progress'):
+            check(f'one whose newer run is {status} asks', asked(mac, result, newest=8, status=status, ended=None) != '')
+        check('and one whose newer run never ran', asked(mac, result, newest=8, ended='cancelled') != '')
         check('its branch is named whole', 'branch=a%26b' in (root / 'listed').read_text())
         check("a fork's pull request is no newer run", asked(mac, result, newest=8, event='pull_request') != '')
         check('nor is another release', asked(mac, result, newest=8, workflow='release') != '')
         check('not one cancelled before a job began', asked(other) == '')
+
+
+def cache_cases():
+    """Which caches go (.github/scripts/drop-old-caches), on made-up ones."""
+    loader = importlib.machinery.SourceFileLoader('drop_old_caches', str(ROOT / '.github/scripts/drop-old-caches'))
+    drop = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    with mock.patch.object(sys, 'dont_write_bytecode', True):
+        loader.exec_module(drop)
+    at = lambda clock: f'2026-01-02T{clock}:00Z'
+
+    def cache(key, made, ref='refs/heads/main', read='01:00', version='v'):
+        return {'id': 1, 'key': key, 'ref': ref, 'version': version, 'created_at': at(made)[:-1] + '.5Z',
+                'last_accessed_at': at(read), 'size_in_bytes': 1}
+
+    def run(made, event='push', branch='main', base='main'):
+        return {'id': 5, 'created_at': at(made), 'event': event, 'head_branch': branch,
+                'pull_requests': [{'base': {'ref': base}}] if event == 'pull_request' else []}
+
+    def goes(caches, *runs, closed=True, stays=False):
+        pull = lambda number: {'state': 'closed' if closed else 'open', 'head': {'ref': 'mine'}}
+        return [each['key'] for each, _, kept in drop.choose(caches, runs, pull, drop.when(at('12:00'))) if bool(kept) == stays]
+    name = 'v0-rust-gate-Linux-x64-e55c3c94-'
+    old, new = cache(name + 'aaaaaaaa', '02:00'), cache(name + 'bbbbbbbb', '10:00')
+    check('of two copies the older goes', goes([old, new]) == goes([new, old]) == [old['key']])
+    check('a run begun before the newer was saved keeps it', goes([old, new], run('09:59')) == []
+          and goes([old, new], run('09:59', 'pull_request', 'mine')) == [])
+    check('one begun later does not', goes([old, new], run('10:01'), run('10:01', 'pull_request', 'mine')) == [old['key']])
+    check('unless it may have an older lock', goes([old, new], run('11:00', 'workflow_dispatch', 'mine')) == []
+          and goes([old, new], run('11:00', 'pull_request', 'mine', 'stack')) == [])
+    check('one just read stays', goes([{**old, 'last_accessed_at': at('11:50')}, new]) == [])
+    check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
+    others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
+              cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
+    check('another cache, environment or version is not a copy', goes([new, *others]) == [])
+    pull = cache(name + 'dddddddd', '11:00', 'refs/pull/3/merge')
+    check("a pull request's is no newer copy, and goes once that is closed", goes([new, pull]) == [pull['key']]
+          and goes([new, pull], closed=False) == [])
+    check('not while its last run goes on', goes([pull], run('11:00', 'pull_request', 'mine')) == [])
+    branch = cache(name + 'eeeeeeee', '11:00', 'refs/heads/a/b')
+    check("a branch's goes, not while a run of it goes on", goes([branch]) == [branch['key']]
+          and goes([branch], run('11:00', 'workflow_dispatch', 'a/b')) == [])
+
+
+def retry_cases():
+    """A runner's download that fails is tried again, and one that hangs once more (.github/scripts/retry)."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / 'sudo').write_text(f'#!/bin/sh\necho "$1" >> {root}/root\nexec "$@"\n')
+        (root / 'sudo').chmod(0o755)
+
+        def tried(script, *before):
+            (root / 'tries').write_text('')
+            done = subprocess.run([ROOT / '.github/scripts/retry', *before, 'sh', '-c', f'echo x >> {root}/tries; {script}'],
+                                  capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1', 'RETRY_PAUSE': '0'})
+            return done.returncode, len((root / 'tries').read_text().split())
+        check('what fails twice and then works is tried three times', tried(f'[ $(wc -l < {root}/tries) -ge 3 ]') == (0, 3))
+        check('what always fails, five times', tried('exit 7') == (1, 5))
+        for name, text in (('apt-get', f'[ -e {root}/mended ]'), ('dpkg', f'echo "$*" >> {root}/mended')):
+            (root / name).write_text(f'#!/bin/sh\n{text}\n')
+            (root / name).chmod(0o755)
+        done = subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', 'x'], capture_output=True, text=True,
+                              env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_PAUSE': '0'})
+        check('an apt install that failed is tried again on a mended dpkg', done.returncode == 0
+              and (root / 'mended').read_text() == '--configure -a\n', done.stderr)
+        (root / 'root').unlink()
+        if not shutil.which('timeout'):
+            print('skipped: no `timeout` here, so nothing stops what hangs')
+            return
+        check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
+        check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
+              and (root / 'root').read_text() == 'timeout\ntimeout\n')
 
 
 def tools_cases():
@@ -809,6 +890,8 @@ def main():
     spec_cases()
     last_green_cases()
     ask_again_cases()
+    cache_cases()
+    retry_cases()
     budget_cases()
     own_time_cases()
     rust_rerun_cases()

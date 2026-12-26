@@ -6,10 +6,10 @@ scripts/deploy/deploy.py               # the newest commit of main that GitHub b
 scripts/deploy/deploy.py COMMIT --host desk
 ```
 
-Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose `ci` and
-`after-merge` runs on main are green, downloads the programs the latter built (kept 5 days), and checks
-them. Every machine gets them beside its install, which nothing touches until all of them are ready; then
-all install at the same time. Running agents are not waited for: they go on through the worker's restart.
+Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose
+`after-merge` run on main is green, downloads the programs it built (kept 5 days), and checks them.
+Every machine gets them beside its install, which nothing touches until all of them are ready; then all
+install at the same time. Running agents are not waited for: they go on through the worker's restart.
 
 ```toml
 # ~/.config/vendetta/config.toml

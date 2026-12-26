@@ -208,8 +208,7 @@ def main():
         env.pop(variable, None)
     runtime_dir = people_fixture.short_runtime('mxps-')
     env.update(VENDETTA_TEST_LINK_SILENCE_MS='12000', VENDETTA_TEST_PROJECT_READ_MS='2000',
-               VENDETTA_TEST_PEER_RELOAD_MS='250',
-               VENDETTA_TEST_SKIP_IMAGE_CHECKS='1')
+               VENDETTA_TEST_PEER_RELOAD_MS='250')
     home = scratch
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
