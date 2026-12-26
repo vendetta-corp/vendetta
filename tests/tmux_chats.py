@@ -320,6 +320,8 @@ LEAD_REPLY = ('The chat view is installed on arch. Try `vendetta tui`: Alt+V swi
               'running while the iOS build waits on the Mac.')
 # The long chat's messages, oldest first: "Note 001" to "Note 300".
 NOTES = 300
+# The most messages one `read_agent_history` gives.
+HISTORY_PAGE = 60
 # How long the stand-in's chooser holds its list's order after a key in it.
 HOLD_MS = 5000
 
@@ -472,7 +474,11 @@ class StandIn:
             return {'id': params['id'], 'cursor': 'c0', 'supported': True, 'has_more': False,
                     'reset': False, 'untrusted': True, 'messages': []}
         if method == 'read_agent_history':
-            return {'id': params['id'], 'messages': self.history(params['id'])}
+            # As a worker's: the newest of those up to `before_ms`, a page at most.
+            messages = [m for m in self.history(params['id'])
+                        if m['ts_ms'] <= params.get('before_ms', m['ts_ms'])]
+            return {'id': params['id'], 'supported': True,
+                    'messages': messages[-min(params.get('limit', HISTORY_PAGE), HISTORY_PAGE):]}
         if method == 'read_agent_progress':
             return {'id': params['id'], 'supported': False, 'cursor': '', 'text': '',
                     'turn_id': None, 'reset': False}
