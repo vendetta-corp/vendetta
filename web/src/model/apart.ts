@@ -59,6 +59,11 @@ export function reachable(server: string): boolean {
   return !allowed || origins(server).every((origin) => allowed!.has(origin));
 }
 
+/** Whether a reload lets a page paired with `paired` reach `server`: not when the browser could not save its address. */
+export function reloadReaches(paired: string, server: string): boolean {
+  return serversOf(paired, readLocal<string | null>("endpoints", null)).includes(server);
+}
+
 /**
  * Whether a host's app answers at `server`, by its icon: of a socket the host refused, the browser
  * tells the page only that it failed, as for a host that is off.

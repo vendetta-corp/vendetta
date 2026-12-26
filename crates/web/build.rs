@@ -5,6 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What only a page at an address of its own has: a page a computer serves keeps no copy of itself,
+/// and on an iPhone its installed app would start unpaired.
+const INSTALLED: &str = r#"<link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>"#;
+
 fn main() {
     println!("cargo::rerun-if-env-changed=VENDETTA_WEB_DIST");
     println!("cargo::rerun-if-changed=build.rs");
@@ -23,9 +29,15 @@ fn main() {
             if name == "index.html" {
                 // The page reads here that no computer serves it (web/src/model/apart.ts).
                 let page = fs::read_to_string(&file).unwrap();
-                assert!(page.contains("<html "), "index.html has no <html> tag");
+                assert!(
+                    page.contains("<html ") && page.contains("</head>"),
+                    "index.html has no <html> tag or no </head>"
+                );
+                let page = page
+                    .replacen("<html ", "<html data-apart ", 1)
+                    .replacen("</head>", INSTALLED, 1);
                 from = out.join("index.html");
-                fs::write(&from, page.replacen("<html ", "<html data-apart ", 1)).unwrap();
+                fs::write(&from, page).unwrap();
             }
             list.push_str(&format!(
                 "(\"/{name}\", include_bytes!({:?})),\n",

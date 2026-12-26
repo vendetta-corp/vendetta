@@ -10,6 +10,7 @@ import contextlib
 import os
 import socket
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -118,7 +119,15 @@ def main():
         assert log.read_text().splitlines()[1:] == [
             '--user daemon-reload', '--user enable vendetta-web.service', '--user restart vendetta-web.service',
         ], log.read_text()
-        print("PASS web setup places, enables, and starts the web app's unit, once its program is there")
+        # Removed again, its service no longer starts either.
+        shutil.copy2(BINARY, temp / 'prefix/bin/vendetta')
+        log.write_text('')
+        gone = subprocess.run([str(temp / 'prefix/bin/vendetta'), 'plugin', 'remove', 'web', '--yes'],
+                              env=dict(env, XDG_DATA_HOME=str(temp / 'data')), capture_output=True, text=True,
+                              timeout=30, stdin=subprocess.DEVNULL)
+        assert gone.returncode == 0 and not (temp / 'prefix/bin/vendetta-web').exists(), gone
+        assert '--user disable --now vendetta-web.service' in log.read_text().splitlines(), log.read_text()
+        print("PASS web setup places, enables, and starts the web app's unit, once its program is there; removing web disables it")
 
 
 if __name__ == '__main__':

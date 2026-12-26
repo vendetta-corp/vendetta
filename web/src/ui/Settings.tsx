@@ -40,7 +40,8 @@ export function Pairing() {
     store.pair(target.url, target.code, deviceName());
   };
   useEffect(() => {
-    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS.
+    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS, on the
+    // page of the server itself. At an address of its own any server can be named: Pair is pressed.
     // The address drops it first, so a second render or a reload never spends the code again.
     const params = new URLSearchParams(location.search);
     const fromUrl = params.get("pair");
@@ -49,10 +50,15 @@ export function Pairing() {
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
     const parsed = parsePairingLink(fromUrl);
-    if (parsed) pair(parsed);
-    else setCode(fromUrl);
+    if (!parsed) setCode(fromUrl);
+    else if (apart) {
+      setCode(parsed.code);
+      setServer(parsed.url);
+    } else pair(parsed);
   }, []);
   const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
+  // What Pair would do, wherever the code came from.
+  const named = apart && entered ? new URL(entered.url).host : undefined;
   const hostHere = servedHere ? location.host : undefined;
   return (
     <main className="pairing">
@@ -91,6 +97,11 @@ export function Pairing() {
             <div className="pairing__error" role="alert">
               <AllowPage host={shutOut} />
             </div>
+          )}
+          {named && (
+            <p className="pairing__with">
+              Pair connects this browser to <b>{named}</b>.
+            </p>
           )}
           <Button type="submit" variant="primary" disabled={!code.trim() || busy} busy={busy && link.kind !== "refused"}>
             Pair

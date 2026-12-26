@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -332,7 +332,7 @@ vendetta plugin install web    # from source, this needs the web client's build 
 vendetta web setup             # runs it from login on, at 127.0.0.1:8742
 ```
 
-Publish that port over TLS with `[plugins.tailscale] web = "vendetta"` in that host's config
+Publish that port over TLS with `[plugins.tailscale] web = "vendetta-web"` in that host's config
 ([Tailscale](/running/plugins/#tailscale)), or with your own proxy, and name the address in `web_address`, as
 above. Then open it and pair each browser with your coordinator or a computer.
 

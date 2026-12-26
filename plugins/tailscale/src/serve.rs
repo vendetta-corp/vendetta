@@ -46,6 +46,29 @@ pub(crate) struct Target {
     pub(crate) public: bool,
 }
 
+impl Target {
+    /// The target as the owner knows it.
+    fn words(&self) -> String {
+        match (&self.instance, self.id.as_str()) {
+            (Some(name), _) => format!("{name}'s app"),
+            (None, WEB) => "vendetta-web".into(),
+            (None, COORDINATOR) => "the coordinator".into(),
+            (None, COORDINATOR_APP) => "the coordinator's app".into(),
+            _ => "your app".into(),
+        }
+    }
+
+    /// The setting its Service name comes from.
+    fn key(&self) -> &'static str {
+        match (&self.instance, self.id.as_str()) {
+            (Some(_), _) => "prefix",
+            (None, WEB) => "web",
+            (None, COORDINATOR | COORDINATOR_APP) => "coordinator",
+            _ => "admin",
+        }
+    }
+}
+
 /// The entries this plugin made or took over for a target, so it removes
 /// only its own.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -228,6 +251,8 @@ pub(crate) struct Server {
     owned_path: PathBuf,
     owned: Owned,
     seen: BTreeMap<String, Seen>,
+    /// The names refused on the last pass, each written to the log once.
+    refused: BTreeSet<String>,
 }
 
 impl Server {
@@ -246,6 +271,7 @@ impl Server {
             owned_path,
             owned,
             seen: BTreeMap::new(),
+            refused: BTreeSet::new(),
         }
     }
 
@@ -327,6 +353,22 @@ impl Server {
         }
     }
 
+    /// Which target has each name on this machine: the first of those that ask for it, and
+    /// `vendetta-web` only where no other does, so a name in use never moves to it.
+    fn holders<'a>(&self, targets: &'a [Target], host: &str) -> BTreeMap<String, &'a Target> {
+        let mut holders = BTreeMap::new();
+        let (web, others): (Vec<_>, Vec<_>) = targets
+            .iter()
+            .filter(|target| !target.public)
+            .partition(|target| target.id == WEB);
+        for target in others.into_iter().chain(web) {
+            if let Some(service) = self.service_for(target, host) {
+                holders.entry(service).or_insert(target);
+            }
+        }
+        holders
+    }
+
     /// One pass; `beat` after each command, which may each take seconds.
     pub(crate) fn pass(&mut self, targets: &[Target], beat: &dyn Fn()) -> Value {
         let node = self
@@ -372,6 +414,8 @@ impl Server {
         let (host, tags) = node;
         let suffix = host.split_once('.').map(|(_, rest)| rest.to_owned());
         let before = serde_json::to_value(&self.owned).ok();
+        let holders = self.holders(targets, &host);
+        let mut refused = BTreeSet::new();
         let mut reported = Vec::new();
         let mut wanted_ports = BTreeSet::new();
         let mut wanted_services = BTreeSet::new();
@@ -422,6 +466,27 @@ impl Server {
             };
             wanted_services.insert(service.clone());
             entry["service"] = json!(service);
+            if let Some(holder) = holders
+                .get(&service)
+                .filter(|holder| holder.id != target.id)
+            {
+                let error = format!(
+                    "it is the name of {} on this machine; give {} another in [plugins.tailscale] {}",
+                    holder.words(),
+                    target.words(),
+                    target.key()
+                );
+                let said = format!("{service} is not served to {}: {error}", target.words());
+                if !self.refused.contains(&said) {
+                    eprintln!("vendetta-tailscale: {said}");
+                }
+                refused.insert(said);
+                self.seen.remove(&target.id);
+                entry["state"] = json!("unavailable");
+                entry["error"] = json!(error);
+                reported.push(entry);
+                continue;
+            }
             let label = service.trim_start_matches("svc:");
             let mut name = suffix.as_ref().map(|suffix| format!("{label}.{suffix}"));
             let served = match status.services.get(&service) {
@@ -500,6 +565,7 @@ impl Server {
             }
             reported.push(entry);
         }
+        self.refused = refused;
         // What it made for targets that are gone: only while it still is what it made.
         for service in self
             .owned
@@ -760,7 +826,7 @@ mod tests {
             path: None,
             public: false,
         };
-        for (name, service) in [("vendetta", Some("svc:vendetta")), ("", None)] {
+        for (name, service) in [("vendetta-web", Some("svc:vendetta-web")), ("", None)] {
             settings.web = Some(name.into());
             let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
             assert_eq!(
@@ -771,6 +837,68 @@ mod tests {
         settings.coordinator = Some(String::new());
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(server.service_for(&coordinator, "arch.t.ts.net"), None);
+    }
+
+    #[test]
+    fn a_name_in_use_is_refused_to_another_target() {
+        let folder = tempfile::tempdir().unwrap();
+        let (script, calls) = (folder.path().join("tailscale"), folder.path().join("calls"));
+        // Serves nothing yet, and says it did what it is asked.
+        std::fs::write(
+            &script,
+            format!(
+                "case \"$*\" in\n\
+                 'status '*) echo '{{\"Self\":{{\"DNSName\":\"arch.t.ts.net.\",\"Tags\":[\"tag:server\"]}}}}';;\n\
+                 'serve status --json') echo '{{}}';;\n\
+                 *) echo \"$*\" >> '{}';;\nesac\n",
+                calls.display()
+            ),
+        )
+        .unwrap();
+        let settings = Settings {
+            admin: Some("vendetta".into()),
+            web: Some("vendetta".into()),
+            tailscale: vec!["sh".into(), script.display().to_string()],
+            curl: "false".into(),
+            ..Settings::default()
+        };
+        let target = |id: &str, port| Target {
+            id: id.into(),
+            instance: None,
+            port,
+            path: None,
+            public: false,
+        };
+        let mut server = Server::new(&settings, folder.path().join("state/owned.json"));
+        // Whichever is listed first, the app in use keeps its name, pass after pass.
+        for targets in [
+            [target("admin", 8743), target(WEB, 8742)],
+            [target(WEB, 8742), target("admin", 8743)],
+        ] {
+            let report = server.pass(&targets, &|| ());
+            let of = |id: &str| {
+                let targets = report["targets"].as_array().unwrap();
+                targets.iter().find(|t| t["id"] == id).unwrap().clone()
+            };
+            assert_eq!(of("admin")["state"], "waiting");
+            assert_eq!(of(WEB)["port_state"], "served");
+            assert_eq!(of(WEB)["state"], "unavailable");
+            assert_eq!(
+                of(WEB)["error"],
+                "it is the name of your app on this machine; give vendetta-web another in \
+                 [plugins.tailscale] web"
+            );
+        }
+        let calls = std::fs::read_to_string(calls).unwrap();
+        let named: Vec<_> = calls.lines().filter(|c| c.contains("--service=")).collect();
+        assert_eq!(named.len(), 2, "{calls}");
+        assert!(
+            named
+                .iter()
+                .all(|call| call.contains("svc:vendetta ") && call.ends_with(":8743")),
+            "{calls}"
+        );
+        assert!(!calls.contains("clear"), "{calls}");
     }
 
     #[test]

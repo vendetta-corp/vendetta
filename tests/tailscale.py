@@ -210,7 +210,8 @@ def scenario(fixture, control, admin_port):
     check(steps[0]['url'] == 'https://login.tailscale.com/admin/services/new?name=vendetta-ana', steps)
     policy = steps[-1]['copy']
     check('"svc:vendetta": ["tag:server"]' in policy and '"svc:vendetta-ana": ["tag:server"]' in policy
-          and '"dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]' in policy, policy)
+          and '"svc:vendetta-web": ["tag:server"]' in policy
+          and '"dst": ["svc:vendetta", "svc:vendetta-ana", "svc:vendetta-web"], "ip": ["tcp:443"]' in policy, policy)
     listed = fixture.run('list').stdout
     check('https://vendetta-ana.test.ts.net/ · not live yet' in listed, listed)
     wait('ana linked', lambda: person(fixture, 'ana')['status'] == 'online')

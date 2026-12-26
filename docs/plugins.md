@@ -201,7 +201,7 @@ agent of yours. What it takes, and how: [Skills and MCP servers](skills-and-tool
 # admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
-# web = "vendetta"              # serve this host's vendetta-web too; "" by port only
+# web = "vendetta-web"          # serve this host's vendetta-web too; "" by port only
 # tailscale = ["tailscale"]     # the command it runs
 # curl = "curl"                 # checks a name answers
 # public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
@@ -223,6 +223,7 @@ its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator
 that each name answers with an HTTPS request from this host. A Service name belongs to
 the whole tailnet, so the default names carry this host's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-workstation` and `vendetta-workstation-ana` on `workstation`.
+One name serves one thing: `web` set to a name this machine already uses is refused, in the plugin's log.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and

@@ -531,7 +531,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # admin = "vendetta-arch" # Default vendetta-HOST, this host's tailnet name; "" serves yours by port only.
 # prefix = "vendetta-arch-" # Default vendetta-HOST-; "" serves each person's by port only.
 # coordinator = "vendetta-coordinator" # Serves this host's coordinator (coordinator.toml's listen); "" by port only.
-# web = "vendetta" # Serves this host's vendetta-web (port 8742); "" by port only.
+# web = "vendetta-web" # Serves this host's vendetta-web (port 8742); "" by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
 # public = ["voice-elevenlabs"] # Plugins whose paths it publishes on the internet, with Funnel on 8443.

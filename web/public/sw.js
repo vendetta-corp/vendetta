@@ -34,19 +34,29 @@ self.addEventListener("activate", (event) =>
 /** Keeps this build's files, all or none: failing leaves the earlier worker and its set. */
 async function keep() {
   const cache = await caches.open(CACHE);
-  await cache.addAll(APP.map((file) => new Request(new URL(file, ROOT), { cache: file.startsWith("assets/") ? "default" : "reload" })));
-  // An update while they came gives another build's page, whose script is not in this set.
-  const page = await (await cache.match(ROOT)).text();
-  if ([...page.matchAll(/"\.\/(assets\/[^"]+)"/g)].some(([, file]) => !APP.includes(file))) {
+  try {
+    await fill(cache);
+  } catch (error) {
+    // An empty set, or a mixed one, must not count as this browser's last.
     await caches.delete(CACHE);
-    throw new Error("The app changed while it was kept");
+    throw error;
   }
 }
 
-/** Drops older sets but the last, whose page may still be open, and voice files of older builds. */
+async function fill(cache) {
+  await cache.addAll(APP.map((file) => new Request(new URL(file, ROOT), { cache: file.startsWith("assets/") ? "default" : "reload" })));
+  // An update while they came gives another build's page, whose script is not in this set.
+  const page = await (await cache.match(ROOT)).text();
+  if ([...page.matchAll(/"\.\/(assets\/[^"]+)"/g)].some(([, file]) => !APP.includes(file))) throw new Error("The app changed while it was kept");
+}
+
+/** Drops older sets but the last whole one, whose page may still be open, and voice files of older builds. */
 async function clean() {
   const older = (await caches.keys()).filter((name) => name.startsWith("app-") && name !== CACHE);
-  await Promise.all(older.slice(0, -1).map((name) => caches.delete(name)));
+  let last;
+  // One without its page was cut short as it was filled.
+  for (const name of older) if (await (await caches.open(name)).match(ROOT)) last = name;
+  await Promise.all(older.filter((name) => name !== last).map((name) => caches.delete(name)));
   const voice = await caches.open(VOICE);
   for (const request of await voice.keys()) if (!LATER.includes(nameOf(request))) await voice.delete(request);
 }

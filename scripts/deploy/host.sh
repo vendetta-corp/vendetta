@@ -60,13 +60,13 @@ mine() { [[ "$asked" == "$commit" && ("$by" == "$run" || "$run" == any) ]] || { 
 services() {
     local name pid
     if [[ -n "$mac" ]]; then
-        for name in notify schedule coordinator; do
+        for name in notify schedule coordinator web; do
             pid="$(launchctl print "gui/$(id -u)/dev.vendetta.$name" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | sed -n 1p || true)"
             [[ -z "$pid" ]] || echo "$name=$pid"
         done
     else
         for name in $(systemctl --user list-units --type=service --state=running --plain --no-legend vendetta-notify.service \
-            vendetta-schedule.service vendetta-coordinator.service 'vendetta-person-notify@*.service' \
+            vendetta-schedule.service vendetta-coordinator.service vendetta-web.service 'vendetta-person-notify@*.service' \
             'vendetta-person-schedule@*.service' 2>/dev/null | awk '{ print $1 }'); do
             echo "$name=$(systemctl --user show "$name" -p MainPID --value)"
         done
@@ -93,7 +93,8 @@ bring_up() {
         [[ "$good" != *" $name "* ]] || continue
         # One that kept ending is started again only once that is forgotten.
         [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
-        if [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
+        if [[ -n "$mac" && "$name" == web ]]; then launchctl kickstart -k "gui/$(id -u)/dev.vendetta.web"  # a program and plist of its own
+        elif [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
             && echo "restarted $name" || echo "$name did not start"
     done
 }
@@ -197,6 +198,7 @@ keep_logs() {
     local file name
     [[ -n "$(logs)" ]] || return 0
     for name in $ran; do
+        case "$name" in web|vendetta-web.service) continue ;; esac  # it holds no log
         if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
     done
     logs | while read -r file; do

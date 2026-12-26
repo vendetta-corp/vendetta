@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, BAD, RED = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 TARGETS = "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"
 NOTIFY, SCHEDULE, ANN = "vendetta-notify.service", "vendetta-schedule.service", "vendetta-person-notify@ann.service"
+WEB = "vendetta-web.service"
 VM = "vendetta-microvm@groceries.service"
 
 # A file `drop` names the step whose connection is lost once: what it started goes on without it.
@@ -143,6 +144,7 @@ def machine(top: Path, name: str) -> Path:
     if name == "edge":
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
         write(home / "units/vendetta-coordinator.service", started.format(11))
+        write(home / f"units/{WEB}", started.format(12))
         return home
     for pid, unit in enumerate(("notify", "schedule") if name == "air" else (NOTIFY, SCHEDULE), 21):
         write(home / "units" / unit, started.format(pid))
@@ -201,7 +203,7 @@ def main() -> None:
         def all_run(commit):
             assert {name: running(home) for name, home in homes.items()} == dict.fromkeys(homes, commit)
             assert all((home / ".local/share/vendetta/web/index.html").read_text() == commit for home in homes.values())
-            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 1, "desk": 4, "lap": 2, "air": 2}
+            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 2}
 
         def state(home):
             return (home / ".cache/vendetta-deploy/state").read_text()
@@ -269,6 +271,7 @@ def main() -> None:
         # What it may restart, and no other: a micro VM ends with every agent in it.
         assert (desk / "units" / VM).read_text() == vm and VM not in (desk / "calls").read_text()
         assert (desk / "units" / ANN).read_text() != "31 1\n"
+        assert f"--user restart {WEB}" in (homes["edge"] / "calls").read_text()
         # No release the plugins would be asked of; the checkout someone works in stays named, and untouched.
         record = (lap / ".config/vendetta/install.toml").read_text()
         assert record == f'plugins = "app"\nsource = "{top}/checkout"\nrevision = "{NEW}"\n', record

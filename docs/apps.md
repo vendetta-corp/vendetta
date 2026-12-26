@@ -327,7 +327,7 @@ vendetta plugin install web    # from source, this needs the web client's build 
 vendetta web setup             # runs it from login on, at 127.0.0.1:8742
 ```
 
-Publish that port over TLS with `[plugins.tailscale] web = "vendetta"` in that host's config
+Publish that port over TLS with `[plugins.tailscale] web = "vendetta-web"` in that host's config
 ([Tailscale](plugins.md#tailscale)), or with your own proxy, and name the address in `web_address`, as
 above. Then open it and pair each browser with your coordinator or a computer.
 

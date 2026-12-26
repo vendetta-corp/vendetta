@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import html from "../../index.html?raw";
 import { Endpoints } from "../kit/connect";
-import { origins, policyFor, serversOf } from "./apart";
+import { origins, policyFor, reloadReaches, serversOf } from "./apart";
+import { writeLocal } from "./storage";
 
 describe("the policy a page at its own address gives itself", () => {
   it("names the paired hosts alone, in the directives that name hosts", () => {
@@ -27,4 +29,27 @@ describe("the policy a page at its own address gives itself", () => {
     for (const address of ["wss://*/v1", "wss://*.example/v1", "wss://a; script-src x/v1", "https://a/v1", "javascript:1", "", "wss://a,b/v1"]) expect(origins(address), address).toEqual([]);
     expect(origins("wss://user:secret@a.example:444/v1?x#y")).toEqual(["wss://a.example:444", "https://a.example:444"]);
   });
+
+  it("is reloaded for another worker only once its address is saved, not again and again with a full storage", () => {
+    let full = true;
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        if (full) throw new Error("full");
+        kept.set(name, value);
+      },
+    });
+    const saved = JSON.stringify({ listed: [{ id: "a", url: "wss://a.example/v1" }] });
+    writeLocal("endpoints", saved);
+    expect(reloadReaches("wss://hub.example/v1", "wss://a.example/v1")).toBe(false);
+    full = false;
+    writeLocal("endpoints", saved);
+    expect(reloadReaches("wss://hub.example/v1", "wss://a.example/v1")).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});
+
+it("a page a computer serves is no app to install: crates/web/build.rs adds that to its own", () => {
+  expect(html).not.toMatch(/rel="(manifest|apple-touch-icon)"/);
 });

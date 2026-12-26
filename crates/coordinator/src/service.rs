@@ -39,29 +39,59 @@ pub fn web_setup() -> Result<()> {
     println!(
         "\nNext:\n\
          \x20 Reach it from your devices over TLS: on this host's worker, set\n\
-         \x20 [plugins.tailscale] web = \"vendetta\", or use your own proxy to 127.0.0.1:8742.\n\
+         \x20 [plugins.tailscale] web = \"vendetta-web\", or use your own proxy to 127.0.0.1:8742.\n\
          \x20 Name its address in [plugins.app] web_address, so your hosts accept it."
     );
     Ok(())
 }
 
+/// Before `vendetta-web` is removed: ends it and has it start no more.
+pub fn web_stop() -> Result<()> {
+    WEB.stop()
+}
+
 impl Service {
+    /// Ends the service and has it start no more; its file stays. Nothing without that file here.
+    fn stop(&self) -> Result<()> {
+        if cfg!(target_os = "macos") {
+            let (plist, _, service) = self.agent()?;
+            if plist.exists() {
+                end_agent(&service);
+                run("launchctl", &["disable", &service])?;
+            }
+            return Ok(());
+        }
+        if self.unit_path()?.exists() && user_manager() {
+            run("systemctl", &["--user", "disable", "--now", self.unit])?;
+        }
+        Ok(())
+    }
+
+    fn unit_path(&self) -> Result<PathBuf> {
+        Ok(config_home()?.join("systemd/user").join(self.unit))
+    }
+
+    /// The launchd agent's file, its domain, and its name there.
+    fn agent(&self) -> Result<(PathBuf, String, String)> {
+        let home =
+            PathBuf::from(vendetta_protocol_rt::dirs::var_os("HOME").context("HOME is not set")?);
+        let label = self.label;
+        // SAFETY: getuid has no preconditions.
+        let domain = format!("gui/{}", unsafe { libc::getuid() });
+        let service = format!("{domain}/{label}");
+        let plist = home.join(format!("Library/LaunchAgents/{label}.plist"));
+        Ok((plist, domain, service))
+    }
+
     /// Enables and (re)starts the service; `None` without a user service manager.
     pub(crate) fn start(&self) -> Result<Option<String>> {
         if cfg!(target_os = "macos") {
             return self.launchd().map(Some);
         }
-        let user_manager = vendetta_instance::command("systemctl")
-            .args(["--user", "show-environment"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        if !user_manager {
+        if !user_manager() {
             return Ok(None);
         }
-        let unit = config_home()?.join("systemd/user").join(self.unit);
-        place(&unit, self.unit_text)?;
+        place(&self.unit_path()?, self.unit_text)?;
         for args in [
             &["daemon-reload"][..],
             &["enable", self.unit],
@@ -77,24 +107,13 @@ impl Service {
 
     fn launchd(&self) -> Result<String> {
         let label = self.label;
-        let home =
-            PathBuf::from(vendetta_protocol_rt::dirs::var_os("HOME").context("HOME is not set")?);
-        let plist = home
-            .join("Library/LaunchAgents")
-            .join(format!("{label}.plist"));
+        let (plist, domain, service) = self.agent()?;
         let binary = crate::update::layout::Layout::new()?.bin.join(self.program);
         let path = vendetta_instance::var("PATH").unwrap_or_default();
         place(&plist, &self.render_plist(&binary.to_string_lossy(), &path))?;
-        // SAFETY: getuid has no preconditions.
-        let domain = format!("gui/{}", unsafe { libc::getuid() });
-        let service = format!("{domain}/{label}");
         // The agent is placed disabled; enabling it lasts across logins.
         run("launchctl", &["enable", &service])?;
-        let _ = vendetta_instance::command("launchctl")
-            .args(["bootout", &service])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        end_agent(&service);
         run(
             "launchctl",
             &["bootstrap", &domain, &plist.to_string_lossy()],
@@ -115,6 +134,25 @@ impl Service {
             .replace("@VENDETTA@", &xml(binary))
             .replace("@PATH@", &xml(path))
     }
+}
+
+/// Whether systemd runs services of this user's own here.
+fn user_manager() -> bool {
+    vendetta_instance::command("systemctl")
+        .args(["--user", "show-environment"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Ends a launchd agent; one that does not run is no error.
+fn end_agent(service: &str) {
+    let _ = vendetta_instance::command("launchctl")
+        .args(["bootout", service])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Writes a service file that is not there yet; install.sh's stays.
@@ -160,5 +198,47 @@ mod tests {
         assert!(plist.contains("<string>/Users/a&amp;b/.local/bin/vendetta-web</string>"));
         assert!(plist.contains("<string>/usr/bin:/bin</string>"));
         assert!(plist.contains(WEB.label) && !plist.contains('@'));
+    }
+    #[test]
+    fn a_stopped_service_starts_no_more() {
+        let folder = tempfile::tempdir().unwrap();
+        let (bin, calls) = (folder.path().join("bin"), folder.path().join("calls"));
+        std::fs::create_dir(&bin).unwrap();
+        for manager in ["systemctl", "launchctl"] {
+            let path = bin.join(manager);
+            std::fs::write(
+                &path,
+                format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+        let instance = vendetta_instance::Instance::new("service-stop");
+        instance.set_var("HOME", folder.path());
+        instance.set_var("XDG_CONFIG_HOME", folder.path().join("config"));
+        instance.set_var("PATH", bin.as_os_str());
+        instance.run(|| {
+            web_stop().unwrap();
+            assert!(!calls.exists(), "it was never set up here");
+            let mac = cfg!(target_os = "macos");
+            let file = if mac {
+                WEB.agent().unwrap().0
+            } else {
+                WEB.unit_path().unwrap()
+            };
+            assert!(file.starts_with(folder.path()));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            web_stop().unwrap();
+            let calls = std::fs::read_to_string(&calls).unwrap();
+            let last = calls.lines().last().unwrap();
+            if mac {
+                assert!(calls.starts_with("bootout gui/"), "{calls}");
+                assert!(last.starts_with("disable gui/") && last.ends_with("/dev.vendetta.web"));
+            } else {
+                assert_eq!(last, "--user disable --now vendetta-web.service");
+            }
+        });
     }
 }

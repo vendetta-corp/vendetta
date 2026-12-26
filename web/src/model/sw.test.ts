@@ -145,6 +145,22 @@ describe("the kept copy of the app", () => {
     expect(await worker("a").open("", "navigate")).toBe(page("app-a.js"));
   });
 
+  it("keeps the last whole set through updates that fail or are cut short", async () => {
+    await worker("a").install();
+    // b's page is there, its script is not; of c only the set was made.
+    server = { "": page("app-b.js") };
+    await expect(worker("b").install()).rejects.toThrow();
+    expect([...caches.sets.keys()]).not.toContain("app-b");
+    await caches.open("app-c");
+    server = build("d");
+    const d = worker("d");
+    await d.install();
+    expect([...caches.sets.keys()].filter((name) => name.startsWith("app-"))).toEqual(["app-a", "app-d"]);
+    server = undefined;
+    // The page still open is a's.
+    expect(await d.open("assets/app-a.js")).toBe("script a");
+  });
+
   it("is kept only for a page at its own address, and only that address's files", async () => {
     const plain = worker("a", "");
     await plain.install();
