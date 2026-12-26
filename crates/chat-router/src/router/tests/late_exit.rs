@@ -194,6 +194,28 @@ fn a_message_shown_waiting_for_the_exit_stops_waiting_once_it_went() {
 }
 
 #[test]
+fn a_message_whose_restore_stays_unconfirmed_stops_waiting() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    say(&mut router, &harness, 11, "waiting");
+    let waiting = Some(crate::app_wire::Receipt::Waiting);
+    assert_eq!(last_delivery(&harness, 11), waiting);
+    exit(&harness);
+    {
+        let mut harness = harness.lock();
+        harness.fail_resume = true;
+        harness.resumed_agents = None;
+        // An owner's chat ends the wait with the refusal; without that, handing it over must.
+        harness.telegram = false;
+    }
+    let _ = router.tick();
+    assert_eq!(resume_calls(&harness).len(), 1);
+    assert!(sent_prompts(&harness).is_empty());
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(last_delivery(&harness, 11), None);
+}
+
+#[test]
 fn a_message_waiting_for_the_exit_is_cancelled_and_never_sent() {
     let (_directory, harness, mut router) = stopping("/stop");
     harness.lock().holds_behind_questions = true;

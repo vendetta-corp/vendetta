@@ -78,6 +78,8 @@ struct ServerState {
     agy_started: mpsc::Sender<String>,
     agy_gate: Arc<(std::sync::Mutex<bool>, Condvar)>,
     agy_fail: bool,
+    /// The one text agy refuses.
+    agy_refuses: Option<&'static str>,
     agy_state: String,
     delivered: Vec<(String, String)>,
     interrupted: Vec<(usize, String)>,
@@ -160,7 +162,7 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
             "read_agent_question" => Ok(json!({
                 "id": params["id"],
                 "question": null,
-                "images_supported": false,
+                "images_supported": true,
             })),
             "read_agent_dialog" => Ok(json!({"id": params["id"], "dialog": null})),
             "read_agent_approval" => Ok(json!({"id": params["id"], "approvals": []})),
@@ -216,6 +218,13 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 s.agy_gone = true;
                 Ok(json!({"id": target, "terminated": true}))
             }
+            "send_image" => {
+                let target = params["id"].as_str().unwrap_or_default().to_owned();
+                let text = params["text"].as_str().unwrap_or_default().to_owned();
+                let mut s = shared.lock().unwrap();
+                s.delivered.push((target.clone(), text));
+                Ok(json!({"id": target, "submitted": true, "completed": false}))
+            }
             "send_message" => {
                 let target = params["id"].as_str().unwrap_or_default().to_owned();
                 let text = params["text"].as_str().unwrap_or_default().to_owned();
@@ -235,7 +244,11 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     while !*guard {
                         guard = cv.wait(guard).unwrap();
                     }
-                    if fail {
+                    if shared.lock().unwrap().agy_refuses == Some(text.as_str()) {
+                        Ok(json!({
+                            "id": target, "submitted": false, "rejected": true, "reason": "unavailable",
+                        }))
+                    } else if fail {
                         Err(
                             "The agent did not take the message: its screen shows no sign of it"
                                 .into(),
@@ -291,6 +304,7 @@ fn spawn_server(path: &Path, agy_fail: bool) -> TestServer {
         agy_started: tx,
         agy_gate: gate.clone(),
         agy_fail,
+        agy_refuses: None,
         agy_state: "idle".into(),
         delivered: Vec::new(),
         interrupted: Vec::new(),
@@ -714,18 +728,38 @@ fn off_thread_send_timeout_settles_unconfirmed_and_stop_bypasses_sending_queue()
 
 #[test]
 fn a_held_message_behind_a_send_on_its_way_still_waits() {
-    held_behind_a_send(false);
+    held_behind_a_send(Second::Goes);
 }
 
 #[test]
 fn a_held_message_behind_a_send_on_its_way_is_cancelled_and_never_sent() {
-    held_behind_a_send(true);
+    held_behind_a_send(Second::Cancelled);
+}
+
+#[test]
+fn a_held_message_behind_a_send_stops_waiting_once_the_agent_refused_it() {
+    held_behind_a_send(Second::Refused);
+}
+
+#[test]
+fn a_held_photo_behind_a_send_stops_waiting_once_it_went() {
+    held_behind_a_send(Second::Photo);
+}
+
+/// What becomes of the message behind the one on its way.
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    Goes,
+    Cancelled,
+    Refused,
+    Photo,
 }
 
 /// Two messages waited for the agent to exit: the first is still on its way
 /// off the router's thread, so the second, behind it, still shows waiting,
 /// and goes after it unless the owner cancels it.
-fn held_behind_a_send(cancel: bool) {
+fn held_behind_a_send(second: Second) {
+    let cancel = second == Second::Cancelled;
     let dir = TempDir::new().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let sock = dir.path().join("control.sock");
@@ -736,7 +770,15 @@ fn held_behind_a_send(cancel: bool) {
     } = spawn_server(&sock, false);
     let client = Arc::new(Client::connect(&sock, "test").unwrap());
     let harness = Arc::new(Mutex::new(Harness::default()));
-    harness.lock().holds_behind_questions = true;
+    {
+        let mut harness = harness.lock();
+        harness.telegram = true;
+        harness.holds_behind_questions = true;
+        harness.photos.insert("image".into(), image_bytes());
+    }
+    if second == Second::Refused {
+        server.lock().unwrap().agy_refuses = Some("second");
+    }
     let mut router = Router::open(
         dir.path().join("state.json"),
         Backend::Client(client),
@@ -748,9 +790,20 @@ fn held_behind_a_send(cancel: bool) {
     .unwrap();
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
-    router.configure_harnesses(
-        serde_json::from_value(harnesses_reply()["harnesses"].clone()).unwrap(),
-    );
+    let mut harnesses = harnesses_reply()["harnesses"].take();
+    if second == Second::Photo {
+        for agy in harnesses.as_array_mut().unwrap() {
+            if agy["id"] == "agy" {
+                agy["capabilities"] = json!([
+                    "launch",
+                    "screen_prompts",
+                    "native_interaction",
+                    "native_images"
+                ]);
+            }
+        }
+    }
+    router.configure_harnesses(serde_json::from_value(harnesses).unwrap());
     router.send_inline_wait = Duration::ZERO;
     router.tick().unwrap();
     let index = router
@@ -767,6 +820,13 @@ fn held_behind_a_send(cancel: bool) {
     for (sequence, text) in [(1, "first"), (2, "second")] {
         let mut message = rich_update(sequence, destination.clone());
         message.text = Some(text.into());
+        if second == Second::Photo && sequence == 2 {
+            message.photo = Some(vendetta_media::RemotePhoto {
+                id: "image".into(),
+                unique_id: "unique".into(),
+                size: Some(image_bytes().len() as u64),
+            });
+        }
         assert!(
             router
                 .hold_input(&message, "conv-agy", &process, "full")
@@ -806,10 +866,9 @@ fn held_behind_a_send(cancel: bool) {
     }
     let delivered = server.lock().unwrap().delivered.clone();
     let texts: Vec<_> = delivered.iter().map(|(_, text)| text.as_str()).collect();
-    let sent: &[&str] = if cancel {
-        &["first"]
-    } else {
-        &["first", "second"]
+    let sent: &[&str] = match second {
+        Second::Cancelled | Second::Refused => &["first"],
+        Second::Goes | Second::Photo => &["first", "second"],
     };
     assert_eq!(texts, sent);
     assert_eq!(last_delivery(&harness, 1), None);
