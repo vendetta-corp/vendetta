@@ -385,7 +385,7 @@ fn a_call_written_before_its_channel_ended_is_uncertain() {
     let conn = deaf();
     let (sender, receiver) = mpsc::sync_channel(1);
     conn.pending.lock().unwrap().insert((3, 1), sender);
-    conn.fail_channel(3, "Channel closed");
+    conn.channel_closed(3, "Channel closed");
     let error = conn
         .wait((3, 1), receiver, Duration::from_secs(1))
         .unwrap_err();
@@ -538,19 +538,22 @@ fn a_link_out_of_channels_refuses_and_keeps_its_calls() {
     assert!(error.to_string().starts_with("sandbox_busy"), "{error}");
     assert!(!conn.closed.load(Ordering::Acquire));
     conn.close();
-    // Numbers the reporter closed are opened again before new ones,
-    // unless free for a call already.
+    // Numbers the reporter closed are opened again before new ones: one free
+    // for a call at once, one a caller holds only once it let it go.
     let conn = deaf();
-    let (five, six) = (
+    let (held, free) = (
         conn.numbers.allocate().unwrap(),
         conn.numbers.allocate().unwrap(),
     );
-    conn.free.lock().unwrap().push(six);
-    conn.closed_channel(five);
-    conn.closed_channel(five);
-    conn.closed_channel(six);
-    assert_eq!(conn.numbers.allocate(), Some(five));
-    assert_eq!(conn.numbers.allocate(), Some(six + 1));
+    conn.free.lock().unwrap().push(free);
+    for c in [held, held, free, free] {
+        conn.channel_closed(c, "Channel closed");
+    }
+    assert!(conn.free.lock().unwrap().is_empty());
+    assert_eq!(conn.numbers.allocate(), Some(free));
+    assert_eq!(conn.numbers.allocate(), Some(free + 1));
+    conn.numbers.let_go(held);
+    assert_eq!(conn.numbers.allocate(), Some(held));
     conn.close();
 }
 

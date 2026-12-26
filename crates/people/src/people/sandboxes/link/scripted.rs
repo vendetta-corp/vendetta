@@ -889,3 +889,38 @@ fn an_answer_whose_late_first_try_ended_the_call_is_not_taken_for_missed() {
         assert_eq!(linked.sandbox.asked("host_reply").len(), 2);
     }
 }
+
+/// The sandbox closed a channel a caller holds: the caller asks nothing more on it, and its
+/// number is another's only once it let it go.
+#[test]
+fn a_lease_the_sandbox_closed_leaves_the_next_channel_alone() {
+    const LIMIT: Duration = Duration::from_secs(10);
+    let linked = linked(&[("last", Err(HELD.into()))]);
+    running(&linked);
+    let mut old = linked.link.lease().unwrap();
+    let c = old.c;
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let held = || linked.sandbox.held.lock().unwrap().len() == 1;
+            wait("its last call", held);
+            linked.sandbox.line(&Up::Closed { c, error: None });
+        });
+        let error = old.call("last", json!({}), LIMIT).unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    });
+    // Every other number there is.
+    let others: Vec<_> = std::iter::from_fn(|| linked.link.lease().ok()).collect();
+    assert!(others.len() > 32);
+    assert!(others.iter().all(|other| other.c != c));
+    let error = old.call("more", json!({}), LIMIT).unwrap_err();
+    assert!(!vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert!(error.to_string().starts_with("sandbox_unreachable"));
+    assert!(linked.sandbox.asked("more").is_empty());
+    drop(old);
+    let mut next = None;
+    wait("its number", || {
+        next = linked.link.lease().ok().filter(|next| next.c == c);
+        next.is_some()
+    });
+    next.unwrap().call("next", json!({}), LIMIT).unwrap();
+}
