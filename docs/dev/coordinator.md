@@ -17,8 +17,11 @@ These rules are the owner's: change them only when asked.
 - A worker with no `[coordinator]` table has no link, lease, or merged view.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
-  and state. A coordinator holds metadata and routes; prompts, answers, and messages are
-  never stored there. Routing never depends on reading a payload (a later E2E round will seal them).
+  and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
+- Of prompts, answers, and messages it stores the workers' message logs alone
+  (`message_logs.rs`): each written by its worker, read by no call, its words in no printed line
+  or error. Below 2 GB free it takes only deletions. The owner's deletion for a worker that is
+  off waits in `deletions.json`; its copies go at once.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.
@@ -43,8 +46,8 @@ These rules are the owner's: change them only when asked.
   (`Hub::deliver_event`), never the tap that sends its own up.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
   `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
-  with the reason a refusal gives. It says nothing of a contained worker, which is refused
-  them all: `coordinator::policy` names what one may ask (`hosts.md`).
+  with the reason a refusal gives. What a contained worker may ask is in `coordinator::policy`
+  (`hosts.md`).
 - A call is routed by its method and the keys and handles it names (`route.rs`
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
@@ -70,7 +73,7 @@ and every call in flight turns uncertain. So:
 
 - Short socket read and write timeouts once the link runs (`serve::prepare`, `worker::coordinator::prepare`).
 - An unread write stays in the socket buffer while the loop reads on; nothing more is queued until it drains.
-- It wakes on the socket and a wake fd every queued line writes, so a line goes out at once.
+- A wake fd every queued line writes wakes it, so a line goes out at once.
 - The coordinator holds no thread per connection: clients (`clients.rs`), links, and the channels
   workers open (`base::link::Calls`) wait in pollers (`base::park`), a link on its socket and its
   wake fd, no poller nested in another. Three pools (`serve::Pools`): links, which also read the

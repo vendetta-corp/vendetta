@@ -74,7 +74,7 @@ The root `AGENTS.md` lists behaviour no change may break. In short:
 - tmux is optional. Agents are found in the process list and identified by boot, PID, and process start time. A pane is only where an agent shows.
 - A status record matches both PID and start time. Quiet output alone never makes a running agent idle.
 - Status hooks only observe. Only the owner makes approval decisions.
-- Vendetta's state never holds prompts, answers, messages, or tool arguments.
+- Vendetta's state never holds prompts, answers, messages, or tool arguments, but for the message log.
 - Installing an integration preserves the provider's other hooks, extensions, and config.
 - The worker, the scheduler, and every plugin exit on any panic and when a main loop stops beating, so a supervisor restarts them. Every blocking call in a watched loop has a bound below that limit.
 

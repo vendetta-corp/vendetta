@@ -1,5 +1,5 @@
 //! The copies of the workers' message logs, one database a worker, and the deletions that wait for
-//! a worker that is off (docs/dev/coordinator.md, "Message logs").
+//! a worker that is off (docs/dev/coordinator.md).
 //!
 //! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
 //! comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
