@@ -7,8 +7,8 @@ mod commands;
 mod requests;
 
 pub(super) use calls::{
-    Busy, Calls, ToolReads, cancel_timer, explain, spawn_narration, spawn_reply, spawn_request,
-    spawn_request_as, spawn_tool_detail,
+    Busy, Calls, Lane, Recorded, ToolReads, cancel_timer, explain, spawn_in, spawn_narration,
+    spawn_reply, spawn_request, spawn_request_as, spawn_tool_detail,
 };
 
 /// The most chats one `read` marks.
@@ -128,21 +128,26 @@ pub(super) fn handle(
                 Ok(None)
             }
             "ui_action" => {
-                ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
+                ui::action(
+                    shared,
+                    connection,
+                    device,
+                    read_frame(value, "Invalid action")?,
+                )?;
                 Ok(None)
             }
             "projects" => {
                 let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
-                people::request(shared, connection, request, frame)?;
+                people::request(shared, connection, device, request, frame)?;
                 Ok(None)
             }
             "notes" => {
                 let frame: wire::NotesRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
-                notes::request(shared, connection, request, frame)?;
+                notes::request(shared, connection, device, request, frame)?;
                 Ok(None)
             }
             "schedule" | "task" | "agents" => {

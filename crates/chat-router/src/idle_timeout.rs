@@ -954,7 +954,7 @@ impl Router {
                 continue;
             }
             // Not known to be ready: it waits, and the other chats' go on.
-            if !self.takes_input(agent) {
+            if !self.reading(agent, |router| router.takes_input(agent)) {
                 self.active()?;
                 continue;
             }

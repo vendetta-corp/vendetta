@@ -1,12 +1,12 @@
 //! Action, schedule, task, and page request dispatch and worker RPC calls.
 use super::super::*;
-use super::spawn_request_as;
+use super::{Lane, Recorded, spawn_request_as};
 use vendetta_protocol::rpc::schedules::ScheduleRuns;
 
 /// Identifies an action, schedule, or task request across dispatch and background execution.
 pub(super) struct ActionCall<'a> {
     pub(super) connection: u64,
-    pub(super) recorded: Option<(String, String)>,
+    pub(super) recorded: Option<Recorded>,
     pub(super) kind: &'a str,
     pub(super) request: String,
     pub(super) action: String,
@@ -32,6 +32,22 @@ pub(super) fn changes(kind: &str, action: &str) -> bool {
                 | "team_updates"
         ),
         _ => true,
+    }
+}
+
+/// Behind which of the `device`'s changes this one waits, so that the last of
+/// two is the one that stays. None behind one that takes long and concerns one
+/// agent alone, which only what else is done to that chat waits for.
+pub(super) fn lane(device: &str, kind: &str, action: &str, args: &Value) -> Option<Lane> {
+    match (kind, action) {
+        // Each is an agent's or a run's of its own, and a stop waits for nothing.
+        ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt")
+        | ("schedule", "run") => None,
+        ("agents", "restart" | "delete" | "set_choice") => {
+            let chat = args["topic"].as_str().or(args["conversation_key"].as_str());
+            Some(format!("{device} {}", chat.unwrap_or_default()))
+        }
+        _ => Some(device.to_owned()),
     }
 }
 
@@ -480,12 +496,11 @@ pub(in super::super) fn spawn_call(
         request,
         action,
     } = call;
-    let timeout =
-        if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
-            RUN_TIMEOUT
-        } else {
-            CALL_TIMEOUT
-        };
+    let timeout = if matches!(method, "run_schedule" | "create_agent") {
+        RUN_TIMEOUT
+    } else {
+        CALL_TIMEOUT
+    };
     spawn_request_as(
         shared,
         connection,
@@ -494,12 +509,11 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let connection = match method {
-                "list_history" | "resume_agent" => worker.connections.history()?,
-                _ => client(worker)?,
+            let mut value = match method {
+                "list_history" => worker.connections.list_history(arguments)?,
+                "resume_agent" => worker.connections.resume(arguments)?,
+                _ => client(worker)?.call_timeout(method, arguments, timeout)?,
             };
-            let mut value = connection.call_timeout(method, arguments, timeout)?;
-            drop(connection);
             if method == "schedule_history" {
                 name_missing_runs(&mut value)?;
                 link_chats(

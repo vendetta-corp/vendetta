@@ -2,36 +2,54 @@
 use super::super::*;
 use super::short_field;
 
+/// Whose changes run one after another, in the order they were made: a
+/// device's, or a part of them that nothing else of its depends on.
+pub(in super::super) type Lane = String;
+
 /// Runs one request's `work` off the connection thread and answers that
 /// connection alone with `{kind}_result`. An error marked
 /// `vendetta_protocol_rt::Uncertain` reached the core with an unknown outcome:
-/// it is reported as uncertain and never retried.
+/// it is reported as uncertain and never retried. A change names its `lane`.
 pub(in super::super) fn spawn_request(
     shared: &Arc<Shared>,
     connection: u64,
-    kind: &str,
-    request: String,
-    action: String,
-    work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
-) -> Result<()> {
-    spawn_request_as(shared, connection, None, kind, request, action, work)
-}
-
-/// [`spawn_request`] for a command `recorded` under its device and ID: its
-/// reply is recorded too, and goes to each connection that sent it again.
-pub(in super::super) fn spawn_request_as(
-    shared: &Arc<Shared>,
-    connection: u64,
-    recorded: Option<(String, String)>,
+    lane: Option<Lane>,
     kind: &str,
     request: String,
     action: String,
     work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
 ) -> Result<()> {
     let reply_type = format!("{kind}_result");
-    spawn_reply(shared, connection, move |worker| {
+    let change = lane.is_some();
+    spawn_in(shared, connection, lane, change, move |worker| {
+        request_reply(worker, reply_type, request, action, work)
+    })
+}
+
+/// A command kept under its device and ID, so the same one sent again has its result.
+pub(in super::super) struct Recorded {
+    pub(in super::super) device: String,
+    pub(in super::super) id: String,
+    pub(in super::super) lane: Option<Lane>,
+}
+
+/// [`spawn_request`] for a command `recorded`: its reply is recorded too, and
+/// goes to each connection that sent it again.
+pub(in super::super) fn spawn_request_as(
+    shared: &Arc<Shared>,
+    connection: u64,
+    recorded: Option<Recorded>,
+    kind: &str,
+    request: String,
+    action: String,
+    work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
+) -> Result<()> {
+    let reply_type = format!("{kind}_result");
+    let lane = recorded.as_ref().and_then(|recorded| recorded.lane.clone());
+    let change = recorded.is_some();
+    spawn_in(shared, connection, lane, change, move |worker| {
         let payload = request_reply(worker, reply_type, request, action, work);
-        if let Some((device, id)) = recorded {
+        if let Some(Recorded { device, id, .. }) = recorded {
             let mut state = worker.hub.lock();
             state.finish_command(&device, &id, &payload);
             drop(state);
@@ -83,12 +101,45 @@ pub(in super::super) fn explain(error: &anyhow::Error) -> (Option<wire::Refusal>
 
 pub(in super::super) type Call = Box<dyn FnOnce(&Shared) -> Value + Send>;
 
+struct Waiting {
+    connection: u64,
+    lane: Option<Lane>,
+    /// The owner made it: it runs even once its connection closed.
+    change: bool,
+    call: Call,
+}
+
 /// Request calls: those running, at most [`MAX_CALLS`], and those waiting
 /// their turn in order, at most [`MAX_WAITING`].
 #[derive(Default)]
 pub(in super::super) struct Calls {
-    pub(in super::super) running: usize,
-    pub(in super::super) waiting: VecDeque<(u64, Call)>,
+    running: usize,
+    waiting: VecDeque<Waiting>,
+    /// The lanes with a call running.
+    busy: HashSet<Lane>,
+}
+
+impl Calls {
+    fn free(&self, lane: Option<&Lane>) -> bool {
+        lane.is_none_or(|lane| !self.busy.contains(lane))
+    }
+
+    /// Drops the reads of a closed `connection` that still wait: they have nobody to answer.
+    pub(in super::super) fn close(&mut self, connection: u64) {
+        self.waiting
+            .retain(|waiting| waiting.change || waiting.connection != connection);
+    }
+
+    /// The next call that waits for none before it.
+    fn next(&mut self) -> Option<Waiting> {
+        let place = self
+            .waiting
+            .iter()
+            .position(|waiting| self.free(waiting.lane.as_ref()))?;
+        let next = self.waiting.remove(place)?;
+        self.busy.extend(next.lane.clone());
+        Some(next)
+    }
 }
 
 /// Refused only when the queue is full: the request ran nothing, and a client
@@ -106,49 +157,74 @@ impl std::error::Error for Busy {}
 
 /// Runs `work` off the connection thread, among at most [`MAX_CALLS`] at
 /// once, else after those queued before it, and answers that connection
-/// alone with what it returns. A closed connection's queued calls never run.
+/// alone with what it returns. A closed connection's queued reads never run.
 pub(in super::super) fn spawn_reply(
     shared: &Arc<Shared>,
     connection: u64,
     work: impl FnOnce(&Shared) -> Value + Send + 'static,
 ) -> Result<()> {
+    spawn_in(shared, connection, None, false, work)
+}
+
+/// [`spawn_reply`], after the calls of the same `lane` made before it; a
+/// `change` runs whoever still listens.
+pub(in super::super) fn spawn_in(
+    shared: &Arc<Shared>,
+    connection: u64,
+    lane: Option<Lane>,
+    change: bool,
+    work: impl FnOnce(&Shared) -> Value + Send + 'static,
+) -> Result<()> {
+    let waiting = Waiting {
+        connection,
+        lane,
+        change,
+        call: Box::new(work),
+    };
     let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-    if calls.running >= MAX_CALLS {
+    if calls.running >= MAX_CALLS || !calls.free(waiting.lane.as_ref()) {
         let mine = calls
             .waiting
             .iter()
-            .filter(|(id, _)| *id == connection)
+            .filter(|waiting| waiting.connection == connection)
             .count();
         if calls.waiting.len() >= MAX_WAITING || mine >= MAX_WAITING_PER_CONNECTION {
             return Err(Busy.into());
         }
-        calls.waiting.push_back((connection, Box::new(work)));
+        calls.waiting.push_back(waiting);
         return Ok(());
     }
     calls.running += 1;
+    calls.busy.extend(waiting.lane.clone());
     drop(calls);
+    let lane = waiting.lane.clone();
     let worker = shared.clone();
-    let first: Call = Box::new(work);
     let spawned = thread::Builder::new()
         .name("app-call".into())
-        .spawn(move || run_calls(&worker, connection, first));
+        .spawn(move || run_calls(&worker, waiting));
     if spawned.is_err() {
-        shared
-            .calls
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .running -= 1;
+        let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
+        calls.running -= 1;
+        if let Some(lane) = lane {
+            calls.busy.remove(&lane);
+        }
         bail!("Could not start the request");
     }
     Ok(())
 }
 
-/// Runs a call, then each waiting one in turn, until none waits.
-pub(in super::super) fn run_calls(shared: &Shared, connection: u64, call: Call) {
-    let mut next = Some((connection, call));
-    while let Some((connection, call)) = next.take() {
-        // A connection that closed while its call waited has nobody to answer.
-        if shared.hub.lock().is_open(connection) {
+/// Runs a call, then each waiting one in turn, until none can run.
+fn run_calls(shared: &Shared, first: Waiting) {
+    let mut next = Some(first);
+    while let Some(Waiting {
+        connection,
+        lane,
+        change,
+        call,
+    }) = next.take()
+    {
+        // A read whose connection closed while it waited has nobody to answer.
+        if change || shared.hub.lock().is_open(connection) {
             let payload = call(shared);
             // A call that answered on its own, in order with what follows, returns null.
             if !payload.is_null() {
@@ -157,7 +233,10 @@ pub(in super::super) fn run_calls(shared: &Shared, connection: u64, call: Call) 
             shared.hub.changed.notify_all();
         }
         let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
-        next = calls.waiting.pop_front();
+        if let Some(lane) = lane {
+            calls.busy.remove(&lane);
+        }
+        next = calls.next();
         if next.is_none() {
             calls.running -= 1;
         }

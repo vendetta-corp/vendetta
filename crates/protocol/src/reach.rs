@@ -58,6 +58,25 @@ const FLEET_GAPS: u32 = 949;
 use Asker::{Anyone, Owner, OwnerOrWorker};
 use Reach::{Agent, At, Fleet, Gap, Given, Here};
 
+/// The reads of what an agent does now and whether it is there: small ones, so
+/// a place that takes long to answer one hangs, where a transcript or a file
+/// may only be slow to arrive.
+pub const STATE_READS: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "agent_place",
+    "conversation_unsaved",
+    "idle_agent_status",
+    "process_gone",
+    "process_replaced",
+    "read_agent",
+    "read_agent_approval",
+    "read_agent_dialog",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+];
+
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
 

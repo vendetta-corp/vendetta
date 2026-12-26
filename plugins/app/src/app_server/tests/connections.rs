@@ -45,6 +45,61 @@ fn a_request_another_worker_leaves_hanging_holds_no_other() {
     released.store(true, Ordering::Release);
 }
 
+/// Pins, names and settings have the last value the owner gave, also when an
+/// earlier change of theirs is slow or their phone went to sleep on it.
+#[test]
+fn one_devices_changes_run_in_the_order_they_were_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let held = Arc::new(Mutex::new(HashSet::from(["first"])));
+    let gate = held.clone();
+    let worker = Worker::serve(path.clone(), move |method, args| {
+        let name = args["name"].as_str().unwrap_or_default().to_owned();
+        while method == "project_set" && gate.lock().unwrap().contains(name.as_str()) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Reply::Ok(json!({}))
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let set = |socket: &mut Client, name: &str| {
+        write(
+            socket,
+            json!({"type": "agents", "action": "project_set", "request": name,
+                   "args": {"id": "one", "name": name}}),
+        );
+    };
+    let begun = || -> Vec<String> {
+        let calls = worker.called("project_set");
+        let names = calls
+            .iter()
+            .map(|args| args["name"].as_str().unwrap().to_owned());
+        names.collect()
+    };
+    set(&mut socket, "first");
+    wait_for("the first change", || (begun().len() == 1).then_some(()));
+    set(&mut socket, "second");
+    // A read, and another device's change, wait for neither.
+    let (mut other, _, _) = pair(&fixture);
+    set(&mut other, "theirs");
+    assert_eq!(next_of(&mut other, "agents_result")["request"], "theirs");
+    write(
+        &mut socket,
+        json!({"type": "agents", "action": "project_colors", "request": "read", "args": {}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["request"], "read");
+    assert_eq!(begun(), ["first", "theirs"]);
+
+    // It runs also when the device is gone by the time it may.
+    drop(socket);
+    wait_for("the device to be gone", || {
+        (fixture.hub.lock().open.len() == 1).then_some(())
+    });
+    held.lock().unwrap().clear();
+    wait_for("the second change", || (begun().len() == 3).then_some(()));
+    assert_eq!(begun(), ["first", "theirs", "second"]);
+}
+
 #[test]
 fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
     let (_directory, path, worker, released) = hanging();
@@ -83,6 +138,57 @@ fn connections_are_used_again_but_for_one_whose_worker_owes_an_answer() {
         .unwrap_err();
     assert!(!Arc::ptr_eq(&history, &connections.history().unwrap()));
     released.store(true, Ordering::Release);
+}
+
+/// A resume in a sandbox that starts for it takes a minute: the history is listed meanwhile, and
+/// a second resume of the same entry waits for the first, which the worker then refuses.
+#[test]
+fn a_resume_holds_up_no_other_device_and_a_second_one_goes_where_the_first_did() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let released = Arc::new(AtomicBool::new(false));
+    let hung = released.clone();
+    let worker = Worker::serve(path.clone(), move |method, _| match method {
+        "list_history" => Reply::Ok(json!({"entries": [
+            {"id": "entry", "conversation_key": "talk", "process_key": "ended"},
+            {"id": "other", "conversation_key": "walk", "process_key": "ended"}
+        ]})),
+        "resume_agent" => {
+            while !hung.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Reply::Ok(json!({}))
+        }
+        _ => Reply::Ok(json!({})),
+    });
+    let connections = Arc::new(Connections::new(path));
+    connections.list_history(json!({})).unwrap();
+    let resume = || {
+        let connections = connections.clone();
+        thread::spawn(move || connections.resume(json!({"id": "entry"})))
+    };
+    let first = resume();
+    wait_for("the resume runs", || {
+        (worker.called("resume_agent").len() == 1).then_some(())
+    });
+    // Every machine would have been asked for that, one that hangs too.
+    assert_eq!(
+        worker.called("list_history").len(),
+        1,
+        "its handle is known"
+    );
+    connections.list_history(json!({})).unwrap();
+    let second = resume();
+    released.store(true, Ordering::Release);
+    first.join().unwrap().unwrap();
+    second.join().unwrap().unwrap();
+    assert_eq!(worker.called("hello").len(), 2, "both on the entry's own");
+
+    // Once nothing runs where its handle is known, another's goes there too.
+    let listed = worker.called("list_history").len();
+    connections.resume(json!({"id": "other"})).unwrap();
+    assert_eq!(worker.called("list_history").len(), listed);
+    assert_eq!(worker.called("hello").len(), 2);
 }
 
 /// What a send asks of the worker is asked on its device's connection, whose
@@ -136,4 +242,54 @@ fn a_page_whose_worker_hangs_opens_from_its_copy_before_the_app_gives_up() {
     assert_eq!(opened["data"]["copy"], true, "{opened}");
     assert!(asked.elapsed() < Duration::from_secs(10));
     released.store(true, Ordering::Release);
+}
+
+/// What is here of a sandbox's page is what a reply left: opening it by name reads
+/// it in the sandbox, as its worker does for another worker's.
+#[test]
+fn a_sandboxes_page_opens_as_it_now_is_and_an_own_one_asks_nobody() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let worker = Worker::serve(path.clone(), move |method, args| match method {
+        "read_page" => Reply::Ok(json!({"page": args["page"],
+            "data": STANDARD.encode("<title>Now</title>")})),
+        _ => Reply::Ok(json!({})),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    for page in ["groceries--plan", "my--plan"] {
+        std::fs::write(
+            directory.path().join(format!("{page}.html")),
+            "<title>Before</title>",
+        )
+        .unwrap();
+    }
+    {
+        let mut state = fixture.hub.lock();
+        state.pages = directory.path().to_owned();
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: "t1".into(),
+            conversation_key: "own-key".into(),
+            local: true,
+            sandbox: Some(wire::AgentSandbox {
+                name: "groceries".into(),
+                state: wire::SandboxState::Running,
+            }),
+            ..Default::default()
+        }]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    for (page, title) in [("groceries--plan", "Now"), ("my--plan", "Before")] {
+        write(
+            &mut socket,
+            json!({"type": "page", "action": "open", "request": page, "args": {"page": page}}),
+        );
+        let opened = next_of(&mut socket, "page_result");
+        assert_eq!(opened["data"]["title"], title, "{opened}");
+        assert_eq!(opened["data"].get("copy"), None, "{opened}");
+    }
+    assert_eq!(
+        worker.called("read_page"),
+        [json!({"page": "groceries--plan"})]
+    );
 }

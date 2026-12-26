@@ -30,10 +30,17 @@ pub fn open_with(
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
+        let process = args["process_key"].as_str();
+        let about = harness
+            .agents
+            .iter()
+            .find(|agent| process.is_some() && agent["process_key"].as_str() == process)
+            .map_or(&args["id"], |agent| &agent["id"]);
         if super::super::is_observation(name)
-            && args["id"]
-                .as_str()
-                .is_some_and(|id| harness.silent.contains(id))
+            && about.as_str().is_some_and(|id| {
+                harness.silent.contains(id)
+                    || harness.silent_reads.contains(id) && process.is_none()
+            })
         {
             return Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into());
         }
@@ -57,6 +64,11 @@ pub fn open_with(
         }
         match name {
             "harnesses" => Ok(json!({"harnesses": fixture_harnesses_json()})),
+            "read_agent_page" | "read_page" if harness.silent_pages.is_some() => {
+                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
+                harness.silent_pages.as_mut().unwrap().push(left);
+                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
+            }
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
@@ -66,11 +78,6 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
             // By its name on the worker: a sandbox's with the sandbox's.
-            "read_page" if harness.silent_pages.is_some() => {
-                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
-                harness.silent_pages.as_mut().unwrap().push(left);
-                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
-            }
             "read_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness.worker_pages.get(page).context("No such page")?;

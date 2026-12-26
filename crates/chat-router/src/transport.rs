@@ -970,6 +970,11 @@ pub trait Transport: Send {
     }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
+    /// A web link that opens `page` of the pages folder in this transport's own
+    /// client, which reads one kept elsewhere again there.
+    fn page_link(&self, _page: &str) -> Option<String> {
+        None
+    }
     /// What a deletion's question calls a chat.
     fn topic_word(&self) -> &'static str {
         "topic"

@@ -171,7 +171,13 @@ impl App {
         // approval, which only the owner answers.
         body.quiet = self.note
             || (!self.alerting && topic.as_deref().is_some_and(|id| state.chat_muted(id)));
-        let mut delivered = Vec::new();
+        // Opened later, one kept elsewhere has this chat too.
+        let mut delivered: Vec<String> = message.payload["pages_elsewhere"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|page| Some(page.as_str()?.to_owned()))
+            .collect();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
                 .as_str()
@@ -768,17 +774,26 @@ impl Transport for App {
             .collect();
         // Pages the reply links travel with its last part; only their paths
         // enter the rendered payload, so delivery receipts stay small.
-        let pages = if markdown {
-            page_links(text, &self.pages, self.public_url.as_deref())
+        let linked = if markdown {
+            page_links(text, &self.pages, self.public_url.as_deref(), |page| {
+                self.hub.lock().page_elsewhere(page)
+            })
         } else {
-            Vec::new()
+            Linked::default()
         };
-        if let Some(last) = rendered.last_mut()
-            && !pages.is_empty()
-        {
-            last.payload["pages"] = json!(pages);
+        if let Some(last) = rendered.last_mut() {
+            if !linked.files.is_empty() {
+                last.payload["pages"] = json!(linked.files);
+            }
+            if !linked.elsewhere.is_empty() {
+                last.payload["pages_elsewhere"] = json!(linked.elsewhere);
+            }
         }
         Ok(rendered)
+    }
+
+    fn page_link(&self, page: &str) -> Option<String> {
+        vendetta_protocol::page_link(self.public_url.as_deref()?, page)
     }
 
     /// The anchor goes on the reply's first part.

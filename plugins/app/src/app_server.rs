@@ -79,8 +79,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 fn frame_time() -> Duration {
     vendetta_protocol::deadline("APP_FRAME", CALL_TIMEOUT)
 }
-/// A manual run launches or resumes an agent and waits for its prompt.
-const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+/// What starts or ends an agent, a manual run included: past what the worker
+/// gives another worker or a sandbox for it, so none is told as unknown while it runs.
+const RUN_TIMEOUT: Duration = Duration::from_secs(190);
 /// Failed authentications tolerated per window before all attempts wait.
 const FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);

@@ -176,6 +176,7 @@ impl Router {
                 .is_some_and(|callback| callback.data.starts_with("d:"));
             if owned_update && !display_only {
                 self.touch_idle_destination(&update.destination);
+                self.asked_by_owner(&update.destination);
                 self.state.update = Some(UpdateClaim {
                     sequence: update.sequence,
                     destination: update.destination.clone(),
