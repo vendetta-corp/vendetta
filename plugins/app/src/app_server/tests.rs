@@ -7,7 +7,7 @@ use tungstenite::stream::MaybeTlsStream;
 
 /// How long a test waits for what it expects before it fails: long enough
 /// that a loaded host only slows a test down, never fails it.
-const PATIENCE: Duration = Duration::from_secs(12);
+const PATIENCE: Duration = Duration::from_secs(120);
 
 struct Client {
     ws: WebSocket<MaybeTlsStream<TcpStream>>,

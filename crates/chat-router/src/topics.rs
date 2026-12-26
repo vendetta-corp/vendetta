@@ -1473,9 +1473,15 @@ impl Router {
                 )?)
             })
             .and_then(|entries| {
+                let more = entries.len() >= PROMPT_HISTORY;
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                self.effect()?.show_prompts(destination, &prompts)
+                let joined = self.effect()?.show_prompts(destination, &prompts)?;
+                if more && !joined {
+                    // Others came before them: its history read again brings those.
+                    self.history_shown.remove(&agent.conversation_key);
+                }
+                Ok(())
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");

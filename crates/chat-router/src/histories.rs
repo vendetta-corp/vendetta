@@ -259,7 +259,7 @@ impl Histories {
 }
 
 /// The lane a conversation's reads go through: its worker, person or sandbox.
-fn lane_of(key: &str) -> String {
+pub(crate) fn lane_of(key: &str) -> String {
     if let Some((worker, _)) = vendetta_protocol::worker_identity(key) {
         format!("worker {worker}")
     } else if let Some((person, _)) = vendetta_protocol::peer_identity(key) {
@@ -495,7 +495,7 @@ impl Router {
         let process_key = agent.map_or(&self.state.topics[index].process_key, |agent| {
             &agent.process_key
         });
-        let mut job = Job {
+        let job = Job {
             key: key.to_owned(),
             process_key: process_key.clone(),
             id: None,
@@ -505,25 +505,30 @@ impl Router {
             since: self.transport.history_since(&destination),
             page,
         };
-        if let Backend::Client(client) = &self.control {
-            let client = client.clone();
-            let inbox = self.observed.inbox().cloned();
-            if job.page.is_none() {
-                self.transport.unrecorded().history_reading(&destination);
+        match &self.control {
+            Backend::Client(client) => {
+                let client = client.clone();
+                let inbox = self.observed.inbox().cloned();
+                if job.page.is_none() {
+                    self.transport.unrecorded().history_reading(&destination);
+                }
+                self.histories.start(job, &client, inbox);
             }
-            self.histories.start(job, &client, inbox);
-            return;
+            // A scripted worker answers at once.
+            #[cfg(any(test, feature = "testing"))]
+            Backend::Script(_) => {
+                let mut job = job;
+                job.id = agent.map(|agent| agent.id.clone());
+                let control = self.control.clone();
+                let read = read(&job, &mut |method, args| control.call(method, args));
+                self.history_read(Done {
+                    key: job.key,
+                    whole: job.whole,
+                    page: job.page,
+                    read,
+                });
+            }
         }
-        // A scripted worker answers at once.
-        job.id = agent.map(|agent| agent.id.clone());
-        let control = self.control.clone();
-        let read = read(&job, &mut |method, args| control.call(method, args));
-        self.history_read(Done {
-            key: job.key,
-            whole: job.whole,
-            page: job.page,
-            read,
-        });
     }
 
     /// Shows what was read since the last tick, and reads the chats whose turn it is.

@@ -224,6 +224,16 @@ impl State {
             return;
         };
         let before = self.histories.pages[at].request.before.parse().unwrap_or(0);
+        // Read meanwhile, the chat's own messages come first.
+        let request = &self.histories.pages[at].request;
+        let held = self.messages.get(&request.topic).into_iter().flatten();
+        if held.map(order_key).any(|at| at < before) {
+            let page = self.histories.pages.remove(at);
+            if let Some(result) = self.older(page.connection, page.request) {
+                self.reply(page.connection, result);
+            }
+            return;
+        }
         messages.retain(|message| order_key(message) < before);
         messages.sort_by_key(order_key);
         if let Some(oldest) = oldest
@@ -380,6 +390,45 @@ impl State {
             .collect()
     }
 
+    /// The owner's messages that stand for one of `entries` recorded before them, as by a clock
+    /// that is behind, and that one: it may be of the same words said just before, so they are
+    /// judged again with all that is recorded now.
+    pub(super) fn judge_again(
+        &mut self,
+        topic: &Option<String>,
+        entries: &HashSet<u64>,
+    ) -> Vec<(String, String)> {
+        let messages = self.messages.get(topic).into_iter().flatten();
+        let own = messages.filter(|message| !message.history && message.from == Sender::Owner);
+        let early: Vec<(String, String)> = own
+            .filter_map(|message| {
+                let entry = self.copies.get(&message.id)?.ids().next()?;
+                let at: u64 = entry.parse().ok()?;
+                let early = (at / 1000) < message.ts.max(0) as u64 && entries.contains(&at);
+                early.then(|| (message.id.clone(), entry.to_owned()))
+            })
+            .collect();
+        for (id, _) in &early {
+            self.copies.remove(id);
+        }
+        early
+    }
+
+    /// Tells the apps which of those `judged` again stand for another entry now.
+    pub(super) fn judged(&mut self, topic: &Option<String>, judged: Vec<(String, String)>) {
+        for (id, before) in judged {
+            let entry = self.copies.get(&id).and_then(|copies| copies.ids().next());
+            let entry = entry.map(str::to_owned);
+            if entry.as_ref() == Some(&before) {
+                continue;
+            }
+            if let Some(message) = self.message_mut(topic, &id) {
+                message.copy_of = entry;
+                self.emit_edit(topic, &id);
+            }
+        }
+    }
+
     /// Those of `entries`, a transcript's messages, that no live message of the chat stands
     /// for; each live one takes its own.
     pub(super) fn unpaired(
@@ -387,18 +436,12 @@ impl State {
         topic: &Option<String>,
         entries: Vec<wire::Message>,
     ) -> Vec<wire::Message> {
-        let taken = |message: &wire::Message| {
-            !matches!(
-                message.receipt,
-                Some(wire::Receipt::Cancelled | wire::Receipt::Dropped)
-            )
-        };
         let live: Vec<Shown> = self
             .messages
             .get(topic)
             .into_iter()
             .flatten()
-            .filter(|message| !message.history && !message.same.is_empty() && taken(message))
+            .filter(|message| !message.history && !message.same.is_empty() && in_a_turn(message))
             .map(shown)
             .collect();
         let mut copies: Vec<Copies> = live
@@ -478,6 +521,20 @@ impl State {
         }
     }
 
+    /// Whether the chat holds messages after `first`, not of `batch`, that a snapshot of it
+    /// leaves out.
+    pub(super) fn between(&self, topic: &Option<String>, batch: &[wire::Message]) -> bool {
+        let Some(first) = batch.first().map(order_key) else {
+            return false;
+        };
+        let brought: HashSet<&str> = batch.iter().map(|message| message.id.as_str()).collect();
+        let messages = self.messages.get(topic).into_iter().flatten().rev();
+        let mut others = messages.filter(|message| !brought.contains(message.id.as_str()));
+        others
+            .nth(SNAPSHOT_MESSAGES)
+            .is_some_and(|message| order_key(message) > first)
+    }
+
     /// Whether the chat holds another message with a content key of `message`'s.
     pub(super) fn says_again(&self, message: &wire::Message) -> bool {
         let messages = self.messages.get(&message.topic);
@@ -514,12 +571,13 @@ impl State {
         let catch_up = frame["catch_up"] == true;
         let topic = frame["messages"][0]["topic"].as_str().map(str::to_owned);
         let conversation = self.known_conversation(topic.as_deref());
-        let overlap = if catch_up {
+        let texts = known.texts(&conversation);
+        let overlap = if catch_up || texts.exact {
             let goes_on = topic.as_deref().is_some_and(|topic| self.goes_on(topic));
             let messages = self.messages.get(&topic).into_iter().flatten();
             known.overlap(&conversation, messages, goes_on)
         } else {
-            known.texts(&conversation)
+            texts
         };
         let messages = frame["messages"].as_array_mut()?;
         let sent = messages.len();
@@ -531,12 +589,12 @@ impl State {
         for message in messages {
             let keys = message["same"].as_array().into_iter().flatten();
             let mut keys = keys.filter_map(Value::as_str);
-            if (overlap.joined || !catch_up) && keys.any(|key| overlap.says(key)) {
+            if (overlap.joined || overlap.exact || !catch_up) && keys.any(|key| overlap.says(key)) {
                 message["same"] = json!([]);
                 changed = true;
             }
         }
-        if overlap.joined {
+        if catch_up && overlap.joined {
             frame["joined"] = json!(true);
             changed = true;
         }
@@ -546,6 +604,16 @@ impl State {
             event
         })
     }
+}
+
+/// Whether a message may be in its agent's transcript: not one of the owner's that was
+/// refused, cancelled or dropped.
+pub(super) fn in_a_turn(message: &wire::Message) -> bool {
+    message.outcome != Some(wire::Outcome::Rejected)
+        && !matches!(
+            message.receipt,
+            Some(wire::Receipt::Cancelled | wire::Receipt::Dropped)
+        )
 }
 
 fn shown(message: &wire::Message) -> Shown<'_> {

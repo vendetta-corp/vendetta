@@ -82,10 +82,12 @@ impl Chat {
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
     /// history missing here. A transcript's entry goes by its ID, `#ID`, also where a live message
-    /// is known to show it; another live message by its content keys (`same`).
+    /// is known to show it; another live message by its content keys (`same`) and time,
+    /// `KEY@MS`, a running turn's with a `+`.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
+        all.retain(|m| m.delivery != Some(Delivery::Rejected));
         let mut chats = HashSet::new();
         let (newest, rest): (Vec<&Message>, Vec<&Message>) =
             all.into_iter().partition(|m| chats.insert(&m.topic));
@@ -100,16 +102,21 @@ impl Chat {
                         .and_then(|t| t.fleet_key.as_deref())
                         .unwrap_or(topic)
                 });
-                let entry = match m.history {
-                    true => Some(&m.id),
-                    false => m.copy_of.as_ref(),
-                };
-                let same = m.same.iter().flatten();
-                let same = same.take(if entry.is_none() { usize::MAX } else { 0 });
-                let entry = entry.map(|id| format!("#{id}"));
-                same.cloned()
-                    .chain(entry)
-                    .map(move |key| vendetta_app_wire::known_key(conversation, &key))
+                let turn = m.format == wire::TextFormat::Progress;
+                let entries = m.history.then_some(m.id.as_str());
+                let entries: Vec<&str> = entries.into_iter().chain(m.copies.ids()).collect();
+                let live = entries.is_empty() || turn && !m.history;
+                // One a reply shows says nothing of the prompt before it.
+                let shown = !m.history && m.from == Sender::Agent;
+                let shown = if shown { "+" } else { "" };
+                let entries = entries.into_iter().map(|id| format!("#{id}{shown}"));
+                let mark = if turn { "+" } else { "" };
+                let same = m.same.iter().flatten().filter(|_| live);
+                let same = same.map(|key| format!("{key}@{}{mark}", m.ts));
+                entries
+                    .chain(same)
+                    .map(|key| vendetta_app_wire::known_key(conversation, &key))
+                    .collect::<Vec<_>>()
             })
             .take(limit)
             .collect()
@@ -727,11 +734,15 @@ fn settle_copies(list: &mut [Message], batch: &mut [Message]) -> HashSet<String>
             && !message.copies.has(entry)
         {
             let same = message.same.clone().unwrap_or_default();
-            // A turn stands for more than its last.
+            // A turn stands for more than its last; the server knows an owner's better.
+            if message.from == Sender::Owner {
+                message.copies = Copies::default();
+            }
             message.copies.add(&same, entry);
         }
     }
-    let live = |m: &Message| !m.history && !m.is_hidden();
+    // One that was refused is in no transcript.
+    let live = |m: &Message| !m.history && !m.is_hidden() && m.delivery != Some(Delivery::Rejected);
     let mut lives: Vec<(bool, usize)> = Vec::new();
     // Without an entry to judge, what is held live has no part in it.
     let entries = batch.iter().any(|m| m.history);

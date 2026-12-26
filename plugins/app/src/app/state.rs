@@ -465,7 +465,8 @@ impl State {
             let lacking = messages.filter(|message| !overlap.holds(message));
             sent.extend(lacking.map(|message| {
                 let new = !overlap.any() && apart(message);
-                if !(new || overlap.joined && (overlap.again(message) || apart(message))) {
+                let trusted = overlap.joined || overlap.exact;
+                if !(new || overlap.again(message) || trusted && apart(message)) {
                     return Cow::Borrowed(message);
                 }
                 let mut message = message.clone();

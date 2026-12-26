@@ -12,6 +12,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vendetta_app_wire as wire;
 
+/// Whether nothing said before `m` is missing where it is held: a reply comes as it is said,
+/// maybe before the prompt it answers.
+fn settles(m: &Message) -> bool {
+    sent(m) && (m.history || m.from == Sender::Owner)
+}
+
 impl Chat {
     pub(super) fn apply_snapshot(&mut self, frame: &Value) -> Vec<Effect> {
         let (Some(epoch), Some(seq)) = (text(frame, "epoch"), seq_of(frame)) else {
@@ -142,16 +148,26 @@ impl Chat {
             .filter(|(k, _)| older.contains(*k))
             .map(|(k, (at, id))| (k.to_owned(), at, id.to_owned()))
             .collect();
-        // Nor where the oldest it carries is held here already.
-        let held = |(k, _, id): &&(String, u64, String)| self.find(Some(k), id).is_some();
-        let held: BTreeSet<String> = oldest.iter().filter(held).map(|o| o.0.clone()).collect();
+        // Nor where one it carries is held here already.
+        let held = self.settled_in(&messages);
         // Chats the server holds nothing more of have no gap left to fill; of one whose
         // history it has yet to read, it can't say.
         let topics = &self.state.topics;
-        let unread = |k: &String| topics.get(k).is_some_and(|topic| topic.history.is_some());
         self.state
             .gaps
-            .retain(|k, _| older.contains(k) || unread(k));
+            .retain(|k, _| older.contains(k) || unread(topics, k));
+        let gaps = &self.state.gaps;
+        self.state.gap_ends.retain(|k, _| gaps.contains_key(k));
+        // Of a chat whose history the server has yet to read, what it said before holds.
+        let topics = &self.state.topics;
+        let mut older = older;
+        older.extend(
+            self.state
+                .older
+                .iter()
+                .filter(|k| unread(topics, k))
+                .cloned(),
+        );
         self.state.older = older;
         self.state.list = read_list(frame.get("list"));
         self.changes.list = true;
@@ -183,8 +199,8 @@ impl Chat {
         self.upsert_all(messages);
         for (k, at, id) in oldest {
             self.reach(&k, at, id.clone());
-            if !joined.contains(&k) && !held.contains(&k) && !self.shows_live(&k, &id) {
-                self.note_gap(&k, at);
+            if !joined.contains(&k) && !held.contains(&k) {
+                self.note_gap(&k, at, id);
             }
         }
         self.settle_waiting(&waiting, &unsaid);
@@ -248,27 +264,73 @@ impl Chat {
         }
     }
 
-    /// Whether a live message of chat `k` shows the transcript's entry `id`.
-    fn shows_live(&self, k: &str, id: &str) -> bool {
-        self.list(k).iter().any(|m| m.copies.has(id))
+    /// The chats of `messages` of which one is held here that nothing before is missing of.
+    fn settled_in(&self, messages: &[Message]) -> BTreeSet<String> {
+        let mut settled = BTreeSet::new();
+        for m in messages {
+            let k = key(m.topic.as_deref());
+            let holds = |held: &Message| held.id == m.id || held.copies.has(&m.id);
+            let mut held = self.list(&k).iter().filter(|held| settles(held));
+            if !settled.contains(&k) && held.any(holds) {
+                settled.insert(k);
+            }
+        }
+        settled
     }
 
     /// The server brings chat `k`'s messages from `oldest` on, and it goes on before them: what
     /// came between those and the ones held here is missing.
-    fn note_gap(&mut self, k: &str, oldest: u64) {
+    fn note_gap(&mut self, k: &str, oldest: u64, id: String) {
         let held = self.state.messages.get(k).into_iter().flatten();
-        let before = held.filter(|m| sent(m)).map(sort_key);
-        if let Some(held) = before.filter(|at| *at < oldest).max() {
+        let mut before = held.filter(|m| sent(m) && sort_key(m) < oldest).peekable();
+        if before.peek().is_some() {
+            let held = before.filter(|m| settles(m)).map(sort_key).max();
+            let held = held.unwrap_or(0);
             let boundary = self.state.gaps.get(k).map_or(held, |&at| at.min(held));
             self.state.gaps.insert(k.to_owned(), boundary);
+            self.state.gap_ends.insert(k.to_owned(), (oldest, id));
         }
+    }
+
+    fn close_gap(&mut self, k: &str) {
+        self.state.gaps.remove(k);
+        self.state.gap_ends.remove(k);
+    }
+
+    /// The message to ask before for what is missing of chat `k` after `boundary`.
+    fn gap_end(&self, k: &str, boundary: u64) -> Option<String> {
+        let end = self.state.gap_ends.get(k).map(|(_, id)| id.clone());
+        end.or_else(|| self.frontier(k, boundary))
     }
 
     /// A chat's transcript history as the server read it, without what it knows is held here;
     /// what it says is missing before it is asked for.
     fn apply_history(&mut self, frame: &Value) -> Vec<Effect> {
         let is = |field: &str| frame.get(field) == Some(&Value::Bool(true));
-        let messages = messages_of(frame.get("messages"));
+        let mut messages = messages_of(frame.get("messages"));
+        let mut paged = false;
+        if is("between")
+            && let Some(first) = messages.first()
+        {
+            // The server holds others between these: what goes before what is held, or in a
+            // gap, comes by pages, whole.
+            let k = key(first.topic.as_deref());
+            if self.state.older.contains(&k) {
+                paged = true;
+                // One on its way may be from before these.
+                if self.state.fetching.contains(&k) {
+                    self.state.refetch.insert(k.clone());
+                }
+                let start = self.frontier(&k, 0).and_then(|id| id.parse().ok());
+                let gap = self.state.gaps.get(&k).copied();
+                let end = gap.and_then(|gap| self.gap_end(&k, gap)?.parse::<u64>().ok());
+                messages.retain(|m| {
+                    let at = sort_key(m);
+                    let missing = gap.zip(end).is_some_and(|(gap, end)| at > gap && at < end);
+                    start.is_none_or(|start: u64| at > start) && !missing
+                });
+            }
+        }
         let first = messages.iter().min_by_key(|m| sort_key(m));
         let Some(first) = first.filter(|_| is("catch_up")) else {
             self.upsert_all(messages);
@@ -279,16 +341,17 @@ impl Chat {
             sort_key(first),
             first.id.clone(),
         );
-        let held = self.find(Some(&k), &id).is_some();
+        let held = !self.settled_in(&messages).is_empty();
         self.upsert_all(messages);
         self.reach(&k, at, id.clone());
-        if !is("older") {
-            self.state.gaps.remove(&k);
+        if paged {
+            // Its pages say what is left.
+        } else if !is("older") {
+            self.close_gap(&k);
         } else {
             self.state.older.insert(k.clone());
-            // One that begins with what is held here misses nothing before it.
-            if !is("joined") && !held && !self.shows_live(&k, &id) {
-                self.note_gap(&k, at);
+            if !is("joined") && !held {
+                self.note_gap(&k, at, id);
             }
         }
         match self.state.gaps.get(&k) {
@@ -300,6 +363,7 @@ impl Chat {
     /// A new connection: no page asked for on the last one comes, so those chats
     /// no longer load, which changes what they draw above their messages.
     pub(super) fn forget_requests(&mut self) {
+        self.state.refetch.clear();
         for k in std::mem::take(&mut self.state.fetching) {
             self.changes.chat(&k).reordered = true;
         }
@@ -310,8 +374,8 @@ impl Chat {
         if self.state.fetching.contains(k) {
             return vec![];
         }
-        let Some(before) = self.frontier(k, boundary) else {
-            self.state.gaps.remove(k);
+        let Some(before) = self.gap_end(k, boundary) else {
+            self.close_gap(k);
             return vec![];
         };
         self.state.fetching.insert(k.to_owned());
@@ -329,6 +393,12 @@ impl Chat {
             return vec![];
         };
         let k = key(result.topic.as_deref());
+        if self.state.refetch.remove(&k) {
+            return vec![Effect::Older {
+                topic: result.topic,
+                before: result.before,
+            }];
+        }
         self.state.fetching.remove(&k);
         let messages: Vec<Message> = frame
             .get("messages")
@@ -345,21 +415,27 @@ impl Chat {
         // The flags change what the chat draws above its messages.
         self.changes.chat(&k).reordered = true;
         self.upsert_all(messages);
-        if let Some((at, id)) = first {
+        if let Some((at, id)) = first.clone() {
             self.reach(&k, at, id);
         }
-        if !result.more {
+        if result.more {
+            self.state.older.insert(k.clone());
+        } else {
             self.state.older.remove(&k);
-            self.state.gaps.remove(&k);
-            return vec![];
         }
-        self.state.older.insert(k.clone());
         let Some(&boundary) = self.state.gaps.get(&k) else {
             return vec![];
         };
-        if oldest.is_none_or(|oldest| oldest <= boundary) {
-            self.state.gaps.remove(&k);
-            return vec![];
+        // One asked for before the gap was there says nothing of it.
+        let end = self.state.gap_ends.get(&k);
+        if end.is_none_or(|(_, end)| *end == result.before) {
+            if !result.more || oldest.is_none_or(|oldest| oldest <= boundary) {
+                self.close_gap(&k);
+                return vec![];
+            }
+            self.state
+                .gap_ends
+                .extend(first.map(|first| (k.clone(), first)));
         }
         self.fill_gap(&k, boundary)
     }
@@ -711,6 +787,11 @@ impl Chat {
             }
         }
     }
+}
+
+/// Whether the server has yet to read chat `k`'s history.
+fn unread(topics: &BTreeMap<String, Topic>, k: &str) -> bool {
+    topics.get(k).is_some_and(|topic| topic.history.is_some())
 }
 
 /// The owner's message waits for its agent.

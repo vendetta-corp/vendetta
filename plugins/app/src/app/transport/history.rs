@@ -23,13 +23,7 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     let sends: Vec<[String; 2]> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
-        // One cancelled or dropped is in no turn.
-        .filter(|shown| {
-            !matches!(
-                shown.receipt,
-                Some(wire::Receipt::Cancelled | wire::Receipt::Dropped)
-            )
-        })
+        .filter(|shown| crate::app::histories::in_a_turn(shown))
         .map(|shown| match (shown.kind, &shown.transcript) {
             (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
             _ => crate::app_wire::as_sent(shown.text.trim()),
@@ -332,6 +326,10 @@ impl App {
         entries: &[crate::HistoryEntry],
         mut media: HashMap<usize, Vec<wire::BlobRef>>,
     ) -> Vec<wire::Message> {
+        let ids = entries
+            .iter()
+            .map(|entry| history_id(entry.ts_ms, entry.key));
+        let judged = state.judge_again(topic, &ids.collect());
         let shown = state.shown_ids(topic);
         let entries = entries.iter().enumerate();
         let messages = entries
@@ -342,6 +340,7 @@ impl App {
             })
             .collect();
         let messages = state.unpaired(topic, messages);
+        state.judged(topic, judged);
         let held = state.messages.get(topic);
         let joined = |message: &wire::Message| {
             message.from == Sender::Owner
@@ -381,6 +380,7 @@ impl App {
         // One frame for the whole backfill, so clients add it at once
         // instead of scrolling through it message by message.
         if !batch.is_empty() {
+            let between = state.between(&topic, &batch);
             for message in &batch {
                 state.push_quiet(message.clone());
             }
@@ -395,6 +395,9 @@ impl App {
             let mut event = json!({"type": "messages", "messages": sent});
             if catch_up {
                 event["catch_up"] = json!(true);
+                if between {
+                    event["between"] = json!(true);
+                }
                 if topic.as_deref().is_some_and(|topic| state.goes_on(topic)) {
                     event["older"] = json!(true);
                 }

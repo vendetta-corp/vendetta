@@ -135,8 +135,9 @@ struct Fleet {
     chats: Vec<Chat>,
     /// Reads of these fail with this.
     fails: HashMap<usize, &'static str>,
-    /// Calls that name this worker's chats never answer while it is set.
+    /// Calls that name this worker's chats have no answer while it is set, for `bound`.
     hung: Arc<AtomicBool>,
+    bound: Duration,
     /// No harness is listed.
     unlisted: bool,
 }
@@ -147,6 +148,7 @@ impl Fleet {
             chats,
             fails: HashMap::new(),
             hung: Arc::default(),
+            bound: Duration::from_secs(3600),
             unlisted: false,
         }))
     }
@@ -164,10 +166,13 @@ impl Fleet {
                 let entries: Vec<Value> = match params["conversation_key"].as_str() {
                     Some(key) => {
                         let chat = named(key).cloned();
-                        let hung = held.hung.clone();
+                        let (hung, until) = (held.hung.clone(), Instant::now() + held.bound);
                         drop(held);
                         if chat.as_ref().is_some_and(|chat| chat.worker.is_some()) {
                             while hung.load(Ordering::Acquire) {
+                                if Instant::now() > until {
+                                    return Reply::Err("worker_unreachable: no answer".into());
+                                }
                                 thread::sleep(Duration::from_millis(10));
                             }
                         }
@@ -199,13 +204,20 @@ impl Fleet {
                     .iter()
                     .find(|chat| id == format!("agent-{}", chat.number))
                     .unwrap();
-                let messages = params["cursor"]
+                let mut messages = params["cursor"]
                     .as_str()
                     .map(|cursor| chat.replies(cursor))
                     .unwrap_or_default();
+                // As many as one answer brings.
+                let more = messages.len() > 64;
+                messages.truncate(64);
+                let read = match messages.last() {
+                    Some(last) if more => last["record"]["key"].as_u64().unwrap() + 1,
+                    _ => chat.turns.len() as u64,
+                };
                 ok(
-                    json!({"id": id, "cursor": format!("c{}", chat.turns.len()), "supported": true,
-                       "has_more": false, "reset": false, "untrusted": true, "messages": messages}),
+                    json!({"id": id, "cursor": format!("c{read}"), "supported": true,
+                       "has_more": more, "reset": false, "untrusted": true, "messages": messages}),
                 )
             }
             "send_message" => {
@@ -270,6 +282,7 @@ fn restarted(
     let first = Fleet::new(vec![Chat {
         live: true,
         worker: None,
+        turns: vec![turn(chats[0].number, 0)],
         ..chats[0].clone()
     }]);
     let _worker = serve(&folder, &first);
@@ -848,6 +861,435 @@ fn a_chat_whose_harness_is_not_listed_yet_stays_unread() {
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
     });
+}
+
+/// An app as its kit keeps it: online over one connection at a time, asking for what the kit
+/// says to ask for.
+struct Phone {
+    name: &'static str,
+    chat: vendetta_kit::chat::Chat,
+    socket: Option<Client>,
+    asked: usize,
+    /// What it was told and asked, for a walk that fails.
+    trace: Vec<String>,
+}
+
+impl Phone {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            chat: vendetta_kit::chat::Chat::new(),
+            socket: None,
+            asked: 0,
+            trace: Vec::new(),
+        }
+    }
+
+    fn connect(&mut self, app: &Restarted) {
+        let state = &self.chat.state;
+        let (epoch, cursor) = (state.epoch.clone(), state.seq.to_string());
+        let known = self.chat.known_keys(vendetta_kit::chat::KNOWN_KEYS);
+        let mut socket = connect(&app.plugin.fixture);
+        write(
+            &mut socket,
+            json!({"type": "hello", "token": app.token, "epoch": epoch, "cursor": cursor,
+                   "known": known}),
+        );
+        let first = next(&mut socket);
+        assert!(["snapshot", "welcome"].contains(&first["type"].as_str().unwrap()));
+        self.socket = Some(socket);
+        for chat in app.topics.values() {
+            self.trace.push(format!("{chat} connects"));
+        }
+        self.take(&first);
+    }
+
+    fn leave(&mut self) {
+        self.socket = None;
+    }
+
+    fn send(&mut self, frame: Value) {
+        if let Some(socket) = &mut self.socket {
+            write(socket, frame);
+        }
+    }
+
+    fn note(&mut self, frame: &Value) {
+        if frame["type"] == "outcome" {
+            let chat = frame["topic"].as_str().unwrap_or_default();
+            self.trace.push(format!("{chat} {frame}"));
+        }
+        if frame["type"] == "topic" {
+            let (topic, history) = (&frame["topic"], &frame["topic"]["history"]);
+            let chat = topic["id"].as_str().unwrap_or_default();
+            self.trace
+                .push(format!("{chat} is {} history {history}", topic["state"]));
+        }
+        let mut chats: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let lone = [frame["message"].clone()];
+        let messages = frame["messages"]
+            .as_array()
+            .map_or(&lone[..], Vec::as_slice);
+        for message in messages.iter().filter(|message| message.is_object()) {
+            let told = chats.entry(message["topic"].as_str().unwrap_or_default());
+            told.or_default()
+                .push(message["text"].as_str().unwrap_or_default());
+            if message["from"] == "owner" && message["history"].is_null() {
+                let chat = message["topic"].as_str().unwrap_or_default();
+                let told = format!(
+                    "{chat} live {} {} {}",
+                    message["id"], message["text"], message["outcome"]
+                );
+                self.trace.push(told);
+            }
+        }
+        let flags = ["catch_up", "between", "older", "joined", "more", "before"];
+        let flags: Vec<String> = flags
+            .iter()
+            .filter(|flag| !frame[*flag].is_null())
+            .map(|flag| format!("{flag}={}", frame[*flag]))
+            .collect();
+        for (chat, told) in chats {
+            self.trace.push(format!(
+                "{chat} {} {} of {}, {:?} to {:?}",
+                frame["type"],
+                flags.join(" "),
+                told.len(),
+                told.first(),
+                told.last()
+            ));
+        }
+    }
+
+    fn take(&mut self, frame: &Value) {
+        use vendetta_kit::chat::Effect;
+        self.note(frame);
+        for effect in self.chat.apply(frame) {
+            match effect {
+                Effect::Older { topic, before } => self.older(topic, before),
+                Effect::GetMessage { topic, id } => {
+                    self.send(json!({"type": "get_message", "topic": topic, "id": id}));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn older(&mut self, topic: Option<String>, before: String) {
+        self.asked += 1;
+        let request = format!("older-{}", self.asked);
+        let chat = topic.as_deref().unwrap_or_default();
+        self.trace.push(format!("{chat} asks before {before}"));
+        self.send(json!({"type": "older", "request": request, "topic": topic, "before": before}));
+    }
+
+    /// Applies what has come.
+    fn settle(&mut self) {
+        let Some(socket) = &mut self.socket else {
+            return;
+        };
+        for frame in settled(socket) {
+            self.take(&frame);
+        }
+    }
+
+    fn open(&mut self, topic: &str) {
+        self.send(json!({"type": "presence", "foreground": true, "topic": topic}));
+    }
+
+    /// The owner writes `text` in a chat.
+    fn write(&mut self, topic: &str, id: &str, text: &str) {
+        let outgoing = json!({"topic": topic, "ts": crate::app_devices::now_ms(), "text": text});
+        self.chat.add_outgoing(id, &outgoing);
+        self.send(json!({"type": "send", "client_id": id, "topic": topic, "text": text}));
+    }
+
+    /// What a chat shows of its conversation, oldest first; not what the app itself says.
+    fn shows(&self, topic: &str) -> Vec<(bool, String)> {
+        let messages = self.chat.list(topic).iter();
+        messages
+            .filter(|message| !message.text.starts_with("Agent resumed") && !refused(message))
+            .map(|message| (message.from == wire::Sender::Owner, message.text.clone()))
+            .collect()
+    }
+}
+
+fn refused(message: &vendetta_kit::models::Message) -> bool {
+    use vendetta_kit::models::Delivery;
+    matches!(
+        message.delivery,
+        Some(Delivery::Rejected | Delivery::Failed)
+    )
+}
+
+impl Restarted {
+    /// What the server holds of a chat, for a walk that fails.
+    fn held(&self, chat: usize) -> String {
+        let state = self.plugin.fixture.hub.lock();
+        let messages = state.messages.get(&Some(self.topics[&chat].clone()));
+        let messages = messages.into_iter().flatten().map(|message| {
+            let kind = if message.history { "entry" } else { "live" };
+            let of = message.copy_of.as_deref().unwrap_or_default();
+            format!("{kind} {} {:?} {of}", message.id, message.text)
+        });
+        messages.collect::<Vec<_>>().join("; ")
+    }
+}
+
+/// Numbers that look random, the same for a seed.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.roll(of.len())]
+    }
+}
+
+/// Texts sorted, to compare how often each is there.
+fn counted(mut texts: Vec<(bool, String)>) -> Vec<(bool, String)> {
+    texts.sort();
+    texts
+}
+
+/// One walk: `steps` random events, then calm, and every app has every message exactly once.
+fn walk(seed: u64, steps: usize) {
+    let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut log: Vec<String> = Vec::new();
+    let mut all = chats(4, 3, 0);
+    for chat in &mut all {
+        // Some longer than a page, some than what a chat keeps in memory; much of it repeats.
+        let length = dice.pick(&[0, 3, 25, 70, 130]);
+        for at in 0..length {
+            let mut turn = turn(chat.number, at);
+            turn.text = match dice.roll(3) {
+                0 => dice.pick(&["continue", "yes", "Done."]).into(),
+                _ => format!("Chat {} message {at}", chat.number),
+            };
+            chat.turns.push(turn);
+        }
+    }
+    all[1].worker = Some(WORKER);
+    all[5].worker = Some(WORKER);
+    let count = all.len();
+    let fleet = Fleet::new(all);
+    fleet.lock().unwrap().bound = Duration::from_millis(200);
+    let hung = fleet.lock().unwrap().hung.clone();
+    let now = crate::app_devices::now_ms();
+    let recent = dice.roll(2) == 0;
+    let mut app = restarted(&fleet, &[2], |chat| {
+        if recent && chat < 2 {
+            now - 60_000
+        } else {
+            now - 30 * DAY
+        }
+    });
+    let mut phones = [Phone::new("kept"), Phone::new("often away")];
+    phones[0].connect(&app);
+    let mut said = 0;
+    for step in 0..steps {
+        let chat = dice.roll(count);
+        let topic = app.topics[&chat].clone();
+        let event = dice.roll(15);
+        log.push(format!("{step}: event {event} chat {chat}"));
+        match event {
+            // A turn typed in the terminal, of an agent running or resumed and left.
+            0..=2 => {
+                let mut fleet = fleet.lock().unwrap();
+                // Once in a while more than one page brings.
+                let turns = [1, 2, 1, 2, 1, 2, 45][dice.roll(7)];
+                for _ in 0..turns {
+                    said += 1;
+                    let text = match dice.roll(3) {
+                        0 => "continue".to_owned(),
+                        _ => format!("Asked {said}"),
+                    };
+                    fleet.chats[chat].say(true, &text);
+                    let text = match dice.roll(3) {
+                        0 => "Done.".to_owned(),
+                        _ => format!("Answered {said}"),
+                    };
+                    fleet.chats[chat].say(false, &text);
+                }
+                drop(fleet);
+                app.worker.emit("agents");
+                app.worker.emit("history");
+                app.worker.emit("transcripts");
+            }
+            // One written in an app.
+            3 => {
+                let live = fleet.lock().unwrap().chats[chat].live;
+                let phone = &mut phones[0];
+                phone.settle();
+                if live && phone.socket.is_some() && !hung.load(Ordering::Acquire) {
+                    said += 1;
+                    let text = match dice.roll(2) {
+                        0 => "continue".to_owned(),
+                        _ => format!("Asked {said}"),
+                    };
+                    let turns = || fleet.lock().unwrap().chats[chat].turns.len();
+                    let before = turns();
+                    let id = format!("c{said}");
+                    phone.write(&topic, &id, &text);
+                    // Refused, as the agent just ended or is another now, it is no message.
+                    let taken = wait_for("the agent has the prompt", || {
+                        phone.settle();
+                        let refused = phone.chat.find_local(&id).is_some_and(refused);
+                        (turns() > before)
+                            .then_some(true)
+                            .or(refused.then_some(false))
+                    });
+                    if taken {
+                        fleet.lock().unwrap().chats[chat].say(false, "Done.");
+                    }
+                    app.worker.emit("agents");
+                    app.worker.emit("history");
+                }
+            }
+            4 | 12 => app.worker.cut(),
+            5 => {
+                for phone in &mut phones {
+                    phone.leave();
+                }
+                app.plugin = app.plugin.restarted();
+                if dice.roll(3) > 0 {
+                    phones[0].connect(&app);
+                }
+            }
+            6 | 13 => {
+                let phone = &mut phones[usize::from(event == 6)];
+                match phone.socket.is_some() {
+                    true => phone.leave(),
+                    false => phone.connect(&app),
+                }
+            }
+            7 => phones[dice.roll(2)].open(&topic),
+            8 => phones[0].send(json!({"type": "retry_history", "topic": topic})),
+            9 => {
+                let mut fleet = fleet.lock().unwrap();
+                if fleet.fails.remove(&chat).is_none() {
+                    fleet.fails.insert(chat, "Transcript is busy");
+                }
+            }
+            // The other worker hangs, or answers again; its agents are gone and back with it.
+            10 => {
+                hung.fetch_xor(true, Ordering::AcqRel);
+                app.worker.emit("agents");
+                app.worker.emit("history");
+            }
+            // An agent is resumed, or ends.
+            14 => {
+                let mut fleet = fleet.lock().unwrap();
+                let chat = &mut fleet.chats[chat];
+                chat.live = !chat.live;
+                chat.runs += usize::from(chat.live);
+                drop(fleet);
+                app.worker.emit("agents");
+                app.worker.emit("history");
+            }
+            _ => thread::sleep(Duration::from_millis(dice.roll(150) as u64)),
+        }
+        for phone in &mut phones {
+            phone.settle();
+        }
+    }
+    // Calm: everything answers, and each app opens each chat, and scrolls to its start.
+    fleet.lock().unwrap().fails.clear();
+    hung.store(false, Ordering::Release);
+    app.worker.emit("agents");
+    app.worker.emit("history");
+    let mut fresh = Phone::new("new");
+    fresh.connect(&app);
+    for phone in &mut phones {
+        if phone.socket.is_none() {
+            phone.connect(&app);
+        }
+    }
+    let [kept, away] = phones;
+    for mut phone in [kept, away, fresh] {
+        for chat in 0..count {
+            let topic = app.topics[&chat].clone();
+            let truth: Vec<(bool, String)> = {
+                let fleet = fleet.lock().unwrap();
+                let turns = fleet.chats[chat].turns.iter();
+                turns.map(|turn| (turn.owner, turn.text.clone())).collect()
+            };
+            phone.open(&topic);
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                phone.settle();
+                let shows = counted(phone.shows(&topic));
+                let loading = phone.chat.loading_older(Some(&topic));
+                if !loading && shows == counted(truth.clone()) {
+                    break;
+                }
+                // Up to the chat's start: a hole on the way there is never filled.
+                if !loading && let Some(before) = phone.chat.load_older(Some(&topic)) {
+                    phone.older(Some(topic.clone()), before);
+                }
+                if Instant::now() > deadline {
+                    // Which of the chat's messages it lacks, and what it shows too often.
+                    let mut extra = shows.clone();
+                    let mut lacks = Vec::new();
+                    for (at, text) in truth.iter().enumerate().rev() {
+                        match extra.iter().position(|other| other == text) {
+                            Some(found) => drop(extra.remove(found)),
+                            None => lacks.push((at, text)),
+                        }
+                    }
+                    lacks.reverse();
+                    let tail = &truth[truth.len().saturating_sub(20)..];
+                    let shown = phone.shows(&topic);
+                    let shown = &shown[shown.len().saturating_sub(20)..];
+                    panic!(
+                        "HUB {}\nseed {seed}: the {} app shows {} of chat {chat}'s {} messages, \
+                         loading {loading}, older {}, gap {:?}, history {}; lacks {lacks:?}, extra {extra:?}\n\
+                         shows {shown:?}\nof    {tail:?}\n{}\n{}",
+                        app.held(chat),
+                        phone.name,
+                        shows.len(),
+                        truth.len(),
+                        phone.chat.has_older(Some(&topic)),
+                        phone.chat.state.gaps.get(&topic),
+                        app.history(chat),
+                        log.join("\n"),
+                        phone
+                            .trace
+                            .iter()
+                            .filter(|line| line.starts_with(&topic))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// Random orders of lost links, restarts, turns, opens, retries and failures: at the end every
+/// app, one that was there, one often away and a new one, has every message exactly once.
+/// `VENDETTA_WALKS` seeds from `VENDETTA_WALK` on.
+#[test]
+fn every_app_has_every_message_once_whatever_happened() {
+    rest(Duration::from_millis(30));
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe {
+        std::env::set_var("VENDETTA_TEST_HISTORY_RETRY_MS", "20");
+        std::env::set_var("VENDETTA_TEST_ROUTER_READ_MS", "100");
+    }
+    let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
+    let first = number("VENDETTA_WALK", 1);
+    for seed in first..first + number("VENDETTA_WALKS", 6) {
+        walk(seed, 40);
+    }
 }
 
 /// The time to a usable list and to an open chat's newest message, the bytes sent and what

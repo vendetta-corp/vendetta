@@ -246,15 +246,16 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// What is held, each with its chat's conversation (the chat's `fleet_key`, else its id,
     /// empty for the root chat), the newest of each chat before the rest, newest first: the
     /// server sends only the transcript history missing here. A transcript's entry goes by its
-    /// ID, `#ID`, a live message by its content keys.
+    /// ID, `#ID`, a live message by its content keys and time, `KEY@MS`, a running turn's with a `+`.
     public func knownKeys(limit: Int = 8000) -> [String] {
         // Only each message's time and keys are sorted, not whole messages.
         var held: [(newest: Bool, ts: Int64, keys: [String])] = []
         for list in messages.values {
             let newest = list.max { $0.ts < $1.ts }?.id
             for message in list {
-                let keys = message.history == true ? ["#\(message.id)"] : message.same ?? []
-                if keys.isEmpty { continue }
+                let time = "@\(message.ts)\(message.format == .progress ? "+" : "")"
+                let keys = message.history == true ? ["#\(message.id)"] : (message.same ?? []).map { $0 + time }
+                if keys.isEmpty || message.delivery == .rejected { continue }
                 let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
                 held.append((message.id == newest, message.ts, keys.map { "\(conversation)/\($0)" }))
             }

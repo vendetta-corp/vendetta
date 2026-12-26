@@ -51,6 +51,17 @@ impl Worker {
     fn connection(&self, stream: UnixStream, answer: &dyn Fn(&str, &Value) -> Reply) {
         let writer: Writer = Arc::new(Mutex::new(stream.try_clone().unwrap()));
         self.connections.lock().unwrap().push(writer.clone());
+        self.converse(stream, &writer, answer);
+        let mut subscribers = self.subscribers.lock().unwrap();
+        subscribers.retain(|(held, _)| !Arc::ptr_eq(held, &writer));
+    }
+
+    fn converse(
+        &self,
+        stream: UnixStream,
+        writer: &Writer,
+        answer: &dyn Fn(&str, &Value) -> Reply,
+    ) {
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { break };
             let frame: Value = serde_json::from_str(&line).unwrap();
@@ -75,10 +86,6 @@ impl Worker {
                 Reply::Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
                 Reply::Cut => {
                     let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
-                    self.subscribers
-                        .lock()
-                        .unwrap()
-                        .retain(|(held, _)| !Arc::ptr_eq(held, &writer));
                     return;
                 }
             };
@@ -103,7 +110,9 @@ impl Worker {
 
     /// Every connection ends, and comes back as whoever held it opens another.
     pub(super) fn cut(&self) {
+        // A plugin just restarted may have some of its last run's still.
         let subscribed = std::mem::take(&mut *self.subscribers.lock().unwrap()).len();
+        let subscribed = subscribed.min(2);
         for writer in std::mem::take(&mut *self.connections.lock().unwrap()) {
             let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
         }

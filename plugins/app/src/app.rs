@@ -891,7 +891,7 @@ mod command;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
-mod histories;
+pub(crate) mod histories;
 mod known;
 pub(crate) use known::Known;
 mod live_diffs;

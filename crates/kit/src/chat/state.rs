@@ -77,9 +77,15 @@ pub struct State {
     /// here, as the last snapshot or `older_result` said.
     #[serde(default)]
     pub older: BTreeSet<String>,
+    /// Where what came after each gap begins, by its order: its next page goes before it.
+    #[serde(default)]
+    pub gap_ends: BTreeMap<String, (u64, String)>,
     /// Chats with an `older` request on its way on this connection.
     #[serde(skip)]
     pub fetching: BTreeSet<String>,
+    /// Of those, the ones to ask again: the server read older messages meanwhile.
+    #[serde(skip)]
+    pub refetch: BTreeSet<String>,
     /// The oldest message the server brought of a chat, by its order, where the chat doesn't hold it: it
     /// draws nothing of it, or shows it as a live one: the next page goes on from there.
     #[serde(skip)]
