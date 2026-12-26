@@ -1191,14 +1191,20 @@ impl Transport for App {
         &mut self,
         destination: &Destination,
         entries: &[crate::HistoryEntry],
+        goes_on: bool,
     ) -> Result<bool> {
         let oldest = entries.first().map(|entry| {
             let topic = Self::topic_key(destination)?;
             let shown = self.hub.lock().shown_ids(&topic);
             anyhow::Ok(shown.contains(&history::history_id(entry.ts_ms, entry.key).to_string()))
         });
+        let joined = oldest.unwrap_or(Ok(true))?;
+        if goes_on && !joined {
+            // Said first: an app doesn't take these for all there is up to them.
+            self.history_lacking(destination);
+        }
         self.show_entries(destination, entries, false)?;
-        oldest.unwrap_or(Ok(true))
+        Ok(joined)
     }
 
     fn set_record(&mut self, record: Option<vendetta_protocol::relayed::Record>) {

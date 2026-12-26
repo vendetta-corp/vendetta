@@ -2,7 +2,7 @@
 
 use super::Chat;
 use super::state::{
-    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, delivery, key, later, reason,
+    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, delivery, key, later, reason, sent,
     sort_key,
 };
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
@@ -499,11 +499,17 @@ impl Chat {
             {
                 return;
             }
+            let waited = !sent(&list[index]);
             taken(&mut list[index], id);
+            let at = sort_key(&list[index]);
             list.sort_by_key(sort_key);
             let change = self.changes.messages.entry(k.clone()).or_default();
             change.reordered = true;
             change.updated.insert(id.to_owned());
+            let k = k.clone();
+            if waited {
+                self.early_from(k, at);
+            }
             return;
         }
         // In a chat set aside: it shows as taken once a chat claims it.
