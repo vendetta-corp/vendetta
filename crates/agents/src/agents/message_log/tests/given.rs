@@ -1,0 +1,243 @@
+//! Tests for messages given to an agent: which row each is, and what becomes of one with none.
+
+use super::*;
+use crate::agents::message_log::given;
+use std::sync::Mutex;
+use vendetta_harness::native::StoredRow;
+use vendetta_message_log::State;
+
+vendetta_instance::instance_local! {
+    /// What the bridge says when it is asked; none while it does not answer.
+    static TOLD: Mutex<Option<(Vec<StoredRow>, Vec<String>)>> = const { Mutex::new(None) };
+}
+
+fn told(_: &Agent, _: &str) -> Option<Told> {
+    let (rows, dropped) = TOLD.lock().unwrap().clone()?;
+    let fates = dropped.into_iter();
+    Some(Told {
+        fates: fates
+            .map(|id| (id, crate::agents::prompts::Delivery::Dropped))
+            .collect(),
+        rows,
+    })
+}
+
+fn tell(rows: &[(&str, &str, u32)], dropped: &[&str]) {
+    let rows = rows.iter().map(|(id, row, part)| StoredRow {
+        id: (*id).into(),
+        row: (*row).into(),
+        part: *part,
+    });
+    let dropped = dropped.iter().map(|id| (*id).into());
+    *TOLD.lock().unwrap() = Some((rows.collect(), dropped.collect()));
+}
+
+/// A session's agent that runs as long as the test, or has ended.
+fn agent(runs: bool) -> (Agent, String) {
+    let (pid, start) = if runs {
+        let pid = std::process::id();
+        (pid, crate::agents::discovery::process_start(pid))
+    } else {
+        (u32::MAX, "99".into())
+    };
+    let agent = crate::agents::prompts::session_agent("claude", pid, SESSION).unwrap();
+    (agent, start)
+}
+
+impl Desk {
+    fn giving(&self) -> Keeper {
+        let mut keeper = self.keeper();
+        keeper.asks = told;
+        given::open(true);
+        keeper
+    }
+
+    /// A record of a prompt, with the Mod's mark or as someone typed it.
+    fn prompt(&self, id: &str, text: &str, marked: bool) -> Value {
+        let mut record = self.record(id, "user", "", json!(text));
+        record["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
+        record["origin"] = match marked {
+            true => json!({"kind": "plugin", "name": "vendetta", "asUser": true}),
+            false => json!({"kind": "composer"}),
+        };
+        record
+    }
+}
+
+/// Gives the agent `text`, and has the keeper write it: its id.
+fn give(keeper: &mut Keeper, (agent, start): &(Agent, String), text: &str) -> String {
+    // Nobody writes it while this waits: it goes all the same.
+    let id = given::give(agent, start, text).unwrap();
+    keeper.take_given().unwrap();
+    id
+}
+
+/// Every message: its row, part, id, and state.
+fn messages(keeper: &Keeper) -> Vec<(Option<(String, i64)>, Option<String>, State)> {
+    let page = keeper
+        .log
+        .page(&keeper.chats[&key()].id, None, 1000)
+        .unwrap();
+    let rows = page.rows.into_iter().chain(page.waiting);
+    rows.filter(|row| row.kind == Kind::Message)
+        .map(|row| {
+            let source = row.source.map(|source| (source.id, source.part));
+            (source, row.request, row.state.unwrap())
+        })
+        .collect()
+}
+
+fn read(row: &str, part: i64, id: &str) -> (Option<(String, i64)>, Option<String>, State) {
+    (Some((row.into(), part)), Some(id.into()), State::Read)
+}
+
+#[test]
+fn a_message_is_the_row_its_bridge_names_once_the_transcript_has_it() {
+    let desk = Desk::new("log-given");
+    let _entered = desk.instance.enter();
+    desk.write(&desk.turn("one"));
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let one = give(&mut keeper, &agent, "same words");
+    assert_eq!(messages(&keeper), [(None, Some(one.clone()), State::Given)]);
+    // Named, and not in the transcript yet.
+    tell(&[(&one, "row", 0)], &[]);
+    desk.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert_eq!(messages(&keeper).last().unwrap().2, State::Given);
+    desk.write(&[
+        desk.prompt("typed", "same words", false),
+        desk.prompt("row", "same words", true),
+    ]);
+    desk.read(&mut keeper);
+    let all = messages(&keeper);
+    assert_eq!(all[1].0, Some(("typed".into(), 0)));
+    assert_eq!(all[1].1, None);
+    assert_eq!(all[2], read("row", 0, &one));
+    assert!(keeper.given.is_empty());
+}
+
+#[test]
+fn messages_given_as_one_and_joined_to_a_result_each_have_their_own_place() {
+    let desk = Desk::new("log-given-several");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let ids: Vec<String> = ["one", "two", "three"]
+        .iter()
+        .map(|text| give(&mut keeper, &agent, text))
+        .collect();
+    tell(
+        &[
+            (&ids[0], "row", 0),
+            (&ids[1], "row", 1),
+            (&ids[2], "result", 1),
+        ],
+        &[],
+    );
+    let steer = |text: &str| json!({"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")});
+    let result = json!({"type": "tool_result", "tool_use_id": "tool", "content": "ok"});
+    desk.write(&[
+        desk.prompt("row", "one\n\ntwo", true),
+        desk.record(
+            "result",
+            "user",
+            "",
+            json!([result, steer("typed there"), steer("three")]),
+        ),
+    ]);
+    desk.read(&mut keeper);
+    let all = messages(&keeper);
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0], read("row", 0, &ids[0]));
+    assert_eq!(all[1], read("row", 1, &ids[1]));
+    assert_eq!((&all[2].0, &all[2].1), (&Some(("result".into(), 0)), &None));
+    assert_eq!(all[3], read("result", 1, &ids[2]));
+    // The apps draw the first two as one: no difference.
+    let chat = &keeper.chats[&key()].id;
+    assert_eq!(
+        check::compare(&keeper.log, chat, &desk.apps()).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn after_a_crash_the_marked_row_with_its_words_is_the_message_or_it_may_have_arrived() {
+    let desk = Desk::new("log-given-crash");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let ended = agent(false);
+    let [lost, found] = ["lost", "found"].map(|text| give(&mut keeper, &ended, text));
+    // Its bridge named a row the crash kept from the disk, and never the other.
+    keeper.asks = told;
+    tell(&[(&lost, "unwritten", 0)], &[]);
+    drop(keeper);
+    desk.write(&[
+        desk.prompt("typed", "found", false),
+        desk.prompt("another's", "other words", true),
+        desk.prompt("row", "found", true),
+    ]);
+    // The next worker knows them from the log.
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    desk.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    let all = messages(&keeper);
+    assert_eq!(all[..2].iter().filter(|row| row.1.is_some()).count(), 0);
+    assert_eq!(all[2], read("row", 0, &found));
+    assert_eq!(all[3], (None, Some(lost), State::MayHaveArrived));
+    assert!(keeper.given.is_empty());
+    keeper.follow_given().unwrap();
+    assert_eq!(messages(&keeper), all);
+}
+
+#[test]
+fn a_row_waits_for_its_bridges_word_while_the_agent_runs() {
+    let desk = Desk::new("log-given-waits");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let id = give(&mut keeper, &agent(true), "words");
+    desk.write(&[desk.prompt("typed", "words", false)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper), [(None, Some(id.clone()), State::Given)]);
+    // Typed there, it turns out: the message is another row.
+    desk.write(&[desk.prompt("row", "words", true)]);
+    tell(&[(&id, "row", 0)], &[]);
+    desk.read(&mut keeper);
+    // Its own words told both apart, so none waits any more.
+    assert_eq!(messages(&keeper)[1], read("row", 0, &id));
+}
+
+#[test]
+fn a_message_refused_or_dropped_says_so_and_one_passed_by_may_have_arrived() {
+    let desk = Desk::new("log-given-refused");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let [refused, dropped, passed, last] =
+        ["a", "b", "c", "d"].map(|text| give(&mut keeper, &agent, text));
+    given::refused(&agent.0, &refused);
+    keeper.take_given().unwrap();
+    tell(&[(&last, "row", 0)], &[&dropped]);
+    keeper.follow_given().unwrap();
+    desk.write(&[desk.prompt("row", "d", true)]);
+    desk.read(&mut keeper);
+    let state = |id: &String| {
+        let all = messages(&keeper);
+        all.iter().find(|row| row.1.as_ref() == Some(id)).unwrap().2
+    };
+    assert_eq!(state(&refused), State::Refused);
+    assert_eq!(state(&dropped), State::Refused);
+    assert_eq!(state(&passed), State::MayHaveArrived);
+    assert_eq!(state(&last), State::Read);
+}
+
+#[test]
+fn no_log_takes_no_message_and_a_command_is_none() {
+    let desk = Desk::new("log-given-none");
+    let _entered = desk.instance.enter();
+    let (agent, start) = agent(true);
+    assert_eq!(given::give(&agent, &start, "words"), None);
+    given::open(true);
+    assert_eq!(given::give(&agent, &start, "/compact"), None);
+}

@@ -352,11 +352,14 @@ export const register = on => {
   // Observed: the row of the prompt a main-loop turn starts with, before it does.
   // Claude's reminder of a rename Vendetta made carries the same origin and
   // starts no turn: it changes nothing.
-  on('session.append', { door: 'prompt' }, ($, e, next) => {
+  // Stored, it may be a message of Vendetta's: the helper is told which.
+  on('session.append', { door: 'prompt' }, async ($, e, next) => {
     const own = isContinuation(e.origin);
     const continuation = own && continues(e.message.content[0]?.text);
     if (e.agentId === undefined && (continuation || !own)) bridge.approved.row(continuation);
-    return next(e);
+    const result = await next(e);
+    bridge.rowStored(nativeApi($), e, result?.uuid);
+    return result;
   });
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));

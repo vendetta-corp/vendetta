@@ -1,6 +1,6 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
-use crate::agents::prompts::Delivery;
+use crate::agents::{message_log, prompts::Delivery};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -17,6 +17,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
 use vendetta_media::Image;
 use vendetta_protocol::{
@@ -137,6 +138,9 @@ struct Response {
     /// The fates the Mod reported of the prompts it accepted.
     #[serde(default)]
     deliveries: Option<Vec<Fate>>,
+    /// The rows it saw them stored as.
+    #[serde(default)]
+    rows: Vec<StoredRow>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +176,9 @@ enum Operation<'a> {
         require_idle: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         naming: Option<&'a vendetta_harness::native::Naming>,
+        /// The command id to run it under.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<&'a str>,
     },
     Answer {
         question_id: &'a str,
@@ -481,18 +488,28 @@ pub fn send_text(
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
-    let operation = if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let request = has_mod
+        .then(|| message_log::give(agent, process_start, text))
+        .flatten();
+    let operation = if has_mod {
         Operation::Submit {
             text,
             require_idle,
             naming,
+            request: request.as_deref(),
         }
     } else {
         Operation::Text { text }
     };
-    let response = client
-        .exchange(operation)?
-        .context("Native text outcome is unknown")?;
+    let response = client.exchange(operation).inspect_err(|error| {
+        let sent =
+            !rejected(error) && !error.is::<InputBlockReason>() && !error.is::<TerminalOnly>();
+        if let Some(request) = request.as_deref().filter(|_| !sent) {
+            message_log::refused(agent, request);
+        }
+    })?;
+    let response = response.context("Native text outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
         "Native text was not acknowledged"
@@ -508,8 +525,14 @@ pub fn send_text(
     })
 }
 
-/// The fates the Mod reported of the prompts it accepted, newest last.
-pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
+/// What a Mod said became of the prompts it accepted, by command id, newest last.
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    pub(super) fates: Vec<(String, Delivery)>,
+    pub(super) rows: Vec<StoredRow>,
+}
+
+pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     ensure!(
         crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
         "Only a harness with a Mod reports prompt fates"
@@ -518,12 +541,11 @@ pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Deli
     let response = client
         .exchange(Operation::Inspect)?
         .context("Native inspection is unavailable")?;
-    Ok(response
-        .deliveries
-        .unwrap_or_default()
-        .into_iter()
-        .map(|fate| (fate.id, fate.state))
-        .collect())
+    let fates = response.deliveries.unwrap_or_default().into_iter();
+    Ok(Told {
+        fates: fates.map(|fate| (fate.id, fate.state)).collect(),
+        rows: response.rows,
+    })
 }
 
 pub fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> Result<()> {

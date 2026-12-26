@@ -4,6 +4,7 @@ import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
+import { Rows, STEERED, joinedParts } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -61,7 +62,7 @@ const MAX_ARGUMENT_NAME = 64;
 // out as well: how long a command may take, and a flag that is off.
 const unsaid = (tool, name, value) => (tool === 'Bash' && name === 'timeout') ||
   ((tool === 'Bash' || tool === 'Edit') && value === false);
-const steering = text => `The user sent a new message while you were working:\n${text}`;
+const steering = text => STEERED + text;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
 const COMMAND_SOURCES = new Set(['builtin', 'plugin', 'user', 'mcp']);
@@ -542,6 +543,7 @@ export class NativeBridge {
     this.taking = null;
     /** Held prompts sent to Claude and not in yet: it may raise no hook of the Mod's for them. */
     this.sending = new Set();
+    this.rows = new Rows();
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
@@ -1148,6 +1150,16 @@ export class NativeBridge {
     return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
       .catch(() => {}))).then(() => {});
   }
+  // Claude stored these messages as this row, each its `part`. Told once: a lost
+  // word is found again from the row's mark (`agents::message_log`).
+  tellRow(api, row, prompts) {
+    if (!this.socket || !this.session || typeof row !== 'string' || !prompts.length) return;
+    void this.post(api, this.socket, 'row', { v: 1, session_id: this.session, row, prompts }).catch(() => {});
+  }
+  rowStored(api, e, row) {
+    const ids = this.rows.stored(e);
+    if (ids) this.tellRow(api, row, ids.map((id, part) => ({ id, part })));
+  }
   start(api) {
     if (this.enabled) return;
     this.enabled = true;
@@ -1467,9 +1479,11 @@ export class NativeBridge {
     void this.publish(api);
     let status = 'uncertain';
     let submitted = null;
+    const given = this.rows.give([command], command.text);
     try {
       this.approved.leftOver();
       const result = await api.prompt.submit({ text: command.text, asUser: true });
+      if (typeof result?.drop === 'string') this.rows.forget(given);
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
       // Past the helper's deadline its settlement is lost and Claude's own queue
       // held it, accepted as waiting: its fate follows.
@@ -1477,7 +1491,7 @@ export class NativeBridge {
       if (status === 'accepted') this.stopped = false;
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
-    } catch { this.state = 'unknown'; }
+    } catch { this.rows.forget(given); this.state = 'unknown'; }
     if (this.pending === command) this.pending = null;
     if (status === 'rejected' && this.stopped) status = 'stopped';
     await this.settle(api, command, status, socket, status === 'accepted' ? 'read' : undefined);
@@ -1870,6 +1884,7 @@ export class NativeBridge {
     if (!held.length) return next(e);
     const result = await next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(({ text }) => ({ type: 'text', text: steering(text) }))] } });
     void this.delivered(api, held.map(({ id }) => id), 'read');
+    this.tellRow(api, result?.uuid, joinedParts(e.message.content, held));
     return result;
   }
   // Prompts still held when no tool result came (the turn ended, or the mod
@@ -1910,10 +1925,13 @@ export class NativeBridge {
     this.approved.leftOver();
     const sending = this.sending;
     sending.add(prompts);
-    void api.prompt.submit({ text: prompts.map(({ text }) => text).join('\n\n'), asUser: true }).then(
+    const text = prompts.map(prompt => prompt.text).join('\n\n');
+    const given = this.rows.give(prompts, text);
+    void api.prompt.submit({ text, asUser: true }).then(
       result => typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null, () => null)
       .then(async state => {
         sending.delete(prompts);
+        if (state !== 'read') this.rows.forget(given);
         // What came meanwhile: its turn takes it, or it goes now that none comes.
         if (!flushing) await this.flushHeld(api);
         if (flushing && this.flushing === flushing) {

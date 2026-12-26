@@ -362,6 +362,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   const settled = deferred();
   const settles = [];
   const deliveries = [];
+  const rows = [];
   const store = new Map();
   const clockNow = { value: 1_000_000 };
   let queued = null;
@@ -397,6 +398,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
         return polled.promise;
       } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
       else if (url.endsWith('/delivery')) deliveries.push(body);
+      else if (url.endsWith('/row')) rows.push(body);
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
@@ -420,7 +422,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, hooks, invoke, states, settled, settles, deliveries, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, states, settled, settles, deliveries, rows, store, pauses, clockNow, timers, ready,
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -2041,6 +2043,53 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
 });
 
 const held = (n, text) => ({ id: String(n).repeat(32), text });
+const given = { kind: 'plugin', name: 'vendetta', asUser: true };
+const promptRow = (uuid, text, origin = given, rest = {}) =>
+  ({ door: 'prompt', origin, uuid, message: { type: 'user', content: [{ type: 'text', text }] }, ...rest });
+const stores = async (harness, row) => {
+  await harness.invoke('session.append', row, async e => e, { door: 'prompt' });
+  await new Promise(resolve => setImmediate(resolve));
+};
+test('the helper is told which row each message is: one, several given as one, or joined to a result', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    harness.$.prompt.submit = async ({ text }) => ({ text });
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
+    harness.store.set('held', { value: [held(1, 'one'), held(2, 'two')], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    // A rename's reminder, a subagent's row, the same words typed there, and other words are not it.
+    await stores(harness, promptRow('reminder', 'one\n\ntwo', { kind: 'plugin', name: 'vendetta' }));
+    await stores(harness, promptRow('subagent', 'one\n\ntwo', given, { agentId: 'worker' }));
+    await stores(harness, promptRow('typed', 'one\n\ntwo', { kind: 'composer' }));
+    await stores(harness, promptRow('other', 'two', given));
+    assert.deepEqual(harness.rows, []);
+    await stores(harness, promptRow('row', 'one\n\ntwo'));
+    const told = (row, ...prompts) => ({ v: 1, session_id: 'session', row, prompts });
+    const [one, two, three] = [1, 2, 3].map(n => held(n).id);
+    assert.deepEqual(harness.rows, [told('row', { id: one, part: 0 }, { id: two, part: 1 })]);
+    await stores(harness, promptRow('again', 'one\n\ntwo'));
+    assert.equal(harness.rows.length, 1);
+    // Behind a message that joined the same result before it.
+    await harness.invoke('turn.start', { turnId: 'next', text: 'next' }, async () => ({ turnId: 'next' }));
+    harness.store.set('held', { value: [held(3, 'three')], version: 9 });
+    const result = toolRow({ uuid: 'result' });
+    result.message.content.push({ type: 'text', text: steered('typed there') });
+    await append(harness, result);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(harness.rows.slice(1), [told('result', { id: three, part: 1 })]);
+  } finally { await harness.close(); }
+});
+test('a message Claude refused is no row, though its words come again', async () => {
+  const harness = await nativeHookHarness();
+  try {
+    harness.$.prompt.submit = async () => ({ drop: 'refused' });
+    harness.store.set('held', { value: [held(1, 'yes')], version: 1 });
+    await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
+    await stores(harness, promptRow('late', 'yes'));
+    assert.deepEqual(harness.rows, []);
+  } finally { await harness.close(); }
+});
+
 const heldOf = held;
 
 test('a prompt held when Vendetta interrupts a running tool runs right after the turn, not inside the refused result', async () => {

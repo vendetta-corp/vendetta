@@ -448,6 +448,14 @@ impl Plugin for Claude {
         root(value) && value["type"] == "user" && continuation(value)
     }
 
+    fn is_given(&self, value: &Value) -> bool {
+        let origin = &value["origin"];
+        user(value)
+            && origin["kind"] == "plugin"
+            && origin["name"] == "vendetta"
+            && origin["asUser"] == true
+    }
+
     fn checks_links(&self) -> bool {
         true
     }

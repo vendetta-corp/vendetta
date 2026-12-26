@@ -1,0 +1,41 @@
+// Which of Claude's rows each message Vendetta gave it is. Texts are compared here, in memory, and
+// never sent on: the helper gets the messages' ids and the row's.
+
+// As the Mod marks a message that joins a tool result (bridge.js), and as history finds it again
+// there (`steered`, src/lib.rs).
+export const STEERED = 'The user sent a new message while you were working:\n';
+const isSteered = block => block?.type === 'text' && typeof block.text === 'string' && block.text.startsWith(STEERED) &&
+  /^[^<]/.test(block.text.slice(STEERED.length).trim());
+const same = (a, b) => typeof a === 'string' && a.trim() === b.trim();
+
+const MAX_GIVEN = 64;
+
+export class Rows {
+  /** What Claude was given and has not stored, in that order: `{ ids, text, from }`. */
+  given = [];
+  // `from` is where Claude says the row is from: this plugin, or its own prompt (`composer`).
+  give(prompts, text, from = 'plugin') {
+    const entry = { ids: prompts.map(({ id }) => id), text, from };
+    this.given = [...this.given.slice(1 - MAX_GIVEN), entry];
+    return entry;
+  }
+  // Claude refused it: no row is taken for it any more.
+  forget(entry) { this.given = this.given.filter(other => other !== entry); }
+  // The messages a stored row is. A rename's reminder and the owner's own typing match none.
+  stored(e) {
+    if (e.agentId !== undefined) return null;
+    const { origin } = e;
+    if (origin?.kind === 'plugin' && (origin.name !== 'vendetta' || origin.asUser !== true)) return null;
+    const { content } = e.message;
+    const texts = typeof content === 'string' ? [content] : content.map(block => block?.text);
+    const entry = this.given.find(({ text, from }) => from === origin?.kind && texts.some(stored => same(stored, text)));
+    if (entry) this.forget(entry);
+    return entry?.ids ?? null;
+  }
+}
+
+// Which of a tool result's messages the last `count` are: others may have joined it before them.
+export const joinedParts = (content, prompts) => {
+  let part = content.filter(isSteered).length;
+  return prompts.map(({ id, text }) => isSteered({ type: 'text', text: STEERED + text }) ? { id, part: part++ } : null).filter(Boolean);
+};
