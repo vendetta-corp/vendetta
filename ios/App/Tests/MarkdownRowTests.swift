@@ -76,9 +76,10 @@ final class MarkdownRowTests: XCTestCase {
 
     /// The styles and links are the kit's; what it refuses to link, and HTML, is plain text.
     func testRunsKeepTheirStylesAndOnlyAllowedLinks() {
+        let refused = "[js](javascript:alert(1)) [ent](java&#115;cript:x)"
         let value = RenderedMarkdown.inline(
-            "**b** `c` [ok](https://e.x/a) [mail](mailto:a@e.x) [js](javascript:alert(1)) [ent](java&#115;cript:x) <a href=\"https://e.x\">h</a>")
-        XCTAssertTrue(String(value.characters).hasPrefix("b c ok mail js ent <a href="))
+            "**b** `c` [ok](https://e.x/a) [mail](mailto:a@e.x) \(refused) <a href=\"https://e.x\">h</a>")
+        XCTAssertTrue(String(value.characters).hasPrefix("b c ok mail \(refused) <a href="))
         func intent(_ text: String) -> InlinePresentationIntent? {
             value.runs.first { String(value[$0.range].characters) == text }?.inlinePresentationIntent
         }
@@ -90,7 +91,7 @@ final class MarkdownRowTests: XCTestCase {
         }
         let linked = value.runs.filter { $0.link != nil }.map { String(value[$0.range].characters) }
         XCTAssertTrue(linked.contains("ok") && linked.contains("mail"))
-        XCTAssertFalse(linked.contains("js") || linked.contains("ent"))
+        XCTAssertFalse(linked.contains { $0.contains("js") || $0.contains("ent") })
     }
 
     /// What a growing reply costs per update, and opening 60 replies. Set VENDETTA_BENCHMARK=1

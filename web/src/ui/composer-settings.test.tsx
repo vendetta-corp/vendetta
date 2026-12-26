@@ -498,9 +498,9 @@ test("sends a refused message again with its photo", async () => {
 test("vendetta:// links in a reply open this app's screens, as on iOS, and start nothing", async () => {
   const { user } = await openApp("#/topic/t4");
   await mock(`/say?topic=t4&text=${encodeURIComponent("Talk [here](vendetta://voice/t4), see vendetta://topic/t4 or [your tasks](vendetta://tasks).")}`);
-  const reply = () => messages(".message", "Talk here")[0];
+  const reply = () => messages(".message", "Talk [here](vendetta://voice/t4)")[0];
   await waitFor(() => expect(within(reply()).getByRole("link", { name: "vendetta://topic/t4" })).toHaveAttribute("href", "#/topic/t4"));
-  expect(within(reply()).queryByRole("link", { name: "here" })).toBeNull();
+  expect(within(reply()).queryByRole("link", { name: /here/ })).toBeNull();
   await user.click(within(reply()).getByRole("link", { name: "your tasks" }));
   await waitFor(() => expect(location.hash).toBe("#/tasks"));
   expect(await screen.findByRole("heading", { name: "Tasks" })).toBeInTheDocument();
