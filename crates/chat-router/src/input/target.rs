@@ -245,8 +245,8 @@ impl Router {
         {
             return done(self.rejected_input(update, Refusal::LocalReset, &refusal));
         }
-        // Nothing overtakes what this chat sent before it.
-        if self.held_prompts.contains_key(&key)
+        // Nothing overtakes what this chat sent before it, nor its /stop.
+        if (self.held_prompts.contains_key(&key) || self.held_stops.contains_key(&key))
             && message
             && (!root || self.state.topics[index].destination.as_ref() == Some(&update.destination))
             && !second_pass
@@ -260,6 +260,13 @@ impl Router {
             }
             // A dialog left open has its card again.
             self.left_dialogs.remove(&key);
+            if !self.held_prompts.contains_key(&key) {
+                let process = self.state.topics[index].process_key.clone();
+                if self.hold_input(update, &key, &process, "16 messages already wait for the agent. This one was not sent or held; send it again once they went.")? {
+                    self.show_held(update)?;
+                }
+                return Ok(None);
+            }
             return done(self.hold_followup_prompt(update, &key));
         }
         if command == Some("/status")

@@ -311,6 +311,15 @@ pub struct Router {
     /// The message each conversation last tried again after it waited, and how
     /// often in a row since a terminal refused it that then read as free.
     retried: HashMap<String, (i64, u32)>,
+    /// How the message being tried again waited, by conversation, for when it
+    /// has to wait on.
+    waited: Option<(String, waiting::Wait)>,
+    /// The pause after the first try that an agent refused though it read as
+    /// ready; it doubles with each.
+    pub(crate) retry_after: std::time::Duration,
+    /// The message that last restored each conversation whose agent had exited
+    /// by itself while it waited.
+    restored: HashMap<String, i64>,
     /// When each terminal was last read for its card or for what waits on it.
     terminal_read: HashMap<String, std::time::Instant>,
     /// How often that is while nothing waits behind a card, and while a
@@ -322,8 +331,8 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
-    /// How long input waits on a state that passes by itself before a chat
-    /// that marks no message says so.
+    /// How long input waits, for what no card tells of, before a chat that
+    /// marks no message says so.
     pub(crate) passing_wait: std::time::Duration,
     /// Each `/stop` sent while its agent's state was not known, by
     /// conversation: carried out once it is (`waiting.rs`).
@@ -574,6 +583,9 @@ impl Router {
             screen_held: HashSet::new(),
             uncarded: HashMap::new(),
             retried: HashMap::new(),
+            waited: None,
+            retry_after: std::time::Duration::from_secs(1),
+            restored: HashMap::new(),
             terminal_read: HashMap::new(),
             card_every: std::time::Duration::from_secs(5),
             uncarded_every: std::time::Duration::from_secs(1),

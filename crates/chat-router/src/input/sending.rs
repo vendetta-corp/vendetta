@@ -379,7 +379,7 @@ impl Router {
                 && waiting::passing(given)
                 && !self.has(current.provider.as_str(), Capability::ScreenPrompts)
                 && let Some(index) = index
-                && self.hold_passing(index, update, current)?
+                && self.hold_passing(index, update, current, waiting::Block::Reason(given))?
             {
                 return Ok(());
             }

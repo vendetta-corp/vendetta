@@ -223,23 +223,30 @@ impl Router {
             return Ok(None);
         }
         if matches!(current.state, AgentState::Approval | AgentState::Unknown) {
-            let reason = if current.state == AgentState::Approval {
-                Refusal::Approval
+            let (reason, why) = if current.state == AgentState::Approval {
+                (Refusal::Approval, status(current.state))
             } else {
-                Refusal::UnknownState
+                (
+                    Refusal::UnknownState,
+                    "What the agent is doing is not known this moment. Nothing was sent; send it again shortly.",
+                )
             };
-            return done(self.rejected_input(update, reason, status(current.state)));
+            return done(self.rejected_input(update, reason, why));
         }
         if command == Some("/stop") {
-            if current.state != AgentState::Running {
-                // Nothing else drops what a terminal holds in a chat with no
-                // Cancel on its messages.
-                let dropped =
-                    if self.terminal_holds(&key) || self.spoken_pending(&update.destination) {
-                        self.drop_waiting(&key)?
-                    } else {
-                        None
-                    };
+            let running = current.state == AgentState::Running;
+            let waiting = self.held_prompts.get(&key);
+            // Nothing else drops what a terminal holds in a chat with no
+            // Cancel on its messages.
+            let dropped = if waiting.is_some_and(|held| held.wait.stop_drops)
+                || (!running
+                    && (self.terminal_holds(&key) || self.spoken_pending(&update.destination)))
+            {
+                self.drop_waiting(&key)?
+            } else {
+                None
+            };
+            if !running {
                 let idle = "Agent is not running; no interrupt was sent.";
                 return done(self.notice(
                     &update.destination,
@@ -250,10 +257,11 @@ impl Router {
                 let Some(why) = error.downcast_ref().copied() else {
                     return Err(error);
                 };
+                let dropped = dropped.map_or(String::new(), |dropped| format!(" {dropped}"));
                 return done(self.rejected_input(
                     update,
                     Refusal::Worker(why),
-                    &not_interrupted(why),
+                    &format!("{}{dropped}", not_interrupted(why)),
                 ));
             }
             let waits = match self.held_prompts.get(&key).map_or(0, |held| held.len()) {
@@ -270,7 +278,10 @@ impl Router {
             };
             return done(self.notice(
                 &update.destination,
-                &format!("Interrupt sent. This does not approve any terminal prompt.{waits}"),
+                &format!(
+                    "Interrupt sent. This does not approve any terminal prompt.{waits}{}",
+                    dropped.map_or(String::new(), |dropped| format!(" {dropped}"))
+                ),
             ));
         }
         if slash {

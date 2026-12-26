@@ -48,11 +48,7 @@ pub(super) struct HeldPrompt {
     /// Its agent has exited, and its last answer is not known to have arrived:
     /// once that settles, the first restores the conversation.
     pub(super) behind_last_answer: bool,
-    /// What it waits for, as its messages show it.
-    pub(super) why: Option<String>,
-    /// Since when it waits on a state that passes by itself, and whether the
-    /// chat was told; `None` for any other wait.
-    pub(super) passing: Option<(Instant, bool)>,
+    pub(super) wait: waiting::Wait,
 }
 
 impl HeldPrompt {
@@ -627,8 +623,7 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
-                why: None,
-                passing: None,
+                wait: Default::default(),
             },
         );
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
@@ -672,6 +667,9 @@ impl Router {
             }),
         }
         self.save()?;
+        // Tried and held again, it waits on as before.
+        let wait = self.waited.take_if(|(waited, _)| waited == key);
+        let wait = wait.map(|(_, wait)| wait).unwrap_or_default();
         let updates = &mut self
             .held_prompts
             .entry(key.into())
@@ -681,8 +679,7 @@ impl Router {
                 after_exit: false,
                 lost: None,
                 behind_last_answer: false,
-                why: None,
-                passing: None,
+                wait,
             })
             .updates;
         let place = updates.partition_point(|held| held.sequence < update.sequence);
@@ -752,6 +749,9 @@ impl Router {
         }
         let held = self.held_prompts.get_mut(&key).unwrap();
         held.updates.remove(place);
+        if place == 0 {
+            held.wait.next_try = None;
+        }
         let empty = held.updates.is_empty();
         if empty {
             self.held_prompts.remove(&key);
@@ -875,6 +875,9 @@ impl Router {
         if let Some(retried) = self.retried.remove(old) {
             self.retried.insert(key.to_owned(), retried);
         }
+        if let Some(restored) = self.restored.remove(old) {
+            self.restored.insert(key.to_owned(), restored);
+        }
         if self.screen_held.remove(old) {
             self.screen_held.insert(key.to_owned());
         }
@@ -984,15 +987,21 @@ impl Router {
                     AgentState::Idle | AgentState::Input | AgentState::Running
                 )
             {
-                self.say_why(&key, agent)?;
+                self.blocked_again(&key);
+                self.say_why(&key, agent, None)?;
                 continue;
             }
             // Not known to be ready: it waits, and the other chats' go on.
             if let Some(blocked) = self.reading(agent, |router| router.input_block(agent)) {
                 self.active()?;
-                if waiting::passing(blocked) {
-                    self.say_why(&key, agent)?;
-                }
+                self.blocked_again(&key);
+                self.say_why(&key, agent, Some(blocked))?;
+                continue;
+            }
+            // Refused though it read as ready: tried again, less and less often.
+            let next_try = self.held_prompts[&key].wait.next_try;
+            if next_try.is_some_and(|next| Instant::now() < next) {
+                self.say_why(&key, agent, Some(waiting::Block::Reason(None)))?;
                 continue;
             }
             if self.held_prompts[&key].after_exit && agent.stopping_ms.is_some() {
@@ -1027,7 +1036,11 @@ impl Router {
             self.save()?;
             // Reuse every normal input guard and final pre-send readiness check.
             self.retry(&key, &update);
+            let wait = std::mem::take(&mut held.wait);
+            held.wait.stop_drops = wait.stop_drops;
+            self.waited = Some((key.clone(), wait));
             let mut result = self.handle_input(&update, Some(agent));
+            self.waited = None;
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),
                 Err(error) => {
