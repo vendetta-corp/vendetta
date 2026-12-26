@@ -26,9 +26,8 @@ lists those a change needs.
 ## On GitHub
 
 `ci.yml` runs the gate on every pull request and on main, one job per `run.py` group; the job `gate` is
-their result, all a merge waits for, and replaces a run here. After the merge main's run adds the Mac jobs
-and the merge's nightly checks ([nightly.md](nightly.md)); `merged` names a red merge. Rerun a cancelled
-Mac job (no Mac was free). `plan` names what is left. Only main saves caches.
+their result, all a merge waits for, and replaces a run here. The slow checks run after merges
+([nightly.md](nightly.md)). `plan` names what is left. Only main saves caches.
 
 ## Budgets
 

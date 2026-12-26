@@ -9,7 +9,7 @@
     python3 tests/run.py --tier nightly     every mapped check (--all); .github/workflows/nightly.yml runs it on
                                             GitHub's runners in jobs: --hosted --group GROUP --shard K/N
     python3 tests/run.py --tier nightly --after-gate --changed BASE
-                                            what the gate left of them: ci.yml after a merge, nightly.yml for a branch
+                                            what the gate left of them: after-merge.yml, or nightly.yml for a branch
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
     python3 tests/run.py --trend            the last Deploy round against the rounds before it

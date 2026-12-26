@@ -1,5 +1,5 @@
 # Every check in tests/map.toml, nightly, on main; or, with `since` or `paths`, those a change needs and the
-# gate left (run.py --after-gate): after each merge (ci.yml), and by hand for a branch:
+# gate left (run.py --after-gate): after merges (after-merge.yml), and by hand for a branch:
 # `gh workflow run nightly.yml --ref BRANCH -f since=main`. `run.py --tier nightly --hosted`: the integration
 # tests, the web e2e, real harnesses on loopback models, containers, VMs, Kitty under Xvfb and
 # PipeWire, and the whole workspace's Rust tests. Each job runs one group of checks (run.py --group,
@@ -33,10 +33,10 @@ on:
       paths: {type: string, default: ''}
 permissions:
   contents: read
-# One run per branch, and per merge: a group holds one waiting run, so a shared one let each branch's
-# dispatch cancel another branch's waiting run.
+# One run per branch, apart from after-merge.yml's: a group holds one waiting run, so a shared one let each
+# branch's dispatch cancel another branch's waiting run.
 concurrency:
-  group: nightly-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: nightly-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
