@@ -228,3 +228,36 @@ fn a_place_heard_from_just_now_is_not_asked_whether_it_is_there() {
     assert!(calls.iter().any(|(name, _)| name == "read_agent_messages"));
     assert!(calls.iter().all(|(name, _)| name != "process_gone"));
 }
+
+/// A message that waits for its agent, as behind an approval, asks a place that
+/// hangs no more than the rest of the tick does.
+#[test]
+fn a_held_message_waits_for_a_silent_place_without_asking_it() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    harness.lock().agents[3]["state"] = json!("approval");
+    let mut incoming = rich_update(1, chat(&router, "session-172"));
+    incoming.text = Some("Then the next one".into());
+    harness.lock().rich_updates.push(incoming);
+    router.tick().unwrap();
+    assert_eq!(router.held_prompts.len(), 1);
+    harness.lock().agents[3]["state"] = json!("idle");
+    hang(&harness, &mut router);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let from = harness.lock().calls.len();
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(reads(&harness, "sandbox-172", from), 0);
+    assert_eq!(router.held_prompts.len(), 1);
+
+    harness.lock().silent.clear();
+    let process = harness.lock().agents[3]["process_key"].clone();
+    router.silent.alive(process.as_str().unwrap());
+    router.tick().unwrap();
+    assert_eq!(
+        mutations(&harness).last().unwrap().1["text"],
+        "Then the next one"
+    );
+}
