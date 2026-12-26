@@ -81,19 +81,24 @@ const hrefOf = (url: string) => {
 export function places(): Place[] {
   const paired = pairings();
   const own = new Set(paired.flatMap((pairing) => [pairing.key, hrefOf(pairing.server)]));
-  const all = paired.flatMap((pairing): Place[] => {
+  const all = paired.flatMap((pairing): (Place & { rank: number })[] => {
     const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
     const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
     const coordinator = (listed.length > 0 || !!pairing.used?.length) && !paired_worker;
     const name = coordinator ? "Coordinator" : (listed.find((worker) => worker.id === paired_worker)?.name ?? new URL(pairing.server).hostname);
     const now = listed.flatMap(({ id, name, url }): Computer[] => (url ? [{ key: id, name, url }] : []));
-    const computers = coordinator ? [...now, ...(pairing.used ?? []).filter(({ key }) => !now.some((computer) => computer.key === key))] : [];
+    const picked = pairing.used ?? [];
+    const computers = coordinator ? [...now, ...picked.filter(({ key }) => !now.some((computer) => computer.key === key))] : [];
+    // Of two coordinators, a computer is the one's that lists it now; listed by both, the one's it was chosen under.
+    const rank = (key: string) => (now.some((computer) => computer.key === key) ? 2 : 0) + (picked.some((computer) => computer.key === key) ? 1 : 0);
     return [
-      { key: pairing.key, name, url: pairing.server, coordinator, pairing },
-      ...computers.filter(({ key, url }) => !own.has(key) && !own.has(hrefOf(url))).map((computer) => ({ ...computer, coordinator: false, pairing })),
+      { key: pairing.key, name, url: pairing.server, coordinator, pairing, rank: 3 },
+      ...computers.filter(({ key, url }) => !own.has(key) && !own.has(hrefOf(url))).map((computer) => ({ ...computer, coordinator: false, pairing, rank: rank(computer.key) })),
     ];
   });
-  return all.sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
+  const best = new Map<string, Place & { rank: number }>();
+  for (const place of all) if (place.rank > (best.get(place.key)?.rank ?? -1)) best.set(place.key, place);
+  return [...best.values()].map(({ rank: _, ...place }): Place => place).sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
 }
 
 function chosen(): string {
@@ -148,8 +153,8 @@ export function visiting(): boolean {
 export function choose(place?: Place, { hash = "#/", visit = false }: { hash?: string; visit?: boolean } = {}) {
   if (place && place.key !== place.pairing.key) {
     const { key, name, url } = place;
-    const used = (pairing: Pairing) => [...(pairing.used ?? []).filter((computer) => computer.key !== key), { key, name, url }];
-    writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: used(pairing) } : pairing)));
+    const others = (pairing: Pairing) => pairing.used?.filter((computer) => computer.key !== key) ?? [];
+    writeLocal("servers", pairings().map((pairing) => ({ ...pairing, used: [...others(pairing), ...(pairing.key === place.pairing.key ? [{ key, name, url }] : [])] })));
   }
   setChosen(place?.key ?? NEW, visit);
   if (visit) setTab(VISIT, "1");
@@ -219,12 +224,16 @@ export const credentials = {
   clear() {
     if (!apart) return writeLocal("credentials", null);
     dropLocal(named(NEW, ""));
-    const pairing = pairings().find((pairing) => pairing.key === here) ?? pairings().find((pairing) => pairing.used?.some(({ key }) => key === here)) ?? placeHere()?.pairing;
+    tabs()?.removeItem(NEXT);
+    // The one this page's token is of.
+    const pairing = placeHere()?.pairing ?? pairings().find((pairing) => pairing.used?.some(({ key }) => key === here));
     if (!pairing) return;
     const left = pairings().filter((other) => other.key !== pairing.key);
     writeLocal("servers", left);
-    for (const key of [pairing.key, ...(pairing.used ?? []).map(({ key }) => key)]) {
-      if (left.some((other) => other.key === key)) continue;
+    const still = new Set(places().map((place) => place.key));
+    for (const key of new Set([pairing.key, here, ...(pairing.used ?? []).map(({ key }) => key)])) {
+      // Another pairing reaches it too; but this page forgets its own.
+      if (key !== here && still.has(key)) continue;
       dropLocal(named(key, ""));
       // This page's own are open, and emptied as it unpairs.
       if (key !== here) for (const store of STORES) globalThis.indexedDB?.deleteDatabase(`${store}.${key}`);
