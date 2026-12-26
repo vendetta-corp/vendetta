@@ -94,7 +94,8 @@ In the Vendetta app and web client, the page has `window.vendetta`:
   it right in a tap or key handler; it works only within five seconds of one.
   The chat shows what was sent under the page's title, and the page's viewer
   shows your reply as it comes. You get the text after a line naming the page
-  and its file: `Sent from the Vendetta page "TITLE" (/path/to/page.html):`.
+  and its file: `Sent from the Vendetta page "TITLE" (/path/to/page.html):`, or
+  `(page.html in your pages folder):`.
 - `await vendetta.state.load()` gives the page's saved JSON value, or `null`
   before the first save. `await vendetta.state.save(value)` replaces it, up to
   256 KiB. Save on every change; every device sees the same state.

@@ -115,10 +115,11 @@ pub fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// A worker's name names its places to the others (`WORKER`,
-/// `WORKER/SANDBOX`): never `host`, each worker's own, nor with a `/`.
+/// A worker's name names its places (`WORKER`, `WORKER/SANDBOX`) and its pages
+/// (`WORKER~PAGE`) to the others: never `host`, each worker's own, nor with a
+/// `/` or `~`, so each names one worker's.
 pub(crate) fn valid_worker_name(name: &str) -> bool {
-    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains('/')
+    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains(['/', '~'])
 }
 
 fn valid_key(key: &str) -> bool {
@@ -151,7 +152,7 @@ impl Invites {
         if let Some(name) = &name {
             ensure!(
                 valid_worker_name(name),
-                "Not a worker name: {name:?} (not host, no /)"
+                "Not a worker name: {name:?} (not host, no / or ~)"
             );
         }
         // 32 symbols divide 256 evenly, so a byte mask is unbiased.
@@ -270,7 +271,7 @@ impl Invites {
         let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
-            "Not a worker name: {name:?} (not host, no /)"
+            "Not a worker name: {name:?} (not host, no / or ~)"
         );
         ensure!(
             valid_key(&join.identity_pub) && valid_key(&join.seal_pub),
@@ -415,6 +416,18 @@ mod tests {
             build: "b1".into(),
             identity_pub: key(0),
             seal_pub: key(100),
+        }
+    }
+
+    /// So `WORKER/SANDBOX` and `WORKER~PAGE` each name one worker's.
+    #[test]
+    fn a_workers_name_never_holds_what_ends_it_in_the_name_of_its_own() {
+        for name in ["mac", "build box", "a-b"] {
+            assert!(valid_worker_name(name), "{name}");
+        }
+        for name in ["host", "a/b", "a~b", "~", ""] {
+            assert!(!valid_worker_name(name), "{name}");
+            assert!(Invites::default().invite(Some(name.into())).is_err());
         }
     }
 

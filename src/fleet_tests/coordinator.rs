@@ -375,6 +375,30 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
     as_listed_on_a(&read);
     assert_eq!(read["image"]["data"], data.as_str(), "{read}");
+    // A page of B's pages folder, for the owner on A alone.
+    let pages =
+        b.0.instance
+            .run(vendetta_protocol_rt::state_directory)
+            .join("pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("plan.html"), "<title>Plan</title>").unwrap();
+    let page = json!({"page": "plan", "at": "b"});
+    let refused =
+        a.0.as_agent(&caller, "read_page", page.clone())
+            .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    let plan = base64::engine::general_purpose::STANDARD.encode("<title>Plan</title>");
+    assert_eq!(
+        a.owner("read_page", page),
+        json!({"page": "plan", "data": plan})
+    );
+    let missing = a
+        .try_owner("read_page", json!({"page": "no-such", "at": "b"}))
+        .unwrap_err();
+    assert!(
+        format!("{missing:#}").contains("No page no-such"),
+        "{missing:#}"
+    );
     // A linked document on B's disk, read in pieces for the owner on A.
     let doc = project.join("protocol.md");
     let doc_bytes = b"# Fleet Protocol\n";

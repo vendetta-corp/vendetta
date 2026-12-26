@@ -347,6 +347,7 @@ final class PageLinkFixtureTests: XCTestCase {
                 XCTAssertEqual(opened?.blob, out["blob"].string, why)
                 XCTAssertEqual(opened?.title, out["title"].string, why)
                 XCTAssertEqual(opened?.topic, out["topic"].string, why)
+                XCTAssertEqual(opened?.note, out["note"].string, why)
             case "pin":
                 let pins = (input["pins"].array ?? []).map { PagePin(page: $0["page"].string ?? "", title: "", blob: $0["blob"].string ?? "") }
                 let file = input["file_name"].string ?? ""

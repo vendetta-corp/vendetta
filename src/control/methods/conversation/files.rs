@@ -37,6 +37,22 @@ pub(super) fn read_agent_file(
     }
 }
 
+/// `read_page`: a page of the pages folder where this runs. A sandbox's was
+/// asked of it before this (`sandboxes::route`).
+pub(super) fn read_page(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol::rpc::people as wire;
+    if !vendetta_base::settings::sandboxes::inside() {
+        control.require_owner(name)?;
+    }
+    let args: wire::ReadPage = serde_json::from_value(arguments)?;
+    let data = vendetta_people::people::sandboxes::inside::page(&args.page)?;
+    Ok(serde_json::to_value(wire::PageFile {
+        page: args.page,
+        data,
+        copy: false,
+    })?)
+}
+
 pub(super) fn read_agent_file_piece(
     control: &mut Control,
     name: &str,

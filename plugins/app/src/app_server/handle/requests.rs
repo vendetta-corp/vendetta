@@ -333,7 +333,7 @@ pub(super) fn handle_fetch(shared: &Shared, value: &Value) -> Result<Option<Valu
     // A picture the worker drew, named by the SHA-256 of its bytes: any it
     // holds, as every device's rows name them; its bytes never change.
     if crate::app::is_picture(id) {
-        let png = agents::pictures_client(shared)?
+        let png = client(shared)?
             .request_timeout(
                 &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },
                 std::time::Duration::from_secs(10),
@@ -726,12 +726,24 @@ pub(super) fn handle_queue(shared: &Shared, device: &str, value: &Value) -> Resu
 }
 
 pub(super) fn handle_page(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     connection: u64,
     value: &Value,
 ) -> Result<Option<Value>> {
     let page: wire::PageRequest = read_frame(value, "Invalid page request")?;
     let request = short_field(page.request.as_deref(), "Missing request ID")?.to_owned();
+    // Another worker is asked off this connection's thread.
+    if let Some(call) = super::super::fleet_pages::call(shared, &page) {
+        spawn_reply(shared, connection, move |shared| {
+            page_reply(request, call(shared))
+        })?;
+        return Ok(None);
+    }
+    let done = page_request(shared, connection, page.action.as_deref(), &page.args);
+    Ok(Some(page_reply(request, done)))
+}
+
+fn page_reply(request: String, done: Result<Option<Value>>) -> Value {
     let mut reply = wire::PageResult {
         request,
         ok: true,
@@ -739,7 +751,7 @@ pub(super) fn handle_page(
         reason: None,
         message: None,
     };
-    match page_request(shared, connection, page.action.as_deref(), &page.args) {
+    match done {
         Ok(data) => reply.data = data,
         Err(error) => {
             let (reason, message) = explain(&error);
@@ -748,7 +760,7 @@ pub(super) fn handle_page(
             reply.message = Some(message);
         }
     }
-    Ok(Some(wire::tagged("page_result", &reply)))
+    wire::tagged("page_result", &reply)
 }
 
 pub(super) fn handle_action(
@@ -802,7 +814,11 @@ pub(super) fn handle_action(
             action: action.clone(),
         },
     )?;
-    let recorded = (device.to_owned(), request.clone());
+    let recorded = super::Recorded {
+        device: device.to_owned(),
+        id: request.clone(),
+        lane: super::commands::lane(device, kind, &action, args),
+    };
     let answer = command_request(
         shared,
         device,

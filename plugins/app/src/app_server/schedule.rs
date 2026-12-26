@@ -102,14 +102,6 @@ pub(super) fn tasks(shared: &Shared) -> wire::TaskList {
         }
         // A partly unreadable vault is never shown as a shorter list.
         Ok(_) => unavailable("Some personal tasks could not be read"),
-        Err(error) => {
-            if error
-                .downcast_ref::<vendetta_protocol_rt::Uncertain>()
-                .is_some()
-            {
-                *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            }
-            unavailable("Personal tasks are unavailable right now")
-        }
+        Err(_) => unavailable("Personal tasks are unavailable right now"),
     }
 }

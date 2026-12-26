@@ -269,7 +269,7 @@ pub fn update_text(update: &ProgressUpdate) -> String {
 }
 
 /// Every ASCII punctuation character escaped, so item text stays text.
-fn escape_markdown(text: &str) -> String {
+pub(super) fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_ascii_punctuation() {

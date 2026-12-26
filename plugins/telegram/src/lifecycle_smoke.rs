@@ -14,7 +14,7 @@ use vendetta_chat_router::testing::*;
 
 /// The owned worker passes its control socket to the plugin it supervises.
 pub(super) fn owned_backend() -> Backend {
-    Backend::Client(Arc::new(
+    Backend::client(Arc::new(
         vendetta_protocol_rt::Client::from_env(crate::PLUGIN).unwrap(),
     ))
 }

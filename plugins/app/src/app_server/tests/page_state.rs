@@ -220,3 +220,105 @@ fn a_connection_follows_at_most_sixteen_pages() {
     let missing = page(&mut a, "missing", "watch", json!({"blob": blob("gone")}));
     assert!(missing["ok"] == false, "{missing}");
 }
+
+/// A page another worker keeps opens by the fleet's name for it, read there
+/// each time; while that worker cannot be asked, the copy opens and says that
+/// it is one, or the reason is said when there is none. What that worker answers
+/// stands, whatever is kept here.
+#[test]
+fn a_page_of_another_worker_opens_by_name() {
+    limited(|| {
+        let fixture = fixture_with(Some("control.sock"));
+        type Page = std::result::Result<(&'static str, bool), &'static str>;
+        let html = Arc::new(Mutex::new(Page::Ok(("<title>Plan</title>", false))));
+        let calls = {
+            let html = html.clone();
+            fake_control(
+                fixture.directory.join("control.sock"),
+                move |method, params| {
+                    if method != "read_page" {
+                        return Some(Ok(json!({})));
+                    }
+                    use base64::Engine;
+                    Some(match *html.lock().unwrap() {
+                        Ok((html, copy)) => Ok(json!({"page": params["page"], "copy": copy,
+                        "data": base64::engine::general_purpose::STANDARD.encode(html)})),
+                        Err(error) => Err(error.into()),
+                    })
+                },
+            )
+        };
+        let pages = fixture.directory.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join("plan.html"), "<title>Mine</title>").unwrap();
+        {
+            let mut state = fixture.hub.lock();
+            state.pages = pages.clone();
+            state.set_self_worker(Some(wire::TopicWorker {
+                id: "a".into(),
+                name: "desk".into(),
+            }));
+            state.set_worker_names(
+                vec!["a".into(), "b".into()],
+                vec!["desk".into(), "mini".into()],
+            );
+        }
+        let (mut device, _, _) = pair(&fixture);
+        let mut open =
+            |request: &str, name: &str| page(&mut device, request, "open", json!({"page": name}));
+        let opened = open("o1", "mini~plan");
+        assert_eq!(opened["data"]["title"], "Plan", "{opened}");
+        assert_eq!(opened["data"]["copy"], Value::Null, "{opened}");
+        assert_eq!(
+            opened["data"]["blob"]
+                .as_str()
+                .unwrap()
+                .split_once('.')
+                .unwrap()
+                .1,
+            "mini~plan"
+        );
+        *html.lock().unwrap() = Ok(("<title>Plan v2</title>", false));
+        assert_eq!(open("o2", "mini~plan")["data"]["title"], "Plan v2");
+        for (request, silent) in [
+            ("o3", "worker_unreachable: no worker mini is linked"),
+            ("o3b", "worker_uncertain: mini did not answer in time"),
+        ] {
+            *html.lock().unwrap() = Err(silent);
+            let copy = open(request, "mini~plan");
+            assert_eq!(copy["data"]["title"], "Plan v2", "{copy}");
+            assert_eq!(copy["data"]["copy"], true, "{copy}");
+        }
+        *html.lock().unwrap() = Err("No page plan");
+        let gone = open("o3c", "mini~plan");
+        assert_eq!(gone["message"], "No page plan", "{gone}");
+        // The copy mini keeps of its sandbox's, which it cannot reach.
+        *html.lock().unwrap() = Ok(("<title>Theirs</title>", true));
+        let theirs = open("o3d", "mini~box--plan");
+        assert_eq!(theirs["data"]["title"], "Theirs", "{theirs}");
+        assert_eq!(theirs["data"]["copy"], true, "{theirs}");
+        *html.lock().unwrap() = Err("worker_unreachable: no worker mini is linked");
+        let refused = open("o4", "mini~other");
+        assert_eq!(
+            (&refused["ok"], &refused["message"]),
+            (&json!(false), &json!("no worker mini is linked"))
+        );
+        // This worker's own, as it and as the coordinator's app name it.
+        assert_eq!(open("o5", "plan")["data"]["title"], "Mine");
+        let mine = open("o6", "desk~plan");
+        assert_eq!(mine["data"]["title"], "Mine");
+        assert_eq!(mine["data"]["copy"], Value::Null);
+        // Left by a worker no longer in the fleet: nobody has a newer one.
+        std::fs::write(pages.join("gone~plan.html"), "<title>Left</title>").unwrap();
+        assert_eq!(open("o7", "gone~plan")["data"]["copy"], true);
+        let asked: Vec<Value> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "read_page")
+            .map(|(_, params)| params.clone())
+            .collect();
+        assert_eq!(asked.len(), 7, "{asked:?}");
+        assert_eq!(asked[0], json!({"page": "plan", "at": "mini"}));
+    });
+}

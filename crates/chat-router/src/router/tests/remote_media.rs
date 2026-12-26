@@ -229,3 +229,302 @@ fn a_local_agents_reply_images_are_read_here_as_before() {
             .all(|(_, args)| args.get("load_images").is_none())
     );
 }
+
+/// A page an agent on another machine links is read there and attached here under
+/// its worker's name, whichever client its link names; another site's link, one
+/// whose page cannot be read, and an ordinary file's stay as written, in a
+/// folder called `pages` too.
+#[test]
+fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
+    let web = "https://example.com/?page=2";
+    let own = "file:///home/m/.local/state/vendetta/pages";
+    for place in ["worker", "coordinator"] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        fs::create_dir_all(&pages).unwrap();
+        // This machine's own page of that name is never the other's.
+        fs::write(pages.join("plan.html"), "this machine's").unwrap();
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            let relay = if place == "worker" { "desk" } else { "mac" };
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), relay.into()));
+            h.fleet_id = (place == "coordinator").then(|| "57d7de7dc0f986f4".into());
+            h.workers = Some(json!({"workers": [
+                {"id": "57d7de7dc0f986f4", "name": "mac", "state": "linked",
+                 "app_url": "wss://mac.ts.net:8743/v1"}]}));
+            h.worker_pages.insert("plan".into(), b"the plan".to_vec());
+            h.worker_pages.insert("board".into(), b"the board".to_vec());
+            h.batches.insert(
+                Some("baseline".into()),
+                batch(
+                    "next",
+                    &[(
+                        "r1",
+                        &format!(
+                            "[a](https://hub.ts.net/?page=mac~plan) \
+                             [b](https://mac.ts.net:8743/?page=board) \
+                             [c]({own}/plan.html) [d]({own}/no.html) \
+                             [e](https://hub.ts.net/?page=mac~no) [f]({web}) \
+                             [g](file:///home/m/site/pages/plan.html)"
+                        ),
+                    )],
+                    false,
+                ),
+            );
+            h.calls.clear();
+        }
+        router.tick().unwrap();
+        let copy = |page: &str| pages.join(format!("mac~{page}.html"));
+        assert_eq!(fs::read(copy("plan")).unwrap(), b"the plan", "{place}");
+        assert_eq!(fs::read(copy("board")).unwrap(), b"the board", "{place}");
+        assert_eq!(
+            fs::read(pages.join("plan.html")).unwrap(),
+            b"this machine's"
+        );
+        assert_eq!(
+            replies(&harness),
+            [format!(
+                "[a](file://{0}) [b](file://{1}) [c](file://{0}) d \
+                 [e](https://hub.ts.net/?page=mac~no) [f]({web}) \
+                 [g](file:///home/m/site/pages/plan.html)",
+                copy("plan").display(),
+                copy("board").display()
+            )],
+            "{place}"
+        );
+        let asked: Vec<Value> = harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "read_page")
+            .map(|(_, args)| args.clone())
+            .collect();
+        assert_eq!(
+            asked,
+            ["plan", "board", "no"].map(|page| json!({"page": page, "at": "mac"})),
+            "{place}: each page once"
+        );
+    }
+}
+
+/// Pages not handed over in time stay links, which read them again once opened: a
+/// reply waits for one alone, less than its 20 s for all.
+#[test]
+fn pages_not_handed_over_in_time_are_asked_for_again_when_opened() {
+    for (place, sandboxed, name) in [
+        ("worker", false, "mac~"),
+        ("worker", true, "mac~groceries--"),
+        ("local", true, "groceries--"),
+    ] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        router.pages = directory.path().join("pages");
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            h.silent_pages = Some(Vec::new());
+            if sandboxed {
+                h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running",
+                    "pid": 5, "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            }
+            let own = "file:///home/m/.local/state/vendetta/pages";
+            let links = format!("[a]({own}/a.html) [b]({own}/b.html) [c]({own}/c.html)");
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", &links)], false),
+            );
+        }
+        router.tick().unwrap();
+        let shown =
+            ["a", "b", "c"].map(|page| format!("[{page}](https://own.ts.net/?page={name}{page})"));
+        assert_eq!(replies(&harness), [shown.join(" ")], "{place} {sandboxed}");
+        let waits = harness.lock().silent_pages.clone().unwrap();
+        assert_eq!(waits.len(), 1, "{place} {sandboxed}");
+        assert!(waits[0] <= Duration::from_secs(20), "{waits:?}");
+    }
+}
+
+/// The coordinator's link to a page of a worker the agent does not run on stays as
+/// it is: its own worker is never asked for that page, of which it may have a copy.
+#[test]
+fn a_link_to_a_third_workers_page_stays_as_it_is() {
+    let text = "[a](https://hub.ts.net/?page=mini~plan) https://hub.ts.net/?page=mini~plan";
+    for (place, sandboxed) in [("worker", false), ("local", false), ("worker", true)] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        fs::create_dir_all(&pages).unwrap();
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            let relay = if place == "worker" { "desk" } else { "mac" };
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), relay.into()));
+            if sandboxed {
+                h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running",
+                    "pid": 5, "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            }
+            for copy in ["mini~plan", "groceries--mini~plan"] {
+                h.worker_pages.insert(copy.into(), b"old".to_vec());
+            }
+            if place == "local" {
+                fs::write(pages.join("mini~plan.html"), "old").unwrap();
+            }
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", text)], false),
+            );
+        }
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), [text], "{place} {sandboxed}");
+        let asked = |name: &str| {
+            harness
+                .lock()
+                .calls
+                .iter()
+                .any(|(called, _)| called == name)
+        };
+        assert!(!asked("read_page"), "{place} {sandboxed}");
+    }
+}
+
+/// A page of another person's shared sandbox agent is read by the agent's handle,
+/// which reaches that person's worker, from the coordinator's app as well. No name
+/// reaches it, so one not handed over in time keeps its label.
+#[test]
+fn a_shared_agents_page_is_read_by_its_handle() {
+    for (away, silent) in [(true, false), (false, false), (true, true)] {
+        let (directory, harness, mut router) = platform_fixture("idle", false);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        let mut agent = super::sandbox_agents::sandbox_agent("idle", 170);
+        let own = agent["conversation_key"].clone();
+        agent["shared"] = json!({"by": "Ana", "person": "ana", "key": own, "state": "linked"});
+        for field in ["process_key", "conversation_key"] {
+            let key = agent[field].as_str().unwrap();
+            agent[field] = json!(vendetta_protocol::peer_key("ana", key).unwrap());
+        }
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), "mac".into()));
+            h.away_from_worker = away;
+            h.agents = vec![agent];
+            h.sandbox_pages.insert("plan".into(), b"the plan".to_vec());
+            h.silent_pages = silent.then(Vec::new);
+            let link = "[plan](file:///agent/pages/plan.html)";
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", link)], false),
+            );
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        if silent {
+            assert_eq!(replies(&harness), ["plan"]);
+            continue;
+        }
+        let copy = pages.join("ana--groceries--plan.html");
+        let shown = format!("[plan](file://{})", copy.display());
+        assert_eq!(replies(&harness), [shown], "away: {away}");
+        assert_eq!(fs::read(copy).unwrap(), b"the plan", "away: {away}");
+    }
+}
+
+/// Where pages do not attach, another machine's link stays the web's; and in the
+/// app a worker's own page is its file, though its link names the coordinator's.
+#[test]
+fn page_links_stay_on_chat_services_and_name_this_workers_files_in_its_app() {
+    let hub = "[a](https://hub.ts.net/?page=mac~plan)";
+    for (place, shows, own) in [("worker", false, false), ("local", true, true)] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        fs::create_dir_all(&pages).unwrap();
+        fs::write(pages.join("plan.html"), "mine").unwrap();
+        {
+            let mut h = harness.lock();
+            h.shows_pages = shows;
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), "mac".into()));
+            h.worker_pages.insert("plan".into(), b"the plan".to_vec());
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", hub)], false),
+            );
+        }
+        router.tick().unwrap();
+        let shown = if own {
+            format!("[a](file://{})", pages.join("plan.html").display())
+        } else {
+            hub.to_owned()
+        };
+        assert_eq!(replies(&harness), [shown], "{place}");
+        assert!(!pages.join("mac~plan.html").exists(), "{place}");
+    }
+}
+
+/// A sandbox's agent links its own page by its file, and the page of an app its
+/// chat uses, which is its worker's, by the web link the worker gave. It names
+/// no other page of its worker's.
+#[test]
+fn a_sandboxes_pages_and_its_apps_show_on_every_machine() {
+    let text = "[own](file:///agent/pages/plan.html) [app](APP) [not its](OTHER)";
+    for (place, client) in [
+        ("worker", "https://hub.ts.net/?page=mac~"),
+        ("coordinator", "https://hub.ts.net/?page=mac~"),
+        ("local", "https://hub.ts.net/?page=mac~"),
+        ("local", "https://mac.ts.net:8743/?page="),
+    ] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        fs::create_dir_all(&pages).unwrap();
+        let gym = {
+            let mut h = harness.lock();
+            use sha2::Digest;
+            let chat = h.agents[0]["conversation_key"].as_str().unwrap().to_owned();
+            let hash = sha2::Sha256::digest(chat.as_bytes());
+            let gym = format!("gym-{:02x}{:02x}{:02x}", hash[0], hash[1], hash[2]);
+            h.shows_pages = true;
+            h.app_url = Some("wss://mac.ts.net:8743/v1".into());
+            let relay = if place == "worker" { "desk" } else { "mac" };
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), relay.into()));
+            h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running", "pid": 5,
+                "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            for page in [gym.as_str(), "gym-c0ffee"] {
+                h.worker_pages.insert(page.into(), b"the app".to_vec());
+                if place == "local" {
+                    fs::write(pages.join(format!("{page}.html")), "the app").unwrap();
+                }
+            }
+            h.sandbox_pages.insert("plan".into(), b"the plan".to_vec());
+            h.worker_pages
+                .insert("groceries--plan".into(), b"the plan".to_vec());
+            let text = text
+                .replace("APP", &format!("{client}{gym}"))
+                .replace("OTHER", &format!("{client}gym-c0ffee"));
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", &text)], false),
+            );
+            gym
+        };
+        router.tick().unwrap();
+        let at = |page: &str| {
+            let worker = if place == "local" { "" } else { "mac~" };
+            pages.join(format!("{worker}{page}.html"))
+        };
+        let (plan, app) = (at("groceries--plan"), at(&gym));
+        assert_eq!(
+            replies(&harness),
+            [format!(
+                "[own](file://{}) [app](file://{}) not its",
+                plan.display(),
+                app.display()
+            )],
+            "{place} {client}"
+        );
+        assert_eq!(fs::read(plan).unwrap(), b"the plan", "{place}");
+        assert_eq!(fs::read(app).unwrap(), b"the app", "{place}");
+    }
+}

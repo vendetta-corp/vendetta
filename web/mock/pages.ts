@@ -31,10 +31,12 @@ export function handlePage(ws: any, frame: J) {
     }
     case "open": {
       // A page by name, as `?page=` links name it: its current blob, title, and the chat it was sent in.
-      const blobId = typeof args.page === "string" ? pageBlobId(args.page) : undefined;
+      // `away~NAME`: page NAME of a worker out of reach, opened from a copy.
+      const [name, copy] = typeof args.page === "string" && args.page.startsWith("away~") ? [args.page.slice(5), true] : [args.page, undefined];
+      const blobId = typeof name === "string" ? pageBlobId(name) : undefined;
       if (!blobId) return result({ ok: false, message: "No page has that name" });
-      const carrier = messages.findLast((m) => m.topic && topics[m.topic] && m.blobs?.some((b: J) => pageNameOf(b.id) === args.page));
-      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? null } });
+      const carrier = messages.findLast((m) => m.topic && topics[m.topic] && m.blobs?.some((b: J) => pageNameOf(b.id) === name));
+      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? null, copy } });
     }
     case "load": {
       const name = pageNameOf(args.blob);
