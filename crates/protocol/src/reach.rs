@@ -77,6 +77,29 @@ pub const STATE_READS: &[&str] = &[
     "read_agent_todos",
 ];
 
+/// What another person's machine answers of an agent shared from it: everything
+/// but stopping, deleting, and the sandbox's own, which stay with the sharer.
+pub const SHARED: &[&str] = &[
+    "agent_commands",
+    "agent_info",
+    "answer_agent_question",
+    "interrupt_agent",
+    "prepare_agent_messages",
+    "read_agent_file_image",
+    "read_agent_history",
+    "read_agent_messages",
+    "read_agent_page",
+    "read_agent_progress",
+    "read_agent_question",
+    "read_agent_todos",
+    "read_agent_tool",
+    "resume_agent",
+    "screen",
+    "send_image",
+    "send_message",
+    "wait_for_agent",
+];
+
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
 

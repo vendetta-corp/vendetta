@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_media::Image;
-use vendetta_protocol::rpc::agents::Gone;
+use vendetta_protocol::{reach::SHARED, rpc::agents::Gone};
 use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 
 /// The longest a call holds the thread that makes it. The router's is one for
@@ -42,14 +42,52 @@ const LAUNCH: Duration = Duration::from_secs(190);
 fn alive_time() -> Duration {
     crate::timer("ROUTER_ALIVE", Duration::from_secs(10))
 }
-/// The launch is given up once so many questions in a row went unanswered, past
-/// the time a sandbox takes to start and answer its first.
+/// The launch is given up once its place answered none for as long as so many
+/// questions take, past the time a sandbox takes to start and answer its first.
+/// So is one that nobody can be asked about.
 const SILENT: u32 = 4;
 
-/// What a place answers as long as it is there, whatever it says of the process
-/// `key`.
-pub(crate) fn there(key: &str) -> (&'static str, Value) {
-    ("process_gone", json!({"process_key": key}))
+/// Whom a call is about, by its keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Whom {
+    pub(crate) conversation: String,
+    pub(crate) process: String,
+}
+
+impl Whom {
+    /// Where it is, unless on this worker.
+    pub(crate) fn place(&self) -> Option<String> {
+        place(&self.process)
+    }
+
+    /// What its place answers as long as it is there, whatever it says of it.
+    pub(crate) fn there(&self) -> (&'static str, Value) {
+        if persons(&self.process) {
+            // This worker answers `process_gone` of a person's by itself.
+            ("agent_info", json!({"conversation_key": self.conversation}))
+        } else {
+            ("process_gone", json!({"process_key": self.process}))
+        }
+    }
+}
+
+impl From<(&str, &str)> for Whom {
+    fn from((conversation, process): (&str, &str)) -> Self {
+        Self {
+            conversation: conversation.to_owned(),
+            process: process.to_owned(),
+        }
+    }
+}
+
+/// Whether `key` is of an agent another person shares.
+fn persons(key: &str) -> bool {
+    vendetta_protocol::peer_identity(key).is_some()
+}
+
+/// Whether the place of `process` answers `name`, not this worker for it.
+pub(crate) fn asks(process: &str, name: &str) -> bool {
+    !persons(process) || SHARED.contains(&name)
 }
 
 /// Where `key`, a process's or a conversation's, is, unless on this worker.
@@ -133,6 +171,21 @@ impl Backend {
 
     /// As [`Backend::call`], for `timeout` at most.
     pub(crate) fn call_within(&self, name: &str, args: Value, timeout: Duration) -> Result<Value> {
+        self.call_about(name, args, timeout, None)
+    }
+
+    /// Starts the Master, where `last` ran if one did.
+    pub(crate) fn start_master(&self, last: Option<Whom>) -> Result<Value> {
+        self.call_about("start_master", json!({}), LAUNCH, last)
+    }
+
+    fn call_about(
+        &self,
+        name: &str,
+        args: Value,
+        timeout: Duration,
+        about: Option<Whom>,
+    ) -> Result<Value> {
         // Sent now, it would only keep the connection busy.
         anyhow::ensure!(
             deadline::left().is_none_or(|left| !left.is_zero()),
@@ -146,7 +199,9 @@ impl Backend {
                 deadline::by(Instant::now() + most, || work(args))
             };
             match &self.worker {
-                Worker::Client(line) if launch => within(&|args| self.launch(line, name, args)),
+                Worker::Client(line) if launch => {
+                    within(&|args| self.launch(line, name, args, about.clone()))
+                }
                 Worker::Client(line) => {
                     let client = line.free()?;
                     self.beat();
@@ -159,11 +214,13 @@ impl Backend {
     }
 
     /// Makes the call `name` for as long as its worker lets it take; given up
-    /// once the place it is about answers nothing. It keeps the connection, where
-    /// its handle is known, and the calls after one given up go on another.
-    fn launch(&self, line: &Line, name: &str, args: Value) -> Result<Value> {
+    /// once the place it is about, else known from `args`, answers nothing. It
+    /// keeps the connection, where its handle is known, and the calls after one
+    /// given up go on another.
+    fn launch(&self, line: &Line, name: &str, args: Value, about: Option<Whom>) -> Result<Value> {
         let own = line.free()?;
-        let about = line.about(&args).filter(|key| place(key).is_some());
+        let about = about.or_else(|| line.about(&args));
+        let about = about.filter(|whom| whom.place().is_some());
         let (tell, told) = mpsc::channel();
         let (method, most) = (name.to_owned(), deadline::within(LAUNCH));
         let (caller, called) = (line.clone(), own.clone());
@@ -175,7 +232,7 @@ impl Backend {
                 });
                 let _ = tell.send(answer);
             })?;
-        let mut silent = 0;
+        let mut there = Instant::now();
         loop {
             self.beat();
             match told.recv_timeout(alive_time()) {
@@ -186,18 +243,14 @@ impl Backend {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             self.beat();
-            let there = about.as_deref().map(there);
-            let answers = there.and_then(|(name, args)| self.answers(name, args, alive_time()));
-            silent = if answers == Some(false) {
-                silent + 1
-            } else {
-                0
-            };
-            if silent >= SILENT {
+            if let Some((name, args)) = about.as_ref().map(Whom::there)
+                && self.answers(name, args, alive_time()) == Some(true)
+            {
+                there = Instant::now();
+            }
+            if there.elapsed() >= alive_time() * 2 * SILENT {
                 line.leave(&own);
-                return Err(
-                    Uncertain(format!("Its worker stopped answering during {name}")).into(),
-                );
+                return Err(Uncertain(format!("No answer to {name} came in time")).into());
             }
         }
     }

@@ -9,7 +9,7 @@
 //! question first, and then gives it its time.
 
 use super::{Agent, Router, is_observation};
-use crate::backend::{Backend, CALL, place, there};
+use crate::backend::{Backend, CALL, Whom, asks, place};
 use crate::inbox::Inbox;
 use anyhow::Result;
 use serde_json::Value;
@@ -33,14 +33,10 @@ fn pause() -> Duration {
     crate::timer("ROUTER_REST", Duration::from_secs(1))
 }
 
-/// Whom a call is about: an agent's process and its place, none on this worker.
-type Whom = Option<(String, String)>;
-
 /// The agent elsewhere whose reads the tick makes now.
 struct Asking {
     id: String,
-    conversation: String,
-    process: String,
+    whom: Whom,
 }
 
 /// Ends with what it is kept in, or once its thread hears an answer.
@@ -164,9 +160,11 @@ impl Router {
     pub(super) fn heard(&mut self, name: &str, args: Value, timeout: Duration) -> Result<Value> {
         // It only sets where replies are read from.
         let reads = is_observation(name) || name == "prepare_agent_messages";
-        let Some((process, place)) = self.whom(&args) else {
+        let whom = self.whom(&args);
+        let Some((whom, place)) = whom.filter(|(whom, _)| asks(&whom.process, name)) else {
             return self.control.call_within(name, args, timeout);
         };
+        let process = whom.process.clone();
         if reads && self.silent.rests(&process, &place) {
             return Err(vendetta_protocol_rt::Uncertain(
                 "Its worker left a read unanswered, and is asked again once it answers".into(),
@@ -175,7 +173,7 @@ impl Router {
         }
         let ticks = reads && self.silent.asking.is_some();
         if ticks && !STATE_READS.contains(&name) && !self.silent.heard_lately(&place) {
-            let (small, args) = there(&process);
+            let (small, args) = whom.there();
             if let Err(error) = self.heard(small, args, timeout)
                 && unanswered(&error)
             {
@@ -191,50 +189,51 @@ impl Router {
             && answer.as_ref().is_err_and(unanswered)
             && since.elapsed() >= self.silent.slow
         {
-            self.silenced(process, place, (name, args));
+            self.silenced(whom, place, (name, args));
         }
         answer
     }
 
-    /// `process` left a small read unanswered: it rests until that is answered, and all of its
+    /// `whom` left a small read unanswered: it rests until that is answered, and all of its
     /// place until that says that it is there.
-    fn silenced(&mut self, process: String, place: String, read: (&str, Value)) {
+    fn silenced(&mut self, whom: Whom, place: String, read: (&str, Value)) {
         let rest = |question| {
             let inbox = self.observed.inbox().cloned();
             rest(&self.control, inbox, self.silent.slow, question)
         };
-        let there = there(&process);
+        let there = whom.there();
         let alone = (read.0 != there.0).then(|| rest(read));
         let whole = rest(there);
         self.silent.places.insert(place, whole);
-        self.silent.agents.extend(alone.map(|rest| (process, rest)));
+        let alone = alone.map(|rest| (whom.process, rest));
+        self.silent.agents.extend(alone);
     }
 
-    /// Whom a call with `args` is about, unless it is on this worker.
-    fn whom(&self, args: &Value) -> Whom {
+    /// Whom a call with `args` is about, and its place, unless it is on this worker.
+    fn whom(&self, args: &Value) -> Option<(Whom, String)> {
         let named = |field: &str| args[field].as_str();
         let (id, conversation) = (named("id"), named("conversation_key").or(named("agent")));
         let is = |its: &str, of: &str| Some(its) == id || Some(of) == conversation;
-        let asking = self.silent.asking.as_ref();
-        let process = named("process_key")
-            .or_else(|| {
-                let asking = asking.filter(|agent| is(&agent.id, &agent.conversation))?;
-                Some(asking.process.as_str())
-            })
-            .or_else(|| {
-                let mut known = self.handles.values();
-                let agent = known.find(|agent| is(&agent.id, &agent.conversation_key))?;
-                Some(agent.process_key.as_str())
-            })?;
-        Some((process.to_owned(), place(process)?))
+        let whom = if let Some(process) = named("process_key") {
+            Whom::from((conversation.unwrap_or(process), process))
+        } else if let Some(asking) = &self.silent.asking
+            && is(&asking.id, &asking.whom.conversation)
+        {
+            asking.whom.clone()
+        } else {
+            let mut known = self.handles.values();
+            let agent = known.find(|agent| is(&agent.id, &agent.conversation_key))?;
+            Whom::from((agent.conversation_key.as_str(), agent.process_key.as_str()))
+        };
+        let place = whom.place()?;
+        Some((whom, place))
     }
 
     /// Does `work`, the tick's reads of `agent`, leaving it alone while it rests.
     pub(super) fn reading<T>(&mut self, agent: &Agent, work: impl FnOnce(&mut Self) -> T) -> T {
         let asking = place(&agent.process_key).map(|_| Asking {
             id: agent.id.clone(),
-            conversation: agent.conversation_key.clone(),
-            process: agent.process_key.clone(),
+            whom: Whom::from((agent.conversation_key.as_str(), agent.process_key.as_str())),
         });
         let outer = std::mem::replace(&mut self.silent.asking, asking);
         let done = work(self);

@@ -261,3 +261,69 @@ fn a_held_message_waits_for_a_silent_place_without_asking_it() {
         "Then the next one"
     );
 }
+
+/// The three in the sandbox are Ana's, shared with the owner.
+fn shared_by_ana(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+    for agent in &mut harness.lock().agents[1..] {
+        for field in ["process_key", "conversation_key"] {
+            let key = agent[field].as_str().unwrap();
+            agent[field] = json!(vendetta_protocol::peer_key("ana", key).unwrap());
+        }
+        agent["shared"] = json!({"by": "Ana", "person": "ana", "state": "linked"});
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+}
+
+/// What this worker answers of another person's agent by itself, or refuses as a share does
+/// not offer it, is no sign of that person's machine.
+#[test]
+fn this_workers_own_answers_say_nothing_of_a_persons_machine() {
+    never_asked_beside();
+    let (_directory, harness, mut router) = with_a_sandbox();
+    shared_by_ana(&harness, &mut router);
+    router.silent.slow = Duration::ZERO;
+    router.silent.forget();
+    harness.lock().silent = THEIRS.map(str::to_owned).into();
+    let theirs = router.discover().unwrap()[1].clone();
+    router.reading(&theirs, |router| {
+        let id = json!({"id": theirs.id});
+        assert!(router.call("read_agent_approval", id.clone()).is_err());
+        assert!(router.call("read_agent_messages", id).is_err());
+    });
+    let hung = |from: usize| harness.lock().hung[from..].to_vec();
+    assert_eq!(hung(0), [("agent_info".to_owned(), theirs.id.clone())]);
+
+    let gone = json!({"process_key": theirs.process_key});
+    router.call("process_gone", gone).unwrap();
+    router.tick().unwrap();
+    assert_eq!(hung(1), []);
+}
+
+/// Another person's machine that hangs is asked about one of its agents, over and over, and
+/// about none of the others.
+#[test]
+fn a_persons_machine_that_hangs_rests_as_a_whole() {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROUTER_REST_MS", "20") };
+    let (_directory, harness, mut router) = with_a_sandbox();
+    shared_by_ana(&harness, &mut router);
+    hang(&harness, &mut router);
+    // The rest's own question comes round again and again.
+    let asked = Instant::now();
+    let hung = || harness.lock().hung.clone();
+    while hung().len() < 12 {
+        assert!(asked.elapsed() < Duration::from_secs(20), "{:?}", hung());
+        router.tick().unwrap();
+    }
+    let agents: std::collections::HashSet<_> = hung().into_iter().map(|(_, id)| id).collect();
+    assert_eq!(agents.len(), 1, "{:?}", hung());
+
+    // Back, it is read again.
+    let from = harness.lock().calls.len();
+    harness.lock().silent.clear();
+    while THEIRS.iter().any(|id| reads(&harness, id, from) == 0) {
+        assert!(asked.elapsed() < Duration::from_secs(20));
+        router.tick().unwrap();
+    }
+}

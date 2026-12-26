@@ -902,6 +902,14 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        self.asked(name, |router| {
+            router.heard(name, args, crate::backend::CALL)
+        })
+    }
+
+    /// The call `name`, which `ask` makes.
+    #[track_caller]
+    fn asked(&mut self, name: &str, ask: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
         self.active()?;
         // A call that may change the worker is an effect: what led to it is
         // written first. Reads skip the write, as does settling the Master's
@@ -909,7 +917,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.heard(name, args, crate::backend::CALL) {
+        match ask(self) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {

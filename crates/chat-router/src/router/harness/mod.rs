@@ -131,6 +131,8 @@ pub struct Harness {
     pub silent: std::collections::HashSet<String>,
     /// As `silent`, but whether they are there it still answers.
     pub silent_reads: std::collections::HashSet<String>,
+    /// The reads left unanswered for those two, and the agents they were about.
+    pub hung: Vec<(String, String)>,
     /// How long each page asked of a worker may still take; it hands over none.
     pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.

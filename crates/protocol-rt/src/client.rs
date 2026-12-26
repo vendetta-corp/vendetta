@@ -61,6 +61,7 @@ pub fn uncertain(error: &anyhow::Error) -> bool {
 const UNANSWERED: &[&str] = &[
     "coordinator_busy",
     COORDINATOR_UNREACHABLE,
+    "peer_unreachable",
     "sandbox_busy",
     "sandbox_stopped",
     "sandbox_unreachable",
