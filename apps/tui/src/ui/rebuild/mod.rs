@@ -430,25 +430,8 @@ impl App {
                     }
                 }
                 for agent in self.placeholders(file) {
-                    // Found by the words its row shows and by the worker's code.
-                    let reason = agent.reason.as_deref().unwrap_or_default();
-                    let searchable = format!(
-                        "{} {} {} {reason} {}",
-                        agent.shown_name(),
-                        agent.id,
-                        agent.state,
-                        vendetta_kit::files::reason_label(reason)
-                    )
-                    .folded();
-                    let shown = if agent.provider.is_empty() {
-                        self.agent_filter == View::All
-                    } else {
-                        self.agent_filter.matches_provider(&agent.provider)
-                    };
-                    if !shown
-                        || (self.attention_only
-                            && !matches!(agent.state, "failed" | "awaiting_approval"))
-                        || !passes(&file.project, &searchable)
+                    if !self.placeholder_listed(agent)
+                        || !passes(&file.project, &Self::placeholder_text(agent))
                     {
                         continue;
                     }
