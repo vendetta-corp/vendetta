@@ -1342,26 +1342,46 @@ fn a_repository_that_says_it_is_the_projects_runs_nothing() {
     assert!(!ran.exists());
 }
 
+/// A pipe in `file`'s place: what opens it waits for good.
+fn pipe(file: &Path) {
+    std::fs::remove_file(file).unwrap();
+    let made = Command::new("mkfifo").arg(file).status().unwrap();
+    assert!(made.success());
+}
+
 /// Nor does one that never answers keep the owner from removing the project.
 #[test]
 fn a_repository_that_never_answers_is_named() {
     let world = World::new();
     let repo = std::fs::canonicalize(&world.repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), "deps\n").unwrap();
-    let pipe = |file: &Path| {
-        std::fs::remove_file(file).unwrap();
-        let made = Command::new("mkfifo").arg(file).status().unwrap();
-        assert!(made.success());
-    };
     for name in ["lib", "pipe"] {
         repository(&repo.join("deps").join(name));
     }
     pipe(&repo.join("deps/pipe/.git/config"));
-    let read = |seconds: &str, limit| {
-        let limit = Duration::from_secs(limit);
-        answer_within(folder_command(&repo, seconds), limit)
-    };
-    let (itself, beside) = read("4", 60).unwrap();
+    // The limit is the script's own, waited out sooner for the one that never answers. A Mac may
+    // have no `timeout`: there it is whole seconds, and one may be none.
+    let real = Command::new("/bin/sh")
+        .args(["-c", "command -v timeout"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(real.stdout).unwrap();
+    let mut read = folder_command(&repo, if real.is_empty() { "2" } else { BESIDE_TIME });
+    if !real.is_empty() {
+        let bin = repo.with_file_name("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let sooner = format!(
+            "#!/bin/sh\n[ \"$1\" -gt 0 ] && [ \"$1\" -le {BESIDE_TIME} ] || exit 1\n\
+             case $* in */deps/pipe*) shift; set -- 0.2 \"$@\" ;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        );
+        std::fs::write(bin.join("timeout"), sooner).unwrap();
+        let run = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bin.join("timeout"), run).unwrap();
+        let path = std::env::var("PATH").unwrap();
+        read.env("PATH", format!("{}:{path}", bin.display()));
+    }
+    let (itself, beside) = answer_within(read, FOLDER_TIME).unwrap();
     assert!(itself.unwrap().is_some());
     let beside = beside.unwrap();
     let of = |name: &str| &beside[&repo.join("deps").join(name).display().to_string()];
@@ -1369,12 +1389,19 @@ fn a_repository_that_never_answers_is_named() {
         (of("lib").unpushed_beside, of("lib").unread.as_ref()),
         (1, None)
     );
-    assert_eq!(of("pipe").unread.as_deref(), Some("it takes too long"));
-    // The project's own.
-    pipe(&repo.join(".git/config"));
+    assert_eq!(of("pipe").unread.as_deref(), Some(LATE));
+}
+
+/// The first reading is the project's own, which only the deadline here ends.
+#[test]
+fn a_project_that_never_answers_is_an_error() {
+    let world = World::new();
+    pipe(&world.repo.join(".git/config"));
     let started = std::time::Instant::now();
-    assert!(read("4", 2).is_err());
-    assert!(started.elapsed() < Duration::from_secs(30));
+    let read = folder_command(&world.repo, BESIDE_TIME);
+    let error = answer_within(read, Duration::from_millis(300)).unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error:#}");
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 /// The log of where they were made went with the worktree.
