@@ -14,10 +14,12 @@ Usage: tests/sandbox_clone_safety.py [--keep] [CHECK...]
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -455,36 +457,53 @@ def a_fetch_keeps_what_only_it_has(world):
 
 
 def words_beside_the_runtimes_say_nothing(world):
-    """Four calls at a time over one ssh connection, in a shell that warns: what is not there is none."""
+    """Four calls at a time over ssh, which warns, as the host's shell does: what is not there is none."""
     folder = world.short / 'words'
     folder.mkdir()
     podman, ssh, log = folder / 'podman', folder / 'ssh', folder / 'ssh.log'
     warning = 'bash: warning: setlocale: LC_ALL: cannot change locale (x): No such file or directory'
     podman.write_text(f'#!/bin/sh\necho "{warning}" >&2\necho "Error: no such volume gone" >&2\nexit 125\n')
-    # What ssh itself says, kept to see that it said it.
-    log.touch()
-    ssh.write_text(f'#!/bin/bash\nexec 3>&2\nexec {shutil.which("ssh")} "$@" 2> >(tee -a {log} >&3)\n')
+    # What ssh says goes through a helper slower than ssh itself, and is kept to see that it said it.
+    ssh.write_text(f'#!/bin/bash\nexec 3>&2\n'
+                   f'exec {shutil.which("ssh")} "$@" 2> >(sleep 0.2; exec tee -a {log} >&3)\n')
     for program in (podman, ssh):
         program.chmod(0o755)
     settings = {'ssh': 'remote', 'ssh_config': str(world.remote.config), 'runtime': 'podman',
                 'runtime_path': str(podman)}
     call = json.dumps({'method': 'volume', 'params': {'name': 'gone'}, 'program': None, 'deadline_ms': 60000,
                        'settings': settings})
+    runtime = folder / 'run'
+    runtime.mkdir(mode=0o700)
+    env = dict(world.env, XDG_RUNTIME_DIR=str(runtime), PATH=f'{folder}:{world.env["PATH"]}')
 
-    def ask(folder):
-        env = dict(world.env, XDG_RUNTIME_DIR=str(folder), PATH=f'{ssh.parent}:{world.env["PATH"]}')
+    def ask(_):
         return run([str(build.BIN / 'vendetta-provision-ssh'), 'call', call], env=env, check=False).stdout.strip()
-    # Those that find no shared connection each open one; all but the first say so.
-    for turn in range(20):
-        runtime = folder / str(turn)
-        runtime.mkdir(mode=0o700)
+
+    def four_find_none():
+        log.write_text('')
         with ThreadPoolExecutor(4) as pool:
-            answers = list(pool.map(ask, [runtime] * 4))
-        reaper.end_ssh_masters(runtime)
-        assert [json.loads(answer) for answer in answers] == [{'ok': None}] * 4, (answers, log.read_text())
-        if 'disabling multiplexing' in log.read_text():
-            return
-    raise AssertionError(f'ssh never said that a connection was there: {log.read_text()}')
+            answers = list(pool.map(ask, range(4)))
+        said = log.read_text()
+        assert [json.loads(answer) for answer in answers] == [{'ok': None}] * 4, (answers, said)
+        assert said.count(warning) == 4, said
+        return said
+    # One opens the shared connection; the others go without until it is there.
+    four_find_none()
+    control = runtime / 'vendetta/ssh'
+    [shared] = [path for path in control.iterdir() if path.is_socket()]
+    reaper.end_ssh_masters(runtime)
+    # Killed, it leaves its socket: while another call opens a new one, ssh says so to each that goes without.
+    shared.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX) as left:
+        left.bind(str(shared))
+    opening = os.open(control, os.O_RDONLY)
+    try:
+        fcntl.flock(opening, fcntl.LOCK_EX)
+        said = four_find_none()
+    finally:
+        os.close(opening)
+    refused = [line for line in said.splitlines() if line.startswith('Control socket connect(')]
+    assert len(refused) == 4 and all('Connection refused' in line for line in refused), said
 
 
 def a_cut_fetch_is_an_error(world):
