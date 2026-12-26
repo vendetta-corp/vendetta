@@ -244,9 +244,8 @@ store). The guest agent, vsock, the seed, and the budget are the sandbox ones.
 - **Destroy:** refused while any agent of that worker runs (`host_busy`, naming them),
   then `coordinator remove`, the provisioner's `destroy`, the record. Confirmation in the
   CLI (`--yes` to skip) and the apps.
-- **Update:** Vendetta inside updates through the coordinator's release rollout like any
-  worker ("Update every host"). `host update NAME` replaces the OS overlay (a new kernel
-  or base), keeping `home.img`; `update-all` does it for stopped hosts only.
+- **Update:** a release rollout leaves made hosts out. `host update NAME` replaces the OS
+  overlay (Vendetta, a new kernel or base), keeping `home.img`; `update-all` does it for stopped hosts only.
 
 ### CLI
 

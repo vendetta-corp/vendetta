@@ -3,7 +3,8 @@
 each on its own install (VENDETTA_INSTALL_PREFIX). A shares the coordinator's install. A publishes a release and uploads it;
 a rollout updates the coordinator, which restarts on it, then both workers together.
 A second release breaks a plugin only B runs: B fails its health check, and the
-coordinator, A, and B all return to the first release."""
+coordinator, A, and B all return to the first release. A host a worker made, enrolled and
+never linked, holds up neither and is listed as left out."""
 import contextlib
 import json
 import os
@@ -113,6 +114,12 @@ def main():
         port = waiting.free_port()
         (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
             f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+        kept = temp / 'coordinator/state/vendetta-coordinator'
+        kept.mkdir(parents=True, mode=0o700)
+        (kept / 'workers.json').write_text(json.dumps({'workers': [{
+            'id': '00112233aabbccdd', 'name': 'lab', 'os': 'linux', 'arch': 'none', 'identity_pub': 'lab',
+            'seal_pub': 'lab', 'token_sha256': '', 'enrolled_ms': 1, 'provisioned_by': 'ffeeddccbbaa9988'}]}))
+        (kept / 'workers.json').chmod(0o600)  # The coordinator reads no other.
         log = open(temp / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen(
             [str(temp / 'coordinator/prefix/bin/vendetta'), 'coordinator', 'run'],
@@ -150,7 +157,8 @@ def main():
 
         def listed():
             control = coordinated.Coordinator(coordinator_env, 'rollout-list')
-            return {worker['name']: worker for worker in control.call('list_workers')['workers']}
+            return {worker['name']: worker for worker in control.call('list_workers')['workers']
+                    if worker['name'] != 'lab'}
         waiting.wait(lambda: all(worker['state'] == 'linked' for worker in listed().values())
                      and len(listed()) == 2, lambda: f'not both linked: {listed()}', 30)
         probe_up = lambda: json.loads((temp / 'b/state/vendetta/notifications/status.json').read_text()) \
@@ -196,6 +204,7 @@ def main():
         done = rollout('good')
         assert done['phase'] == 'done' and done['coordinator'] == 'healthy', (done, logs())
         assert [worker['state'] for worker in done['workers']] == ['healthy', 'healthy'], done
+        assert [host['name'] for host in done['left_out']] == ['lab'], done
         for prefix in (temp / 'coordinator/prefix', workers['a']['prefix'], workers['b']['prefix']):
             assert web(prefix) == 'v2', prefix
         for name in workers:
@@ -216,12 +225,14 @@ def main():
         assert done['phase'] == 'done', done
         shown = run(coordinator_env, 'coordinator', 'rollout', binary=temp / 'coordinator/prefix/bin/vendetta').stdout
         assert shown.count('sandboxes done') == 2, shown
+        assert 'vendetta host update lab' in shown, shown
         print('PASS each worker\'s sandboxes follow once healthy, reported apart in the rollout')
 
         publish('bad', 'v3', BROKEN_PROBE)
         failed = rollout('bad')
         assert failed['phase'] == 'rolled_back' and failed['coordinator'] == 'rolled_back', (failed, logs())
         states = {worker['id']: worker for worker in failed['workers']}
+        assert len(states) == 2 and [host['name'] for host in failed['left_out']] == ['lab'], failed
         ids = {name: json.loads((temp / name / 'state/vendetta/coordinator/enrollment.json').read_text())['worker_id']
                for name in workers}
         assert states[ids['b']]['state'] == 'failed' and states[ids['b']]['error'], failed
