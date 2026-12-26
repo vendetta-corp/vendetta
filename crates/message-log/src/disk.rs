@@ -12,7 +12,7 @@ use std::{
 pub struct Room {
     /// With less than this free, no new message is accepted.
     pub accept: u64,
-    /// Set aside in a file of its own, and given up when a delete finds the disk full.
+    /// Set aside in a file of its own, and given up when a delete or an open finds the disk full.
     pub delete: u64,
 }
 
@@ -51,6 +51,10 @@ impl Disk {
         Ok(())
     }
 
+    pub fn has_room(&self) -> bool {
+        self.set_aside().exists()
+    }
+
     fn set_aside(&self) -> PathBuf {
         self.folder.join("room-for-deleting")
     }
@@ -84,10 +88,12 @@ impl Disk {
         }
     }
 
-    pub fn give_up_room(&self) -> io::Result<()> {
+    /// Gives the room set aside back to the disk; whether there was any.
+    pub fn give_up_room(&self) -> io::Result<bool> {
         match fs::remove_file(self.set_aside()) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }

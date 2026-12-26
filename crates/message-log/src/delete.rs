@@ -12,7 +12,8 @@ const BYTES: i64 = 2_000_000;
 const PAGES: i64 = 500;
 
 impl Log {
-    /// Deletes `chat`; only its id stays, as deleted, also of one this log never had. On a full
+    /// Deletes `chat`; only its id and its conversation's stay, as deleted, also of one this log
+    /// never had. On a full
     /// disk it uses the room set aside. Cut short, the rest goes at the next open.
     pub fn delete_chat(&mut self, chat: &str) -> Result<()> {
         self.with_room(|log| {
@@ -52,7 +53,7 @@ impl Log {
     /// Runs a delete, once more with the room set aside if the disk is full.
     fn with_room<T>(&mut self, delete: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
         let done = match delete(self) {
-            Err(Error::DiskFull) => {
+            Err(error) if error.may_be_full() => {
                 self.disk.give_up_room()?;
                 delete(self)
             }
@@ -62,22 +63,26 @@ impl Log {
         done
     }
 
-    fn mark_gone(&mut self, chat: &str) -> Result<()> {
+    pub(crate) fn mark_gone(&mut self, chat: &str) -> Result<()> {
         if is_gone(&self.db, chat)? {
             return Ok(());
         }
         let writing = self.begin()?;
-        let no: Option<i64> = writing
+        let known: Option<(i64, String, Option<String>)> = writing
             .query_row(
-                "DELETE FROM chat WHERE id = ?1 RETURNING no",
+                "DELETE FROM chat WHERE id = ?1 RETURNING no, harness, conversation",
                 [chat],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
+        let (no, harness, conversation) = match known {
+            Some((no, harness, conversation)) => (Some(no), Some(harness), conversation),
+            None => (None, None, None),
+        };
         let rev = next_rev(&writing)?;
         writing.execute(
-            "INSERT INTO gone (id, rev, left) VALUES (?1, ?2, ?3)",
-            (chat, rev, no),
+            "INSERT INTO gone (id, rev, harness, conversation, left) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (chat, rev, harness, conversation, no),
         )?;
         Ok(writing.commit()?)
     }
@@ -133,7 +138,7 @@ impl Log {
         )?;
         let named: HashSet<String> = self
             .db
-            .prepare("SELECT hash FROM file")?
+            .prepare("SELECT hash FROM file UNION ALL SELECT hash FROM found_file")?
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for file in fs::read_dir(&self.files)? {

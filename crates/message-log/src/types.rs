@@ -208,8 +208,8 @@ impl fmt::Debug for Row {
     }
 }
 
-/// A place in a log's changes. Another epoch means the numbers were given anew, and what was
-/// copied before is to be replaced.
+/// A place in a log's changes: the newest one, and the opening of the database that had it. Both
+/// tell a log apart from an older copy of it that went on by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Position {
     pub epoch: String,
@@ -282,7 +282,7 @@ pub enum Error {
     Damaged,
     /// The database was made by a later Vendetta, with this format.
     Newer(i64),
-    /// The position is not one of this log, which stands here.
+    /// The position is not one of this log, which stands here: what was copied is to be replaced.
     Elsewhere(Position),
     Sql(rusqlite::Error),
     Io(std::io::Error),
@@ -312,6 +312,24 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl Error {
+    /// Whether a full disk can be the cause. SQLite says so only of writes: a log it cannot make,
+    /// lengthen or cut is another error, by file system.
+    pub(crate) fn may_be_full(&self) -> bool {
+        use rusqlite::ErrorCode::{CannotOpen, SystemIoFailure};
+        match self {
+            Self::DiskFull | Self::Io(_) => true,
+            Self::Sql(error) => {
+                matches!(
+                    error.sqlite_error_code(),
+                    Some(CannotOpen | SystemIoFailure)
+                )
+            }
+            _ => false,
+        }
+    }
+}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {

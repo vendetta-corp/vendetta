@@ -424,6 +424,121 @@ fn deleting_works_on_a_full_disk() {
     assert!(metadata(folder.join("log.db")).unwrap().len() < 200_000);
     assert!(folder.join("room-for-deleting").exists());
     log.check().unwrap();
+    drop(log);
+
+    // Restarted on the full disk: closed, killed, and killed in the middle of a delete.
+    for how in ["closed", "killed", "deleting"] {
+        fs::remove_file(disk.join("rest")).unwrap();
+        let mut log = Log::open(&folder, room).unwrap();
+        log.put_chat(&chat(how)).unwrap();
+        for row in 0..20 {
+            let mut row = entry(&row.to_string(), Kind::Reply);
+            row.content.text = "x".repeat(400_000);
+            log.append(how, &[row], None).unwrap();
+        }
+        assert!(folder.join("room-for-deleting").exists(), "{how}");
+        if how == "deleting" {
+            log.mark_gone(how).unwrap();
+        }
+        // A killed process closes no database: its files are put back as they were before.
+        let left = tempfile::tempdir().unwrap();
+        for name in ["log.db", "log.db-wal"] {
+            fs::copy(folder.join(name), left.path().join(name)).unwrap();
+        }
+        drop(log);
+        if how != "closed" {
+            for name in ["log.db", "log.db-wal"] {
+                fs::copy(left.path().join(name), folder.join(name)).unwrap();
+            }
+        }
+        let mut rest = fs::File::create(disk.join("rest")).unwrap();
+        for size in [1_000_000, 512, 1] {
+            while io::Write::write_all(&mut rest, &vec![1; size]).is_ok() {}
+        }
+        let mut log = Log::open(&folder, room).unwrap_or_else(|error| panic!("{how}: {error:?}"));
+        if how == "deleting" {
+            assert!(matches!(log.chat(how), Err(Error::Gone)));
+        } else {
+            assert_eq!(drawn(&log, how).len(), 20);
+        }
+        log.delete_chat(how).unwrap();
+        assert!(metadata(folder.join("log.db")).unwrap().len() < 200_000);
+        log.check().unwrap();
+    }
+}
+
+#[test]
+fn a_deleted_conversation_is_known_and_may_be_resumed() {
+    let (_folder, mut log) = log();
+    let mut first = chat("first");
+    first.conversation = Some("conversation".into());
+    log.put_chat(&first).unwrap();
+    assert!(!log.was_deleted("echo", "conversation").unwrap());
+    log.delete_chat("first").unwrap();
+    assert!(log.was_deleted("echo", "conversation").unwrap());
+    assert!(!log.was_deleted("other", "conversation").unwrap());
+    assert!(matches!(log.put_chat(&first), Err(Error::Gone)));
+    first.id = "resumed".into();
+    log.put_chat(&first).unwrap();
+    assert!(log.was_deleted("echo", "conversation").unwrap());
+}
+
+#[test]
+fn an_older_copy_put_back_is_noticed_once_it_has_gone_past() {
+    let (folder, mut log) = log();
+    let path = folder.path().join("log.db");
+    let write = |log: &mut Log, name: &str| {
+        log.append("a", &[entry(name, Kind::Reply)], None).unwrap();
+        log.position().unwrap()
+    };
+    let shared = write(&mut log, "one");
+    drop(log);
+    let old = fs::read(&path).unwrap();
+
+    let mut log = Log::open(folder.path(), SMALL).unwrap();
+    // Opened again it stands where it stood, and an earlier opening's position still holds.
+    assert_eq!(log.position().unwrap(), shared);
+    let ahead = write(&mut log, "two");
+    assert_ne!(ahead.epoch, shared.epoch);
+    assert_eq!(log.changes(Some(&shared), 9).unwrap().changes.len(), 1);
+    drop(log);
+
+    fs::write(&path, old).unwrap();
+    let mut log = Log::open(folder.path(), SMALL).unwrap();
+    for name in ["other", "and another"] {
+        let elsewhere = log.changes(Some(&ahead), 9);
+        assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
+        write(&mut log, name);
+    }
+    assert!(log.position().unwrap().rev > ahead.rev);
+    let elsewhere = log.changes(Some(&ahead), 9);
+    assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
+    assert_eq!(log.changes(Some(&shared), 9).unwrap().changes.len(), 2);
+    // The epoch it was copied in, further than the copy came.
+    let mut further = shared;
+    further.rev += 1;
+    let elsewhere = log.changes(Some(&further), 9);
+    assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
+}
+
+#[test]
+fn a_new_database_keeps_the_files_it_finds() {
+    let (folder, mut log) = log();
+    let mut row = entry("file", Kind::File);
+    row.content.files = vec![picture(b"1"), picture(b"2")];
+    log.append("a", &[row.clone()], None).unwrap();
+    drop(log);
+    fs::remove_file(folder.path().join("log.db")).unwrap();
+    let files = || fs::read_dir(folder.path().join("files")).unwrap().count();
+    drop(Log::open(folder.path(), SMALL).unwrap());
+    let mut log = Log::open(folder.path(), SMALL).unwrap();
+    assert_eq!(files(), 2);
+    // One a row names again goes with that row.
+    log.put_chat(&chat("a")).unwrap();
+    row.content.files.pop();
+    log.append("a", &[row], None).unwrap();
+    log.delete_chat("a").unwrap();
+    assert_eq!(files(), 1);
 }
 
 #[test]
