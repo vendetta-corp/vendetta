@@ -84,7 +84,7 @@
   {"text": "> [!OTHER]\n> x",
    "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "[!OTHER]\nx"}]}]}]},
   {"text": "```\n⏺ Bash(ls)\n```\n⏺ Bash(ls *.rs)\n⏺ Read(a_b_.rs)\nuse a*b and c*",
-   "blocks": [{"type": "code", "text": "⏺ Bash(ls)"}, {"type": "tool", "name": "Bash", "detail": "ls *.rs"}, {"type": "tool", "name": "Read", "detail": "a_b_.rs"}, {"type": "paragraph", "runs": [{"text": "use a"}, {"text": "b and c", "italic": true}]}]},
+   "blocks": [{"type": "code", "text": "⏺ Bash(ls)"}, {"type": "tool", "name": "Bash", "detail": "ls *.rs"}, {"type": "tool", "name": "Read", "detail": "a_b_.rs"}, {"type": "paragraph", "runs": [{"text": "use a*b and c*"}]}]},
   {"text": "See vendetta://conversation/0123456789abcdef0123456789abcdef, https://a.io/x_(y)_z_, https://a.io/_foo_bar, me.x@example.com. www.example.com/a",
    "blocks": [{"type": "paragraph", "runs": [{"text": "See "}, {"text": "vendetta://conversation/0123456789abcdef0123456789abcdef", "link": "vendetta://conversation/0123456789abcdef0123456789abcdef"}, {"text": ", "}, {"text": "https://a.io/x_(y)_z", "link": "https://a.io/x_(y)_z"}, {"text": "_, "}, {"text": "https://a.io/_foo_bar", "link": "https://a.io/_foo_bar"}, {"text": ", "}, {"text": "me.x@example.com", "link": "mailto:me.x@example.com"}, {"text": ". "}, {"text": "www.example.com/a", "link": "http://www.example.com/a"}]}]},
   {"text": "*see https://x.io/a_b* and **https://x.io**",
@@ -162,7 +162,7 @@
   {"text": "[label **b** `c`](https://l.io) next",
    "blocks": [{"type": "paragraph", "runs": [{"text": "label ", "link": "https://l.io"}, {"text": "b", "bold": true, "link": "https://l.io"}, {"text": " ", "link": "https://l.io"}, {"text": "c", "code": true, "link": "https://l.io"}, {"text": " next"}]}]},
   {"text": "2*3*4 a_b_c",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "2"}, {"text": "3", "italic": true}, {"text": "4 a_b_c"}]}]},
+   "blocks": [{"type": "paragraph", "runs": [{"text": "2*3*4 a_b_c"}]}]},
   {"text": "- a\n\n- b\n\n- c",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "a"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "b"}]}]}]}, {"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "c"}]}]}]}]},
   {"text": "> [!STEPS]\n\n## a\n\nb",
@@ -202,5 +202,7 @@
   {"text": "<user@host> ssh <a@b.io>",
    "blocks": [{"type": "paragraph", "runs": [{"text": "<user@host> ssh "}, {"text": "a@b.io", "link": "mailto:a@b.io"}]}]},
   {"text": "Thanks,\n--\nGeorgi",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "Thanks,\n--\nGeorgi"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Thanks,\n--\nGeorgi"}]}]},
+  {"text": "2*3*4 and 2**3**4",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "2*3*4 and 2**3**4"}]}]}
 ]

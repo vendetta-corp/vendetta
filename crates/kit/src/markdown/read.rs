@@ -471,10 +471,11 @@ impl<'a> Reader<'a> {
 
     fn style(&mut self, range: Range<usize>, marks: usize, set: impl Fn(&mut TextRun)) {
         let mut open = self.around();
-        // One tilde is not two, a mark in an address is the address's, and bold still
-        // missing a mark stays as typed.
+        // One tilde is not two, `2*3*4` is a sum, a mark in an address is the address's, and
+        // bold still missing a mark stays as typed.
         let single = marks == 1 && self.text[range.start..].starts_with('~');
         let raw = single
+            || self.sum(&range, marks)
             || range.start < self.taken
             || marks == 1
                 && half_typed::half_closed(
@@ -506,6 +507,22 @@ impl<'a> Reader<'a> {
         ) {
             self.used.insert(folded(label));
         }
+    }
+
+    /// Whether stars stand in a word or, two at a time, a number: `2*3*4`, `2**3**4`.
+    fn sum(&self, range: &Range<usize>, marks: usize) -> bool {
+        let source = self.text;
+        let before = source[..range.start].chars().next_back();
+        let first = source[range.start + marks..].chars().next();
+        if !source[range.start..].starts_with('*') {
+            return false;
+        }
+        if marks == 2 {
+            return before.is_some_and(|c| c.is_ascii_digit())
+                && first.is_some_and(|c| c.is_ascii_digit());
+        }
+        // Scripts with no spaces between words have their emphasis like this.
+        before.is_some_and(|c| c.is_alphanumeric() && c < '\u{2E80}')
     }
 
     fn link(&mut self, target: &str, range: Range<usize>, image: bool) {

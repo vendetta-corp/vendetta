@@ -499,6 +499,14 @@ fn an_underline_has_three_marks() {
     ));
 }
 
+#[test]
+fn a_star_between_letters_or_digits_is_a_star() {
+    for text in ["2*3*4", "a*b*c", "2**3**4", "x = 2*3*4 + 1"] {
+        assert_eq!(paragraph(text), [TextRun::plain(text)]);
+    }
+    assert!(paragraph("(*a*)")[1].italic && paragraph("a**b**")[1].bold);
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
