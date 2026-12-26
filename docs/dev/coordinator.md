@@ -18,7 +18,7 @@ These rules are the owner's: change them only when asked.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
   and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
-- Of prompts, answers, and messages it stores the workers' message logs alone
+- Of prompts, answers, and messages it stores the workers' message logs and session files alone
   (`message_logs.rs`), each written by its worker and read by no call. Below 2 GB free it takes
   only deletions. One for a worker that is off waits there; the copies go at once.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519

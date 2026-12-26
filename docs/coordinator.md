@@ -655,7 +655,10 @@ coordinator's `local://`.
 <!-- /generated -->
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
-with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
+with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
+copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
+its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
 alert tells you if it kept the agent, as when you used it there since. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
