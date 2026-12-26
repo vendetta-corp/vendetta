@@ -1,7 +1,7 @@
 ---
 title: "Voice"
 description: "The speech plugin transcribes voice notes and dictation and reads replies aloud."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-23
 lead: false
 ---
 
