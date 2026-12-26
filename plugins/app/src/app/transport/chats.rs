@@ -256,6 +256,9 @@ impl App {
         state.save()?;
         state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
+        state
+            .followed
+            .retain(|held| held.topic.as_ref() != Some(&topic));
         state.tools.remove(&topic);
         state.subagents.remove(&topic);
         state.shown_pins.remove(&topic);

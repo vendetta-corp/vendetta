@@ -259,6 +259,24 @@ pub struct GetMessage {
     pub id: String,
 }
 
+/// What became of an owner's message, by its ID alone, as the server may no
+/// longer hold the message: the `receipt` event, and each entry of a
+/// snapshot's `waiting`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MessageReceipt {
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub id: String,
+    /// Absent when nobody knows any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<Receipt>,
+    /// As the message's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancellable: bool,
+}
+
 /// The reply to `get_message`, to that connection alone and without `seq`:
 /// the message as it is now, absent when the server no longer holds it.
 #[typeshare]
