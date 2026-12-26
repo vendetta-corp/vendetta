@@ -368,15 +368,14 @@ impl Chat {
         let held = !self.settled_in(&messages).is_empty();
         self.upsert_all(messages);
         self.reach(&k, at, id.clone());
-        if paged {
-            // Its pages say what is left.
-        } else if !is("older") {
-            self.close_gap(&k);
-        } else {
+        if is("older") {
             self.state.older.insert(k.clone());
             if !is("joined") && !held {
                 self.note_gap(&k, at, id);
             }
+        } else if !paged {
+            self.state.older.remove(&k);
+            self.close_gap(&k);
         }
         match self.state.gaps.get(&k) {
             Some(&boundary) => self.fill_gap(&k, boundary),

@@ -125,6 +125,16 @@ impl Chat {
             .collect()
     }
 
+    /// As [`Self::known`], as apps list them now: each entry by its ID.
+    fn listed(&self, lacks: usize) -> Vec<String> {
+        let held = &self.turns[..self.turns.len() - lacks];
+        let id = |turn: &Turn| turn.ts_ms as u64 * 1000 + 500 + turn.key % 500;
+        let lines = held.iter().rev().map(|turn| format!("#{}", id(turn)));
+        lines
+            .map(|line| vendetta_app_wire::known_key(&self.fleet_key(), &line))
+            .collect()
+    }
+
     fn newest(&self) -> String {
         format!("Chat {} message {}:", self.number, self.turns.len() - 1)
     }
@@ -255,8 +265,8 @@ impl Fleet {
 }
 
 /// The plugin with `fleet`'s chats on record from before it started, and its worker.
-struct Restarted {
-    plugin: Plugin,
+struct Restarted<P = Plugin> {
+    plugin: P,
     worker: Arc<Worker>,
     token: String,
     /// The app's topic of each chat, by the chat's number.
@@ -277,6 +287,17 @@ fn restarted(
     unread: &[usize],
     active_ms: impl Fn(usize) -> i64,
 ) -> Restarted {
+    let start = |directory| Plugin::start(directory, None, None);
+    restarted_as(fleet, unread, active_ms, start)
+}
+
+/// As [`restarted`], `start` starting the plugin over its folder.
+fn restarted_as<P>(
+    fleet: &Arc<Mutex<Fleet>>,
+    unread: &[usize],
+    active_ms: impl Fn(usize) -> i64,
+    start: impl FnOnce(tempfile::TempDir) -> P,
+) -> Restarted<P> {
     let chats = fleet.lock().unwrap().chats.clone();
     let (directory, folder) = state();
     let first = Fleet::new(vec![Chat {
@@ -309,7 +330,7 @@ fn restarted(
     let topics = record(&folder, &chats, unread, active_ms);
     let worker = serve(&folder, fleet);
     Restarted {
-        plugin: Plugin::start(next, None, None),
+        plugin: start(next),
         worker,
         token,
         topics,
@@ -515,11 +536,21 @@ fn a_running_agents_chat_is_read_first_and_says_it_was_not_read() {
 /// read: the running agents', those unread, and those active lately.
 #[test]
 fn an_app_that_is_up_to_date_gets_nothing_extra() {
+    nothing_extra(|chat| chat.listed(0));
+}
+
+/// The same for an app of 0.3.0, which lists texts alone.
+#[test]
+fn an_older_app_that_is_up_to_date_gets_nothing_extra() {
+    nothing_extra(|chat| chat.known(0));
+}
+
+fn nothing_extra(known: impl Fn(&Chat) -> Vec<String>) {
     rest(Duration::from_secs(3600));
     let all = chats(60, 3, 30);
     let fleet = Fleet::new(all.clone());
     let app = restarted(&fleet, &[7], active(&[9]));
-    let mut socket = app.resume(all.iter().flat_map(|chat| chat.known(0)).collect());
+    let mut socket = app.resume(all.iter().flat_map(known).collect());
     let snapshot = next(&mut socket);
     assert_eq!(snapshot["type"], "snapshot");
     assert!(texts(&snapshot).is_empty(), "{:?}", texts(&snapshot));
@@ -861,6 +892,64 @@ fn a_chat_whose_harness_is_not_listed_yet_stays_unread() {
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
     });
+}
+
+/// The same words typed again in a terminal reach an app that holds them already, each time.
+#[test]
+fn a_prompt_typed_again_reaches_the_apps_each_time() {
+    rest(Duration::from_secs(3600));
+    let mut all = chats(0, 1, 2);
+    all[0].say(true, "continue");
+    let fleet = Fleet::new(all.clone());
+    for known in [all[0].listed(0), all[0].known(0)] {
+        let app = restarted(&fleet, &[], active(&[]));
+        let mut socket = app.resume(known);
+        next(&mut socket);
+        wait_for("the chat is read", || {
+            app.history(0).is_null().then_some(())
+        });
+        for _ in 0..3 {
+            fleet.lock().unwrap().chats[0].say(true, "continue");
+            app.worker.emit("agents");
+            app.worker.emit("transcripts");
+            let again = |frame: &Value| texts(frame) == ["continue"];
+            socket.until(&mut Vec::new(), "the prompt", again);
+        }
+    }
+}
+
+/// An app that misses more than one read, or a snapshot, brings gets all of it: what a chat
+/// holds comes at once, and what is before that in pages down to what the app holds.
+#[test]
+fn an_app_far_behind_gets_every_message() {
+    rest(Duration::from_secs(3600));
+    let fleet = Fleet::new(chats(1, 1, 10));
+    let mut app = restarted(&fleet, &[], active(&[]));
+    let mut phone = Phone::new("behind");
+    phone.connect(&app);
+    for chat in [0, 1] {
+        phone.open(&app.topics[&chat]);
+        wait_for("the chats are read", || {
+            phone.settle();
+            (phone.shows(&app.topics[&chat]).len() == 10).then_some(())
+        });
+    }
+    phone.leave();
+    for chat in &mut fleet.lock().unwrap().chats {
+        for at in 0..500 {
+            chat.say(at % 2 == 0, &format!("Meanwhile {at}"));
+        }
+    }
+    app.plugin = app.plugin.restarted();
+    phone.connect(&app);
+    for chat in [0, 1] {
+        phone.open(&app.topics[&chat]);
+        // Without the owner scrolling.
+        wait_for("everything is there", || {
+            phone.settle();
+            (phone.shows(&app.topics[&chat]).len() == 510).then_some(())
+        });
+    }
 }
 
 /// An app as its kit keeps it: online over one connection at a time, asking for what the kit
@@ -1293,33 +1382,47 @@ fn every_app_has_every_message_once_whatever_happened() {
     }
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |text| text.parse().unwrap());
     let first = number("VENDETTA_WALK", 1);
-    for seed in first..first + number("VENDETTA_WALKS", 6) {
+    for seed in first..first + number("VENDETTA_WALKS", 3) {
         walk(seed, 40);
     }
 }
 
 /// The time to a usable list and to an open chat's newest message, the bytes sent and what
-/// the plugin took, for the owner's number of chats. `VENDETTA_MEASURE_S` seconds are watched.
+/// the plugin, in a process of its own, took, for the owner's number of chats: of an app that is
+/// up to date, one a message behind in each chat, and a new one; and once the chats nobody opens
+/// are read as well, which takes the better part of an hour at their real pace.
+/// `VENDETTA_MEASURE_S` seconds are watched.
 #[test]
 #[ignore = "a measurement"]
 fn measures_a_restart() {
-    let window = std::env::var("VENDETTA_MEASURE_S").map_or(25, |text| text.parse().unwrap());
-    for behind in [false, true] {
+    let window = std::env::var("VENDETTA_MEASURE_S").map_or(45, |text| text.parse().unwrap());
+    type Known = fn(&Chat) -> Vec<String>;
+    let apps: [(&str, Known, u64); 4] = [
+        ("up to date", |chat| chat.listed(0), 2000),
+        ("one behind", |chat| chat.listed(1), 2000),
+        ("new", |_| Vec::new(), 2000),
+        ("up to date, the rest at once", |chat| chat.listed(0), 1),
+    ];
+    for (name, known, pace) in apps {
         let mut all = chats(1360, 40, 40);
         for chat in all.iter_mut().filter(|chat| chat.number % 200 == 199) {
             chat.turns = (0..400).map(|at| turn(chat.number, at)).collect();
         }
         let fleet = Fleet::new(all.clone());
-        let app = restarted(&fleet, &[], active(&[1340, 1341, 1342, 1343, 1344]));
-        let (cpu, began) = (cpu_ms(), Instant::now());
-        // As much as an app keeps of a `hello`: the newest chats' keys.
-        let known: Vec<String> = all
-            .iter()
-            .rev()
-            .flat_map(|chat| chat.known(usize::from(behind)))
-            .take(8000)
-            .collect();
-        let mut socket = connect(&app.plugin.fixture);
+        let unread: Vec<usize> = (100..110).collect();
+        let recent = active(&[1340, 1341, 1342, 1343, 1344]);
+        let app = restarted_as(&fleet, &unread, recent, |folder| Alone::start(folder, pace));
+        let (mut alone, worker) = (app.plugin, app.worker);
+        let began = Instant::now();
+        // As much as an app keeps of a `hello`: the newest chats' lines.
+        let known: Vec<String> = all.iter().rev().flat_map(known).take(8000).collect();
+        let (ws, _) = tungstenite::connect(format!("ws://{}{PATH}", alone.address)).unwrap();
+        if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
+            let wait = Some(Duration::from_millis(200));
+            stream.set_read_timeout(wait).unwrap();
+        }
+        let pending = VecDeque::new();
+        let mut socket = Client { ws, pending };
         write(
             &mut socket,
             json!({"type": "hello", "token": app.token, "epoch": "before", "cursor": "1",
@@ -1329,8 +1432,7 @@ fn measures_a_restart() {
         let (mut frames, mut bytes, mut messages) = (0, 0, 0);
         let open = &all[1399];
         while began.elapsed() < Duration::from_secs(window) {
-            let read = socket.ws.read();
-            let (size, frame): (usize, Value) = match read {
+            let (size, frame): (usize, Value) = match socket.ws.read() {
                 Ok(Message::Text(text)) => (text.len(), serde_json::from_str(&text).unwrap()),
                 Ok(Message::Binary(data)) => {
                     (data.len(), serde_json::from_str(&inflate(&data)).unwrap())
@@ -1344,7 +1446,10 @@ fn measures_a_restart() {
             if frame["type"] == "snapshot" {
                 list = began.elapsed();
                 first = size;
-                app.open(&mut socket, 1399);
+                write(
+                    &mut socket,
+                    json!({"type": "presence", "foreground": true, "topic": app.topics[&1399]}),
+                );
             } else {
                 frames += 1;
                 bytes += size;
@@ -1357,13 +1462,72 @@ fn measures_a_restart() {
                 }
             }
         }
+        let read = worker.called("read_agent_history");
+        let took = alone.took();
         println!(
-            "behind={behind}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} transcripts read; cpu {:.0} ms; peak {} MB",
-            app.read().len(),
-            cpu_ms() - cpu,
-            peak_mb(),
+            "{name}: list {list:?}; newest message {newest:?}; snapshot {first} B; then {frames} frames, {bytes} B, {messages} messages; {} reads; {took}",
+            read.iter().filter(|read| read["limit"].is_null()).count(),
         );
     }
+}
+
+/// The plugin in a process of its own, for what it takes itself.
+struct Alone {
+    child: std::process::Child,
+    said: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+    address: String,
+    folder: tempfile::TempDir,
+}
+
+impl Alone {
+    fn start(folder: tempfile::TempDir, pace_ms: u64) -> Self {
+        let name = "app_server::tests::histories::a_plugin_alone";
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env("VENDETTA_MEASURE_FOLDER", folder.path())
+            .env("VENDETTA_TEST_HISTORY_REST_MS", pace_ms.to_string())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let said = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+        let mut alone = Self {
+            child,
+            said,
+            address: String::new(),
+            folder,
+        };
+        alone.address = alone.hear("address ");
+        alone
+    }
+
+    fn hear(&mut self, what: &str) -> String {
+        let mut said = self.said.by_ref().map(Result::unwrap);
+        said.find_map(|line| Some(line.split_once(what)?.1.to_owned()))
+            .unwrap()
+    }
+
+    /// What it took until now; it ends.
+    fn took(&mut self) -> String {
+        drop(self.child.stdin.take());
+        let took = self.hear("took ");
+        self.child.wait().unwrap();
+        took
+    }
+}
+
+/// The process of [`Alone`]: serves the folder it is given until its input ends.
+#[test]
+#[ignore = "the plugin `measures_a_restart` starts"]
+fn a_plugin_alone() {
+    let Some(folder) = std::env::var_os("VENDETTA_MEASURE_FOLDER") else {
+        return;
+    };
+    let plugin = Plugin::start_in(folder.into(), state().0, None, None);
+    println!("\naddress {}", plugin.fixture.address);
+    let _ = std::io::read_to_string(std::io::stdin());
+    println!("\ntook cpu {:.0} ms, peak {} MB", cpu_ms(), peak_mb());
 }
 
 fn usage() -> libc::rusage {

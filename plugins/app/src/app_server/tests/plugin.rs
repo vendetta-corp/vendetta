@@ -176,7 +176,16 @@ impl Plugin {
         apns: Option<crate::apns::ApnsSettings>,
         voice_calls: Option<crate::voice::Calls>,
     ) -> Self {
-        let state = directory.path().to_path_buf();
+        Self::start_in(directory.path().into(), directory, apns, voice_calls)
+    }
+
+    /// As [`Self::start`], over the folder `state`; `directory` goes with it.
+    pub(super) fn start_in(
+        state: PathBuf,
+        directory: tempfile::TempDir,
+        apns: Option<crate::apns::ApnsSettings>,
+        voice_calls: Option<crate::voice::Calls>,
+    ) -> Self {
         let control = state.join("control.sock");
         let pages = state.join("pages");
         std::fs::create_dir_all(&pages).unwrap();
