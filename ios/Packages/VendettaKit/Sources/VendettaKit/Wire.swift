@@ -1425,6 +1425,8 @@ public struct WirePlacementVerdict: Codable, Equatable, Sendable {
 public struct WireDeclared: Codable, Equatable, Sendable {
 	/// The project folder.
 	public let folder: String
+	/// The worker that runs the file: `start_declared` takes it as `at`.
+	public let worker: String?
 	/// Its id in the file.
 	public let id: String
 	public let paused: Bool
@@ -1433,8 +1435,9 @@ public struct WireDeclared: Codable, Equatable, Sendable {
 	/// Why it failed: `crash_loop` or `start_uncertain`.
 	public let failed: String?
 
-	public init(folder: String, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {
+	public init(folder: String, worker: String?, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {
 		self.folder = folder
+		self.worker = worker
 		self.id = id
 		self.paused = paused
 		self.idle_stopped = idle_stopped
@@ -1531,9 +1534,9 @@ public struct WireFileSchedule: Codable, Equatable, Sendable {
 	}
 }
 
-/// An agent or schedule a trusted project file added, waiting for approval.
+/// An agent, schedule, or workflow a trusted project file added, waiting for approval.
 public struct WirePendingItem: Codable, Equatable, Sendable {
-	/// `agent` or `schedule`.
+	/// `agent`, `schedule`, or `workflow`.
 	public let kind: String
 	public let id: String
 	/// What approving it starts: the agent, or the schedule.
@@ -1551,6 +1554,9 @@ public struct WirePendingItem: Codable, Equatable, Sendable {
 /// A project's `vendetta.toml`, as `project_files` lists it.
 public struct WireProjectFile: Codable, Equatable, Sendable {
 	public let folder: String
+	/// The worker that runs it, whose folder that is: `trust_project`,
+	/// `approve_project_item`, and `start_declared` take it back as `at`.
+	public let worker: String?
 	public let project: String
 	/// The file's content hash, which `trust_project` and
 	/// `approve_project_item` take back as what the owner was shown.
@@ -1569,12 +1575,15 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	/// Its schedules: the file's as `hash` names it when it checks, else
 	/// those in effect.
 	public let schedules: [WireFileSchedule]?
-	/// Agents and schedules added to the trusted file since it was trusted:
-	/// none runs until the owner approves it (`approve_project_item`).
+	/// The owner's installed workflows it applies to its agents, by name.
+	public let workflows: [String]?
+	/// Agents, schedules, and workflows added to the trusted file since it was
+	/// trusted: none runs until the owner approves it (`approve_project_item`).
 	public let pending: [WirePendingItem]?
 
-	public init(folder: String, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, pending: [WirePendingItem]?) {
+	public init(folder: String, worker: String?, project: String, hash: String?, state: WireProjectFileState, trusted: Bool?, error: String?, agents: [WireDeclaredAgent]?, schedules: [WireFileSchedule]?, workflows: [String]?, pending: [WirePendingItem]?) {
 		self.folder = folder
+		self.worker = worker
 		self.project = project
 		self.hash = hash
 		self.state = state
@@ -1582,6 +1591,7 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 		self.error = error
 		self.agents = agents
 		self.schedules = schedules
+		self.workflows = workflows
 		self.pending = pending
 	}
 }

@@ -260,12 +260,15 @@ pub fn pending_label(item: &PendingItem) -> String {
     }
 }
 
+/// What a workflow a file names does.
+const WORKFLOW_RUN: &str = "applies to its agents";
+
 /// What approving an item starts or schedules.
 pub fn pending_run(file: &ProjectFile, item: &PendingItem) -> String {
     match (&item.agent, &item.schedule) {
         (Some(agent), _) => agent_run(file, agent),
         (None, Some(schedule)) => schedule_run(schedule),
-        (None, None) if item.kind == "workflow" => "applies to its agents".into(),
+        (None, None) if item.kind == "workflow" => WORKFLOW_RUN.into(),
         (None, None) => String::new(),
     }
 }
@@ -280,7 +283,7 @@ pub fn pending_summary(file: &ProjectFile, item: &PendingItem) -> String {
     }
 }
 
-/// Exactly what trusting starts and schedules, one line each.
+/// Exactly what trusting starts, schedules, and applies, one line each.
 pub fn trust_summary(file: &ProjectFile) -> Vec<String> {
     let agents = file
         .agents
@@ -291,7 +294,11 @@ pub fn trust_summary(file: &ProjectFile) -> Vec<String> {
         .schedules
         .iter()
         .map(|schedule| format!("Schedule {}: {}", schedule.id, schedule_run(schedule)));
-    agents.chain(schedules).collect()
+    let workflows = file
+        .workflows
+        .iter()
+        .map(|name| format!("Workflow {name}: {WORKFLOW_RUN}"));
+    agents.chain(schedules).chain(workflows).collect()
 }
 
 pub const TRUST_NOTE: &str = "Trusting a project lets its vendetta.toml start agents and run schedules on this host. The file is edited in its repository, not here.";

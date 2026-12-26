@@ -519,13 +519,21 @@ fn what_waits_on_a_run_is_the_owners_elsewhere_and_ends_with_the_run() {
     );
 }
 
+/// What the owner does with a project file.
+const FILES: &[&str] = &[
+    "adopt_declared",
+    "approve_project_item",
+    "start_declared",
+    "trust_project",
+];
+
 /// What the owner's worker asks of a run by its name: the run answers it, or
 /// says why not, and once it ended the call says that.
 #[test]
 fn a_run_answers_each_call_that_names_it_until_it_ends() {
     let fleet = fleet(&[("RUN_GONE", "1500")]);
     let (started, _) = fleet.launch(fleet.owner(), json!({"place": "svc-x"}));
-    started.unwrap();
+    let started = started.unwrap();
     let ask = |method: &str| {
         let mut params = json!({"at": "svc-x"});
         match method {
@@ -542,6 +550,22 @@ fn a_run_answers_each_call_that_names_it_until_it_ends() {
             }
             "sandbox_project_create" => params["from"] = json!({"new": "box"}),
             "sandbox_project_remove" => params["plan"] = json!("box"),
+            _ if FILES.contains(&method) => {
+                params["folder"] = json!("/p/shop");
+                match method {
+                    "trust_project" => params["trusted"] = json!(true),
+                    _ => params["id"] = json!("lead"),
+                }
+                if method != "start_declared" {
+                    params["hash"] = json!("h1");
+                }
+                if method == "approve_project_item" {
+                    params["kind"] = json!("agent");
+                }
+                if method == "adopt_declared" {
+                    params["agent"] = started["process_key"].clone();
+                }
+            }
             _ => params["name"] = json!("box"),
         }
         fleet.a.try_owner(method, params)
@@ -554,6 +578,10 @@ fn a_run_answers_each_call_that_names_it_until_it_ends() {
         let answer = said(ask(method));
         for not_the_runs in ["worker_un", "coordinator_un", " field `"] {
             assert!(!answer.contains(not_the_runs), "{method}: {answer}");
+        }
+        // Nor does it run what a project file declares.
+        if FILES.contains(&method) {
+            assert!(answer.starts_with("provisioned_host: "), "{answer}");
         }
     }
     {

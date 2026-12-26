@@ -553,6 +553,9 @@ pub struct ProjectItem {
     /// The project's root as `project_files` names it, or another checkout of it.
     #[serde(default)]
     pub folder: String,
+    /// The file's `worker`; without it, the one that lists a file of this folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Its project, for untrusting one with no checkout left to name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,

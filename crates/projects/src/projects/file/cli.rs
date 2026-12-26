@@ -23,12 +23,16 @@ pub enum Command {
     /// the project starts none beside it. Only the owner, from a terminal
     /// they see. AGENT is its conversation or process key (`vendetta agent list`).
     Adopt {
-        /// The project's folder.
+        /// The project's folder, as `vendetta project status` shows it.
         folder: String,
         /// The declared agent's id in vendetta.toml.
         id: String,
         /// The running agent, by key.
         agent: String,
+        /// The worker that runs the file, as `vendetta project status` names
+        /// it: needed where several run one in that folder.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
 }
 
@@ -47,26 +51,57 @@ pub fn command(command: Command) -> Result<()> {
                 std::process::exit(1);
             }
         }
-        Command::Adopt { folder, id, agent } => {
-            let folder = canonical(&folder)?;
-            // The file as the worker shows it now: adopting takes its hash.
-            let files = client.call("project_files", json!({}))?;
-            let hash = files["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|file| file["folder"] == folder.as_str())
-                .and_then(|file| file["hash"].as_str())
-                .with_context(|| format!("Vendetta has found no vendetta.toml in {folder}"))?
-                .to_owned();
-            let adopted = client.call(
-                "adopt_declared",
-                json!({"folder": folder, "id": id, "agent": agent, "hash": hash}),
-            )?;
+        Command::Adopt {
+            folder,
+            id,
+            agent,
+            at,
+        } => {
+            let ask = |method: &str, params: Value| client.call(method, params);
+            let adopted = adopt(&ask, &folder, at.as_deref(), &id, &agent)?;
             println!("{}", serde_json::to_string_pretty(&adopted)?);
         }
     }
     Ok(())
+}
+
+/// Binds declared agent `id` of the file in `folder` to `agent`, by the hash
+/// the file is listed with. The worker is named only as the owner did: it is
+/// the asked worker that refuses a folder several run a file in, or one a
+/// silent worker may.
+pub(super) fn adopt(
+    ask: &dyn Fn(&str, Value) -> Result<Value>,
+    folder: &str,
+    at: Option<&str>,
+    id: &str,
+    agent: &str,
+) -> Result<Value> {
+    let files = ask("project_files", json!({}))?;
+    let files = files["files"].as_array().cloned().unwrap_or_default();
+    let of = |folder: &str| {
+        files.iter().find(|file| {
+            file["folder"] == folder && at.is_none_or(|worker| file["worker"] == worker)
+        })
+    };
+    // As listed, which may be another worker's folder, else a path here.
+    let here = canonical(folder).unwrap_or_else(|_| folder.to_owned());
+    let file = of(folder).or_else(|| of(&here));
+    let mut params = json!({"folder": file.map_or(json!(here), |file| file["folder"].clone()),
+        "id": id, "agent": agent,
+        "hash": file.map_or(json!(""), |file| file["hash"].clone())});
+    if let Some(worker) = at {
+        params["at"] = json!(worker);
+    }
+    let adopted = ask("adopt_declared", params);
+    match file {
+        Some(_) => adopted,
+        None => adopted.with_context(|| {
+            format!(
+                "Vendetta has found no vendetta.toml in {folder}{}",
+                at.map(|worker| format!(" on {worker}")).unwrap_or_default()
+            )
+        }),
+    }
 }
 
 fn render(value: &Value) -> String {
@@ -81,9 +116,13 @@ fn render(value: &Value) -> String {
             Some("invalid") => "invalid",
             _ => "trusted",
         };
+        let on = file["worker"]
+            .as_str()
+            .map(|worker| format!(" on {worker}"));
         out.push_str(&format!(
-            "{} ({}): {state}\n",
+            "{}{} ({}): {state}\n",
             file["folder"].as_str().unwrap_or_default(),
+            on.unwrap_or_default(),
             file["project"].as_str().unwrap_or_default()
         ));
         if let Some(error) = file["error"].as_str() {

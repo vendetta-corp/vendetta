@@ -191,7 +191,7 @@ final class ProjectSummaryTests: XCTestCase {
         XCTAssertEqual(section.matching("vendetta").rows, [])
         // One the project's file declares is found by its id there too.
         var api = Topic(id: "a", title: "Invoice API", state: .idle, group: "g1")
-        api.declared = WireDeclared(folder: "~/billing", id: "backend", paused: false, idle_stopped: false, failed: nil)
+        api.declared = WireDeclared(folder: "~/billing", worker: nil, id: "backend", paused: false, idle_stopped: false, failed: nil)
         let declared = TreeSection(id: "g1", title: "billing", rows: [TreeRow(topic: api), TreeRow(topic: solo)])
         XCTAssertEqual(declared.matching("backend").rows.map(\.id), ["a"])
         XCTAssertEqual(declared.matching("invoice").rows.map(\.id), ["a"])

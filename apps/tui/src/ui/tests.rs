@@ -1968,6 +1968,168 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
 }
 
 #[test]
+fn two_workers_files_in_one_folder_are_told_apart() {
+    use crate::project_file_ui::{Decision, tests::listing};
+    use serde_json::json;
+    let on = |worker: &str, state: &str, agents: [&str; 3]| {
+        let mut file = listing("/p/shop", state, agents)["files"][0].take();
+        file["worker"] = json!(worker);
+        file["hash"] = json!(format!("of-{worker}"));
+        file["schedules"][0]["id"] = json!(format!("nightly-{worker}"));
+        file
+    };
+    let files = |files: Vec<serde_json::Value>| {
+        crate::project_file_ui::parse(json!({"files": files})).unwrap()
+    };
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files = files(vec![
+        on("lab", "untrusted", ["untrusted"; 3]),
+        on("mac", "untrusted", ["untrusted"; 3]),
+    ]);
+    app.schedules = vec![
+        serde_json::from_value(json!({
+            "schedule": {"id": "nightly-mac", "cron": "0 3 * * *", "at": null, "timezone": null,
+                "enabled": true, "provider": "claude", "session_id": null, "reuse": false,
+                "cwd": "/p/shop", "tmux_session": "shop", "prompt": "p",
+                "source": {"kind": "file", "folder": "/p/shop", "id": "nightly-mac"}},
+            "created_minute": 0, "last_claimed_minute": null, "last_outcome": null,
+        }))
+        .unwrap(),
+    ];
+    app.rebuild();
+    let row = |app: &App, key: String| app.rows.iter().position(|row| row.key == key).unwrap();
+    let file_row = |app: &App, worker: &str| {
+        row(
+            app,
+            crate::project_file_ui::file_row_key(&format!("{worker}:/p/shop")),
+        )
+    };
+    let agent_row = |app: &App, worker: &str, id: &str| {
+        row(
+            app,
+            crate::project_file_ui::row_key(&format!("{worker}:/p/shop"), id),
+        )
+    };
+    let confirmed = |app: &mut App| {
+        app.project_file_mode();
+        let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) else {
+            panic!("no confirmation: {}", app.error);
+        };
+        assert!(
+            confirm.lines[0]
+                .to_string()
+                .ends_with(&format!(" on {}", confirm.worker.as_ref().unwrap())),
+            "{:?}",
+            confirm.lines[0]
+        );
+        (confirm.worker.unwrap(), confirm.hash, confirm.decision)
+    };
+    for worker in ["mac", "lab"] {
+        let own = (worker.to_owned(), format!("of-{worker}"), Decision::Trust);
+        // Its own row, an agent it declares, and a schedule beneath it.
+        app.selected = file_row(&app, worker);
+        assert_eq!(confirmed(&mut app), own);
+        let key = app.rows[app.selected].key.clone();
+        app.selected = agent_row(&app, worker, "web");
+        assert_eq!(app.rows[app.selected].parent.as_ref(), Some(&key));
+        assert_eq!(confirmed(&mut app), own);
+        let detail = app.selection_detail().unwrap();
+        assert!(detail[2].to_string().ends_with(&format!(" on {worker}")));
+        // Its member beneath its own lead.
+        let lead = app.rows[agent_row(&app, worker, "lead")].key.clone();
+        app.selected = agent_row(&app, worker, "backend");
+        assert_eq!(app.rows[app.selected].parent.as_ref(), Some(&lead));
+        assert!(
+            app.named_in_file()
+                .unwrap()
+                .contains(&format!(" on {worker}"))
+        );
+        // Its info, and what the trust key does there.
+        app.selected = file_row(&app, worker);
+        let terminals = &crate::terminal::tests::terminals("/unused".into());
+        assert_eq!(app.open_selected(terminals), None);
+        let Mode::FileInfo(place) = &app.mode else {
+            panic!("no info");
+        };
+        let place = place.clone();
+        let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+        assert!(
+            screen.contains(&format!("Folder   /p/shop on {worker}")),
+            "{screen}"
+        );
+        app.decide_file(&place);
+        assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
+            if confirm.worker.as_deref() == Some(worker)));
+        app.mode = Mode::Normal;
+        // The rows say whose each is.
+        let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+        assert!(
+            screen.contains(&format!("vendetta.toml on {worker}  ⚿ Waiting for trust")),
+            "{screen}"
+        );
+    }
+    let schedule = row(&app, "cron:nightly-mac".into());
+    let mac = app.rows[file_row(&app, "mac")].key.clone();
+    assert_eq!(app.rows[schedule].parent.as_ref(), Some(&mac));
+    app.selected = schedule;
+    assert_eq!(confirmed(&mut app).0, "mac");
+    // One folds alone.
+    app.selected = file_row(&app, "mac");
+    app.branch(false);
+    assert!(
+        app.rows
+            .iter()
+            .any(|row| row.key.ends_with("lab:/p/shop\x1fweb"))
+    );
+    assert!(
+        !app.rows
+            .iter()
+            .any(|row| row.key.ends_with("mac:/p/shop\x1fweb"))
+    );
+    // The project's own row speaks for the one that needs the owner, and
+    // decides on neither when none does.
+    app.teams.files = files(vec![
+        on("lab", "trusted", ["running"; 3]),
+        on("mac", "untrusted", ["untrusted"; 3]),
+    ]);
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    assert_eq!(confirmed(&mut app).0, "mac");
+    app.teams.files = files(vec![
+        on("lab", "trusted", ["running"; 3]),
+        on("mac", "trusted", ["paused"; 3]),
+    ]);
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    app.project_file_mode();
+    assert!(matches!(app.mode, Mode::Normal));
+    assert_eq!(
+        app.error,
+        "Each of lab and mac runs a vendetta.toml for it; select the one to decide on."
+    );
+    // A chat declared in one is that one's to decide on.
+    let listed = std::mem::take(&mut app.teams.files);
+    let mut app = team_fixture();
+    app.teams.files = listed;
+    app.teams.declared.insert(
+        "k-200".into(),
+        crate::project_file_ui::mark(&json!({"declared": {"folder": "/p/shop",
+            "worker": "mac", "id": "lead", "paused": false, "idle_stopped": false}}))
+        .unwrap(),
+    );
+    app.rebuild();
+    app.selected = row_of(&app, "Lead");
+    let (worker, _, decision) = confirmed(&mut app);
+    assert_eq!((worker.as_str(), decision), ("mac", Decision::Untrust));
+}
+
+#[test]
 fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     use crate::project_file_ui::tests::listing;
     let folder = "/p/shop".to_owned();

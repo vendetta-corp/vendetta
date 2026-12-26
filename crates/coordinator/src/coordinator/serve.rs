@@ -1013,7 +1013,7 @@ pub(super) fn worker_call(
             &coordinator.registry.list(),
             &scheduled,
             id,
-            contained,
+            &coordinator.registry.all_provisioned(),
             method,
             params,
         )?;

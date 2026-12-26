@@ -45,8 +45,12 @@ impl Remote {
                 "list_projects" => json!({"projects": []}),
                 _ => {
                     let agents = params["agents"].clone();
+                    let mut answer = json!({"id": "theirs", "agents": agents});
+                    if method == "adopt_declared" {
+                        answer["conversation_key"] = params["agent"].clone();
+                    }
                     heard.lock().unwrap().push((method.to_owned(), params));
-                    json!({"id": "theirs", "agents": agents})
+                    answer
                 }
             })
         })
@@ -143,25 +147,26 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
         "{error:#}"
     );
 
-    // Its worker dropped off: the coordinator says so, by its name.
+    // Its worker dropped off: the coordinator says so, by its name. A call
+    // caught as the link goes is told how that link ended.
     drop(linked);
-    let error = wait(
+    wait(
         || "the coordinator drops the other worker".into(),
         || {
-            a.try_owner(
-                "set_agent_choice",
-                json!({"conversation_key": wrapped, "model": "opus"}),
-            )
-            .err()
-            .map(|error| format!("{error:#}"))
-            .filter(|error| error.contains("worker_unreachable: "))
+            let choice = json!({"conversation_key": wrapped, "model": "opus"});
+            let error = a.try_owner("set_agent_choice", choice).err()?;
+            let error = format!("{error:#}");
+            assert!(!error.contains(&other.id), "{error}");
+            assert!(
+                error.starts_with("worker_unreachable: ")
+                    || error.starts_with("worker_uncertain: "),
+                "{error}"
+            );
+            error
+                .contains("worker_unreachable: other is not linked to the coordinator now")
+                .then_some(())
         },
     );
-    assert!(
-        error.contains("worker_unreachable: other is not linked to the coordinator now"),
-        "{error}"
-    );
-    assert!(!error.contains(&other.id), "{error}");
 
     // This worker's own link down: that is the reason, whatever the call.
     coordinator.cut();
@@ -326,13 +331,19 @@ fn every_call_that_names_a_worker_runs_on_it() {
         || a.try_owner("jobs", json!({"at": "other"})).ok(),
     );
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    let wrapped = vendetta_protocol::worker_key(&other.id, &remote.conversation).unwrap();
     for method in at_a_worker() {
-        let args = json!({"at": "other", "name": "box"});
+        let mut args = json!({"at": "other", "name": "box"});
+        let mut told = json!({"name": "box"});
+        // It names an agent too, as this worker lists it and as its own does.
+        if method == "adopt_declared" {
+            args["agent"] = json!(wrapped);
+            told["agent"] = json!(remote.conversation);
+        }
         // An agent reads a worker's jobs as it does its own worker's.
         if method == "jobs" {
             a.0.as_agent(&caller, method, args.clone()).unwrap();
-            let asked = (method.to_owned(), json!({"name": "box"}));
-            assert_eq!(remote.last().unwrap(), asked);
+            assert_eq!(remote.last().unwrap(), (method.to_owned(), told.clone()));
         }
         let before = remote.heard.lock().unwrap().len();
         if method != "jobs" {
@@ -349,14 +360,21 @@ fn every_call_that_names_a_worker_runs_on_it() {
             before,
             "{method} was asked for an agent"
         );
-        a.owner(method, args);
+        let answer = a.owner(method, args);
+        // The agent it bound is named as this worker lists it.
+        if method == "adopt_declared" {
+            assert_eq!(answer["conversation_key"], wrapped.as_str(), "{answer}");
+        }
         // Once, and as its own: no worker is named to it.
         assert_eq!(remote.heard.lock().unwrap().len(), before + 1, "{method}");
-        assert_eq!(
-            remote.last().unwrap(),
-            (method.to_owned(), json!({"name": "box"}))
-        );
+        assert_eq!(remote.last().unwrap(), (method.to_owned(), told));
     }
+    let own = json!({"at": "other", "name": "box", "agent": caller.key()});
+    let refused_own = format!("{:#}", a.try_owner("adopt_declared", own).unwrap_err());
+    assert!(
+        refused_own.contains("binds only an agent it runs"),
+        "{refused_own}"
+    );
     let refused = |args: Value| format!("{:#}", a.try_owner("sandbox_start", args).unwrap_err());
     let both = refused(json!({"at": "other", "person": "ana", "name": "box"}));
     assert!(both.contains("takes a person or a worker"), "{both}");
@@ -370,7 +388,13 @@ fn every_call_that_names_a_worker_runs_on_it() {
     assert_eq!(a.owner("jobs", json!({"at": "a"})), json!({"jobs": []}));
     assert_eq!(remote.heard.lock().unwrap().len(), before);
 
+    // Its own link gives the call no channel, as while the coordinator is frozen.
+    a.0.instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "1000");
+    coordinator.hold(true);
+    let silent = refused(json!({"at": "other", "name": "box"}));
+    assert!(silent.starts_with("coordinator_unreachable: "), "{silent}");
     drop(linked);
+    coordinator.hold(false);
     coordinator.cut();
     wait(
         || "A is not linked".into(),
@@ -540,6 +564,7 @@ fn a_call_its_worker_never_answers_may_have_run() {
 }
 
 /// A linked worker that opens no channel, as a frozen one, was sent nothing.
+/// The listing that leaves it out says why, and not that the coordinator did.
 #[test]
 fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
     timers(&[("LINK_HELLO", "1000")]);
@@ -549,8 +574,12 @@ fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
     let asker = StandIn::join(&coordinator, "asker");
     let asks = asker.link(&coordinator, refuse_all());
     coordinator.hold(true);
-    let said: Vec<(String, String)> = thread::scope(|scope| {
+    let (listed, said) = thread::scope(|scope| {
+        let listed = json!({"method": "list_agents", "params": {}});
+        let listed = scope.spawn(|| asks.call("fleet_list", listed).unwrap());
+        let final_text = ("fleet_final", json!({"worker": b_id, "params": {}}));
         let calls: Vec<_> = (passed_on("b", &b_id).into_iter())
+            .chain([final_text])
             .map(|(call, params)| {
                 let asks = &asks;
                 scope.spawn(move || {
@@ -559,11 +588,15 @@ fn a_call_to_a_worker_that_answers_no_hello_was_not_sent() {
                 })
             })
             .collect();
-        (calls.into_iter())
+        let said: Vec<(String, String)> = (calls.into_iter())
             .map(|call| call.join().unwrap())
-            .collect()
+            .collect();
+        (listed.join().unwrap(), said)
     });
     coordinator.hold(false);
+    let listed = &listed["workers"][0];
+    assert_eq!(listed["name"], "b");
+    assert_eq!(listed["error"], "The other side did not answer in time");
     for (call, said) in said {
         assert!(said.starts_with("worker_unreachable: "), "{call}: {said}");
     }

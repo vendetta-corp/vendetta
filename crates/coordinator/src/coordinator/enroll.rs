@@ -606,8 +606,17 @@ mod tests {
         let projects = Projects::open(dir.path().join("projects.json")).unwrap();
         let sync = serde_json::json!({"records": [], "places": [], "trust": {}});
         let nobody = std::collections::BTreeSet::new();
-        let told = projects.serve(&registry.list(), &nobody, &vm, true, "projects_sync", sync);
-        assert_eq!(told.unwrap().0["runs"], serde_json::json!(["svc-x"]));
+        let made = registry.all_provisioned();
+        let told = |id: &str| {
+            let sync = sync.clone();
+            let told = projects.serve(&registry.list(), &nobody, id, &made, "projects_sync", sync);
+            told.unwrap().0
+        };
+        assert_eq!(told(&vm)["runs"], serde_json::json!(["svc-x"]));
+        // Which workers run no project's file: every made one, each told itself alone.
+        assert_eq!(told("a")["made"], serde_json::json!(["svc-x", "lab"]));
+        assert_eq!(told(&vm)["made"], serde_json::json!(["lab"]));
+        assert_eq!(told(&run)["made"], serde_json::json!(["svc-x"]));
     }
 
     /// A machine that is late, or whose code was used, may try for long.

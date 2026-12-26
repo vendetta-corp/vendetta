@@ -423,11 +423,11 @@ impl ChatView {
             }
             Act::Start => {
                 if let Some(declared) = &chat.declared {
-                    agent(
-                        "start_declared",
-                        json!({"folder": declared.folder, "id": declared.id}),
-                        subject(false),
-                    );
+                    let mut args = json!({"folder": declared.folder, "id": declared.id});
+                    if let Some(worker) = &declared.worker {
+                        args["at"] = json!(worker);
+                    }
+                    agent("start_declared", args, subject(false));
                 }
             }
             Act::Retry => {
