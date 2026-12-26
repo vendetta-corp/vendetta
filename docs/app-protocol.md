@@ -2008,8 +2008,8 @@ coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
 a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link
 does, with the same limits. The web client opens such a link with `open`, which
-reads a page of another worker there each time, and shows the copy kept here
-while that worker is out of reach.
+reads a page of another worker there each time. While that worker is out of
+reach or does not answer, it opens the copy kept here, and says that it is one.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:
@@ -2054,9 +2054,11 @@ each page this script API:
   a page, with inotify, and reads only followed pages' state files. A server
   without it answers `watch` with `ok: false`; clients then go without changes.
 - `open {page}` takes a page by its name and answers with `data` `{blob, title,
-  topic}`: its current content's blob ID, its title, and the chat it was last
+  topic, copy?}`: its current content's blob ID, its title, and the chat it was last
   delivered or pinned in, or `null` for the root chat or none. The server
-  remembers that chat for the newest 500 pages, across restarts.
+  remembers that chat for the newest 500 pages, across restarts. `copy` true says
+  that the content may be old, for clients to show: the page is another worker's
+  or a sandbox's there, which could not be asked. One it says is gone is refused.
 
 ### Alerts
 

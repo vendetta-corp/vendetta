@@ -127,6 +127,10 @@ pub struct Harness {
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
+    /// Agents, by handle, whose reads the worker never answers.
+    pub silent: std::collections::HashSet<String>,
+    /// How long each page asked of a worker may still take; it hands over none.
+    pub silent_pages: Option<Vec<std::time::Duration>>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
     /// The conversations the worker says nothing was ever saved of.

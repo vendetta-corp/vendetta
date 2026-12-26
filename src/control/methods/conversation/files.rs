@@ -49,6 +49,7 @@ pub(super) fn read_page(control: &mut Control, name: &str, arguments: Value) -> 
     Ok(serde_json::to_value(wire::PageFile {
         page: args.page,
         data,
+        copy: false,
     })?)
 }
 

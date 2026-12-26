@@ -6,18 +6,38 @@
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::sync::Arc;
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
+use std::{
+    sync::Arc,
+    thread::ThreadId,
+    time::{Duration, Instant},
+};
 use vendetta_media::Image;
 use vendetta_protocol::rpc::agents::Gone;
-use vendetta_protocol_rt::Client;
+use vendetta_protocol_rt::{Client, Heartbeat, deadline};
+
+/// The longest a call holds the thread that makes it. The router's is one for
+/// every chat and is watched ([`crate::run::ROUTER_WATCH`]), and a worker that
+/// hangs would hold it for as long as each hop there waits.
+pub(crate) const CALL: Duration = Duration::from_secs(60);
+/// A read's: past what the worker gives another to answer it
+/// (`vendetta_people::people::remote::READ`), so this one's reason is heard,
+/// and the connection is free again for the next call.
+pub(crate) const READ: Duration = Duration::from_secs(45);
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
 
 #[derive(Clone)]
-pub enum Backend {
+pub struct Backend {
+    worker: Worker,
+    /// The router's thread and its watch, beaten before each call it makes.
+    watch: Option<(ThreadId, Arc<Heartbeat>)>,
+}
+
+#[derive(Clone)]
+enum Worker {
     Client(Arc<Client>),
     #[cfg(any(test, feature = "testing"))]
     Script(Arc<Mutex<Box<ControlScript>>>),
@@ -28,38 +48,62 @@ impl Backend {
     pub(crate) fn script(
         script: impl FnMut(&str, Value) -> Result<Value> + Send + 'static,
     ) -> Self {
-        Self::Script(Arc::new(Mutex::new(Box::new(script))))
+        Self {
+            worker: Worker::Script(Arc::new(Mutex::new(Box::new(script)))),
+            watch: None,
+        }
     }
 
+    pub fn client(client: Arc<Client>) -> Self {
+        Self {
+            worker: Worker::Client(client),
+            watch: None,
+        }
+    }
+
+    /// Beats `heartbeat` before each call this thread makes from now on.
+    pub(crate) fn watch(&mut self, heartbeat: Arc<Heartbeat>) {
+        self.watch = Some((std::thread::current().id(), heartbeat));
+    }
+
+    /// Asks the worker, for as long as `name` may take ([`READ`], [`CALL`]):
+    /// uncertain if no answer comes by then.
     pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
-        crate::trace::timed(name, || self.call_untimed(name, args))
+        let most = match super::router::is_observation(name) {
+            true => READ,
+            false => CALL,
+        };
+        self.call_within(name, args, most)
     }
 
-    /// As [`Backend::call`], uncertain if no reply comes within `timeout`.
-    pub(crate) fn call_within(
-        &self,
-        name: &str,
-        args: Value,
-        timeout: std::time::Duration,
-    ) -> Result<Value> {
-        crate::trace::timed(name, || match self {
-            Self::Client(client) => client.call_timeout(name, args, timeout),
-            #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) => (script.lock().unwrap())(name, args),
+    /// As [`Backend::call`], for `timeout` at most.
+    pub(crate) fn call_within(&self, name: &str, args: Value, timeout: Duration) -> Result<Value> {
+        if let Some((thread, heartbeat)) = &self.watch
+            && *thread == std::thread::current().id()
+        {
+            heartbeat.beat();
+        }
+        crate::trace::timed(name, || {
+            deadline::by(Instant::now() + timeout.min(CALL), || self.ask(name, args))
         })
     }
 
-    fn call_untimed(&self, name: &str, args: Value) -> Result<Value> {
+    fn ask(&self, name: &str, args: Value) -> Result<Value> {
+        // Sent now, it would only keep the connection busy.
+        anyhow::ensure!(
+            deadline::left().is_none_or(|left| !left.is_zero()),
+            "No time is left to ask for {name}"
+        );
         let retried = vendetta_protocol_rt::RETRIED.contains(&name);
-        match self {
-            Self::Client(client) if retried => client.call_once(name, args),
-            Self::Client(client) => client.call(name, args),
+        match &self.worker {
+            Worker::Client(client) if retried => client.call_once(name, args),
+            Worker::Client(client) => client.call(name, args),
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) if retried => {
+            Worker::Script(script) if retried => {
                 vendetta_protocol_rt::ask_once(args, |args, _| (script.lock().unwrap())(name, args))
             }
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(script) => (script.lock().unwrap())(name, args),
+            Worker::Script(script) => (script.lock().unwrap())(name, args),
         }
     }
 
@@ -83,10 +127,10 @@ impl Backend {
         conversation_key: &str,
         process_key: &str,
         text: &str,
-        timeout: std::time::Duration,
+        timeout: Duration,
     ) -> Result<Value> {
-        crate::trace::timed("send_message", || match self {
-            Self::Client(client) => {
+        crate::trace::timed("send_message", || match &self.worker {
+            Worker::Client(client) => {
                 let Some(fresh) = client.open_sibling()? else {
                     let params = vendetta_protocol_rt::with_request_id(
                         json!({"id": expected_id, "text": text}),
@@ -121,18 +165,18 @@ impl Backend {
                 Ok(receipt)
             }
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(_) => {
-                self.call_untimed("send_message", json!({"id": expected_id, "text": text}))
+            Worker::Script(_) => {
+                self.call("send_message", json!({"id": expected_id, "text": text}))
             }
         })
     }
 
     /// The control connection is gone; nothing more can be sent on it.
     pub(crate) fn closed(&self) -> bool {
-        match self {
-            Self::Client(client) => client.closed(),
+        match &self.worker {
+            Worker::Client(client) => client.closed(),
             #[cfg(any(test, feature = "testing"))]
-            Self::Script(_) => false,
+            Worker::Script(_) => false,
         }
     }
 
@@ -207,4 +251,68 @@ pub(crate) enum Reach {
     CoordinatorDown,
     /// This worker is linked, but can't tell whether that one is.
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However long the worker would take: the router's thread is watched, and
+    /// several calls in a row each begin its watch anew.
+    #[test]
+    fn each_call_beats_the_routers_watch_and_ends_well_within_it() {
+        let heartbeat = Arc::new(Heartbeat::new("router", Duration::from_secs(3600)));
+        let watch = heartbeat.clone();
+        let quiet = Duration::from_millis(20);
+        let waited = move || {
+            while watch.quiet() < quiet {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (told, beaten) = (heard.clone(), heartbeat.clone());
+        let mut backend = Backend::script(move |name, _| {
+            let left = deadline::left().expect("no limit");
+            told.lock()
+                .unwrap()
+                .push((name.to_owned(), left, beaten.quiet() < quiet));
+            Ok(json!({}))
+        });
+        backend.watch(heartbeat);
+        waited();
+        let _ = backend.call("read_agent_messages", json!({}));
+        waited();
+        let _ = backend.call("create_agent", json!({}));
+        waited();
+        let _ = backend.process_gone("process");
+        waited();
+        let _ = backend.call_within("agent_info", json!({}), Duration::from_secs(5));
+        // With no time left, nothing is asked.
+        let late = deadline::by(Instant::now(), || backend.call("overview", json!({})));
+        assert!(late.is_err());
+        // Another thread's call says nothing of the router's.
+        waited();
+        let elsewhere = backend.clone();
+        std::thread::spawn(move || elsewhere.call("prompts", json!({})).map(drop))
+            .join()
+            .unwrap()
+            .unwrap();
+        let heard = heard.lock().unwrap();
+        let limits = [
+            ("read_agent_messages", READ, true),
+            ("create_agent", CALL, true),
+            ("process_gone", READ, true),
+            ("agent_info", Duration::from_secs(5), true),
+            ("prompts", READ, false),
+        ];
+        assert_eq!(heard.len(), limits.len());
+        for ((name, left, beat), (called, limit, beats)) in heard.iter().zip(limits) {
+            assert_eq!((name.as_str(), *beat), (called, beats));
+            assert!(
+                *left <= limit && *left + quiet * 50 > limit,
+                "{name}: {left:?}"
+            );
+        }
+        assert!(CALL + Duration::from_secs(30) <= crate::run::ROUTER_WATCH);
+    }
 }

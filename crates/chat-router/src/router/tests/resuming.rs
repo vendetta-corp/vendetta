@@ -613,7 +613,7 @@ fn router_resume_owned_control_smoke() {
         !state_path.exists(),
         "Smoke needs a fresh owned router checkpoint"
     );
-    let backend = Backend::Client(Arc::new(
+    let backend = Backend::client(Arc::new(
         vendetta_protocol_rt::Client::from_env("telegram").unwrap(),
     ));
     let harness = Arc::new(Mutex::new(Harness::default()));

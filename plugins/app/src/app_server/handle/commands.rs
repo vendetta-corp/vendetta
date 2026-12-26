@@ -352,7 +352,7 @@ fn agents_answer(request: String, action: &str, value: Value) -> Value {
 
 /// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
 /// chat's pins, and every device gets its `topic` event; `open {page}`
-/// answers with the page's current blob, title, and chat; `load {blob}` and
+/// answers with the page's current blob, title, and chat, and whether it is a copy; `load {blob}` and
 /// `save {blob, data}` read and replace the page's saved JSON, `load`
 /// answering with the saved value or `null`; `watch {blob}` and `unwatch
 /// {page}` follow its changes (`page_state`).
@@ -384,7 +384,7 @@ pub(in super::super) fn page_request(
             shared.hub.changed.notify_all();
             Ok(None)
         }
-        Some("open") => shared.hub.lock().open_page(text("page")?).map(Some),
+        Some("open") => shared.hub.lock().open_page(text("page")?, false).map(Some),
         Some("load") => {
             let pages = shared.hub.lock().pages.clone();
             crate::app::load_page_state(&pages, text("blob")?).map(Some)
@@ -418,7 +418,7 @@ pub(in super::super) fn page_marks(
     if marks.is_empty() {
         return Ok(None);
     }
-    let client = agents::page_marks_client(shared)?;
+    let client = client(shared)?;
     crate::page_marks::resolve(&marks, |plugin, page| {
         let value = client.call_timeout(
             "ui_page",
@@ -486,14 +486,6 @@ pub(in super::super) fn spawn_call(
         } else {
             CALL_TIMEOUT
         };
-    // Calls that wait on an agent's terminal, its first prompt, or every other
-    // worker run on their own connection, so the app's other calls do not wait
-    // behind them.
-    let alone = (method == "create_agent" && arguments["manager"] == true)
-        || matches!(
-            method,
-            "set_agent_choice" | "send_message" | "schedule_history"
-        );
     spawn_request_as(
         shared,
         connection,
@@ -502,12 +494,12 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let mut value = if alone {
-                vendetta_protocol_rt::Client::connect(&worker.control, "messaging")?
-                    .call_timeout(method, arguments, timeout)?
-            } else {
-                client(worker)?.call_timeout(method, arguments, timeout)?
+            let connection = match method {
+                "list_history" | "resume_agent" => worker.connections.history()?,
+                _ => client(worker)?,
             };
+            let mut value = connection.call_timeout(method, arguments, timeout)?;
+            drop(connection);
             if method == "schedule_history" {
                 name_missing_runs(&mut value)?;
                 link_chats(

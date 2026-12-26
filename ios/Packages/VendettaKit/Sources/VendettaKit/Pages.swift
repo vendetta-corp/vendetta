@@ -162,11 +162,13 @@ public struct PageView: Equatable, Hashable, Sendable, Identifiable {
         self.init(page: page, preview: fields["preview"] == "true", topic: fields["topic"])
     }
 
-    /// What `open` answers: the page's current blob, title, and its chat when it has one.
+    /// What `open` answers: the page's current blob, title, its chat when it has one, and
+    /// what the viewer says beside it.
     public struct Opened: Equatable, Sendable {
         public var blob: String
         public var title: String
         public var topic: String?
+        public var note: String?
 
         /// `open`'s answer for the page `name`, read by the kit: no title is
         /// its name made readable, an empty chat is none.
@@ -176,6 +178,7 @@ public struct PageView: Equatable, Hashable, Sendable, Identifiable {
             self.blob = blob
             self.title = read["title"].string ?? "Page"
             self.topic = read["topic"].string
+            self.note = read["note"].string
         }
     }
 

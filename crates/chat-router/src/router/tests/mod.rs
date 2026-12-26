@@ -59,6 +59,7 @@ mod reply_files;
 mod resuming;
 mod retirement;
 mod sandbox_agents;
+mod silent;
 mod slash;
 mod tick_events;
 mod topic_names;

@@ -13,12 +13,12 @@ pub(super) fn resubscribe(
     if events.as_ref().is_some_and(|client| !client.closed()) {
         return Some(false);
     }
-    *events = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")
-        .and_then(|client| {
-            client.subscribe(topics)?;
-            Ok(client)
-        })
-        .ok();
+    *events = vendetta_protocol_rt::deadline::by(Instant::now() + CALL_TIMEOUT, || {
+        let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
+        client.subscribe(topics)?;
+        anyhow::Ok(client)
+    })
+    .ok();
     if events.is_none() {
         thread::sleep(Duration::from_secs(5));
         return None;
@@ -426,7 +426,6 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                 thread::sleep(FEATURES_TICK);
                 if checked.elapsed() >= recheck {
                     checked = Instant::now();
-                    // On the plugin's shared connection, not a new one each time.
                     let client = client(&shared).ok();
                     shared.tasks.store(
                         client.as_deref().is_some_and(tasks_served_by),

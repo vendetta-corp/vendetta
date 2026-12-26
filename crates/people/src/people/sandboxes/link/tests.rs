@@ -254,12 +254,21 @@ fn a_page_named_with_its_sandbox_is_that_sandboxes() {
         ("plan", None),
         ("m--", None),
     ] {
-        let page = links.page(name);
+        let page = links.page(name).unwrap();
         let page = page
             .as_ref()
             .map(|(link, page)| (link.sandbox.name.as_str(), page.as_str()));
         assert_eq!(page, found, "{name}");
     }
+    // Two sandboxes fit: neither is asked for the other's page.
+    (links.links.lock().unwrap()).extend([named("a")]);
+    let refused = links
+        .page("a--b--plan")
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("a and a--b"), "{refused}");
+    assert!(links.page("a--plan").unwrap().is_some());
 }
 
 #[test]
