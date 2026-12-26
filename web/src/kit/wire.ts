@@ -622,7 +622,10 @@ export interface Message {
 	blobs?: BlobRef[];
 	client_id?: string;
 	outcome?: Outcome;
-	/** Why the worker refused this owner message, on a `rejected` outcome. */
+	/**
+	 * Why the worker refused this owner message, on a `rejected` outcome; on
+	 * a `waiting` receipt, what it waits for, where Vendetta knows it.
+	 */
 	reason?: string;
 	/**
 	 * Whether the agent has read an accepted owner prompt; absent when

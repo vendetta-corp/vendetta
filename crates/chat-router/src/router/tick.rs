@@ -225,6 +225,7 @@ impl Router {
         self.refused = None;
         self.finish_albums()?;
         self.refused = None;
+        self.retry_stops()?;
         self.retry_held_prompts()?;
         self.refused = None;
         // Delivery failures are conversation-local. Only incomplete global input

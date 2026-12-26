@@ -135,7 +135,11 @@ impl App {
         if delivery.is_none() && message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);
         }
-        if message.from != Sender::Owner || message.receipt == delivery {
+        // What it waited for is over: whoever holds it now says so again.
+        let said = message.receipt == Some(wire::Receipt::Waiting)
+            && message.outcome != Some(wire::Outcome::Rejected)
+            && message.reason.take().is_some();
+        if message.from != Sender::Owner || (message.receipt == delivery && !said) {
             return Ok(message.from == Sender::Owner);
         }
         message.receipt = delivery;
@@ -176,6 +180,29 @@ impl App {
         state.emit_edit(&topic, message_id);
         drop(state);
         self.hub.changed.notify_all();
+        Ok(true)
+    }
+
+    pub(super) fn input_waits(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        let Some(message) = state.message_mut(&topic, message_id) else {
+            return Ok(false);
+        };
+        if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
+            return Ok(false);
+        }
+        if message.reason.as_deref() != Some(why) {
+            message.reason = Some(why.into());
+            state.emit_edit(&topic, message_id);
+            drop(state);
+            self.hub.changed.notify_all();
+        }
         Ok(true)
     }
 

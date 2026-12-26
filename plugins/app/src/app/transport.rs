@@ -1201,6 +1201,15 @@ impl Transport for App {
         self.input_cancellable(destination, message_id)
     }
 
+    fn input_waits(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        self.input_waits(destination, message_id, why)
+    }
+
     fn show_history(
         &mut self,
         destination: &Destination,

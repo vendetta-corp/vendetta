@@ -32,6 +32,13 @@ describe("receipt mark", () => {
     expect(SEND_NOW).toBe("n:now");
   });
 
+  it("says what a waiting prompt waits for, where Vendetta knows it", () => {
+    const html = mark({ receipt: "waiting", reason: "Waiting: Claude is between two steps" });
+    expect(html).toContain("Waiting: Claude is between two steps");
+    expect(html).not.toContain("Queued");
+    expect(mark({ receipt: "read", reason: "Waiting: Claude is between two steps" })).not.toContain("Waiting");
+  });
+
   it("marks a cancelled prompt quietly, with no Resend", () => {
     const html = mark({ receipt: "cancelled", resendText: "Shorter" });
     expect(html).toContain("Cancelled");

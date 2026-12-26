@@ -517,6 +517,19 @@ impl Transport for FakeTransport {
         harness.cancellables.push(message_id.into());
         Ok(true)
     }
+    fn input_waits(
+        &mut self,
+        _destination: &Destination,
+        message_id: &str,
+        why: &str,
+    ) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        harness.waits.push((message_id.into(), why.into()));
+        Ok(true)
+    }
     fn edit(
         &mut self,
         destination: &Destination,

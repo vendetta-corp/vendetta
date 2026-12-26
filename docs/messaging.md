@@ -297,7 +297,8 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 - `/stop`, and Stop in the apps, drop what still waits for the agent, a voice note being
   transcribed included, and the chat says how many messages that was. A restart keeps
   them for the restarted agent, or restores the conversation with them if the agent
-  did not come back. If the agent exits by itself, the chat says what did not go.
+  did not come back. If the agent exits by itself, what waits restores the conversation,
+  once: if the agent exits again, the chat says what did not go.
 - An agent that waits on an approval or a question is not ended by `/stop` or `/delete` in
   Telegram and the app: the chat says so, and you answer it first.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic
