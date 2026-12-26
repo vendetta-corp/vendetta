@@ -139,6 +139,30 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
     // Another, in the same project and pane, waits for nothing.
     assert_eq!(opened(&agent("other", "other", None)), crate::Opened::None);
     launch.open();
+    wait_until("the receipt", || {
+        let state = fixture.hub.lock();
+        state
+            .launch_of(&topic)
+            .is_some_and(|it| it.process_key.is_some())
+    });
+    // One that can't say the chat's id is known by the process of the receipt; what it
+    // started carries the id, and is not it.
+    let place = crate::Destination {
+        channel: crate::app::CHANNEL.into(),
+        thread: Some(topic.clone()),
+        group: meta.group.clone(),
+    };
+    assert_eq!(
+        opened(&agent("proc-1", "conv-1", None)),
+        crate::Opened::Bind(place.clone())
+    );
+    assert_eq!(
+        opened(&agent("child", "child", Some(&chat))),
+        crate::Opened::BindAfter {
+            destination: place,
+            started: "proc-1".into()
+        }
+    );
     wait_until("the first message", || {
         fixture
             .hub
@@ -386,6 +410,7 @@ fn a_chat_bound_while_starting_keeps_its_launch_until_ready() {
                 server_key: Some("server".into()),
                 ..Default::default()
             },
+            "c-1".into(),
         )
         .unwrap();
     let chat = carried(&fixture, &topic);
@@ -681,6 +706,7 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
             "Claude",
             record,
             crate::app::LaunchRecord::default(),
+            "c-1".into(),
         )
         .unwrap();
     // The router bound it, and auto-delete would remove its stopped conversation.
@@ -737,6 +763,7 @@ fn an_exited_chat_that_cannot_continue_says_why() {
             "Claude",
             record,
             crate::app::LaunchRecord::default(),
+            "c-1".into(),
         )
         .unwrap();
     let why = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
@@ -1772,4 +1799,39 @@ fn a_create_with_a_photo_and_a_document_launches_with_both_and_its_chat_shows_th
         STANDARD.decode(fetched["data"].as_str().unwrap()).unwrap(),
         b"file body"
     );
+}
+
+/// A computer too old to take a chat's id refuses the check, in words, and no chat opens.
+#[test]
+fn a_create_on_an_older_vendetta_says_so_and_opens_no_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["chat"].is_string() => Some(Err(
+            "unknown field `chat`, expected one of `provider`, `cwd`, `project`".into(),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    fixture.hub.lock().set_own_worker(Some(wire::TopicWorker {
+        id: "1".repeat(16),
+        name: "alpha".into(),
+    }));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    let said = "The computer alpha runs an older Vendetta. Update it, then try again.";
+    assert!(reply.to_string().contains(said), "{reply}");
+    assert!(!reply.to_string().contains("unknown field"), "{reply}");
+    assert!(fixture.hub.lock().starts().is_empty());
+    let created = calls.lock().unwrap().clone();
+    let created = created
+        .iter()
+        .filter(|(method, _)| method == "create_agent");
+    assert_eq!(created.count(), 1, "only the check");
 }

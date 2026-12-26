@@ -127,6 +127,9 @@ impl State {
         for index in 0..self.topics.len() {
             let topic = &self.topics[index];
             let held = holder(topic).map(str::to_owned);
+            if busy.is_some() && held.is_some() {
+                continue;
+            }
             let known = held
                 .as_deref()
                 .or(topic.worker.as_deref())
@@ -212,7 +215,8 @@ impl State {
         (self.topics[lost].deleted || !busy(lost)).then_some((kept, lost))
     }
 
-    /// Whether something of topic `at`'s chat is uncertain or waiting.
+    /// Whether something of topic `at`'s chat is uncertain or waiting. A card of what its
+    /// agent asks is neither: the chat that stays shows that itself.
     fn busy(&self, at: usize) -> bool {
         let topic = &self.topics[at];
         let here = |destination| topic.destination.as_ref() == Some(destination);

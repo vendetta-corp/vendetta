@@ -80,8 +80,12 @@ impl State {
         if !self.connections.reported {
             return;
         }
-        let listed: HashSet<&str> = agents
+        let processes: HashSet<&str> = agents.iter().map(|it| it.process_key.as_str()).collect();
+        // One with a chat of its own is what another chat's agent started.
+        let bound: HashSet<&String> = self.conversation_keys.values().collect();
+        let chats: HashSet<&str> = agents
             .iter()
+            .filter(|agent| !bound.contains(&agent.conversation_key))
             .filter_map(|agent| agent.chat.as_deref())
             .collect();
         let grace = vendetta_protocol::timer("UNCONNECTED", GRACE);
@@ -97,8 +101,11 @@ impl State {
             if self.away(meta) || self.launched_away(meta) {
                 continue;
             }
-            let chat = meta.chat.as_deref().filter(|_| meta.launch.is_some());
-            let here = chat.is_some_and(|chat| listed.contains(chat));
+            let here = meta.launch.as_ref().is_some_and(|launch| {
+                let started = launch.process_key.as_deref();
+                started.is_some_and(|key| processes.contains(key))
+                    || meta.chat.as_deref().is_some_and(|id| chats.contains(id))
+            });
             let lost = !here && {
                 let at = since.remove(&meta.id).unwrap_or(now);
                 waiting.insert(meta.id.clone(), at);

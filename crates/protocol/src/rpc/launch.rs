@@ -181,6 +181,16 @@ pub struct CreateAgent {
 
 request!(CreateAgent = "create_agent" => Created);
 
+/// Whether `error` is a worker's refusal of a create's `chat`, a field it is too old to know.
+pub fn refuses_chat(error: &str) -> bool {
+    error.contains("unknown field `chat`")
+}
+
+/// [`refuses_chat`], as the owner reads it: `what` is `computer NAME` or `sandbox NAME`.
+pub fn runs_older(what: &str) -> String {
+    format!("The {what} runs an older Vendetta. Update it, then try again.")
+}
+
 /// What [`CreateAgent`] did: checked it, with `check_only`, began to
 /// make its place, or started it.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]

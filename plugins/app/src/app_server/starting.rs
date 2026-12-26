@@ -91,8 +91,11 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         });
     }
     // The worker checks everything a launch would; a refusal opens no chat.
+    let chat = vendetta_protocol_rt::process::uuid()?;
     let mut check = arguments.clone();
     check["check_only"] = json!(true);
+    // With the chat's id: a computer too old to take it says so now.
+    check["chat"] = json!(chat);
     if let Some(prompt) = &prepared.prompt {
         check[words] = json!(prompt);
     }
@@ -112,7 +115,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         Ok(checked) => checked,
         Err(error) => {
             forget_files(&prepared.written);
-            return Err(error);
+            return Err(older(shared, error));
         }
     };
     let (place, run) = shared.hub.lock().start_place(&checked);
@@ -141,7 +144,14 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     };
     let topic = {
         let mut state = shared.hub.lock();
-        let topic = state.open_chat(&project, project_name.as_deref(), &title, record, launch)?;
+        let topic = state.open_chat(
+            &project,
+            project_name.as_deref(),
+            &title,
+            record,
+            launch,
+            chat,
+        )?;
         let run = state.run_mut(&topic);
         run.first = Some(prepared);
         run.voice = voice;
@@ -156,6 +166,20 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     }
     spawn_start(shared, topic.clone());
     Ok(json!(wire::CreatedAgent { topic }))
+}
+
+/// A refusal of the chat's id by the app's own worker, too old to know it, in words: that
+/// worker says it of the others and the sandboxes itself.
+fn older(shared: &Shared, error: anyhow::Error) -> anyhow::Error {
+    use vendetta_protocol::rpc::launch::{refuses_chat, runs_older};
+    if !refuses_chat(&format!("{error:#}")) {
+        return error;
+    }
+    let name = shared.hub.lock().serving_worker();
+    anyhow::anyhow!(runs_older(&name.map_or_else(
+        || "computer it starts on".to_owned(),
+        |name| format!("computer {name}")
+    )))
 }
 
 /// The conversation of the manager whose team a new agent joins.
@@ -419,8 +443,10 @@ fn still_runs(
         .agent_chat(topic)
         .map_err(|error| failed(format!("{error:#}")))?;
     let listed = ask("list_agents", json!({}))?;
-    let mut agents = listed["agents"].as_array().into_iter().flatten();
-    let Some(agent) = agents.find(|agent| agent["chat"] == *chat) else {
+    let agents = listed["agents"].as_array().into_iter().flatten();
+    // What the agent started carries its id too, and began after it.
+    let theirs = agents.filter(|agent| agent["chat"] == *chat);
+    let Some(agent) = theirs.min_by_key(|agent| agent["created_ms"].as_i64()) else {
         if launch.pane.is_none() {
             return Ok(false);
         }
@@ -577,7 +603,7 @@ fn launch(
                     "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
                 ));
             }
-            let text = error.to_string();
+            let text = older(shared, error).to_string();
             let sentence = wire::Refusal::parse(&text).map_or_else(
                 || vendetta_kit::agent_toasts::refusal_words(&text),
                 |(_, sentence)| sentence.to_owned(),

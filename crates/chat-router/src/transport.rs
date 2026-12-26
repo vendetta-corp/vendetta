@@ -1538,6 +1538,12 @@ pub enum Opened {
     None,
     /// Its chat: the router binds the agent there.
     Bind(Destination),
+    /// The chat another process was started for, which this agent, begun by that process,
+    /// carries the id of too: the router binds it there only once `started` is gone.
+    BindAfter {
+        destination: Destination,
+        started: String,
+    },
     /// The chat the platform still holds for this conversation from before the
     /// router's state named it (that state was reset): the router binds the
     /// agent there rather than making a second, its replies from now on.

@@ -362,6 +362,58 @@ fn a_chat_joins_its_conversations_other_chat_once_nothing_of_it_is_under_way() {
     assert_eq!(router.state.topics[0].conversation_key, on_b());
 }
 
+/// As they join, what the agent still asks is asked in the chat that stays.
+#[test]
+fn an_open_approval_is_kept_as_two_chats_join() {
+    let (_directory, harness, mut router, second) =
+        asks_from_b(|harness| super::question_menus::open_approval(harness, &"a".repeat(32)));
+    assert_eq!(router.state.topics[0].approvals.len(), 1);
+    let mut held: Topic =
+        serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+    held.conversation_key = inner();
+    held.process_key = process();
+    held.destination.as_mut().unwrap().thread = Some("held".into());
+    // Only the chat that goes shows it.
+    router.state.topics[0].approvals.clear();
+    router.state.topics.insert(0, held);
+    harness.lock().history = vec![entry_on(B)];
+    look(&mut router);
+    router.tick().unwrap();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].destination, Some(second));
+    assert_eq!(router.state.topics[0].approvals.len(), 1);
+}
+
+/// While the router runs, only a chat without a computer gets one: a removed computer's keeps
+/// its name, though another has a copy, and takes no live agent's chat.
+#[test]
+fn a_named_chat_keeps_its_computer_while_the_router_runs() {
+    let (_directory, harness, mut router) = chat_of_b("idle");
+    let copy = |router: &Router, thread: &str| -> Topic {
+        let mut topic: Topic =
+            serde_json::from_value(serde_json::to_value(&router.state.topics[0]).unwrap()).unwrap();
+        topic.destination.as_mut().unwrap().thread = Some(thread.into());
+        topic
+    };
+    let mut removed = copy(&router, "removed");
+    removed.conversation_key = on(A, &inner());
+    removed.process_key = on(A, &process());
+    let mut held = copy(&router, "held");
+    held.conversation_key = inner();
+    held.process_key = process();
+    router.state.topics.push(removed);
+    router.state.topics.push(held);
+    {
+        let mut h = harness.lock();
+        h.workers = fleet(&[("beta", B, "linked")]);
+        h.history = vec![entry_on(B)];
+    }
+    look(&mut router);
+    let keys = router.state.topics.iter();
+    let keys: Vec<&str> = keys.map(|topic| topic.conversation_key.as_str()).collect();
+    assert_eq!(keys, [on_b(), on(A, &inner())]);
+}
+
 /// B's agent with what it asks shown; and its card's chat.
 fn asks_from_b(
     ask: impl Fn(&Arc<Mutex<Harness>>),

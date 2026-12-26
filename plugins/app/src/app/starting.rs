@@ -283,6 +283,7 @@ impl State {
         title: &str,
         record: StartRecord,
         launch: LaunchRecord,
+        chat: String,
     ) -> Result<String> {
         ensure!(
             self.starts.values().filter(|run| run.running).count() < MAX_STARTS,
@@ -319,7 +320,7 @@ impl State {
             avatar: None,
             pins: Vec::new(),
             start: Some(record),
-            chat: Some(vendetta_protocol_rt::process::uuid()?),
+            chat: Some(chat),
             launch: Some(launch),
             fleet_key: None,
             worker: None,
@@ -340,22 +341,36 @@ impl State {
         Ok(id)
     }
 
-    /// The chat opened for an agent the router would give one: the one whose
-    /// id it carries.
+    /// The chat opened for an agent the router would give one: the one whose launch's
+    /// receipt names its process, which an agent that can't say its chat's id is known by,
+    /// else the one whose id it carries.
     pub(crate) fn opened_for(&self, agent: &crate::router::Agent) -> crate::Opened {
-        let opened = agent.chat.as_ref().and_then(|chat| {
-            let mut topics = self.persisted.topics.values();
-            topics.find(|meta| {
-                !meta.deleted && meta.launch.is_some() && meta.chat.as_ref() == Some(chat)
-            })
-        });
+        let launched = || {
+            let topics = self.persisted.topics.values().filter(|meta| !meta.deleted);
+            topics.filter_map(|meta| Some((meta, meta.launch.as_ref()?)))
+        };
+        let started = launched()
+            .find(|(_, launch)| launch.process_key.as_deref() == Some(agent.process_key.as_str()));
+        let carried = || {
+            let chat = agent.chat.as_ref()?;
+            launched().find(|(meta, _)| meta.chat.as_ref() == Some(chat))
+        };
         let destination = |meta: &TopicMeta| Destination {
             channel: CHANNEL.into(),
             thread: Some(meta.id.clone()),
             group: meta.group.clone(),
         };
-        if let Some(meta) = opened {
+        if let Some((meta, _)) = started {
             crate::Opened::Bind(destination(meta))
+        } else if let Some((meta, launch)) = carried() {
+            // What the agent starts inherits its id.
+            match &launch.process_key {
+                Some(started) => crate::Opened::BindAfter {
+                    destination: destination(meta),
+                    started: started.clone(),
+                },
+                None => crate::Opened::Bind(destination(meta)),
+            }
         } else if let Some(meta) = self.held_for(agent) {
             crate::Opened::Adopt(destination(meta))
         } else {

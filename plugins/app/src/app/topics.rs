@@ -1273,6 +1273,12 @@ impl State {
                 .is_some_and(|(id, _)| !self.worker_ids.iter().any(|known| known == id))
     }
 
+    /// The worker this app is served by, by its name.
+    pub(crate) fn serving_worker(&self) -> Option<String> {
+        let own = self.own_worker.as_ref().or(self.self_worker.as_ref());
+        own.map(|worker| worker.name.clone())
+    }
+
     /// On the coordinator's own app, the worker it is relayed through: its
     /// projects and sandboxes come with no worker's name. No chat goes by it.
     pub(crate) fn own_worker(&self) -> Option<&wire::TopicWorker> {

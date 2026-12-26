@@ -560,6 +560,14 @@ impl Router {
             None => match self.effect()?.opened_for(agent) {
                 crate::Opened::None => None,
                 crate::Opened::Bind(destination) => Some(destination),
+                crate::Opened::BindAfter {
+                    destination,
+                    started,
+                } => self
+                    .control
+                    .process_gone(&started)
+                    .gone
+                    .then_some(destination),
                 crate::Opened::Adopt(destination) => {
                     adopted = true;
                     Some(destination)

@@ -332,3 +332,29 @@ fn a_record_that_gave_its_chat_up_keeps_receipts_naming_it() {
     assert_eq!(topic.retired_operations.len(), 1);
     crate::router::recovery::validate_receipt(&router.state, topic).unwrap();
 }
+
+/// What an agent started carries its chat's id: it gets a chat of its own while the agent the
+/// chat was opened for runs, and that chat only once it is gone.
+#[test]
+fn an_agents_child_never_takes_its_chat() {
+    for gone in [false, true] {
+        let (_directory, harness, mut router) = fixture("idle");
+        let opened = destination(Some("t7"));
+        {
+            let mut harness = harness.lock();
+            harness.gone.0 = gone;
+            harness.opened.insert(
+                "process-a".into(),
+                crate::Opened::BindAfter {
+                    destination: opened.clone(),
+                    started: "process-parent".into(),
+                },
+            );
+        }
+        router.tick().unwrap();
+        assert_eq!(router.state.topics.len(), 1);
+        let bound = router.state.topics[0].destination.as_ref();
+        assert_eq!(bound == Some(&opened), gone);
+        assert_eq!(harness.lock().creates, usize::from(!gone));
+    }
+}

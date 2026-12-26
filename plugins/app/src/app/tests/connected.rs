@@ -38,7 +38,7 @@ fn started(hub: &Hub, process: &str) -> (String, String) {
     };
     let start = serde_json::from_value(json!({"phase": "waiting", "since_ms": 0, "choices": {}}));
     let topic = state
-        .open_chat("p", None, "Claude", start.unwrap(), launch)
+        .open_chat("p", None, "Claude", start.unwrap(), launch, "c-a".into())
         .unwrap();
     state.end_start(&topic).unwrap();
     let chat = state.agent_chat(&topic).unwrap();
@@ -70,9 +70,20 @@ fn a_chat_whose_agent_is_gone_says_so_until_it_is_back() {
     assert_eq!(shown(&hub, &topic), lost);
     list(&[agent("a", Some(&chat))], now + GRACE * 2);
     assert_eq!(shown(&hub, &topic), (None, TopicState::Idle));
+    // One that can't say the chat's id is known by the process the launch named, and what an
+    // agent started, with a chat of its own, stands for nobody.
+    list(&[agent("a", None)], now + GRACE * 2);
+    assert_eq!(shown(&hub, &topic), (None, TopicState::Idle));
+    hub.lock().set_chats(vec![bound("other", "child")]);
+    let child = agent("child", Some(&chat));
+    list(std::slice::from_ref(&child), now + GRACE * 2);
+    list(&[child], now + GRACE * 3);
+    assert_eq!(shown(&hub, &topic), lost);
+    hub.lock().set_chats(Vec::new());
+    list(&[agent("a", None)], now + GRACE * 3);
     // Bound, its conversation says how it is.
-    list(&[], now + GRACE * 3);
     list(&[], now + GRACE * 4);
+    list(&[], now + GRACE * 5);
     assert_eq!(shown(&hub, &topic), lost);
     hub.lock().set_chats(vec![bound(&topic, "a")]);
     assert_eq!(shown(&hub, &topic).0, None);
