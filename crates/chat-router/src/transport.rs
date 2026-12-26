@@ -1131,11 +1131,6 @@ pub trait Transport: Send {
         anyhow::bail!("Native status presentation is not supported by this transport")
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
-    /// The newest message the chat at `destination` is known to hold, by an ID
-    /// that grows with time; none where the platform does not keep one.
-    fn chat_activity(&self, _destination: &Destination) -> Option<u64> {
-        None
-    }
     /// The router's bound agent chats, after each change: the conversation
     /// each shows, whether its agent is muted, and whether it is kept from
     /// auto-delete or when that deletes it.

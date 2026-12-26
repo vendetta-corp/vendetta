@@ -19,12 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::native::{self, Known, NativeRecord, earlier_records};
+use vendetta_harness::status::{Background, BackgroundKind};
 use vendetta_protocol::State;
 #[cfg(test)]
-use {
-    std::os::unix::fs::PermissionsExt,
-    vendetta_harness::status::{Background, BackgroundKind, HookRecord},
-};
+use {std::os::unix::fs::PermissionsExt, vendetta_harness::status::HookRecord};
 
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a record whose state stands is written again for its heartbeat:
@@ -196,6 +194,33 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 at: record.hook.updated_ms,
             })
         })
+}
+
+/// The work of `background` that only the Mod can name: the helper finds the
+/// shells itself.
+pub(super) fn without_shells(background: &[Background]) -> Vec<Background> {
+    background
+        .iter()
+        .filter(|work| work.kind != BackgroundKind::Shell)
+        .cloned()
+        .collect()
+}
+
+/// The session the root's newest earlier helper served, and the work its Mod
+/// last named there.
+pub(super) fn working(
+    records: &[(PathBuf, bool)],
+    root: u32,
+    start: &str,
+) -> (String, Vec<Background>) {
+    records
+        .iter()
+        .filter_map(|(path, _)| NativeRecord::read(path))
+        .map(|record| record.hook)
+        .filter(|hook| hook.provider == ID && hook.pid == root && hook.process_start == start)
+        .max_by_key(|hook| hook.heartbeat_ms)
+        .map(|hook| (hook.session_id, without_shells(&hook.background)))
+        .unwrap_or_default()
 }
 
 /// The first session of the root, as its earlier helpers' `records` have it.
@@ -511,6 +536,7 @@ pub(crate) fn run() -> Result<()> {
         written: None,
         unwritten: false,
         observed: None,
+        working: working(&prior, root, &start),
         commands: None,
         deliveries: VecDeque::new(),
         serving: HashMap::new(),

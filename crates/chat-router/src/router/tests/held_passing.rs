@@ -354,6 +354,24 @@ fn a_message_sent_as_a_waiting_stop_is_due_goes_after_it() {
     }
 }
 
+/// The worker's answer to the interrupt is lost: what the stop dropped is said.
+#[test]
+fn a_stop_whose_answer_is_lost_still_says_what_it_dropped() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    harness.lock().input_receipt = refused(Some("native_inspection"));
+    harness.lock().readiness_block = Some("native_inspection".into());
+    update(&mut router, &harness, 1, "sentinel", false);
+    ticks(&mut router, 2);
+    harness.lock().fail_interrupt = true;
+    update(&mut router, &harness, 2, "/stop", false);
+    let _ = router.tick();
+    let dropped = "The message that waited for the agent was dropped.";
+    assert_eq!(said(&harness, dropped), 1, "{:?}", sent_texts(&harness));
+    assert_eq!(said(&harness, "its outcome may be uncertain"), 1);
+    assert!(router.held_prompts.is_empty());
+}
+
 /// As the chat was told, also where a `/stop` ends no agent.
 #[test]
 fn a_stop_drops_what_waits_for_a_ready_agent() {
@@ -396,4 +414,18 @@ fn a_stop_whose_agent_stays_unknown_is_said() {
     ticks(&mut router, 3);
     assert_eq!(said(&harness, "Not stopped: "), 1);
     assert!(router.held_stops.is_empty() && router.state.held_inputs.is_empty());
+}
+
+/// Its chat goes on as another conversation's: the stop goes along.
+#[test]
+fn a_waiting_stop_follows_its_chats_key() {
+    let (_directory, harness, mut router) = fixture("unknown");
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    let old = router.state.topics[0].conversation_key.clone();
+    let process = router.held_stops[&old].process_key.clone();
+    router.carry_waiting(&old, "another");
+    assert_eq!(router.held_stops.len(), 1);
+    assert_eq!(router.held_stops["another"].process_key, process);
 }

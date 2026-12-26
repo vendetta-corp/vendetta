@@ -50,6 +50,11 @@ fn fixture_with(control: Option<&str>) -> Fixture {
 
 /// A connection closes after `idle` with nothing from its device.
 fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
+    fixture_of(control, idle, false)
+}
+
+/// `coordinator`, the coordinator's own app.
+fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
     let state = directory.path().to_path_buf();
@@ -68,6 +73,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         apns: None,
         web_push: Default::default(),
         web: Some(web),
+        web_address: Some("https://web.example.invalid".into()),
     };
     let options = Options {
         directory: state.clone(),
@@ -80,6 +86,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         idle,
         settle_after_ms: None,
         watch_worker: false,
+        coordinator,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {

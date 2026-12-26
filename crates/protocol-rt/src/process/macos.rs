@@ -228,6 +228,31 @@ pub fn suspended(pid: u32) -> bool {
     bsd(pid).is_some_and(|info| info.pbi_status == STOPPED)
 }
 
+/// Whether it is ended, or stopped with no thread that still runs: it counts as
+/// stopped while one is yet in a call, such as a fork.
+pub fn halted(pid: u32) -> bool {
+    bsd(pid).is_none_or(|info| {
+        past_running(&info) || info.pbi_status == STOPPED && threads_running(pid) == 0
+    })
+}
+
+fn threads_running(pid: u32) -> i32 {
+    // SAFETY: an all-zero proc_taskinfo is valid, and the kernel writes at
+    // most `size` bytes into it.
+    let mut info: libc::proc_taskinfo = unsafe { mem::zeroed() };
+    let size = mem::size_of::<libc::proc_taskinfo>() as c_int;
+    unsafe {
+        libc::proc_pidinfo(
+            pid as c_int,
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&mut info as *mut libc::proc_taskinfo).cast(),
+            size,
+        )
+    };
+    info.pti_numrunning
+}
+
 /// A process without a controlling terminal has `NODEV` as its terminal.
 fn has_terminal(info: &libc::proc_bsdinfo) -> bool {
     info.e_tdev != u32::MAX && info.e_tdev != 0

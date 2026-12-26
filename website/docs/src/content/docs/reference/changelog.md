@@ -10,6 +10,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 ## Latest changes
 
 - A message sent while an agent is between two steps, or while Claude checks a command, waits and goes by itself instead of failing. The chat says what it waits for. `/stop` waits the same way. If the agent exits meanwhile, the message restores the conversation.
+- A Claude agent that stays unknown after an update reads its state again by itself. If it can't, it is restarted at rest, in the same conversation. An agent you started by hand is left alone, and its chat says what you can do; so is one whose login was renewed.
 - The apps no longer miss new messages, or a whole chat, after a worker's link to the coordinator drops. The coordinator's app, ntfy, and webhooks keep running when a link drops or hangs.
 - After a restart, a chat whose history isn't loaded yet says "Loading history" instead of "No messages yet". The chat you open loads first.
 - The same words sent twice, as "continue" or "yes", show each time in the apps after a reconnect.

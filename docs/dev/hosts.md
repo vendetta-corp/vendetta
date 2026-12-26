@@ -26,5 +26,3 @@ Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandbo
 ## Tests
 
 Real runners: `test/` in vendetta-corp/actions-sandbox (public logs).
-
-`tests/vms_host.py --kind vm|microvm` (`exclusive = "kvm"`) copies the parent's local sandbox image in by `podman save`/`load` (it matches no registry), holds libvirt's session open from the real folders so the worker starts none in the test's, and fails on any process left with the test's folders.

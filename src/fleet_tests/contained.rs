@@ -1389,14 +1389,18 @@ fn a_made_host_trusts_and_runs_no_project_file() {
     });
     let folder = made.0.dir.join("shop");
     forge.clone(&url, &folder);
+    let folder = folder.canonicalize().unwrap();
     let agent = made.0.start_agent(&folder, "runs");
     let files = |worker: &Worker| {
         let listing = worker.call("project_files", json!({}));
         listing["files"].as_array().unwrap().clone()
     };
+    // A worker lists the file of every agent's project on its machine: one
+    // another test runs in this checkout too.
+    let of_shop = |file: &Value| file["folder"] == json!(folder);
     let offered = wait(
         || "box alone does not offer its file".into(),
-        || files(&made).pop(),
+        || files(&made).into_iter().find(|file| of_shop(file)),
     );
     assert_eq!(offered["state"], "untrusted", "{offered}");
     let a_id = a.join(&coordinator, "a");
@@ -1416,7 +1420,8 @@ fn a_made_host_trusts_and_runs_no_project_file() {
                 .cloned()
         },
     );
-    assert_eq!(files(&a), Vec::<Value>::new());
+    let listed = files(&a);
+    assert!(!listed.iter().any(of_shop), "{listed:?}");
 
     let kept = || {
         let read = |name: &str| std::fs::read_to_string(made.state().join(name)).ok();

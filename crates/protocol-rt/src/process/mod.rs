@@ -113,6 +113,12 @@ pub fn suspended(pid: u32) -> bool {
     imp::suspended(pid)
 }
 
+/// Whether process `pid` runs no more, stopped or ended: a fork it was in the
+/// middle of when it was told to stop is over.
+pub(crate) fn halted(pid: u32) -> bool {
+    imp::halted(pid)
+}
+
 /// The process group in front of `pid`'s controlling terminal, its leader's
 /// pid; `None` when it has no terminal or is gone.
 pub fn foreground_group(pid: u32) -> Option<u32> {

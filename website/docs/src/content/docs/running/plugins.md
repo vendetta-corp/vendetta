@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -208,10 +208,14 @@ agent of yours. What it takes, and how: [Skills and MCP servers](/using/skills-a
 # admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
 # prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
-# tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
+# tailscale = ["tailscale"]     # the command it runs
 # curl = "curl"                 # checks a name answers
 # public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
 ```
+
+On Linux, make your user Tailscale's operator once:
+`sudo tailscale set --operator=$USER`. On a Mac an administrator's account needs nothing.
+[For every worker of a coordinator](/running/coordinator/#pair-the-apps-with-it), turn it on there.
 
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](/building/protocol/#methods-the-worker-asks-for): the app plugin's
@@ -506,7 +510,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `shares_tools` | `tools` | `tools_targets`, `tools_report`, `share_items_report`; it subscribes to `proxy` ([protocol](/building/protocol/#shared-skills-and-mcp-tools)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](/building/protocol/#git-proxy)) |
 | `draws_pictures` | `pictures` | `picture_targets`, `picture_report`; it subscribes to `agents` and `history` ([protocol](/building/protocol/#pictures)). While no enabled plugin holds it, rows show their status dot alone |
-| `serves_apps` | `app` | Nothing new. A [person](/running/people/)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `app` | Nothing new. A [person](/running/people/)'s Vendetta sets its table's `listen`, `public_url`, and your `web_address`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others

@@ -431,12 +431,14 @@ conversation included; an exit it cannot confirm is an error, never retried.
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
-Without `force` it is refused mid-turn, or with a question or approval open. Prompts its
+Without `force` it is refused mid-turn, or with a question or approval open, or while its
+state is unknown unless its transcript and its terminal show it at rest. Prompts its
 bridge still held are withdrawn first and sent again, once, as their senders sent them, once
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
-`unsupported:`, or `master:`. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
+`unsupported:`, or `master:`. The worker's own restarts after a refused login or a lost state
+take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
 `vendetta agent restart KEY [--force]` calls it.
 
 A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
@@ -1790,7 +1792,7 @@ it calls them as itself. `pair` is the owner's own to call.
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. The owner may ask too (`callers: ["owner"]`): the chooser's Chats find the app there. |
 | `ended_chats {}` | Owner-only, in the app plugin's `app` service: `{chats: [{conversation_key, title, project, project_id?, provider?, worker?}]}`, the exited chats its [chat list](app-protocol.md#chat-list) holds, in list order, at most 2,000; `worker` names another worker of the fleet. The chooser lists those its own history does not. |
 | `pair {}` | Owner-only (`callers: ["owner"]`), in the app plugin's `app` service: a new single-use pairing code, as `vendetta app pair --json` makes, `{code, url, public_url, expires_ms}`: `url` the loopback `ws://HOST:PORT/v1` of `listen` a client on this host reaches, `public_url` the address devices use. |
-| `bound_topics {conversation_key, process_key?, worker?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. `worker` is the asking worker's id in its fleet: its own key, plain or wrapped with that id, names the same conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`, `pair`, and, for the owner, `starts` (`{starts: [{topic, name, group, created_ms, phase, reason}]}`, its starting chats, failed ones too) and `delete_start {topic}` (one deleted as its `delete` does). The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
+| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`, `pair`, and, for the owner, `starts` (`{starts: [{topic, name, group, created_ms, phase, reason}]}`, its starting chats, failed ones too) and `delete_start {topic}` (one deleted as its `delete` does). The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
 | `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
@@ -2492,7 +2494,13 @@ coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
 `hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made.
+fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
+leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
+no WebSocket) until one opens; an address that has opened stays through two such misses,
+counted at most once a minute. One the coordinator can't judge stays listed, since devices may
+reach what it can't: a name that does not resolve there, no answer in time, no route, a
+certificate it does not trust, or a path other than `/v1`.
 
 ### Routing
 
@@ -2623,14 +2631,14 @@ worker's own plugins and HUD read its own.
 ### The coordinator's plugins
 
 `coordinator.toml`'s `[plugins.app]` and `[plugins.ntfy]` run on the coordinator, with
-their state in its `plugins/vendetta/`, once a first worker links. Each of their control
-connections is relayed to one linked owner worker (never one on a host another worker
+their state in its `plugins/vendetta/`, once a first worker links. All of a plugin's control
+connections are relayed to one linked owner worker (never one on a host another worker
 made), `master_worker` first, else the first enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
-passes the plugin's frames through. The worker serves the channel in its own process
+passes the plugin's frames through, with the worker's id on each key and prompt that worker names as its own, and off it again on the way in. The worker serves the channel in its own process
 as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
 coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so does
-the plugin's connection, and it connects again through the next linked worker.
+coordinator answers `list_workers` and `worker_set_icon` itself, the latter for the app alone (`admin_only:` for any other plugin). When the relayed worker's link ends, so do
+the plugin's connections, and it connects again through the next linked worker, which it keeps while a connection is open.
 
 The relay hello also carries `references`: every `{ secret = REF }` in
 `coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is

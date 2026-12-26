@@ -101,14 +101,15 @@ def wait_for(predicate, description, timeout=20):
 class Client:
     """A minimal RFC 6455 text client."""
 
-    def __init__(self, port):
+    def __init__(self, port, origin=None):
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=10)
         # The deadline of the wait under way, which pings never extend.
         self.deadline = None
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f'GET /v1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n'
                            f'Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n'
-                           'Sec-WebSocket-Version: 13\r\n\r\n').encode())
+                           + (f'Origin: {origin}\r\n' if origin else '')
+                           + 'Sec-WebSocket-Version: 13\r\n\r\n').encode())
         response = b''
         while b'\r\n\r\n' not in response:
             chunk = self.sock.recv(4096)

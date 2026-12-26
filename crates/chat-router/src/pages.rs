@@ -163,7 +163,7 @@ pub(super) fn shared_page(person: &str, sandbox: &str, page: &str) -> String {
 /// hash, by the key its worker has for it.
 fn app_page(key: &str, page: &str) -> bool {
     use sha2::Digest;
-    let chat = vendetta_protocol::worker_identity(key).map_or(key, |(_, own)| own);
+    let chat = vendetta_protocol::on_its_worker(key);
     let hash: String = sha2::Sha256::digest(chat.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

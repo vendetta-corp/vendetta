@@ -80,7 +80,8 @@ jobs:
         group: ${{ fromJSON(needs.plan.outputs.rust) }}
     name: ${{ matrix.group }}
     steps:
-      - run: dnf -y -q install git
+      # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+      - run: timeout -k 10 120 dnf -y -q install git || timeout -k 10 120 dnf -y -q install git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

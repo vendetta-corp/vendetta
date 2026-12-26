@@ -444,9 +444,6 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
     if let Some(process) = process {
         args["process_key"] = process.into();
     }
-    if let Some(worker) = vendetta_base::enrollment::worker_id() {
-        args["worker"] = worker.into();
-    }
     let parse = |service: &str, answer: serde_json::Value| -> Result<Vec<BoundTopic>> {
         serde_json::from_value(answer["topics"].clone())
             .with_context(|| format!("{service} answered bound_topics with an unknown shape"))

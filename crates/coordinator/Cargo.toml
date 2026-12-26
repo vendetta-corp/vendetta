@@ -28,6 +28,7 @@ vendetta-base = { path = "../base" }
 vendetta-handover = { path = "../handover" }
 vendetta-link = { path = "../link" }
 vendetta-people = { path = "../people" }
+memchr = "2"
 vendetta-plugins = { path = "../plugins" }
 vendetta-projects = { path = "../projects" }
 vendetta-protocol = { path = "../protocol" }
