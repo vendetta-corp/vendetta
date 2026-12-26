@@ -1074,6 +1074,12 @@
                 "null"
               ]
             },
+            "web_address": {
+              "default": null,
+              "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused.",
+              "type": "string",
+              "x-shared": "yes"
+            },
             "web_push": {
               "additionalProperties": false,
               "description": "Web Push to browsers that subscribe from their Settings.",

@@ -503,7 +503,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `shares_tools` | `tools` | `tools_targets`, `tools_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#shared-skills-and-mcp-tools)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](protocol.md#git-proxy)) |
 | `draws_pictures` | `pictures` | `picture_targets`, `picture_report`; it subscribes to `agents` and `history` ([protocol](protocol.md#pictures)). While no enabled plugin holds it, rows show their status dot alone |
-| `serves_apps` | `app` | Nothing new. A [person](people.md)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `app` | Nothing new. A [person](people.md)'s Vendetta sets its table's `listen`, `public_url`, and your `web_address`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others

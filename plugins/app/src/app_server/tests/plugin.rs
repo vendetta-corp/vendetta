@@ -205,6 +205,7 @@ impl Plugin {
             apns,
             web_push: Default::default(),
             web: Some(web),
+            web_address: None,
         };
         let options = Options {
             directory: state.clone(),
