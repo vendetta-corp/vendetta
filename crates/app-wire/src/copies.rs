@@ -6,9 +6,8 @@ use std::collections::HashMap;
 
 /// Clocks of two hosts may differ by this much.
 const SKEW_MS: i64 = 2 * 60 * 1000;
-/// The same for a prompt whose entry comes after it: kept short, as the same words may have been
-/// said just before.
-pub const EARLY_MS: i64 = 10 * 1000;
+/// The same for a prompt, whose entry comes after it.
+pub const EARLY_MS: i64 = SKEW_MS;
 /// The longest a prompt waits for its agent, or a turn runs, for its entry to be found.
 const TURN_MS: i64 = 12 * 60 * 60 * 1000;
 
@@ -153,5 +152,26 @@ mod tests {
         assert!(may(Sender::Owner, 0) && may(Sender::Owner, hour));
         assert!(!may(Sender::Owner, -hour));
         assert!(may(Sender::Agent, -hour) && !may(Sender::Agent, hour));
+    }
+
+    /// A worker's clock behind the one that stamped the prompt puts its entry before it.
+    #[test]
+    fn a_prompt_pairs_with_its_entry_by_a_clock_that_is_behind() {
+        let go = ["go".to_owned()];
+        let at = |id, ts| Shown {
+            id,
+            from: Sender::Owner,
+            format: TextFormat::Plain,
+            ts,
+            same: &go,
+        };
+        let paired = |behind: i64| {
+            let entries = [at("entry", 900_000 - behind)];
+            let mut copies = [Copies::default()];
+            pair(&entries, &[at("prompt", 900_000)], &mut copies, EARLY_MS)
+        };
+        assert_eq!(paired(30_000), [Some(0)]);
+        assert_eq!(paired(2 * 60 * 1000), [Some(0)]);
+        assert_eq!(paired(2 * 60 * 1000 + 1), [None]);
     }
 }
