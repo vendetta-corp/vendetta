@@ -1069,6 +1069,30 @@ impl ChatEngine {
         })
     }
 
+    /// Notes the server a send is written to (`Chat::went_to`).
+    pub fn went_to(&self, client_id: String, server: Option<String>) -> KitReport {
+        self.with(|chat| {
+            chat.went_to(&client_id, server.as_deref());
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Fails a send that did not leave this device (`Chat::fail_local`).
+    pub fn fail_local(&self, client_id: String, why: String) -> KitReport {
+        self.with(|chat| {
+            chat.fail_local(&client_id, &why);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Whether Send again may run a send twice (`Message::may_run_twice`).
+    pub fn may_run_twice(&self, client_id: String, server: Option<String>) -> bool {
+        self.with(|chat| {
+            chat.find_local(&client_id)
+                .is_some_and(|m| m.may_run_twice(server.as_deref()))
+        })
+    }
+
     /// Sends still unconfirmed fail, but for those `keep` names: the ones
     /// the app sends once more when it reconnects.
     pub fn fail_unconfirmed(&self, keep: Vec<String>) -> KitFailed {
@@ -1492,6 +1516,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         client_id: m.client_id,
         edited: m.edited,
         error: m.error,
+        went_to: Vec::new(),
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,

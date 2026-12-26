@@ -244,11 +244,22 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     func asked(_ blob: String) -> Int? { asksLock.withLock { asks[blob] } }
     func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
 
+    /// This server's newest connection while it serves, so its own model's. `MockSocket.live` is the
+    /// newest of any model: an earlier test's opens one whenever its link comes back. The one that
+    /// tries the coordinator serves too until it closes, which is before `direct` is nil.
+    private let liveLock = NSLock()
+    private weak var newest: MockSocket?
+    var live: MockSocket? {
+        guard let socket = liveLock.withLock({ newest }), socket.serves else { return nil }
+        return socket
+    }
+
     func connect(_ url: URL) async throws -> SocketConnection {
         let socket = MockSocket()
         socket.server = self
         guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
         MockSocket.live = socket
+        liveLock.withLock { newest = socket }
         Task { @MainActor in
             MockArrivals.start()
             MockPerf.start()

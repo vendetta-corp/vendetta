@@ -60,6 +60,7 @@ import {
   type PageOrigin,
   type PageStateListener,
   type ProgressReply,
+  REQUESTS,
   type ReplyTarget,
   type RequestOutcome,
   type Route,
@@ -93,6 +94,7 @@ export {
   type PageOrigin,
   type PageStateListener,
   type ProgressReply,
+  REQUESTS,
   type ReplyTarget,
   type RequestOutcome,
   type Route,
@@ -364,7 +366,7 @@ export class AppStore {
   /** @internal */ saveTimer?: ReturnType<typeof setTimeout>;
   /** @internal */ saveDeadline = Infinity;
   /** Requests waiting for their reply; `again`, one sent again once, under its own ID, should its connection drop first. @internal */
-  requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void; again?: { frame: Record<string, unknown>; sent: boolean } }>();
+  requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void; again?: { frame: Record<string, unknown>; sent: boolean; server?: string } }>();
   /** Tool call details cached in memory for the open chat only; never persisted. @internal */
   toolDetails = new Map<string, Wire.ToolDetail | null>();
   /** @internal */ toolDetailInFlight = new Map<string, Promise<Wire.ToolDetail | null>>();
@@ -374,7 +376,7 @@ export class AppStore {
    * ID: should it drop, each goes again once on the next, under that ID, which
    * Vendetta runs at most once. `again` once it has. @internal
    */
-  unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean }>();
+  unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */
@@ -484,11 +486,7 @@ export class AppStore {
       // dead without knowing it: replace it at once rather than wait for it to fail.
       const away = hiddenAt ? Date.now() - hiddenAt : 0;
       hiddenAt = 0;
-      if (away > FOREGROUND_RECONNECT * 1000 && this.session) {
-        // The coordinator was not tried while away: that is no silence to fall back on.
-        this.endpoints?.resumed(Date.now());
-        this.session.reconnect();
-      }
+      if (away > FOREGROUND_RECONNECT * 1000 && this.session) this.session.reconnect();
       else this.reconnectNow();
       this.startAsked();
     });

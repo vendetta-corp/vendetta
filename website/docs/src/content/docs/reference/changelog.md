@@ -7,9 +7,49 @@ What each release contains. `vendetta --version` names yours; `vendetta release`
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
-## 0.2.0
+## Latest changes
+
+- A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
+
+## 0.3.0
 
 The current version.
+
+### Agents
+
+- [GitHub Actions](/running/hosts/#github-actions): an agent can run on a runner of its project's repository, with `vendetta agent create --place github` or **New GitHub run** in the apps and the chooser.
+- A plugin can add [runs](/building/plugin-reference/#runs) of its own: machines another service starts for an agent.
+
+### With a coordinator
+
+- An app or chooser on one worker works in every worker's chats. It showed the other workers' as read-only before.
+- [Approval cards for secrets](/using/secrets/) show in every worker's apps, chats, and chooser, and your answer goes to the worker whose agent asks.
+- Receipts, **Cancel**, cancelling a timer, and `/delete` work for agents on other workers.
+- `vendetta sandbox` commands take [`--at WORKER`](/running/sandboxes/): the sandboxes of another of your workers start, stop, update, and are added or removed from here.
+- A sandbox or host command with `--at` keeps following its work for up to 2 minutes while the link is down. It ended before, though the work went on.
+
+### Fixes
+
+- When an app moves to another server, a message nobody confirmed no longer goes again by itself. It reads "Not confirmed", and **Send again** says when it may run twice.
+- A model or effort you switch in the agent's own terminal shows in the apps by itself.
+- On iPhone, holding a link in a chat lifts the link, not the whole message.
+- A stop no longer waits for a Telegram or Discord request that hangs. A reply it cuts goes on at the next start, or the chat says the rest could not be sent.
+- Your answer to a sandbox agent's request for a secret arrives even if the sandbox lost its link meanwhile.
+- Back from the background or a lost network, the apps go to the coordinator at once. The iPhone app could show every worker as offline for about 20 seconds.
+- A message sent right after Claude Code refused one is no longer refused with it.
+- An agent on another worker is listed under its manager on yours.
+- The effort shown for a Claude model is your organization's default where it sets one.
+- A worker reaches its coordinator when only some of the addresses its name has answer: it tries each of them.
+
+### Updating and going back
+
+- 0.2.0 and 0.3.0 link with each other, so [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) can make this update. From 0.1.0, or with a [host you made](/running/hosts/) in the fleet, it can't: update the coordinator and every worker with [the installer](/start/install/), and each such host with `vendetta host update NAME`.
+- GitHub Actions needs 0.3.0 on the coordinator and on the worker that starts the run.
+- What is new under With a coordinator needs 0.3.0 on the coordinator and on each worker it involves.
+- 0.3.0 reads what 0.2.0 saved. To go back, end every run first with `vendetta host destroy NAME`: 0.2.0's coordinator does not start with one in its list.
+- 0.2.0 refuses chat state saved while a reply was partly sent in a chat that shows the Master's tasks. Its chats then stop until you install 0.3.0 again.
+
+## 0.2.0
 
 ### Agents
 

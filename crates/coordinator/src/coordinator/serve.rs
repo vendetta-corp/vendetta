@@ -971,7 +971,26 @@ pub(super) fn worker_call(
         let _joining = (method == "fleet_create")
             .then(|| joining(coordinator, &params))
             .flatten();
-        return coordinator.router.handle(id, !contained, method, params);
+        let asked = params["method"] == "list_projects";
+        let on = params["worker"].as_str().unwrap_or_default().to_owned();
+        // Before the call and after: one may leave, or join, while it is asked.
+        let checked = method == "fleet_create" || (method == "fleet_list" && asked);
+        let made_now = || {
+            if checked {
+                made_workers(coordinator)
+            } else {
+                Vec::new()
+            }
+        };
+        let mut made = made_now();
+        let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
+        made.extend(made_now());
+        match method {
+            "fleet_list" if asked => leave_out_made_runs(&made, &mut answer),
+            "fleet_create" => refuse_made_run(&made, &on, &answer)?,
+            _ => {}
+        }
+        return Ok(answer);
     }
     if method.starts_with("shared_") {
         let name = hello_name(coordinator, id);
@@ -994,7 +1013,7 @@ pub(super) fn worker_call(
             &coordinator.registry.list(),
             &scheduled,
             id,
-            contained,
+            &coordinator.registry.all_provisioned(),
             method,
             params,
         )?;
@@ -1105,7 +1124,48 @@ fn joining<'a>(coordinator: &'a Coordinator, params: &Value) -> Option<super::sh
     Some(coordinator.shared.joining(&id, manager))
 }
 
-/// A worker's calls about the hosts it makes: an invite for one, the
+/// The contained workers' ids and names.
+fn made_workers(coordinator: &Coordinator) -> Vec<(String, String)> {
+    let records = coordinator.registry.records().into_iter();
+    let made = records.filter(super::registry::Record::made);
+    made.map(|record| (record.id, record.name)).collect()
+}
+
+/// Drops the runs contained workers, `made`, offer in a `fleet_list` of
+/// `list_projects`: they make none.
+fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
+    for worker in answer["workers"].as_array_mut().into_iter().flatten() {
+        if !made.iter().any(|(id, _)| worker["id"] == *id) {
+            continue;
+        }
+        let Some(listing) = worker["result"].as_object_mut() else {
+            continue;
+        };
+        listing.remove("runs");
+        let projects = listing.get_mut("projects").and_then(Value::as_array_mut);
+        for project in projects.into_iter().flatten() {
+            if let Some(places) = project.get_mut("places").and_then(Value::as_array_mut) {
+                places.retain(|place| place["kind"] != "run");
+            }
+        }
+    }
+}
+
+/// Refuses the answer of `name`, one of the contained workers `made`, that it
+/// makes a run for a launch: the launch is asked again on the place such an
+/// answer names, whichever it is.
+fn refuse_made_run(made: &[(String, String)], name: &str, answer: &Value) -> Result<()> {
+    ensure!(
+        answer["job"].is_null()
+            || answer["clone"].is_object()
+            || !made.iter().any(|(_, known)| known == name),
+        "{}: {name} runs on a host another worker made, and makes no runs",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+    );
+    Ok(())
+}
+
+/// A worker's calls about the hosts it makes: an invite for one, its end, the
 /// workers it made, and removing one of those. Its own only; the worker
 /// asks them for its owner alone (`crates/people/src/hosts/`).
 fn hosts_call(
@@ -1115,8 +1175,8 @@ fn hosts_call(
     params: &Value,
 ) -> Result<Option<Value>> {
     use vendetta_protocol::rpc::hosts::{
-        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned,
-        ProvisionedWorkers,
+        CoordinatorCancelInvite, CoordinatorInviteFor, CoordinatorProvisioned,
+        CoordinatorRemoveProvisioned, ProvisionedWorkers,
     };
     let answer = match method {
         "coordinator_invite_for" => {
@@ -1125,7 +1185,12 @@ fn hosts_call(
                 asked.provisioned_by == id,
                 "A worker asks an invite for its own host only"
             );
-            serde_json::to_value(coordinator.invites.invite_for(asked.name, id)?)?
+            serde_json::to_value(coordinator.invites.invite_for(asked.name, id, asked.run)?)?
+        }
+        "coordinator_cancel_invite" => {
+            let cancel: CoordinatorCancelInvite = serde_json::from_value(params.clone())?;
+            coordinator.invites.cancel(&cancel.name, id);
+            json!({})
         }
         "coordinator_provisioned" => {
             let _: CoordinatorProvisioned = serde_json::from_value(params.clone())?;

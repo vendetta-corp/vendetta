@@ -268,8 +268,12 @@ impl Reconciler {
         roots.retain(|root| kept.contains(root) || file::project_key(root).is_none());
         // With a coordinator, one worker of those with a checkout runs a
         // project's declared agents: the others leave its file alone.
+        // On a host another worker made none runs, so none is offered.
         let projects = crate::projects::registry::store();
-        roots.retain(|root| file::project_key(root).is_none_or(|key| projects.runs_declared(&key)));
+        let contained = crate::projects::registry::contained();
+        roots.retain(|root| {
+            !contained && file::project_key(root).is_none_or(|key| projects.runs_declared(&key))
+        });
         self.known_as = roots
             .iter()
             .filter_map(|root| {

@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-agents"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "The agents layer of the vendetta binary: discovery, status, launch, the relay, history, and the terminals agents are shown in"
 license = "AGPL-3.0-only"

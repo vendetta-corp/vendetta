@@ -90,6 +90,7 @@ bin vendetta-provision-podman
 bin vendetta-provision-ssh
 bin vendetta-provision-vm
 bin vendetta-provision-microvm
+bin vendetta-provision-github
 bin vendetta-guest vendetta-vm
 bin vendetta-claude-proxy
 bin vendetta-git-proxy vendetta-git-proxy-plugin

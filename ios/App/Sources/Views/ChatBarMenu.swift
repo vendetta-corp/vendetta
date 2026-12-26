@@ -140,7 +140,7 @@ struct ChatBarMenuItems: View {
         case .ephemeral, .notEphemeral: Task { await model.setEphemeral(topic: topic, action == .ephemeral) }
         case .start:
             if let declared = model.feed(topic).topic?.declared {
-                Task { await model.startDeclared(folder: declared.folder, id: declared.id) }
+                Task { await model.startDeclared(declared) }
             }
         case .restart: requestRestart(topic, asking: $restartAsking, model: model)
         default: break

@@ -268,16 +268,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         // The sandbox's own worker keeps its agents' quiet turns.
         "quiet_schedule" => {
             let mut result = teams::keys_call(control, &links, name, args, &["agent"])?;
-            // The answer names the agent as its sandbox's key.
-            if let (Some(result), Some((sandbox, _))) = (
-                result.as_mut(),
-                args["agent"].as_str().and_then(sandbox_identity),
-            ) {
-                result["agent"] = result["agent"]
-                    .as_str()
-                    .and_then(|inner| vendetta_protocol::sandbox_key(sandbox, inner))
-                    .map_or(Value::Null, Value::String);
-            }
+            named_here(&mut result, args, "agent");
             return Ok(result);
         }
         "release_agents" => {
@@ -337,8 +328,12 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             }
             return Ok(None);
         }
-        // The host composes what a sandbox's agents get.
-        "agent_instructions" => return Ok(None),
+        // The sandbox knows its agent's role, and asks this host for the text.
+        "agent_instructions" => {
+            let mut result = by_reach(control, &links, name, args)?;
+            named_here(&mut result, args, "key");
+            return Ok(result);
+        }
         "read_agent_file" | "stage_agent_file" => {
             if id_target(control, args)?.is_some() {
                 bail!("sandbox_unsupported: A sandbox agent's files stay in the project sandbox");
@@ -348,6 +343,19 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         _ => return by_reach(control, &links, name, args),
     };
     routed.map(Some)
+}
+
+/// The agent `args` name in `field`, which its sandbox's answer names there by
+/// its own key, as this host names it.
+fn named_here(answer: &mut Option<Value>, args: &Value, field: &str) {
+    if let (Some(answer), Some((sandbox, _))) =
+        (answer, args[field].as_str().and_then(sandbox_identity))
+    {
+        answer[field] = answer[field]
+            .as_str()
+            .and_then(|inner| sandbox_key(sandbox, inner))
+            .map_or(Value::Null, Value::String);
+    }
 }
 
 /// A call with no rule of its own here, by what the table of every method says

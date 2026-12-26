@@ -9,7 +9,12 @@
 //! handles in their arguments. A listing's entries pass through as the
 //! worker wrote them, keys wrapped.
 
-use super::{link::Link, policy, registry::Registry, shared::Stores};
+use super::{
+    link::{Lease, Link, Unsent},
+    policy,
+    registry::Registry,
+    shared::Stores,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -55,6 +60,12 @@ const LISTING_TIME: Duration = Duration::from_secs(10);
 /// in a test.
 fn cards_time() -> Duration {
     vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
+}
+
+/// How long a worker has for a call on what it has itself, as a sandbox's start.
+/// `VENDETTA_TEST_FLEET_HOST_MS` in a test.
+fn host_time() -> Duration {
+    vendetta_protocol::deadline("FLEET_HOST", BOUNDS.long)
 }
 
 const BOUNDS: Bounds = Bounds {
@@ -239,11 +250,10 @@ impl Router {
         let worker = params["worker"]
             .as_str()
             .context("fleet_final names a worker")?;
-        let mut result = self.link(worker)?.lease()?.call(
-            "read_final",
-            params.get("params").cloned().unwrap_or_else(|| json!({})),
-            Duration::from_secs(60),
-        )?;
+        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+        let link = self.link(worker)?;
+        let within = Duration::from_secs(60);
+        let mut result = passed(&mut leased(&link, false)?, "read_final", args, within)?;
         WRAPPING.wrap(worker, &mut result);
         Ok(result)
     }
@@ -279,7 +289,11 @@ impl Router {
                             // Linked but not answering: named, so the caller
                             // shows it unreachable rather than not at all.
                             Err(error) => {
-                                json!({"id": id, "name": name, "error": format!("{error:#}")})
+                                let error = match error.downcast_ref::<Unsent>() {
+                                    Some(unsent) => unsent.why().to_owned(),
+                                    None => format!("{error:#}"),
+                                };
+                                json!({"id": id, "name": name, "error": error})
                             }
                         }
                     })
@@ -323,9 +337,7 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         WRAPPING.unwrap_prompts(id, method, &mut args);
-        let lease = self
-            .link(id)
-            .and_then(|link| link.lease_for_caller(owner_caller));
+        let lease = self.link(id).and_then(|link| leased(&link, owner_caller));
         let mut lease = match lease {
             // A contained worker is told no other's name, nor whether it is enrolled.
             Err(_) if !owner_caller => {
@@ -337,7 +349,14 @@ impl Router {
             && args.get("id").is_some()
         {
             let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
+                |method, params| {
+                    let listing = lease.call(method, params, Duration::from_secs(30));
+                    // Asking for its handle ran nothing, answered or not.
+                    listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
+                        true => unsent(&error),
+                        false => refused(error),
+                    })
+                },
                 inner,
                 history,
             )?;
@@ -348,14 +367,7 @@ impl Router {
             "prompts" | "chat_people" | "person_notes" => LISTING_TIME,
             _ => BOUNDS.timeout(method, &args),
         };
-        let mut result = lease.call(method, args, timeout).map_err(|error| {
-            // Said in the error's words, all of it that crosses to the asking worker.
-            if vendetta_protocol_rt::uncertain(&error) {
-                anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
-            } else {
-                error
-            }
-        })?;
+        let mut result = passed(&mut lease, method, args, timeout)?;
         WRAPPING.wrap_answer(id, method, &mut result);
         Ok(result)
     }
@@ -443,9 +455,8 @@ impl Router {
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(master)?;
-        let mut result = link
-            .lease()?
-            .call(method, args.clone(), BOUNDS.timeout(method, &args))?;
+        let within = BOUNDS.timeout(method, &args);
+        let mut result = passed(&mut leased(&link, false)?, method, args, within)?;
         WRAPPING.wrap(master, &mut result);
         Ok(result)
     }
@@ -474,11 +485,8 @@ impl Router {
         {
             *manager = inner.to_owned();
         }
-        let mut result = link.lease()?.call(
-            "create_agent",
-            args.clone(),
-            BOUNDS.timeout("create_agent", &args),
-        )?;
+        let within = BOUNDS.timeout("create_agent", &args);
+        let mut result = passed(&mut leased(&link, false)?, "create_agent", args, within)?;
         // The caller's own keys stay its own.
         if id != caller {
             WRAPPING.wrap(&id, &mut result);
@@ -502,7 +510,7 @@ impl Router {
         anyhow::ensure!(worker != caller, "This worker runs that schedule itself");
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         let link = self.link(worker)?;
-        let mut result = link.lease()?.call(method, args, BOUNDS.long)?;
+        let mut result = passed(&mut leased(&link, false)?, method, args, BOUNDS.long)?;
         WRAPPING.wrap(worker, &mut result);
         Ok(result)
     }
@@ -522,56 +530,99 @@ impl Router {
             reach(method) == Some(Reach::At),
             "Not a call for a worker by its name: {method}"
         );
-        let link = self
+        let (id, link) = self
             .sessions
             .lock()
             .unwrap()
-            .values()
-            .find(|session| session.name == name)
-            .map(|session| session.link.clone())
+            .iter()
+            .find(|(_, session)| session.name == name)
+            .map(|(id, session)| (id.clone(), session.link.clone()))
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        link.lease_for_caller(owner_caller)?
-            .call(method, args, BOUNDS.long)
+        let mut answer = passed(&mut leased(&link, owner_caller)?, method, args, host_time())?;
+        // The one of these calls that answers with a key.
+        if method == "adopt_declared" {
+            WRAPPING.wrap_answer(&id, method, &mut answer);
+        }
+        Ok(answer)
     }
 }
 
-/// Where a listing of project files names its declared agents, each a pointer
-/// into it.
-fn declared(listing: &Value) -> Vec<String> {
-    let files = listing["files"].as_array().map_or(0, Vec::len);
-    (0..files)
-        .flat_map(|file| {
-            let agents = listing["files"][file]["agents"].as_array();
-            let agents = agents.map_or(0, Vec::len);
-            (0..agents).map(move |agent| format!("/files/{file}/agents/{agent}/conversation_key"))
-        })
-        .collect()
-}
-
-/// Worker `id`'s answer to a listing, its keys wrapped as its. Its project
-/// files may name agents they placed on another worker, whose keys only
-/// one of the owner's workers (`owners`) is believed on: from a made host such
-/// a key is dropped, as wrapping drops any not its own.
+/// Worker `id`'s answer to a listing, its keys wrapped as its. Of a project
+/// file only its agents' conversations are keys (a `manager` there is an id in
+/// the file), and one placed on another worker is that worker's already. A
+/// made host (none of the `owners`) runs no project file, so it lists none.
 fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
-    let placed: Vec<_> = if owners && method == "project_files" {
-        (declared(&listing).into_iter())
-            .filter_map(|at| {
-                let key = listing.pointer(&at)?;
-                worker_identity(key.as_str()?)?;
-                Some((at, key.clone()))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    WRAPPING.wrap_answer(id, method, &mut listing);
-    for (at, key) in placed {
-        if let Some(named) = listing.pointer_mut(&at) {
-            *named = key;
+    if method != "project_files" {
+        WRAPPING.wrap_answer(id, method, &mut listing);
+        return listing;
+    }
+    if !owners {
+        return json!({"files": []});
+    }
+    fn each<'a>(value: &'a mut Value, field: &str) -> impl Iterator<Item = &'a mut Value> {
+        let entries = value.get_mut(field).and_then(Value::as_array_mut);
+        entries.into_iter().flatten()
+    }
+    let wrap = |agent: &mut Value| {
+        if let Some(Value::String(key)) = agent.get_mut("conversation_key")
+            && worker_identity(key).is_none()
+        {
+            agent["conversation_key"] = json!(worker_key(id, key));
         }
+    };
+    for file in each(&mut listing, "files") {
+        each(file, "agents").for_each(wrap);
+        each(file, "pending")
+            .filter_map(|item| item.get_mut("agent"))
+            .for_each(wrap);
     }
     listing
+}
+
+/// A channel into a worker for one call of another's. Without one nothing was
+/// sent, and the error says that the worker cannot be reached.
+fn leased(link: &Arc<Link>, owner_caller: bool) -> Result<Lease> {
+    link.lease_for_caller(owner_caller)
+        .map_err(|error| unsent(&error))
+}
+
+/// `error` as the asking worker is told it when it came before the call was
+/// sent: with the code it has, or `worker_unreachable`. The link's own error
+/// names its other end the coordinator, which here is the worker.
+fn unsent(error: &anyhow::Error) -> anyhow::Error {
+    let said = match error.downcast_ref::<Unsent>() {
+        Some(unsent) => unsent.why().to_owned(),
+        None => format!("{error:#}"),
+    };
+    let coded = said.split_once(": ").is_some_and(|(code, _)| {
+        code.contains('_') && code.bytes().all(|b| b == b'_' || b.is_ascii_lowercase())
+    });
+    match coded {
+        true => anyhow::anyhow!("{said}"),
+        false => anyhow::anyhow!("worker_unreachable: {said}"),
+    }
+}
+
+/// `error` of a call over a worker's channel: that worker's own refusal, or
+/// that its link went before the call did.
+fn refused(error: anyhow::Error) -> anyhow::Error {
+    match error.is::<Unsent>() {
+        true => unsent(&error),
+        false => error,
+    }
+}
+
+/// Another's call, passed on over `lease`: one whose answer did not come may
+/// have run, in words, all of an error that crosses to the asking worker.
+fn passed(lease: &mut Lease, method: &str, args: Value, within: Duration) -> Result<Value> {
+    lease.call(method, args, within).map_err(|error| {
+        if vendetta_protocol_rt::uncertain(&error) {
+            anyhow::anyhow!("{WORKER_UNCERTAIN}: {error:#}; it may have run")
+        } else {
+            refused(error)
+        }
+    })
 }
 
 /// What one worker asks of another's schedule.
@@ -608,6 +659,8 @@ fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vendetta_base::link::wire::Line;
+    use vendetta_protocol::Frame;
 
     #[test]
     fn keys_are_the_named_workers_and_no_others() {
@@ -627,26 +680,77 @@ mod tests {
     #[test]
     fn a_project_file_names_the_agents_it_placed_on_another_worker() {
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let own = worker_key("00112233aabbccdd", &inner).unwrap();
         let elsewhere = worker_key("ffeeddccbbaa9988", &inner).unwrap();
         let agents = json!([{"id": "own", "conversation_key": inner},
-            {"id": "placed", "conversation_key": elsewhere}, {"id": "none"}]);
-        let listing = json!({"files": [{"folder": "/none"}, {"agents": agents}]});
-        let wrapped = |owners, method| {
-            let listing = listed("00112233aabbccdd", owners, method, listing.clone());
-            listing["files"][1]["agents"].clone()
-        };
-        let files = wrapped(true, "project_files");
-        assert_eq!(
-            files[0]["conversation_key"],
-            json!(worker_key("00112233aabbccdd", &inner).unwrap())
-        );
-        assert_eq!(files[1]["conversation_key"], json!(elsewhere));
+            {"id": "placed", "conversation_key": elsewhere}, {"id": "none", "manager": "own"}]);
+        let pending = json!([{"kind": "agent", "id": "added",
+            "agent": {"id": "added", "conversation_key": inner, "manager": "own"}}]);
+        let listing = json!({"files": [{"folder": "/none"},
+            {"agents": agents, "pending": pending}]});
+        let wrapped = |owners, method| listed("00112233aabbccdd", owners, method, listing.clone());
+        // Every other word of the file is as it was written.
+        let mut expected = listing.clone();
+        expected["files"][1]["agents"][0]["conversation_key"] = json!(own);
+        expected["files"][1]["pending"][0]["agent"]["conversation_key"] = json!(own);
+        assert_eq!(wrapped(true, "project_files"), expected);
         // Any other listing names a worker's own alone.
-        assert!(wrapped(true, "list_agents")[1]["conversation_key"].is_null());
-        // A made host places none on another worker.
-        let made = wrapped(false, "project_files");
-        assert_eq!(made[0], files[0]);
-        assert!(made[1]["conversation_key"].is_null());
+        let other = &wrapped(true, "list_agents")["files"][1]["agents"];
+        assert!(other[1]["conversation_key"].is_null());
+        // A made host runs no project file.
+        assert_eq!(wrapped(false, "project_files"), json!({"files": []}));
+    }
+
+    /// A worker's link that ends with a channel said hello on, and nothing
+    /// asked over it yet: the worker is out of reach, in the coordinator's
+    /// words. A refusal in the worker's own stays as it said it.
+    #[test]
+    fn a_call_whose_worker_left_before_it_went_names_that_worker() {
+        let (link, lines) = Link::new(
+            vendetta_link::Side::Listener,
+            Box::new(|| bail!("no channel of the worker's")),
+            Box::new(|_| {}),
+        );
+        // The worker's answer to the next it is asked.
+        let answer = |error: Option<&str>| {
+            loop {
+                let Some(line) = lines.try_recv() else {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                };
+                let Line::Frame { c, frame } = Line::parse(&line).unwrap() else {
+                    continue;
+                };
+                let Ok(Frame::Request { id, .. }) = serde_json::from_str(frame.get()) else {
+                    panic!("{}", frame.get());
+                };
+                let (result, error) = (Some(json!({})), error.map(str::to_owned));
+                let frame = Frame::Response { id, result, error };
+                let frame = serde_json::value::to_raw_value(&frame).unwrap();
+                link.received(Line::Frame { c, frame }).unwrap();
+                break;
+            }
+        };
+        let within = Duration::from_secs(10);
+        let ask = |lease: &mut Lease| {
+            let refused = passed(lease, "jobs", json!({}), within).unwrap_err();
+            format!("{refused:#}")
+        };
+        std::thread::scope(|scope| {
+            let leasing = scope.spawn(|| leased(&link, true));
+            answer(None);
+            let mut lease = leasing.join().unwrap().unwrap();
+            let own = "coordinator_unreachable: it holds the projects";
+            let asking = scope.spawn(|| {
+                let said = ask(&mut lease);
+                (lease, said)
+            });
+            answer(Some(own));
+            let (mut lease, said) = asking.join().unwrap();
+            assert_eq!(said, own);
+            link.close();
+            assert_eq!(ask(&mut lease), "worker_unreachable: the link is down");
+        });
     }
 
     #[test]

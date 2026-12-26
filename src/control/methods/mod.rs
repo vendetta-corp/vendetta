@@ -345,7 +345,8 @@ impl Control {
     }
 
     pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
-        self.fleet_handles.handle("fleet", target)
+        let namespace = self.namespace.clone();
+        self.fleet_handles.handle(&namespace, target)
     }
 
     pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {
