@@ -7,6 +7,10 @@
 .md p {
   max-width: none;
 }
+/* A line break typed in a paragraph is one here. */
+.md :is(p, .md-heading) {
+  white-space: pre-wrap;
+}
 .md code,
 .plain code {
   padding: 1px 4px;
@@ -54,7 +58,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.4em;
-  white-space: pre-wrap;
 }
 /* A callout, `> [!WARNING]`: its name and bar in its colour, its text in full ink. */
 .md .md-callout {

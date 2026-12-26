@@ -27,16 +27,13 @@ export function drawRuns(runs: readonly Run[], onLink?: LinkHandler): ReactNode[
     const { link } = runs[at];
     let end = at + 1;
     while (link !== undefined && runs[end]?.link === link) end++;
-    const drawn = runs.slice(at, end).map((run, k) => styled(run, k));
-    out.push(
-      link === undefined ? (
-        <Fragment key={at}>{drawn}</Fragment>
-      ) : (
+    if (link === undefined) out.push(styled(runs[at], at));
+    else
+      out.push(
         <Anchor key={at} href={link} onLink={onLink}>
-          {drawn}
-        </Anchor>
-      ),
-    );
+          {runs.slice(at, end).map(styled)}
+        </Anchor>,
+      );
     at = end;
   }
   return out;
@@ -44,11 +41,11 @@ export function drawRuns(runs: readonly Run[], onLink?: LinkHandler): ReactNode[
 
 function styled(run: Run, key: number): ReactNode {
   let node: ReactNode = run.text;
-  if (run.code) node = <code>{node}</code>;
-  if (run.strike) node = <s>{node}</s>;
-  if (run.italic) node = <em>{node}</em>;
-  if (run.bold) node = <strong>{node}</strong>;
-  return <Fragment key={key}>{node}</Fragment>;
+  if (run.code) node = <code key={key}>{node}</code>;
+  if (run.strike) node = <s key={key}>{node}</s>;
+  if (run.italic) node = <em key={key}>{node}</em>;
+  if (run.bold) node = <strong key={key}>{node}</strong>;
+  return node;
 }
 
 /** Plain text whose `@Name`s link to the agents and tasks they name, and its addresses as links. `text` may be the start of the shown text. */
@@ -215,15 +212,19 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
   );
 }
 
-/** In the command screen, a paragraph that is one agent's link is that agent's live row. */
-function Paragraph({ runs, onLink }: { runs: Run[]; onLink?: LinkHandler }) {
+/** The agent a paragraph is one link to. */
+function agentAlone(runs: readonly Run[]): string | undefined {
   const link = runs[0]?.link;
-  const alone = link !== undefined && runs.every((run) => run.link === link);
-  const hash = alone ? agentLine(link) : undefined;
+  return link !== undefined && runs.every((run) => run.link === link) ? agentLine(link) : undefined;
+}
+
+/** In the command screen, a paragraph that is one agent's link is that agent's live row. */
+function AgentParagraph({ hash, runs, onLink }: { hash: string; runs: Run[]; onLink?: LinkHandler }) {
+  const { link } = runs[0];
   const topic = useAgentRow(hash);
   const inCommand = useInCommand();
-  if (topic && hash) return <AgentRow topic={topic} />;
-  if (hash && inCommand) {
+  if (topic) return <AgentRow topic={topic} />;
+  if (inCommand) {
     // One this client has no chat for: a quiet line, never the raw address.
     const label = runs.map((run) => run.text).join("").trim();
     return <UnknownAgentRow label={label === link ? undefined : label} />;
@@ -233,32 +234,38 @@ function Paragraph({ runs, onLink }: { runs: Run[]; onLink?: LinkHandler }) {
 
 const CALLOUTS: Record<Callout, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution" };
 
-function Blocks({ blocks, dimQuotes, onLink }: { blocks: readonly MarkdownBlock[]; dimQuotes?: boolean; onLink?: LinkHandler }) {
-  return blocks.map((block, index) => <Block key={index} block={block} dimQuotes={dimQuotes} onLink={onLink} />);
+function drawBlocks(blocks: readonly MarkdownBlock[], dimQuotes?: boolean, onLink?: LinkHandler): ReactNode[] {
+  return blocks.map((block, index) => drawBlock(block, index, dimQuotes, onLink));
 }
 
-function Block({ block, dimQuotes, onLink }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler }) {
-  // This device with tool calls hidden shows only what the agent says.
-  const hidesTools = useApp((s) => !s.toolCallsShown);
+/** A tool call, unless this device hides them and shows only what the agent says. */
+function ToolCall({ name, detail }: { name: string; detail?: string }) {
+  return useApp((s) => s.toolCallsShown) ? <ToolLine name={name} detail={detail} /> : null;
+}
+
+function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLink?: LinkHandler): ReactNode {
   switch (block.type) {
     case "heading": {
       const Tag = (block.level <= 2 ? "h4" : "h5") as "h4";
-      return <Tag className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{drawRuns(block.runs, onLink)}</Tag>;
+      return <Tag key={key} className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{drawRuns(block.runs, onLink)}</Tag>;
     }
-    case "paragraph":
-      return <Paragraph runs={block.runs} onLink={onLink} />;
+    case "paragraph": {
+      const hash = agentAlone(block.runs);
+      if (hash) return <AgentParagraph key={key} hash={hash} runs={block.runs} onLink={onLink} />;
+      return <p key={key}>{drawRuns(block.runs, onLink)}</p>;
+    }
     case "code":
-      return <CodeBlock language={block.language} code={block.text} />;
+      return <CodeBlock key={key} language={block.language} code={block.text} />;
     case "quote":
       return (
-        <blockquote className={cx(dimQuotes && "is-dim", block.callout && `md-callout md-callout--${block.callout}`)}>
+        <blockquote key={key} className={cx(dimQuotes && "is-dim", block.callout && `md-callout md-callout--${block.callout}`)}>
           {block.callout && <p className="md-callout__name">{CALLOUTS[block.callout]}</p>}
-          <Blocks blocks={block.blocks} dimQuotes={dimQuotes} onLink={onLink} />
+          {drawBlocks(block.blocks, dimQuotes, onLink)}
         </blockquote>
       );
     case "list":
       return (
-        <ul className="md-list">
+        <ul key={key} className="md-list">
           {block.items.map((item, i) => (
             <li key={i}>
               {item.checked !== undefined ? (
@@ -268,16 +275,14 @@ function Block({ block, dimQuotes, onLink }: { block: MarkdownBlock; dimQuotes?:
               ) : (
                 <span className="md-marker">{item.marker}</span>
               )}
-              <div className="md-item">
-                <Blocks blocks={item.blocks} dimQuotes={dimQuotes} onLink={onLink} />
-              </div>
+              <div className="md-item">{drawBlocks(item.blocks, dimQuotes, onLink)}</div>
             </li>
           ))}
         </ul>
       );
     case "table":
       return (
-        <div className="md-table">
+        <div key={key} className="md-table">
           <table>
             <thead>
               <tr>
@@ -299,9 +304,9 @@ function Block({ block, dimQuotes, onLink }: { block: MarkdownBlock; dimQuotes?:
         </div>
       );
     case "rule":
-      return <hr />;
+      return <hr key={key} />;
     case "tool":
-      return hidesTools ? null : <ToolLine name={block.name} detail={block.detail} />;
+      return <ToolCall key={key} name={block.name} detail={block.detail} />;
   }
 }
 
@@ -354,7 +359,7 @@ export const Markdown = memo(function Markdown({
           Earlier updates
         </MoreButton>
       )}
-      <Blocks blocks={shown} dimQuotes={dimQuotes} onLink={onLink} />
+      {drawBlocks(shown, dimQuotes, onLink)}
       {collapsible && !(collapsed && tail) && (
         <MoreButton expand={!!collapsed} onClick={onToggle!}>
           {collapsed ? "Show more" : "Show less"}
