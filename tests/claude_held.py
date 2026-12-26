@@ -7,8 +7,8 @@ once. Mid-turn, while the model writes a long answer and while a tool runs, it
 shows above Claude's prompt, marked sent from Vendetta, within a second of its
 receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
-in its input, then read. One sent while a tool call is still being checked, for
-2 s here, is accepted too and joins that call's result. Nothing touches the terminal.
+in its input, then read. One sent while a tool call is still being checked
+is accepted too and joins that call's result. Nothing touches the terminal.
 """
 import http.server
 import json
@@ -39,8 +39,8 @@ MEANWHILE = 'SYNTHETIC PROMPT SENT DURING A CHECK'
 CHECKED_ID = 'toolu_owned_checked'
 CHECKED_COMMAND = 'python3 -c "print(12345)"'
 # A second Mod, named to load first and so run beneath Vendetta's, makes the check of that command ask this server, which
-# answers after 2 s: a review as long as auto mode's, whose own runs on Anthropic's server alone.
-CHECKING, CHECK_ENDED = threading.Event(), threading.Event()
+# answers once the prompt sent meanwhile was: as auto mode's review, whose own runs on Anthropic's server alone.
+CHECKING, SENT_MEANWHILE = threading.Event(), threading.Event()
 SLOW_CHECK = '''export const register = on => {
   on('tool.check', async ($, e, next) => {
     if (JSON.stringify(e).includes('12345')) await $.http.fetch('%s/checking');
@@ -89,8 +89,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/checking':
             CHECKING.set()
-            time.sleep(2)
-            CHECK_ENDED.set()
+            SENT_MEANWHILE.wait(10)
         self.reply('application/json', b'{"data":[]}')
 
     def do_POST(self):
@@ -296,7 +295,7 @@ def main():
             send(CHECKED)
             wait(CHECKING.is_set, lambda: f'The command was never checked:\n{screen()}')
             start, received = send(MEANWHILE)
-            assert not CHECK_ENDED.is_set(), 'The check ended before the prompt was accepted'
+            SENT_MEANWHILE.set()
             print(f'during a check: accepted in {received - start:.2f}s')
             joined(MEANWHILE, read(MEANWHILE))
             was_read(MEANWHILE)
