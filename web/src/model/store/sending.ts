@@ -6,7 +6,7 @@ import { type KeptVoice, boundKept } from "../../kit/voice";
 import type * as Wire from "../../kit/wire";
 import { type VoiceNote } from "../recorder";
 import { type SendDelivery } from "../session";
-import { keptVoice, writeLocal } from "../storage";
+import { keptVoice, writeHere } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
 import { type LostSend, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
@@ -347,7 +347,7 @@ export class SendingSlice {
       if (typeof clientId !== "string" || lost.id == null || seen.has(clientId)) continue;
       seen.add(clientId);
       // Already on its way, or said it cannot go: Vendetta says `lost` on every connection until it arrives.
-      if (this.unanswered.has(clientId) || this.uploading.has(clientId) || this.retrying.has(clientId) || this.lostUnsendable.has(clientId)) continue;
+      if (this.held.has(clientId) || this.unanswered.has(clientId) || this.uploading.has(clientId) || this.retrying.has(clientId) || this.lostUnsendable.has(clientId)) continue;
       // Only the stale copy: one already going again is a local one.
       const id = String(lost.id);
       const copy = chat.find(this.state, lost.topic ?? undefined, id) ?? chat.findLocal(this.state, clientId);
@@ -371,7 +371,7 @@ export class SendingSlice {
     const seconds = this.state.voiceMaxSeconds;
     if (seconds === undefined || seconds === this.voiceLimit) return;
     this.voiceLimit = seconds;
-    writeLocal("voiceMaxSeconds", seconds);
+    writeHere("voiceMaxSeconds", seconds);
   }
 
   // MARK: Kept voice notes

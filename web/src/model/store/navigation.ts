@@ -7,7 +7,8 @@ import { above, managersOf } from "../../kit/teams";
 import type { LinkedChat, RunKind } from "../../kit/wire";
 import { workerIcon } from "../../kit/workers";
 import * as webPush from "../push";
-import { writeLocal } from "../storage";
+import { writeHere } from "../storage";
+import { pushPlace } from "../servers";
 import { testMs } from "../words";
 import { sectionsNow } from "../sections";
 import type { AppStore } from "../store";
@@ -52,6 +53,9 @@ export class NavigationSlice {
    * it is, within 30 s, unless the owner went elsewhere meanwhile.
    */
   openPush(this: AppStore, target: webPush.PushTarget) {
+    // A server of another coordinator knows neither the chat nor its key: the push's own is chosen.
+    const from = pushPlace();
+    if (from && !this.sameFleet(from)) return void this.moveTo(from, webPush.pushLink(target));
     this.pendingPush = undefined;
     const resolved = chat.pushOpen(this.state, target.topic, target.fleetKey);
     if (resolved !== "wait") return this.show({ kind: "topic", topic: resolved.topic });
@@ -207,7 +211,7 @@ export class NavigationSlice {
     const key = this.route.kind === "topic" && this.route.topic ? chatVisit(this.route.topic) : this.route.kind === "project" ? projectVisit(this.route.project) : undefined;
     if (!key) return;
     this.visits = withVisit(this.visits, key, Date.now());
-    writeLocal("visits", this.visits);
+    writeHere("visits", this.visits);
   }
 
   /** The chats, from another screen: the one last open here, as the list beside it was left; on a narrow window the list alone. */
@@ -262,13 +266,13 @@ export class NavigationSlice {
     } else {
       const collapsed = this.collapsedProjects.filter((p) => !projects.has(p));
       if (collapsed.length !== this.collapsedProjects.length) {
-        writeLocal("collapsedProjects", (this.collapsedProjects = collapsed));
+        writeHere("collapsedProjects", (this.collapsedProjects = collapsed));
         changed = true;
       }
     }
     const folded = this.foldedTeams.filter((m) => !managers.has(m));
     if (folded.length !== this.foldedTeams.length) {
-      writeLocal("foldedTeams", (this.foldedTeams = folded));
+      writeHere("foldedTeams", (this.foldedTeams = folded));
       changed = true;
     }
     if (changed) this.changed();
@@ -353,7 +357,7 @@ export class NavigationSlice {
     this.carryWaiting = new Set(waiting);
     if (JSON.stringify(drafts) !== JSON.stringify(this.drafts)) {
       this.drafts = drafts;
-      writeLocal("drafts", drafts);
+      writeHere("drafts", drafts);
     }
     const open = this.route.kind === "topic" ? this.route.topic : undefined;
     if (open && open in opens && opens[open] !== open) this.show(opens[open] ? { kind: "topic", topic: opens[open] } : { kind: "home" }, true);

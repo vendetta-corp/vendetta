@@ -1,18 +1,19 @@
 // Connection lifecycle, pairing, endpoint switching, frame dispatch, and persistence flush.
 import { soundFor } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
-import { Endpoints, type WorkerAddress } from "../../kit/connect";
+import { ConnectTimers, Endpoints, type WorkerAddress } from "../../kit/connect";
 import { setKnownHarnesses } from "../../kit/harnesses";
 import { parseHarnesses, withHarnesses } from "../../kit/launch";
 import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
-import { answers, apart, reachable, reloadReaches } from "../apart";
+import { answers, apart } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
+import { pushPlace } from "../servers";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
-import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, readLocal, writeLocal } from "../storage";
+import { base64ToBlob, credentials, draftAttachments, keptVoice, persistence, readHere, writeHere, writeLocal } from "../storage";
 import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
@@ -20,6 +21,9 @@ import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UN
 
 /** How long unpairing waits for the browser to end its push subscription. */
 const UNSUBSCRIBE_MS = 5000;
+
+/** The owner chooses the server on a page at an address of its own: a silent coordinator is waited for. */
+const NEVER = { fallback: Number.POSITIVE_INFINITY, retry: Number.POSITIVE_INFINITY };
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -49,10 +53,11 @@ export class ConnectionSlice {
   connect(this: AppStore, url: string, creds: Credentials) {
     this.wasOnline = false;
     this.shutOut = undefined;
+    this.misses = 0;
     // A coordinator's workers, kept from the last run, for when it does not answer.
-    const endpoints = new Endpoints(url);
+    const endpoints = new Endpoints(url, apart ? NEVER : ConnectTimers);
     this.endpoints = endpoints;
-    const saved = readLocal<string | null>("endpoints", null);
+    const saved = readHere<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
     this.direct = null;
     this.coordinator = endpoints.hasWorkers();
@@ -61,9 +66,7 @@ export class ConnectionSlice {
       url,
       endpoints,
       onEndpoint: (direct) => {
-        writeLocal("endpoints", endpoints.save());
-        // A worker the coordinator named since the page loaded.
-        if (direct?.url && !reachable(direct.url) && reloadReaches(url, direct.url)) return location.reload();
+        writeHere("endpoints", endpoints.save());
         const coordinator = endpoints.hasWorkers();
         const paired = endpoints.pairedWorker();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
@@ -143,7 +146,7 @@ export class ConnectionSlice {
   takeWorkers(this: AppStore, workers: readonly WorkerAddress[]): boolean {
     if (JSON.stringify(workers) === JSON.stringify(this.workerList)) return false;
     this.workerList = workers;
-    writeLocal("workerList", workers.length ? workers : null);
+    writeHere("workerList", workers.length ? workers : null);
     return true;
   }
 
@@ -153,12 +156,17 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    const unsubscribed = this.pushEnabled ? webPush.unsubscribe().catch(() => {}) : undefined;
+    const pushes = pushPlace();
+    let unsubscribed: Promise<void> | undefined;
+    if (this.pushEnabled || (pushes && this.sameFleet(pushes))) {
+      unsubscribed = webPush.unsubscribe().catch(() => {});
+      writeLocal("webPush", false);
+    }
     this.pushEnabled = false;
-    writeLocal("webPush", false);
     this.session?.stop();
     this.session = undefined;
     credentials.clear();
+    this.held.clear();
     this.cancelSave();
     await persistence.clear();
     await this.blobs.clear();
@@ -197,17 +205,17 @@ export class ConnectionSlice {
     this.drafts = {};
     this.draftMedia = {};
     await draftAttachments.clear();
-    writeLocal("draftMedia", null);
+    writeHere("draftMedia", null);
     this.collapsed = [];
     this.foldedTeams = [];
-    writeLocal("drafts", null);
-    writeLocal("collapsed", null);
-    writeLocal("foldedTeams", null);
+    writeHere("drafts", null);
+    writeHere("collapsed", null);
+    writeHere("foldedTeams", null);
     this.visits = {};
-    writeLocal("visits", null);
+    writeHere("visits", null);
     this.takeWorkers([]);
     this.pairedWorker = undefined;
-    writeLocal("endpoints", null);
+    writeHere("endpoints", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };
@@ -215,8 +223,8 @@ export class ConnectionSlice {
     this.updateBadge();
     this.changed();
     if (!apart) return;
-    // The page's policy names the host it was paired with. A reload would cut off the end of its
-    // pushes, which a browser that is offline may never report.
+    // On the next server, or to pair with one: its policy names those paired alone. A reload would cut
+    // off the end of its pushes, which a browser that is offline may never report.
     await Promise.race([unsubscribed, new Promise((resolve) => setTimeout(resolve, UNSUBSCRIBE_MS))]);
     location.reload();
   }
@@ -233,7 +241,11 @@ export class ConnectionSlice {
     if (state.kind === "online") {
       this.wasOnline = true;
       this.shutOut = undefined;
-    } else if (state.kind === "waiting" && this.link.kind !== "waiting") void this.askShutOut();
+      this.misses = 0;
+    } else if (state.kind === "waiting" && this.link.kind !== "waiting") {
+      this.misses++;
+      void this.askShutOut();
+    }
     this.link = state;
     if (state.kind !== "online") {
       // Sends the old connection carried will hear nothing more. Each goes again
@@ -241,7 +253,7 @@ export class ConnectionSlice {
       // did waits as failed for the owner, cleared if Vendetta had it after all.
       // An upload under way resumes from what Vendetta holds once a connection is back.
       for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys()]);
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys(), ...this.held]);
       if (unconfirmed.length) {
         this.state = failed;
         this.updateBadge();
@@ -452,6 +464,7 @@ export class ConnectionSlice {
     }
     // What failed while a worker restarted or the relay moved stays failed until a reconnect (or a new blob ID).
     if (frame.type === "welcome") this.fetchAgain();
+    if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();
@@ -476,7 +489,7 @@ export class ConnectionSlice {
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
             this.hasCredentials = true;
-            // From now on its policy names this host alone.
+            // On that server, with a policy that names it.
             if (apart) location.reload();
           }
           break;
@@ -582,7 +595,8 @@ export class ConnectionSlice {
       if (e.type === "buttons_cleared" && typeof e.id === "string") return [{ topic, message: e.id }];
       return [];
     });
-    webPush.closeShown(clears).catch(() => {});
+    // Another server's notices name other chats by the same ids.
+    if (this.pushEnabled) webPush.closeShown(clears).catch(() => {});
     this.updateBadge();
     if (this.state !== stateBefore) this.scheduleSave(3000, 15_000);
     this.changed();

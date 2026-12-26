@@ -1,0 +1,158 @@
+// The servers this browser is paired with, and the one this page is on. A page at an address of its
+// own (./apart.ts) keeps several, each with its own chats, drafts and unsent files; the owner chooses,
+// and choosing loads the page again on that one's. A page a host serves has that host alone.
+import { type UseStore, createStore } from "idb-keyval";
+import { apart } from "./apart";
+import { dropLocal, readLocal, writeLocal } from "./local";
+
+export interface StoredCredentials {
+  server: string;
+  token: string;
+  device?: string;
+}
+
+/** One pairing. A coordinator's holds for its computers too, `used` being those chosen here. */
+interface Pairing extends StoredCredentials {
+  /** Names what the browser keeps of it; a computer known from its coordinator has its worker id. */
+  key: string;
+  used?: string[];
+}
+
+/** A server the owner can choose: a pairing's own, or one of its coordinator's computers. */
+export interface Place {
+  key: string;
+  name: string;
+  url: string;
+  coordinator: boolean;
+  /** The pairing it is reached with. */
+  pairing: Pairing;
+}
+
+/** What the browser keeps for each server in IndexedDB. */
+const STORES = [
+  "vendetta-state",
+  "vendetta-blobs",
+  "vendetta-blob-index",
+  "vendetta-outbox",
+  "vendetta-drafts",
+  "vendetta-marks",
+  "vendetta-mark-files",
+  "vendetta-kept-media",
+  "vendetta-kept-media-index",
+  "vendetta-subtitles",
+] as const;
+
+/** No server yet: the page pairs with one. */
+const NEW = "new";
+/** The chosen server's key, in localStorage for the next tab and in sessionStorage for this one, which another tab's choice never moves. */
+const CHOSEN = "server";
+
+const named = (key: string, name: string) => (key ? `${key}.${name}` : name);
+const pairings = () => readLocal<Pairing[]>("servers", []);
+
+function tabs(): Storage | undefined {
+  try {
+    return sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const hrefOf = (url: string) => {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+};
+
+/** Every server the owner can choose, coordinators first, then by name. */
+export function places(): Place[] {
+  const paired = pairings();
+  const own = new Set(paired.flatMap((pairing) => [pairing.key, hrefOf(pairing.server)]));
+  const all = paired.flatMap((pairing): Place[] => {
+    const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
+    const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
+    const coordinator = listed.length > 0 && !paired_worker;
+    const name = coordinator ? "Coordinator" : (listed.find((worker) => worker.id === paired_worker)?.name ?? new URL(pairing.server).hostname);
+    const workers = coordinator ? listed.filter((worker) => worker.url && !own.has(worker.id) && !own.has(hrefOf(worker.url))) : [];
+    return [{ key: pairing.key, name, url: pairing.server, coordinator, pairing }, ...workers.map((worker) => ({ key: worker.id, name: worker.name, url: worker.url!, coordinator: false, pairing }))];
+  });
+  return all.sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
+}
+
+function chosen(): string {
+  const tab = tabs()?.getItem(CHOSEN);
+  if (tab === NEW) return NEW;
+  const keys = places().map((place) => place.key);
+  return [tab, readLocal<string | null>(CHOSEN, null)].find((key) => key && keys.includes(key)) ?? keys[0] ?? NEW;
+}
+
+/** The key of the server this page is on; empty on a page a host serves. */
+export const here = apart ? chosen() : "";
+if (here && here !== NEW) tabs()?.setItem(CHOSEN, here);
+
+/** The server this page is on; none while it pairs, nor on a page a host serves. */
+export const placeHere = () => places().find((place) => place.key === here);
+
+/** A small value kept for this page's server alone. */
+export const readHere = <T>(name: string, fallback: T): T => readLocal(named(here, name), fallback);
+export const writeHere = (name: string, value: unknown) => writeLocal(named(here, name), value);
+
+/** The IndexedDB store `name` of this page's server. */
+export const openStore = (name: (typeof STORES)[number], table: string): UseStore => createStore(here ? `${name}.${here}` : name, table);
+
+function setChosen(key: string) {
+  tabs()?.setItem(CHOSEN, key);
+  if (key !== NEW) writeLocal(CHOSEN, key);
+}
+
+/** Loads the page again on `place`, at `hash`; without one, to pair with another server. */
+export function choose(place?: Place, hash = "#/") {
+  if (place && place.key !== place.pairing.key && !place.pairing.used?.includes(place.key)) {
+    writeLocal("servers", pairings().map((pairing) => (pairing.key === place.pairing.key ? { ...pairing, used: [...(pairing.used ?? []), place.key] } : pairing)));
+  }
+  setChosen(place?.key ?? NEW);
+  history.replaceState(null, "", location.pathname + hash);
+  location.reload();
+}
+
+/** The server to go back to from pairing with another: the one last chosen. */
+export function lastPlace(): Place | undefined {
+  const all = places();
+  return all.find((place) => place.key === readLocal(CHOSEN, null)) ?? all[0];
+}
+
+/** The server whose pushes this browser takes, one at a time as its subscription is for one server's key. */
+export const pushPlace = (): Place | undefined => places().find((place) => place.key === readLocal<unknown>("webPush", false));
+
+export const credentials = {
+  load(): StoredCredentials | null {
+    if (!apart) return readLocal<StoredCredentials | null>("credentials", null);
+    const place = placeHere();
+    return place ? { server: place.url, token: place.pairing.token, device: place.pairing.device } : null;
+  },
+  /** Keeps a new pairing, and chooses it. One with a server known here goes on with what was kept of it. */
+  save(value: StoredCredentials) {
+    if (!apart) return writeLocal("credentials", value);
+    const key = places().find((place) => hrefOf(place.url) === hrefOf(value.server))?.key ?? crypto.randomUUID();
+    const used = pairings().find((pairing) => pairing.key === key)?.used;
+    writeLocal("servers", [...pairings().filter((pairing) => pairing.key !== key), { key, ...value, ...(used ? { used } : {}) }]);
+    setChosen(key);
+  },
+  /** Ends this page's pairing, and forgets all that was kept with it. */
+  clear() {
+    if (!apart) return writeLocal("credentials", null);
+    const pairing = placeHere()?.pairing;
+    if (!pairing) return;
+    const left = pairings().filter((other) => other.key !== pairing.key);
+    writeLocal("servers", left);
+    for (const key of [pairing.key, ...(pairing.used ?? [])]) {
+      if (left.some((other) => other.key === key)) continue;
+      dropLocal(named(key, ""));
+      // This page's own are open, and emptied as it unpairs.
+      if (key !== here) for (const store of STORES) globalThis.indexedDB?.deleteDatabase(`${store}.${key}`);
+    }
+    tabs()?.removeItem(CHOSEN);
+  },
+};

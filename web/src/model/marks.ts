@@ -1,7 +1,7 @@
 // The owner's marks in this browser: a draft per reply, and each marked send
 // with its pictures and recordings, kept in their own IndexedDB stores until
 // the agent accepts it, so a rejected or failed send goes again whole.
-import { createStore, del, get, set, clear } from "idb-keyval";
+import { type UseStore, del, get, set, clear } from "idb-keyval";
 import type { ChatState } from "../kit/chatState";
 import * as chat from "../kit/chatState";
 import {
@@ -16,15 +16,16 @@ import {
 } from "../kit/marks";
 import type { Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
+import { keeping, unneeded } from "./local";
+import { openStore } from "./servers";
 import { blobToBase64 } from "./storage";
 import { refreshViewer } from "./viewer";
 
-type Store = ReturnType<typeof createStore>;
-let opened: { kv: Store; files: Store } | undefined;
+let opened: { kv: UseStore; files: UseStore } | undefined;
 /** Opened on first use, and never where there is no IndexedDB. */
-function stores(): { kv: Store; files: Store } {
+function stores(): { kv: UseStore; files: UseStore } {
   if (typeof indexedDB === "undefined") throw new Error("No IndexedDB");
-  opened ??= { kv: createStore("vendetta-marks", "kv"), files: createStore("vendetta-mark-files", "files") };
+  opened ??= { kv: openStore("vendetta-marks", "kv"), files: openStore("vendetta-mark-files", "files") };
   return opened;
 }
 
@@ -64,12 +65,14 @@ export class MarkStore {
   /** Sends not yet accepted, by client ID. */
   sends: Record<string, MarkSend> = {};
   ready = false;
+  /** What this browser kept of them is read. */
+  readonly loaded: Promise<void>;
   private urls = new Map<string, string>();
   private resending = new Set<string>();
 
   constructor(private readonly host: MarkHost) {
     // After the app around it is made.
-    queueMicrotask(() => void this.load());
+    this.loaded = Promise.resolve().then(() => this.load());
   }
 
   private async load() {
@@ -89,7 +92,7 @@ export class MarkStore {
   private save(what: "drafts" | "sends") {
     const value = what === "drafts" ? this.drafts : this.sends;
     try {
-      (Object.keys(value).length ? set(what, value, stores().kv) : del(what, stores().kv)).catch(() => {});
+      void keeping(`marks ${what}`, Object.keys(value).length ? set(what, value, stores().kv) : del(what, stores().kv));
     } catch {
       // Kept for this page only.
     }
@@ -161,7 +164,7 @@ export class MarkStore {
   private async put(id: string, data: Blob) {
     this.urls.set(id, URL.createObjectURL(data));
     try {
-      await set(id, data, stores().files);
+      await keeping(id, set(id, data, stores().files));
     } catch {
       // Kept for this page only.
     }
@@ -190,6 +193,7 @@ export class MarkStore {
     const url = this.urls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.urls.delete(id);
+    unneeded(id);
     try {
       del(id, stores().files).catch(() => {});
     } catch {

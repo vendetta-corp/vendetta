@@ -29,7 +29,8 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { Speaker, VoiceMode } from "./speech";
-import { BlobCache, credentials, keptVoice, persistStorage, persistence, readLocal } from "./storage";
+import { here } from "./servers";
+import { BlobCache, credentials, keptVoice, persistStorage, persistence, readHere, readLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { VideoUploads } from "./upload";
 import { type TransportModule, VoiceCall } from "./voice/call";
@@ -40,6 +41,7 @@ import { MediaAndVoiceSlice } from "./store/mediaAndVoice";
 import { NavigationSlice, wayBack } from "./store/navigation";
 import { PreferencesSlice } from "./store/preferences";
 import { PresenceSlice } from "./store/presence";
+import { ServersSlice } from "./store/servers";
 import { SendingSlice } from "./store/sending";
 import {
   ALERT_NOTICE_MS,
@@ -118,6 +120,15 @@ export class AppStore {
   shutOut: string | undefined;
   /** The link was online since it was made: a later failure is no refusal of this page. */
   wasOnline = false;
+  /** How often in a row the server did not answer. */
+  misses = 0;
+  /** The list of servers is open. */
+  choosing = false;
+  /** Another server was chosen: what is unsent is being kept, then the page loads on it. */
+  leaving = false;
+  /** Sends on their way when this server was left, to go again once it answers. @internal */
+  held = new Set<string>();
+  /** @internal */ sendingHeld = false;
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
   /** A coordinator pairing's endpoints: which worker serves, and which workers its chats can reach. */
@@ -265,16 +276,16 @@ export class AppStore {
     this.media.drop(id);
     return undefined;
   });
-  drafts: Record<string, string> = readLocal("drafts", {});
+  drafts: Record<string, string> = readHere("drafts", {});
   /** What each chat's draft has attached, as the chat list names it ("2 attachments"); the attachments are on this device. */
-  draftMedia: Record<string, string> = readLocal("draftMedia", {});
-  collapsed: string[] = readLocal("collapsed", []);
+  draftMedia: Record<string, string> = readHere("draftMedia", {});
+  collapsed: string[] = readHere("collapsed", []);
   /** The chat list's folded project sections, by group: two projects may share a name. */
-  collapsedProjects: string[] = readLocal("collapsedProjects", []);
+  collapsedProjects: string[] = readHere("collapsedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
-  foldedTeams: string[] = readLocal("foldedTeams", []);
+  foldedTeams: string[] = readHere("foldedTeams", []);
   /** When this device last showed each chat and project page, the newest few: the jump dialog's order. */
-  visits: Record<string, number> = readVisits(readLocal("visits", {}));
+  visits: Record<string, number> = readVisits(readHere("visits", {}));
   /** The agent's thinking shows in chats, styled apart; this device's choice. */
   showThinking: boolean = readLocal("showThinking", true);
   /** The tool calls agents made show in chats, between their responses; this device's choice. */
@@ -296,7 +307,7 @@ export class AppStore {
   projectOverride: { focus: string; open: Record<string, boolean> } = { focus: "", open: {} };
   notificationsEnabled: boolean = readLocal("notifications", false);
   /** Web Push is on for this browser: pushes reach it with no tab open. */
-  pushEnabled: boolean = readLocal("webPush", false);
+  pushEnabled: boolean = readLocal<unknown>("webPush", false) === (here || true);
   /** Why turning Web Push on did not work, as Settings says it. */
   pushProblem?: string;
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
@@ -318,7 +329,7 @@ export class AppStore {
   rowSize: RowSize = readLocal("rowSize", "regular");
   /** The coordinator's workers with their OS and icon, as its last `workers` named them, kept between
    *  runs so icons draw before the first snapshot; none without one. */
-  workerList: readonly WorkerAddress[] = readLocal<WorkerAddress[]>("workerList", []);
+  workerList: readonly WorkerAddress[] = readHere<WorkerAddress[]>("workerList", []);
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
   uiBusy: ReadonlySet<string> = new Set();
 
@@ -400,7 +411,7 @@ export class AppStore {
   /** Kept notes are read from storage; until then nothing is written over them. @internal */
   keptReady = false;
   /** The voice limit last saved, so it is written only when it changes. @internal */
-  voiceLimit = readLocal<number | undefined>("voiceMaxSeconds", undefined);
+  voiceLimit = readHere<number | undefined>("voiceMaxSeconds", undefined);
   /** Failed messages being sent again, so a second click does not send them twice. @internal */
   retrying = new Set<string>();
   /** Callers waiting for the full state a refresh asked for. @internal */
@@ -460,7 +471,9 @@ export class AppStore {
       if (saved && this.state.epoch === "") {
         // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
-        this.state = chat.failUnconfirmed(saved)[0];
+        // one held since the owner chose another server goes by itself.
+        this.readHeld();
+        this.state = chat.failUnconfirmed(saved, [...this.held])[0];
       }
       this.loaded = true;
       this.changed();
@@ -534,6 +547,7 @@ export interface AppStore
     NavigationSlice,
     ConnectionSlice,
     SendingSlice,
+    ServersSlice,
     PreferencesSlice,
     PresenceSlice,
     MediaAndVoiceSlice {}
@@ -546,6 +560,7 @@ for (const slice of [
   NavigationSlice,
   ConnectionSlice,
   SendingSlice,
+  ServersSlice,
   PreferencesSlice,
   PresenceSlice,
   MediaAndVoiceSlice,

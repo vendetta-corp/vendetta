@@ -74,6 +74,9 @@ export function parsePushLink(hash: string): PushTarget | undefined {
   return { topic: topic === "root" ? undefined : topic, fleetKey: match[2] ? decodeURIComponent(match[2]) : undefined };
 }
 
+/** That address for `target`. */
+export const pushLink = ({ topic, fleetKey }: PushTarget): string => `#/push/${topic ? encodeURIComponent(topic) : "root"}${fleetKey ? `/${encodeURIComponent(fleetKey)}` : ""}`;
+
 /** Calls `open` with the chat a clicked push names, as the service worker says. */
 export function onOpen(open: (target: PushTarget) => void) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {

@@ -6,6 +6,7 @@ import { displayName } from "../../kit/chatState";
 import { MAC, boundLetters } from "../../kit/keymap";
 import { type Message, notifies, sourceLabel } from "../../kit/models";
 import * as webPush from "../push";
+import { here } from "../servers";
 import { writeLocal } from "../storage";
 import { closeMedia } from "../viewer";
 import type { AppStore } from "../store";
@@ -272,7 +273,7 @@ export class PresenceSlice {
       return this.changed();
     }
     this.pushEnabled = true;
-    writeLocal("webPush", true);
+    writeLocal("webPush", here || true);
     await this.syncPush();
   }
 

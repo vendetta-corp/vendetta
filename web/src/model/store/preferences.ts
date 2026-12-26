@@ -9,7 +9,7 @@ import { placeholderId } from "../../kit/projectFiles";
 import { type PinChange, withPin } from "../../kit/support";
 import { toggleFold } from "../../kit/teams";
 import type * as Wire from "../../kit/wire";
-import { draftAttachments, draftAttachmentsLabel, writeLocal } from "../storage";
+import { draftAttachments, draftAttachmentsLabel, writeHere, writeLocal } from "../storage";
 import type { AppStore } from "../store";
 import {
   type ChatMode,
@@ -169,7 +169,7 @@ export class PreferencesSlice {
 
   toggleCollapsed(this: AppStore, id: string) {
     this.collapsed = this.collapsed.includes(id) ? this.collapsed.filter((x) => x !== id) : [...this.collapsed, id].slice(-1000);
-    writeLocal("collapsed", this.collapsed);
+    writeHere("collapsed", this.collapsed);
     this.changed();
   }
 
@@ -185,7 +185,7 @@ export class PreferencesSlice {
     if (value) drafts[k] = value;
     else delete drafts[k];
     this.drafts = drafts;
-    writeLocal("drafts", drafts);
+    writeHere("drafts", drafts);
     this.changed();
   }
 
@@ -211,7 +211,7 @@ export class PreferencesSlice {
     if (label) media[k] = label;
     else delete media[k];
     this.draftMedia = media;
-    writeLocal("draftMedia", media);
+    writeHere("draftMedia", media);
     this.changed();
   }
 
@@ -311,14 +311,14 @@ export class PreferencesSlice {
     const known = Object.keys(this.state.topics).length > 0;
     const declared = (id: string) => id.startsWith("declared:") && (this.projectFiles?.some((f) => f.agents.some((a) => placeholderId(f, a) === id)) ?? true);
     this.foldedTeams = toggleFold(this.foldedTeams, manager, (id) => !known || !!this.state.topics[id] || declared(id));
-    writeLocal("foldedTeams", this.foldedTeams);
+    writeHere("foldedTeams", this.foldedTeams);
     this.changed();
   }
 
   /** Folds or unfolds a project's section in the chat list, by its group. */
   toggleProject(this: AppStore, section: string) {
     this.collapsedProjects = this.collapsedProjects.includes(section) ? this.collapsedProjects.filter((x) => x !== section) : [...this.collapsedProjects, section].sort();
-    writeLocal("collapsedProjects", this.collapsedProjects);
+    writeHere("collapsedProjects", this.collapsedProjects);
     this.changed();
   }
 

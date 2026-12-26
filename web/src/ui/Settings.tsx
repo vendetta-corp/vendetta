@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { apart } from "../model/apart";
+import { choose, lastPlace, placeHere, pushPlace } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
@@ -59,6 +60,8 @@ export function Pairing() {
   const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
   // What Pair would do, wherever the code came from.
   const named = apart && entered ? new URL(entered.url).host : undefined;
+  // Pairing with one more: the way back to the server left for it.
+  const [last] = useState(() => (apart ? lastPlace() : undefined));
   const hostHere = servedHere ? location.host : undefined;
   return (
     <main className="pairing">
@@ -109,6 +112,11 @@ export function Pairing() {
           {!otherServer && (
             <Button size="sm" variant="ghost" className="pairing__other" onClick={() => setOtherServer(true)}>
               {hostHere ? `Another server… (now ${hostHere})` : "Another server…"}
+            </Button>
+          )}
+          {last && (
+            <Button size="sm" variant="ghost" onClick={() => choose(last)}>
+              Back to {last.name}
             </Button>
           )}
         </form>
@@ -221,6 +229,8 @@ export function Settings({ section }: { section?: "shortcuts" }) {
   const alertSounds = useApp((s) => s.alertSounds);
   const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
+  const place = placeHere();
+  const pushes = pushPlace();
   const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
     if (link.kind === "online") void store.loadManagerUpdates();
@@ -237,6 +247,18 @@ export function Settings({ section }: { section?: "shortcuts" }) {
       <div className="screen__body">
         <div className="screen__col settings">
           <SettingGroup title="Connection">
+            {place && (
+              <SettingRow
+                title={place.name}
+                control={
+                  <Button size="sm" onClick={() => store.showServers(true)}>
+                    Choose…
+                  </Button>
+                }
+              >
+                What this page is on, until you choose another.
+              </SettingRow>
+            )}
             <SettingRow
               title={host}
               control={
@@ -356,7 +378,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                 />
               }
             >
-              {pushProblem ? <span className="push-problem">{pushProblem}</span> : "Messages, questions, and alerts reach this browser with no tab open. A click opens the chat."}
+              {pushProblem ? <span className="push-problem">{pushProblem}</span> : pushes && !push ? `They come from ${pushes.name}. Turned on here, they come from ${place?.name} instead.` : "Messages, questions, and alerts reach this browser with no tab open. A click opens the chat."}
             </SettingRow>
             <SettingRow title="Manager updates" control={<Switch checked={!!managerUpdates} label="Manager updates" disabled={managerUpdates === undefined} onChange={(on) => void store.setManagerUpdates(on)} />}>
               A manager's replies to its team's updates alert you too. While off, they fold in its chat. Each manager's menu can override this.
@@ -408,14 +430,14 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                   variant="danger"
                   size="sm"
                   onClick={() =>
-                    setConfirm({ title: "Unpair this browser?", message: "Its token, history, and cached media are removed from this browser.", confirm: "Unpair", danger: true, onConfirm: () => store.unpair() })
+                    setConfirm({ title: "Unpair this browser?", message: "Its token, history, unsent messages and cached media are removed from this browser.", confirm: "Unpair", danger: true, onConfirm: () => store.unpair() })
                   }
                 >
                   Unpair
                 </Button>
               }
             >
-              Removes the token and local history. Revoke it on the server with <code>{store.coordinator ? "vendetta coordinator revoke" : "vendetta app revoke"}</code>.
+              {place && place.key !== place.pairing.key ? `${place.name} shares the coordinator's pairing, so this ends both. ` : ""}Removes the token and local history. Revoke it on the server with <code>{store.coordinator || (place && place.key !== place.pairing.key) ? "vendetta coordinator revoke" : "vendetta app revoke"}</code>.
             </SettingRow>
           </SettingGroup>
           <section>
