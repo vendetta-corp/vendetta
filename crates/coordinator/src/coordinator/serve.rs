@@ -382,6 +382,8 @@ pub fn serve() -> Result<()> {
                 } else {
                     Duration::ZERO
                 });
+                // Held while they start: a coordinator that stops meanwhile waits, then ends them.
+                let mut supervisors = coordinator.plugins_supervisor.lock().unwrap();
                 if stopping().is_some() {
                     return;
                 }
@@ -391,13 +393,7 @@ pub fn serve() -> Result<()> {
                     &coordinator.supervision,
                     super::plugins::Group::Linked,
                 ) {
-                    Ok(supervisor) => {
-                        coordinator
-                            .plugins_supervisor
-                            .lock()
-                            .unwrap()
-                            .push(supervisor);
-                    }
+                    Ok(supervisor) => supervisors.push(supervisor),
                     Err(error) => {
                         eprintln!("Coordinator: its plugins did not start: {error:#}");
                         std::process::exit(1);

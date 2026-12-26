@@ -50,6 +50,25 @@ def stat(pid):
     return (fields[0], int(fields[6]), int(fields[17])) if len(fields) > 17 else None
 
 
+def environ(pid):
+    """Its environment, as bytes; None in the middle of an exec, which shows none until the new program has its own."""
+    for _ in range(3):
+        with open(f'/proc/{pid}/environ', 'rb') as file:
+            found = file.read()
+        if found:
+            return found
+        with open(f'/proc/{pid}/stat', errors='replace') as file:
+            fields = file.read().rpartition(')')[2].split()
+        # One that ends, or is the kernel's own (PF_EXITING, PF_KTHREAD), gets none.
+        if fields[0] in 'ZX' or int(fields[6]) & 0x200004:
+            return b''
+        # Where its environment ends is not set yet.
+        if fields[48] == '0':
+            return None
+        # It has none, or the exec came between opening and reading.
+    return b''
+
+
 def alive(pid):
     """Whether it still has what it held, its open files and ports: not one that has ended and waits for
     its parent to take note."""
