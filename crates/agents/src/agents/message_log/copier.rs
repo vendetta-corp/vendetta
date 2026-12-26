@@ -26,6 +26,8 @@ const LONGEST: Duration = Duration::from_secs(10 * 60);
 const CHANGES: usize = 500;
 const BYTES: usize = 512 * 1024;
 const CALL: Duration = Duration::from_secs(60);
+/// How long a deletion waits for the log to open.
+const OPENS: Duration = Duration::from_secs(60);
 /// The coordinator is a small computer: it rests as long as it worked.
 const LONGEST_REST: Duration = Duration::from_secs(5);
 
@@ -40,7 +42,7 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     /// The log its keeper has open.
-    static OPEN: Mutex<Weak<Mutex<Log>>> = Mutex::new(Weak::new());
+    static OPEN: (Mutex<Weak<Mutex<Log>>>, Condvar) = (Mutex::new(Weak::new()), Condvar::new());
 }
 
 fn wake(what: impl FnOnce(&mut Wake)) {
@@ -60,8 +62,25 @@ pub fn changed() {
 
 /// `log` is the one to copy from.
 pub(super) fn opened(log: &Arc<Mutex<Log>>) {
-    *OPEN.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
+    *OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
+    OPEN.1.notify_all();
     changed();
+}
+
+/// The log, waited for while a worker just started has yet to open it; none where none was ever
+/// kept.
+pub(super) fn await_log() -> anyhow::Result<Option<Arc<Mutex<Log>>>> {
+    if !super::directory().is_dir() {
+        return Ok(None);
+    }
+    let time = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
+    let open = OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner());
+    let (open, _) = (OPEN.1)
+        .wait_timeout_while(open, time, |open| open.strong_count() == 0)
+        .unwrap_or_else(|poison| poison.into_inner());
+    open.upgrade()
+        .context("The message log is not open")
+        .map(Some)
 }
 
 pub(super) fn start() -> std::io::Result<()> {
@@ -192,7 +211,7 @@ fn open() -> std::result::Result<Arc<Mutex<Log>>, Stop> {
 }
 
 pub(super) fn opened_log() -> Option<Arc<Mutex<Log>>> {
-    let open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
+    let open = OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner());
     open.upgrade()
 }
 

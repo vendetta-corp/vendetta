@@ -371,7 +371,7 @@ run = "python3 tests/deletion_after_start.py"
 tier = "nightly"
 paths = ["crates/agents/src/agents/message_log/used.rs", "crates/agents/src/agents/harness_link.rs", "crates/coordinator/src/coordinator/message_logs.rs", "src/control/methods/deletion_ops.rs", "tests/deletion_after_start.py", "tests/coordinator.py"]
 before = ["itest"]
-note = "Exited chats deleted while their computer was off, on an owned coordinator and two owned workers, synthetic transcripts outside Claude's default folder: with the worker started afresh and its Claude plugin up only after the link, the one nobody used goes, the used one and the one whose transcript is gone stay, each with its alert."
+note = "Chats deleted while their computer was off, on an owned coordinator and two owned workers, synthetic transcripts outside Claude's default folder: with the worker started afresh and its Claude plugin up only after the link, those nobody used go, also one a process that still runs left by /clear; the used one, one with a tool denied in words, and one whose transcript is gone stay, each with its alert."
 
 [[test]]
 run = "python3 tests/coordinator_proxies.py"

@@ -511,6 +511,18 @@ pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
 }
 
+/// Every transcript a journal names of a conversation; an error when a journal can't be read.
+pub fn session_files_of(provider: &str, session_id: &str) -> Result<Vec<String>> {
+    let before = unread();
+    let now = chrono::Utc::now().timestamp_millis();
+    let entries = load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+        entry.provider == provider && entry.session_id == session_id
+    });
+    ensure!(unread() == before, "The history can't be read whole");
+    let files = entries.into_iter().map(|entry| entry.session_file);
+    Ok(files.filter(|file| !file.is_empty()).collect())
+}
+
 /// Whether nothing was ever saved of this conversation, so nothing resumes it:
 /// no record of it names a transcript, and its harness, whose transcript holds
 /// the folder a conversation resumes in (`transcript_cwd`), has no file named

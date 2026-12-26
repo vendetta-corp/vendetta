@@ -1,134 +1,67 @@
-//! Whether anybody said anything to a conversation since a time: by the log, and by what its
-//! transcript says after the place the log has read it to.
+//! Whether a conversation is proved unused since a time. Only then does one deleted while its
+//! computer was off go; whatever is missing or not known leaves it.
 
 use super::{Key, copier, session};
-use crate::agents::harness_link;
-use anyhow::{Result, bail, ensure};
-use serde_json::Value;
-use std::path::Path;
-use vendetta_harness::{
-    Harness,
-    wire::{LogRead, Noted},
+use crate::agents::{harness_link, history};
+use anyhow::{Context, Result};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
-use vendetta_message_log::{Kind, ReadTo, Row};
+use vendetta_harness::{Harness, wire::SaidSince};
+use vendetta_message_log::Kind;
 use vendetta_protocol::conversation_identity;
 
-/// Whether anything was said to `conversation` after `at_ms`, whoever said it
-/// ([`vendetta_harness::wire::LogSaid::told`]); none where its harness keeps no log. `named` is the
-/// transcript its history entry names. An error is that it can't be told: nothing says that it was
-/// used, and something that would is missing.
-pub fn told_since(conversation: &str, named: Option<&Path>, at_ms: i64) -> Result<Option<bool>> {
-    let Some((harness, session)) = conversation_identity(conversation) else {
-        return Ok(None);
-    };
+/// Whether anything was said to `conversation` after `at_ms`, whoever said it: false only when each
+/// transcript the history or the log names of it is there, and all it says since is known to be
+/// nobody's words. An error is that it can't be told.
+pub fn told_since(conversation: &str, at_ms: i64) -> Result<bool> {
+    let (harness, session) =
+        conversation_identity(conversation).context("It names no conversation")?;
     // The worker links before its plugins run.
     let link = harness_link::held(harness)?;
-    told(link.get(), &(harness.into(), session.into()), named, at_ms)
+    told(link.get(), &(harness.into(), session.into()), at_ms)
 }
 
-pub(super) fn told(
-    harness: &dyn Harness,
-    key: &Key,
-    named: Option<&Path>,
-    at_ms: i64,
-) -> Result<Option<bool>> {
-    let mut read = Vec::new();
-    // The log opens a while after the worker started.
-    if let Some(log) = copier::opened_log() {
+pub(super) fn told(harness: &dyn Harness, key: &Key, at_ms: i64) -> Result<bool> {
+    let named = history::session_files_of(&key.0, &key.1)?;
+    let mut files: BTreeSet<PathBuf> = named.into_iter().map(PathBuf::from).collect();
+    if let Some(log) = copier::await_log()? {
         let log = copier::lock(&log);
-        if log.rows_after(&key.0, &key.1, at_ms)?.iter().any(row_told) {
-            return Ok(Some(true));
+        let rows = log.rows_after(&key.0, &key.1, at_ms)?;
+        if rows.iter().any(|row| row.kind == Kind::Message) {
+            return Ok(true);
         }
-        read = log.session_files(&key.0, &key.1)?;
+        let read = log.session_files(&key.0, &key.1)?;
+        files.extend(read.into_iter().map(|(path, _)| PathBuf::from(path)));
     }
-    // With its transcript gone since, the log has what was said.
-    let logged = !read.is_empty();
-    let is_named = |(path, _): &(String, ReadTo)| Some(Path::new(path)) == named;
-    if let Some(path) = named.and_then(Path::to_str)
-        && !read.iter().any(is_named)
-    {
-        read.push((path.to_owned(), ReadTo::default()));
+    if files.is_empty() {
+        let found = harness.locate(&session(key, None))?;
+        files.insert(found.context("It has no transcript here")?.path);
     }
-    let lost = !logged && !read.is_empty();
-    read.retain(|(path, _)| Path::new(path).is_file());
-    if read.is_empty() {
-        ensure!(!lost, "Its transcript is gone");
-        return match on(harness, key, None, ReadTo::default(), at_ms)? {
-            Said::Nowhere if logged => Ok(Some(false)),
-            Said::Nowhere => bail!("It has no transcript here"),
-            said => Ok(said.told()),
-        };
-    }
-    for (path, to) in read {
-        match on(harness, key, Some(Path::new(&path)), to, at_ms)? {
-            Said::Nothing => {}
-            Said::Nowhere => bail!("Its transcript is gone"),
-            said => return Ok(said.told()),
+    let mut unknown = None;
+    for file in files {
+        match said(harness, key, &file, at_ms) {
+            Ok(false) => {}
+            Ok(true) => return Ok(true),
+            Err(error) => unknown = Some(error),
         }
     }
-    Ok(Some(false))
+    unknown.map_or(Ok(false), Err)
 }
 
-/// What a transcript says from a place and a time on.
-enum Said {
-    Something,
-    Nothing,
-    /// It is not there.
-    Nowhere,
-    /// Its harness keeps no log.
-    Unread,
-}
-
-impl Said {
-    fn told(self) -> Option<bool> {
-        match self {
-            Self::Something => Some(true),
-            Self::Nothing | Self::Nowhere => Some(false),
-            Self::Unread => None,
-        }
+fn said(harness: &dyn Harness, key: &Key, file: &Path, at_ms: i64) -> Result<bool> {
+    let written = std::fs::metadata(file).and_then(|metadata| metadata.modified());
+    let written = written.context("Its transcript is gone")?;
+    // Not written since, it has nothing later: true of every harness.
+    let at = Duration::from_millis(at_ms.max(0).cast_unsigned());
+    if written < SystemTime::UNIX_EPOCH + at {
+        return Ok(false);
     }
-}
-
-fn on(
-    harness: &dyn Harness,
-    key: &Key,
-    path: Option<&Path>,
-    to: ReadTo,
-    at_ms: i64,
-) -> Result<Said> {
-    let mut read = LogRead {
-        session: session(key, path),
-        offset: to.offset.cast_unsigned(),
-        mark: to.mark.cast_unsigned(),
-    };
-    loop {
-        let part = match harness.log_part(&read) {
-            Ok(Some(part)) => part,
-            Ok(None) => return Ok(Said::Nowhere),
-            Err(error) if error.to_string().starts_with("unsupported") => return Ok(Said::Unread),
-            Err(error) => return Err(error),
-        };
-        let mut records = part.records.iter();
-        if records.any(|record| record.ts_ms > at_ms && record.said.told()) {
-            return Ok(Said::Something);
-        }
-        if !part.more {
-            return Ok(Said::Nothing);
-        }
-        (read.offset, read.mark) = (part.to, part.mark);
-    }
-}
-
-/// [`vendetta_harness::wire::LogSaid::told`] of a row.
-fn row_told(row: &Row) -> bool {
-    match row.kind {
-        Kind::Message | Kind::Answer => true,
-        Kind::Notice => {
-            let data = row.data.as_deref();
-            data.and_then(|data| serde_json::from_str::<Value>(data).ok())
-                .and_then(|data| serde_json::from_value(data["what"].clone()).ok())
-                .is_some_and(|what: Noted| what == Noted::Told)
-        }
-        _ => false,
-    }
+    harness.said_since(&SaidSince {
+        session_id: key.1.clone(),
+        path: file.to_owned(),
+        at_ms,
+    })
 }

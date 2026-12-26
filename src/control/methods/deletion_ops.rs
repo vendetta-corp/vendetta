@@ -69,6 +69,14 @@ pub(super) enum Told {
 
 const KEPT: &str = "It is kept; stop keeping it first";
 
+/// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
+/// it can't be told.
+fn told_since(conversation: &str, asked_ms: i64) -> Result<bool> {
+    use vendetta_agents::agents::{message_log, prompts};
+    Ok(prompts::waits_since(conversation, asked_ms)
+        || message_log::told_since(conversation, asked_ms)?)
+}
+
 impl Control {
     /// Deletes an agent: the owner any but the Master, a manager a member of
     /// its own team it no longer needs. Stops it, if live, with one SIGTERM
@@ -78,7 +86,7 @@ impl Control {
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
     /// may be another: it refuses only one a process runs. With `asked_ms_ago`
-    /// one to which anything was said since the owner asked is refused too.
+    /// one not proved unused since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
         key: &str,
@@ -186,20 +194,24 @@ impl Control {
         }
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
-        // its chats.
+        // its chats; one its process left by `/clear` or `/resume`, in no listing.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
-            .transpose()?
-            .or_else(|| {
-                (teams.is_manager(key) || !teams.managers_of(key).is_empty())
-                    .then(|| key.to_owned())
-            });
+            .transpose()?;
         let conversation = match conversation {
             Some(conversation) => conversation,
-            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty() => {
+            None if teams.is_manager(key)
+                || !teams.managers_of(key).is_empty()
+                || !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
+                || !history::recorded_of(&[key]).is_empty() =>
+            {
                 key.to_owned()
             }
-            None => bail!("unknown_agent: Unknown agent {key}"),
+            None => match vendetta_agents::agents::message_log::keeps(key) {
+                Ok(true) => key.to_owned(),
+                Ok(false) => bail!("unknown_agent: Unknown agent {key}"),
+                Err(error) => return Err(error.context("Whether it has a chat here can't be told")),
+            },
         };
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
@@ -251,12 +263,7 @@ impl Control {
             .cloned()
             .collect();
         if let Some(asked_ms) = asked_ms {
-            let entries = (live["agents"].as_array().into_iter())
-                .chain(history["entries"].as_array())
-                .flatten()
-                .filter(|entry| entry["conversation_key"] == conversation.as_str());
-            let entries: Vec<_> = entries.collect();
-            match self.told_since(&conversation, &entries, asked_ms) {
+            match told_since(&conversation, asked_ms) {
                 Ok(false) => {}
                 Ok(true) => return Ok(rejected("It was used after that")),
                 // Why may name files, and stays here.
@@ -282,45 +289,6 @@ impl Control {
             continues,
             ..Default::default()
         })
-    }
-
-    /// Whether anything was said to `conversation`, listed as `entries`, after `asked_ms`, whoever
-    /// said it. Its listed time says nothing: Vendetta sets that too, as it stops or restarts
-    /// an agent, and so does a turn that ends. An error is that it can't be told now.
-    fn told_since(
-        &mut self,
-        conversation: &str,
-        entries: &[&Value],
-        asked_ms: i64,
-    ) -> Result<bool> {
-        use vendetta_agents::agents::{message_log, prompts};
-        if prompts::waits_since(conversation, asked_ms) {
-            return Ok(true);
-        }
-        let listed = |field: &str| {
-            let mut entries = entries.iter().filter_map(|entry| entry[field].as_str());
-            entries.find(|value| !value.is_empty()).map(str::to_owned)
-        };
-        let recorded = || {
-            let (harness, session) = vendetta_protocol::conversation_identity(conversation)?;
-            vendetta_agents::agents::history::session_file_of(harness, session)
-        };
-        let named = listed("session_file").or_else(recorded);
-        let named = named.as_deref().map(std::path::Path::new);
-        if let Some(told) = message_log::told_since(conversation, named, asked_ms)? {
-            return Ok(told);
-        }
-        // Its harness keeps no log yet: by the prompts its history shows.
-        let Some(id) = listed("id") else {
-            // One in no list never took a prompt.
-            return Ok(false);
-        };
-        let read = self.call("read_agent_history", json!({ "id": id }))?;
-        ensure!(read["supported"] != false, "Its harness reads no history");
-        let mut messages = read["messages"].as_array().into_iter().flatten();
-        Ok(messages.any(|message| {
-            message["owner"] == true && message["ts_ms"].as_i64().is_some_and(|at| at > asked_ms)
-        }))
     }
 
     /// Stops a conversation's `running` agents, each with one SIGTERM once
