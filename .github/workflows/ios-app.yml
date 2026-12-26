@@ -1,0 +1,37 @@
+# The iPhone app, unsigned, only when asked (`gh workflow run ios-app.yml`), as by a deploy: an artifact of the
+# run, `ios-COMMIT`, which a Mac of the owner's signs and uploads. GitHub is short of the Macs it needs.
+name: ios-app
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-app-${{ github.ref }}
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nightly-ios  # nightly.yml's, which main keeps filled
+          save-if: false
+      - name: Build
+        env:
+          KIT_TRIPLES: aarch64-apple-ios
+        run: |
+          rustup target add aarch64-apple-ios
+          ios/scripts/build-ipa.sh "$PWD/out/Vendetta.ipa"
+          cd out
+          shasum -a 256 Vendetta.ipa | tee SHA256SUMS
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-${{ env.COMMIT }}
+          path: out
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

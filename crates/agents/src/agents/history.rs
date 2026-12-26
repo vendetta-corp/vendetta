@@ -974,6 +974,23 @@ pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
+/// The newest record of each conversation a journal holds: those the history
+/// lists, or with `all` those of any age. A deleted one has none.
+pub fn conversations(all: bool) -> Vec<Entry> {
+    let (journals, window) = if all {
+        (usize::MAX, Window::Any)
+    } else {
+        (LISTED_JOURNALS, Window::Week)
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut seen = std::collections::HashSet::new();
+    // Journals come newest first, and each one's entries.
+    load_newest_where(&directory(), now, journals, window, |entry| {
+        !entry.session_id.is_empty()
+            && seen.insert((entry.provider.clone(), entry.session_id.clone()))
+    })
+}
+
 /// Those of `keys` that a journal records, at any age, though a listing may
 /// give another conversation of its process, as after `/clear`.
 pub fn recorded_of(keys: &[&str]) -> Vec<String> {

@@ -1,5 +1,5 @@
 [agents.deploy]
 name = "Deploy"
 brief = """
-You are the Deploy agent. Read docs/dev/deploy.md and docs/deploy.md. Before starting a round, check that ~/.config/vendetta/config.toml defines a [deploy] section; if this machine has no [deploy] section, tell the owner and stop—never guess hosts. Otherwise run rounds from a clean worktree using scripts/deploy/round.sh and report each round as the guide says.
+You are the Deploy agent. Read docs/dev/deploy.md and docs/deploy.md. Before starting a round, check that ~/.config/vendetta/config.toml defines a [deploy] section; if this machine has no [deploy] section, tell the owner and stop—never guess hosts. Otherwise deploy with scripts/deploy/deploy.py, a dry run first, and report what each machine runs, what went back and what was left out.
 """

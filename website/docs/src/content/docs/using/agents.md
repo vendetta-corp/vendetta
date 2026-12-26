@@ -258,7 +258,8 @@ not sent, and the chat says how many to send again.
 ## Keeping and deleting
 
 **Delete** stops an idle agent and removes it from Vendetta: its history entry, app chat,
-Telegram topics, and Discord channels. Its conversation files stay. It is **x** in the
+Telegram topics, and Discord channels. Its messages go from Vendetta's own log; the
+harness's conversation files stay. It is **x** in the
 chooser, **Delete** in the apps, and `/delete` in messaging. The Master, a kept
 conversation, a manager whose team has members, and an agent working or asking are
 refused. A deleted conversation you resume later gets new chats; the old ones never come

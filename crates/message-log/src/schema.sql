@@ -70,7 +70,7 @@ CREATE TABLE row_file (
 CREATE INDEX row_file_hash ON row_file (hash);
 
 -- Files that were here before this database was, as after a damaged one was replaced. They stay
--- until a row that named one is deleted.
+-- until a row that named one is deleted, or the session files were read back in.
 CREATE TABLE found_file (
     hash TEXT PRIMARY KEY
 ) WITHOUT ROWID;
@@ -80,6 +80,7 @@ CREATE TABLE session_file (
     chat    INTEGER NOT NULL,
     path    TEXT NOT NULL,
     read_to INTEGER NOT NULL,
+    mark    INTEGER NOT NULL,        -- its reader's, of what is there before: a file written anew has another
     PRIMARY KEY (chat, path)
 ) WITHOUT ROWID;
 

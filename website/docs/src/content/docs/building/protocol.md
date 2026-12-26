@@ -586,7 +586,7 @@ worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
 
 A target's folder of skills and gateway entry (`tools/TARGET/vendetta-tools/shared/`: `.claude-plugin/plugin.json`,
 `skills/NAME`, `.mcp.json`) reaches every harness through two calls on the harness socket
-(`crates/harness`, contract 15), so the tools plugin and the harness plugins never meet.
+(`crates/harness`, contract 16), so the tools plugin and the harness plugins never meet.
 Both are idempotent, and both keep every other entry of the harness's config and its formatting; removal
 touches only what Vendetta added, never an owner's entry of the same name. The tools plugin never touches a
 harness's files, and no harness plugin reads another plugin's.
@@ -949,7 +949,7 @@ project; `params` the owner's values over the workflow's.
 With `[auto_delete]` enabled, the worker deletes a stopped conversation once it has
 been stopped (its last recorded activity) longer than `after`, exactly as a confirmed
 `delete_history` does: its history entry, and a deletion request for each app chat,
-Telegram topic, and Discord channel bound to it. Conversation files stay. It never
+Telegram topic, and Discord channel bound to it. Its rows in the message log go too. Conversation files stay. It never
 deletes a kept conversation, a declared one, a live one, one a schedule reuses or targets by session,
 the Master, a manager whose team has members, a member any of whose managers is running, or
 one whose earlier deletion request never finished, and deletes nothing while the kept, team, schedule, or deletion state
@@ -2500,7 +2500,13 @@ coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
 `hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made.
+fall back to; the coordinator keeps and lists none for a [host](#hosts) a worker made. Once
+a minute it opens the WebSocket there of each linked worker, sending nothing. `list_workers`
+leaves out an address where nothing serves (it refuses the connection, or answers HTTP with
+no WebSocket) until one opens; an address that has opened stays through two such misses,
+counted at most once a minute. One the coordinator can't judge stays listed, since devices may
+reach what it can't: a name that does not resolve there, no answer in time, no route, a
+certificate it does not trust, or a path other than `/v1`.
 
 ### Routing
 
