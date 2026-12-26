@@ -22,20 +22,24 @@ import tarfile
 import threading
 import time
 import tomllib
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HOST_SH = Path(__file__).resolve().parent / "host.sh"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "vendetta" / "config.toml"
-CACHE = Path.home() / ".cache" / "vendetta-deploy" / "downloads"
+CACHE = Path.home() / ".cache" / "vendetta-deploy-downloads"  # not in host.sh's folder, which it tidies
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 TARGETS = {
     "Linux x86_64": "x86_64-unknown-linux-gnu",
     "Linux aarch64": "aarch64-unknown-linux-gnu",
     "Darwin arm64": "aarch64-apple-darwin",
 }
-LINK = "crates/protocol/src/rpc/coordinator.rs"  # LINK_PROTOCOL, which worker and coordinator speak
+# What two versions must agree on, by the file that says it.
+LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL\w*: u32 = \d+"  # worker and coordinator
+LOG = "crates/message-log/src/lib.rs", r"const FORMAT: i64 = \d+"  # the message log and its reader
+RUN = uuid.uuid4().hex  # this deploy, in each machine's state
 SETTLE = float(os.environ.get("VENDETTA_TEST_DEPLOY_SETTLE_MS") or 90_000) / 1000
 began = time.monotonic()
 printing = threading.Lock()
@@ -124,9 +128,21 @@ def damaged(folder):
     return ""
 
 
-def link_protocol(commit):
-    text = gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/{LINK}?ref={commit}")
-    return re.findall(r"const LINK_PROTOCOL\w*: u32 = \d+", text)
+def says(commit, what):
+    """The numbers COMMIT's source says of LINK or LOG; None when that cannot be read."""
+    path, wanted = what
+    try:
+        return re.findall(wanted, gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"))
+    except Failed:
+        return None
+
+
+def older(commit, running):
+    """Whether COMMIT is not one that came after RUNNING on main."""
+    try:
+        return api(f"compare/{running}...{commit}")["status"] not in ("ahead", "identical")
+    except Failed:
+        return True
 
 
 # Machines
@@ -141,25 +157,33 @@ class Host:
         say(self.name, text)
 
     def shell(self, command, stdin=None, limit=60):
-        """Runs COMMAND, words any login shell reads alike, on the machine."""
+        """Runs COMMAND, words any login shell reads alike, in the machine's home folder."""
         argv = [*self.command, self.ssh, command] if self.ssh else ["bash", "-c", command]
         given = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
-        return subprocess.run(argv, capture_output=True, timeout=limit, **given)
+        return subprocess.run(argv, capture_output=True, timeout=limit, cwd=Path.home(), **given)
+
+    def host_sh(self, step, commit, limit, *more):
+        """What a step of host.sh says. A call whose connection was lost is made again: the step waits for
+        the one that still runs."""
+        error = ""
+        for attempt in range(4):
+            if attempt:
+                time.sleep(min(3, SETTLE / 5) * attempt)
+            try:
+                done = self.shell(shlex.join(["bash", "-s", "--", step, commit, *more]), HOST_SH.read_bytes(), limit)
+            except subprocess.TimeoutExpired:
+                error = f"no answer in {limit} s"
+                continue
+            said, ended, code = done.stdout.decode(errors="replace").rpartition("@@ended ")
+            error = done.stderr.decode(errors="replace").strip()
+            if ended and code.strip() == "0":
+                return said.strip()
+            if ended:
+                raise Failed(f"{step}: {(said.strip() + chr(10) + error).strip()[-1500:]}")
+        raise Failed(f"{step}: the connection was lost: {error[-300:]}")
 
     def facts(self, commit=""):
-        done = self.shell(f"bash -s -- facts {commit}", HOST_SH.read_bytes(), 120)
-        text = done.stdout.decode(errors="replace")
-        if "@@end" not in text:
-            raise Failed(done.stderr.decode(errors="replace").strip()[-300:] or "it did not say what runs there")
-        facts = {key: value.strip() for key, value in re.findall(r"^@@(\w+)\n(.*?)(?=^@@)", text, re.S | re.M)}
-        for key in ("link", "workers", "agents"):
-            try:
-                facts[key] = json.loads(facts.get(key) or "null")
-            except ValueError:
-                facts[key] = None
-        for key in ("plugins", "pids", "replaced", "differs"):
-            facts[key] = facts.get(key, "").split()
-        return facts
+        return parsed(self.host_sh("facts", commit, 120))
 
     def reach(self):
         """Whether it answers; what runs there is kept in `before`."""
@@ -169,6 +193,9 @@ class Host:
         except subprocess.TimeoutExpired:
             return False
         self.before = self.facts()
+        self.asked, _, self.open = self.before["state"].partition(" ")
+        if self.open and (was := self.host_sh("was", self.asked, 60)):
+            self.before = parsed(was)  # from before the install that did not end
         self.target = TARGETS.get(self.before["system"])
         if not self.target:
             raise Failed(f"nothing is built for {self.before['system']}")
@@ -178,12 +205,8 @@ class Host:
     def coordinator(self):
         return bool(self.before["coordinator"])
 
-    def step(self, name, commit, limit):
-        done = self.shell(f"bash .cache/vendetta-deploy/{commit}/host.sh {name} {commit}", limit=limit)
-        said = (done.stdout + done.stderr).decode(errors="replace").strip()
-        if done.returncode:
-            raise Failed(f"{name}: {said[-1500:] or f'exit {done.returncode}'}")
-        return said
+    def step(self, name, commit, limit, *more):
+        return self.host_sh(name, commit, limit, RUN, *more)
 
     def take(self, commit, folder):
         """Copies the commit beside the install and checks it there."""
@@ -194,10 +217,13 @@ class Host:
                 tar.add(folder / name, name)
             tar.add(HOST_SH, "host.sh")
         there = f".cache/vendetta-deploy/{commit}"
-        done = self.shell(f"mkdir -p {there} && tar -xf - -C {there}", packed.getvalue(), 900)
-        if done.returncode:
-            raise Failed(f"copy: {done.stderr.decode(errors='replace').strip()[-300:]}")
-        self.step("take", commit, 180)
+        for last in (False, True):
+            done = self.shell(f"mkdir -p {there} && tar -xf - -C {there}", packed.getvalue(), 900)
+            if done.returncode == 0:
+                break
+            if last:
+                raise Failed(f"copy: {done.stderr.decode(errors='replace').strip()[-300:]}")
+        self.step("take", commit, 240)
         self.say("copied and checked")
 
     def wrong(self, now):
@@ -205,6 +231,8 @@ class Host:
         was, bad = self.before, []
         if now["differs"]:
             bad.append("not the commit's programs: " + " ".join(now["differs"]))
+        if down := sorted(set(services(was)) - set(services(now))):
+            bad.append("not running: " + " ".join(down))
         if now["replaced"]:
             bad.append("still runs the old program: " + " ".join(now["replaced"]))
         # A worker names the state of each plugin it has on; a coordinator's are read from what runs.
@@ -213,8 +241,6 @@ class Host:
                        and listed.get(name, "" if self.coordinator else state) not in ("running", "standby")]:
             bad.append("plugins not running: " + " ".join(stopped))
         if self.coordinator:
-            if now["active"] != "active":
-                bad.append(f"the coordinator is {now['active']}")
             if now["workers"] is None:
                 bad.append("the coordinator does not answer")
         else:
@@ -230,10 +256,16 @@ class Host:
 
     def settled(self, commit=""):
         """What runs there once nothing is wrong, or its time is over, and what still is."""
-        until = time.monotonic() + SETTLE
-        while (bad := self.wrong(now := self.facts(commit))) and time.monotonic() < until:
+        until, seen = time.monotonic() + SETTLE, None
+        while True:
+            bad = self.wrong(now := self.facts(commit))
+            # Twice in the same processes: a service that ends as it starts is seen running at times.
+            if not bad and services(now) == seen:
+                return now, bad
+            if time.monotonic() > until:
+                return now, bad or ["its services keep starting again"]
+            seen = services(now)
             time.sleep(min(3, SETTLE / 5))
-        return now, bad
 
     def go_back(self, commit, reason):
         """Puts back what ran before, and raises why."""
@@ -241,7 +273,7 @@ class Host:
         self.say("going back")
         try:
             self.step("back", commit, 360)
-        except (Failed, subprocess.TimeoutExpired) as error:
+        except Failed as error:
             raise Failed(f"{reason}; and it could not go back: {error}") from None
         _, left = self.settled()
         raise Failed(f"{reason}; it is back on what it ran" + (f", but: {'; '.join(left)}" if left else ""))
@@ -249,17 +281,23 @@ class Host:
     def install(self, commit):
         """Installs the commit and checks it; goes back and raises when a check fails."""
         try:
-            self.step("install", commit, 660)
+            # A copy of the message log needs the worker stopped: only when the version may change its format.
+            was = self.before["commit"]
+            kept = [] if was and (form := says(commit, LOG)) is not None and says(was, LOG) == form else ["log"]
+            said = self.step("install", commit, 660, *kept)
             now, bad = self.settled(commit)
             if bad:
                 raise Failed("; ".join(bad))
-        except (Failed, subprocess.TimeoutExpired) as error:
+        except Failed as error:
             self.go_back(commit, error)
         self.after = now
         ended = [a for key, a in own_agents(self.before).items() if key not in own_agents(now)]
         self.say(f"runs {commit[:9]}" + ("" if self.coordinator else f", {len(own_agents(now))} agents"))
-        kept = {plugin.split("=")[0] for plugin in now["plugins"]}
-        if off := sorted({plugin.split("=")[0] for plugin in self.before["plugins"]} - kept):
+        for line in said.splitlines():
+            if line.startswith("vendetta plugin install"):
+                self.say(line)
+        listed = {plugin.split("=")[0] for plugin in now["plugins"]}
+        if off := sorted({plugin.split("=")[0] for plugin in self.before["plugins"]} - listed):
             self.say("plugins this version does not run here: " + ", ".join(off))
         if ended:
             self.say("agents that ended meanwhile: " + ", ".join(a.get("title") or a["provider"] for a in ended))
@@ -276,6 +314,25 @@ class Host:
             raise Failed(f"people not updated: the sandbox-image run is {run['conclusion'] or run['status']}")
         self.step("people", commit, 3700)
         self.say("people updated")
+
+
+def parsed(text):
+    """What host.sh's `facts` said, by its headings."""
+    if "@@end" not in text:
+        raise Failed("it did not say what runs there")
+    facts = {key: value.strip() for key, value in re.findall(r"^@@(\w+)\n(.*?)(?=^@@)", text, re.S | re.M)}
+    for key in ("link", "workers", "agents"):
+        try:
+            facts[key] = json.loads(facts.get(key) or "null")
+        except ValueError:
+            facts[key] = None
+    for key in ("plugins", "pids", "replaced", "differs", "services"):
+        facts[key] = facts.get(key, "").split()
+    return facts
+
+
+def services(facts):
+    return dict(service.rsplit("=", 1) for service in facts["services"])
 
 
 def own_agents(facts):
@@ -319,7 +376,12 @@ def others(coordinator, workers, commit):
     """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name."""
     until = time.monotonic() + SETTLE
     while True:
-        listed = coordinator.facts()["workers"] or []
+        listed = coordinator.facts()["workers"]
+        if listed is None:
+            if time.monotonic() > until:
+                raise Failed("the coordinator does not say what its workers run")
+            time.sleep(min(3, SETTLE / 5))
+            continue
         seen = {worker["id"]: worker for worker in (listed["workers"] if isinstance(listed, dict) else listed)}
         wrong = {}
         for host in workers:
@@ -343,7 +405,12 @@ def deploy(args):
         for name in off:
             say(name, "does not answer: left out")
         if args.back:
-            _, failed = together(hosts, lambda host: host.say(host.step("back", args.back, 360) or "went back"))
+            def back(host):
+                if len(args.back) < 7 or not host.asked.startswith(args.back):
+                    raise Failed(f"the last deploy here was {host.asked[:9] or 'none'}")
+                host.say(host.host_sh("back", host.asked, 360, "any") or "went back")
+
+            _, failed = together(hosts, back)
             return failed, off
         commit, run = chosen.result() if chosen else (args.commit, None)
     if not re.fullmatch("[0-9a-f]{40}", commit or ""):
@@ -351,18 +418,23 @@ def deploy(args):
     for host in hosts:
         host.say(f"runs {host.before['commit'][:9] or 'an unknown commit'}, {host.target}"
                  + (", the coordinator" if host.coordinator else ""))
-    hosts = [host for host in hosts if host.before["commit"] != commit or host.before["replaced"]]
+        if host.open and host.asked != commit:
+            raise Failed(f"a deploy of {host.asked[:9]} did not end on {host.name}: deploy.py {host.asked[:9]}, or --back {host.asked[:9]}")
+        if host.open:
+            host.say("a deploy did not end here: it is done again, and checked")
+    hosts = [host for host in hosts if host.before["commit"] != commit or host.before["replaced"] or host.open]
+    if not args.commit:
+        for host in [host for host in hosts if host.before["commit"] and not host.open and older(commit, host.before["commit"])]:
+            host.say(f"left alone: {commit[:9]} did not come after what it runs; name the commit to install it")
+            hosts.remove(host)
     if not hosts:
-        say("deploy", f"every machine that answers runs {commit[:9]} already")
+        say("deploy", f"nothing to do for {commit[:9]}")
         return {}, off
 
     # All together, unless the link between worker and coordinator changes: then the coordinator first.
     first = [host for host in hosts if host.coordinator]
-    try:
-        spoken = link_protocol(commit)
-        same = all(host.before["commit"] and link_protocol(host.before["commit"]) == spoken for host in hosts)
-    except Failed:
-        same = False
+    spoken = says(commit, LINK)
+    same = spoken is not None and all(host.before["commit"] and says(host.before["commit"], LINK) == spoken for host in hosts)
     rounds = [hosts] if same or not first else [first, [host for host in hosts if not host.coordinator]]
     if not same and not first:
         say("deploy", "the link to the coordinator may have changed, and no coordinator is among these machines")
@@ -389,12 +461,21 @@ def deploy(args):
     unlike = {}  # by the coordinator's own word on what each linked worker runs
     for host in done:
         if host.coordinator:
-            unlike = others(host, [other for other in done if not other.coordinator], commit)
+            try:
+                unlike = others(host, [other for other in done if not other.coordinator], commit)
+            except Failed as error:  # its deploy stays open: the next one checks it again
+                failed[host.name] = str(error)
+                host.say(f"FAILED: {error}")
     _, late = together([host for host in done if host.name in unlike], lambda host: host.go_back(commit, unlike[host.name]))
     failed |= late
     good = [host for host in done if host.name not in failed]
-    together(good, lambda host: host.step("done", commit, 60))
+    _, late = together(good, lambda host: host.step("done", commit, 120))
+    failed |= late
     _, late = together([host for host in good if int(host.before["people"] or 0)], lambda host: host.people(commit))
+    if not failed and not args.archives:
+        for old in CACHE.iterdir():
+            if old.name != commit:
+                shutil.rmtree(old)
     return failed | late, off
 
 
@@ -403,7 +484,7 @@ def main():
     parser.add_argument("commit", nargs="?")
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
-    parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT was installed")
+    parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
     try:
         failed, off = deploy(parser.parse_args())

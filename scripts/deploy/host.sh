@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# One machine's side of deploy.py, which copies it there: host.sh STEP COMMIT.
+# One machine's side of deploy.py, which copies it there: host.sh STEP COMMIT RUN [log].
 #   facts    what runs there now, for deploy.py to compare; changes nothing
+#   was      the facts from before COMMIT was installed
 #   take     checks what was copied to ~/.cache/vendetta-deploy/COMMIT and unpacks it beside the install
-#   install  keeps what is installed in before/, installs the commit, restarts what ran the old programs
+#   install  keeps what is installed in before/, installs COMMIT, restarts what ran; `log`: keeps the message logs too
 #   back     puts before/ back
 #   done     the commit stays: older copies go
 #   people   brings people's workers and sandboxes to the install
-# install, back and people run detached: neither a lost connection nor the worker's restart ends them.
-# bash 3.2, macOS's.
+# Each step but the first two holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
+#   asked    the commit, and `by` which RUN of deploy.py: another run's steps refuse (`any`: --back, by hand)
+#   was      the commit that ran before
+#   ran      the services that ran before, all of which must run after
+#   reached  the last step begun or ended; `pid` runs it
+#   open     set from the install until its checks passed or it went back: before/ is what to go back to
+# install, back and people run in a session of their own: neither a lost connection, deploy.py's end nor the
+# worker's restart ends them. A step called again waits for the one that runs. bash 3.2, macOS's.
 set -euo pipefail
-step="$1" commit="${2:-}"
+step="$1" commit="${2:-}" run="${3:-}" with_log="${4:-}"
 root="$HOME/.cache/vendetta-deploy" here="$HOME/.cache/vendetta-deploy/$commit"
 bin="$HOME/.local/bin" config="$HOME/.config/vendetta" share="$HOME/.local/share/vendetta"
 state="$HOME/.local/state" units="$HOME/.config/systemd/user" agents="$HOME/Library/LaunchAgents"
@@ -25,25 +32,66 @@ if [[ -n "$mac" ]]; then
 else
     path="$(sed -n 's/^Environment="PATH=\(.*\)"$/\1/p' "$units/vendetta-notify.service" 2>/dev/null | sed 's/%%/%/g' || true)"
 fi
-export PATH="${path:-$bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+export PATH="${path:-$bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH}"
 
-run() { # COMMAND...: at most 20 s, as a stopped worker answers nothing
-    if command -v timeout >/dev/null; then timeout 20 "$@"; else perl -e 'alarm 20; exec @ARGV' "$@"; fi
+brief() { # COMMAND...: at most 20 s, as a stopped worker answers nothing
+    perl -e 'alarm 20; exec @ARGV' "$@"
 }
 
-# The services running here that hold vendetta's programs, people's among them.
+asked="" by="" was="" ran="" reached="" pid="" open=""
+load() { [[ ! -e "$root/state" ]] || . "$root/state"; }
+save() {
+    local key
+    for key in asked by was ran reached pid open; do printf '%s=%q\n' "$key" "${!key}"; done >"$root/state.new"
+    mv -f "$root/state.new" "$root/state"
+}
+
+lock() { # SECONDS: takes the machine's lock, on this shell's file 9, and reads the state
+    mkdir -p "$root"; exec 9>>"$root/lock"
+    perl -MFcntl=:flock -e 'open(my $l, ">&=", 9) or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm shift; exit !flock($l, LOCK_EX)' "$1" \
+        || { load; return 1; }
+    load
+}
+mine() { [[ "$asked" == "$commit" && ("$by" == "$run" || "$run" == any) ]] || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }; }
+
+# The only services a deploy may stop or restart, those running, as NAME=PID: their agents go on without them.
+# Never a wider name: vendetta-microvm@ ends every agent in its VM.
 services() {
-    systemctl --user list-units --type=service --state=running --plain --no-legend 'vendetta-*' 2>/dev/null \
-        | awk '{ print $1 }' | grep -v '^vendetta-deploy-' || true
+    local name pid
+    if [[ -n "$mac" ]]; then
+        for name in notify schedule coordinator; do
+            pid="$(launchctl print "gui/$(id -u)/dev.vendetta.$name" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | sed -n 1p || true)"
+            [[ -z "$pid" ]] || echo "$name=$pid"
+        done
+    else
+        for name in $(systemctl --user list-units --type=service --state=running --plain --no-legend vendetta-notify.service \
+            vendetta-schedule.service vendetta-coordinator.service 'vendetta-person-notify@*.service' \
+            'vendetta-person-schedule@*.service' 2>/dev/null | awk '{ print $1 }'); do
+            echo "$name=$(systemctl --user show "$name" -p MainPID --value)"
+        done
+    fi
 }
 
 # The services whose program was replaced under them.
 replaced() {
-    local unit
-    for unit in $(services); do
-        case "$(readlink "/proc/$(systemctl --user show "$unit" -p MainPID --value)/exe" 2>/dev/null)" in
-            "$bin"/*deleted*) printf '%s\n' "$unit" ;;
-        esac
+    local service
+    [[ -z "$mac" ]] || return 0
+    for service in $(services); do
+        case "$(readlink "/proc/${service##*=}/exe" 2>/dev/null)" in "$bin"/*deleted*) echo "${service%=*}" ;; esac
+    done
+}
+
+# Starts what ran before on the programs there now: `all`, or only what is down or runs an old program.
+bring_up() {
+    local name good
+    [[ -n "$mac" ]] || systemctl --user daemon-reload
+    good=" $(services | sed 's/=.*//' | tr '\n' ' ') "
+    [[ "$1" != all ]] || good=""
+    for name in $(replaced); do good="${good/ $name / }"; done
+    for name in $ran; do
+        [[ "$good" != *" $name "* ]] || continue
+        if [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
+            && echo "restarted $name" || echo "$name did not start"
     done
 }
 
@@ -55,9 +103,11 @@ facts() {
     [[ -n "$coordinator" || -z "$(record revision)" ]] || running="$(record revision)"
     echo "@@system"; uname -sm
     echo "@@commit"; echo "$running"
+    echo "@@state"; (load; echo "$asked $open")
+    echo "@@services"; services
     echo "@@coordinator"; echo "$coordinator"
     echo "@@people"; ls -d "$state"/vendetta/people/*/state 2>/dev/null | wc -l || true
-    echo "@@replaced"; [[ -n "$mac" ]] || replaced
+    echo "@@replaced"; replaced
     echo "@@differs"  # programs that are not the commit's
     if [[ -n "$commit" && -d "$here/programs" ]]; then
         for name in "$here"/programs/*; do
@@ -65,27 +115,26 @@ facts() {
         done
     fi
     if [[ -n "$coordinator" ]]; then
-        echo "@@active"; systemctl --user is-active vendetta-coordinator.service || true
         echo "@@plugins"; ps -o args= --ppid "$(systemctl --user show vendetta-coordinator.service -p MainPID --value)" 2>/dev/null \
             | sed -n 's|.*/\(vendetta-[a-z-]*\)$|\1=running|p' | sort -u || true
-        echo "@@workers"; run "$bin/vendetta" coordinator workers --json 2>/dev/null || true
+        echo "@@workers"; brief "$bin/vendetta" coordinator workers --json 2>/dev/null || true
     else
-        echo "@@link"; run "$bin/vendetta" coordinator status --json 2>/dev/null || true
-        echo; echo "@@plugins"; run "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
-        echo "@@agents"; run "$bin/vendetta" agent list 2>/dev/null || true
+        echo "@@link"; brief "$bin/vendetta" coordinator status --json 2>/dev/null || true
+        echo; echo "@@plugins"; brief "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
+        echo "@@agents"; brief "$bin/vendetta" agent list 2>/dev/null || true
         echo; echo "@@pids"; ps -axo pid= | tr -d ' '
     fi
     echo; echo "@@end"
 }
 
 take() {
-    local target file folder program pending
-    pending="$(cat "$root/installing" 2>/dev/null || true)"
-    if [[ -n "$pending" && "$pending" != "$commit" ]]; then
-        echo "a deploy of $pending did not end here: deploy it again, or go back from it (--back $pending)"; exit 1
+    local target file folder program need
+    if [[ -n "$open" && "$asked" != "$commit" ]]; then
+        echo "a deploy of $asked did not end here: deploy it again, or go back from it (--back ${asked:0:9})"; exit 1
     fi
     cd "$here"
-    [[ -n "$pending" ]] || rm -rf before
+    [[ -n "$open" ]] || rm -rf before
+    asked="$commit" by="$run" reached=take pid=$$; save
     for file in *.tar.gz; do
         grep -qE "^$(sha "$file") [ *]$file\$" SHA256SUMS || { echo "$file is damaged"; exit 1; }
     done
@@ -96,6 +145,10 @@ take() {
     tar -xzf "vendetta-plugins-$target.tar.gz" -C unpacked
     for folder in unpacked/*/; do mv "$folder"* programs/; done
     rm -rf unpacked
+    # install.sh unpacks the archives once more and copies each program; the rest is small.
+    need=$(($(du -sk programs | cut -f1) * 3 + 200000))
+    while read -r file; do need=$((need + $(du -k "$file" | cut -f1))); done < <(logs)
+    [[ "$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')" -gt "$need" ]] || { echo "the disk is too full: an install needs $((need / 1000)) MB"; exit 1; }
     grep -qaF "$commit" programs/vendetta || { echo "the worker copied here is not $commit"; exit 1; }
     for program in programs/*; do
         [[ -z "$mac" && -e "$bin/${program##*/}" ]] || continue
@@ -106,128 +159,176 @@ take() {
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
+# The worker's message log and people's.
+logs() { ls -d "$state"/vendetta/log/log.db "$state"/vendetta/people/*/state/vendetta/log/log.db 2>/dev/null || true; }
+flat() { local name="${1#"$state/vendetta/"}"; printf '%s' "${name//\//_}"; }  # its name in before/chats
+
 keep() {
     local file staging="$here/before.new"
     [[ ! -d "$here/before" ]] || return 0  # an install that did not end: what was there before it
-    rm -rf "$staging"; (umask 077; mkdir "$staging"); mkdir "$staging/bin" "$staging/units" "$staging/share"
-    for file in "$bin"/vendetta* "$bin/vt" "$bin/.vendetta-commit"; do [[ ! -e "$file" ]] || cp -Pp "$file" "$staging/bin/"; done
+    rm -rf "$staging"; (umask 077; mkdir "$staging"); mkdir "$staging/bin" "$staging/units" "$staging/share" "$staging/chats"
+    facts >"$staging/facts"
+    # Installed programs are replaced by renaming, never written to: a link keeps one, and takes no room.
+    for file in "$bin"/vendetta* "$bin/vt" "$bin/.vendetta-commit"; do
+        [[ -e "$file" ]] || continue
+        if [[ -L "$file" ]]; then cp -Pp "$file" "$staging/bin/"; else ln "$file" "$staging/bin/" 2>/dev/null || cp -p "$file" "$staging/bin/"; fi
+    done
     for file in "$units"/vendetta*.service "$agents"/dev.vendetta.*.plist; do [[ ! -e "$file" ]] || cp -Pp "$file" "$staging/units/"; done
     for file in web marketplace/vendetta; do
         [[ ! -d "$share/$file" ]] || { mkdir -p "$staging/share/$file"; cp -Rp "$share/$file/." "$staging/share/$file/"; }
     done
     [[ ! -e "$config/install.toml" ]] || cp -p "$config/install.toml" "$staging/"
     # Never put back by itself, as chats go on: for a version that refuses the newer one's.
-    for file in "$state"/vendetta/notifications/messaging-*.json; do
-        [[ ! -e "$file" ]] || { mkdir -p "$staging/chats"; cp -p "$file" "$staging/chats/"; }
+    for file in "$state"/vendetta/notifications/messaging-*.json "$state"/vendetta/people/*/state/vendetta/notifications/messaging-*.json; do
+        [[ ! -e "$file" ]] || cp -p "$file" "$staging/chats/$(flat "$file")"
     done
+    was="$(sed -n '/^@@commit/{n;p;}' "$staging/facts")" ran="$(services | sed 's/=.*//' | tr '\n' ' ')"
     mv "$staging" "$here/before"
 }
 
-restart_replaced() {
-    [[ -z "$mac" ]] || return 0
-    systemctl --user daemon-reload
-    local unit
-    for unit in $(replaced); do systemctl --user restart "$unit"; echo "restarted $unit"; done
+# Copies the message logs with SQLite's own backup. A worker locks its log for as long as it runs, so the
+# services stop first; the install starts them again.
+keep_logs() {
+    local file name
+    [[ -n "$(logs)" ]] || return 0
+    command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed: the message log cannot be kept"; exit 1; }
+    for name in $ran; do
+        if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
+    done
+    logs | while read -r file; do
+        name="$here/before/chats/$(flat "$file")"
+        [[ ! -e "$name" ]] || continue  # of an install that did not end
+        sqlite3 "$file" '.timeout 20000' ".backup '$name.new'" </dev/null; mv "$name.new" "$name"; echo "kept $file"
+    done
 }
 
 # The checkout `vendetta plugin install` builds from, at REVISION; none that someone works in.
 checkout_at() { # FOLDER REVISION
     [[ -n "$1" && -n "$2" && -e "$1/.git" ]] || return 1
     [[ -z "$(git -C "$1" status --porcelain)" ]] && ! git -C "$1" symbolic-ref -q HEAD >/dev/null || return 1
-    git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || run git -C "$1" fetch -q origin main || return 1
+    git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || brief git -C "$1" fetch -q origin main || return 1
     git -C "$1" checkout -q --detach "$2"
 }
 
 install_here() {
     local source name
-    keep
-    mkdir -p "$root"; echo "$commit" >"$root/installing"
+    open=1; save  # before anything changes: with no before/ yet, going back has nothing to do
+    keep; save
+    [[ -z "$with_log" ]] || keep_logs
     cd "$here/kit"
     if [[ -n "$coordinator" ]]; then
         for name in ../programs/*; do
             [[ -e "$bin/${name##*/}" ]] || continue
             cp "$name" "$bin/.${name##*/}.new"; mv -f "$bin/.${name##*/}.new" "$bin/${name##*/}"; echo "installed ${name##*/}"
         done
-        systemctl --user restart vendetta-coordinator.service
         (. ./install.sh; install_web web)
+        bring_up all
     else
         source="$(record source)"
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
-        if checkout_at "$source" "$commit"; then
-            (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
-        fi
-        restart_replaced
+        # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
+        [[ -e "$source/.git" ]] || source="$here/kit"
+        checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
+        (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
+        bring_up needed
     fi
-    echo "$commit" >"$bin/.vendetta-commit"
+    echo "$commit" >"$bin/.vendetta-commit.new"; mv -f "$bin/.vendetta-commit.new" "$bin/.vendetta-commit"  # before/ links the old one
 }
 
+# Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
-    local file name failed="$here/failed"
-    [[ -d "$here/before/bin" ]] || { echo "nothing kept here to go back to"; exit 1; }
-    cd "$here/before"; rm -rf "$failed"; mkdir -p "$failed"
-    for file in bin/* bin/.vendetta-commit; do
-        [[ -e "$file" || -L "$file" ]] || continue
-        name="${file##*/}"; cp -Pp "$file" "$bin/.$name.back"; mv -f "$bin/.$name.back" "$bin/$name"
-    done
-    [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
-    for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || mv "$file" "$failed/"; done
-    for file in web marketplace/vendetta; do
-        [[ -d "share/$file" ]] || continue
-        [[ ! -d "$share/$file" ]] || mv "$share/$file" "$failed/$(basename "$file")"
-        cp -Rp "share/$file" "$share/$file"
-    done
-    if [[ -n "$coordinator" ]]; then
-        systemctl --user restart vendetta-coordinator.service
-    else
-        if [[ -e install.toml ]]; then
-            cp -p install.toml "$config/install.toml"
-            checkout_at "$(record source)" "$(record revision)" || true
-        fi
-        for name in codex claude omp opencode agy; do
-            [[ ! -x "$bin/vendetta-harness-$name" ]] || "$bin/vendetta-harness-$name" install || echo "skipped $name"
+    local file name
+    if [[ -d "$here/before/bin" ]]; then
+        cd "$here/before"
+        for file in bin/* bin/.vendetta-commit; do
+            [[ -e "$file" || -L "$file" ]] || continue
+            name="${file##*/}"; rm -f "$bin/.$name.back"
+            [[ ! "$file" -ef "$bin/$name" || -L "$file" ]] || continue  # never replaced
+            if [[ -L "$file" ]]; then cp -P "$file" "$bin/.$name.back"; else ln "$file" "$bin/.$name.back" 2>/dev/null || cp -p "$file" "$bin/.$name.back"; fi
+            mv -f "$bin/.$name.back" "$bin/$name"
         done
-        if [[ -n "$mac" ]]; then
-            for name in notify schedule; do (. "$here/kit/install.sh"; install_launch_agent "$name"); done
-        else
-            cp -Pp units/* "$units/"; restart_replaced
+        [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
+        for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || rm -f "$file"; done
+        for file in web marketplace/vendetta; do
+            [[ -d "share/$file" ]] || continue
+            rm -rf "${share:?}/$file"; mkdir -p "$(dirname "$share/$file")"; mv "share/$file" "$share/$file"
+        done
+        if [[ -z "$coordinator" ]]; then
+            if [[ -e install.toml ]]; then
+                cp -p install.toml "$config/install.toml"
+                checkout_at "$(record source)" "$(record revision)" || true
+            fi
+            [[ -n "$mac" ]] || cp -Pp units/* "$units/" 2>/dev/null || true
+            for name in codex claude omp opencode agy; do
+                [[ ! -x "$bin/vendetta-harness-$name" ]] || "$bin/vendetta-harness-$name" install || echo "skipped $name"
+            done
         fi
-    fi
-    rm -rf "$here/before" "$root/installing"
-}
-
-# Runs `host.sh NAME COMMIT` outside this session, waits for its end and prints its last lines.
-detached() {
-    local name="$1" log="$here/$1.log" ended="$here/$1.ended" self="$here/host.sh" limit="$2" waited=0
-    rm -f "$ended"; : >"$log"
-    if [[ -z "$mac" ]] && systemctl --user show-environment >/dev/null 2>&1; then
-        systemd-run --user --collect --quiet --unit="vendetta-deploy-$name-$$" -p KillMode=process \
-            -p StandardOutput="append:$log" -p StandardError="append:$log" bash "$self" "$name-now" "$commit"
+        bring_up all
+        for file in bin/*; do cmp -s "$file" "$bin/${file##*/}" || { echo "${file##*/} is not back"; exit 1; }; done
+        # At once, as a second run takes bin/ for all there was; chats/ stays.
+        mv bin put-back; rm -rf put-back units share install.toml
     else
-        nohup bash "$self" "$name-now" "$commit" >"$log" 2>&1 </dev/null &
+        echo "nothing was changed here"
     fi
-    until [[ -e "$ended" ]]; do
-        sleep 1; waited=$((waited + 1))
-        [[ $waited -lt $limit ]] || { echo "still running after $limit s; its log: $log"; exit 1; }
-    done
-    tail -n 15 "$log"; exit "$(cat "$ended")"
-}
-now() { # its end is the last thing written, whole
-    trap 'code=$?; echo $code >"$here/$step.tmp"; mv -f "$here/$step.tmp" "$here/${step%-now}.ended"' EXIT
-    "$@"
+    open=""
 }
 
+# Runs `host.sh NAME-now` in a session of its own, which holds the lock this shell took, and waits for its end.
+apart() { # NAME SECONDS
+    reached="$1"
+    perl -MPOSIX -e 'setsid; exec @ARGV' bash "$here/host.sh" "$1-now" "$commit" "$run" "$with_log" >"$here/$1.log" 2>&1 </dev/null &
+    await "$1" "$2"
+}
+await() { # NAME SECONDS: its end, however it ended, is when the lock is free
+    exec 9>&-
+    lock "$2" || { echo "still running after $2 s; its log: $here/$1.log"; exit 1; }
+    tail -n 15 "$here/$1.log"
+    [[ "$reached" == "$1 ended" ]] || exit 1
+}
+now() { # NAME COMMAND...
+    load; reached="$1" pid=$$; save
+    "${@:2}" 9>&-  # nothing it starts holds the lock
+    reached="$1 ended" pid=""; save
+}
+
+echo_end() { local code=$?; echo; echo "@@ended $code"; }  # deploy.py knows a lost connection by its lack
+case "$step" in *-now) ;; *) trap echo_end EXIT ;; esac
 case "$step" in
     facts) facts ;;
-    take) take ;;
-    install) detached install 600 ;;
-    install-now) now install_here ;;
-    back) detached back 300 ;;
-    back-now) now back ;;
-    people) detached people 3600 ;;
-    people-now) now env CARGO_BUILD_JOBS=4 "$bin/vendetta" people update ;;
+    was) cat "$here/before/facts" 2>/dev/null || true ;;
+    take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }; take 9>&- ;;
+    install)
+        if ! lock 1; then mine; await install 600
+        else
+            mine
+            case "$reached" in
+                take) apart install 600 ;;
+                "install ended") ;;
+                *) echo "the install was cut short"; tail -n 15 "$here/install.log"; exit 1 ;;
+            esac
+        fi ;;
+    install-now) now install install_here ;;
+    back)
+        # An install that still runs is stopped: its files go back whole, whatever it had done.
+        until lock 5; do
+            mine
+            [[ "$reached" != back ]] || { await back 300; exit 0; }
+            kill -TERM -- "-$pid" 2>/dev/null || true
+        done
+        mine
+        if [[ "$reached" != "back ended" ]]; then
+            rm -rf "$here"/programs "$here"/*.tar.gz  # room, on a full disk
+            apart back 300
+        fi ;;
+    back-now) now back back ;;
+    people) if lock 1; then mine; apart people 3600; else mine; await people 3600; fi ;;
+    people-now) now people env CARGO_BUILD_JOBS=4 "$bin/vendetta" people update ;;
     done)
-        rm -f "$root/installing"
-        # The three newest stay.
-        ls -1td "$root"/*/ | tail -n +4 | while read -r folder; do rm -rf "$folder"; done ;;
+        lock 60 || true
+        mine
+        open=""; save
+        # before/ stays, for --back; older deploys' go.
+        for folder in "$root"/*/; do [[ "$folder" == "$here/" ]] || rm -rf "$folder"; done
+        rm -rf "$here"/programs "$here"/*.tar.gz ;;
     *) echo "unknown step $step"; exit 2 ;;
 esac

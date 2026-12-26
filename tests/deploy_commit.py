@@ -5,33 +5,63 @@ machine is a folder. No network, no login, and never this host's own install."""
 import hashlib
 import json
 import os
+import shutil
+import signal
+import sqlite3
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, BAD, RED = "a" * 40, "b" * 40, "c" * 40, "d" * 40
-TARGET = "x86_64-unknown-linux-gnu"
+TARGETS = "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"
+NOTIFY, SCHEDULE, ANN = "vendetta-notify.service", "vendetta-schedule.service", "vendetta-person-notify@ann.service"
+VM = "vendetta-microvm@groceries.service"
 
+# A file `drop` names the step whose connection is lost once: what it started goes on without it.
 SSH = """#!/bin/bash
 [ -d "$T/$1" ] || exit 255
-exec env HOME="$T/$1" XDG_RUNTIME_DIR="$T" bash -c "cd; $2"
+export HOME="$T/$1" XDG_RUNTIME_DIR="$T"
+case "$2" in *" $(cat "$T/drop" 2>/dev/null || echo none) "*)
+    rm "$T/drop"; bash -c "cd; $2" >/dev/null 2>&1 & sleep 1; kill -9 $!; exit 255;; esac
+exec bash -c "cd; $2"
 """
 UNAME = """#!/bin/bash
-case "$1" in -sm) echo Linux x86_64;; -m) echo x86_64;; *) echo Linux;; esac
+[ "${HOME##*/}" != air ] && on="Linux x86_64" || on="Darwin arm64"
+case "$1" in -sm) echo "$on";; -m) echo "${on#* }";; *) echo "${on% *}";; esac
 """
+# A running service is a file in units/: its process and the program it started from.
 SYSTEMCTL = """#!/bin/bash
-echo "$*" >> "$HOME/systemctl.calls"
-case "$*" in *show-environment*) exit 1;; *is-active*) echo active;; *MainPID*) echo 0;; esac
+echo "$*" >> "$HOME/calls"; cd "$HOME/units" || exit 1; shift
+case "$1" in
+    list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
+    show) cut -d' ' -f1 "$2";;
+    stop) rm "$2";;
+    restart) rm -f "$2"; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
+esac
+"""
+READLINK = """#!/bin/bash
+[[ "$1" == /proc/* ]] || exec /usr/bin/readlink "$@"
+pid="${1#/proc/}"; now="$(ls -i "$HOME/.local/bin/vendetta" | awk '{ print $1 }')"
+grep -h "^${pid%/exe} " "$HOME"/units/* | while read -r _ from; do [ "$from" = "$now" ] || echo "$HOME/.local/bin/vendetta (deleted)"; done
+"""
+LAUNCHCTL = """#!/bin/bash
+echo "$*" >> "$HOME/calls"; job="$HOME/units/${2##*.}"
+case "$1" in print) [ -e "$job" ] && printf '\\tstate = running\\n\\tpid = %s\\n' "$(cut -d' ' -f1 "$job")";; bootout) rm "$job";; esac
+"""
+DF = """#!/bin/bash
+echo head; echo "disk 0 0 $([ -e "$T/full" ] && echo 100 || echo 99999999) 0 /"
 """
 VENDETTA = """#!/bin/bash
 # built from COMMIT
 case "$*" in
     "coordinator status --json") printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
     "coordinator workers --json")
-        printf '['; for h in desk lap; do
+        [ ! -e "$T/mute" ] || exit 1
+        printf '['; for h in desk lap air me; do
             printf '%s{"id": "%s", "state": "linked", "revision": "%s"}' "$c" $h "$(sed -n 's/^# built from //p' "$T/$h/.local/bin/vendetta")"; c=,
         done; printf ']';;
     "notify status") echo "running (PID 1; plugins: app=STATE)";;
@@ -40,11 +70,14 @@ case "$*" in
 esac
 """
 INSTALL = """#!/bin/bash
-install_web() { mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
+install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
+install_launch_agent() { echo "$RANDOM$RANDOM" > "$HOME/units/$1"; }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    set -e; from="${VENDETTA_RELEASE_URL#file://}"
-    tar -xzf "$from/vendetta-core-x86_64-unknown-linux-gnu.tar.gz" -C "$HOME/.local/bin"
+    set -e; from="${VENDETTA_RELEASE_URL#file://}"; new="$HOME/.local/new"; mkdir "$new"
+    tar -xzf "$from"/vendetta-core-*.tar.gz -C "$new"; mv "$new/vendetta" "$HOME/.local/bin/vendetta"; rmdir "$new"
+    [ ! -e "$T/slow" ] || { touch "$T/began"; sleep 3; }  # sleep-ok: an install that takes its time
+    if [[ "$(uname -s)" == Darwin ]]; then install_launch_agent notify; install_launch_agent schedule; else systemctl --user restart vendetta-schedule.service; fi
     install_web web; printf 'plugins = "app"\\nsource = "%s"\\nrelease = "%s"\\n' "$PWD" "$2" > "$HOME/.config/vendetta/install.toml"
 fi
 """
@@ -54,7 +87,9 @@ t = os.environ["T"]; said = json.load(open(t + "/gh.json")); path = sys.argv[-1]
 if sys.argv[1] == "run":
     name = sys.argv[sys.argv.index("-n") + 1]; to = sys.argv[-1]
     open(t + "/downloads", "a").write(sys.argv[3] + " " + name + "\\n"); shutil.copytree(t + "/" + name, to, dirs_exist_ok=True)
-elif "/contents/" in path: print("pub const LINK_PROTOCOL: u32 = 7;" if path[-40:] not in said["link8"] else "pub const LINK_PROTOCOL: u32 = 8;")
+elif "/message-log/" in path: print(f"const FORMAT: i64 = {2 if path[-40:] in said['log2'] else 1};")
+elif "/contents/" in path: print(f"pub const LINK_PROTOCOL: u32 = {8 if path[-40:] in said['link8'] else 7};")
+elif "/compare/" in path: old, new = path.split("/")[-1].split("..."); print(json.dumps({"status": "ahead" if old < new else "behind"}))
 elif "head_sha=" in path: print(json.dumps({"workflow_runs": said["runs"][path.split("head_sha=")[1][:40]]}))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": path[-40:] in said["expired"]}]}))
 elif "/workflows/" in path: print(json.dumps({"workflow_runs": [{"head_sha": c, "id": i} for c, i in said["merged"]]}))
@@ -72,14 +107,15 @@ def worker(commit: str) -> str:
     return VENDETTA.replace("COMMIT", commit).replace("STATE", "failed" if commit == BAD else "running")
 
 
-def archives(top: Path, commit: str) -> None:
+def archives(top: Path, commit: str, text: str = "") -> None:
     made, folder = top / "made" / commit, top / f"vendetta-{commit}"
-    write(made / "core/vendetta", worker(commit))
+    shutil.rmtree(folder, ignore_errors=True)
+    write(made / "core/vendetta", worker(commit) + text)
     write(made / "plugins/app/vendetta-app", f"app of {commit}")
     write(made / "kit/install.sh", INSTALL)
     write(made / "kit/web/dist/index.html", commit)
     folder.mkdir()
-    for name, part in (("kit", "kit"), (f"core-{TARGET}", "core"), (f"plugins-{TARGET}", "plugins")):
+    for name, part in (("kit", "kit"), *((f"{part}-{target}", part) for target in TARGETS for part in ("core", "plugins"))):
         with tarfile.open(folder / f"vendetta-{name}.tar.gz", "w:gz") as tar:
             for file in sorted((made / part).iterdir()):
                 tar.add(file, file.name)
@@ -91,37 +127,59 @@ def machine(top: Path, name: str) -> Path:
     home = top / name
     write(home / ".local/bin/vendetta", worker(OLD))
     write(home / ".local/share/vendetta/web/index.html", OLD)
+    write(home / ".local/bin/.vendetta-commit", OLD)
+    started = f"{{}} {(home / '.local/bin/vendetta').stat().st_ino}\n"
     if name == "edge":
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
-        write(home / ".local/bin/.vendetta-commit", OLD)
+        write(home / "units/vendetta-coordinator.service", started.format(11))
+        return home
+    for pid, unit in enumerate(("notify", "schedule") if name == "air" else (NOTIFY, SCHEDULE), 21):
+        write(home / "units" / unit, started.format(pid))
     write(home / ".config/vendetta/install.toml", f'plugins = "app"\nsource = "/none"\nrevision = "{OLD}"\n')
     write(home / ".config/systemd/user/vendetta-notify.service", f'Environment="PATH={os.environ["PATH"]}"\n')
+    write(home / ".local/state/vendetta/notifications/messaging-1.json", "chats")
     return home
 
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vendetta-deploy-") as folder:
         top = Path(folder).resolve()
-        for name, text in (("ssh", SSH), ("uname", UNAME), ("systemctl", SYSTEMCTL), ("gh", GH), ("ldd", "#!/bin/bash\n")):
+        for name, text in (("ssh", SSH), ("uname", UNAME), ("systemctl", SYSTEMCTL), ("readlink", READLINK), ("gh", GH),
+                           ("launchctl", LAUNCHCTL), ("df", DF), ("ldd", "#!/bin/bash\n")):
             write(top / "bin" / name, text)
         os.environ.update(T=str(top), PATH=f"{top}/bin:{os.environ['PATH']}", XDG_CONFIG_HOME=str(top / "config"),
-                          HOME=str(top / "me"), VENDETTA_TEST_DEPLOY_SETTLE_MS="500")
-        write(top / "config/vendetta/config.toml", f'[deploy]\nssh_command = "{top}/bin/ssh"\n' + "".join(
-            f'[deploy.hosts.{name}]\nssh = "{name}"\n' for name in ("edge", "desk", "lap", "asleep")))
-        homes = {name: machine(top, name) for name in ("edge", "desk", "lap")}
-        (homes["desk"] / ".local/state/vendetta/people/ann/state").mkdir(parents=True)
+                          HOME=str(top / "me"), VENDETTA_TEST_DEPLOY_SETTLE_MS="1500")
+        write(top / "config/vendetta/config.toml", f'[deploy]\nssh_command = "{top}/bin/ssh"\n[deploy.hosts.me]\n' + "".join(
+            f'[deploy.hosts.{name}]\nssh = "{name}"\n' for name in ("edge", "desk", "lap", "air", "asleep")))
+        names = ("me", "edge", "desk", "lap", "air")
+        homes = {name: machine(top, name) for name in names}
+        desk, lap, air = homes["desk"], homes["lap"], homes["air"]
+        # On desk a person and a micro VM, whose program an install replaces too.
+        (desk / ".local/state/vendetta/people/ann/state").mkdir(parents=True)
+        for pid, unit in ((31, ANN), (32, VM)):
+            write(desk / "units" / unit, f"{pid} 1\n")
+        vm = (desk / "units" / VM).read_text()
+        # On lap the checkout plugins are built from is on a branch: someone works in it.
+        subprocess.run(["git", "init", "-q", str(top / "checkout")], check=True)
+        write(lap / ".config/vendetta/install.toml", f'plugins = "app"\nsource = "{top}/checkout"\nrevision = "{OLD}"\n')
+        log = lap / ".local/state/vendetta/log/log.db"
+        log.parent.mkdir()
+        with sqlite3.connect(log) as db:
+            db.executescript("CREATE TABLE row (text); INSERT INTO row VALUES ('kept')")
+        db.close()
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(link8=(), ci="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
+        def said(link8=(), log2=(), ci="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
             def runs(ci):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
                         for name, state in (("ci", ci), ("after-merge", "success"), ("sandbox-image", image))]
-            (top / "gh.json").write_text(json.dumps({
-                "link8": link8, "expired": expired, "merged": merged, "runs": {OLD: runs("success"), NEW: runs(ci), BAD: runs("success"), RED: runs("failure")}}))
+            (top / "gh.json").write_text(json.dumps({"link8": link8, "log2": log2, "expired": expired, "merged": merged, "runs": {
+                OLD: runs("success"), NEW: runs(ci), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
-            done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args], capture_output=True, text=True, timeout=60)
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=90)
             assert (done.returncode == 0) == ok, done.stdout + done.stderr
             return done.stdout + done.stderr
 
@@ -131,10 +189,18 @@ def main() -> None:
         def all_run(commit):
             assert {name: running(home) for name, home in homes.items()} == dict.fromkeys(homes, commit)
             assert all((home / ".local/share/vendetta/web/index.html").read_text() == commit for home in homes.values())
+            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 1, "desk": 4, "lap": 2, "air": 2}
+
+        def state(home):
+            return (home / ".cache/vendetta-deploy/state").read_text()
+
+        def back_to_old():
+            deploy("--back", NEW[:9])
+            all_run(OLD)
 
         said()
         out = deploy("--dry-run")
-        assert f"{NEW[:9]}: edge + desk + lap" in out and "asleep" in out, out
+        assert f"{NEW[:9]}: edge + desk + lap + air" in out.replace("me + ", "") and "asleep" in out, out
         assert not list(top.glob("*/.cache")), "a dry run copied something"
         assert "is not green on main: ci.yml: failure" in deploy(RED, ok=False)
         said(ci="failure")
@@ -143,42 +209,119 @@ def main() -> None:
         assert "no commit of main has green" in deploy(ok=False)
         assert "keeps no build" in deploy(NEW, ok=False)
         said(link8=[NEW])
-        assert f"{NEW[:9]}: edge, then desk + lap" in deploy("--dry-run")
+        assert f"{NEW[:9]}: edge, then " in deploy("--dry-run")
         all_run(OLD)
 
-        # A damaged archive on its way: nothing is installed anywhere.
+        # A damaged archive, or a full disk: nothing is installed anywhere.
         said()
         packed = top / f"vendetta-{NEW}/vendetta-kit.tar.gz"
         whole = packed.read_bytes()
         packed.write_bytes(whole[:-1] + b"x")
         assert "does not match" in deploy(ok=False)
-        all_run(OLD)
         packed.write_bytes(whole)
+        (top / "full").touch()
+        assert "the disk is too full" in deploy(ok=False)
+        (top / "full").unlink()
+        all_run(OLD)
 
         # A version whose plugin fails: every machine goes back, and what it installed is gone.
         out = deploy(BAD, ok=False)
-        assert out.count("it is back on what it ran") >= 2 and "plugins not running: app" in out, out
-        assert running(homes["desk"]) == running(homes["lap"]) == OLD
-        assert f'revision = "{OLD}"' in (homes["desk"] / ".config/vendetta/install.toml").read_text()
-        assert not (homes["desk"] / ".local/bin/.vendetta-commit").exists()
-        assert not (homes["desk"] / ".cache/vendetta-deploy/installing").exists()
-        deploy("--back", BAD, "--host", "edge")
+        assert out.count("it is back on what it ran\n") >= 4 and "plugins not running: app" in out, out
+        assert running(desk) == running(lap) == running(air) == OLD
+        assert f'revision = "{OLD}"' in (desk / ".config/vendetta/install.toml").read_text()
+        assert (desk / ".local/bin/.vendetta-commit").read_text() == OLD
+        assert (desk / f".cache/vendetta-deploy/{BAD}/before/chats/notifications_messaging-1.json").read_text() == "chats"
+        assert "did not come" not in out and "open=''" in state(desk), state(desk)
+        assert "the last deploy here was" in deploy("--back", NEW, "--host", "edge", ok=False)
+        deploy("--back", BAD[:9], "--host", "edge")
         all_run(OLD)
 
-        # The newest green commit, everywhere that answers; then nothing is left to do.
-        out = deploy()
-        assert "asleep       NOT DEPLOYED" in out and "people updated" in out, out
-        all_run(NEW)
-        assert (top / "downloads").read_text().splitlines() == [f"2 vendetta-{c}" for c in (NEW, BAD, NEW)]
-        assert (homes["desk"] / "people.calls").exists() and not (homes["lap"] / "people.calls").exists()
-        assert "restart vendetta-coordinator.service" in (homes["edge"] / "systemctl.calls").read_text()
-        assert "already" in deploy()
+        # One whose scheduler ends as it starts goes back too.
+        archives(top, NEW, "# CRASHES")
+        shutil.rmtree(top / f"me/.cache/vendetta-deploy-downloads/{NEW}")
+        out = deploy(NEW, "--host", "desk", ok=False)
+        assert f"not running: {SCHEDULE}; it is back on what it ran\n" in out, out
+        archives(top, NEW)
+        shutil.rmtree(top / f"me/.cache/vendetta-deploy-downloads/{NEW}")
+        all_run(OLD)
 
-        # A deploy that ended half way blocks another commit's, not its own.
-        (homes["lap"] / ".cache/vendetta-deploy/installing").write_text(NEW)
-        assert "did not end here" in deploy(OLD, ok=False)
+        # The newest green commit, everywhere that answers, through a lost connection; then nothing is left to do.
+        (top / "drop").write_text("install")
+        out = deploy()
+        assert "asleep       NOT DEPLOYED" in out and "people updated" in out and "going back" not in out, out
+        assert f"vendetta plugin install needs a clean checkout at {NEW[:9]}, which {top}/checkout is not" in out, out
         all_run(NEW)
+        assert [folder.name for folder in (top / "me/.cache/vendetta-deploy-downloads").iterdir()] == [NEW]
+        assert (desk / "people.calls").exists() and not (lap / "people.calls").exists()
+        assert "nothing to do" in deploy()
+        # What it may restart, and no other: a micro VM ends with every agent in it.
+        assert (desk / "units" / VM).read_text() == vm and VM not in (desk / "calls").read_text()
+        assert (desk / "units" / ANN).read_text() != "31 1\n"
+        # No release the plugins would be asked of; the checkout someone works in stays named, and untouched.
+        record = (lap / ".config/vendetta/install.toml").read_text()
+        assert record == f'plugins = "app"\nsource = "{top}/checkout"\nrevision = "{NEW}"\n', record
+        assert not list((lap / ".cache").rglob("*log.db")), "the log was copied for a version of the same format"
+
+        # An older commit only when it is named.
+        said(merged=((OLD, 1),))
+        assert "left alone" in deploy()
+        all_run(NEW)
+
+        # A version that may change the message log's format: SQLite's copy, made with the worker stopped.
+        back_to_old()
+        said(log2=[NEW])
+        (lap / "calls").unlink()
+        deploy("--host", "lap")
+        with sqlite3.connect(lap / f".cache/vendetta-deploy/{NEW}/before/chats/log_log.db") as db:
+            assert db.execute("SELECT text FROM row").fetchall() == [("kept",)]
+        db.close()
+        assert f"stop {NOTIFY}" in (lap / "calls").read_text()
+        said()
+        deploy("--back", NEW, "--host", "lap")
+        all_run(OLD)
+
+        # deploy.py ends while a Mac installs: the install does not. Another commit waits for it to be
+        # checked, and the same one checks it against what ran before.
+        (top / "slow").touch()
+        begun = subprocess.Popen([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), "--host", "air"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        wait(lambda: (top / "began").exists())
+        os.killpg(begun.pid, signal.SIGKILL)
+        begun.wait()
+        assert "did not end on air" in deploy(BAD, "--host", "air", ok=False)
+        wait(lambda: "install\\ ended" in state(air))
+        (top / "slow").unlink()
+        assert running(air) == NEW and len(list((air / "units").iterdir())) == 2
+        assert "it is done again, and checked" in deploy("--host", "air")
+        assert "open=''" in state(air) and "nothing to do" in deploy("--host", "air")
+        deploy("--back", NEW, "--host", "air")
+
+        # Going back while an install runs stops it first.
+        (top / "slow").touch()
+        (top / "began").unlink()
+        begun = subprocess.Popen([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), "--host", "desk"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait(lambda: (top / "began").exists())
+        deploy("--back", NEW, "--host", "desk")
+        begun.wait(60)
+        (top / "slow").unlink()
+        all_run(OLD)
+        assert (desk / "units" / VM).read_text() == vm
+
+        # A coordinator that says nothing of its workers fails, by name, and is asked again next time.
+        (top / "mute").touch()
+        assert "deploy: failed on edge" in deploy("--host", "edge", "--host", "me", ok=False)
+        (top / "mute").unlink()
+        deploy("--back", NEW, "--host", "me")
+        all_run(OLD)
     print("deploy_commit: ok")
+
+
+def wait(true) -> None:
+    until = time.monotonic() + 30
+    while not true():
+        assert time.monotonic() < until, "waited 30 s"
+        time.sleep(0.05)  # sleep-ok: looks again
 
 
 if __name__ == "__main__":
