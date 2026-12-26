@@ -72,8 +72,10 @@ fn give(keeper: &mut Keeper, (agent, start): &(Agent, String), text: &str) -> St
     id
 }
 
-/// Every message: its row, part, id, and state.
-fn messages(keeper: &Keeper) -> Vec<(Option<(String, i64)>, Option<String>, State)> {
+/// A message: its row and part, its id, and its state.
+type Seen = (Option<(String, i64)>, Option<String>, State);
+
+fn messages(keeper: &Keeper) -> Vec<Seen> {
     let page = keeper
         .log
         .page(&keeper.chats[&key()].id, None, 1000)
@@ -87,7 +89,7 @@ fn messages(keeper: &Keeper) -> Vec<(Option<(String, i64)>, Option<String>, Stat
         .collect()
 }
 
-fn read(row: &str, part: i64, id: &str) -> (Option<(String, i64)>, Option<String>, State) {
+fn read(row: &str, part: i64, id: &str) -> Seen {
     (Some((row.into(), part)), Some(id.into()), State::Read)
 }
 

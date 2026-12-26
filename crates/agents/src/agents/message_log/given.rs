@@ -29,7 +29,7 @@ const DROPPED: &str = "dropped";
 
 enum Word {
     Given {
-        agent: Agent,
+        agent: Box<Agent>,
         start: String,
         request: String,
         text: String,
@@ -81,7 +81,7 @@ pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
     };
     let (written, waits) = mpsc::sync_channel(1);
     let noted = say(Word::Given {
-        agent: agent.clone(),
+        agent: Box::new(agent.clone()),
         start: start.to_owned(),
         request: request.clone(),
         text: text.to_owned(),
@@ -223,7 +223,7 @@ impl Keeper {
                         row: row.key,
                         at_ms,
                         text,
-                        to: Some((agent, start)),
+                        to: Some((*agent, start)),
                     });
                     let _ = written.try_send(());
                 }
