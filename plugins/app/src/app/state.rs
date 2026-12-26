@@ -450,6 +450,7 @@ impl State {
         let mut joined = Vec::new();
         for (topic, messages) in &self.messages {
             let skipped = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+            let all = messages.iter();
             let messages = messages.iter().skip(skipped);
             // None of the live ones is an entry that shows beside them.
             let live = messages.clone().filter(|message| !message.history);
@@ -459,8 +460,16 @@ impl State {
             };
             let goes_on = skipped > 0 || topic.as_deref().is_some_and(|topic| self.goes_on(topic));
             let conversation = self.known_conversation(topic.as_deref());
-            let overlap = known.overlap(&conversation, messages.clone(), goes_on);
-            if overlap.joined && goes_on {
+            // What it said more than once, it may have said before those sent.
+            let overlap = match known.texts(&conversation).exact {
+                true => known.overlap(&conversation, all, goes_on),
+                false => known.overlap(&conversation, messages.clone(), goes_on),
+            };
+            let joined_here = match overlap.exact {
+                true => overlap.settles(messages.clone()),
+                false => overlap.joined,
+            };
+            if joined_here && goes_on {
                 joined.push(topic.clone().unwrap_or_default());
             }
             let lacking = messages.filter(|message| !overlap.holds(message));

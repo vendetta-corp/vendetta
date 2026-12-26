@@ -197,11 +197,13 @@ fn pair_with<'a>(
         );
     }
     // A reply may be held without the prompt before it.
-    let mut entries = messages.iter().filter(|message| message.history);
-    overlap.joined = entries.any(|message| {
+    let entries = messages.iter().filter(|message| message.history);
+    let settled = entries.filter(|message| {
         listed(&message.id)
             || message.from == Sender::Owner && overlap.held.contains(message.id.as_str())
     });
+    overlap.settled = settled.map(|message| message.id.as_str()).collect();
+    overlap.joined = !overlap.settled.is_empty();
 }
 
 /// Where among `known` the chat's `messages` begin: where most of the first of them follow in
@@ -240,6 +242,8 @@ fn start(known: &[String], messages: &[&wire::Message], goes_on: bool) -> Option
 #[derive(Debug, Default)]
 pub(crate) struct Overlap<'a> {
     held: HashSet<&'a str>,
+    /// Of those, the ones nothing before is missing of.
+    settled: HashSet<&'a str>,
     texts: HashSet<&'a str>,
     any: bool,
     /// It says which messages it holds, not their texts alone.
@@ -256,6 +260,14 @@ impl Overlap<'_> {
 
     pub(crate) fn holds(&self, message: &wire::Message) -> bool {
         self.has(&message.id)
+    }
+
+    /// Whether one of `messages` is held, and with it all before it.
+    pub(crate) fn settles<'m>(
+        &self,
+        mut messages: impl Iterator<Item = &'m wire::Message>,
+    ) -> bool {
+        messages.any(|message| self.settled.contains(message.id.as_str()))
     }
 
     pub(crate) fn has(&self, id: &str) -> bool {
