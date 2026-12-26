@@ -123,6 +123,13 @@ impl State {
         });
     }
 
+    /// Whether a prompt of conversation `key` is held and its loss unreported.
+    pub(super) fn holds_input(&self, key: &str) -> bool {
+        self.held_inputs
+            .iter()
+            .any(|receipt| receipt.conversation_key == key && !receipt.recovery_notified)
+    }
+
     /// Inactivity stops and held prompts naming no topic of theirs, as
     /// validation requires; each is logged.
     pub(super) fn drop_orphan_idle_records(&mut self) {
@@ -870,6 +877,7 @@ impl Router {
             }
             let destination = receipt.destination.clone();
             let count = receipt.sequences.len();
+            self.recovered.push(destination.clone());
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
             self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;

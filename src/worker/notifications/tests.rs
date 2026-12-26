@@ -407,9 +407,10 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
         me,
         &vendetta_agents::agents::discovery::process_start(me),
     );
-    let kept = || Running {
+    let kept = || Kept {
         saved_ms: now_ms - 2_000,
         processes: vec!["a".into(), alive.clone()],
+        ..Kept::default()
     };
     let mut transitions = Transitions::resumed(Some(kept()), now_ms);
     // Its first listing misses an agent whose process still runs, as before
@@ -444,7 +445,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     assert_eq!(told, expected, "b was no turn the last worker saw");
     // A list kept long ago, or none, leaves the first listing a baseline.
     for kept in [
-        Some(Running {
+        Some(Kept {
             saved_ms: now_ms - RUNNING_FRESH_MS - 1,
             ..kept()
         }),
@@ -1211,6 +1212,115 @@ fn a_reload_applies_a_valid_file_keeps_the_last_good_one_and_asks_a_restart_for_
     assert_eq!((count("one"), count("two")), (4, 1));
 }
 
+/// Its `[harnesses.ID]` alone changed: a harness plugin that has not declared
+/// itself starts again at once, and any other is left be.
+#[test]
+fn a_changed_harness_table_asks_its_undeclared_plugin_again() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let runs = directory.path().join("runs");
+    let save = |arguments: &str| {
+        let mut text = format!(
+            "[harnesses.codex]\nargs = [{arguments}]\n[plugins.terminal-tmux]\nenabled = false\nsocket = \"{}\"\n",
+            directory.path().join("tmux.sock").display()
+        );
+        for name in ["harness-codex", "harness-omp"] {
+            text += &format!(
+                "[plugins.{name}]\ncommand = ['/bin/sh', '-c', 'echo $0 >> {}; cat >/dev/null', '{name}']\n",
+                runs.display()
+            );
+        }
+        fs::write(&path, text).unwrap();
+    };
+    let count = |plugin: &str| {
+        let runs = fs::read_to_string(&runs).unwrap_or_default();
+        runs.lines().filter(|line| *line == plugin).count()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    save("");
+    let mut current = crate::worker::config_reload::Loaded::read(&path).unwrap();
+    let mut supervisor = Supervisor::start(
+        &current.config.plugins,
+        &current.raw,
+        &directory.path().join("control.sock"),
+        Some(&path),
+        &vendetta_plugins::Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    // Their programs were just installed: the pass that finds them asks for both.
+    rescan(&current, &mut supervisor);
+    wait("the undeclared harnesses were not asked for", &|| {
+        count("harness-codex") == 1 && count("harness-omp") == 1
+    });
+    save("'-x'");
+    let changed = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert_eq!(changed.plugins.restarted, ["harness-codex"]);
+    wait("codex was not asked for again", &|| {
+        count("harness-codex") == 2
+    });
+    assert_eq!(count("harness-omp"), 1);
+}
+
+/// A plugin declares its harness once, as it starts: when a reload drops the declaration
+/// (its program off `PATH` for a moment) and the next wants it back, it starts again.
+#[test]
+fn a_running_plugin_whose_declaration_was_dropped_starts_again() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let runs = directory.path().join("runs");
+    fs::write(
+        &path,
+        format!(
+            "[plugins.terminal-tmux]\nenabled = false\nsocket = \"{}\"\n\
+             [plugins.harness-codex]\ncommand = ['/bin/sh', '-c', 'echo run >> {}; cat >/dev/null']\n",
+            directory.path().join("tmux.sock").display(),
+            runs.display()
+        ),
+    )
+    .unwrap();
+    let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let harnesses = vendetta_protocol_rt::state_directory().join("harnesses");
+    vendetta_protocol_rt::private_state_directory(&harnesses).unwrap();
+    let kept = serde_json::json!({"v": 1, "plugin": "harness-codex", "declaration": {
+        "id": "codex", "name": "Codex", "capabilities": [], "detect": {"names": ["codex"]},
+        "icon": {"glyph": "C", "fallback": "Codex", "color": "#123456"},
+    }});
+    fs::write(harnesses.join("codex.json"), kept.to_string()).unwrap();
+    let current = crate::worker::config_reload::Loaded::read(&path).unwrap();
+    crate::plugins::configure_harnesses(&current.config);
+    let undeclared = vendetta_agents::agents::harness_plugins::never_declared;
+    assert!(undeclared().is_empty());
+    let mut supervisor = Supervisor::start(
+        &current.config.plugins,
+        &current.raw,
+        &directory.path().join("control.sock"),
+        Some(&path),
+        &vendetta_plugins::Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    vendetta_plugins::demand("harness-codex");
+    wait("it did not start", &|| count() == 1);
+    vendetta_agents::agents::harness_plugins::configure(&harnesses, &[], &[]);
+    rescan(&current, &mut supervisor);
+    assert_eq!(undeclared(), ["harness-codex"]);
+    wait("it was not started again", &|| count() == 2);
+}
+
 /// `vendetta config reload` reaches the loop that watches the file, and its
 /// answer comes back.
 #[test]
@@ -1592,7 +1702,7 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
     transitions.observe(&at("idle", false, 1_000), start);
     transitions.observe(&at("running", false, 2_000), start);
     assert!(!router.route(told(3_000), &mut awaiting));
-    for (chat, at_ms) in awaiting.quiet_ended.drain(..) {
+    for (_, chat, at_ms) in awaiting.quiet_ended.drain(..) {
         transitions.quiet_ended(chat, start, at_ms);
     }
     // The listing shows the turn over with no quiet mark: its table was cleared.
@@ -1652,7 +1762,7 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     transitions.observe(&at("idle", 0, 1_000), start);
     transitions.observe(&at("running", 2_000, 2_000), start);
     assert!(!router.route(told(3_000, 0), &mut awaiting));
-    for (chat, at_ms) in awaiting.quiet_ended.drain(..) {
+    for (_, chat, at_ms) in awaiting.quiet_ended.drain(..) {
         transitions.quiet_ended(chat, start, at_ms);
     }
     transitions.observe(&at("idle", 2_000, 3_000), start);
@@ -1667,4 +1777,154 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
     // A quiet end that left background work running notes nothing.
     assert!(!router.route(told(9_000, 1), &mut awaiting));
     assert!(awaiting.quiet_ended.is_empty());
+}
+
+/// Agent `a`, whose turn ended at `ended`, running for `jobs` if any.
+fn left_running(jobs: Option<u64>, ended: i64) -> Vec<serde_json::Value> {
+    let state = if jobs.is_some() { "running" } else { "idle" };
+    let mut agents = listing(&[("a", state, false, "")]);
+    agents[0]["updated_ms"] = ended.into();
+    if let Some(jobs) = jobs {
+        agents[0]["background"] = serde_json::json!({"jobs": jobs, "since_ms": ended});
+    }
+    agents
+}
+
+fn owner_hears(due: &[Observed]) -> usize {
+    let told = |alert: &&Observed| alert.activity == Activity::Completed && alert.background == 0;
+    due.iter().filter(told).count()
+}
+
+#[test]
+fn a_server_that_stops_listening_for_a_while_ends_no_turn_anew() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    // Told once its server is known; long after, that rebuilds, twice.
+    let mut now = start;
+    let mut heard = Vec::new();
+    for jobs in [Some(1), None, Some(1), None, Some(1), None] {
+        now += REPEAT * 2;
+        transitions.observe(&left_running(jobs, 1_000), now);
+        heard.push(owner_hears(&transitions.due(now + HOLD)));
+    }
+    assert_eq!(heard, [0, 1, 0, 0, 0, 0]);
+    // The next worker repeats it neither, whichever it finds first.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let kept = transitions.kept(&HashSet::new(), now_ms);
+    for first in [None, Some(1)] {
+        let mut next = Transitions::resumed(Some(kept.clone()), now_ms);
+        for jobs in [first, Some(1), None] {
+            next.observe(&left_running(jobs, 1_000), now);
+            assert_eq!(owner_hears(&next.due(now + HOLD)), 0, "{first:?} {jobs:?}");
+        }
+    }
+    // Its next turn is another, though no listing showed it running.
+    transitions.observe(&left_running(Some(1), 2_000), now);
+    transitions.observe(&left_running(None, 2_000), now);
+    assert_eq!(owner_hears(&transitions.due(now + HOLD)), 1);
+    // Its work's end wakes a turn that is over, and told, within the hold.
+    now += REPEAT * 2;
+    transitions.observe(&left_running(Some(1), 2_100), now);
+    transitions.observe(&left_running(None, 2_100), now);
+    transitions.ended("a", Activity::Completed, 2_900);
+    assert_eq!(owner_hears(&transitions.due(now + HOLD)), 0);
+    // An event that told an end, quiet or not, is as good as a listing's.
+    transitions.ended("a", Activity::Completed, 3_000);
+    now += REPEAT * 2;
+    transitions.observe(&left_running(Some(1), 3_000), now);
+    transitions.observe(&left_running(None, 3_000), now);
+    assert_eq!(owner_hears(&transitions.due(now + HOLD)), 0);
+}
+
+#[test]
+fn a_restart_before_a_turns_end_is_told_loses_none_and_repeats_none() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    // The next worker's alerts for the owner and, early, for managers, as the
+    // agent's server is known at once, or its work ends later.
+    let after = |last: &Transitions, relaying: &HashSet<String>, listings: &[Option<u64>]| {
+        last.kept(relaying, now_ms).save(dir.path()).unwrap();
+        let mut next = Transitions::resumed(Kept::load(dir.path()), now_ms);
+        let mut heard = (0, 0);
+        for (jobs, at) in listings.iter().zip(1..) {
+            let now = start + REPEAT * at;
+            next.observe(&left_running(*jobs, 1_000), now);
+            let due = next.due(now + HOLD);
+            heard.0 += owner_hears(&due);
+            heard.1 += due.iter().filter(|alert| alert.background > 0).count();
+        }
+        heard
+    };
+    let none = HashSet::new();
+    let mut last = Transitions::default();
+    last.observe(&listing(&[("a", "running", false, "")]), start);
+    last.observe(&left_running(Some(1), 1_000), start);
+    assert_eq!(last.due(start + HOLD).len(), 1, "its managers' early word");
+    // Its verdict saved, or its job over, before the last worker's listing said so.
+    assert_eq!(after(&last, &none, &[None]), (1, 0));
+    assert_eq!(after(&last, &none, &[Some(1), None]), (1, 0));
+    // That early word still held in the relay is given again.
+    let relaying = HashSet::from(["a".to_owned()]);
+    assert_eq!(after(&last, &relaying, &[Some(1), None]), (1, 1));
+    // Within the hold.
+    last.observe(&left_running(None, 1_000), start + HOLD);
+    assert_eq!(after(&last, &none, &[None]), (1, 0));
+    assert_eq!(owner_hears(&last.due(start + HOLD * 2)), 1);
+    // Told: never again. In the relay's window, no manager took it yet.
+    assert_eq!(after(&last, &none, &[None, Some(1), None]), (0, 0));
+    assert_eq!(after(&last, &relaying, &[None, Some(1), None]), (1, 0));
+}
+
+#[test]
+fn a_turn_that_ends_after_the_clock_was_set_back_is_told() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let hour = 60 * 60 * 1000;
+    // Told an hour from now, as the clock then said.
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    transitions.observe(&left_running(None, now_ms + hour), start);
+    assert_eq!(owner_hears(&transitions.due(start + HOLD)), 1);
+    let kept = transitions.kept(&HashSet::new(), now_ms);
+    let next = Transitions::resumed(Some(kept), now_ms);
+    for mut transitions in [transitions, next] {
+        let mut now = start;
+        // That end is still told; the next one, dated before it, is news, once.
+        for (ended, heard) in [(now_ms + hour, 0), (now_ms, 1), (now_ms, 0)] {
+            now += REPEAT * 2;
+            transitions.observe(&left_running(Some(1), ended), now);
+            transitions.observe(&left_running(None, ended), now);
+            assert_eq!(owner_hears(&transitions.due(now + HOLD)), heard, "{ended}");
+        }
+    }
+}
+
+#[test]
+fn a_restart_repeats_no_event_its_hook_told_though_the_listing_dates_it_later() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let next = |state: &str, relaying: &[&str], listed_ms: i64| {
+        let mut last = Transitions::default();
+        last.observe(&listing(&[("a", "running", false, "")]), start);
+        // Its hook's event alerts at once; the listing's waits for the hold.
+        last.alerted(Some(held_by("conversation-a")), start, 10_000);
+        let mut shown = listing(&[("a", state, false, "")]);
+        shown[0]["updated_ms"] = listed_ms.into();
+        last.observe(&shown, start);
+        let relaying = relaying.iter().map(|process| process.to_string()).collect();
+        let mut next = Transitions::resumed(Some(last.kept(&relaying, now_ms)), now_ms);
+        next.observe(&shown, start);
+        next.due(start + HOLD).len()
+    };
+    for state in ["idle", "approval"] {
+        assert_eq!(next(state, &[], 10_040), 0, "{state}");
+        assert_eq!(next(state, &[], 15_000), 1, "another {state}");
+        assert_eq!(next(state, &["a"], 10_040), 1, "its managers wait: {state}");
+    }
 }

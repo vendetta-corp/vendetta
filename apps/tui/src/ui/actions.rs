@@ -1,9 +1,10 @@
 //! Opening targets, overview integration, schedule/task launchers, and sandbox/history actions.
 use super::{
-    App, Focus, Mark, Mode, PAST_SCHEDULES, Row, clean, live_unplaced, open_project, planned,
-    restore, resume_shared, sandbox_deletion,
+    App, ENDED_ROW, Focus, Mark, Mode, PAST_SCHEDULES, Row, clean, live_unplaced, open_project,
+    planned, restore, resume_shared, sandbox_deletion,
 };
 use crate::keys::Action;
+use crate::project_file_ui::FileShown as _;
 use crate::terminal::{TerminalRef, Terminals};
 use vendetta_protocol::State;
 use vendetta_protocol::deletion::Kind;
@@ -17,6 +18,17 @@ impl App {
         }
         if let Some(refusal) = self.share_refusal(Action::Confirm) {
             self.error = refusal;
+            return None;
+        }
+        // An ended chat the history no longer holds: its chat, where a
+        // message resumes one that can still continue.
+        if self.focus == Focus::Tree
+            && self
+                .rows
+                .get(self.selected)
+                .is_some_and(|row| row.key.starts_with(ENDED_ROW))
+        {
+            self.open_agent_chat();
             return None;
         }
         // A sandbox project has no session here to open until an agent
@@ -76,13 +88,13 @@ impl App {
             return None;
         }
         if self.focus == Focus::Tree
-            && let Some(folder) = self.rows.get(self.selected).and_then(|row| {
+            && let Some(place) = self.rows.get(self.selected).and_then(|row| {
                 row.key
                     .strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX)
             })
         {
             self.help_scroll = 0;
-            self.mode = Mode::FileInfo(folder.to_owned());
+            self.mode = Mode::FileInfo(place.to_owned());
             return None;
         }
         if self.focus == Focus::Tree
@@ -130,7 +142,7 @@ impl App {
             if let Some(target) = row.target(&self.panes) {
                 return Some(target);
             }
-            let entry = self
+            let Some(entry) = self
                 .history
                 .iter()
                 .find(|entry| entry.project == row.label)
@@ -160,7 +172,15 @@ impl App {
                         tab: String::new(),
                         background: Vec::new(),
                     })
-                })?;
+                })
+            else {
+                // One only the apps' ended chats hold has no folder known.
+                self.error = format!(
+                    "{} has no session or folder here; open a row beneath it.",
+                    clean(&row.label)
+                );
+                return None;
+            };
             open_project(terminals.socket(), entry)
         } else {
             return self.selected_target();
@@ -490,18 +510,18 @@ impl App {
             .find(|file| {
                 file.project == name && (file.state != "trusted" || !file.pending.is_empty())
             })
-            .map(|file| file.folder.clone());
+            .map(|file| file.place());
         let key = match &waiting {
-            Some(folder) => crate::project_file_ui::file_row_key(folder),
+            Some(place) => crate::project_file_ui::file_row_key(place),
             None => project,
         };
         if let Some(row) = self.rows.iter().position(|row| row.key == key) {
             self.selected = row;
             self.keep_visible();
         }
-        if let Some(folder) = waiting {
+        if let Some(place) = waiting {
             self.help_scroll = 0;
-            self.mode = Mode::FileInfo(folder);
+            self.mode = Mode::FileInfo(place);
         }
     }
 

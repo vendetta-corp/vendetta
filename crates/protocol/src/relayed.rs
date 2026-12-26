@@ -64,8 +64,9 @@ pub struct HistoryEntry {
 }
 
 pub use vendetta_app_wire::{
-    DETAIL_INPUT_BYTES, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK, EditFile, EditStatus,
-    LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail, ToolStatus,
+    DETAIL_INPUT_BYTES, DETAIL_INPUT_FIELDS, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK,
+    EditFile, EditStatus, FieldStyle, LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail,
+    ToolField, ToolStatus,
 };
 
 /// What became of a prompt after its settlement, as the helper saw it.

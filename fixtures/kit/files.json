@@ -330,7 +330,10 @@
      }
     ],
     "state": "untrusted",
-    "trusted": false
+    "trusted": false,
+    "workflows": [
+     "review-rules"
+    ]
    },
    "need": "trust",
    "needsOwner": true,
@@ -370,7 +373,8 @@
     "Schedule s: cron */15 * * * * (Europe/Athens) · new agent each run · codex · in /p/x",
     "Schedule o: once at 2026-11-14T09:00:00Z · same agent each run · codex",
     "Schedule d: run by hand or webhook · prompts lead",
-    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
+    "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp",
+    "Workflow review-rules: applies to its agents"
    ]
   },
   {

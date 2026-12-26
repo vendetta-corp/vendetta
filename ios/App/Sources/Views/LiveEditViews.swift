@@ -36,7 +36,7 @@ struct LiveEditCards: View {
                         if row.id != rows.first?.id { Hairline() }
                         LiveEditCard(file: row.file, status: row.status, digits: digits, open: turned.contains(row.id) != all) {
                             Haptics.select()
-                            scroll?.openFile?(row.file.path)
+                            scroll?.openFile?(EditedFile(file: row.file, status: row.status))
                         } toggle: {
                             Haptics.select()
                             scroll?.holdPlace(in: rowID)
@@ -77,7 +77,6 @@ struct LiveEditCard: View {
     let open: Bool
     let show: () -> Void
     let toggle: () -> Void
-    private let scale = CodeScale()
 
     private var name: String { FileChange.name(file.path) }
 
@@ -85,11 +84,7 @@ struct LiveEditCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button(action: show) {
-                    FileChange(
-                        path: file.path, added: Int(file.added), removed: Int(file.removed), dimmed: status == .failed,
-                        note: status == .pending ? ("Writing", Quiet.ink2) : status == .failed ? ("Failed", Quiet.alarmInk) : nil,
-                        digits: digits
-                    )
+                    EditedFile(file: file, status: status).line(digits: digits)
                     .padding(.leading, 12)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -113,32 +108,7 @@ struct LiveEditCard: View {
             }
             if open {
                 Hairline()
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(Self.lines(file.lines).enumerated()), id: \.offset) { _, line in
-                        switch line {
-                        case .hunk(let heading):
-                            Text(heading.isEmpty ? "⋯" : heading)
-                                .font(scale.font)
-                                .foregroundStyle(Quiet.muted)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(lineTint(nil), in: Rectangle())
-                        case .line(let line):
-                            Code(line: line)
-                                .padding(.leading, 12)
-                                .background(lineTint(line.op), in: Rectangle())
-                        }
-                    }
-                    if file.truncated == true {
-                        Text(file.new_file == true ? "Start of the new file" : "Start of the change")
-                            .font(Quiet.Fonts.meta)
-                            .foregroundStyle(Quiet.muted)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                    }
-                }
+                LiveEditLines(file: file)
             }
         }
         .accessibilityElement(children: .contain)
@@ -159,6 +129,55 @@ struct LiveEditCard: View {
             case "+": return .line(HunkLine(index: index, op: .added, text: rest))
             case "-": return .line(HunkLine(index: index, op: .removed, text: rest))
             default: return .line(HunkLine(index: index, op: .context, text: rest))
+            }
+        }
+    }
+}
+
+/// A file as an edit card holds it: its counts and changed lines, which the chat has
+/// whether or not the diff plugin does.
+struct EditedFile {
+    var file: WireEditFile
+    var status: WireEditStatus
+
+    func line(digits: LinesChanged.Digits = .init(), weight: Font.Weight = .regular) -> FileChange {
+        FileChange(
+            path: file.path, added: Int(file.added), removed: Int(file.removed), dimmed: status == .failed,
+            note: status == .pending ? ("Writing", Quiet.ink2) : status == .failed ? ("Failed", Quiet.alarmInk) : nil,
+            digits: digits, weight: weight)
+    }
+}
+
+/// An edit's changed lines.
+struct LiveEditLines: View {
+    let file: WireEditFile
+    private let scale = CodeScale()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(LiveEditCard.lines(file.lines).enumerated()), id: \.offset) { _, line in
+                switch line {
+                case .hunk(let heading):
+                    Text(heading.isEmpty ? "⋯" : heading)
+                        .font(scale.font)
+                        .foregroundStyle(Quiet.muted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(lineTint(nil), in: Rectangle())
+                case .line(let line):
+                    Code(line: line)
+                        .padding(.leading, 12)
+                        .background(lineTint(line.op), in: Rectangle())
+                }
+            }
+            if file.truncated == true {
+                Text(file.new_file == true ? "Start of the new file" : "Start of the change")
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
             }
         }
     }

@@ -394,7 +394,7 @@ pub fn carry_out_told(
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
-/// `processes`: their teams, mutes, order, pins, creation times, notes, grants, keeps, declarations, and pictures.
+/// `processes`: their teams, mutes, order, pins, creation times, early keys, notes, grants, keeps, declarations, and pictures.
 fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
     let changed = crate::agents::teams::update(|teams| {
@@ -420,6 +420,7 @@ fn forget(gone: &[String], processes: &[String]) {
             gone.iter().chain(processes).any(|deleted| deleted == key)
         }))
     });
+    let _ = crate::agents::early_keys::forget(gone);
     let _ = crate::agents::pins::update(|pins| {
         pins.forget(|key| gone.iter().chain(processes).any(|deleted| deleted == key));
         Ok(())

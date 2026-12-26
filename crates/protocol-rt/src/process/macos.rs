@@ -178,6 +178,8 @@ pub fn started_ms(start: &str) -> Option<i64> {
     start.parse::<i64>().ok().map(|micros| micros / 1000)
 }
 
+/// `SSTOP` from `<sys/proc.h>`.
+const STOPPED: u32 = 4;
 /// `SZOMB` from `<sys/proc.h>`.
 const ZOMBIE: u32 = 5;
 /// `PROC_FLAG_INEXIT` from `<sys/proc_info.h>`: exiting, its memory and files
@@ -219,6 +221,11 @@ pub fn running_start(pid: u32) -> Option<String> {
 
 pub fn zombie(pid: u32) -> bool {
     ended(pid) == Some(true)
+}
+
+/// Stopped by a signal, as Ctrl+Z does, until it is continued.
+pub fn suspended(pid: u32) -> bool {
+    bsd(pid).is_some_and(|info| info.pbi_status == STOPPED)
 }
 
 /// A process without a controlling terminal has `NODEV` as its terminal.

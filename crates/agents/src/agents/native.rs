@@ -84,17 +84,21 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
         let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
         let helper: u32 = helper.parse()?;
         ensure!(!helper_start.is_empty(), "Missing helper lifetime");
-        if process_start(helper) == helper_start {
-            verify_helper(id, helper, hook.pid, &hook.process_start)?;
+        let runs = || process_start(helper) == helper_start;
+        let verified = verify_helper(id, helper, hook.pid, &hook.process_start);
+        if !(verified.is_ok() && runs()) {
+            // One that ends keeps its start until its root reaps it, but no
+            // program; one that runs and is no helper of the root is refused.
             ensure!(
-                process_start(helper) == helper_start,
-                "Helper lifetime changed"
+                !runs() || vendetta_protocol_rt::process::executable(helper).is_none(),
+                "Not the root's helper"
             );
-        } else {
+            // Replaced, it writes its last record as it ends, so `hook` may be
+            // the one before.
             let now = chrono::Utc::now().timestamp_millis();
             ensure!(
                 NativeRecord::read(path).is_some_and(|record| {
-                    record.hook.heartbeat_ms == hook.heartbeat_ms && record.handing_over(now)
+                    record.hook.heartbeat_ms >= hook.heartbeat_ms && record.handing_over(now)
                 }),
                 "Stale helper lifetime"
             );

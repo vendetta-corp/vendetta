@@ -133,6 +133,10 @@ pub struct Agent {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -239,6 +243,14 @@ pub struct AgentInfo {
     /// Its conversation, by which teams name it.
     #[serde(default)]
     pub conversation_key: String,
+    /// The process keys its conversation was listed by before it had a
+    /// session, oldest first: links made then name it by one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first, or may name either
+    /// of two: links by it don't open this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub process_key_spent: bool,
     /// It manages a team.
     #[serde(default)]
     pub manager: bool,
@@ -325,6 +337,10 @@ pub struct AgentInfo {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its next prompt runs with last changed, as its
+    /// harness says: `agent_info` names them, read again when this moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<i64>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
@@ -380,6 +396,13 @@ fn unknown_is_managed() -> bool {
 pub struct Declared {
     /// The project folder.
     pub folder: String,
+    /// The worker that runs the file, as `project_files` names it.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worker: Option<String>,
     /// Its id in the file.
     pub id: String,
     #[serde(default, deserialize_with = "crate::rpc::lenient")]

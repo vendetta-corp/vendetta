@@ -24,6 +24,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     });
     let now = chrono::Utc::now().timestamp_millis();
     assert!(refresh_from(dir.path(), &[], &[found], 10, now).is_empty());
@@ -77,6 +78,7 @@ fn agents_outside_tmux_are_live_history_entries() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     });
     let entries = refresh_from(dir.path(), &[], &[found], 10, 2);
     assert_eq!(entries.len(), 1);
@@ -228,6 +230,7 @@ fn pane(dir: &Path, old: &Entry, provider: &str, title: &str) -> Pane {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }],
     }
 }
@@ -535,6 +538,68 @@ fn an_exited_process_that_never_recorded_a_conversation_is_none() {
     let mut other = unnamed.clone();
     other.provider = vendetta_layers_testing::STRICT.into();
     assert!(other.recover_title());
+}
+
+#[test]
+fn a_conversation_no_record_or_file_holds_was_never_saved() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let strict = vendetta_layers_testing::STRICT;
+    let id = "0f6c2a9e-5b1d-4c7e-9a43-2d8e6b1f7c05";
+    let mut observed = entry();
+    observed.provider = strict.into();
+    observed.session_id = id.into();
+    observed.session_file = String::new();
+    append(dir.path(), "observed", &observed).unwrap();
+    // The harness's folder, and the one a running agent's environment names.
+    let own = vendetta_protocol_rt::dirs::of_test_process("home").join(".fixture/sessions");
+    fs::create_dir_all(&own).unwrap();
+    let mut agent = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "agents::discovery::tests::idle_until_killed",
+            "--ignored",
+        ])
+        .env("VENDETTA_TEST_IDLE", "1")
+        .env("FIXTURE_AGENT_DIR", dir.path().join("agent"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = agent.id();
+    // Just after spawn returns, its environment can still read as empty.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while vendetta_protocol_rt::process::environment(pid).is_none_or(|read| read.is_empty()) {
+        assert!(std::time::Instant::now() < deadline, "the child never ran");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let never = || never_saved_in(dir.path(), strict, id, pid);
+    assert!(!never(), "a folder that can't be read proves nothing");
+    let sessions = dir.path().join("agent/sessions/project");
+    fs::create_dir_all(&sessions).unwrap();
+    assert!(never());
+    // A transcript no header check would take, as one only just begun, in
+    // either folder.
+    for folder in [&sessions, &own] {
+        let saved = folder.join(format!("1_{id}.jsonl"));
+        fs::write(&saved, "{").unwrap();
+        assert!(!never(), "{saved:?}");
+        fs::remove_file(saved).unwrap();
+    }
+    assert!(never());
+    // Only a harness whose transcript a resume needs proves it.
+    assert!(!never_saved_in(dir.path(), "fixture", id, pid));
+    assert!(!never_saved_in(dir.path(), strict, "", pid));
+    // A link to nowhere may hide it.
+    let link = sessions.join("moved");
+    std::os::unix::fs::symlink(dir.path().join("away"), &link).unwrap();
+    assert!(!never());
+    fs::remove_file(link).unwrap();
+    observed.session_file = "/transcripts/said.jsonl".into();
+    observed.updated_ms += 1;
+    append(dir.path(), "observed", &observed).unwrap();
+    assert!(!never());
+    let _ = agent.kill();
+    let _ = agent.wait();
 }
 
 #[test]
@@ -1048,6 +1113,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }],
     };
     let observed = live_entries(std::slice::from_ref(&pane), &[]);
@@ -1279,6 +1345,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
             background: None,
             turn_started_ms: None,
             permission_mode: None,
+            choice_ms: None,
         }],
     };
     let mut resumed = live_entries(&[pane], &[]).remove(0);
@@ -1319,6 +1386,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         background_since_ms: None,
         policy_wait: false,
         permission_mode: None,
+        choice_ms: None,
         turn: None,
         unseen: None,
         model_moved: None,
@@ -1378,6 +1446,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         background_since_ms: None,
         policy_wait: false,
         permission_mode: None,
+        choice_ms: None,
         turn: None,
         unseen: None,
         model_moved: None,

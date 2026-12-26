@@ -311,7 +311,7 @@ struct DeclaredAgentRow: View {
     var team: TeamFold? = nil
 
     var body: some View {
-        let file = model.projectFiles.files.first { $0.folder == topic.declared?.folder }
+        let file = model.projectFiles.files.first { $0.declares(topic.declared) }
         let agent = model.projectFiles.agent(topic.declared)
         let pending = file?.pending.first { $0.kind == "agent" && $0.id == agent?.id }
         HStack(spacing: Quiet.Metrics.iconGap) {
@@ -328,8 +328,8 @@ struct DeclaredAgentRow: View {
             }
             Spacer(minLength: 4)
             if let file, let agent, agent.startable {
-                let busy = model.projectBusy.contains(file.folder + "#" + agent.id)
-                Button("Start") { Task { await model.startDeclared(folder: file.folder, id: agent.id) } }
+                let busy = model.projectBusy.contains(file.id + "#" + agent.id)
+                Button("Start") { Task { await model.startDeclared(agent, in: file) } }
                     .buttonStyle(QuietButtonStyle()).disabled(busy)
                     .accessibilityIdentifier("declared-start-\(agent.id)")
             } else if let file, let pending {
@@ -376,7 +376,7 @@ struct ApproveButton: View {
     var body: some View {
         Button("Approve") { confirming = true }
             .buttonStyle(QuietButtonStyle())
-            .disabled(model.projectBusy.contains(file.folder + "#" + item.kind + ":" + item.id))
+            .disabled(model.projectBusy.contains(file.id + "#" + item.kind + ":" + item.id))
             .accessibilityIdentifier("approve-\(item.kind)-\(item.id)")
             .confirmationDialog(
                 "Approve \(file.label(item))?", isPresented: $confirming, titleVisibility: .visible
@@ -385,7 +385,7 @@ struct ApproveButton: View {
                 Button("Approve") { Task { await model.approve(item, in: file) } }
             } message: {
                 Text(
-                    (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
+                    file.runsOn + (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
                         + (item.kind == "agent" ? "It starts now and always runs."
                             : item.kind == "workflow" ? "Its text reaches the project's agents from their next turn."
                             : "It runs on its schedule from now on."))
@@ -396,7 +396,7 @@ struct ApproveButton: View {
 /// A project's vendetta.toml in one row, with what it waits for at the end. It opens the file's details.
 struct ProjectFileRow: View {
     var file: ProjectFile
-    /// Names its folder, where a project has several files.
+    /// Names its place, where a project has several files.
     var folder: Bool
     var rule = true
     @State private var info = false
@@ -409,7 +409,7 @@ struct ProjectFileRow: View {
             IconRow("vendetta.toml", symbol: "doc.text", rule: rule, file: true, under: stacks ? said : nil) {
                 HStack(spacing: 8) {
                     if folder, !stacks {
-                        Text(ProjectPlace.shortPath(file.folder))
+                        Text(place)
                             .font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.head)
                     }
                     if let (words, ink) = waits, !stacks {
@@ -423,11 +423,14 @@ struct ProjectFileRow: View {
         .accessibilityHint("Shows what the file declares")
         .accessibilityIdentifier("project-file")
         .listRowInsets(TopicRow.insets)
-        .sheet(isPresented: $info) { ProjectFileInfo(folder: file.folder) }
+        .sheet(isPresented: $info) { ProjectFileInfo(id: file.id, folder: file.folder) }
     }
 
+    /// Its folder, on its worker in a fleet.
+    private var place: String { ProjectPlace.shortPath(file.folder) + (file.worker.map { " on \($0)" } ?? "") }
+
     private var said: Text? {
-        let place = folder ? Text(verbatim: ProjectPlace.shortPath(file.folder)).foregroundStyle(Quiet.muted) : nil
+        let place = folder ? Text(verbatim: place).foregroundStyle(Quiet.muted) : nil
         let waits = waits.map { Text(verbatim: $0.0).fontWeight(.medium).foregroundStyle($0.1) }
         guard let place, let waits else { return place ?? waits }
         return place + Text(verbatim: " · ").foregroundStyle(Quiet.faint) + waits
@@ -454,13 +457,13 @@ struct TrustDialogs: ViewModifier {
                 Button("Trust") { Task { await model.trust(file) } }
             } message: {
                 Text(
-                    (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
+                    file.runsOn + (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
                         + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
             }
             .confirmationDialog("Stop trusting \(file.project)'s vendetta.toml?", isPresented: $untrusting, titleVisibility: .visible) {
                 Button("Untrust", role: .destructive) { Task { await model.trust(file, false) } }
             } message: {
-                Text("Its agents keep running as ordinary agents, and its schedules are removed.")
+                Text(file.runsOn + "Its agents keep running as ordinary agents, and its schedules are removed.")
             }
     }
 }
@@ -470,6 +473,7 @@ struct TrustDialogs: ViewModifier {
 struct ProjectFileInfo: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var id: ProjectFile.ID
     var folder: String
     @State private var trusting = false
     @State private var untrusting = false
@@ -477,7 +481,7 @@ struct ProjectFileInfo: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let file = model.projectFiles.files.first(where: { $0.folder == folder }) {
+                if let file = model.projectFiles.files.first(where: { $0.id == id }) {
                     content(file)
                         .safeAreaInset(edge: .bottom, spacing: 0) { decision(file) }
                         .modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
@@ -501,7 +505,7 @@ struct ProjectFileInfo: View {
                 Text(file.canTrust ? "Trust" : "Untrust").frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(QuietButtonStyle(primary: file.canTrust))
-            .disabled(model.projectBusy.contains(file.folder))
+            .disabled(model.projectBusy.contains(file.id))
             .accessibilityIdentifier(file.canTrust ? "file-info-trust" : "file-info-untrust")
             .padding(.horizontal, Quiet.Metrics.side)
             .padding(.vertical, 12)
@@ -547,6 +551,7 @@ struct ProjectFileInfo: View {
                 RuledTable {
                     RuledRow("Project", file.project)
                     RuledRow("Folder", ProjectPlace.shortPath(file.folder), mono: true)
+                    if let worker = file.worker { RuledRow("Worker", worker) }
                     RuledRow(label: "State", divider: false) {
                         Text(file.stateLine).foregroundStyle(file.error != nil ? Quiet.alarmInk : Quiet.ink)
                     }
@@ -681,11 +686,12 @@ struct ProjectSettingsSheet: View {
                     }
                     .padding(.vertical, 4)
                 }
-                if !project.places.isEmpty {
+                let defaults = project.placeViews.filter(\.canBeDefault)
+                if !defaults.isEmpty {
                     Section {
-                        ForEach(project.places, id: \.place) { option in
+                        ForEach(defaults, id: \.place) { option in
                             PlaceRow(
-                                view: project.view(option), isDefault: option.place == project.defaultPlace,
+                                view: option, runs: project.runs, isDefault: option.place == project.defaultPlace,
                                 chosen: option.place == place
                             ) {
                                 place = option.place

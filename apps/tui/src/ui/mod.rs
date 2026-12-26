@@ -212,6 +212,9 @@ struct App {
     teams: Teams,
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
+    /// What a decision about a project file, or a declared agent's start, did
+    /// arrives here.
+    file_change: Option<mpsc::Receiver<Result<String, String>>>,
     /// A mute's outcome arrives here.
     muting: Option<mpsc::Receiver<MarkOutcome>>,
     /// A keep's outcome arrives here.
@@ -269,6 +272,8 @@ struct App {
     server: String,
     history: Vec<vendetta_protocol::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
+    /// Their conversations, which the apps may still list as ended.
+    deleted_chats: HashSet<String>,
     history_rows: Vec<usize>,
     /// The agent of each row in `history_rows`, by which a rebuild finds the
     /// selected one again.
@@ -289,7 +294,7 @@ struct App {
     offset: usize,
     height: usize,
     expanded: HashMap<String, bool>,
-    /// Each project file's row the owner opened or folded, by folder; the
+    /// Each project file's row the owner opened or folded, by its place; the
     /// rest open while their file needs the owner.
     file_open: HashMap<String, bool>,
     /// `file_open` changed since it was saved.
@@ -375,6 +380,7 @@ impl App {
             restarting: None,
             teams: Teams::default(),
             team_change: None,
+            file_change: None,
             muting: None,
             keeping: None,
             pinning: None,
@@ -407,6 +413,7 @@ impl App {
             server: String::new(),
             history: vec![],
             deleted_history: HashSet::new(),
+            deleted_chats: HashSet::new(),
             history_rows: vec![],
             history_listed: false,
             history_keys: Vec::new(),
@@ -719,8 +726,8 @@ impl App {
     }
 
     /// Where the agent or conversation `pid` runs (#381), as the apps name it:
-    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
-    /// host's own agent off a coordinator.
+    /// `(short, full)`, as `arch/home` and `arch · sandbox home`, a run's mark
+    /// before its name; none for a host's own agent off a coordinator.
     fn place_of(&self, pid: u32) -> Option<(String, String)> {
         let (worker, sandbox) = match self.sandbox(pid) {
             Some(agent) => (
@@ -731,6 +738,13 @@ impl App {
                 Some(agent.name.clone()).filter(|name| !name.is_empty()),
             ),
             None => (self.teams.own_worker.clone(), None),
+        };
+        let mark = worker
+            .as_ref()
+            .and_then(|name| self.icons.glyph(&self.teams.run_workers.get(name)?.glyph));
+        let worker = match mark {
+            Some(glyph) => worker.map(|name| format!("{glyph} {name}")),
+            None => worker,
         };
         let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
         Some((short, vendetta_kit::place::full(worker, sandbox)?))
@@ -848,6 +862,10 @@ impl App {
             teams
                 .sandboxes_read
                 .then_some(teams.sandbox_projects.as_slice()),
+            (
+                crate::launch_ui::run_words(&teams.runs),
+                teams.run_worker_names(),
+            ),
         );
     }
 
@@ -1037,7 +1055,7 @@ impl App {
         }
         counts[STATES.len()] = self
             .beneath(project)
-            .filter(|i| self.rows[*i].archive.is_some())
+            .filter(|i| self.rows[*i].archive.is_some() || self.rows[*i].key.starts_with(ENDED_ROW))
             .count();
         counts
     }
@@ -1225,6 +1243,7 @@ pub(in crate::ui) use lifecycle::{
     project_key, restore, resume_shared, sandbox_deletion, sandbox_entries_exited, target_name,
     topic_kind,
 };
+pub(in crate::ui) use rebuild::ENDED_ROW;
 pub(in crate::ui) use teams::{
     Mark, MarkOutcome, TeamAgent, TeamOutcome, Teams, chooser_choices, file_actions,
 };

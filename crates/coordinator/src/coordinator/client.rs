@@ -35,9 +35,22 @@ pub fn target(path: &Path) -> Option<(String, Enrollment)> {
 
 pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// Opens `url`'s worker endpoint: resolving, connecting, and the TLS and
-/// WebSocket handshakes each end within `timeout`.
+/// Opens `url`'s worker endpoint: resolving, connecting to the first of the
+/// name's addresses that answers, and the TLS and WebSocket handshakes all end
+/// within `timeout`.
 pub fn dial(url: &str, timeout: Duration) -> Result<Socket> {
+    dial_with(url, timeout, |host, port| {
+        Ok((host, port).to_socket_addrs()?.collect())
+    })
+}
+
+/// [`dial`], with `lookup` giving a host's addresses in the order to try them.
+fn dial_with(
+    url: &str,
+    timeout: Duration,
+    lookup: impl FnOnce(&str, u16) -> std::io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> Result<Socket> {
+    let deadline = Instant::now() + timeout;
     let endpoint = endpoint(url)?;
     let uri: tungstenite::http::Uri = endpoint.parse()?;
     let host = uri.host().context("No host")?;
@@ -48,18 +61,16 @@ pub fn dial(url: &str, timeout: Duration) -> Result<Socket> {
         } else {
             80
         });
-    let address = resolve(host, port, timeout)?;
-    let stream = TcpStream::connect_timeout(&address, timeout)
-        .with_context(|| {
-            format!("No coordinator answers at {host}:{port}: check the URL, and that `vendetta coordinator run` runs there")
-        })?;
+    let addresses = resolve(host, port, timeout, lookup)?;
+    let stream = connect(host, port, &addresses, deadline)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     stream.set_nodelay(true)?;
     // A socket timeout restarts on every byte: a peer trickling its
-    // handshake is cut off once the whole of it has taken `timeout`.
+    // handshake is cut off at the deadline.
     let shut = stream.try_clone()?;
-    let cut = vendetta_protocol_rt::bounded::CutOff::after(timeout, move || {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let cut = vendetta_protocol_rt::bounded::CutOff::after(left, move || {
         let _ = shut.shutdown(std::net::Shutdown::Both);
     })?;
     let shaken = tungstenite::client_tls_with_config(
@@ -78,21 +89,62 @@ pub fn dial(url: &str, timeout: Duration) -> Result<Socket> {
     Ok(socket)
 }
 
-/// `host:port`'s first address within `wait`: the system resolver may wait
+/// Connects to the first of `addresses` that answers by `deadline`. Each gets
+/// an even share of what is left, so one that never answers leaves the next
+/// ones their time.
+fn connect(
+    host: &str,
+    port: u16,
+    addresses: &[SocketAddr],
+    deadline: Instant,
+) -> Result<TcpStream> {
+    let mut tried = Vec::new();
+    for (index, address) in addresses.iter().enumerate() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let share = left / (addresses.len() - index) as u32;
+        // No time at all is an error of its own, which names no address.
+        match TcpStream::connect_timeout(address, share.max(Duration::from_millis(1))) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => tried.push((address, error)),
+        }
+    }
+    let advice = format!(
+        "No coordinator answers at {host}:{port}: check the URL, and that `vendetta coordinator run` runs there"
+    );
+    if tried.len() == 1 {
+        return Err(anyhow::Error::from(tried.remove(0).1).context(advice));
+    }
+    let tried: Vec<_> = (tried.iter())
+        .map(|(address, error)| format!("{address}: {error}"))
+        .collect();
+    bail!(
+        "{advice}, and that your network's rules let this machine reach one of its addresses. Tried {}",
+        tried.join("; ")
+    )
+}
+
+/// `host:port`'s addresses within `wait`: the system resolver may wait
 /// on unreachable name servers far longer. A lookup past it is left to end
 /// on its own thread.
-fn resolve(host: &str, port: u16, wait: Duration) -> Result<SocketAddr> {
+fn resolve(
+    host: &str,
+    port: u16,
+    wait: Duration,
+    lookup: impl FnOnce(&str, u16) -> std::io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> Result<Vec<SocketAddr>> {
     let (sender, answer) = mpsc::sync_channel(1);
-    let name = (host.to_owned(), port);
+    let name = host.to_owned();
     vendetta_instance::Builder::new()
         .name("coordinator resolve".into())
         .spawn(move || {
-            let _ = sender.send(name.to_socket_addrs().map(|mut found| found.next()));
+            let _ = sender.send(lookup(&name, port));
         })?;
-    match answer.recv_timeout(wait) {
-        Ok(found) => found?.with_context(|| format!("{host} has no address")),
+    let found = match answer.recv_timeout(wait) {
+        Ok(found) => found?,
         Err(_) => bail!("{host} did not resolve within {wait:?}"),
-    }
+    };
+    ensure!(!found.is_empty(), "{host} has no address");
+    Ok(found)
 }
 
 pub fn tcp(socket: &Socket) -> Result<&TcpStream> {
@@ -277,7 +329,108 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        os::fd::AsRawFd,
+    };
+
+    /// A port of loopback that refuses.
+    fn refuses() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap()
+    }
+
+    /// A port of loopback that never answers, as one a firewall drops: its
+    /// queue is full and nobody accepts. It stays so while the streams live.
+    fn silent() -> (SocketAddr, TcpListener, Vec<TcpStream>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: a listening socket this function owns; again, for a short queue.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+        let address = listener.local_addr().unwrap();
+        let mut queued = Vec::new();
+        while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+            queued.push(stream);
+        }
+        (address, listener, queued)
+    }
+
+    /// A coordinator that opens one WebSocket, and its address.
+    fn opens() -> (SocketAddr, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            tungstenite::accept(stream).unwrap();
+        });
+        (address, server)
+    }
+
+    /// Dials a name that has `addresses`.
+    fn dial_at(addresses: Vec<SocketAddr>, wait: Duration) -> Result<Socket> {
+        dial_with("https://name.example", wait, |_, _| Ok(addresses))
+    }
+
+    #[test]
+    fn a_name_is_dialed_at_each_address_until_one_connects() {
+        let (stuck, _listener, _queued) = silent();
+        for first in [refuses(), stuck] {
+            let (address, server) = opens();
+            let wait = Duration::from_secs(2);
+            let dialed = dial_with("http://name.example", wait, move |host, port| {
+                assert_eq!((host, port), ("name.example", 80));
+                Ok(vec![first, address])
+            });
+            assert!(dialed.is_ok(), "{first}: {:#}", dialed.err().unwrap());
+            assert_eq!(tcp(&dialed.unwrap()).unwrap().peer_addr().unwrap(), address);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn when_no_address_connects_the_error_names_each_within_the_deadline() {
+        let (stuck, _listener, _queued) = silent();
+        let refused = refuses();
+        let wait = Duration::from_millis(600);
+        let started = Instant::now();
+        let error = dial_at(vec![stuck, refused, stuck], wait).err().unwrap();
+        assert!(started.elapsed() < wait + Duration::from_secs(3));
+        let error = format!("{error:#}");
+        for part in [
+            "name.example:443",
+            "your network's rules",
+            &format!("{stuck}: "),
+            &format!("{refused}: Connection refused"),
+        ] {
+            assert!(error.contains(part), "no {part:?}: {error}");
+        }
+        // One address is no list.
+        let error = format!("{:#}", dial_at(vec![refused], wait).err().unwrap());
+        assert!(
+            error.contains("runs there: Connection refused") && !error.contains("Tried"),
+            "{error}"
+        );
+        let error = format!("{:#}", dial_at(vec![], wait).err().unwrap());
+        assert_eq!(error, "name.example has no address");
+    }
+
+    #[test]
+    fn the_lookup_the_connects_and_the_handshake_share_one_deadline() {
+        let (stuck, _listener, _queued) = silent();
+        // It takes the connection, and never answers the handshake.
+        let mute = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = mute.local_addr().unwrap();
+        let wait = Duration::from_secs(4);
+        let started = Instant::now();
+        let error = dial_at(vec![stuck, address], wait).err().unwrap();
+        // Two seconds went to the first address; the handshake has the other two.
+        let took = started.elapsed();
+        assert!(
+            format!("{error:#}").contains("did not open within"),
+            "{error:#}"
+        );
+        assert!(took < Duration::from_millis(5500), "{took:?}");
+    }
 
     #[test]
     fn a_coordinator_that_trickles_its_handshake_is_cut_off_by_the_deadline() {

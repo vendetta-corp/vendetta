@@ -105,7 +105,7 @@ pub fn deliver(transcript: &str, target: &WindowTarget, config: &Settings) -> Re
         command_timeout(config),
         &config.hyprctl_command,
     )?;
-    if !status.success() || output.as_slice().trim_ascii() != b"ok" {
+    if !status.success() || output.trim_ascii() != b"ok" {
         return Ok(Outcome::TargetUnavailable);
     }
     Ok(Outcome::Pasted)

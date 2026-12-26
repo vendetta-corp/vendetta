@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::secrets::{
-    AUDIT_KEPT, AuditEntry, ConfigReference, Grant, Policy, ProviderClaim, Subject,
+    AUDIT_KEPT, AuditEntry, ConfigReference, Grant, Policy, ProviderClaim, Scope, Subject,
 };
 
 const GRANTS: &str = "grants.json";
@@ -49,6 +49,9 @@ struct GrantsFile {
 pub(crate) struct Store {
     dir: PathBuf,
     pub grants: Vec<Grant>,
+    /// The once grants a read has claimed: covering nothing else, and not on disk, but
+    /// still here to be revoked, or given back when nobody gets the values.
+    claimed: Vec<String>,
     pub app: Policy,
     pub confirmed: Confirmed,
     /// The next audit entry's `seq`.
@@ -73,6 +76,7 @@ impl Store {
         Ok(Self {
             dir: dir.to_owned(),
             grants,
+            claimed: Vec::new(),
             app,
             confirmed,
             next_seq: entries.last().map_or(1, |entry| entry.seq + 1),
@@ -84,9 +88,50 @@ impl Store {
         write(
             &self.dir.join(GRANTS),
             &GrantsFile {
-                grants: self.grants.clone(),
+                grants: self.free_for(&[]).cloned().collect(),
             },
         )
+    }
+
+    /// The grants a read may use: not one another read claimed. A read that claimed its
+    /// `own` once grants already uses no other once grant.
+    pub(crate) fn free_for(&self, own: &[String]) -> impl Iterator<Item = &Grant> {
+        self.grants.iter().filter(move |grant| {
+            if own.is_empty() {
+                !self.claimed.contains(&grant.id)
+            } else {
+                grant.scope != Scope::Once || own.contains(&grant.id)
+            }
+        })
+    }
+
+    /// Claims the once grants `ids`, free now, for one read: all, or on an error none.
+    pub(crate) fn claim(&mut self, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let before = self.claimed.len();
+        self.claimed.extend_from_slice(ids);
+        self.save_grants()
+            .inspect_err(|_| self.claimed.truncate(before))
+    }
+
+    /// Whether every one of `ids`, claimed for a read, was neither revoked nor ended since.
+    pub(crate) fn still_claimed(&self, ids: &[String], now_ms: u64) -> bool {
+        ids.iter().all(|id| {
+            self.grants
+                .iter()
+                .any(|grant| grant.id == *id && grant.expires_ms.is_none_or(|end| end > now_ms))
+        })
+    }
+
+    /// The read that claimed `ids` ended: all are `used`, or as they were before.
+    pub(crate) fn unclaim(&mut self, ids: &[String], used: bool) -> Result<()> {
+        self.claimed.retain(|claimed| !ids.contains(claimed));
+        if used {
+            self.grants.retain(|grant| !ids.contains(&grant.id));
+        }
+        self.save_grants()
     }
 
     pub(crate) fn save_app(&self) -> Result<()> {
@@ -199,7 +244,8 @@ fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_bytes(path, &serde_json::to_vec_pretty(value)?)
 }
 
-/// Replaces `path` whole with a 0600 file.
+/// Replaces `path` whole with a 0600 file, on disk for good once this returns: a grant
+/// used up stays so after a power cut.
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
     let mut file = OpenOptions::new()
@@ -211,6 +257,8 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(&temporary, path)?;
+    let folder = path.parent().context("A store file has a folder")?;
+    fs::File::open(folder)?.sync_all()?;
     Ok(())
 }
 
@@ -241,6 +289,7 @@ mod tests {
             actor: Actor::Owner,
             items: Vec::new(),
             granted: None,
+            also: Vec::new(),
             scope: None,
             program: None,
             origin: None,

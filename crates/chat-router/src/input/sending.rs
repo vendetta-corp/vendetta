@@ -38,15 +38,6 @@ impl Router {
         })
     }
 
-    /// Whether the owner's message is being sent off the router's thread.
-    pub(in super::super) fn on_its_way(&self, destination: &Destination, message: &str) -> bool {
-        self.sending.iter().any(|send| {
-            send.receiver.is_some()
-                && send.update.destination == *destination
-                && send.update.message_id.as_deref() == Some(message)
-        })
-    }
-
     pub(in super::super) fn is_stop_command(&self, update: &Incoming) -> bool {
         update.callback.is_none()
             && update.voice.is_none()

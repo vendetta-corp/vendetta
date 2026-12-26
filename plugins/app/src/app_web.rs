@@ -409,6 +409,7 @@ mod tests {
             name: "desk".into(),
             os: "linux".into(),
             icon: None,
+            run: None,
             url: Some(url.into()),
             state: wire::WorkerState::Linked,
         }

@@ -198,6 +198,7 @@ extension MockSocket {
         }
         // Checklist's Claude runs an older build than a launch starts now, until restarted.
         if let build = staleBuilds[id], restarted[id] == nil, topic["state"] != "exited" { topic["stale_build"] = build }
+        if let changed = choiceMs[id], topic["state"] != "exited" { topic["choice_ms"] = .number(changed) }
         // This one asks before nothing.
         if id == "t-running" { topic["permission_mode"] = "bypassPermissions" }
         // MUX_BACKGROUND names a running chat whose turn ended twelve minutes ago with two
@@ -641,6 +642,7 @@ extension MockSocket {
     /// reply, a minute apart, ending at the mock's base.
     static func longChatMessages() -> [JSON] {
         if longShape == "turns" { return longTurns() }
+        if longShape == "links" { return linkReply() }
         return (0..<longChat).map { n in
             let ts = base - Double(longChat - n) * 60_000
             let owner = n % 4 == 0
@@ -654,8 +656,31 @@ extension MockSocket {
 
     /// The long chat's shape (`MUX_LONG_SHAPE`): "turns" makes its turns as a design
     /// chat's are, five messages each: the owner's long voice note, the agent's tool rows,
-    /// two images it read, and its Markdown reply.
+    /// two images it read, and its Markdown reply. "links" is one reply with links in its
+    /// words, over two lines, in a list and in a table.
     static let longShape = ProcessInfo.processInfo.environment["MUX_LONG_SHAPE"] ?? ""
+
+    static func linkReply() -> [JSON] {
+        let text = """
+        [Release notes](https://example.com/notes) are ready to read.
+
+        Before the build, read [what the autumn release changes for projects shared between several people](https://example.com/autumn) and reply here.
+
+        - [Checklist](https://example.com/checklist) for the release day
+        - Screenshots of each page in light and dark mode
+
+        | Run | State | Took |
+        |---|---|---|
+        | [Run 12](https://example.com/runs/12) | green | 8 min |
+        | [Run 11](https://example.com/runs/11) | red | 3 min |
+
+        Nothing else waits for you: the build starts once you reply, and the notes go out with it.
+        """
+        return [[
+            "id": .string(String(UInt64(base) * 1000)), "topic": "t-long", "from": "agent", "ts": .number(base),
+            "kind": "text", "format": "markdown", "text": .string(text),
+        ]]
+    }
 
     static func longTurns() -> [JSON] {
         let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]

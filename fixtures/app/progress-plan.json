@@ -104,7 +104,8 @@
           "title": "Lead"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "progress": {

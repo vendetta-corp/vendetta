@@ -895,6 +895,7 @@ export const INITIAL_PROJECT_FILES: J[] = [
       { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach", provider: "codex", manages: false },
     ],
     schedules: [{ id: "morning-plan", cron: "30 7 * * *", timezone: "Europe/Athens", agent: "coach", provider: "claude", reuse: false }],
+    workflows: ["review-rules"],
   },
   {
     folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted", trusted: true,

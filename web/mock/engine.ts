@@ -34,6 +34,8 @@ export function refuse(topic: string | undefined, owner: J, reason: string, afte
     emit({ type: "outcome", topic, id: owner.id, outcome: "rejected", reason });
   }, after + 150);
 }
+/** Waiting owner prompts a restart took from `messages`, which the router still follows by ID. */
+export const followed: J[] = [];
 /** Bumped by every reset, so timers of an earlier test do nothing. */
 let generation = 0;
 /** A reset's fresh start: timers of an earlier test do nothing, and the event log begins again. */
@@ -41,6 +43,7 @@ export function restartLog() {
   generation += 1;
   epoch = "mock-" + Date.now().toString(36);
   log.length = 0;
+  followed.length = 0;
   seq = 0;
   sentState.clear();
 }
@@ -168,6 +171,7 @@ export function snapshot(known: Set<string> = new Set()): J {
     topics: Object.values(topics).map(wireTopic),
     messages: sent.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(`${conversation(m)}/${key}`)))),
     ...(older.length ? { older } : {}),
+    waiting: [...messages.filter((m) => m.from === "owner" && m.receipt === "waiting"), ...followed].map(({ topic, id, receipt, cancellable }) => ({ topic, id, receipt, cancellable })),
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
     progress: Object.entries(progress).map(([topic, p]) => ({ topic, progress: p })),

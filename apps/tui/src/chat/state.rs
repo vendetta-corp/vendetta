@@ -332,7 +332,7 @@ impl ChatView {
     /// Opens the chat of an agent the switcher names, by its conversation
     /// key, and on a coordinator its worker's id: false when no chat has it yet.
     /// The chat of the conversation `key` names, when the app lists it.
-    pub(super) fn conversation_topic(&self, key: &str) -> Option<String> {
+    pub(crate) fn conversation_topic(&self, key: &str) -> Option<String> {
         self.model.topic_of(&self.names(key))
     }
 

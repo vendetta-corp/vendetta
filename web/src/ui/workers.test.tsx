@@ -45,12 +45,31 @@ test("off a fleet no chat names a worker", async () => {
   expect(all(".sidebar .place__part.is-host")).toHaveLength(0);
 });
 
-test("on a worker's pairing another worker's chat is listed and reads, but takes no input: no composer, no answers, a read-only menu", async () => {
+test("on a worker's pairing another worker's chat takes input as its own do", async () => {
+  const { user } = await openApp("#/", {
+    before: async () => {
+      await mock("/fleet?paired");
+      await mock("/on-workers?vm=t2,t3");
+    },
+  });
+  await waitFor(() => expect(host(row("Checkout copy"))).toHaveTextContent(/^vm$/));
+  expect(host(row("Checkout copy"))).not.toHaveClass("is-down");
+  await user.click(row("Checkout copy").querySelector<HTMLElement>(".row__link")!);
+  await user.type(await screen.findByRole("textbox", { name: "Message" }), "Through desk{Enter}");
+  await waitFor(() => expect(sentFrames(["send"])).toHaveLength(1));
+  // A question on vm takes its answer here too.
+  await user.click(row("Fix the HUD resize").querySelector<HTMLElement>(".row__link")!);
+  const question = await waitFor(() => document.querySelector<HTMLElement>(".question")!);
+  for (const option of within(question).getAllByRole("radio")) expect(option).toBeEnabled();
+});
+
+test("a chat of a worker that is out of reach is listed and reads, but takes no input: no composer, no answers, a read-only menu", async () => {
   const { user } = await openApp("#/", {
     width: 1280,
     height: 900,
     before: async () => {
       await mock("/fleet?paired");
+      await mock("/fleet?vm=unreachable");
       await mock("/on-workers?vm=t2,t3");
     },
   });
@@ -68,8 +87,8 @@ test("on a worker's pairing another worker's chat is listed and reads, but takes
   await user.click(row("Checkout copy").querySelector<HTMLElement>(".row__link")!);
   const column = () => within(document.querySelector<HTMLElement>(".chat__column")!);
   await waitFor(() => expect(column().getByText(/Almost yours/)).toBeInTheDocument());
-  expect(screen.getByText("vm can't be reached from here, so this chat is read-only.")).toBeInTheDocument();
-  expect(document.querySelector(".chat__column .composer")).toBeNull();
+  expect(screen.getByText(/^vm isn't linked to the coordinator\./)).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   expect(strip()).toHaveTextContent("vm is unreachable");
   expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
   expect(column().queryAllByRole("button", { name: "Reply" })).toHaveLength(0);

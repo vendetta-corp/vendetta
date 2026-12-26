@@ -311,7 +311,7 @@ final class ScreenRowTests: XCTestCase {
     /// The declared mark says why its agent is stopped unless its row does, and leaves a failed start to its warning.
     func testADeclaredMarkLeavesAFailureToItsWarning() {
         func label(_ paused: Bool, _ idle: Bool, _ failed: String?, state: Bool = true) -> String {
-            DeclaredMark.label(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed), state: state)
+            DeclaredMark.label(WireDeclared(folder: "/", worker: nil, id: "a", paused: paused, idle_stopped: idle, failed: failed), state: state)
         }
         XCTAssertEqual(label(true, false, nil, state: false), "Declared in vendetta.toml", "its row says it")
         XCTAssertEqual(label(false, false, nil), "Declared in vendetta.toml")
@@ -356,7 +356,7 @@ final class ScreenRowTests: XCTestCase {
         }
         // A chat's marks, beneath its name once they would leave it no room.
         var marked = topic
-        (marked.muted, marked.kept, marked.declared) = (true, true, WireDeclared(folder: "/", id: "a", paused: false, idle_stopped: false, failed: nil))
+        (marked.muted, marked.kept, marked.declared) = (true, true, WireDeclared(folder: "/", worker: nil, id: "a", paused: false, idle_stopped: false, failed: nil))
         var plain = marked
         (plain.muted, plain.kept, plain.declared) = (false, false, nil)
         func marks(_ size: DynamicTypeSize) -> CGFloat {

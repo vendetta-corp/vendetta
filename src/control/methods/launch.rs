@@ -274,7 +274,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let Some(provider) = vendetta_base::harnesses::id_of(&provider)
         .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
-        bail!("Unsupported provider");
+        return Err(vendetta_agents::agents::harnesses::unsupported(&provider));
     };
     ensure!(
         args.session_profile
@@ -454,6 +454,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             sandbox: None,
+            place: None,
+            run: None,
         }))?);
     }
     if args.placement == Placement::Terminal {
@@ -537,7 +539,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // The agent is the pane's process until discovery says otherwise.
     let started = control
         .terminals
-        .master_receipt(&receipt.location())
+        .launched(&receipt)
+        .inspect_err(|error| {
+            eprintln!(
+                "The process of the agent started in {} is unknown: {error:#}",
+                receipt.target
+            );
+        })
         .map(|root| {
             process_key(
                 vendetta_ui_common::process::boot_id(),
@@ -696,6 +704,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ephemeral,
         next: NEXT.into(),
         login,
+        process_error: started.as_ref().err().map(|error| format!("{error:#}")),
         process_key: started.ok(),
         conversation_key: None,
         prompted: None,

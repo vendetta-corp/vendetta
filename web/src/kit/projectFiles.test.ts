@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import declaredFixture from "../../../fixtures/kit/declared.json";
 import { setKnownHarnesses } from "./harnesses";
 import { startable } from "./models";
-import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen, searchPlaced } from "./projectFiles";
+import { type ProjectFile, agentSetup, canTrust, changedRefusal, fileKey, fileStateLine, fileView, fileWhere, filesOf, parseProjectFiles, pendingLine, placeDeclared, placeholderId, reasonText, scheduleTarget, scheduleWhen, searchPlaced } from "./projectFiles";
 import { parseStatus, targetProviders } from "./schedules";
 
 const harness = (id: string, name: string) => ({ id, name, capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true });
@@ -28,6 +28,7 @@ describe("project files", () => {
         { id: "deps", at: "2026-12-01T09:00:00+02:00", provider: "codex", reuse: true, cwd: "/home/demo/api/backend" },
         { id: "sweep", provider: "omp" },
       ],
+      workflows: ["review-rules"],
       pending: [{ kind: "agent", id: "docs", agent: { id: "docs", state: "awaiting_approval", manager: "lead", provider: "omp" } }],
     },
     { folder: "/home/demo/shop", project: "shop", state: "invalid", error: "agents.lead: unknown key `nme`" },
@@ -44,17 +45,27 @@ describe("project files", () => {
 
   it("says exactly what trusting or approving starts", () => {
     const [api] = files;
-    const [lead, docs, , qa] = api.agents;
-    expect(agentLine(lead, api.agents)).toBe("Agent Lead: claude · opus · high · manages a team");
-    expect(agentLine(qa, api.agents)).toBe("Agent QA: claude · manages a team · in Lead's team");
-    expect(agentLine(docs, api.agents)).toBe("Agent docs: omp · in Lead's team");
-    expect(api.schedules.map(scheduleLine)).toEqual([
+    expect(fileView(api)?.trust_summary).toEqual([
+      "Agent Lead: claude · opus · high · manages a team",
+      "Agent docs: omp · in Lead's team",
+      "Agent Tests: codex · in QA's team",
+      "Agent QA: claude · manages a team · in Lead's team",
+      "Agent solo: codex",
       "Schedule nightly: cron 0 3 * * * (Europe/Athens) · prompts lead",
       "Schedule deps: once at 2026-12-01T09:00:00+02:00 · same agent each run · codex · in /home/demo/api/backend",
       "Schedule sweep: run by hand or webhook · new agent each run · omp",
+      "Workflow review-rules: applies to its agents",
     ]);
     expect(pendingLine(api.pending[0], api.agents)).toBe("Agent docs: omp · in Lead's team");
-    expect(pendingLine({ kind: "schedule", id: "deps", schedule: api.schedules[1] })).toBe(scheduleLine(api.schedules[1]));
+    expect(pendingLine({ kind: "schedule", id: "deps", schedule: api.schedules[1] })).toBe("Schedule deps: once at 2026-12-01T09:00:00+02:00 · same agent each run · codex · in /home/demo/api/backend");
+  });
+
+  it("tells one folder's files on two workers apart", () => {
+    const [a, b] = ["a", "b"].map((worker) => ({ folder: "/home/demo/api", worker }));
+    expect(fileKey(a)).not.toBe(fileKey(b));
+    expect(placeholderId(a, { id: "lead" })).not.toBe(placeholderId(b, { id: "lead" }));
+    expect(fileWhere(a)).toBe("~/api on a");
+    expect(fileWhere({ folder: "/home/demo/api" })).toBe("~/api");
   });
 
   it("offers Trust only for an untrusted folder whose file checks", () => {
@@ -132,12 +143,13 @@ describe("a file's section", () => {
 
 // Replays fixtures/kit/declared.json, which the kit's own tests and iOS read too.
 describe("declared agents among the project's agents", () => {
-  type Chat = { id: string; folder?: string; declared?: string; depth?: number };
+  type Chat = { id: string; folder?: string; worker?: string; declared?: string; depth?: number };
   type Agent = { id: string; manager?: string; conversation_key?: string; superseded?: boolean; manages?: boolean };
-  const topic = (c: Chat) => ({ id: c.id, ...(c.folder && c.declared ? { declared: { folder: c.folder, id: c.declared } } : {}) });
-  const files = (fs: { folder: string; agents: Agent[] }[]) =>
-    fs.map((f) => ({ project: "p", folder: f.folder, state: "trusted", trusted: true, hash: "", schedules: [], pending: [], agents: f.agents.map((a) => ({ provider: "claude", ...a, state: a.superseded ? "superseded" : "paused" })) }) as unknown as ProjectFile);
-  for (const c of declaredFixture.cases as { name: string; rows?: Chat[]; files: { folder: string; agents: Agent[] }[]; keys?: Record<string, string>; elsewhere?: Chat[]; placed: string[] }[]) {
+  const topic = (c: Chat) => ({ id: c.id, ...(c.folder && c.declared ? { declared: { folder: c.folder, worker: c.worker, id: c.declared } } : {}) });
+  type File = { folder: string; worker?: string; agents: Agent[] };
+  const files = (fs: File[]) =>
+    fs.map((f) => ({ project: "p", folder: f.folder, worker: f.worker, state: "trusted", trusted: true, hash: "", schedules: [], pending: [], agents: f.agents.map((a) => ({ provider: "claude", ...a, state: a.superseded ? "superseded" : "paused" })) }) as unknown as ProjectFile);
+  for (const c of declaredFixture.cases as { name: string; rows?: Chat[]; files: File[]; keys?: Record<string, string>; elsewhere?: Chat[]; placed: string[] }[]) {
     it(c.name, () => {
       const rows = (c.rows ?? []).map((r) => ({ topic: topic(r), depth: r.depth ?? 0 }));
       const placed = placeDeclared(rows, files(c.files), new Map(Object.entries(c.keys ?? {})), (c.elsewhere ?? []).map(topic));

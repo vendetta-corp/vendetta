@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use session::{Credentials, Incoming, Settings};
 use std::path::Path;
 use vendetta_kit::models::AgentState;
+use vendetta_protocol::Icons;
 use vendetta_ui_common::icons::{Icon, IconSet};
 
 pub(crate) fn fixture(name: &str) -> Vec<Value> {
@@ -527,7 +528,7 @@ fn snapshot_with(extra: Value) -> String {
 }
 
 #[test]
-fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
+fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
     let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = worker.local_addr().unwrap().port();
@@ -608,10 +609,7 @@ fn a_pairing_here_stays_here_and_reads_other_workers_chats_read_only() {
         id: "w2".into(),
         name: "pi".into(),
     });
-    assert_eq!(
-        model.unreachable(&topic),
-        Some(endpoints.unreachable_note("pi"))
-    );
+    assert_eq!(model.unreachable(&topic), None);
     done.send(()).unwrap();
     let (pair, hello) = server.join().unwrap();
     drop(session);
@@ -1896,7 +1894,8 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     };
     let model = super::model::Model::new(None);
     let labels = |message: &Message, working| -> Vec<String> {
-        actions::own_entries(message, working, model.can_send_again(message))
+        let again = model.can_send_again(message);
+        actions::own_entries(message, working, again, model.may_run_twice(message))
             .into_iter()
             .map(|e| e.label)
             .collect()
@@ -1914,6 +1913,18 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     assert_eq!(labels(&waiting, false), ["Cancel · it is never sent"]);
     let failed = own(Delivery::Failed, json!({}));
     assert_eq!(labels(&failed, false), ["Send again", "Discard"]);
+    // Unconfirmed by the worker that served then: this server may run it twice.
+    let mut elsewhere = failed.clone();
+    elsewhere.error = Some(vendetta_kit::chat::UNCONFIRMED.into());
+    assert_eq!(labels(&elsewhere, false), ["Send again", "Discard"]);
+    elsewhere.went_to = vec!["w1".into()];
+    assert_eq!(
+        labels(&elsewhere, false),
+        [
+            "Send again · check the chat first: it may run twice",
+            "Discard"
+        ]
+    );
     let refused = own(Delivery::Rejected, json!({}));
     assert_eq!(labels(&refused, false), ["Send again"]);
     // Files this run no longer holds can't go again.
@@ -2072,6 +2083,28 @@ fn chats_off_reads_where_to_connect_again_and_says_so_plainly() {
     };
     assert_eq!(off.why, session::APP_OFF);
     assert!(off.again.is_none());
+}
+
+#[test]
+fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
+    let mut view = view(&[]);
+    let (sender, receiver) = mpsc::channel();
+    view.start = Start::Planning(receiver);
+    assert!(!view.open_conversation("conversation-key"));
+    sender
+        .send(Plan::Ready(Settings {
+            url: "ws://127.0.0.1:9/v1".into(),
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Token("secret".into()),
+            keep: false,
+            timers: Default::default(),
+            live_diffs: true,
+        }))
+        .unwrap();
+    assert!(view.poll());
+    let wanted = view.model.wanted.as_ref().map(|(names, _)| names);
+    assert_eq!(wanted, Some(&view.names("conversation-key")));
 }
 
 #[test]
@@ -2535,6 +2568,30 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     ] {
         assert!(screen.contains(shown), "{shown} in {screen}");
     }
+    // A model switched elsewhere, which only its topic tells: read again at once, once.
+    let reads = |view: &ChatView| {
+        let asked = view.model.outbox.iter().filter(|f| f["action"] == "info");
+        asked.count()
+    };
+    assert!(view.model.online());
+    view.poll();
+    assert_eq!(reads(&view), 1, "read just now");
+    let listed = fixture("sync.json")[0]["topics"].take();
+    let mut topics = listed.as_array().unwrap().iter();
+    let mut topic = topics.find(|t| t["id"] == "t2").unwrap().clone();
+    topic["choice_ms"] = json!(1_700_000_000_000_i64);
+    let told = json!({"type": "topic", "seq": 900, "topic": topic});
+    view.absorb(Incoming::Frame(told), &mut changed);
+    view.poll();
+    view.poll();
+    assert_eq!(reads(&view), 2);
+    let again = view.model.outbox.last().unwrap()["request"].clone();
+    let answer = json!({"type": "agents_result", "request": again, "action": "info", "ok": true,
+        "value": {"provider": "claude", "supported": true,
+            "model": {"id": "opus", "name": "Opus (latest)", "effort": "low"}}});
+    view.absorb(Incoming::Frame(answer), &mut changed);
+    let screen = drawn(&mut view, 120, 50).join("\n");
+    assert!(screen.contains("low effort"), "{screen}");
     // m, the second model, Enter: only the model goes.
     press(&mut view, KeyCode::Char('m'));
     press(&mut view, KeyCode::Down);
@@ -2729,7 +2786,7 @@ fn a_managers_menu_sets_whether_its_team_updates_alert_the_owner() {
 }
 
 #[test]
-fn another_workers_chat_on_a_worker_is_read_only() {
+fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.model.apply(Incoming::Frame(
         json!({"type": "ui", "version": 1, "contributions": [
@@ -2740,8 +2797,19 @@ fn another_workers_chat_on_a_worker_is_read_only() {
     let mut endpoints =
         vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
     endpoints.serving(Some("w1"));
-    view.model
-        .apply(Incoming::Endpoint(session::Reach(endpoints.clone())));
+    let listed = |id: &str, name: &str, state| vendetta_kit::connect::Worker {
+        id: id.into(),
+        name: name.into(),
+        url: None,
+        state,
+    };
+    endpoints.workers(vec![
+        listed("w1", "box", vendetta_app_wire::WorkerState::Linked),
+        listed("w2", "pi", vendetta_app_wire::WorkerState::Unreachable),
+    ]);
+    view.model.apply(Incoming::Endpoint(Box::new(session::Reach(
+        endpoints.clone(),
+    ))));
     view.model.chat.state.topics.get_mut("t1").unwrap().worker =
         Some(vendetta_app_wire::TopicWorker {
             id: "w2".into(),
@@ -2905,7 +2973,7 @@ fn teams() -> Value {
             "Failing",
             "exited",
             Some("g1"),
-            json!({"declared": {"folder": "/p", "id": "failing", "paused": false, "idle_stopped": false, "failed": "crash_loop"}})
+            json!({"declared": {"folder": "/p", "worker": "lab", "id": "failing", "paused": false, "idle_stopped": false, "failed": "crash_loop"}})
         ),
     ]);
     let row = |t: &str, depth: u32| json!({"band": "live", "depth": depth, "topic": t});
@@ -2958,6 +3026,20 @@ fn pick(view: &mut ChatView, label: &str) {
         .position(|e| e.label == label)
         .unwrap_or_else(|| panic!("{label}: {:?}", menu.entries));
     press(view, KeyCode::Enter);
+}
+
+#[test]
+fn a_declared_chat_starts_on_the_worker_that_runs_its_file() {
+    let mut view = view(&[teams()]);
+    open_row(&mut view, "t4");
+    view.model.outbox.clear();
+    pick(&mut view, "Start");
+    let sent = &view.model.outbox[0];
+    assert_eq!(sent["action"], "start_declared");
+    assert_eq!(
+        sent["args"],
+        json!({"folder": "/p", "at": "lab", "id": "failing"})
+    );
 }
 
 #[test]
@@ -3433,7 +3515,7 @@ fn enter_on_tool_row_fetches_detail_caches_in_memory_refreshes_running_and_handl
                 "key": "kb2",
                 "name": "Bash",
                 "status": "running",
-                "input": "cargo test -p vendetta-tui"
+                "input": [{"label": "command", "text": "cargo test -p vendetta-tui", "style": "code"}]
             }
         })),
         &mut changed,
@@ -3481,7 +3563,7 @@ fn enter_on_tool_row_fetches_detail_caches_in_memory_refreshes_running_and_handl
                 "key": "kb2",
                 "name": "Bash",
                 "status": "ok",
-                "input": "cargo test -p vendetta-tui",
+                "input": [{"label": "command", "text": "cargo test -p vendetta-tui", "style": "code"}],
                 "output": "test result: ok. 42 passed",
                 "output_truncated": true
             }
@@ -3662,4 +3744,120 @@ fn a_menu_opened_without_the_chat_starts_on_what_it_can_do_and_disables_what_it_
     open_row(&mut view, "t1");
     view.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT));
     assert_eq!(view.chat_menu.as_ref().unwrap().at, 0);
+}
+
+/// The kit's fixture of a start on a new run, named `scenario`: its frames, with
+/// the run's glyph one fonts have.
+fn run_start(scenario: &str) -> Vec<Value> {
+    let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+        .join("../../fixtures/kit/fast_create.json");
+    let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let scenarios = raw["scenarios"].as_array().unwrap();
+    let found = scenarios.iter().find(|s| s["name"] == scenario).unwrap();
+    let mut frames = found["frames"].as_array().unwrap().clone();
+    for frame in &mut frames {
+        if frame["topic"]["start"]["run"].is_object() {
+            frame["topic"]["start"]["run"]["glyph"] = json!("\u{f09b}");
+        }
+    }
+    frames
+}
+
+fn drawn_with(view: &mut ChatView, icons: Icons, width: u16) -> String {
+    let icons = IconSet::detect(icons);
+    crate::test_support::rows(width, 24, |frame| {
+        view.draw(frame, frame.area(), &icons, false, None)
+    })
+    .join("\n")
+}
+
+#[test]
+fn a_chat_whose_run_is_being_made_shows_its_step_and_the_runs_mark() {
+    let frames = run_start("run");
+    // Up to the second step.
+    let mut view = view(&frames[..5]);
+    view.open_chat("t7");
+    for width in [70, 140] {
+        let screen = drawn_with(&mut view, Icons::Nerd, width);
+        assert!(
+            screen.contains("Waiting for acme-vendetta…") && screen.contains("Step 2 of 3"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Retry"), "{screen}");
+        // The header has no room for it where it is narrow.
+        assert_eq!(screen.contains("\u{f09b} acme-vendetta"), width == 140);
+        // Without the glyph, its name alone.
+        let screen = drawn_with(&mut view, Icons::Text, width);
+        assert!(
+            screen.contains("acme-vendetta") && !screen.contains('\u{f09b}'),
+            "{screen}"
+        );
+    }
+    // Once started the strip goes.
+    for frame in &frames[5..] {
+        view.model.apply(Incoming::Frame(frame.clone()));
+    }
+    let screen = drawn_with(&mut view, Icons::Nerd, 140);
+    assert!(!screen.contains("Waiting for"), "{screen}");
+}
+
+#[test]
+fn a_run_that_failed_says_why_and_its_key_and_its_menu_retry_it() {
+    let mut view = view(&run_start("run_failed"));
+    view.open_chat("t7");
+    for width in [70, 140] {
+        let screen = drawn_with(&mut view, Icons::Nerd, width);
+        assert!(
+            screen.contains("The agent didn't start  Ctrl+R Retry")
+                && screen.contains("Starting acme-vendetta failed"),
+            "{screen}"
+        );
+    }
+    view.model.outbox.clear();
+    let asked = |view: &ChatView| -> Vec<Value> {
+        let retries = view.model.outbox.iter();
+        retries
+            .filter(|frame| frame["action"] == "retry")
+            .cloned()
+            .collect()
+    };
+    let retry = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    view.key(retry);
+    let sent = asked(&view);
+    assert_eq!(sent.len(), 1, "{:?}", view.model.outbox);
+    assert_eq!(
+        (&sent[0]["type"], &sent[0]["args"]["topic"]),
+        (&json!("agents"), &json!("t7"))
+    );
+    // Asked once while it is on its way.
+    view.key(retry);
+    assert_eq!(asked(&view).len(), 1);
+    let mut view = super::tests::view(&run_start("run_failed"));
+    pick_from_menu(&mut view, "t7", "Retry start");
+    assert_eq!(asked(&view).len(), 1);
+}
+
+/// A run going has its mark from the worker list, in the list and the header.
+#[test]
+fn a_chat_on_a_run_that_is_going_has_its_mark() {
+    let mut snapshot = fixture("sync.json")[0].clone();
+    snapshot["workers"] = json!([
+        {"id": "w9", "name": "github-login", "os": "linux", "state": "linked", "run": {
+            "kind": "github", "name": "GitHub run", "glyph": "\u{f09b}", "svg": "", "png": ""}},
+    ]);
+    for topic in snapshot["topics"].as_array_mut().unwrap() {
+        if topic["id"] == "t1" {
+            topic["worker"] = json!({"id": "w9", "name": "github-login"});
+        }
+    }
+    let mut view = view(&[snapshot]);
+    let topic = view.model.topic("t1").unwrap().clone();
+    let tag = |view: &ChatView, icons| {
+        list::worker_tag(&view.model, &topic, &IconSet::detect(icons)).unwrap()
+    };
+    assert_eq!(tag(&view, Icons::Nerd), "\u{f09b}");
+    assert!(tag(&view, Icons::Text).starts_with("git"));
+    view.open_chat("t1");
+    let screen = drawn_with(&mut view, Icons::Nerd, 140);
+    assert!(screen.contains("\u{f09b} github-login"), "{screen}");
 }

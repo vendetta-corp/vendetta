@@ -45,7 +45,7 @@ final class PlanningFixturesTests: XCTestCase {
             (false, false, "start_uncertain: the worker stopped while starting it; check, then start it again"),
             (false, false, "conversation_gone: its sandbox has no such session; starting it again starts a fresh one"),
             (false, false, "other: with more")] as [(Bool, Bool, String?)] {
-            declared.append(["paused": .bool(paused), "idle_stopped": .bool(idle), "failed": s(failed), "line": s(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed).stateLabel)])
+            declared.append(["paused": .bool(paused), "idle_stopped": .bool(idle), "failed": s(failed), "line": s(WireDeclared(folder: "/", worker: nil, id: "a", paused: paused, idle_stopped: idle, failed: failed).stateLabel)])
         }
         out["declared"] = .array(declared)
         let status = SchedulerStatus(json: ["running": true, "schedules": input["records"]])

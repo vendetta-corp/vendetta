@@ -368,6 +368,7 @@ impl Router {
             self.last_master = Some(master.conversation_key.clone());
         }
         let master = master.map(|agent| agent.id);
+        self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         self.answered_approvals
@@ -434,6 +435,9 @@ impl Router {
             .collect();
         let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
+        // So does one whose agent exited, as after a Stop.
+        let exited = self.exited_topics(&order, &fresh);
+        fresh.extend(exited);
         // So do chats whose agent's state changed: a question, an approval,
         // or a turn's end shows at once, not after a round of every chat.
         let changed = self.changed_topics(agents, &order, &fresh);

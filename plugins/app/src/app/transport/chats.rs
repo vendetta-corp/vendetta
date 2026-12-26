@@ -137,6 +137,7 @@ impl App {
             launch: None,
             fleet_key: None,
             worker: None,
+            place: None,
             picture: None,
             unread: Vec::new(),
             master: false,
@@ -215,6 +216,26 @@ impl App {
         Ok(state.topic(&topic).is_some_and(|topic| topic.name == name))
     }
 
+    /// The chat's newest message, by its ID, which is its time: one the owner
+    /// read or has yet to, or one sent since this process started. What
+    /// history showed again says nothing of the chat.
+    pub(super) fn chat_activity(&self, destination: &Destination) -> Option<u64> {
+        let state = self.hub.lock();
+        let topic = Self::check(&state, destination).ok()??;
+        let meta = state.topic(&topic)?;
+        let shown = state
+            .messages
+            .get(&Some(topic.clone()))
+            .into_iter()
+            .flatten();
+        shown
+            .filter(|message| !message.history)
+            .filter_map(|message| message.id.parse().ok())
+            .chain(meta.unread.iter().copied())
+            .chain((meta.read > 0).then_some(meta.read))
+            .max()
+    }
+
     pub(super) fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut state = self.hub.lock();
         let topic =
@@ -235,6 +256,9 @@ impl App {
         state.save()?;
         state.forget_avatar(avatar.as_ref());
         state.messages.remove(&Some(topic.clone()));
+        state
+            .followed
+            .retain(|held| held.topic.as_ref() != Some(&topic));
         state.tools.remove(&topic);
         state.subagents.remove(&topic);
         state.shown_pins.remove(&topic);
@@ -253,6 +277,8 @@ impl App {
                 Some(BoundChat {
                     topic,
                     conversation_key: chat.conversation_key.clone(),
+                    early_keys: chat.early_keys.clone(),
+                    process_key_spent: chat.process_key_spent,
                     muted: chat.muted,
                     kept: chat.kept,
                     ephemeral: chat.ephemeral,
@@ -279,8 +305,7 @@ impl App {
                 })
             })
             .collect::<Vec<BoundChat>>();
-        let bound: Vec<String> = chats.iter().map(|chat| chat.topic.clone()).collect();
-        state.launches_bound(&bound);
+        state.launches_bound(&chats);
         state.set_chats(chats);
         drop(state);
         self.hub.changed.notify_all();

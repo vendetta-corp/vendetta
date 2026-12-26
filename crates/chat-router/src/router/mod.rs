@@ -238,12 +238,30 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// The conversations the last reconcile found listed.
+    listed: HashSet<String>,
+    /// Those gone from the listing since, until the history records their
+    /// exit: since when, and when it was last asked.
+    left: HashMap<String, (Instant, Option<Instant>)>,
+    /// How often it is asked again while it does not.
+    pub(crate) left_retry: std::time::Duration,
     /// The title each chat's agent had when its chat was last synced, by
     /// conversation key: one that changed since is synced first.
     synced_titles: HashMap<String, String>,
     /// The owner name each exited chat was last archived under, by
     /// conversation key: one that changed since is archived first.
     archived_names: HashMap<String, String>,
+    /// When the worker last gave no proof that a conversation a process left
+    /// was never saved; asked again after [`SAVED_RECHECK`], as it also
+    /// answers so while it can't tell.
+    saved: HashMap<String, Instant>,
+    /// Conversations whose chat the platform would not delete: since when.
+    undeletable: HashMap<String, Instant>,
+    /// Chats told after a restart of input that was lost: kept while this
+    /// process runs, so the notice is read.
+    recovered: Vec<Destination>,
+    /// The coordinator's enrolled workers as last asked, and when.
+    enrolled: Option<(Instant, Option<HashSet<String>>)>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
     /// Conversations whose history could not be read: when to ask again, and
@@ -457,6 +475,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -492,6 +511,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -516,8 +536,15 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            listed: HashSet::new(),
+            left: HashMap::new(),
+            left_retry: std::time::Duration::from_secs(1),
             synced_titles: HashMap::new(),
             archived_names: HashMap::new(),
+            saved: HashMap::new(),
+            undeletable: HashMap::new(),
+            recovered: Vec::new(),
+            enrolled: None,
             history_shown: HashSet::new(),
             history_retry: HashMap::new(),
             harnesses: Default::default(),
@@ -592,7 +619,7 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
@@ -1225,6 +1252,7 @@ fn is_observation(method: &str) -> bool {
             "agent_info"
                 | "agent_notes"
                 | "alerts"
+                | "conversation_unsaved"
                 | "coordinator_status"
                 | "harnesses"
                 | "idle_agent_status"

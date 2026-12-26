@@ -789,7 +789,7 @@ fn held_behind_a_send(cancel: bool) {
         press_cancel(&harness, 4, destination, 1);
         router.tick().unwrap();
         let told = harness.lock().callbacks.last().unwrap().1.clone();
-        assert_eq!(told, "It already went to the agent.");
+        assert!(told.starts_with("It is on its way to the agent"), "{told}");
         assert_eq!(last_delivery(&harness, 1), waiting);
         assert_eq!(last_delivery(&harness, 2), cancelled);
     }

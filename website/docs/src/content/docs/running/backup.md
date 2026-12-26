@@ -71,7 +71,7 @@ Not worth backing up:
 | Path | Why |
 | --- | --- |
 | Per-agent status records | They count only while their process lives |
-| `notifications/worker.log` | Emptied at each `vendetta notify start` |
+| `notifications/worker.log`, `schedules/scheduler.log`, and each `.old` | Logs |
 | `tmux/vendetta.conf`, `kitty/vendetta.conf` | Written again from your `keys` tables |
 | `tailscale/owned.json` | What the Tailscale plugin serves on this host |
 | `requests.json` | Results of recent commands, kept a day so a command asked again is not run twice |

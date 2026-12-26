@@ -11,6 +11,8 @@ mod titles;
 mod tools;
 mod usage;
 
+pub use usage::{EFFORTS, Switch, effort_of, switches};
+
 pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
 use anyhow::{Context, Result, ensure};
@@ -180,7 +182,7 @@ impl Plugin for Claude {
                 shared_server: None,
                 services: None,
             },
-            efforts: owned(&["low", "medium", "high", "xhigh", "max"]),
+            efforts: owned(&EFFORTS),
             short_flags: Default::default(),
             profile_tools: owned(PROFILE_TOOLS),
             refusals: Refusals {
@@ -208,6 +210,10 @@ impl Plugin for Claude {
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         session_roots(home)
+    }
+
+    fn process_session_roots(&self, environment: &[String]) -> Option<Vec<PathBuf>> {
+        process_session_roots(environment)
     }
 
     fn session_layout(&self, id: &str) -> Option<SessionLayout> {
@@ -670,6 +676,21 @@ fn session_roots(home: Option<&Path>) -> Vec<PathBuf> {
         .map(|root| root.join("projects"))
         .into_iter()
         .collect()
+}
+
+/// Where a Claude started with this environment writes its transcripts.
+fn process_session_roots(environment: &[String]) -> Option<Vec<PathBuf>> {
+    let variable = |name: &str| {
+        environment
+            .iter()
+            .find_map(|assignment| assignment.strip_prefix(name)?.strip_prefix('='))
+            .filter(|value| !value.is_empty())
+    };
+    let config = match variable("CLAUDE_CONFIG_DIR") {
+        Some(folder) => PathBuf::from(folder),
+        None => Path::new(variable("HOME")?).join(".claude"),
+    };
+    config.is_absolute().then(|| vec![config.join("projects")])
 }
 
 pub fn is_session_id(id: &str) -> bool {

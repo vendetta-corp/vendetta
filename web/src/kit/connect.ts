@@ -54,6 +54,16 @@ export class Endpoints {
     this.inner.coordinatorAnswered();
   }
 
+  /** The app runs, told about once a second: a longer gap, as a frozen tab's, was time away. */
+  alive(now: number) {
+    this.inner.alive(now);
+  }
+
+  /** The tab is hidden and its timers may be slowed: gaps are no time away until `alive` again. */
+  slowed() {
+    this.inner.slowed();
+  }
+
   /** The app is back from away, as a hidden tab: the coordinator is tried first, as its silence starts over. */
   resumed(now: number) {
     this.inner.resumed(now);
@@ -69,7 +79,7 @@ export class Endpoints {
     this.inner.serving(selfWorker);
   }
 
-  /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: on another worker, or its worker unreachable. */
+  /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: its worker reads unreachable. */
   workerUnreachable(worker: string | undefined): boolean {
     return this.inner.workerUnreachable(worker);
   }

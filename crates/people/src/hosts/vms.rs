@@ -16,18 +16,20 @@ pub const KINDS: [&str; 2] = vendetta_base::settings::sandboxes::VM_RUNTIMES;
 /// How long a quick host call may take: below the worker's heartbeat limit.
 pub const QUICK: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Provisioner `kind`, beside this executable or on `PATH`, given `[vms]`.
+/// Provisioner `kind`, beside this executable or on `PATH`, given `[vms]`
+/// when it is a VM's.
 pub fn driver(settings: &VmSettings, kind: &str) -> Result<Driver> {
-    anyhow::ensure!(
-        KINDS.contains(&kind),
-        "A host is a vm or a microvm, not {kind}"
-    );
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
-    let mut driver = Driver::find(kind, beside.as_deref(), None)?;
-    driver.settings = Some(serde_json::to_value(settings)?);
+    let mut driver = Driver::find(kind, beside().as_deref(), None)?;
+    if KINDS.contains(&kind) {
+        driver.settings = Some(serde_json::to_value(settings)?);
+    }
     Ok(driver)
+}
+
+/// The folder this executable is in, whose provisioners come first.
+pub(super) fn beside() -> Option<std::path::PathBuf> {
+    let path = std::env::current_exe().ok()?;
+    path.parent().map(Path::to_path_buf)
 }
 
 /// `[vms]`'s sizes, all three.

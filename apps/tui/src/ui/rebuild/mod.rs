@@ -1,9 +1,11 @@
 //! Rebuilding the tree's rows and the history from what the worker lists.
 
+mod ended;
 mod history;
 mod sessions;
 mod teams;
 
+pub(super) use ended::ENDED_ROW;
 pub(super) use teams::{Anchor, BENEATH, TeamFold, load_folded_teams};
 
 use super::*;
@@ -22,15 +24,12 @@ impl App {
         if key.ends_with(PAST_SCHEDULES) {
             return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(false);
         }
-        // A project file's row, by its folder: open while searching, as the
+        // A project file's row, by its place: open while searching, as the
         // owner left it, or while the file needs them.
-        if let Some(folder) = key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
+        if let Some(place) = key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
             return !self.query.is_empty()
-                || self.file_open.get(folder).copied().unwrap_or_else(|| {
-                    self.teams
-                        .files
-                        .iter()
-                        .find(|file| file.folder == folder)
+                || self.file_open.get(place).copied().unwrap_or_else(|| {
+                    self.file_at(place)
                         .is_some_and(|file| file.opens_by_default())
                 });
         }
@@ -57,6 +56,7 @@ impl App {
             masters,
             hostless_projects,
             archives,
+            ended,
             crons,
             hostless,
             sessions,
@@ -366,11 +366,16 @@ impl App {
                     }
                 }
             }
+            // After its tabs: the chats only the apps still list.
+            for chat in ended.get(&session).into_iter().flatten() {
+                rows.push(self.ended_row(&session, chat));
+            }
             let label = rows[first - 1].label.clone();
             for file in self.teams.files.iter().filter(|file| file.project == label) {
                 // The file's own row, first in its project, holding its
                 // schedules and the declared agents not running at its top.
-                let file_key = crate::project_file_ui::file_row_key(&file.folder);
+                let place = file.place();
+                let file_key = crate::project_file_ui::file_row_key(&place);
                 let searchable = format!(
                     "vendetta.toml {} {} {}",
                     file.project,
@@ -392,7 +397,8 @@ impl App {
                                         .schedule
                                         .source
                                         .as_ref()
-                                        .is_some_and(|source| source.folder == file.folder)
+                                        .and_then(|source| self.file_of_schedule(source))
+                                        .is_some_and(|source| std::ptr::eq(source, file))
                             })
                         });
                     if declared && listed {
@@ -457,7 +463,7 @@ impl App {
                     // Beneath its declared manager's row: one not running
                     // yet, else the manager's own conversation.
                     let manager = agent.manager.clone().and_then(|manager| {
-                        let key = crate::project_file_ui::row_key(&file.folder, &manager);
+                        let key = crate::project_file_ui::row_key(&place, &manager);
                         let conversation = file
                             .agents
                             .iter()
@@ -507,7 +513,7 @@ impl App {
                     rows.insert(
                         at,
                         Row {
-                            key: crate::project_file_ui::row_key(&file.folder, &agent.id),
+                            key: crate::project_file_ui::row_key(&place, &agent.id),
                             parent: Some(parent),
                             kind,
                             pane: None,

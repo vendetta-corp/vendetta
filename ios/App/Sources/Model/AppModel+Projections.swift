@@ -216,9 +216,11 @@ extension AppModel {
             let state = shownState(topic)
             let team = teamStates(id)
             var place = PlacePart.Facts()
-            place.host = away?.name ?? hostName(topic)
+            // Until its agent runs, its start says where it will.
+            let to = topic.start?.goes(among: workers)
+            place.host = to?.host ?? away?.name ?? hostName(topic)
             place.away = away != nil
-            place.sandbox = topic.sandbox?.name
+            place.sandbox = topic.sandbox?.name ?? to?.sandbox
             place.sandboxDown = topic.sandbox?.stateLabel
             let project = topic.group.flatMap { listing.groups[$0] }
             place.project = project?.name
@@ -256,7 +258,7 @@ extension AppModel {
                 (words.resetsMs, words.nowMs) = (topic.limitResetsMs, minute)
                 (strip.resetsMs, strip.nowMs) = (topic.limitResetsMs, minute)
             }
-            feed.say(.init(place: place, words: words, strip: strip))
+            feed.say(.init(place: place, run: to?.host == nil ? runKind(topic) : to?.run, words: words, strip: strip))
         }
         // A card answered comes back at once for what its chat asks next.
         if asked { settleAnswers() }

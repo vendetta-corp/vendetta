@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-harness-agy"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Antigravity CLI (agy) as a Vendetta harness: its hooks, transcripts, and dialogs"
 license = "AGPL-3.0-only"

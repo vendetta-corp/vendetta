@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-hyprland-ui"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "What Vendetta's Hyprland frontends share: Noctalia's theme, Hyprland's sockets, and top-right layer panels"
 license = "AGPL-3.0-only"

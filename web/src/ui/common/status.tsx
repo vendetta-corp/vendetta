@@ -6,11 +6,12 @@ import type { Declared } from "../../kit/wire";
 import { DECLARED_LABEL, reasonText } from "../../kit/projectFiles";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
+import type * as Wire from "../../kit/wire";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
 import { useBlobUrl } from "./media";
 import { SANDBOX_DOWN } from "./place";
-import { colorStyle, colored, useManagerColor } from "./theme";
+import { RunMark, colorStyle, colored, useManagerColor } from "./theme";
 
 /** A picture filling its square, fetched once and cached; nothing while it loads or when it cannot be shown. */
 function AvatarImage({ id }: { id: string }) {
@@ -141,8 +142,9 @@ const SANDBOX_TITLE: Record<SandboxState, string> = {
 
 const WORKER_GLYPHS: Record<string, typeof Server> = { linux: Terminal, apple: Apple, desktop: Monitor, laptop: Laptop, server: Server, "raspberry-pi": Cpu, cloud: Cloud };
 
-/** A worker's icon as the kit names it (`workerIcon`): a built-in one's glyph, or the owner's emoji. */
-export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }) {
+/** A worker's icon as the kit names it (`workerIcon`): a built-in one's glyph, or the owner's emoji; a run's, its kind's mark. */
+export function WorkerGlyph({ icon, run, size = 12 }: { icon: string; run?: Wire.RunKind; size?: number }) {
+  if (run) return <RunMark run={run} size={size} decorative />;
   const Glyph = WORKER_GLYPHS[icon];
   return Glyph ? <Glyph size={size} aria-hidden /> : <span className="worker-glyph__emoji" style={{ fontSize: size }} aria-hidden>{icon}</span>;
 }

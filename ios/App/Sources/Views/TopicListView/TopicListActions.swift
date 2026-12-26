@@ -268,7 +268,7 @@ struct ChatActions: ViewModifier {
         case .stopManaging: modals?.dialog = .dissolve(topic: topic.id, title: title)
         case .retry: Task { await model.retryStart(topic: topic.id) }
         case .start:
-            if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
+            if let declared = topic.declared { Task { await model.startDeclared(declared) } }
         case .restart:
             Task {
                 if await model.restart(topic: topic.id) { modals?.dialog = .restart(topic.id) }

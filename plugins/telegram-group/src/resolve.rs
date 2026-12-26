@@ -442,6 +442,8 @@ mod tests {
         idle_stopped: bool,
     ) -> HistoryListing {
         HistoryListing {
+            early_keys: Vec::new(),
+            process_key_spent: false,
             entry: history::Entry {
                 boot: "b".into(),
                 server: String::new(),
@@ -492,6 +494,7 @@ mod tests {
             declared: if idle_stopped {
                 Some(Declared {
                     folder: "/work/vendetta".into(),
+                    worker: None,
                     id: format!("decl-{id}"),
                     paused: false,
                     idle_stopped: true,

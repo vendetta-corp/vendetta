@@ -213,6 +213,41 @@ fn a_restored_terminal_not_ready_keeps_the_rest_waiting_in_order() {
     assert!(router.state.held_inputs.is_empty());
 }
 
+/// The first prompt of a resumed conversation may be on its way already: Cancel
+/// says so and leaves its card, as the prompt still goes.
+#[test]
+fn cancel_leaves_the_first_prompt_of_a_resumed_conversation_waiting() {
+    use crate::app_wire::Receipt;
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    say(&mut router, &harness, 11, "one");
+    exit(&harness);
+    harness.lock().resumed_agents.as_mut().unwrap()[0]["state"] = json!("approval");
+    let _ = router.tick();
+    assert!(sent_prompts(&harness).is_empty());
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    super::outcomes::cancel(&harness, 12, destination, "owner-message-11");
+    let _ = router.tick();
+    let answers = harness.lock().callbacks.clone();
+    assert!(
+        answers.iter().any(|(_, said)| said.contains("on its way")),
+        "{answers:?}"
+    );
+    let shown = harness.lock().input_deliveries.clone();
+    assert!(!shown.is_empty());
+    assert!(
+        shown
+            .iter()
+            .all(|(_, delivery)| *delivery == Some(Receipt::Waiting)),
+        "{shown:?}"
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    for _ in 0..3 {
+        let _ = router.tick();
+    }
+    assert_eq!(sent_prompts(&harness), ["one"]);
+}
+
 #[test]
 fn an_agent_gone_from_the_listing_keeps_the_pause_until_its_exit_is_proven() {
     let (_directory, harness, mut router) = stopping("/stop");

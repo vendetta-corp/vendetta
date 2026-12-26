@@ -310,6 +310,26 @@
    ]
   },
   {
+   "action": "set_choice",
+   "outcome": "failed",
+   "message": "worker_unreachable: This chat's worker can't be reached from here.",
+   "subject": {},
+   "toast": [
+    "This chat's worker can't be reached from here.",
+    "error"
+   ]
+  },
+  {
+   "action": "set_choice",
+   "outcome": "failed",
+   "message": "claude: no such model",
+   "subject": {},
+   "toast": [
+    "claude: no such model",
+    "error"
+   ]
+  },
+  {
    "action": "set_team_choice",
    "outcome": "done",
    "message": "",
