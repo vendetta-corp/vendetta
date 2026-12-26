@@ -579,6 +579,37 @@ def after_gate_cases():
           if job['group'] == 'other'] == ['1/4', '2/4', '3/4', '4/4'] and 'kit' not in plan['groups'], plan)
 
 
+def own_group_cases():
+    """Each job narrows its own checks alone: the Rust job has no bun, others need no cargo."""
+    changed = ['web/src/main.tsx', 'crates/tmux/src/lib.rs']
+    with tempfile.TemporaryDirectory() as folder:
+        def tools(name, *more):
+            """A PATH of git, Chrome and MORE."""
+            path = Path(folder) / name
+            path.mkdir()
+            (path / 'git').symlink_to(shutil.which('git'))
+            stubs = {'google-chrome': '', 'cargo': 'exit 1', 'bun': """echo '{"full": null, "specs": ["e2e/chat.spec.ts"], "seconds": 5, "why": {"e2e/chat.spec.ts": ["x"]}}'"""}
+            for stub in ('google-chrome', *more):
+                (path / stub).write_text(f'#!/bin/sh\n{stubs[stub]}\n')
+                (path / stub).chmod(0o755)
+            return str(path)
+
+        def ran(path, *flags):
+            done = subprocess.run([sys.executable, str(ROOT / 'tests/run.py'), '--tier', 'nightly', '--after-gate', '--hosted',
+                                   *flags, *changed], cwd=ROOT, capture_output=True, text=True, timeout=60, env={**os.environ, 'PATH': path})
+            return done.returncode, done.stdout + done.stderr
+
+        bare, bun = tools('bare'), tools('bun', 'bun')
+        code, out = ran(tools('cargo', 'cargo'), '--group', 'lint', '--group', 'rust')
+        check('the Rust job without bun leaves the web e2e to its own', code == 0 and 'tests/rust-tests' in out and 'bun run e2e' not in out, out)
+        code, out = ran(bun, '--group', 'web')
+        check('the web job without cargo runs the web e2e, cut to its specs', code == 0 and 'bun run e2e e2e/chat.spec.ts' in out, out)
+        code, out = ran(bare, '--group', 'web')
+        check('the web job without bun fails, and does not leave the web e2e out', code != 0, out)
+        code, out = ran(bare)
+        check('by hand without bun the web e2e is skipped, and named', code == 0 and 'Skipped, needs bun, not installed here: cd web' in out, out)
+
+
 def quarantine_cases():
     """After the gate a quarantined check is named and left to nightly, and what is over a limit only named."""
     import run
@@ -738,6 +769,7 @@ def main():
     after_cases()
     plan_cases()
     after_gate_cases()
+    own_group_cases()
     quarantine_cases()
     spec_cases()
     last_green_cases()
