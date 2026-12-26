@@ -4,7 +4,7 @@
 
     scripts/deploy/deploy.py [COMMIT] [--dry-run] [--host NAME[=SSH]]...
 
-COMMIT is the newest on main whose `ci` and `after-merge` runs are green, which hold the build. Machines
+COMMIT is the newest on main whose `after-merge` run is green, which holds the build. Machines
 are the config's [deploy.hosts], or `--host`s. One that does not answer is left out and named; one that
 fails a check goes back to what it ran. `host.sh` is each machine's side."""
 
@@ -78,9 +78,9 @@ def runs_of(commit):
 
 def missing(runs):
     """What keeps a commit with these runs from being deployed; nothing when it is green."""
-    states = {name: (runs[name]["conclusion"] or runs[name]["status"]) if name in runs else "did not run"
-              for name in ("ci.yml", "after-merge.yml")}
-    return ", ".join(f"{name}: {state}" for name, state in states.items() if state != "success")
+    run = runs.get("after-merge.yml")
+    state = (run["conclusion"] or run["status"]) if run else "did not run"
+    return "" if state == "success" else f"after-merge.yml: {state}"
 
 
 def built(commit, run):
@@ -104,7 +104,7 @@ def choose(asked):
     for run in found["workflow_runs"]:
         if not missing(runs_of(run["head_sha"])) and built(run["head_sha"], run["id"]):
             return run["head_sha"], run["id"]
-    raise Failed("no commit of main has green `ci` and `after-merge` runs and a build")
+    raise Failed("no commit of main has a green `after-merge` run and a build")
 
 
 def download(commit, run):

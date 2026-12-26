@@ -40,10 +40,12 @@ runs:
     - name: Rust
       shell: bash
       run: |
-        .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c rustfmt,clippy'
+        .github/scripts/retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs
+        .github/scripts/retry sh /tmp/rustup.sh -y --profile minimal -c rustfmt,clippy
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         mkdir -p "$HOME/.cargo/bin"
-        .github/scripts/retry sh -c 'curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"'
+        .github/scripts/retry curl -LsSf -o /tmp/nextest.tar.gz https://get.nexte.st/latest/linux
+        tar xzf /tmp/nextest.tar.gz -C "$HOME/.cargo/bin"
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       id: cache
       with:

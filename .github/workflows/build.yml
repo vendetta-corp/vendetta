@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ inputs.tag || github.ref }}
+  group: build-${{ github.workflow }}-${{ inputs.tag || github.ref }}${{ github.run_attempt > 1 && format('-{0}', github.run_id) || '' }}
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag }}
@@ -54,8 +54,8 @@ jobs:
       - name: Build tools (Linux)
         if: runner.os == 'Linux'
         run: |
-          # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
-          try() { timeout -k 10 180 "$@" || timeout -k 10 180 "$@"; }
+          # Twice, each with a limit: a stuck mirror; dpkg refuses more after an install stopped halfway. The checkout that brings `retry` needs git.
+          try() { timeout -k 10 180 "$@" || { timeout -k 10 180 dpkg --configure -a; timeout -k 10 180 "$@"; }; }
           try apt-get update -q
           try apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential pkg-config \
             clang libasound2-dev libpipewire-0.3-dev
@@ -65,7 +65,8 @@ jobs:
           ref: ${{ inputs.tag }}
       - name: Rust
         run: |
-          .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
+          .github/scripts/retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs
+          .github/scripts/retry sh /tmp/rustup.sh -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # The dependencies, the same for every part: the first saves them.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -126,7 +127,8 @@ jobs:
           ref: ${{ inputs.tag }}
       - name: Rust
         run: |
-          .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
+          .github/scripts/retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs
+          .github/scripts/retry sh /tmp/rustup.sh -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build the HUD
         run: |

@@ -192,7 +192,8 @@ PLIST
         launchctl print "$domain/$label" >/dev/null 2>&1 || break
         sleep 0.1
     done
-    launchctl bootstrap "$domain" "$plist" || { sleep 1; launchctl bootstrap "$domain" "$plist"; }
+    # `|| exit`: set -e does not count in a caller's && or || list, as host.sh's.
+    launchctl bootstrap "$domain" "$plist" || { sleep 1; launchctl bootstrap "$domain" "$plist" || exit 1; }
     printf 'Started %s on the installed binary.\n' "$label"
 )
 
