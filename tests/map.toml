@@ -1624,7 +1624,7 @@ exclusive = "container-runtime"  # it builds and removes a sandbox image
 [[test]]
 run = "python3 tests/fleet_vm.py"
 tier = "nightly"
-takes = 480
+takes = 520
 paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "src/worker/proxies/**", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "scripts/release/pack.sh", "integrations/get.sh", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages (skipped without the first three); a glibc no newer than Debian 13's, else --archives DIR; Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once"
