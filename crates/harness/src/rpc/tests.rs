@@ -116,6 +116,9 @@ impl Harness for Echo {
             modified: -2,
         }]))
     }
+    fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
+        Ok((session.session_id == "s1").then_some(8))
+    }
     fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
         let record = |said| LogRecord {
             source: read.session.session_id.clone(),
@@ -546,6 +549,8 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.history(&history).unwrap(),
             local.history(&history).unwrap()
         );
+        assert_eq!(harness.turn_over(&session("s1")).unwrap(), Some(8));
+        assert_eq!(harness.turn_over(&session("s2")).unwrap(), None);
         let log = LogRead {
             session: session("s1"),
             offset: 7,

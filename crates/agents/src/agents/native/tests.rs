@@ -102,6 +102,28 @@ fn a_stale_mod_is_read_by_the_state_it_last_knew() {
 }
 
 #[test]
+fn a_stale_mod_whose_work_may_still_run_is_never_read_idle() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let idle = Known {
+        state: State::Idle,
+        question: false,
+    };
+    record(dir.path(), 4_000_000, State::Unknown, Some(idle), 1);
+    let path = dir.path().join("bridged-native-1-1-4000000-1.json");
+    let mut kept: NativeRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    kept.hook.background = serde_json::from_value(serde_json::json!([
+        {"id": "sub", "kind": "subagent"}
+    ]))
+    .unwrap();
+    fs::write(&path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    assert_eq!(
+        stale_in(dir.path(), "bridged", 1, "1").unwrap().state,
+        State::Running
+    );
+}
+
+#[test]
 fn only_a_harness_with_a_helper_names_native_records() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();

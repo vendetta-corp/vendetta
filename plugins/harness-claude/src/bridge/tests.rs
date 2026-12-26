@@ -81,6 +81,7 @@ fn host() -> Host {
         written: None,
         unwritten: false,
         observed: None,
+        working: Default::default(),
         commands: None,
         deliveries: VecDeque::new(),
         serving: Default::default(),
@@ -2199,6 +2200,61 @@ fn unknown_keeps_the_last_known_time_and_state() {
     host.snapshot = host_snapshot();
     host.persist().unwrap();
     assert_eq!(read(&host).hook.updated_ms, idle.hook.updated_ms);
+}
+
+#[test]
+fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-1-1-4000004-1.json");
+    let read = |host: &Host| -> NativeRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let named = |record: &NativeRecord| -> Vec<String> {
+        let work = record.hook.background.iter();
+        work.map(|work| work.id.clone()).collect()
+    };
+    let work = |id: &str, kind| Background {
+        id: id.into(),
+        kind,
+        serving: false,
+        commands: Vec::new(),
+    };
+    host.snapshot.as_mut().unwrap().background = vec![
+        work("sub", BackgroundKind::Subagent),
+        work("shell", BackgroundKind::Shell),
+    ];
+    host.persist().unwrap();
+    // The shell is the helper's to find: none runs here.
+    host.healthy = Some(Instant::now() - 2 * FRESH);
+    host.persist().unwrap();
+    assert_eq!(read(&host).hook.state, State::Unknown);
+    assert_eq!(named(&read(&host)), ["sub"]);
+    host.invalidate();
+    host.persist().unwrap();
+    assert_eq!(named(&read(&host)), ["sub"]);
+
+    // The next helper, whose Mod never reports.
+    let prior = [(host.hook.clone(), true)];
+    let mut next = self::host();
+    next.hook = dir.path().join("claude-native-1-1-4000005-1.json");
+    next.invalidate();
+    next.working = working(&prior, 1, "1");
+    next.persist().unwrap();
+    assert_eq!(named(&read(&next)), ["sub"]);
+
+    // Another session has none of it.
+    next.identity.session_id = "other".into();
+    next.persist().unwrap();
+    assert!(read(&next).hook.background.is_empty());
+
+    // Reported again, the Mod's own word stands.
+    host.snapshot = host_snapshot();
+    host.healthy = Some(Instant::now());
+    host.persist().unwrap();
+    host.invalidate();
+    host.persist().unwrap();
+    assert!(read(&host).hook.background.is_empty());
 }
 
 fn host_snapshot() -> Option<Snapshot> {

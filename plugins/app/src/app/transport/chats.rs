@@ -216,26 +216,6 @@ impl App {
         Ok(state.topic(&topic).is_some_and(|topic| topic.name == name))
     }
 
-    /// The chat's newest message, by its ID, which is its time: one the owner
-    /// read or has yet to, or one sent since this process started. What
-    /// history showed again says nothing of the chat.
-    pub(super) fn chat_activity(&self, destination: &Destination) -> Option<u64> {
-        let state = self.hub.lock();
-        let topic = Self::check(&state, destination).ok()??;
-        let meta = state.topic(&topic)?;
-        let shown = state
-            .messages
-            .get(&Some(topic.clone()))
-            .into_iter()
-            .flatten();
-        shown
-            .filter(|message| !message.history)
-            .filter_map(|message| message.id.parse().ok())
-            .chain(meta.unread.iter().copied())
-            .chain((meta.read > 0).then_some(meta.read))
-            .max()
-    }
-
     pub(super) fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut state = self.hub.lock();
         let topic =

@@ -60,7 +60,8 @@ pub fn linked() {
     wake(|wake| wake.linked = true);
 }
 
-pub(super) fn changed() {
+/// There is something to copy, or to hear from the coordinator.
+pub fn changed() {
     wake(|wake| wake.changed = true);
 }
 
@@ -105,11 +106,13 @@ fn run() {
     let gather = vendetta_protocol::timer("MESSAGE_LOG_COPY", GATHER);
     let mut pause: Option<Duration> = None;
     let mut told = String::new();
+    let mut told_gone = 0;
     while !vendetta_instance::ended() {
         let woken = rest(pause);
         std::thread::sleep(gather);
         if woken.linked {
             files.ask_again();
+            told_gone = 0;
         }
         // The next link wakes it.
         let Some(link) = link() else {
@@ -118,7 +121,7 @@ fn run() {
         };
         // Files alone need no word of the log: the coordinator is not asked for nothing.
         let log = pause.is_some() || woken.linked || woken.changed;
-        let (next, said) = match pass(&link, &mut files, log) {
+        let (next, said) = match pass(&link, &mut files, &mut told_gone, log) {
             // Another copy than before: `pass` went on with it.
             Err(Stop::Anew) => (None, String::new()),
             Ok(()) => (None, String::new()),
@@ -161,12 +164,17 @@ fn rest(pause: Option<Duration>) -> Wake {
 }
 
 /// Copies the log, if that changed, and then the harness's files.
-fn pass(link: &Arc<Link>, files: &mut Files, log: bool) -> std::result::Result<(), Stop> {
-    if log && copy(link)? {
+fn pass(
+    link: &Arc<Link>,
+    files: &mut Files,
+    told_gone: &mut i64,
+    log: bool,
+) -> std::result::Result<(), Stop> {
+    if log && copy(link, told_gone)? {
         files.ask_again();
     }
     loop {
-        match files.copy(&mut Line(link)) {
+        match files.copy(&mut Line { link, told_gone }) {
             Err(Stop::Anew) => files.ask_again(),
             done => return done,
         }
@@ -180,13 +188,16 @@ impl From<anyhow::Error> for Stop {
 }
 
 /// The link, for files: behind everything else.
-struct Line<'a>(&'a Arc<Link>);
+struct Line<'a> {
+    link: &'a Arc<Link>,
+    told_gone: &'a mut i64,
+}
 
 impl Way for Line<'_> {
     type Stop = Stop;
 
     fn ask(&mut self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-        ask_rested(self.0, method, params, FILES_REST)
+        ask_rested(self.link, method, params, FILES_REST)
     }
 
     fn first(&mut self) -> std::result::Result<(), Stop> {
@@ -194,7 +205,7 @@ impl Way for Line<'_> {
             let mut wake = WAKE.0.lock().unwrap_or_else(|poison| poison.into_inner());
             std::mem::take(&mut wake.changed)
         };
-        if changed && copy(self.0)? {
+        if changed && copy(self.link, self.told_gone)? {
             return Err(Stop::Anew);
         }
         Ok(())
@@ -205,17 +216,20 @@ impl Way for Line<'_> {
     }
 }
 
-/// Copies the log until nothing is left to copy; whether the copy has lost files it had.
-fn copy(link: &Arc<Link>) -> std::result::Result<bool, Stop> {
+/// Copies the log until nothing is left to copy; whether the copy has lost files it had. `told_gone`
+/// is the newest deletion told ahead on this link, so that a copy with no room for the rest is not
+/// told them all at every pass.
+fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop> {
     let mut pass = Pass {
         link,
-        told_gone: 0,
+        told_gone,
         whole: HashSet::new(),
     };
     let mut stands = pass.call("log_at", json!({}))?;
-    let mut lost = stands.at.is_none() || !stands.again.is_empty();
+    let mut lost = stands.at.is_none();
     loop {
-        if !stands.gone.is_empty() || !stands.again.is_empty() {
+        while !stands.gone.is_empty() || !stands.again.is_empty() {
+            lost |= !stands.again.is_empty();
             stands = pass.settle(&stands)?;
         }
         pass.tell_gone(&stands)?;
@@ -230,7 +244,7 @@ fn copy(link: &Arc<Link>) -> std::result::Result<bool, Stop> {
         };
         stands = match step {
             Err(Error::Elsewhere(_)) => {
-                pass.told_gone = 0;
+                *pass.told_gone = 0;
                 lost = true;
                 pass.call("log_anew", json!({}))?
             }
@@ -290,8 +304,7 @@ fn ask_rested(
 
 struct Pass<'a> {
     link: &'a Arc<Link>,
-    /// The newest deletion told ahead.
-    told_gone: i64,
+    told_gone: &'a mut i64,
     /// Files sent to their end: one asked for again is not what its name says.
     whole: HashSet<String>,
 }
@@ -323,11 +336,13 @@ impl Pass<'_> {
             });
             named.collect()
         };
-        forget(&known);
+        // Said to be heard only once it is noted.
+        forget(&known).map_err(failed)?;
+        let heard = stands.gone.last().map(|gone| gone.rev);
         for (harness, session) in &stands.again {
             lock(&log).resend(harness, session).map_err(failed)?;
         }
-        self.call("log_at", json!({"again": stands.again, "heard": true}))
+        self.call("log_at", json!({"again": stands.again, "heard": heard}))
     }
 
     /// Tells the deletions after the place the copy stands at.
@@ -344,7 +359,7 @@ impl Pass<'_> {
                 ) {
                     return Ok(());
                 }
-                let after = self.told_gone.max(from);
+                let after = from.max(*self.told_gone);
                 log.gone(after, CHANGES as i64).map_err(failed)?
             };
             let Some(last) = gone.last() else {
@@ -352,7 +367,7 @@ impl Pass<'_> {
             };
             let last = last.rev;
             self.ask("log_delete", json!({ "gone": gone }))?;
-            self.told_gone = last;
+            *self.told_gone = last;
         }
     }
 

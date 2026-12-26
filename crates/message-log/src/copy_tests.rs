@@ -44,7 +44,7 @@ impl Pair {
 
     /// The deleted chats it says its home may still have.
     fn unsaid(&mut self) -> Vec<String> {
-        let gone = self.copy.answer(true).unwrap().gone;
+        let gone = self.copy.answer().unwrap().gone;
         gone.into_iter().map(|gone| gone.chat).collect()
     }
 
@@ -212,6 +212,78 @@ fn a_new_log_leaves_the_earlier_copy_and_what_was_deleted() {
     assert_eq!(holding(&pair.folder.path().join("copy"), WORDS).len(), 0);
 }
 
+/// A deletion an older log says again leaves what its owner said since they resumed the
+/// conversation, which only the earlier copy still has; deleting the conversation anew does not.
+#[test]
+fn a_resumed_chat_outlives_a_backup_put_back() {
+    let mut pair = pair();
+    pair.home.delete_chat("a").unwrap();
+    let (home, aside) = (
+        pair.folder.path().join("home"),
+        pair.folder.path().join("aside"),
+    );
+    // Closed first, so that all of it is in the one file.
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    let old = fs::read(home.join("log.db")).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.home.put_chat(&named("a2", "one")).unwrap();
+    say(&mut pair.home, "a2", "resumed");
+    pair.copy(9, usize::MAX);
+
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    fs::write(home.join("log.db"), old).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.copy.begin_anew().unwrap();
+    pair.copy.delete(&pair.home.gone(0, 9).unwrap()).unwrap();
+    pair.copy(9, usize::MAX);
+    let resumed = |pair: &Pair| {
+        let earlier = Log::open(&pair.folder.path().join("copy/1"), SMALL).unwrap();
+        earlier.chat("a2").is_ok()
+    };
+    assert!(resumed(&pair));
+    pair.home.put_chat(&named("a3", "one")).unwrap();
+    pair.home.delete_conversation("echo", "one").unwrap();
+    pair.copy(9, usize::MAX);
+    assert!(!resumed(&pair));
+}
+
+#[test]
+fn a_home_hears_of_every_deletion_and_of_each_once() {
+    let mut pair = pair();
+    pair.copy(9, 1);
+    let gone = |from: usize, to: usize| -> Vec<Gone> {
+        let named = (from..to).map(|n| crate::delete::never_had(-1, "echo", &format!("old {n}")));
+        named.collect()
+    };
+    pair.copy.delete(&gone(0, 2500)).unwrap();
+    let hear = |pair: &mut Pair| {
+        let mut heard = Vec::new();
+        loop {
+            let gone = pair.copy.answer().unwrap().gone;
+            let Some(last) = gone.last() else {
+                return heard;
+            };
+            pair.copy.heard(last.rev).unwrap();
+            heard.extend(gone.into_iter().map(|gone| gone.conversation.unwrap()));
+        }
+    };
+    let all: Vec<_> = (0..2500).map(|n| format!("old {n}")).collect();
+    assert_eq!(hear(&mut pair), all);
+    pair.reopen();
+    assert_eq!(pair.unsaid(), [] as [&str; 0]);
+    // The home says all of them itself, so none is left to count on from.
+    let mut said = gone(0, 2500);
+    for (gone, rev) in said.iter_mut().zip(100..) {
+        gone.rev = rev;
+    }
+    pair.copy.delete(&said).unwrap();
+    pair.copy.delete(&gone(2500, 2501)).unwrap();
+    assert_eq!(hear(&mut pair), ["old 2500"]);
+    // Another log of it is told of all again.
+    pair.copy.begin_anew().unwrap();
+    assert_eq!(hear(&mut pair).len(), 2501);
+}
+
 #[test]
 fn a_deleted_chat_goes_ahead_of_the_rest_and_on_a_full_disk() {
     let mut pair = pair();
@@ -280,7 +352,7 @@ fn files_follow_in_parts() {
     with.content.files = vec![picture(&bytes), picture(b"lost")];
     pair.home.append("a", &[with], None).unwrap();
     pair.copy(9, 1);
-    let wants = pair.copy.answer(false).unwrap().wants;
+    let wants = pair.copy.answer().unwrap().wants;
     assert_eq!(wants.len(), 2);
     let row = pair.home.page("a", None, 1).unwrap().rows.pop().unwrap();
     let (hash, lost) = (&row.files[0].hash, &row.files[1].hash);
@@ -294,14 +366,14 @@ fn files_follow_in_parts() {
     pair.home.delete_chat("b").unwrap();
     pair.copy(9, 1);
     pair.reopen();
-    let wants = pair.copy.answer(false).unwrap().wants;
+    let wants = pair.copy.answer().unwrap().wants;
     let have = wants.iter().find(|want| want.hash == *hash).unwrap().have;
     assert_eq!(have, 16);
     assert_eq!(pair.copy.log().file(hash).unwrap(), None);
     // Other bytes than its name says: from the beginning.
     pair.copy.add_file(hash, 16, Some(&[0; 14])).unwrap();
     assert_eq!(
-        pair.copy.answer(false).unwrap().wants[..]
+        pair.copy.answer().unwrap().wants[..]
             .iter()
             .map(|want| want.have)
             .max(),

@@ -127,7 +127,7 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     // A, enrolled first, is the Master's worker: the app is relayed to it.
-    a.join(&coordinator, "a");
+    let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
 
     let chats: Chats = Arc::default();
@@ -177,10 +177,12 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         || "A lists B's agent idle".into(),
         || listed(Some(&b_id), theirs.pid),
     );
-    let on_a = wait(
+    let mut on_a = wait(
         || "A lists its agent idle".into(),
         || listed(None, ours.pid),
     );
+    // As the app has it.
+    vendetta_protocol::computers::name(&a_id, &mut on_a);
     for (agent, thread) in [(&on_b, "t1"), (&on_a, "t2")] {
         chats.lock().unwrap().push((
             agent["conversation_key"].as_str().unwrap().to_owned(),
@@ -296,14 +298,8 @@ fn chats_of_agents_deleted_while_the_coordinators_app_is_away_go_once_it_is_back
             },
         );
         let own = listed["conversation_key"].as_str().unwrap();
-        // As the app relayed through A bound them: A's own unwrapped.
-        let seen = |key: &Value| {
-            let key = key.as_str().unwrap();
-            match thread {
-                "t1" => vendetta_protocol::worker_key(id, key).unwrap(),
-                _ => key.to_owned(),
-            }
-        };
+        // As the app bound them: each with its worker's id.
+        let seen = |key: &Value| vendetta_protocol::worker_key(id, key.as_str().unwrap()).unwrap();
         let conversation = seen(&listed["conversation_key"]);
         chats.lock().unwrap().push((
             conversation.clone(),
@@ -373,12 +369,12 @@ fn chats_go_through_the_worker_the_app_is_on_though_the_masters_links_later() {
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     // B links first, so the app is relayed to it, and stays there as the
-    // Master's worker, which a new connection would go to, links.
+    // Master's worker, which it would go to if it started now, links.
     b.join(&coordinator, "b");
     let app = connect(&socket);
     let service = serve_bound_topics(&socket, APP);
     let a_id = a.join(&coordinator, "a");
-    // The app's voice connection, opened now, goes to A: its chats stay on B's.
+    // The app's voice connection, opened now, goes to B too.
     let voice = connect(&socket);
     voice
         .call(

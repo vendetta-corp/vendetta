@@ -400,12 +400,9 @@ pub struct Topic {
     pub(crate) deleted: bool,
     #[serde(default)]
     pub(super) superseded: bool,
-    /// The fleet worker that held the conversation when it was bound here,
-    /// while its key names none: the coordinator's app sees the worker it is
-    /// relayed through unwrapped and every other wrapped, so one
-    /// conversation comes under either form as the relay moves, and is
-    /// still this topic's (`topics.rs`, `fleet_form`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The worker that held the conversation when it was bound, of a topic
+    /// saved before every key named its computer: read by the repair alone (`names.rs`).
+    #[serde(default, skip_serializing)]
     pub(super) worker: Option<String>,
     /// The process keys its conversation was listed by before it had a
     /// session, as the worker last gave them: links made then open this chat.

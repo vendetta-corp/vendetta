@@ -129,7 +129,18 @@ vendetta coordinator revoke ID         # here and on every worker
 The device sees every worker's agents, and gets each push once, from the coordinator.
 Every worker but such a host gets the coordinator's devices beside its own, so the same device also
 connects to a worker directly while the coordinator is down: give each worker's
-`[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
+`[plugins.app]` its `public_url`, which the snapshot names unless the
+coordinator finds nothing serving there. To publish it on every worker that has Tailscale, turn on the
+[Tailscale plugin](plugins.md#tailscale) for all of them:
+
+```toml
+# coordinator.toml
+[[shared]]
+settings.plugins.tailscale.enabled = true
+```
+
+A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker) once you
+confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
 An app connects to the host it was paired with. Paired with the coordinator, it shows
@@ -646,7 +657,7 @@ coordinator's `local://`.
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
 delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
-alert tells you if it kept the agent. Claude's own files are never touched. You are alerted once when a
+alert tells you if it kept the agent, as when you used it there since. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
 Other people's chats and those of hosts your workers made are not copied.

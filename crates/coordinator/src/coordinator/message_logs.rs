@@ -52,6 +52,8 @@ struct Deletion {
     /// Its conversation, as its worker names it.
     agent: String,
     exited: bool,
+    /// When the owner deleted it.
+    at_ms: i64,
     /// The worker kept it, and has not sent its chat again yet.
     #[serde(default)]
     refused: bool,
@@ -138,7 +140,6 @@ impl MessageLogs {
 
     /// Worker `id`'s own calls on its own copy.
     pub fn call(&self, id: &str, method: &str, params: Value) -> Result<Value> {
-        let mut whole = false;
         match method {
             "log_at" => {
                 let params: At = read(params, method)?;
@@ -153,7 +154,9 @@ impl MessageLogs {
                         });
                     })?;
                 }
-                whole = !params.heard;
+                if let Some(rev) = params.heard {
+                    self.with(id, |copied| copied.heard(rev))?;
+                }
             }
             "log_copy" => {
                 let params: Copy = read(params, method)?;
@@ -233,14 +236,17 @@ impl MessageLogs {
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
                 );
                 self.with(id, Copied::begin_anew)?;
-                whole = true;
             }
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
-        let mut stands = self.with(id, |copied| copied.answer(whole))?;
+        let mut stands = self.with(id, |copied| copied.answer())?;
         let waiting = self.waiting(id);
-        // Of those it is asked by itself (`linked`), and may keep them.
-        (stands.gone).retain(|gone| !waiting.iter().any(|one| one.names(gone)));
+        // Of these it is asked by itself (`linked`), and may keep them. Those after one are told
+        // after it: hearing of a deletion is hearing of all before.
+        let asked = |gone: &Gone| waiting.iter().any(|one| one.names(gone));
+        if let Some(first) = stands.gone.iter().position(asked) {
+            stands.gone.truncate(first);
+        }
         let refused = waiting.iter().filter(|one| one.refused);
         stands.again = refused.filter_map(Deletion::conversation).collect();
         Ok(serde_json::to_value(stands)?)
@@ -262,9 +268,8 @@ struct At {
     /// The conversations it sends again now, as it was asked to.
     #[serde(default)]
     again: Vec<(String, String)>,
-    /// It has heard already which chats were deleted here.
-    #[serde(default)]
-    heard: bool,
+    /// The change number of the last deletion here it has heard of.
+    heard: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -416,6 +421,7 @@ pub(super) fn delete_later(coordinator: &Coordinator, params: &Value) -> Result<
         worker: worker.to_owned(),
         agent: agent.to_owned(),
         exited: params["exited"] == true,
+        at_ms: now_ms(),
         refused: false,
     };
     logs.change(|waiting| {
@@ -435,24 +441,37 @@ pub(super) fn linked(logs: &Arc<MessageLogs>, id: &str, link: Arc<Link>) {
     let spawned = vendetta_instance::Builder::new()
         .name("coordinator deletions".into())
         .spawn(move || {
-            for deletion in logs.waiting(&id) {
-                if deletion.refused {
-                    continue;
-                }
+            let mut waiting = logs.waiting(&id);
+            waiting.retain(|deletion| !deletion.refused);
+            if waiting.is_empty() {
+                return;
+            }
+            for deletion in waiting {
                 if let Err(error) = delete_there(&logs, &link, &deletion) {
                     // It waits for the next link.
                     eprintln!("Coordinator: worker {id} did not delete an agent: {error:#}");
                 }
             }
+            // It asks again what to do: send one it kept, or hear of the deletions after these.
+            link.event(&vendetta_protocol::Event::Deletions);
         });
     if let Err(error) = spawned {
         eprintln!("Coordinator: a worker's deletions wait: {error}");
     }
 }
 
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as i64)
+}
+
 fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Result<()> {
-    let asked = json!({"agent": deletion.agent, "exited": deletion.exited});
-    let answer = link.lease()?.call("delete_agent", asked, DELETE);
+    let mut lease = link.lease()?;
+    // Not when: their clocks may differ.
+    let ago = now_ms().saturating_sub(deletion.at_ms);
+    let asked = json!({"agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago});
+    let answer = lease.call("delete_agent", asked, DELETE);
+    drop(lease);
     let kept = match answer {
         Ok(answer) => {
             let answer: AgentDeleted = serde_json::from_value(answer)?;

@@ -2211,6 +2211,10 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     if event == Event::Workers {
         super::coordinator::want_workers();
     }
+    // This worker did what was asked of it while it was off: it may have a chat to copy again.
+    if event == Event::Deletions {
+        vendetta_agents::agents::message_log::changed();
+    }
     if passed_on(&event) {
         (hooks.deliver)(&event);
     }

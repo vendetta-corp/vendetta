@@ -46,7 +46,7 @@ fn alive_time() -> Duration {
 /// The launch is given up once its place answered none for as long as so many
 /// questions take, past the time a sandbox takes to start and answer its first.
 /// So is one that nobody can be asked about.
-const SILENT: u32 = 4;
+pub(crate) const SILENT: u32 = 4;
 
 /// Whom a call is about, by its keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +83,7 @@ impl From<(&str, &str)> for Whom {
 
 /// Whether `key` is of an agent another person shares.
 fn persons(key: &str) -> bool {
-    vendetta_protocol::peer_identity(key).is_some()
+    vendetta_protocol::peer_identity(vendetta_protocol::on_its_worker(key)).is_some()
 }
 
 /// Whether the place of `process` answers `name`, not this worker for it.
@@ -93,19 +93,16 @@ pub(crate) fn asks(process: &str, name: &str) -> bool {
 
 /// Where `key`, a process's or a conversation's, is, unless on this worker.
 pub(crate) fn place(key: &str) -> Option<String> {
-    let (at, inner) = if let Some((worker, inner)) = vendetta_protocol::worker_identity(key) {
-        (Some(format!("worker {worker}")), inner)
-    } else if let Some((person, inner)) = vendetta_protocol::peer_identity(key) {
-        (Some(format!("person {person}")), inner)
-    } else {
-        (None, key)
-    };
-    let sandbox =
-        vendetta_protocol::sandbox_identity(inner).map(|(name, _)| format!("sandbox {name}"));
-    match (at, sandbox) {
-        (Some(at), Some(sandbox)) => Some(format!("{at}, {sandbox}")),
-        (at, sandbox) => at.or(sandbox),
-    }
+    let (worker, own) = vendetta_protocol::worker_identity(key)
+        .map_or((None, key), |(worker, own)| (Some(worker), own));
+    let (person, own) = vendetta_protocol::peer_identity(own)
+        .map_or((None, own), |(person, inner)| (Some(person), inner));
+    let sandbox = vendetta_protocol::sandbox_identity(own).map(|(sandbox, _)| sandbox);
+    let at: Vec<String> = [("worker", worker), ("person", person), ("sandbox", sandbox)]
+        .into_iter()
+        .filter_map(|(kind, name)| Some(format!("{kind} {}", name?)))
+        .collect();
+    (!at.is_empty()).then(|| at.join(", "))
 }
 
 #[cfg(any(test, feature = "testing"))]

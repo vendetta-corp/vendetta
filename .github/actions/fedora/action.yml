@@ -1,6 +1,6 @@
 name: Rust on Fedora
 description: >-
-  What the Rust checks need in a fedora:43 container, the HUD's GTK 4.20 included (as release.yml builds
+  What the Rust checks need in a fedora:43 container, the HUD's GTK 4.20 included (as build.yml builds
   the HUD): the system packages, mke2fs, stable Rust with nextest, and the build cache. The checkout
   comes first, and needs git.
 inputs:
@@ -17,7 +17,7 @@ runs:
     - name: Build tools
       shell: bash
       run: |
-        dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
+        .github/scripts/retry dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
           alsa-lib-devel pipewire-devel tmux bubblewrap python3 procps-ng util-linux util-linux-script which xz \
           openssl e2fsprogs libarchive-devel make qemu-img nodejs
         # Every later curl retries a dropped or refused connection.

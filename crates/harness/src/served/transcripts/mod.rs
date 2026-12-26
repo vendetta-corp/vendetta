@@ -219,7 +219,7 @@ mod session_files;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use history::{history_of, peek};
+pub(crate) use history::{history_of, peek, turn_over};
 pub(crate) use log::log_part;
 pub(crate) use progress::read_progress;
 #[cfg(test)]

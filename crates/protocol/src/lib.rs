@@ -1,6 +1,7 @@
 //! Shared vocabulary between the Vendetta core and its plugins.
 
 pub mod agent;
+pub mod computers;
 pub mod config;
 pub mod deletion;
 mod dictation;
@@ -58,9 +59,9 @@ pub use harness::{
     TitleStep,
 };
 pub use keys::{
-    conversation_identity, conversation_key, key_provider, peer_identity, peer_key,
-    process_identity, process_key, prompt_sandbox, prompt_worker, sandbox_identity, sandbox_key,
-    sandbox_name, sandbox_prompt, sandbox_target, serialized_key, valid_person_name,
+    conversation_identity, conversation_key, key_provider, on_its_worker, peer_identity, peer_key,
+    process_identity, process_key, prompt_sandbox, prompt_worker, relayed_key, sandbox_identity,
+    sandbox_key, sandbox_name, sandbox_prompt, sandbox_target, serialized_key, valid_person_name,
     valid_sandbox_name, worker_identity, worker_key, worker_prompt,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};

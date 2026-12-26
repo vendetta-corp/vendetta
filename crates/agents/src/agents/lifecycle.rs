@@ -261,8 +261,12 @@ pub fn recover_prepared(directory: &Path, request: &Request) -> Result<bool> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing state parent"))?
         .join("history");
-    let gone = crate::agents::history::delete_from(&history, &entry)?;
-    crate::agents::message_log::forget(&gone);
+    let gone = crate::agents::history::delete_from(
+        &history,
+        &entry,
+        crate::agents::history::Spared::now().as_ref(),
+    )?;
+    let _ = crate::agents::message_log::forget(&gone);
     match transition(directory, &request.id, State::Prepared, State::Ready) {
         Ok(()) => Ok(true),
         Err(error) => {
@@ -443,9 +447,6 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
     let mut args = serde_json::json!({"conversation_key": conversation});
     if let Some(process) = process {
         args["process_key"] = process.into();
-    }
-    if let Some(worker) = vendetta_base::enrollment::worker_id() {
-        args["worker"] = worker.into();
     }
     let parse = |service: &str, answer: serde_json::Value| -> Result<Vec<BoundTopic>> {
         serde_json::from_value(answer["topics"].clone())

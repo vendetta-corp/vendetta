@@ -1717,6 +1717,80 @@ both! {
 }
 
 both! {
+    fn a_turn_is_over_only_where_nothing_after_its_end_goes_on() {
+        type Told<'a> = dyn Fn(&Path) -> Vec<Value> + 'a;
+        let at = |mut record: Value, second: u32| {
+            record["timestamp"] = json!(format!("2026-12-26T10:00:{second:02}.000Z"));
+            record
+        };
+        let user = |cwd: &Path, text: &str| claude_record(cwd, "told", "user", "", json!(text));
+        let meta = |cwd: &Path, text: &str| {
+            let mut record = user(cwd, text);
+            record["isMeta"] = json!(true);
+            record
+        };
+        let call = |cwd: &Path| {
+            let call = json!([{"type": "tool_use", "id": "own", "name": "Bash", "input": {}}]);
+            claude_record(cwd, "step", "assistant", "tool_use", call)
+        };
+        let done = |cwd: &Path| {
+            let text = json!([{"type": "text", "text": "Done"}]);
+            claude_record(cwd, "done", "assistant", "end_turn", text)
+        };
+        let task = |cwd: &Path| {
+            user(cwd, "<task-notification>\n<tool-use-id>own</tool-use-id>\n</task-notification>")
+        };
+        let hook = |cwd: &Path| meta(cwd, "Stop hook feedback:\nPRIVATE");
+        let over = |then: &Told| {
+            let dir = tempdir();
+            let (path, mut file) = claude_file(dir.path());
+            let mut second = 0;
+            for record in then(dir.path()) {
+                second += 1;
+                writeln!(file, "{}", at(record, second)).unwrap();
+            }
+            let session = vendetta_harness::wire::SessionRef {
+                session_id: CLAUDE_SESSION.into(),
+                hint: Some(path.clone()),
+            };
+            let over = harness().turn_over(&session).unwrap();
+            // While a record is being written, nothing is certain.
+            write!(file, "{{\"type\":").unwrap();
+            assert_eq!(harness().turn_over(&session).unwrap(), None);
+            over.map(|at| at / 1000 % 60)
+        };
+        let stopped = |cwd: &Path| {
+            let text = json!([{"type": "text", "text": "[Request interrupted by user]"}]);
+            claude_record(cwd, "stop", "user", "", text)
+        };
+        let ended: [(&str, i64, &Told); 4] = [
+            ("answered", 2, &|cwd| vec![call(cwd), done(cwd)]),
+            ("stopped", 2, &|cwd| vec![call(cwd), stopped(cwd)]),
+            ("woken and answered", 4, &|cwd| vec![done(cwd), task(cwd), call(cwd), done(cwd)]),
+            ("answered, then a note", 2, &|cwd| {
+                vec![done(cwd), meta(cwd, "<system-reminder>PRIVATE</system-reminder>")]
+            }),
+        ];
+        for (what, second, records) in ended {
+            assert_eq!(over(records), Some(second), "{what}");
+        }
+        let open: [(&str, &Told); 8] = [
+            ("never prompted", &|_| Vec::new()),
+            ("prompted", &|cwd| vec![done(cwd), user(cwd, "go")]),
+            ("in a call", &|cwd| vec![user(cwd, "go"), call(cwd)]),
+            ("woken by its task", &|cwd| vec![done(cwd), task(cwd)]),
+            ("woken by its task, in a call", &|cwd| vec![done(cwd), task(cwd), call(cwd)]),
+            ("sent on by a Stop hook", &|cwd| vec![done(cwd), hook(cwd)]),
+            ("sent on by a Stop hook, in a call", &|cwd| vec![done(cwd), hook(cwd), call(cwd)]),
+            ("another session's message", &|cwd| vec![done(cwd), meta(cwd, "PRIVATE_PEER")]),
+        ];
+        for (what, records) in open {
+            assert_eq!(over(records), None, "{what}");
+        }
+    }
+}
+
+both! {
     fn an_error_a_command_the_mod_passed_on_follows_is_shown() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());

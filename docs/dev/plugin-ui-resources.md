@@ -38,10 +38,6 @@ sandboxes as a [plugin page](plugin-ui.md). Worker side: `src/control/methods/re
 - CPU is a percent of all the host's cores for hosts, agents, and processes alike, so an
   agent's figure is its share of the host; a sandbox's is of its CPU limit when set.
 
-## The Overview card
-
-The dashboard's `strip:resources` and resource notices: [dashboard](plugin-ui-dashboard.md).
-
 ## Figure elements
 
 How `meter`, `sparkline`, and `table` draw on every client:

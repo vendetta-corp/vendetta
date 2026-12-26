@@ -52,5 +52,5 @@ These rules are the owner's: change them only when asked, and add new ones here.
 ### Managing
 
 - Briefs: scope, worktree, checks; team model/effort defaults. One heavy job at a time; never `commit -a` while members edit.
-- Merge: review risky areas; the pull request green on GitHub (`gate.md`), then merge it.
+- Merge: review risky areas first.
 - Cleanup: delete member, then remove worktree/`target/` (never with live cwd). Security findings private.

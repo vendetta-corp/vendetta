@@ -189,6 +189,18 @@ pub fn history_of(
     Ok(entries.map(|entries| entries.into_iter().map(HistoryEntry::from).collect()))
 }
 
+/// When an exact transcript was last written, if its newest turn is over by it:
+/// a call still running, a question, an approval, and what the agent was given
+/// to go on with since all keep it open. `None` when that is not certain.
+pub fn turn_over(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<i64>> {
+    if !keeps_transcripts(provider) {
+        return Ok(None);
+    }
+    harness_link::link(provider)?
+        .get()
+        .turn_over(&session(session_id, hint))
+}
+
 /// A conversation's newest prompts, replies, and in-between text, as of its
 /// transcript's size and modification time.
 #[derive(Clone, Debug)]
