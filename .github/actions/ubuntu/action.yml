@@ -10,7 +10,7 @@ runs:
       run: |
         retry=.github/scripts/retry
         $retry sudo apt-get update -q
-        sudo apt-get install -yq tmux strace bubblewrap clang pkg-config libasound2-dev libpipewire-0.3-dev \
+        $retry sudo apt-get install -yq tmux strace bubblewrap clang pkg-config libasound2-dev libpipewire-0.3-dev \
           imagemagick openssh-server jq xvfb libgl1-mesa-dri dbus-user-session ffmpeg \
           qemu-system-x86 qemu-utils xorriso libvirt-daemon libvirt-clients passt uidmap \
           pipewire pipewire-bin wireplumber
@@ -18,7 +18,7 @@ runs:
         sudo ln -sf /usr/bin/convert /usr/local/bin/magick
         # tmux 3.8a, as the owner's host runs; Ubuntu 24.04 has 3.4.
         # Into /usr: in a stand-in sandbox /usr/local/bin is the image's.
-        sudo apt-get install -yq libevent-dev libncurses-dev bison
+        $retry sudo apt-get install -yq libevent-dev libncurses-dev bison
         $retry curl -fsSL -o /tmp/tmux.tar.gz https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz
         echo 'fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9  /tmp/tmux.tar.gz' | sha256sum -c
         tar xzf /tmp/tmux.tar.gz -C /tmp
@@ -26,7 +26,7 @@ runs:
         sudo make -s -C /tmp/tmux-3.8a install >/dev/null
         hash -r; tmux -V
         # bwrap 0.11 for --overlay-src (the stand-in provisioner's layers); Ubuntu 24.04 has 0.9.
-        sudo apt-get install -yq meson libcap-dev
+        $retry sudo apt-get install -yq meson libcap-dev
         $retry git clone -q --depth 1 -b v0.11.0 https://github.com/containers/bubblewrap /tmp/bubblewrap
         meson setup /tmp/bubblewrap/build /tmp/bubblewrap --prefix=/usr/local -Dman=disabled -Dtests=false >/dev/null
         ninja -C /tmp/bubblewrap/build >/dev/null && sudo ninja -C /tmp/bubblewrap/build install >/dev/null

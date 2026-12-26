@@ -1,10 +1,21 @@
 #!/bin/sh
 # Runs a command up to five times, waiting longer after each failure: a runner's downloads and clones
-# fail now and then on one reset connection.
-n=1
-until "$@"; do
-  [ "$n" -ge 5 ] && exit 1
-  echo "retry: attempt $n of '$*' failed; again in $((n * 15)) s" >&2
-  sleep $((n * 15))
+# fail now and then on one reset connection. Each try has RETRY_LIMIT seconds (180); one that hangs, as on a
+# stuck mirror, is stopped and tried once more. A Mac has no `timeout`: there the step's own limit holds.
+limit=${RETRY_LIMIT:-180}
+try() {
+  if ! command -v timeout > /dev/null; then "$@"
+  # Only root can stop what sudo runs.
+  elif [ "$1" = sudo ]; then shift; sudo timeout -k 10 "$limit" "$@"
+  else timeout -k 10 "$limit" "$@"; fi
+}
+n=1 hung=0
+while :; do
+  try "$@" && exit 0
+  code=$?
+  case $code in 124 | 137) hung=$((hung + 1)) why="was stopped after $limit s" ;; *) why=failed ;; esac
+  if [ "$n" -ge 5 ] || [ "$hung" -ge 2 ]; then echo "retry: '$*' $why: given up" >&2; exit 1; fi
+  echo "retry: attempt $n of '$*' $why; again in $((n * ${RETRY_PAUSE:-15})) s" >&2
+  sleep $((n * ${RETRY_PAUSE:-15}))
   n=$((n + 1))
 done

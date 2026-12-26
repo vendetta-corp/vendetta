@@ -41,7 +41,7 @@ jobs:
     name: ${{ matrix.target }} ${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    timeout-minutes: 60
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -54,8 +54,10 @@ jobs:
       - name: Build tools (Linux)
         if: runner.os == 'Linux'
         run: |
-          apt-get update -q
-          apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential pkg-config \
+          # Twice, each with a limit: a stuck mirror. The checkout that brings `retry` needs git.
+          try() { timeout -k 10 180 "$@" || timeout -k 10 180 "$@"; }
+          try apt-get update -q
+          try apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential pkg-config \
             clang libasound2-dev libpipewire-0.3-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +65,7 @@ jobs:
           ref: ${{ inputs.tag }}
       - name: Rust
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # The dependencies, the same for every part: the first saves them.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -112,18 +114,19 @@ jobs:
     name: ${{ matrix.target }} HUD
     runs-on: ${{ matrix.runner }}
     container: fedora:43
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Build tools
         run: |
-          dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
+          try() { timeout -k 10 180 "$@" || timeout -k 10 180 "$@"; }
+          try dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.tag }}
       - name: Rust
         run: |
-          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build the HUD
         run: |
@@ -185,7 +188,7 @@ jobs:
 
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
