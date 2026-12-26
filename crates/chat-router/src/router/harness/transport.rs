@@ -87,6 +87,10 @@ impl Transport for FakeTransport {
             ..Capabilities::default()
         }
     }
+    fn page_link(&self, page: &str) -> Option<String> {
+        let shown = self.0.lock().shows_pages;
+        shown.then(|| format!("https://own.ts.net/?page={page}"))
+    }
     fn status_drawing(&self) -> Option<Arc<dyn crate::StatusDrawing>> {
         let harness = self.0.lock();
         harness.status_enabled.then(|| {

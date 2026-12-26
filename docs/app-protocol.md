@@ -1996,7 +1996,8 @@ the end of a reply. A final reply's links to `.html` files inside that folder
 folder as `NAME--<page>.html`, `NAME` the sandbox's; a page it links that the
 sandbox cannot give shows as the link's text alone. A page of another worker's
 agent comes from that worker, and is kept as `WORKER~<page>.html`, `WORKER` its
-name (`WORKER~NAME--<page>.html` from a sandbox there). A page's
+name (`WORKER~NAME--<page>.html` from a sandbox there). One not handed over in
+time stays a link, to the page's web link below. A page's
 blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
@@ -2007,9 +2008,10 @@ A page's web link is `<web base>/?page=<name>`: `<web base>` is
 coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
 a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link
-does, with the same limits. The web client opens such a link with `open`, which
-reads a page of another worker there each time. While that worker is out of
-reach or does not answer, it opens the copy kept here, and says that it is one.
+does, with the same limits. Clients open such a link to a page the message does
+not carry with `open`, which reads a page of another worker or of a sandbox
+there each time. While that one is out of reach or does not answer, it opens the
+copy kept here, and says that it is one.
 
 Clients render pages without network access or storage of their own, and give
 each page this script API:
@@ -2058,7 +2060,7 @@ each page this script API:
   delivered or pinned in, or `null` for the root chat or none. The server
   remembers that chat for the newest 500 pages, across restarts. `copy` true says
   that the content may be old, for clients to show: the page is another worker's
-  or a sandbox's there, which could not be asked. One it says is gone is refused.
+  or a sandbox's, which could not be asked. One it says is gone is refused.
 
 ### Alerts
 

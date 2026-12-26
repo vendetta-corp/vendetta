@@ -230,3 +230,53 @@ fn a_page_whose_worker_hangs_opens_from_its_copy_before_the_app_gives_up() {
     assert!(asked.elapsed() < Duration::from_secs(10));
     released.store(true, Ordering::Release);
 }
+
+/// What is here of a sandbox's page is what a reply left: opening it by name reads
+/// it in the sandbox, as its worker does for another worker's.
+#[test]
+fn a_sandboxes_page_opens_as_it_now_is_and_an_own_one_asks_nobody() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let worker = Worker::serve(path.clone(), move |method, args| match method {
+        "read_page" => Reply::Ok(json!({"page": args["page"],
+            "data": STANDARD.encode("<title>Now</title>")})),
+        _ => Reply::Ok(json!({})),
+    });
+    let fixture = fixture_with(Some(path.to_str().unwrap()));
+    for page in ["groceries--plan", "my--plan"] {
+        std::fs::write(
+            directory.path().join(format!("{page}.html")),
+            "<title>Before</title>",
+        )
+        .unwrap();
+    }
+    {
+        let mut state = fixture.hub.lock();
+        state.pages = directory.path().to_owned();
+        state.set_chats(vec![crate::app::BoundChat {
+            topic: "t1".into(),
+            conversation_key: "own-key".into(),
+            local: true,
+            sandbox: Some(wire::AgentSandbox {
+                name: "groceries".into(),
+                state: wire::SandboxState::Running,
+            }),
+            ..Default::default()
+        }]);
+    }
+    let (mut socket, _, _) = pair(&fixture);
+    for (page, title) in [("groceries--plan", "Now"), ("my--plan", "Before")] {
+        write(
+            &mut socket,
+            json!({"type": "page", "action": "open", "request": page, "args": {"page": page}}),
+        );
+        let opened = next_of(&mut socket, "page_result");
+        assert_eq!(opened["data"]["title"], title, "{opened}");
+        assert_eq!(opened["data"].get("copy"), None, "{opened}");
+    }
+    assert_eq!(
+        worker.called("read_page"),
+        [json!({"page": "groceries--plan"})]
+    );
+}

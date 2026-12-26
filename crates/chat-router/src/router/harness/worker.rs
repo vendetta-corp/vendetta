@@ -64,6 +64,11 @@ pub fn open_with(
         }
         match name {
             "harnesses" => Ok(json!({"harnesses": fixture_harnesses_json()})),
+            "read_agent_page" | "read_page" if harness.silent_pages.is_some() => {
+                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
+                harness.silent_pages.as_mut().unwrap().push(left);
+                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
+            }
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
@@ -73,11 +78,6 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
             }
             // By its name on the worker: a sandbox's with the sandbox's.
-            "read_page" if harness.silent_pages.is_some() => {
-                let left = vendetta_protocol_rt::deadline::left().context("No limit")?;
-                harness.silent_pages.as_mut().unwrap().push(left);
-                Err(vendetta_protocol_rt::Uncertain("Timed out".into()).into())
-            }
             "read_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness.worker_pages.get(page).context("No such page")?;

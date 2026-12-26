@@ -309,21 +309,25 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
     }
 }
 
-/// One reply waits 20 s for its pages in all, and asks a worker that let one go
-/// unanswered for no other.
+/// Pages not handed over in time stay links, which read them again once opened: a
+/// reply waits for one alone, less than its 20 s for all.
 #[test]
-fn a_reply_does_not_wait_long_for_pages_its_worker_never_hands_over() {
-    for (slow, asked) in [(Duration::from_secs(5), 3), (Duration::ZERO, 1)] {
-        let (directory, harness, mut router) = claude_fixture("worker");
+fn pages_not_handed_over_in_time_are_asked_for_again_when_opened() {
+    for (place, sandboxed, name) in [
+        ("worker", false, "mac~"),
+        ("worker", true, "mac~groceries--"),
+        ("local", true, "groceries--"),
+    ] {
+        let (directory, harness, mut router) = claude_fixture(place);
         router.pages = directory.path().join("pages");
-        router.silent.slow = slow;
         {
             let mut h = harness.lock();
-            let process = vendetta_protocol::process_key("boot", "claude", 170, "9");
-            h.agents[0]["process_key"] =
-                json!(vendetta_protocol::worker_key("57d7de7dc0f986f4", &process).unwrap());
             h.shows_pages = true;
             h.silent_pages = Some(Vec::new());
+            if sandboxed {
+                h.agents[0]["sandbox"] = json!({"name": "groceries", "state": "running",
+                    "pid": 5, "pane": "%3", "window": "@1", "session": "$0", "host_pane": null});
+            }
             let own = "file:///home/m/.local/state/vendetta/pages";
             let links = format!("[a]({own}/a.html) [b]({own}/b.html) [c]({own}/c.html)");
             h.batches.insert(
@@ -332,11 +336,12 @@ fn a_reply_does_not_wait_long_for_pages_its_worker_never_hands_over() {
             );
         }
         router.tick().unwrap();
-        assert_eq!(replies(&harness), ["a b c"]);
+        let shown =
+            ["a", "b", "c"].map(|page| format!("[{page}](https://own.ts.net/?page={name}{page})"));
+        assert_eq!(replies(&harness), [shown.join(" ")], "{place} {sandboxed}");
         let waits = harness.lock().silent_pages.clone().unwrap();
-        assert_eq!(waits.len(), asked, "{slow:?}");
+        assert_eq!(waits.len(), 1, "{place} {sandboxed}");
         assert!(waits[0] <= Duration::from_secs(20), "{waits:?}");
-        assert!(waits.is_sorted_by(|a, b| a > b), "one limit for all");
     }
 }
 
@@ -384,10 +389,11 @@ fn a_link_to_a_third_workers_page_stays_as_it_is() {
 }
 
 /// A page of another person's shared sandbox agent is read by the agent's handle,
-/// which reaches that person's worker, from the coordinator's app as well.
+/// which reaches that person's worker, from the coordinator's app as well. No name
+/// reaches it, so one not handed over in time keeps its label.
 #[test]
 fn a_shared_agents_page_is_read_by_its_handle() {
-    for away in [true, false] {
+    for (away, silent) in [(true, false), (false, false), (true, true)] {
         let (directory, harness, mut router) = platform_fixture("idle", false);
         let pages = directory.path().join("pages");
         router.pages = pages.clone();
@@ -405,6 +411,7 @@ fn a_shared_agents_page_is_read_by_its_handle() {
             h.away_from_worker = away;
             h.agents = vec![agent];
             h.sandbox_pages.insert("plan".into(), b"the plan".to_vec());
+            h.silent_pages = silent.then(Vec::new);
             let link = "[plan](file:///agent/pages/plan.html)";
             h.batches.insert(
                 Some("baseline".into()),
@@ -413,6 +420,10 @@ fn a_shared_agents_page_is_read_by_its_handle() {
         }
         router.tick().unwrap();
         router.tick().unwrap();
+        if silent {
+            assert_eq!(replies(&harness), ["plan"]);
+            continue;
+        }
         let copy = pages.join("ana--groceries--plan.html");
         let shown = format!("[plan](file://{})", copy.display());
         assert_eq!(replies(&harness), [shown], "away: {away}");
