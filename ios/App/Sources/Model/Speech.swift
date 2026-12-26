@@ -378,7 +378,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         nonisolated(unsafe) let utterance = utterance
         Task { @MainActor in
             guard self.current != nil, self.utterance === utterance else { return }
-            guard heard else { return self.stop(notify: true) }
+            guard heard else {
+                // A call can cancel it before its own notice: then the reading comes again, not heard.
+                let again = self.onRefused?() == true
+                if self.utterance === utterance { self.stop(notify: !again) }
+                return
+            }
             self.utterance = nil
             self.current = nil
             self.progress = 0

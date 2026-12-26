@@ -168,6 +168,17 @@ extension AppModelTests {
         let ended = await wait { !speaker.speaking }
         XCTAssertTrue(ended)
         XCTAssertEqual(ends, 1)
+        // One a call cancels before its own notice comes again: it was not heard.
+        var asked = 0
+        speaker.onRefused = {
+            asked += 1
+            return true
+        }
+        speaker.speak(id: "three", topic: nil, text: "Third.")
+        speaker.speechSynthesizer(phone, didCancel: phone.utterances[3])
+        let refused = await wait { asked == 1 && !speaker.speaking }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(ends, 1)
     }
 
     /// A reading a call stops is read again once the call has ended, not as the owner opens the app
