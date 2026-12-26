@@ -143,8 +143,11 @@ impl Boxes {
         self.root.path().join("v").join(name)
     }
 
+    /// Container `container`'s folder, its path short: macOS holds 103 bytes of
+    /// a socket's path, and the agents inside put theirs under its home.
     fn folder(&self, container: &str) -> PathBuf {
-        self.root.path().join("c").join(container)
+        let name = container.strip_prefix(PREFIX).unwrap_or(container);
+        self.root.path().join(name)
     }
 
     /// Container `name`'s worker, while it runs.

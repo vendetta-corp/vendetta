@@ -1,7 +1,7 @@
 ---
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -136,6 +136,10 @@ The reason and command are the agent's own words. Your choice:
 | Once | this one command | it runs |
 | Project | every agent of the project | the hours you pick, 7 days at most |
 | Always | every agent of the project | you remove it from the allow list |
+
+A command that reads several items uses up every Once approval it relies on, all together or
+none. When it cannot have got a value, as when the vault is locked, the approvals stay good until
+they expire. An item that a longer approval, the allow list or YOLO covers uses up no Once.
 
 A save shows the vault it goes to; pick another before you approve. A card nobody
 answers expires after 10 minutes. One agent has at most 16 cards open (a sandbox's agents

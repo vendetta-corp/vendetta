@@ -144,22 +144,33 @@ first_pane() {
     tmux list-panes -a -f '#{@vendetta_launch}' -F '#{pane_id}' 2>/dev/null | sort -t % -k 2n | head -n 1
 }
 
-# How the process of dead pane PANE ended, as a shell says it; nothing when tmux does not know.
+# What tmux knows of pane PANE's end, as DEAD:STATUS:SIGNAL.
+pane_end() {
+    tmux display-message -p -t "$1" '#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}' 2>/dev/null || true
+}
+
+# How the process of pane PANE ended, as a shell says it; nothing while it runs, or when tmux does not know.
 exit_code() {
-    local dead status signal
-    IFS=: read -r dead status signal < <(tmux display-message -p -t "$1" \
-        '#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}' 2>/dev/null) || true
-    [[ "${dead:-}" == 1 ]] || return 0
-    if [[ -n "$status" ]]; then
+    local dead status signal server
+    IFS=: read -r dead status signal < <(pane_end "$1") || true
+    if [[ "${dead:-}" == 1 && -z "$status$signal" ]]; then
+        # tmux before 3.6 can miss the SIGCHLD of a process that ends as its terminal closes:
+        # libutempter has the signal for that moment. Another one makes it look.
+        server="$(tmux display-message -p '#{pid}' 2>/dev/null)" && kill -CHLD "$server" 2>/dev/null || true
+        sleep 0.2
+        IFS=: read -r dead status signal < <(pane_end "$1") || true
+    fi
+    # The status can be known before the pane is dead: that waits for its output to be read.
+    if [[ -n "${status:-}" ]]; then
         printf '%s' "$status"
-    elif [[ -n "$signal" ]]; then
+    elif [[ -n "${signal:-}" ]]; then
         [[ "$signal" == [0-9]* ]] || signal="$(kill -l "$signal")"
         printf '%s' "$((128 + signal))"
     fi
 }
 
 agents() {
-    local began listed seen="" pane="" idle="" code hook
+    local began listed seen="" pane="" idle="" code hook dead="" status="" signal=""
     # tmux and the worker hand their environment to every agent. What is written to these files
     # shows in the log, and the last two get the job's OIDC token.
     unset GITHUB_ARTIFACTS GITHUB_ENV GITHUB_OUTPUT GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY \
@@ -204,7 +215,9 @@ agents() {
     case "$code" in
         0) printf 'The agent is done.\n' ;;
         143) printf 'The agent was stopped.\n' ;;
-        '') fail 'The agent ended, and how is not known' ;;
+        '')
+            [[ -z "$pane" ]] || IFS=: read -r dead status signal < <(pane_end "$pane") || true
+            fail "The agent ended, and how is not known (tmux: dead ${dead:-?}, status ${status:-?}, signal ${signal:-?})" ;;
         *) fail "The agent ended with exit code $code" ;;
     esac
 }
