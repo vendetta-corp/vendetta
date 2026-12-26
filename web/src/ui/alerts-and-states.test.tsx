@@ -280,6 +280,8 @@ test("on a phone the declared, kept and ephemeral marks go under the name, which
   go("#/topic/t18");
   await screen.findByRole("main", { name: "Ledger tests" });
   expect(lines(chatHead("Ledger tests"), ".chat__name", ".place-marks")).toEqual([["Muted"], [said]]);
+  // A long right-to-left name is cut at its own end.
+  for (const name of [row("Ledger tests").querySelector(".row__title"), chatHead("Ledger tests").querySelector(".chat__about")]) expect(name).toHaveAttribute("dir", "auto");
   go("#/topic/t7");
   await screen.findByRole("main", { name: "Training coach" });
   await store.keepAgent({ topic: "t7" }, true);

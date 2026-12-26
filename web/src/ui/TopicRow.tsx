@@ -175,7 +175,7 @@ export const TopicRow = memo(function TopicRow({
       <span className="row__body">
         <span className="row__top">
           <ChatPicture avatar={topic.avatar} />
-          <span className="row__title" title={title}>
+          <span className="row__title" dir="auto" title={title}>
             {highlight(title, query)}
           </span>
           <ChatMarks topic={topic} only={below ? "muted" : undefined} />

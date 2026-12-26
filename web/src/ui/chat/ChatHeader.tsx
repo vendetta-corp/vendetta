@@ -86,7 +86,7 @@ export function ChatHeader({
                 <ChatPicture avatar={info.avatar} />
                 <h1>
                   {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says what the marks mean. */}
-                  <button ref={title} type="button" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
+                  <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
                     {name}
                   </button>
                 </h1>
