@@ -379,11 +379,11 @@ impl Router {
     }
 
     /// Copies a page here: from another machine by its name there, from a
-    /// sandbox of this one by its agent.
+    /// sandbox of this one or of another person by its agent.
     fn copy_page(&mut self, agent: &Agent, home: &Home, page: &Page) -> Result<PathBuf> {
         let (Page::Own(there) | Page::Sandboxed { name: there, .. }) = page;
         let (method, args, name) = match page {
-            Page::Sandboxed { inside, .. } if !home.away => (
+            Page::Sandboxed { inside, .. } if !home.away || agent.shared.is_some() => (
                 "read_agent_page",
                 json!({"id": agent.id, "page": inside}),
                 there.clone(),

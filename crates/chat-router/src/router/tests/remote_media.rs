@@ -309,6 +309,43 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
     }
 }
 
+/// A page of another person's shared sandbox agent is read by the agent's handle,
+/// which reaches that person's worker, from the coordinator's app as well.
+#[test]
+fn a_shared_agents_page_is_read_by_its_handle() {
+    for away in [true, false] {
+        let (directory, harness, mut router) = platform_fixture("idle", false);
+        let pages = directory.path().join("pages");
+        router.pages = pages.clone();
+        let mut agent = super::sandbox_agents::sandbox_agent("idle", 170);
+        let own = agent["conversation_key"].clone();
+        agent["shared"] = json!({"by": "Ana", "person": "ana", "key": own, "state": "linked"});
+        for field in ["process_key", "conversation_key"] {
+            let key = agent[field].as_str().unwrap();
+            agent[field] = json!(vendetta_protocol::peer_key("ana", key).unwrap());
+        }
+        {
+            let mut h = harness.lock();
+            h.shows_pages = true;
+            h.fleet_app = Some(("wss://hub.ts.net/v1".into(), "mac".into()));
+            h.away_from_worker = away;
+            h.agents = vec![agent];
+            h.sandbox_pages.insert("plan".into(), b"the plan".to_vec());
+            let link = "[plan](file:///agent/pages/plan.html)";
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("next", &[("r1", link)], false),
+            );
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let copy = pages.join("ana--groceries--plan.html");
+        let shown = format!("[plan](file://{})", copy.display());
+        assert_eq!(replies(&harness), [shown], "away: {away}");
+        assert_eq!(fs::read(copy).unwrap(), b"the plan", "away: {away}");
+    }
+}
+
 /// Where pages do not attach, another machine's link stays the web's; and in the
 /// app a worker's own page is its file, though its link names the coordinator's.
 #[test]
