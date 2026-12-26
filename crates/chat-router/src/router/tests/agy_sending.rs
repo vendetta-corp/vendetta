@@ -3,8 +3,8 @@
 //! other chats on the router's thread, keeps per-chat message order, and keeps
 //! confirmation and restart recovery intact.
 
-use super::question_menus::{last_delivery, press_cancel};
 use super::*;
+use super::{outcomes::cancel as press_cancel, question_menus::last_delivery};
 use std::{
     io::BufReader,
     os::unix::net::{UnixListener, UnixStream},
@@ -784,9 +784,9 @@ fn held_behind_a_send(cancel: bool) {
 
     let cancelled = cancel.then_some(crate::app_wire::Receipt::Cancelled);
     if cancel {
-        press_cancel(&harness, 3, destination.clone(), 2);
+        press_cancel(&harness, 3, destination.clone(), "owner-message-2");
         // Too late for the one on its way.
-        press_cancel(&harness, 4, destination, 1);
+        press_cancel(&harness, 4, destination, "owner-message-1");
         router.tick().unwrap();
         let told = harness.lock().callbacks.last().unwrap().1.clone();
         assert!(told.starts_with("It is on its way to the agent"), "{told}");

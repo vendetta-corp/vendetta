@@ -710,12 +710,18 @@ fn cancelled_while_transcribed(on: i64) -> Vec<String> {
     update(&mut router, &harness, 2, "second B", false);
     update(&mut router, &harness, 3, "third C", false);
     let _ = router.tick();
-    super::question_menus::press_cancel(&harness, 4, destination, on);
+    let message = format!("owner-message-{on}");
+    super::outcomes::cancel(&harness, 4, destination.clone(), &message);
     let _ = router.tick();
     assert_eq!(
         super::question_menus::last_delivery(&harness, on),
         Some(crate::app_wire::Receipt::Cancelled)
     );
+    // Pressed again, it is not said to be on its way.
+    super::outcomes::cancel(&harness, 5, destination, &message);
+    let _ = router.tick();
+    let told = harness.lock().callbacks.last().unwrap().1.clone();
+    assert_eq!(told, "That message is no longer waiting.");
     gate.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     while !router.spoken.is_empty() {

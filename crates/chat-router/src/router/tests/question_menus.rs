@@ -1177,7 +1177,7 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
         harness.lock().cancellables,
         ["owner-message-1", "owner-message-2"]
     );
-    press_cancel(&harness, 3, destination.clone(), 1);
+    super::outcomes::cancel(&harness, 3, destination.clone(), "owner-message-1");
     router.tick().unwrap();
     assert_eq!(
         harness.lock().input_deliveries.last(),
@@ -1197,23 +1197,6 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
     assert!(sent[0].contains("second held sentinel"));
     assert!(!sent.iter().any(|text| text.contains("first held sentinel")));
     assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
-}
-
-/// The owner presses Cancel on their message `on`.
-pub(super) fn press_cancel(
-    harness: &Arc<Mutex<Harness>>,
-    sequence: i64,
-    destination: Destination,
-    on: i64,
-) {
-    let mut press = rich_update(sequence, destination);
-    press.message_id = None;
-    press.callback = Some(crate::Callback {
-        id: format!("callback-{sequence}"),
-        data: crate::CANCEL_WAITING.into(),
-        message_id: format!("owner-message-{on}"),
-    });
-    harness.lock().rich_updates.push(press);
 }
 
 /// What the owner's message `sequence` last showed of its delivery.

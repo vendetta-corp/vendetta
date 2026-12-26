@@ -194,6 +194,28 @@ fn a_message_shown_waiting_for_the_exit_stops_waiting_once_it_went() {
 }
 
 #[test]
+fn a_message_waiting_for_the_exit_is_cancelled_and_never_sent() {
+    let (_directory, harness, mut router) = stopping("/stop");
+    harness.lock().holds_behind_questions = true;
+    for (sequence, text) in [(11, "one"), (12, "two")] {
+        say(&mut router, &harness, sequence, text);
+    }
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    super::outcomes::cancel(&harness, 13, destination, "owner-message-11");
+    router.tick().unwrap();
+    let cancelled = Some(crate::app_wire::Receipt::Cancelled);
+    assert_eq!(last_delivery(&harness, 11), cancelled);
+    exit(&harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(sent_prompts(&harness), ["two"]);
+    assert_eq!(last_delivery(&harness, 11), cancelled);
+    assert_eq!(last_delivery(&harness, 12), None);
+    assert!(router.state.held_inputs.is_empty());
+}
+
+#[test]
 fn a_restored_terminal_not_ready_keeps_the_rest_waiting_in_order() {
     let (_directory, harness, mut router) = stopping("/stop");
     for (sequence, text) in [(11, "one"), (12, "two"), (13, "three")] {
