@@ -2,7 +2,7 @@
 //! agent while its link is down. What it holds stays where it was until the caller
 //! has it: a typed value on its card, for as long as the card keeps one; an item's
 //! in its provider, read again for each try. Only then is it audited `ok`, and only
-//! then is a once grant used up. An entry `sent` comes before the first try, so one with
+//! then are its once grants used up. An entry `sent` comes before the first try, so one with
 //! no outcome after it is an answer this worker ended over. Between tries nothing here
 //! holds a value.
 

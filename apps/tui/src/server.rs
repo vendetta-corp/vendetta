@@ -112,7 +112,7 @@ pub(crate) mod fake {
     use vendetta_protocol::{Frame, PROTOCOL, read_frame, write_frame};
 
     type Writer = Arc<Mutex<UnixStream>>;
-    type Reply = Box<dyn FnMut(&Value) -> Result<Value, String> + Send>;
+    type Reply = Arc<Mutex<dyn FnMut(&Value) -> Result<Value, String> + Send>>;
 
     static SERVING: Mutex<Vec<(PathBuf, Weak<Worker>)>> = Mutex::new(Vec::new());
 
@@ -162,7 +162,7 @@ pub(crate) mod fake {
             self.replies
                 .lock()
                 .unwrap()
-                .insert(method.to_owned(), Box::new(script));
+                .insert(method.to_owned(), Arc::new(Mutex::new(script)));
             self
         }
 
@@ -226,8 +226,10 @@ pub(crate) mod fake {
                 .lock()
                 .unwrap()
                 .push((method.to_owned(), params.clone()));
-            match self.replies.lock().unwrap().get_mut(method) {
-                Some(reply) => reply(params),
+            // Let go of before it answers: one that takes a while holds up no other.
+            let reply = self.replies.lock().unwrap().get(method).cloned();
+            match reply {
+                Some(reply) => (*reply.lock().unwrap())(params),
                 None => Ok(json!({})),
             }
         }

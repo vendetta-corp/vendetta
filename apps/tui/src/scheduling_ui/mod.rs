@@ -4,6 +4,7 @@
 mod draw;
 mod editor;
 mod format;
+mod runs;
 
 pub(crate) use format::{cron_words, row_label};
 
@@ -67,6 +68,8 @@ pub(crate) struct Manager {
     saving: bool,
     scroll: usize,
     refresh_after: Instant,
+    /// The selected schedule's past runs, every worker's.
+    runs: runs::Runs,
     socket: PathBuf,
     /// `?`: the keys, over the list.
     help: bool,
@@ -93,6 +96,10 @@ impl Manager {
         } else {
             fields.clone()
         };
+        let runs = match existing {
+            true => runs::Runs::of(&seed.id),
+            false => runs::Runs::default(),
+        };
         Self {
             page: if existing { Page::List } else { Page::Edit },
             selected: 0,
@@ -109,6 +116,7 @@ impl Manager {
             saving: false,
             scroll: 0,
             refresh_after: Instant::now(),
+            runs,
             help: false,
             socket: socket.to_owned(),
         }
@@ -150,6 +158,7 @@ impl Manager {
     }
 
     fn select(&mut self, record: &Record) {
+        self.runs.want(record);
         if self.id.as_ref() == Some(&record.schedule.id)
             && self.record.as_ref() == Some(&record.schedule)
         {
@@ -166,6 +175,9 @@ impl Manager {
     }
 
     pub(crate) fn refresh(&mut self, records: &[Record], observed_at: Instant) {
+        if let Some(record) = self.current(records) {
+            self.runs.want(record);
+        }
         if observed_at <= self.refresh_after
             || !matches!(self.page, Page::List | Page::Actions(_))
             || self.pending.is_some()
@@ -186,6 +198,7 @@ impl Manager {
     }
 
     pub(crate) fn poll(&mut self) {
+        self.runs.poll(&self.socket);
         let Some(rx) = &self.pending else { return };
         let result = match rx.try_recv() {
             Ok(result) => result,

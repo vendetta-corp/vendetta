@@ -529,6 +529,7 @@ impl Secrets {
             actor,
             items: Vec::new(),
             granted: None,
+            also: Vec::new(),
             scope: None,
             program: None,
             origin: None,
@@ -577,9 +578,7 @@ impl Secrets {
                     let mut entry = Self::entry(AuditAction::Expire, actor, "ok");
                     entry.items = grant_items(&grant.items);
                     entry.scope = Some(grant.scope);
-                    entry.granted = Some(GrantedBy::Grant {
-                        grant: grant.id.clone(),
-                    });
+                    entry.granted = Some(GrantedBy::grant(&grant.id));
                     let _ = store.audit(entry);
                 }
                 let pruned = store.prune(now_ms, |_| false);
@@ -845,6 +844,8 @@ pub(crate) fn audit_items(items: &[Resolved]) -> Vec<AuditItem> {
         .collect()
 }
 
+#[cfg(test)]
+mod grant_tests;
 #[cfg(test)]
 mod handing_tests;
 #[cfg(test)]

@@ -7,6 +7,10 @@ What each release contains. `vendetta --version` names yours; `vendetta release`
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
+## Latest changes
+
+- A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
+
 ## 0.3.0
 
 The current version.
