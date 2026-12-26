@@ -6200,6 +6200,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-web"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "tempfile",
+]
+
+[[package]]
 name = "vendetta-webhooks"
 version = "0.3.0"
 dependencies = [

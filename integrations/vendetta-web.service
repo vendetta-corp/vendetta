@@ -1,0 +1,12 @@
+[Unit]
+Description=Vendetta web app, at an address of its own
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/vendetta-web
+# It ends itself when an update replaces its program.
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

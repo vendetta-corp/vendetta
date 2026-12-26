@@ -8,6 +8,7 @@ import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
+import { apart, reachable } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
@@ -56,6 +57,8 @@ export class ConnectionSlice {
       endpoints,
       onEndpoint: (direct) => {
         writeLocal("endpoints", endpoints.save());
+        // A worker the coordinator named since the page loaded.
+        if (direct?.url && !reachable(direct.url)) return location.reload();
         const coordinator = endpoints.hasWorkers();
         const paired = endpoints.pairedWorker();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
@@ -206,6 +209,8 @@ export class ConnectionSlice {
     location.hash = "#/";
     this.updateBadge();
     this.changed();
+    // The page's policy names the host it was paired with.
+    if (apart) location.reload();
   }
 
   linkChanged(this: AppStore, state: LinkState) {
@@ -451,6 +456,8 @@ export class ConnectionSlice {
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
             this.hasCredentials = true;
+            // From now on its policy names this host alone.
+            if (apart) location.reload();
           }
           break;
         case "rejected":

@@ -1029,7 +1029,7 @@ pub struct ExposeTargetList {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ExposeTarget {
-    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, or
+    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, `web`, or
     /// `public:PLUGIN:NAME`.
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

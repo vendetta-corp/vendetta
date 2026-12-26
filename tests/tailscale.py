@@ -281,6 +281,12 @@ def scenario(fixture, control, admin_port):
     said = failed.stdout + failed.stderr
     check(f'served to http://127.0.0.1:9' in said or f'Port {blocked} is in use' in said, said)
 
+    # This host's vendetta-web, named by the `web` key.
+    web = target(control, 'web')
+    check(web and web['port'] == 8742 and web['service'] == 'svc:vendetta-web', web)
+    check(serve()['Services']['svc:vendetta-web']['Web']['vendetta-web.test.ts.net:443']
+          ['Handlers']['/']['Proxy'] == 'http://127.0.0.1:8742', serve())
+
     # This host's coordinator: served by port and name once its coordinator.toml
     # exists, at its listen port; its entries go with the file, the others stay.
     check(target(control, 'coordinator') is None, 'a coordinator served before coordinator.toml')
@@ -441,6 +447,7 @@ def main():
                 'admin = "vendetta"\n'
                 'prefix = "vendetta-"\n'
                 'coordinator = "vendetta-coordinator"\n'
+                'web = "vendetta-web"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
                 f'curl = "{base}/bin/curl"\n'
                 'public = ["public-probe"]\n\n'

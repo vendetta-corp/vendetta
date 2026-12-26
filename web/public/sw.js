@@ -1,9 +1,94 @@
 // The web client's service worker: it shows the server's Web Push notices,
-// as the iPhone app shows its pushes, and a click opens the chat. It caches
-// nothing; the page loads as it always does.
+// as the iPhone app shows its pushes, and a click opens the chat. For a page at
+// an address of its own (`sw.js?keep`, src/model/apart.ts) it also keeps a copy
+// of the app, which opens while that server is off; for any other it keeps nothing.
 
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+const KEEP = new URL(self.location.href).searchParams.has("keep");
+// The build writes these three (vite.config.ts), so each build is a new worker:
+const BUILD = "";
+/** the app's files, kept together as one set; */
+const APP = [];
+/** and those only voice needs, large ones, each kept once used. */
+const LATER = [];
+
+const CACHE = `app-${BUILD}`;
+const VOICE = "voice";
+const ROOT = new URL("./", self.location.href);
+/** How long the server may take to send the page before the kept one opens. */
+const WAIT = 2500;
+
+self.addEventListener("install", (event) => {
+  self.skipWaiting();
+  if (KEEP) event.waitUntil(keep());
+});
+
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      if (KEEP) await clean();
+      await self.clients.claim();
+    })(),
+  ),
+);
+
+/** Keeps this build's files, all or none: failing leaves the earlier worker and its set. */
+async function keep() {
+  const cache = await caches.open(CACHE);
+  await cache.addAll(APP.map((file) => new Request(new URL(file, ROOT), { cache: file.startsWith("assets/") ? "default" : "reload" })));
+  // An update while they came gives another build's page, whose script is not in this set.
+  const page = await (await cache.match(ROOT)).text();
+  if ([...page.matchAll(/"\.\/(assets\/[^"]+)"/g)].some(([, file]) => !APP.includes(file))) {
+    await caches.delete(CACHE);
+    throw new Error("The app changed while it was kept");
+  }
+}
+
+/** Drops older sets but the last, whose page may still be open, and voice files of older builds. */
+async function clean() {
+  const older = (await caches.keys()).filter((name) => name.startsWith("app-") && name !== CACHE);
+  await Promise.all(older.slice(0, -1).map((name) => caches.delete(name)));
+  const voice = await caches.open(VOICE);
+  for (const request of await voice.keys()) if (!LATER.includes(nameOf(request))) await voice.delete(request);
+}
+
+/** A file's name as the lists have it. */
+const nameOf = (request) => request.url.slice(ROOT.href.length).split(/[?#]/)[0];
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (!KEEP || request.method !== "GET" || !request.url.startsWith(ROOT.href)) return;
+  const name = nameOf(request);
+  if (request.mode === "navigate") {
+    if (name === "" || name === "index.html") event.respondWith(page(request));
+  } else if (name.startsWith("assets/")) event.respondWith(asset(request, name));
+});
+
+/** The page from the server, so an update shows at once; the kept one when it does not come. */
+async function page(request) {
+  const kept = await (await caches.open(CACHE)).match(ROOT);
+  const served = fetch(request);
+  if (!kept) return served;
+  return Promise.race([
+    served.then(
+      (answer) => (answer.ok ? answer : kept),
+      () => kept,
+    ),
+    new Promise((resolve) => setTimeout(resolve, WAIT, kept)),
+  ]);
+}
+
+/** A file whose name changes with its content: the kept one, from whichever set has it. */
+async function asset(request, name) {
+  const kept = await caches.match(request.url);
+  if (kept) return kept;
+  const served = await fetch(request);
+  if (served.ok && LATER.includes(name)) {
+    const copy = served.clone();
+    // A full disk costs only the copy.
+    await caches.open(VOICE).then((voice) => voice.put(request.url, copy)).catch(() => {});
+  }
+  return served;
+}
 
 /** The page's route for a clicked push: its chat (the root chat's topic is null) and the chat's fleet key, which the page opens it by. */
 function route(topic, fleetKey) {

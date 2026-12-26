@@ -28,6 +28,8 @@ const MISS_SPACING: Duration = Duration::from_secs(5);
 const COORDINATOR: &str = "coordinator";
 /// The coordinator's own app, at its Service name and `-app`.
 const COORDINATOR_APP: &str = "coordinator-app";
+/// `vendetta-web`, by its id.
+const WEB: &str = "web";
 /// The node port public paths are served on, with Funnel.
 pub(crate) const PUBLIC_PORT: u16 = 8443;
 
@@ -220,6 +222,7 @@ pub(crate) struct Server {
     admin: Option<String>,
     prefix: Option<String>,
     coordinator: Option<String>,
+    web: Option<String>,
     tailscale: Vec<String>,
     curl: String,
     owned_path: PathBuf,
@@ -237,6 +240,7 @@ impl Server {
             admin: settings.admin.clone(),
             prefix: settings.prefix.clone(),
             coordinator: settings.coordinator.clone(),
+            web: settings.web.clone(),
             tailscale: settings.tailscale.clone(),
             curl: settings.curl.clone(),
             owned_path,
@@ -287,6 +291,10 @@ impl Server {
     /// A target's Service name on the node `host`: the configured names, or
     /// by default ones after the node, so two machines on a tailnet differ.
     fn service_for(&self, target: &Target, host: &str) -> Option<String> {
+        if target.id == WEB {
+            // Empty names none.
+            return service_name("", self.web.as_deref()?);
+        }
         let app = target.id == COORDINATOR_APP;
         if target.id == COORDINATOR || app {
             return match self.coordinator.as_deref() {
@@ -745,6 +753,21 @@ mod tests {
             server.service_for(&app, "arch.t.ts.net").as_deref(),
             Some("svc:fleet-app")
         );
+        let web = Target {
+            id: WEB.into(),
+            instance: None,
+            port: 8742,
+            path: None,
+            public: false,
+        };
+        for (name, service) in [("vendetta", Some("svc:vendetta")), ("", None)] {
+            settings.web = Some(name.into());
+            let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
+            assert_eq!(
+                server.service_for(&web, "arch.t.ts.net").as_deref(),
+                service
+            );
+        }
         settings.coordinator = Some(String::new());
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(server.service_for(&coordinator, "arch.t.ts.net"), None);
