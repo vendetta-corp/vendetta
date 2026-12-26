@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-25
 lead: false
 ---
 

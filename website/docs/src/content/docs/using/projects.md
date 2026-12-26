@@ -1,7 +1,7 @@
 ---
 title: "Projects"
 description: "A project is a repository."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-25
 lead: false
 ---
 
