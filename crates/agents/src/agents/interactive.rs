@@ -1,6 +1,6 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
-use crate::agents::{message_log, prompts::Delivery};
+use crate::agents::{message_log::Sending, prompts::Delivery};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -463,13 +463,15 @@ pub fn answer(
 }
 
 /// Sends text through the agent's native bridge. A Mod bridge's submission
-/// answers its command id and whether the harness has read it yet.
+/// answers its command id and whether the harness has read it yet. `message` is the send this is an
+/// attempt of.
 pub fn send_text(
     agent: &Agent,
     process_start: &str,
     text: &str,
     require_idle: bool,
     naming: Option<&vendetta_harness::native::Naming>,
+    message: &mut Sending,
 ) -> Result<Submitted> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
@@ -498,7 +500,7 @@ pub fn send_text(
     // after the caller checked the observed state.
     let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
     let request = has_mod
-        .then(|| message_log::give(agent, process_start, text))
+        .then(|| message.give(agent, process_start, text))
         .flatten();
     let operation = if has_mod {
         Operation::Submit {
@@ -511,8 +513,8 @@ pub fn send_text(
         Operation::Text { text }
     };
     let response = client.exchange(operation).inspect_err(|error| {
-        if let Some(request) = request.as_deref().filter(|_| never_went(error)) {
-            message_log::refused(agent, request, text);
+        if never_went(error) {
+            message.refused();
         }
     })?;
     let response = response.context("Native text outcome is unknown")?;
@@ -539,21 +541,26 @@ fn never_went(error: &anyhow::Error) -> bool {
 /// Has a Mod put `text` in its harness's own prompt, where only the owner's
 /// input goes on after Escape, for Enter to be pressed there: the command id
 /// its fate and its [`withdraw`] go by. An error leaves nothing to enter.
-pub(super) fn type_text(agent: &Agent, start: &str, text: &str) -> Result<String> {
+pub(super) fn type_text(
+    agent: &Agent,
+    start: &str,
+    text: &str,
+    message: &mut Sending,
+) -> Result<String> {
     ensure!(
         crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
         "Only a harness with a Mod is typed into through it"
     );
     let client = Client::new(agent, start, directory()?)?;
-    let request = message_log::give(agent, start, text);
+    let request = message.give(agent, start, text);
     let response = client
         .exchange(Operation::Type {
             text,
             request: request.as_deref(),
         })
         .inspect_err(|error| {
-            if let Some(request) = request.as_deref().filter(|_| never_went(error)) {
-                message_log::refused(agent, request, text);
+            if never_went(error) {
+                message.refused();
             }
         })?
         .context("Native typing outcome is unknown")?;

@@ -8,8 +8,9 @@
 
 use super::{HashMap, Instant, Keeper, Key, Target, session_key, stamp};
 use crate::agents::{discovery::Agent, history, interactive::Told, prompts::Delivery};
+use serde_json::{Map, Value};
 use std::{
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, Weak, mpsc},
     time::Duration,
 };
 use vendetta_harness::{
@@ -22,12 +23,9 @@ use vendetta_message_log::{Content, Error, Message, Source, State};
 const WRITTEN: Duration = Duration::from_millis(250);
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
-/// How long a message its harness did not take may be given again, another way or once nobody types
-/// there any more, and is still the same one. Its keeper waits longer than whoever gives it.
-const AGAIN: Duration = Duration::from_secs(10 * 60);
-/// Why such a one waits meanwhile.
-const REFUSED_NOW: &str = "refused";
 const DROPPED: &str = "dropped";
+/// In a row's data: the id it was last given under.
+const ATTEMPT: &str = "attempt";
 
 enum Word {
     Given {
@@ -36,6 +34,7 @@ enum Word {
         id: String,
         text: String,
         at_ms: i64,
+        send: Weak<()>,
         written: mpsc::SyncSender<()>,
     },
     /// Its harness surely never got it.
@@ -45,11 +44,6 @@ enum Word {
 vendetta_instance::instance_local! {
     /// None while no log is kept here.
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
-}
-
-vendetta_instance::instance_local! {
-    /// What was refused just now: the conversation, id and text.
-    static REFUSED: Mutex<Vec<(Key, String, String, Instant)>> = const { Mutex::new(Vec::new()) };
 }
 
 fn words() -> std::sync::MutexGuard<'static, Option<Vec<Word>>> {
@@ -85,68 +79,92 @@ fn next_attempt(id: &str) -> Option<String> {
     Some(format!("{message}{next:02x}"))
 }
 
-/// Notes a message about to be given to `agent`: the id to give it under, or none where no log is
-/// kept. Text that starts with a slash is no message: its harness runs it, or refuses it.
-pub(crate) fn give(agent: &Agent, start: &str, text: &str) -> Option<String> {
-    if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
-        return None;
-    }
-    let again = given_again(&session_key(agent), text).and_then(|id| next_attempt(&id));
-    let id = match again {
-        Some(id) => id,
-        None => message_of(&vendetta_protocol_rt::process::uuid().ok()?.replace('-', "")),
-    };
-    let (written, waits) = mpsc::sync_channel(1);
-    let noted = say(Word::Given {
-        agent: Box::new(agent.clone()),
-        start: start.to_owned(),
-        id: id.clone(),
-        text: text.to_owned(),
-        at_ms: chrono::Utc::now().timestamp_millis(),
-        written,
-    });
-    if noted {
+/// The id a row was last given under, when that is not its first.
+fn attempt_of(data: Option<&str>) -> Option<String> {
+    let data: Value = serde_json::from_str(data?).ok()?;
+    Some(data[ATTEMPT].as_str()?.to_owned())
+}
+
+fn with_attempt(data: Option<&str>, id: &str) -> String {
+    let known = data.and_then(|data| serde_json::from_str(data).ok());
+    let mut data: Map<String, Value> = known.unwrap_or_default();
+    data.insert(ATTEMPT.into(), id.into());
+    Value::Object(data).to_string()
+}
+
+/// One send of one message. What it gives again, another way, is still that message; every other
+/// send's is its own, whatever its words. Dropped, it tells the log when the message surely never went.
+#[derive(Default)]
+pub struct Sending {
+    /// The conversation it was given to, and the id it was last given under.
+    given: Option<(Key, String)>,
+    refused: bool,
+    /// Kept by nobody else: the log sees by it that the send goes on.
+    going: Arc<()>,
+}
+
+impl Sending {
+    /// Notes the message as about to be given to `agent`: the id to give it under, or none where no
+    /// log is kept. Text that starts with a slash is no message: its harness runs it, or refuses it.
+    pub(crate) fn give(&mut self, agent: &Agent, start: &str, text: &str) -> Option<String> {
+        if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
+            return None;
+        }
+        let key = session_key(agent);
+        if self.given.as_ref().is_some_and(|(chat, _)| *chat != key) {
+            *self = Self::default();
+        }
+        let id = match &self.given {
+            Some((_, last)) => next_attempt(last)?,
+            None => message_of(&vendetta_protocol_rt::process::uuid().ok()?.replace('-', "")),
+        };
+        let (written, waits) = mpsc::sync_channel(1);
+        let noted = say(Word::Given {
+            agent: Box::new(agent.clone()),
+            start: start.to_owned(),
+            id: id.clone(),
+            text: text.to_owned(),
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            send: Arc::downgrade(&self.going),
+            written,
+        });
+        if !noted {
+            return None;
+        }
+        self.given = Some((key, id.clone()));
+        self.refused = false;
         let _ = waits.recv_timeout(WRITTEN);
+        Some(id)
     }
-    noted.then_some(id)
-}
 
-/// Notes that `agent` surely never got the message.
-pub(crate) fn refused(agent: &Agent, id: &str, text: &str) {
-    let key = session_key(agent);
-    let noted = say(Word::Refused {
-        key: key.clone(),
-        id: id.to_owned(),
-    });
-    if noted {
-        let refused = (key, id.to_owned(), text.to_owned(), Instant::now());
-        REFUSED
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .push(refused);
+    /// The harness surely never got what was last given.
+    pub(crate) fn refused(&mut self) {
+        self.refused = true;
     }
 }
 
-/// The id of the message refused just now that this is.
-fn given_again(key: &Key, text: &str) -> Option<String> {
-    let mut refused = REFUSED.lock().unwrap_or_else(|poison| poison.into_inner());
-    refused.retain(|(.., at)| at.elapsed() < AGAIN);
-    let at = refused
-        .iter()
-        .position(|(chat, _, words, _)| chat == key && words == text)?;
-    Some(refused.remove(at).1)
+impl Drop for Sending {
+    fn drop(&mut self) {
+        // Over before that is said.
+        self.going = Arc::default();
+        if let Some((key, id)) = self.given.take().filter(|_| self.refused) {
+            say(Word::Refused { key, id });
+        }
+    }
 }
 
 /// A message given, and no word of what became of it.
 pub(super) struct Open {
     pub(super) request: String,
-    /// What it was last given under; the first, for one of the worker before.
+    /// What it was last given under.
     id: String,
     row: i64,
     at_ms: i64,
     text: String,
     /// The agent it was given to; none for one of the worker before this one.
-    to: Option<(Agent, String)>,
+    pub(super) to: Option<(Agent, String)>,
+    /// The send that gave it: while that goes on, it may give it again.
+    send: Weak<()>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -160,8 +178,6 @@ enum Look {
 pub(super) struct Messages {
     /// In the order they were given.
     pub(super) open: Vec<Open>,
-    /// Those refused, until they are not given again.
-    pub(super) refused: Vec<(Open, Instant)>,
     /// What its bridge last said, which outlives it.
     rows: Vec<StoredRow>,
     /// Why its transcript, unknown until then, was last looked for.
@@ -180,25 +196,17 @@ impl Keeper {
                     continue;
                 };
                 if row.state == Some(State::Waiting) {
-                    let refused = row.why.as_deref() == Some(REFUSED_NOW);
                     // It may have gone before that was written.
-                    let to = if refused {
-                        State::Refused
-                    } else {
-                        State::Given
-                    };
-                    self.log.settle(&chat.id, row.key, to, None)?;
-                    if refused {
-                        continue;
-                    }
+                    self.log.give(&chat.id, row.key, None)?;
                 }
                 open.push(Open {
-                    id: request.clone(),
+                    id: attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone()),
                     request,
                     row: row.key,
                     at_ms: row.at_ms,
                     text: row.text,
                     to: None,
+                    send: Weak::new(),
                 });
             }
             if !open.is_empty() {
@@ -223,6 +231,7 @@ impl Keeper {
                     id,
                     text,
                     at_ms,
+                    send,
                     written,
                 } => {
                     let key = session_key(&agent);
@@ -250,7 +259,10 @@ impl Keeper {
                         Err(Error::DiskFull) => continue,
                         row => row?,
                     };
-                    match self.log.settle(&chat, row.key, State::Given, None) {
+                    // The worker after this one asks for the attempt that counts.
+                    let again =
+                        (id != message.request).then(|| with_attempt(row.data.as_deref(), &id));
+                    match self.log.give(&chat, row.key, again.as_deref()) {
                         // Its fate came first; a row of its own is still it.
                         Ok(_) | Err(Error::Settled(_)) => {}
                         Err(error) => return Err(error),
@@ -260,7 +272,7 @@ impl Keeper {
                     } = message;
                     let Content { text, .. } = content;
                     let messages = self.given.entry(key).or_default();
-                    messages.refused.retain(|(open, _)| open.request != request);
+                    messages.open.retain(|open| open.request != request);
                     messages.open.push(Open {
                         request,
                         id,
@@ -268,31 +280,19 @@ impl Keeper {
                         at_ms,
                         text,
                         to: Some((*agent, start)),
+                        send,
                     });
                     let _ = written.try_send(());
                 }
                 Word::Refused { key, id } => {
-                    let (Some(messages), Some(chat)) =
-                        (self.given.get_mut(&key), self.chats.get(&key))
-                    else {
-                        continue;
-                    };
-                    for open in messages.open.extract_if(.., |open| open.id == id) {
-                        // Written at once: the worker after this one knows it never went.
-                        let why = Some(REFUSED_NOW);
-                        match self.log.settle(&chat.id, open.row, State::Waiting, why) {
-                            Ok(_) => messages.refused.push((open, Instant::now())),
-                            Err(Error::Settled(_)) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
+                    self.settle_given(&key, State::Refused, None, |open| open.id == id)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Ends those `which` takes, which no row was read for.
+    /// Ends those `which` takes, which no row was read for and no send still gives.
     fn settle_given(
         &mut self,
         key: &Key,
@@ -303,13 +303,17 @@ impl Keeper {
         let (Some(messages), Some(chat)) = (self.given.get_mut(key), self.chats.get(key)) else {
             return Ok(());
         };
-        for open in messages.open.extract_if(.., |open| which(open)) {
+        let is_over = |open: &Open| open.send.strong_count() == 0;
+        for open in messages
+            .open
+            .extract_if(.., |open| is_over(open) && which(open))
+        {
             match self.log.settle(&chat.id, open.row, to, why) {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
         }
-        if messages.open.is_empty() && messages.refused.is_empty() {
+        if messages.open.is_empty() {
             self.given.remove(key);
         }
         Ok(())
@@ -372,23 +376,8 @@ impl Keeper {
     pub(super) fn follow_given(&mut self) -> Result<(), Error> {
         let keys: Vec<Key> = self.given.keys().cloned().collect();
         for key in keys {
-            if let Some(messages) = self.given.get_mut(&key) {
-                let over = |(_, at): &mut (Open, Instant)| at.elapsed() >= AGAIN * 2;
-                let over: Vec<Open> = (messages.refused.extract_if(.., over))
-                    .map(|(open, _)| open)
-                    .collect();
-                let requests: Vec<String> = over.iter().map(|open| open.request.clone()).collect();
-                messages.open.extend(over);
-                self.settle_given(&key, State::Refused, None, |open| {
-                    requests.contains(&open.request)
-                })?;
-            }
-            let has_open = |messages: &&Messages| !messages.open.is_empty();
-            if self.given.get(&key).filter(has_open).is_none() {
-                continue;
-            }
             self.ask(&key)?;
-            let Some(messages) = self.given.get(&key).filter(has_open) else {
+            let Some(messages) = self.given.get(&key) else {
                 continue;
             };
             let ended = messages.open.iter().filter(|open| self.ended(&key, open));
@@ -524,7 +513,7 @@ impl Keeper {
         };
         let is_read = |open: &Open| read.iter().any(|row| row.id == open.request);
         messages.open.retain(|open| !is_read(open));
-        if messages.open.is_empty() && messages.refused.is_empty() {
+        if messages.open.is_empty() {
             self.given.remove(key);
         }
     }
