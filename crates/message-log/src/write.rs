@@ -8,10 +8,21 @@ use std::{fmt::Write, fs, path::Path};
 impl Log {
     /// Adds `chat`, or describes it anew. A deleted one stays deleted; a new one with a deleted
     /// chat's conversation is taken, since its owner may resume that: ask [`Log::was_deleted`].
+    /// An earlier home's description changes nothing, and what was read stays read.
     pub fn put_chat(&mut self, chat: &Chat) -> Result<()> {
+        let mut read_n = chat.read_n;
         match self.chat(&chat.id) {
-            Ok(known) if known == *chat => return Ok(()),
-            Ok(_) | Err(Error::NoChat) => {}
+            Ok(known) => {
+                read_n = read_n.max(known.read_n);
+                let same = Chat {
+                    read_n,
+                    ..chat.clone()
+                } == known;
+                if same || chat.term < known.term {
+                    return Ok(());
+                }
+            }
+            Err(Error::NoChat) => {}
             Err(error) => return Err(error),
         }
         let writing = self.begin()?;
@@ -35,7 +46,7 @@ impl Log {
                 chat.project,
                 chat.title,
                 chat.created_ms,
-                chat.read_n,
+                read_n,
                 chat.muted,
                 chat.moved_from,
             ])?;
@@ -95,14 +106,14 @@ impl Log {
         Ok(row)
     }
 
-    /// Writes what a session says, in its order, and with it how far its file (`read_to`: path and
-    /// offset) was read: all of it or nothing. An entry whose source is here already changes that
+    /// Writes what a session says, in its order, and with it how far its file (`read_to`, by
+    /// path) was read: all of it or nothing. An entry whose source is here already changes that
     /// row when it says something else, and keeps its place.
     pub fn append(
         &mut self,
         chat: &str,
         entries: &[Entry],
-        read_to: Option<(&str, i64)>,
+        read_to: Option<(&str, ReadTo)>,
     ) -> Result<()> {
         let no = chat_no(&self.db, chat)?;
         let folder = self.files.clone();
@@ -110,13 +121,13 @@ impl Log {
         for entry in entries {
             write_entry(&writing, &folder, no, entry)?;
         }
-        if let Some((path, offset)) = read_to {
+        if let Some((path, to)) = read_to {
             writing
                 .prepare_cached(
-                    "INSERT INTO session_file (chat, path, read_to) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3",
+                    "INSERT INTO session_file (chat, path, read_to, mark) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (chat, path) DO UPDATE SET read_to = ?3, mark = ?4",
                 )?
-                .execute((no, path, offset))?;
+                .execute((no, path, to.offset, to.mark))?;
         }
         Ok(writing.commit()?)
     }

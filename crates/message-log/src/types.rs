@@ -62,7 +62,8 @@ impl State {
         !matches!(self, Self::Waiting | Self::Given)
     }
 
-    /// Whether [`crate::Log::settle`] may go from here to `next`. `Read` comes from the session
+    /// Whether [`crate::Log::settle`] may go from here to `next`. Whoever cancels a given message
+    /// has the harness's word that it withdrew it; without that it may have arrived. `Read` comes from the session
     /// alone ([`crate::Log::append`]), and from any state: the harness has the last word.
     pub(crate) fn may_become(self, next: Self) -> bool {
         use State::*;
@@ -162,6 +163,14 @@ pub struct Entry {
     /// words.
     pub request: Option<String>,
     pub content: Content,
+}
+
+/// How far a session file was read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadTo {
+    pub offset: i64,
+    /// What its reader knows the file by before `offset`. The log does not look into it.
+    pub mark: i64,
 }
 
 /// One row, whole, as it is now.

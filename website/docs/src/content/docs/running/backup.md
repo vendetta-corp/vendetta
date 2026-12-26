@@ -20,7 +20,7 @@ vendetta schedule start
 If systemd or launchd runs them, stop and start them there instead ([Run at login](/running/run-at-login/)).
 
 :::caution
-The state folder holds this worker's identity key, a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your sandboxes. Keep the archive as private as the folder itself.
+The state folder holds this worker's identity key, a GitHub token if you connected GitHub, your Claude conversations, people's folders with theirs, and the clones of your sandboxes. Keep the archive as private as the folder itself.
 :::
 
 ## Where things are
@@ -50,6 +50,7 @@ Worth backing up:
 | --- | --- |
 | `schedules/` | Your schedules and their state (`state.json`) |
 | `history/` | Seven days of activity journals: states and metadata, never prompts, messages, or tool arguments. Delete the folder to clear history. |
+| `log/` | The message log: Claude's conversations, with their pictures, until each is deleted. 200 MB of it is room set aside for deleting on a full disk. |
 | `names.json`, `teams.json`, `mutes.json`, `ephemeral.json` | Names you gave conversations, teams and their managers, muted agents, ephemeral chats |
 | `project-trust.json`, `project-agents.json` | Which project files you trusted and what they declared |
 | `notifications/` | Messaging: paired devices as digests of their tokens (`app-devices.json`), the Web Push key (`web-push.json`), Telegram and Discord checkpoints of IDs, cursors, and receipts, and the kept copies of photos, videos, and audio agents sent (`media/`) |

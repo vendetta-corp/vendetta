@@ -30,6 +30,7 @@ pub(crate) fn folders(name: &str) -> (tempfile::TempDir, Arc<Instance>) {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let instance = Instance::new(name);
     instance.set_time_scale(super::TIME_SCALE);
+    instance.set_var("VENDETTA_TEST_LOG_ROOM", "0");
     for (variable, folder) in FOLDERS {
         let path = dir.path().join(folder);
         super::private(&path);
@@ -288,6 +289,7 @@ impl Worker {
     pub(crate) fn restart(mut self, carry: &[&str]) -> Result<Self> {
         let instance = Instance::new(self.instance.name());
         instance.set_time_scale(super::TIME_SCALE);
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "0");
         for variable in FOLDERS.iter().map(|(variable, _)| *variable).chain(
             ["FIXTURE_AGENT_DIR"]
                 .into_iter()

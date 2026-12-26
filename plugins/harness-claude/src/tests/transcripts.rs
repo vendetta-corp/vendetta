@@ -1743,3 +1743,49 @@ both! {
         assert_eq!((last.text.as_str(), last.error), ("API Error", true));
     }
 }
+
+both! {
+    fn the_log_reads_a_transcript_in_whole_lines_and_from_the_start_once_it_was_replaced() {
+        use vendetta_harness::wire::{Asks, LogRead, LogSaid, Noted, SessionRef};
+        let dir = tempdir();
+        let (path, mut file) = claude_file(dir.path());
+        let read = |offset, mark| {
+            let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(path.clone()) };
+            harness().log_part(&LogRead { session, offset, mark }).unwrap().unwrap()
+        };
+        let long = "x".repeat(100_000);
+        for record in [
+            claude_record(dir.path(), "plan", "assistant", "tool_use",
+                json!([{"type":"tool_use","id":"plan-call","name":"ExitPlanMode","input":{"plan": long}}])),
+            claude_record(dir.path(), "stop", "user", "",
+                json!([{"type":"text","text":"[Request interrupted by user]"}])),
+        ] {
+            writeln!(file, "{record}").unwrap();
+        }
+        let whole = std::fs::metadata(&path).unwrap().len();
+        let last = claude_record(dir.path(), "final", "assistant", "end_turn",
+            json!([{"type":"text","text":"Done"}])).to_string();
+        file.write_all(&last.as_bytes()[..40]).unwrap();
+
+        // The line still being written waits.
+        let first = read(0, 0);
+        assert_eq!((first.from, first.to, first.more), (0, whole, false));
+        let [prompt, call, stop] = &first.records[..] else {
+            panic!("{} records", first.records.len());
+        };
+        assert!(matches!(&prompt.said, LogSaid::Prompt { text, command: false, .. } if text == "PRIVATE_INPUT"));
+        assert_eq!((call.source.as_str(), call.part), ("plan-call", 0));
+        assert!(matches!(&call.said, LogSaid::Call { asks: Some(Asks::Approval), input: Value::String(begins), .. }
+            if begins.len() < 70_000 && begins.ends_with('…')));
+        assert!(matches!(stop.said, LogSaid::Notice { what: Noted::Interrupted }));
+
+        file.write_all(&last.as_bytes()[40..]).unwrap();
+        file.write_all(b"\n").unwrap();
+        let next = read(first.to, first.mark);
+        assert_eq!((next.from, next.records.len()), (whole, 1));
+        assert!(matches!(&next.records[0].said, LogSaid::Reply { text, interim: false, .. } if text == "Done"));
+        // Another file by the same name, as long: what was there before is not there now.
+        assert_eq!(read(first.to, first.mark ^ 1).from, 0);
+        assert_eq!(read(u64::MAX, 0).from, 0);
+    }
+}
