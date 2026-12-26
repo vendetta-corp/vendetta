@@ -236,5 +236,21 @@
   {"text": "See [file.rs](src/file.rs), [`file.rs:12`](src/file.rs#L12) and [the parser](src/parse.rs:7).",
    "blocks": [{"type": "paragraph", "runs": [{"text": "See src/file.rs, src/file.rs#L12 and the parser (src/parse.rs:7)."}]}]},
   {"text": "- **[a.rs:12](src/a.rs)** x[a.rs](src/a.rs) [a.rs:12](src/a.rs#L30) [a](b/c d) ![a](b/c.png)",
-   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "src/a.rs:12", "bold": true}, {"text": " x[a.rs](src/a.rs) [a.rs:12](src/a.rs#L30) [a](b/c d) ![a](b/c.png)"}]}]}]}]}
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "src/a.rs:12", "bold": true}, {"text": " x[a.rs](src/a.rs) [a.rs:12](src/a.rs#L30) [a](b/c d) ![a](b/c.png)"}]}]}]}]},
+  {"text": "Run this:\n    ```sh\n    cd a\n    make\n    ```\nThen wait.",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Run this:"}]}, {"type": "code", "language": "sh", "text": "cd a\nmake"}, {"type": "paragraph", "runs": [{"text": "Then wait."}]}]},
+  {"text": "- One\n\n  Run this:\n      ```sh\n      cd a\n      make\n      ```",
+   "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "One"}]}, {"type": "paragraph", "runs": [{"text": "Run this:"}]}, {"type": "code", "language": "sh", "text": "cd a\nmake"}]}]}]},
+  {"text": "> Run this:\n>     ```sh\n>     cd a\n>     make\n>     ```",
+   "blocks": [{"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "Run this:"}]}, {"type": "code", "language": "sh", "text": "cd a\nmake"}]}]},
+  {"text": "rm foo\\*.o bar\\*.o",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "rm foo\\*.o bar\\*.o"}]}]},
+  {"text": "D:\\_work\\_temp",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "D:\\_work\\_temp"}]}]},
+  {"text": "sed 's/\\*\\*/x/g'",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "sed 's/\\*\\*/x/g'"}]}]},
+  {"text": "\\~\\~ \\`\\`",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "\\~\\~ \\`\\`"}]}]},
+  {"text": "\\*a b\\* \\`c\\`",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "*a b* `c`"}]}]}
 ]

@@ -103,7 +103,7 @@ impl Fence {
     pub(super) fn closes(&self, line: &str) -> bool {
         let line = line.trim();
         let line = if self.quoted {
-            line.trim_start_matches(['>', ' '])
+            line.trim_start_matches(['>', ' ', '\t'])
         } else {
             line
         };
@@ -192,6 +192,47 @@ fn indent(line: &str) -> (usize, usize) {
     (columns, line.len())
 }
 
+/// What a line starts with: its quote marks, and the blank after them.
+struct Lead {
+    quotes: usize,
+    /// Where the last quote mark ends, and the line's text starts.
+    quoted: usize,
+    body: usize,
+    /// The columns between the two, less the one a quote mark takes with it.
+    columns: usize,
+}
+
+impl Lead {
+    /// Up to `within` quote marks are any; more are text.
+    fn of(line: &str, within: usize) -> Self {
+        let (mut quotes, mut quoted, mut column, mut from) = (0, 0, 0usize, 0);
+        let mut body = line.len();
+        for (at, b) in line.bytes().enumerate() {
+            match b {
+                b' ' => column += 1,
+                b'\t' => column += 4 - column % 4,
+                b'>' if quotes < within => {
+                    quotes += 1;
+                    quoted = at + 1;
+                    column += 1;
+                    from = column + 1;
+                }
+                _ => {
+                    body = at;
+                    break;
+                }
+            }
+        }
+        let columns = column.saturating_sub(from);
+        Self {
+            quotes,
+            quoted,
+            body,
+            columns,
+        }
+    }
+}
+
 /// The quote marks and spaces a line starts with, and the rest.
 fn unquoted(line: &str) -> (&str, &str) {
     line.split_at(line.len() - line.trim_start_matches(['>', ' ', '\t']).len())
@@ -208,6 +249,12 @@ struct Lines {
     list: Option<(usize, Option<usize>)>,
     /// How much of an indent the whole list stands at is taken off: at four columns it would be code.
     outdent: usize,
+    /// How many quotes the line before is in, and in them the columns that the text of its list
+    /// items starts at.
+    quotes: usize,
+    items: Vec<usize>,
+    /// A fence was too far in: lines from this column on are moved this much towards the edge.
+    moved: Option<(usize, usize)>,
     /// In a table: whether its rows start with a pipe, and its columns.
     table: Option<(bool, usize)>,
     /// Labels of the link definitions in the text; the line before is one.
@@ -250,8 +297,8 @@ impl Lines {
     fn placed(&mut self, line: &str) -> String {
         let (columns, bytes) = indent(line);
         let body = &line[bytes..];
-        if self.list.is_none() && !self.after_text && (4..=FARTHEST).contains(&columns) {
-            let list = marker(body).is_some_and(|at| at < body.len());
+        if self.list.is_none() && (4..=FARTHEST).contains(&columns) {
+            let list = !self.after_text && marker(body).is_some_and(|at| at < body.len());
             if list || Fence::opens(body).is_some() {
                 self.outdent = columns;
             }
@@ -272,12 +319,81 @@ impl Lines {
         format!("{}{body}", " ".repeat(columns + pad))
     }
 
+    /// The line, moved with a fence that stands too far in to be one in its item or quote, as
+    /// agents indent it under its text; the outermost list's own indent is [`Self::placed`]'s.
+    fn set_in(&mut self, line: String, code: bool) -> String {
+        let within = if code { self.quotes } else { usize::MAX };
+        let lead = Lead::of(&line, within);
+        let body = &line[lead.body..];
+        if body.is_empty() {
+            return line;
+        }
+        if !code {
+            if lead.quotes != self.quotes {
+                self.quotes = lead.quotes;
+                self.items.clear();
+                self.moved = None;
+            }
+            while self
+                .items
+                .last()
+                .is_some_and(|column| *column > lead.columns)
+            {
+                self.items.pop();
+            }
+            if self.moved.is_some_and(|(from, _)| lead.columns < from) {
+                self.moved = None;
+            }
+        }
+        let base = self.items.last().copied().unwrap_or(0);
+        let inner = lead.quotes > 0 || !self.items.is_empty();
+        if !code
+            && inner
+            && self.moved.is_none()
+            && lead.columns >= base + 4
+            && body.starts_with(['`', '~'])
+            && Fence::opens(body).is_some()
+        {
+            self.moved = Some((lead.columns, lead.columns - base));
+        }
+        let by = self.moved.map_or(0, |(_, by)| by);
+        let columns = lead.columns.saturating_sub(by).max(base.min(lead.columns));
+        if !code {
+            self.opened(body, columns);
+        }
+        if by == 0 {
+            return line;
+        }
+        let gap = usize::from(lead.quotes > 0);
+        format!(
+            "{}{}{body}",
+            &line[..lead.quoted],
+            " ".repeat(gap + columns)
+        )
+    }
+
+    /// Keeps the columns that the text of the list items a line opens starts at.
+    fn opened(&mut self, mut body: &str, mut column: usize) {
+        if body.chars().all(|c| "-*_ \t".contains(c)) {
+            return;
+        }
+        while let Some(length) = marker(body).filter(|_| self.items.len() < super::read::DEEPEST) {
+            let rest = body[length..].trim_start_matches(' ');
+            let gap = body.len() - length - rest.len();
+            let gap = if gap < 4 { gap } else { 0 };
+            column += length + gap;
+            self.items.push(column);
+            body = &body[length + gap..];
+        }
+    }
+
     /// One line, and the one after it; whether that one is taken too, as a table's divider.
     fn line(&mut self, raw: &str, next: Option<&str>, after: bool) -> bool {
         if let Some((fence, column)) = self.fence.take() {
             if !fence.left(raw) {
                 let closes = fence.closes(raw);
                 let line = self.placed(raw);
+                let line = self.set_in(line, true);
                 // Code nearer the edge than its fence would end the list item it is in.
                 let (columns, bytes) = indent(&line);
                 if columns < column && column <= FARTHEST && bytes < line.len() && !fence.quoted {
@@ -315,6 +431,7 @@ impl Lines {
             self.outdent = 0;
         }
         let line = self.placed(raw);
+        let line = self.set_in(line, false);
         let (columns, bytes) = indent(&line);
         let body = &line[bytes..];
         let item = marker(body);

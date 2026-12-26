@@ -810,6 +810,73 @@ fn nothing_written_disappears() {
     }
 }
 
+/// A backslash goes only where it keeps something from being a mark: if a text without its
+/// backslashes is drawn to the letter, the text with them is too. An address may be written with
+/// escapes, and there is none here.
+#[test]
+fn a_backslash_that_changes_nothing_stays() {
+    for text in [
+        "rm foo\\*.o bar\\*.o",
+        "D:\\_work\\_temp",
+        "sed 's/\\*\\*/x/g'",
+        "find . -name \\*.rs -o -name \\*.md",
+        "\\~\\~",
+        "\\~\\~a",
+        "\\~a\\~",
+        "\\`\\`",
+        "a\\`",
+        "\\*.rs `*.md`",
+        "\\[name](event)",
+        "\\#",
+        "a\n\\--",
+        "\\&b;",
+        "\\<b>",
+    ] {
+        assert_eq!(
+            said(text),
+            text.replace('`', if text.contains("`*") { "" } else { "`" })
+        );
+    }
+    for (text, shown) in [
+        ("\\*a b\\*", "*a b*"),
+        ("\\_a\\_", "_a_"),
+        ("\\*\\*a\\*\\* **b**", "**a** b"),
+        ("\\~\\~a\\~\\~", "~~a~~"),
+        ("\\`a\\`", "`a`"),
+        ("\\[a](https://a.io)", "[a](https://a.io)"),
+        ("1\\. a", "1. a"),
+        ("\\- a", "- a"),
+        ("\\# a", "# a"),
+        ("\\&amp;", "&amp;"),
+        ("\\<https://a.io>", "<https://a.io>"),
+        ("|a|\n|-|\n|b\\|c|", "ab|c"),
+    ] {
+        assert_eq!(said(text), shown, "{text:?}");
+    }
+    const PARTS: &[&str] = &[
+        "\\", "\\", "\\", "\\*", "\\_", "\\`", "\\~", "*", "**", "_", "`", "``", "~", "~~", "a",
+        "b ", "7", " ", " ", ".", "/", ":", "[", "]", "(", ")", "](", "!", "<", ">", "&", "&b;",
+        ";", "#", "-", "--", "+", "=", "1.", "2)", "|", "\n", "é", "file.rs",
+    ];
+    for text in random_texts(PARTS) {
+        // Without those that may escape a sign.
+        let mut plain = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c != '\\' || !chars.peek().is_some_and(char::is_ascii_punctuation) {
+                plain.push(c);
+            }
+        }
+        // Marks that a backslash parts may be others, which are drawn: `\``a``, `~~a \~ b~~`.
+        let found = blocks(&text);
+        let unmarked = matches!(&found[..], [Block::Paragraph { runs }]
+            if matches!(&runs[..], [run] if *run == TextRun::plain(run.text.as_str())));
+        if unmarked && said(&plain) == plain {
+            assert_eq!(said(&text), text);
+        }
+    }
+}
+
 /// Text with no Markdown in it is drawn to the letter, though it is full of signs that are marks
 /// elsewhere: code, paths, patterns and sums.
 #[test]
@@ -910,11 +977,59 @@ fn a_definition_with_a_title_is_text() {
     );
 }
 
-/// A fence this far in under text is that text, and what follows it no code.
+/// Agents indent a fence under the text it goes with: it is a fence, in whatever it stands.
+#[test]
+fn an_indented_fence_under_text_is_code() {
+    let code = |text: &str| Block::Code {
+        language: Some("sh".into()),
+        text: text.into(),
+    };
+    let text = |text: &str| Block::Paragraph {
+        runs: vec![TextRun::plain(text)],
+    };
+    let run = [text("Run this:"), code("cd a\n  make"), text("Then wait.")];
+    for indent in ["    ", "\t", "        "] {
+        let fence = |lead: &str, gap: &str| {
+            format!(
+                "{lead}Run this:\nQ{indent}```sh\nQ{indent}cd a\nQ{indent}  make\nQ{indent}```\nQ{gap}Then wait."
+            )
+        };
+        for after in ["", indent] {
+            assert_eq!(blocks(&fence("", after).replace('Q', "")), run);
+            let quoted = fence("> ", after).replace('Q', "> ");
+            assert!(
+                matches!(&blocks(&quoted)[..], [Block::Quote { blocks, .. }] if *blocks == run),
+                "{quoted:?}"
+            );
+            for (first, lead) in [("- a", "  "), ("1. a", "   "), ("- a\n  - b", "    ")] {
+                let item = format!("{first}\n\n{lead}{}", fence("", after).replace('Q', lead));
+                let mut found = blocks(&item);
+                while let [Block::List { items, .. }] = &found[..] {
+                    found = items[0].blocks[1..].to_vec();
+                }
+                assert_eq!(found, run, "{item:?}");
+                let item = format!("> {}", item.replace('\n', "\n> "));
+                let Block::Quote {
+                    blocks: mut found, ..
+                } = blocks(&item).remove(0)
+                else {
+                    panic!("{item:?}");
+                };
+                while let [Block::List { items, .. }] = &found[..] {
+                    found = items[0].blocks[1..].to_vec();
+                }
+                assert_eq!(found, run, "{item:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn definitions_after_an_indented_fence_are_kept() {
-    let text = "a [k]\n    ```\n\n[k]: https://a.io\n\n[k]: https://b.io";
-    assert_eq!(said(text), "a k\n    ```k: https://b.io");
+    let text = "a [k]\n    ```\n    b\n    ```\n\n[k]: https://a.io\n\n[k]: https://b.io";
+    assert_eq!(said(text), "a kbk: https://b.io");
+    let open = "a [k]\n    ```\n\n[k]: https://a.io";
+    assert_eq!(said(open), "a [k]\n[k]: https://a.io");
 }
 
 #[test]

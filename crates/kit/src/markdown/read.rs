@@ -146,6 +146,7 @@ struct Reader<'a> {
     /// Bytes of link addresses still to give out: a long one on every word of a text would
     /// make far more than was written.
     budget: usize,
+    pairs: escape::Pairs,
     /// Where the last text read ends.
     read: usize,
     /// The column the paragraph's first line starts at, in its quote if it is in one.
@@ -174,6 +175,7 @@ impl<'a> Reader<'a> {
             last_link: None,
             open: Vec::new(),
             budget: 4 * text.len() + 100_000,
+            pairs: escape::Pairs::of(text),
             read: 0,
             edge: None,
             passed: 0,
@@ -319,7 +321,8 @@ impl<'a> Reader<'a> {
         };
         if inline && self.edge.is_none() && self.cell.is_none() {
             let line = self.text[..range.start].rfind('\n').map_or(0, |at| at + 1);
-            self.edge = Some(column(&self.text[line..range.start]));
+            let lead = &self.text[line..range.start];
+            self.edge = Some(column(lead.strip_suffix('\\').unwrap_or(lead)));
         }
         let passed = (!matches!(event, Event::Start(_))).then_some(range.end);
         match event {
@@ -668,7 +671,7 @@ impl<'a> Reader<'a> {
         let after = std::mem::replace(&mut self.read, range.end);
         if range.start > after.max(self.taken)
             && self.text[..range.start].ends_with('\\')
-            && !escape::is_mark(self.text, range.start, self.cell.is_some())
+            && !escape::is_mark(self.text, range.start, &self.pairs, self.cell.is_some())
         {
             self.push("\\", false);
         }
