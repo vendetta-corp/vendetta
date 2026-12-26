@@ -67,7 +67,7 @@ fn cards_time() -> Duration {
 fn host_time(method: &str) -> Duration {
     match method {
         // A page someone waits for.
-        "read_page" => FLEET.timeout(method, &Value::Null),
+        "page_state" | "read_page" | "save_page_state" => FLEET.timeout(method, &Value::Null),
         _ => vendetta_protocol::deadline("FLEET_HOST", FLEET.long),
     }
 }

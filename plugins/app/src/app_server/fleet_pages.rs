@@ -3,6 +3,7 @@
 //! with one is done there, off the connection's thread. What is here is a
 //! copy, by that same name.
 
+use super::handle::Lane;
 use super::page_state::{self, Read};
 use super::*;
 use crate::app::PageHome;
@@ -207,7 +208,8 @@ fn watch(shared: &Arc<Shared>, home: &Home, asked: (u64, &str, u64)) -> Result<V
 type Waiting = HashMap<(u64, String), Vec<(String, Value, Instant)>>;
 
 /// Saves by one connection of one page kept elsewhere, in its order: one is on
-/// its way at a time, and those that came meanwhile wait.
+/// its way at a time, and those that came meanwhile wait. Another connection's,
+/// as of a device that connected again, go after them: a page is a lane.
 #[derive(Default)]
 pub(super) struct Saves(Mutex<Waiting>);
 
@@ -217,7 +219,7 @@ impl Saves {
     }
 }
 
-/// The call that sends them: dropped unrun with its connection's others.
+/// The call that sends them, whoever still listens: dropped unrun only when refused.
 struct Sending {
     shared: Arc<Shared>,
     key: (u64, String),
@@ -288,7 +290,8 @@ pub(super) fn save(
         key,
         ended: false,
     };
-    handle::spawn_reply(shared, connection, move |shared| {
+    let lane = Lane::of(format!("page {}", sending.key.1));
+    handle::spawn_in(shared, connection, Some(lane), true, move |shared| {
         loop {
             let mut waiting = sending.next();
             // Each replaces the whole state: the newest is what all leave.

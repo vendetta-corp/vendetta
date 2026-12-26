@@ -1,5 +1,6 @@
 //! Tests for app server page state updates and subscription deltas.
 
+use super::plugin::wait_for;
 use super::*;
 
 fn blob(page: &str) -> String {
@@ -578,6 +579,117 @@ fn saves_of_a_page_kept_elsewhere_keep_their_order() {
         let loaded = next_of(&mut a, "page_result");
         assert_eq!(loaded["request"], "l", "{loaded}");
         assert_eq!(loaded["data"], json!({"n": 3}), "{loaded}");
+    });
+}
+
+fn save_of(n: u64) -> Value {
+    json!({"type": "page", "request": format!("s{n}"), "action": "save",
+        "args": {"blob": blob("mini~log"), "data": {"n": n}}})
+}
+
+/// A device that connects again saves after what it saved before, which may
+/// still be on its way.
+#[test]
+fn a_save_after_a_reconnect_lands_after_those_before_it() {
+    limited(|| {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (fixture, calls, _) = {
+            let kept = kept.clone();
+            elsewhere(move |method, params| {
+                if method == "save_page_state" && params["state"]["n"] == 1 {
+                    let _ = held.lock().unwrap().recv();
+                    // The time for a later one to overtake it.
+                    let until = Instant::now() + Duration::from_millis(500);
+                    while Instant::now() < until && kept.lock().unwrap().saved.is_empty() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                kept.lock().unwrap().answer(method, params)
+            })
+        };
+        let (mut a, token, _) = pair(&fixture);
+        // An answer to what came after a save: the save is taken.
+        let taken = |socket: &mut Client| {
+            assert_eq!(
+                page(socket, "u", "unwatch", json!({"page": "x"}))["ok"],
+                true
+            );
+        };
+        write(&mut a, save_of(1));
+        wait_for("the first save", || {
+            (!asked(&calls, "save_page_state").is_empty()).then_some(())
+        });
+        write(&mut a, save_of(2));
+        taken(&mut a);
+        drop(a);
+        let mut again = connect(&fixture);
+        write(
+            &mut again,
+            json!({"type": "hello", "token": token, "epoch": "", "cursor": "0"}),
+        );
+        next_of(&mut again, "snapshot");
+        write(&mut again, save_of(3));
+        taken(&mut again);
+        release.send(()).unwrap();
+        let saved = wait_for("all three saves", || {
+            let saved = kept.lock().unwrap().saved.clone();
+            (saved.len() == 3).then_some(saved)
+        });
+        assert_eq!(saved, [json!({"n": 1}), json!({"n": 2}), json!({"n": 3})]);
+        let reply = next_of(&mut again, "page_result");
+        assert_eq!(
+            (&reply["request"], &reply["ok"]),
+            (&json!("s3"), &json!(true)),
+            "{reply}"
+        );
+    });
+}
+
+/// One taken while as many calls run as may is made, though its device went
+/// away before its turn came.
+#[test]
+fn a_save_that_waits_its_turn_is_made_though_its_connection_closed() {
+    limited(|| {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        let hold = Arc::new(AtomicBool::new(true));
+        let (fixture, calls, _) = {
+            let (kept, hold) = (kept.clone(), hold.clone());
+            elsewhere(move |method, params| {
+                while method == "page_state" && hold.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                kept.lock().unwrap().answer(method, params)
+            })
+        };
+        let (mut a, _, _) = pair(&fixture);
+        let (mut b, _, _) = pair(&fixture);
+        for n in 0..MAX_CALLS {
+            write(
+                &mut b,
+                json!({"type": "page", "request": format!("l{n}"), "action": "load",
+                    "args": {"blob": blob("mini~log")}}),
+            );
+        }
+        wait_for("a read in every place", || {
+            (asked(&calls, "page_state").len() == MAX_CALLS).then_some(())
+        });
+        write(&mut a, save_of(1));
+        assert_eq!(
+            page(&mut a, "u", "unwatch", json!({"page": "x"}))["ok"],
+            true
+        );
+        assert!(fixture.hub.lock().is_open(1));
+        drop(a);
+        wait_for("the connection's end", || {
+            (!fixture.hub.lock().is_open(1)).then_some(())
+        });
+        assert!(asked(&calls, "save_page_state").is_empty());
+        hold.store(false, Ordering::Release);
+        wait_for("the save", || {
+            (kept.lock().unwrap().saved == [json!({"n": 1})]).then_some(())
+        });
     });
 }
 

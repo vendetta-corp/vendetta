@@ -72,7 +72,7 @@ const AT_TIME: Duration = Duration::from_secs(190);
 /// How long `name`, one of those calls, may take.
 fn at_time(name: &str) -> Duration {
     match name {
-        "read_page" => FLEET.wait(name, &Value::Null),
+        "page_state" | "read_page" | "save_page_state" => FLEET.wait(name, &Value::Null),
         _ => AT_TIME,
     }
 }
@@ -2236,6 +2236,18 @@ pub fn changed(hooks: &Hooks) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_and_its_state_are_waited_for_only_as_long_as_the_coordinator_gives_them() {
+        for method in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(
+                at_time(method),
+                FLEET.wait(method, &Value::Null),
+                "{method}"
+            );
+        }
+        assert_eq!(at_time("sandbox_stop"), AT_TIME);
+    }
 
     #[test]
     fn another_workers_alert_number_is_never_one_of_this_workers_own() {
