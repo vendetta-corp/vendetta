@@ -1,6 +1,6 @@
 //! Keeps the message log (`vendetta-message-log`) of this computer's conversations: reads each
 //! transcript on from where it got to, through its harness, and deletes a conversation's rows when
-//! it is deleted. Nothing shows the log yet; [`check`] compares it with what the apps get, and
+//! it is deleted. The app reads it ([`reading`]), beside the current way; [`check`] compares it with what the apps get, and
 //! [`copier`] copies it to the coordinator.
 //!
 //! One thread does all of it, a part of one transcript at a time, resting nine times as long as it
@@ -10,6 +10,7 @@
 mod check;
 mod copier;
 mod part;
+pub mod reading;
 #[cfg(test)]
 mod tests;
 
@@ -100,6 +101,17 @@ pub fn messaged_since(conversation: &str, at_ms: i64) -> bool {
     let messages = copier::lock(&log).messages_after(harness, session, at_ms);
     // A command, such as `/model`, is none.
     messages.is_ok_and(|messages| messages.iter().any(|row| !check::is_command(row)))
+}
+
+type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+}
+
+/// Tells the worker's clients through its events when the log has something new.
+pub fn publish_with(publisher: Publisher) {
+    let _ = PUBLISH.set(publisher);
 }
 
 /// Rests, or until a deletion is noted.
@@ -298,6 +310,11 @@ impl Keeper {
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
             copier::changed();
+            if let Some(publish) = PUBLISH.get() {
+                publish(&vendetta_protocol::Event::ChatLog {
+                    worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
+                });
+            }
         }
         Ok(rest)
     }

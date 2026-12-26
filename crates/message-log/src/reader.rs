@@ -51,6 +51,11 @@ impl Log {
         self.after(after.rev, now, open, limit, bytes)
     }
 
+    /// Whether it has a chat of this conversation of `harness`.
+    pub fn has_conversation(&self, harness: &str, conversation: &str) -> Result<bool> {
+        Ok(!self.chats_of(harness, conversation)?.is_empty())
+    }
+
     fn newest(&self, chat: Chat) -> Result<Kept> {
         let mut newest = self.db.prepare_cached(
             "SELECT n, at_ms FROM row WHERE chat = (SELECT no FROM chat WHERE id = ?1)

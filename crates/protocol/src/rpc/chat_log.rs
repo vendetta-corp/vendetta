@@ -1,0 +1,212 @@
+//! The message log, read: every chat kept, whatever its age. A worker answers from its own log. A
+//! coordinator answers its own app, from the workers' copies, each named by `worker`. For the owner
+//! and what decides for them, the app, alone: nobody else reads one.
+
+use super::request;
+use serde::{Deserialize, Serialize};
+
+/// The computers whose logs can be read here.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLog {}
+
+request!(ChatLog = "chat_log" => ChatLogs);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ChatLogs {
+    #[serde(default)]
+    pub computers: Vec<LogComputer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogComputer {
+    /// Its worker's id; empty for a worker with no coordinator.
+    pub worker: String,
+    /// Where its log stands; none in a copy that has nothing yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<LogPlace>,
+    /// When the computer was last there, if it can't be reached now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of_ms: Option<i64>,
+}
+
+/// A place in a log's changes. A reader keeps it as it got it and gives it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogPlace {
+    pub epoch: String,
+    pub rev: i64,
+    pub seen: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<(String, i64)>,
+}
+
+/// The chats of one computer, the last active first: after the one `after` names, up to `limit`
+/// (500 at most).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLogChats {
+    #[serde(default)]
+    pub worker: String,
+    /// The last chat's `at_ms` and `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+request!(ChatLogChats = "chat_log_chats" => LogChats);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogChats {
+    #[serde(default)]
+    pub chats: Vec<LogChat>,
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// A kept chat, in short.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogChat {
+    pub id: String,
+    pub harness: String,
+    /// Its conversation, as its own worker names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub created_ms: i64,
+    /// The place of its newest row, and when that was said.
+    pub n: i64,
+    pub at_ms: i64,
+    /// Read up to here.
+    pub read_n: i64,
+}
+
+/// Up to `limit` rows (50, 200 at most) before the place `before`, or the newest. A page of long
+/// rows ends sooner.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLogPage {
+    #[serde(default)]
+    pub worker: String,
+    pub chat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+request!(ChatLogPage = "chat_log_page" => LogPage);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogPage {
+    /// Oldest first; on the newest page those still waiting for a place come last.
+    #[serde(default)]
+    pub rows: Vec<LogRow>,
+    /// Whether there are older rows.
+    #[serde(default)]
+    pub more: bool,
+    /// Follow from here.
+    pub at: LogPlace,
+}
+
+/// One row, whole, as it is now.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogRow {
+    pub chat: String,
+    /// Its name in the chat, which never changes.
+    pub key: i64,
+    /// Its place: 1, 2, 3 without holes. None while a message waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<i64>,
+    pub rev: i64,
+    /// `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
+    /// or `place`.
+    pub kind: String,
+    /// Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    pub at_ms: i64,
+    /// The key of the row it replies to or answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<i64>,
+    /// The id its device gave a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// What it said was deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erased: bool,
+    pub text: String,
+    /// What else its kind needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<LogFile>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogFile {
+    pub hash: String,
+    pub size: i64,
+    pub media_type: String,
+}
+
+/// What is new after a place: whole rows of the chats `open` (32 at most), the others in short.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLogChanges {
+    #[serde(default)]
+    pub worker: String,
+    pub after: LogPlace,
+    #[serde(default)]
+    pub open: Vec<String>,
+}
+
+request!(ChatLogChanges = "chat_log_changes" => LogChanges);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogChanges {
+    /// This copy has not come as far: keep what is there, and ask again when it has more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind: bool,
+    /// The place is none of this log's, or too long ago: read its chats anew.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anew: bool,
+    #[serde(default)]
+    pub rows: Vec<LogRow>,
+    /// Every chat described anew or with new rows.
+    #[serde(default)]
+    pub chats: Vec<LogChat>,
+    /// The ids of deleted chats.
+    #[serde(default)]
+    pub gone: Vec<String>,
+    /// Ask after this next; at once with `more`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<LogPlace>,
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// Up to 512 KB of a stored file from `offset` on, base64.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatLogFile {
+    #[serde(default)]
+    pub worker: String,
+    pub hash: String,
+    #[serde(default)]
+    pub offset: u64,
+}
+
+request!(ChatLogFile = "chat_log_file" => LogFilePart);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogFilePart {
+    /// None when it is not here, as in a copy it has yet to reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}

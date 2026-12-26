@@ -9,6 +9,7 @@
 mod app_delete;
 mod app_relay;
 mod cards;
+mod chat_log;
 mod contained;
 mod contained_limits;
 mod coordinator;

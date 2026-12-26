@@ -1,10 +1,12 @@
 //! The copies of the workers' message logs, one database a worker, and the deletions that wait for
 //! a worker that is off (docs/dev/coordinator.md).
 //!
-//! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
-//! comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
+//! A worker writes its own copy, on its link, and nobody else's; only the owner's app reads them
+//! ([`reading`]). Each batch comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
 //! printed lines name workers and counts, never what a chat says: a batch that cannot be read is
 //! refused without the parser's words, which quote it.
+
+pub(super) mod reading;
 
 use super::{link::Link, serve::Coordinator};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -43,6 +45,7 @@ pub struct MessageLogs {
     /// Saved in `deletions.json`.
     waiting: Mutex<Vec<Deletion>>,
     looked: Mutex<Option<Instant>>,
+    readers: reading::Readers,
 }
 
 /// An agent the owner deleted while its worker was off.
@@ -90,6 +93,7 @@ impl MessageLogs {
             open: Mutex::default(),
             waiting: Mutex::new(waiting),
             looked: Mutex::default(),
+            readers: Default::default(),
         })
     }
 
@@ -110,7 +114,10 @@ impl MessageLogs {
         };
         let done = work(copied);
         if let Err(error) = &done
-            && !matches!(error, Error::NotNext | Error::DiskFull)
+            && !matches!(
+                error,
+                Error::NotNext | Error::DiskFull | Error::NoChat | Error::Gone
+            )
         {
             *open = None;
         }
@@ -160,12 +167,16 @@ impl MessageLogs {
                 match self.with(id, |copied| copied.take(&params.changes)) {
                     // The answer says where it stands, and that it is full.
                     Err(Error::NotNext | Error::DiskFull) => {}
-                    taken => taken?,
+                    taken => {
+                        taken?;
+                        self.readers.tell(id);
+                    }
                 }
             }
             "log_delete" => {
                 let params: Delete = read(params, method)?;
                 self.with(id, |copied| copied.delete(&params.gone))?;
+                self.readers.tell(id);
                 return Ok(json!({}));
             }
             "log_file" => {
@@ -188,6 +199,7 @@ impl MessageLogs {
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
                 );
                 self.with(id, Copied::begin_anew)?;
+                self.readers.tell(id);
             }
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
@@ -344,6 +356,7 @@ pub(super) fn delete_later(coordinator: &Coordinator, params: &Value) -> Result<
         logs.with(worker, |copied| {
             copied.delete_conversation(harness, session)
         })?;
+        logs.readers.tell(worker);
     }
     let deletion = Deletion {
         worker: worker.to_owned(),

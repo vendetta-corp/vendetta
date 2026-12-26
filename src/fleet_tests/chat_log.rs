@@ -1,0 +1,114 @@
+//! The owner's app reads every chat kept, on a computer from its log and on the coordinator from
+//! the copies, whichever computers are on; and nobody else does.
+
+use super::{
+    app_delete::{BRIDGE, connect},
+    message_logs::{Copies, agent, clear, gone, holds},
+    *,
+};
+use vendetta_protocol::{
+    Event, Topic,
+    rpc::chat_log::{LogChanges, LogChats, LogPage},
+};
+use vendetta_protocol_rt::Client;
+
+fn ask<T: serde::de::DeserializeOwned>(app: &Client, method: &str, params: Value) -> T {
+    serde_json::from_value(app.call(method, params).unwrap()).unwrap()
+}
+
+fn texts(page: &LogPage) -> Vec<&str> {
+    page.rows.iter().map(|row| row.text.as_str()).collect()
+}
+
+#[test]
+fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off() {
+    let scratch = vendetta_layers_testing::tempdir().unwrap();
+    let (bridge, socket) = (
+        scratch.path().join("bridge.py"),
+        scratch.path().join("app.sock"),
+    );
+    std::fs::write(&bridge, BRIDGE).unwrap();
+    let coordinator = Coordinator::start(&format!(
+        "[plugins.app]\ncommand = [\"python3\", {:?}, {:?}]\n",
+        bridge.to_str().unwrap(),
+        socket.to_str().unwrap()
+    ));
+    let copies = Copies(&coordinator);
+    let b = Worker::start("b", "");
+    let id = b.join(&coordinator, "b");
+    let (mut one, before) = agent(&b, "before", "said-before-clear");
+    copies.same(&b, &id, &["said-before-clear"]);
+    let after = clear(&b, &mut one, "said-after-clear");
+    copies.same(&b, &id, &["said-before-clear", "said-after-clear"]);
+    let relayed = connect(&socket);
+
+    let app = Client::connect(&socket, "message-log").unwrap();
+    app.subscribe(&[Topic::ChatLog]).unwrap();
+    let listed = |app: &Client| app.call("chat_log", json!({})).unwrap()["computers"].clone();
+    let computer = listed(&app)[0].clone();
+    assert_eq!(computer["worker"], id);
+    assert!(computer["as_of_ms"].is_null(), "{computer}");
+    let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
+    let chat = |conversation: &str| {
+        let mut chats = chats.chats.iter();
+        let chat = chats.find(|chat| chat.conversation.as_deref() == Some(conversation));
+        chat.unwrap().id.clone()
+    };
+    assert_eq!(chats.chats.len(), 2);
+    let page = json!({"worker": id, "chat": chat(&before)});
+    let copied: LogPage = ask(&app, "chat_log_page", page.clone());
+    assert_eq!(texts(&copied), ["said-before-clear"]);
+    // The computer itself says the same, but for where it stands.
+    let own: LogPage = serde_json::from_value(b.owner("chat_log_page", page.clone())).unwrap();
+    assert_eq!(own.rows, copied.rows);
+
+    // What is said next is told, and read on from there.
+    b.0.reply(&one, "said-while-reading");
+    let mut at = copied.at;
+    let row = wait(
+        || "the next reply".into(),
+        || {
+            let event = app.next_event(Duration::from_millis(100)).unwrap()?;
+            assert_eq!(event, Event::ChatLog { worker: id.clone() });
+            let asked = json!({"worker": id, "after": at, "open": [chat(&after)]});
+            let news: LogChanges = ask(&app, "chat_log_changes", asked);
+            at = news.at?;
+            news.rows.into_iter().next()
+        },
+    );
+    assert_eq!((row.text.as_str(), row.n), ("said-while-reading", Some(2)));
+
+    // Nobody else reads any of it.
+    let refused = |result: anyhow::Result<Value>| {
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("owner_only"), "{error}");
+    };
+    refused(relayed.call("chat_log_page", page.clone()));
+    refused(b.0.as_agent(&one, "chat_log_page", page.clone()));
+
+    // The one before `/clear` is in no list of agents, and goes alone.
+    let there = |key: &str| vendetta_protocol::worker_key(&id, key).unwrap();
+    let deleted = app.call("delete_agent", json!({"agent": there(&before)}));
+    assert_eq!(deleted.unwrap()["deleted"], true);
+    let log = b.state().join("log");
+    gone("the chat before /clear", || {
+        holds(&log, "said-before-clear") || copies.holds("said-before-clear")
+    });
+    copies.same(&b, &id, &["said-after-clear", "said-while-reading"]);
+    assert!(app.call("chat_log_page", page).is_err());
+
+    // Off, its copy is there still, and can be deleted.
+    coordinator.cut();
+    wait(
+        || "B is off".into(),
+        || listed(&app)[0]["as_of_ms"].as_i64().map(drop),
+    );
+    let page = json!({"worker": id, "chat": chat(&after)});
+    let copied: LogPage = ask(&app, "chat_log_page", page);
+    assert_eq!(texts(&copied), ["said-after-clear", "said-while-reading"]);
+    let deleted = app.call("delete_agent", json!({"agent": there(&after)}));
+    assert_eq!(deleted.unwrap()["deleted"], true);
+    assert!(!copies.holds("said-after-clear"));
+    let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
+    assert_eq!(chats.chats, []);
+}

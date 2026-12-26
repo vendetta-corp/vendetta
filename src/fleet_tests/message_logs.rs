@@ -11,7 +11,7 @@ const ROOM: Room = Room {
 };
 
 /// An idle agent of `worker` that said `text`, and its conversation.
-fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
+pub(super) fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
     let folder = worker.0.dir.join(name);
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let agent = worker.0.start_agent(&folder, name);
@@ -28,6 +28,20 @@ fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, Strin
         },
     );
     (agent, conversation)
+}
+
+/// The owner's `/clear` in `agent`, started in the folder `before`: its process goes on to a new
+/// conversation, which says `text`.
+pub(super) fn clear(worker: &Worker, agent: &mut crate::world::Agent, text: &str) -> String {
+    agent.session = "after".into();
+    let sessions = (worker.0.agents_dir()).join("fixture-home/sessions/fixture");
+    let header = json!({"type": "session", "id": "after", "cwd": worker.0.dir.join("before")});
+    std::fs::write(sessions.join("1_after.jsonl"), format!("{header}\n")).unwrap();
+    worker.0.reply(agent, text);
+    let now = chrono::Utc::now().timestamp_millis();
+    let status = json!({"session_id": "after", "updated_ms": now});
+    worker.0.status(agent, status);
+    vendetta_protocol::conversation_key("", "fixture", 0, "", "after")
 }
 
 /// A folder's files, copied: the log in it is open.
@@ -60,7 +74,7 @@ fn said(log: &Log) -> Option<Vec<(Option<String>, Vec<Row>)>> {
     all.collect()
 }
 
-struct Copies<'a>(&'a Coordinator);
+pub(super) struct Copies<'a>(pub(super) &'a Coordinator);
 
 impl Copies<'_> {
     fn folder(&self) -> PathBuf {
@@ -70,7 +84,7 @@ impl Copies<'_> {
 
     /// Waits until the copy of `worker`, `id` there, says what its log does, with `texts` rows
     /// each once.
-    fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
+    pub(super) fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
         wait(
             || format!("the copy has {texts:?}"),
             || {
@@ -88,12 +102,12 @@ impl Copies<'_> {
     }
 
     /// Whether any file of the copies holds `text`.
-    fn holds(&self, text: &str) -> bool {
+    pub(super) fn holds(&self, text: &str) -> bool {
         holds(&self.folder(), text)
     }
 }
 
-fn holds(folder: &Path, text: &str) -> bool {
+pub(super) fn holds(folder: &Path, text: &str) -> bool {
     let mut folders = vec![folder.to_owned()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -112,7 +126,7 @@ fn holds(folder: &Path, text: &str) -> bool {
     false
 }
 
-fn gone(what: &str, holds: impl Fn() -> bool) {
+pub(super) fn gone(what: &str, holds: impl Fn() -> bool) {
     wait(|| format!("{what} is gone"), || (!holds()).then_some(()));
 }
 
@@ -306,15 +320,8 @@ fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
     let (mut one, before) = agent(&a, "before", "kept-before-clear");
     a.owner("keep_agents", json!({"agents": [before], "kept": true}));
 
-    one.session = "after".into();
-    let sessions = a.0.agents_dir().join("fixture-home/sessions/fixture");
-    let header = json!({"type": "session", "id": "after", "cwd": a.0.dir.join("before")});
-    std::fs::write(sessions.join("1_after.jsonl"), format!("{header}\n")).unwrap();
-    a.0.reply(&one, "goes-after-clear");
-    let now = chrono::Utc::now().timestamp_millis();
-    a.0.status(&one, json!({"session_id": "after", "updated_ms": now}));
+    let after = clear(&a, &mut one, "goes-after-clear");
     copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
-    let after = vendetta_protocol::conversation_key("", "fixture", 0, "", "after");
     a.owner(
         "ephemeral_agents",
         json!({"agents": [after], "ephemeral": true}),

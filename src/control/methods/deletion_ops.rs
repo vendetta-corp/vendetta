@@ -185,8 +185,9 @@ impl Control {
             history = self.call("list_history", json!({"conversation_key": key}))?;
         }
         // A conversation that never took a prompt is in no listing once it
-        // ended, only in its team; one whose history entry is gone, only in
-        // its chats.
+        // ended, only in its team; one whose history entry is gone, or whose
+        // process went on to another with `/clear`, only in its chats or the
+        // message log.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?
@@ -196,7 +197,9 @@ impl Control {
             });
         let conversation = match conversation {
             Some(conversation) => conversation,
-            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty() => {
+            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
+                || vendetta_agents::agents::message_log::reading::keeps(key) =>
+            {
                 key.to_owned()
             }
             None => bail!("unknown_agent: Unknown agent {key}"),
