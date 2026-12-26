@@ -107,6 +107,8 @@ RUST_GATE = 'tests/rust-tests --gate'
 WEB_RELATED = 'cd web && bun run test:related'
 DOC_TESTS = 'cargo test --workspace --locked --doc'
 IMPACT_SPECS = 10
+# After the gate, web e2e specs of more than E2E_LONG seconds of test time go into E2E_JOBS jobs.
+E2E_LONG, E2E_JOBS = 600, 4
 # The lint of fixed sleeps in test code, given the change's base.
 SLEEPS = 'python3 tests/sleeps.py'
 # A light gate check (not cargo's) taking longer than this is over the limit, unless its map entry
@@ -249,8 +251,9 @@ def select(paths, config):
 def narrow(entry, base, paths, others, core, quarantined, whole=False):
     """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none:
     on Chrome, at most IMPACT_SPECS, those the change reaches most; `core` when the map cannot tell. With
-    `whole`, all it needs, and every spec when the map cannot tell.
-    Specs another selected entry runs (diff.spec.ts) and quarantined ones are left out."""
+    `whole`, all it needs, and every spec when the map cannot tell, in `parts` for as many jobs when long.
+    Specs another selected entry runs (diff.spec.ts), quarantined ones and the -perf ones, which run alone by
+    hand, are left out."""
     web = ROOT / 'web'
     if not (web / 'node_modules/rolldown').exists():
         subprocess.run(['bun', 'install', '--frozen-lockfile'], cwd=web, check=True, capture_output=True)
@@ -269,11 +272,11 @@ def narrow(entry, base, paths, others, core, quarantined, whole=False):
             kept = [f'e2e/{path.name}' for path in sorted((web / 'e2e').glob('*.spec.ts'))
                     if f'web/e2e/{path.name}' not in quarantined and not path.name.endswith('-perf.spec.ts')]
             run_ = entry['run'].replace('bun run e2e', f'bun run e2e {" ".join(kept)}') if quarantined else entry['run']
-            return {**entry, 'run': run_, 'impact': f'every spec ({why})'}
+            return {**entry, 'run': run_, 'impact': f'every spec ({why})', 'parts': E2E_JOBS}
         specs = [spec for spec in core if spec not in taken]
         return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS=2 bun run e2e {" ".join(specs)} --project=chrome'),
                 'impact': f'the core specs on Chrome ({why}); nightly runs every spec'}
-    specs = [spec for spec in chosen['specs'] if spec not in taken]
+    specs = [spec for spec in chosen['specs'] if spec not in taken and not spec.endswith('-perf.spec.ts')]
     if not specs:
         return None
     left = ''
@@ -283,6 +286,9 @@ def narrow(entry, base, paths, others, core, quarantined, whole=False):
         specs = sorted(specs, key=lambda spec: ('changed' not in chosen['why'][spec], -reach(spec), spec not in core))[:IMPACT_SPECS]
         left = f'; {len(chosen["specs"]) - IMPACT_SPECS} more run nightly'
     seconds = chosen['seconds'] * len(specs) / max(1, len(chosen['specs']))
+    if whole and seconds > E2E_LONG:
+        return {**entry, 'run': entry['run'].replace('bun run e2e', f'bun run e2e {" ".join(specs)} --project=chrome'),
+                'impact': f'{len(specs)} of the specs on Chrome (about {seconds / 60:.1f} min of test time)', 'parts': E2E_JOBS}
     # Each shard starts its own mock and dev server: a few specs need one or two.
     shards = min(2 if whole else 4, max(1, -(-int(seconds) // 120)))
     return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS={shards} bun run e2e {" ".join(specs)} --project=chrome'),
@@ -798,7 +804,10 @@ def gate(before):
                 entry = narrow_web(entry, paths)
             elif entry['run'] == SLEEPS:
                 entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
-            if entry is not None:
+            if entry is not None and (parts := entry.get('parts')):
+                # Next to each other by name, so --shard gives each job one.
+                narrowed += [({**entry, 'run': f'{entry["run"]} --shard={k}/{parts}'}, why) for k in range(1, parts + 1)]
+            elif entry is not None:
                 narrowed.append((entry, why))
         selected = narrowed
     if tier == 'deploy':
@@ -1051,6 +1060,8 @@ def jobs(selected, config):
     for name in GROUPS[2:]:
         if (some := count(selected, name)):
             shards = min(SHARDS.get(name, 1), -(-SHARDS.get(name, 1) * some // count(every, name)))
+            # A job for each part of the web e2e (narrow).
+            shards = max([shards, *(entry.get('parts', 1) for entry in selected if group(entry, 'nightly') == name)])
             found += [{'group': name, 'shard': f'{k}/{shards}'} for k in range(1, shards + 1)]
     return found
 

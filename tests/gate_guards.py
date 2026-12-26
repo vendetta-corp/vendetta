@@ -603,16 +603,42 @@ def spec_cases():
     """The web e2e after the gate: every spec the change needs, and all when the map cannot tell."""
     import run
     entry = {'run': 'cd web && bun run e2e'}
-    names = [f'e2e/s{i}.spec.ts' for i in range(14)]
+    names = [*(f'e2e/s{i}.spec.ts' for i in range(14)), 'e2e/chat-perf.spec.ts']
     chosen = {'full': '', 'specs': names, 'why': {name: ['a'] for name in names}, 'seconds': 1400}
 
     def narrowed(answer, quarantined=(), **more):
         done = subprocess.CompletedProcess([], 0, json.dumps(answer), '')
         with mock.patch.object(run.subprocess, 'run', lambda *args, **kwargs: done):
             return run.narrow(entry, 'HEAD', [], [], ['e2e/chat.spec.ts'], list(quarantined), **more)['run']
+
+    def shared(seconds):
+        """The web e2e of each nightly job, from a whole `run.py --after-gate --shard K/N`."""
+        answer = json.dumps({**chosen, 'seconds': seconds})
+        found = []
+        real, config = subprocess.run, {**run.load(), 'test': [{**entry, 'impact': True, 'tier': 'nightly', 'paths': ['web/x']},
+                                                              {'run': 'cd web && a', 'tier': 'nightly', 'paths': ['web/x']}]}
+        stand_in = lambda argv, **kwargs: (subprocess.CompletedProcess(argv, 0, answer, '') if argv[:1] == ['bun']
+                                           else real(argv, **kwargs))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, 'load', lambda: config), \
+                mock.patch.object(run.subprocess, 'run', stand_in), mock.patch.dict(os.environ):
+            def ran(*flags):
+                argv = ['run.py', '--tier', 'nightly', '--after-gate', *flags, 'web/x']
+                with mock.patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as printed:
+                    run.gate({})
+                return [line for line in printed.getvalue().splitlines() if line.startswith('  cd web')]
+            file = Path(folder) / 'plan.json'
+            ran('--plan', str(file))
+            for job in json.loads(file.read_text())['jobs']:
+                found.append([line for line in ran('--group', job['group'], '--shard', job['shard']) if 'e2e' in line])
+        return found
+    long, short = shared(2400), shared(300)
+    check('a long web e2e after the gate goes into four jobs, a shard of it in each', [len(job) for job in long] == [1] * 4
+          and sorted(job[0][-11:] for job in long) == [f'--shard={k}/4' for k in range(1, 5)], long)
+    check('a short one into one', sum(len(job) for job in short) == 1 and '--shard' not in str(short), short)
     count = lambda text: text.count('.spec.ts')
     check('by hand at most ten specs, after the gate all of them', count(narrowed(chosen)) == run.IMPACT_SPECS
-          and count(narrowed(chosen, whole=True)) == 14, narrowed(chosen, whole=True))
+          and count(narrowed(chosen, whole=True)) == 14
+          and '-perf' not in narrowed(chosen) + narrowed(chosen, whole=True), narrowed(chosen, whole=True))
     full = {**chosen, 'full': 'a helper changed'}
     check('when the map cannot tell, the core ones by hand and every one after the gate',
           count(narrowed(full)) == 1 and narrowed(full, whole=True) == entry['run'], narrowed(full, whole=True))
