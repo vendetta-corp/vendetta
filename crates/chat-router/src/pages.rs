@@ -41,7 +41,8 @@ struct Named {
     page: String,
     /// The web client a web link opens it in; none for a file.
     web: Option<String>,
-    /// A file in a folder named as the pages folder is.
+    /// A file in a folder that is where a worker's pages folder is, under its
+    /// state root (`vendetta_protocol_rt::state_directory`).
     kept: bool,
 }
 
@@ -60,7 +61,7 @@ fn linked_page(target: &str) -> Option<Named> {
         let path = Path::new(&path);
         kept = path
             .parent()
-            .is_some_and(|folder| folder.ends_with("pages"));
+            .is_some_and(|folder| folder.ends_with("vendetta/pages"));
         let file = path.file_name()?.to_str()?;
         file.strip_suffix(".html")?.to_owned()
     };

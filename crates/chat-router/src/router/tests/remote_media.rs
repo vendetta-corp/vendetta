@@ -232,10 +232,12 @@ fn a_local_agents_reply_images_are_read_here_as_before() {
 
 /// A page an agent on another machine links is read there and attached here under
 /// its worker's name, whichever client its link names; another site's link, one
-/// whose page cannot be read, and an ordinary file's stay as written.
+/// whose page cannot be read, and an ordinary file's stay as written, in a
+/// folder called `pages` too.
 #[test]
 fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
     let web = "https://example.com/?page=2";
+    let own = "file:///home/m/.local/state/vendetta/pages";
     for place in ["worker", "coordinator"] {
         let (directory, harness, mut router) = claude_fixture(place);
         let pages = directory.path().join("pages");
@@ -263,9 +265,9 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
                         &format!(
                             "[a](https://hub.ts.net/?page=mac~plan) \
                              [b](https://mac.ts.net:8743/?page=board) \
-                             [c](file:///home/m/pages/plan.html) [d](file:///home/m/pages/no.html) \
+                             [c]({own}/plan.html) [d]({own}/no.html) \
                              [e](https://hub.ts.net/?page=mac~no) [f]({web}) \
-                             [g](file:///home/m/site/index.html)"
+                             [g](file:///home/m/site/pages/plan.html)"
                         ),
                     )],
                     false,
@@ -286,7 +288,7 @@ fn the_app_shows_the_pages_of_an_agent_on_another_machine() {
             [format!(
                 "[a](file://{0}) [b](file://{1}) [c](file://{0}) d \
                  [e](https://hub.ts.net/?page=mac~no) [f]({web}) \
-                 [g](file:///home/m/site/index.html)",
+                 [g](file:///home/m/site/pages/plan.html)",
                 copy("plan").display(),
                 copy("board").display()
             )],
