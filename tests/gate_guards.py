@@ -848,17 +848,61 @@ def retry_cases():
         (root / 'debs').mkdir()
         (root / 'apt-get').write_text(f'#!/bin/sh\nn=$(ls {root}/debs | wc -l)\n[ $n -lt "$2" ] || exec sleep 50\n'  # sleep-ok: stopped after a second
                                       f'head -c 9000 /dev/urandom > {root}/debs/$n\n[ $n -ge 3 ] || exec sleep 50\n')  # sleep-ok: the same
-        slow = lambda most: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
+        slow = lambda most, **more: subprocess.run([ROOT / '.github/scripts/retry', 'sudo', 'apt-get', 'install', most], capture_output=True,
                                            text=True, timeout=60, env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'RETRY_LIMIT': '1',
-                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs'}).returncode
+                                                                       'RETRY_PAUSE': '0', 'RETRY_APT': f'{root}/debs', **more}).returncode
         check('an apt that gets further each time goes on', slow('9') == 0 and len(list((root / 'debs').iterdir())) == 4)
         for file in (root / 'debs').iterdir():
             file.unlink()
         check('one that stops getting further is given up', slow('2') == 1 and len(list((root / 'debs').iterdir())) == 2)
+        many = slow('9', RETRY_TOTAL='0')
+        check('nor does one that gets further go on past the time for all', many == 1 and len(list((root / 'debs').iterdir())) == 3)
         (root / 'root').unlink()
         check('what hangs, twice', tried('exec sleep 50') == (1, 2))  # sleep-ok: stopped after a second
         check('what hangs under sudo is stopped by root', tried('exec sleep 50', 'sudo') == (1, 2)  # sleep-ok: the same
               and (root / 'root').read_text() == 'timeout\ntimeout\n')
+
+
+def programs_cases():
+    """The tests' programs, which two jobs build and the others take (tests/fixtures/itest_build.py, fetch-programs)."""
+    from fixtures import itest_build
+    if shutil.which('cargo'):
+        built = itest_build.packages()
+        check('the fake provisioner is built with the default packages', 'vendetta-provision-fake' in built and 'vendetta' in built
+              and 'vendetta-hud' not in built)
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        parts, there = root / 'parts', root / 'itest'
+        parts.mkdir()
+        out, itest_build.OUT = itest_build.OUT, there
+        try:
+            (parts / 'failed').touch()
+            check('with no programs to come a job builds them', itest_build.fetched(parts) is False and not there.exists())
+            (parts / 'failed').unlink()
+            if shutil.which('zstd'):
+                for name in ('one', 'two'):
+                    (root / name).write_text(name)
+                    subprocess.run(['tar', '--zstd', '-cf', str(parts / f'{name}.tar.zst'), '-C', str(root), name], check=True)
+                (parts / 'done').touch()
+                check('both parts are taken', itest_build.fetched(parts) is True and {p.name for p in there.iterdir()} == {'one', 'two'})
+                (parts / 'done').unlink()
+        finally:
+            itest_build.OUT = out
+        # `gh` as GitHub answers: both parts there, then none and a job that failed.
+        gh = root / 'gh'
+
+        def fetch(text):
+            gh.write_text(f'#!/bin/sh\n{text}\n')
+            gh.chmod(0o755)
+            into = root / f'into{len(list(root.iterdir()))}'
+            subprocess.run([ROOT / '.github/scripts/fetch-programs', into], capture_output=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'FETCH_FIRST': '0', 'FETCH_EVERY': '0', 'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1'})
+            return {path.name for path in into.iterdir()} - {'new'}
+        if shutil.which('timeout'):
+            got = fetch('case "$*" in *artifacts*) echo 2;; *download*) for d; do :; done; mkdir -p "$d/programs-1" "$d/programs-2"; '
+                        'touch "$d/programs-1/1.tar.zst" "$d/programs-2/2.tar.zst";; esac')
+            check('the programs are fetched once both parts are there', got == {'done', '1.tar.zst', '2.tar.zst'}, str(got))
+        check('a job that failed to build them ends the wait', fetch('case "$*" in *artifacts*) echo 0;; *) echo 1;; esac') == {'failed'})
 
 
 def tools_cases():
@@ -907,6 +951,7 @@ def creds_cases():
 
 def main():
     creds_cases()
+    programs_cases()
     tools_cases()
     temporary_folder_cases()
     sleeps_cases()

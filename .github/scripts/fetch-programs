@@ -1,0 +1,30 @@
+#!/bin/bash
+# fetch-programs DIR: the tests' programs, which nightly.yml's `programs` jobs build meanwhile, into DIR; then
+# DIR/done, or DIR/failed when there are none to come. Run beside a job's set-up: tests/fixtures/itest_build.py
+# waits for either. Needs GH_TOKEN.
+set -uo pipefail
+dir=$1 run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID began=$SECONDS asked=0
+trap '[ -e "$dir/done" ] || touch "$dir/failed"' EXIT
+mkdir -p "$dir"
+# They take some five minutes, and the repository has 1000 questions an hour for all its jobs.
+sleep "${FETCH_FIRST:-210}"
+while [ $((SECONDS - began)) -lt 1200 ]; do
+  ready=$(gh api "$run/artifacts?per_page=100" --jq '[.artifacts[].name | select(startswith("programs-"))] | unique | length')
+  if [ "${ready:-0}" = 2 ]; then
+    for try in 1 2 3; do
+      rm -rf "$dir/new"
+      if timeout 180 gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'programs-*' -D "$dir/new"; then
+        mv "$dir"/new/*/*.tar.zst "$dir/" && touch "$dir/done" && exit 0
+      fi
+      echo "try $try failed"
+    done
+    exit 1
+  fi
+  asked=$((asked + 1))
+  if [ $((asked % 4)) = 0 ]; then
+    over=$(gh api "$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | test("programs [12]/2$")) and .status == "completed" and .conclusion != "success")] | length')
+    [ "${over:-0}" = 0 ] || { echo 'a programs job did not end well'; exit 1; }
+  fi
+  sleep "${FETCH_EVERY:-12}"
+done
+echo 'waited 20 minutes'

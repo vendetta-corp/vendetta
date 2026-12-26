@@ -33,6 +33,7 @@ on:
       paths: {type: string, default: ''}
 permissions:
   contents: read
+  actions: read  # the programs one job builds, for the others
 # One run per branch, apart from after-merge.yml's: a group holds one waiting run, so a shared one let each
 # branch's dispatch cancel another branch's waiting run.
 concurrency:
@@ -60,6 +61,7 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       ios: ${{ steps.plan.outputs.ios }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      programs: ${{ steps.plan.outputs.programs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,6 +109,48 @@ jobs:
           eval "change=($CHANGE)"
           python3 tests/run.py --tier nightly --hosted --group lint --group rust --run "${change[@]}"
 
+  # The tests' programs, built once, in two parts side by side. The jobs below do not wait for this one: they set
+  # up meanwhile, take the programs when they are there, and build them themselves when none come.
+  programs:
+    needs: plan
+    if: needs.plan.outputs.programs == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    name: programs ${{ matrix.part }}/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Libraries
+        timeout-minutes: 12
+        run: |
+          .github/scripts/retry sudo apt-get update -q
+          .github/scripts/retry sudo apt-get install -yq clang pkg-config libasound2-dev libpipewire-0.3-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nightly-itest
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
+      - run: tests/slot python3 tests/fixtures/itest_build.py --part ${{ matrix.part }} --pack "$RUNNER_TEMP/programs-${{ matrix.part }}.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-${{ matrix.part }}
+          path: ${{ runner.temp }}/programs-${{ matrix.part }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true  # all jobs run again
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-itest-${{ matrix.part }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 5
+          overwrite: true
+
   integration:
     needs: plan
     if: needs.plan.outputs.matrix != '[]'
@@ -138,6 +182,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Beside the rest of the set-up; only this step has the token.
+      - name: Programs
+        if: needs.plan.outputs.programs == 'true' && matrix.group != 'web' && matrix.group != 'e2e'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/programs"
+          nohup .github/scripts/fetch-programs "$RUNNER_TEMP/programs" > "$RUNNER_TEMP/programs/log" 2>&1 < /dev/null &
+          echo "VENDETTA_ITEST_PARTS=$RUNNER_TEMP/programs" >> "$GITHUB_ENV"
       # The web's checks run bun, node and Chrome, which the runner or a later step has.
       - uses: ./.github/actions/ubuntu
         if: matrix.group != 'web' && matrix.group != 'e2e'
@@ -249,7 +302,7 @@ jobs:
         if: matrix.group == 'web' || matrix.group == 'e2e' || matrix.group == 'containers'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: nightly-itest
+          shared-key: ${{ matrix.group == 'other' && 'nightly-other' || 'nightly-itest' }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'other' && startsWith(matrix.shard, '1/') }}
       - name: Checks
@@ -264,6 +317,9 @@ jobs:
           eval "change=($CHANGE)"
           xvfb-run -a -s '-screen 0 1920x1080x24' \
             python3 tests/run.py --tier nightly --hosted --group "${{ matrix.group }}" --shard "${{ matrix.shard }}" --run "${change[@]}"
+      - name: How the programs came
+        if: always() && env.VENDETTA_ITEST_PARTS
+        run: cat "$VENDETTA_ITEST_PARTS/log"; ls -l --time-style=full-iso "$VENDETTA_ITEST_PARTS"
       - name: VM journals
         if: failure() && matrix.group == 'vm'
         run: journalctl --user --no-pager -n 300 -u 'vendetta-microvm@*' -u 'vendetta-vm*' || true
