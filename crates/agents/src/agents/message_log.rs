@@ -24,7 +24,7 @@ use vendetta_harness::{
     Harness,
     wire::{LogRead, SessionRef},
 };
-use vendetta_message_log::{Chat, Content, Entry, Error, Kind, Log, Room, Source};
+use vendetta_message_log::{Chat, Content, Entry, Error, Kind, Log, ReadTo, Room, Source};
 use vendetta_protocol::conversation_identity;
 
 /// After the worker started, whose own start comes first.
@@ -85,7 +85,8 @@ fn rest(time: Duration) {
     drop(NOTED.1.wait_timeout_while(noted, time, |noted| !*noted));
 }
 
-/// Keeps the log on a thread of its own. Not in a sandbox, whose agents could rewrite it.
+/// Keeps the log on a thread of its own, which has no heartbeat: deleting a big chat takes as long
+/// as it takes, and nothing waits for it. Not in a sandbox, whose agents could rewrite it.
 pub fn start() -> std::io::Result<()> {
     if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some() {
         return Ok(());
@@ -98,23 +99,22 @@ pub fn start() -> std::io::Result<()> {
             unsafe {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
-            let heartbeat =
-                vendetta_protocol_rt::Heartbeat::new("Message log", Duration::from_secs(120));
             std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
             let mut told = String::new();
-            loop {
+            while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
                 let mut keeper = match keeper {
                     Ok(keeper) => keeper,
                     Err(error) => {
-                        heartbeat.beat();
                         tell_once(&mut told, &error);
                         std::thread::sleep(AGAIN);
                         continue;
                     }
                 };
                 let error = loop {
-                    heartbeat.beat();
+                    if vendetta_instance::ended() {
+                        return;
+                    }
                     match keeper.step() {
                         Ok(time) => rest(time),
                         Err(error) => break error,
@@ -186,6 +186,11 @@ struct Keeper {
     differing: HashSet<Key>,
     /// Harnesses with no log yet.
     without: HashSet<String>,
+    /// Until every transcript was read to its end once; whether one could not be, and how much was.
+    reading: bool,
+    failed: bool,
+    bytes: u64,
+    started: Instant,
     next_look: Instant,
     next_list: Instant,
     next_list_all: Instant,
@@ -210,6 +215,10 @@ impl Keeper {
             checked: HashMap::new(),
             differing: HashSet::new(),
             without: HashSet::new(),
+            reading: true,
+            failed: false,
+            bytes: 0,
+            started: now,
             next_look: now,
             next_list: now,
             next_list_all: now,
@@ -232,7 +241,10 @@ impl Keeper {
             let more = match &harness {
                 Ok(harness) => self.read_on(harness.get(), &key)?,
                 // Its plugin is not running: the next look asks again.
-                Err(_) => false,
+                Err(_) => {
+                    self.failed = true;
+                    false
+                }
             };
             if !more {
                 self.queue.pop_front();
@@ -241,6 +253,8 @@ impl Keeper {
             if let Ok(harness) = harness_link::link(&key.0) {
                 self.check(harness.get(), &key)?;
             }
+        } else if self.reading {
+            self.read_in()?;
         } else if now >= self.next_whole {
             self.next_whole = now + CHECK_WHOLE;
             self.log.check()?;
@@ -248,6 +262,23 @@ impl Keeper {
             return Ok(self.next_look.min(self.next_list).duration_since(now));
         }
         Ok((now.elapsed() * REST).min(LONGEST_REST))
+    }
+
+    /// Every transcript was read to its end once since the start.
+    fn read_in(&mut self) -> Result<(), Error> {
+        self.reading = false;
+        if !self.failed {
+            self.log.drop_found_files()?;
+        }
+        if self.bytes > 0 {
+            eprintln!(
+                "Message log: {} chats, {} MB read in {} s",
+                self.chats.len(),
+                self.bytes / 1_000_000,
+                self.started.elapsed().as_secs()
+            );
+        }
+        Ok(())
     }
 
     /// Lists the conversations the history holds: a deleted one is in none.
@@ -261,6 +292,8 @@ impl Keeper {
         if all && history::unread() == unread {
             self.next_list_all = now + LIST_ALL;
             before = std::mem::take(&mut self.targets);
+        } else if all {
+            self.failed = true;
         }
         for entry in entries {
             if entry.elsewhere() || self.without.contains(&entry.provider) {
@@ -318,17 +351,21 @@ impl Keeper {
         let named = target.path.as_deref();
         let there = named.and_then(|path| Some((path, stamp(path)?)));
         let before = there.map(|(_, stamp)| stamp);
-        let mut offset = 0;
-        if let (Some(chat), Some((path, (len, _)))) = (self.chats.get(key), there) {
-            offset = self.log.read_to(&chat.id, &path.to_string_lossy())?;
-            if len == offset.cast_unsigned() {
-                self.read_to_end(key, before);
-                return Ok(false);
-            }
+        let known = self.chats.get(key);
+        if known.is_none() && !target.live && self.log.was_deleted(&key.0, &key.1)? {
+            // Its transcript is still there. Only one its owner resumed is kept again.
+            self.read_to_end(key, before);
+            return Ok(false);
         }
+        let last = match (known, there) {
+            (Some(chat), Some((path, _))) => self.log.read_to(&chat.id, &path.to_string_lossy())?,
+            _ => ReadTo::default(),
+        };
+        let offset = last.offset.cast_unsigned();
         let read = LogRead {
             session: session(key, there.map(|(path, _)| path)),
-            offset: offset.cast_unsigned(),
+            offset,
+            mark: last.mark.cast_unsigned(),
         };
         let part = match harness.log_part(&read) {
             Ok(Some(part)) => part,
@@ -345,7 +382,10 @@ impl Keeper {
                 if error.to_string().starts_with("unsupported") {
                     self.without.insert(key.0.clone());
                     self.targets.retain(|(harness, _), _| *harness != key.0);
-                } else if !vendetta_harness::rpc::unavailable(&error) {
+                    return Ok(false);
+                }
+                self.failed = true;
+                if !vendetta_harness::rpc::unavailable(&error) {
                     // Not again until it changes.
                     self.read_to_end(key, before);
                 }
@@ -354,6 +394,7 @@ impl Keeper {
         };
         let chat = self.chat(key, &target, Some(&part.path))?;
         let (more, to) = (part.more, part.to);
+        self.bytes += to - part.from;
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
         part::keep(&mut self.log, &chat, &path, part)?;
@@ -365,7 +406,7 @@ impl Keeper {
         if !more {
             // What was written since it was looked at is a change still to be read; the start of
             // a line is not.
-            match before.filter(|(len, _)| *len == to || to == offset.cast_unsigned()) {
+            match before.filter(|(len, _)| *len == to || to == offset) {
                 Some(before) => self.read_to_end(key, Some(before)),
                 None => {
                     self.read.remove(key);

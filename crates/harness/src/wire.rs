@@ -169,6 +169,8 @@ pub struct HistoryContent {
 pub struct LogRead {
     pub session: SessionRef,
     pub offset: u64,
+    /// The `mark` of the part that ended there.
+    pub mark: u64,
 }
 
 /// What one part of a transcript says.
@@ -176,10 +178,12 @@ pub struct LogRead {
 #[serde(deny_unknown_fields)]
 pub struct LogPart {
     pub path: PathBuf,
-    /// Where this part begins: 0 when the transcript is shorter than it was.
+    /// Where this part begins: 0 when the transcript is not the one read before.
     pub from: u64,
     /// Where the next one does.
     pub to: u64,
+    /// Tells whether what was read before `to` is still what is there.
+    pub mark: u64,
     pub more: bool,
     pub records: Vec<LogRecord>,
 }

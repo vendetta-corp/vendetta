@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::{
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    os::unix::fs::FileExt,
 };
 
 use super::super::Kit;
@@ -17,11 +18,13 @@ use crate::{HiddenInput, NotYet, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
+/// How much before an offset its mark is made of.
+const MARK_BYTES: u64 = 4096;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
-/// What the transcript says from `read.offset` on; `None` when there is none. One shorter than
-/// that was written anew, and is read from its start.
+/// What the transcript says from `read.offset` on; `None` when there is none. One written
+/// anew since, by its length or its mark, is read from its start.
 pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>> {
     let session_id = &read.session.session_id;
     ensure!(
@@ -37,9 +40,10 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         .context("Transcript header does not match this conversation")?;
     let blob_root = provider.blob_root(&path, &header.1);
     let len = file.metadata()?.len();
-    let from = if read.offset > len { 0 } else { read.offset };
+    let same = read.offset <= len && mark(&file, read.offset)? == read.mark;
+    let from = if same { read.offset } else { 0 };
     file.seek(SeekFrom::Start(from))?;
-    let mut reader = BufReader::new(file.take(len - from));
+    let mut reader = BufReader::new((&file).take(len - from));
     let mut records = Vec::new();
     let mut line = Vec::new();
     let mut to = from;
@@ -101,9 +105,18 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
         path,
         from,
         to,
+        mark: mark(&file, to)?,
         more,
         records,
     }))
+}
+
+/// A hash of the transcript's last bytes before `end`.
+fn mark(file: &File, end: u64) -> Result<u64> {
+    let length = end.min(MARK_BYTES);
+    let mut last = vec![0; length as usize];
+    file.read_exact_at(&mut last, end - length)?;
+    Ok(hash_bytes(&last))
 }
 
 /// Reads past the rest of a line: its bytes, or `None` when it has no end yet.

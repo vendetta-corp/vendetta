@@ -4,11 +4,15 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 use vendetta_harness::wire::{Asks, LogPart, LogSaid};
-use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, Result, Row, Source};
+use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
 
 /// Writes what `part` says into `chat`, and with it how far the transcript was read.
 pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Result<()> {
+    let to = ReadTo {
+        offset: part.to.cast_signed(),
+        mark: part.mark.cast_signed(),
+    };
     let mut entries: Vec<Entry> = Vec::with_capacity(part.records.len());
     for record in part.records {
         let source = Source {
@@ -53,11 +57,7 @@ pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Res
             said => entries.push(entry(source, record.ts_ms, said)),
         }
     }
-    log.append(
-        chat,
-        &entries,
-        Some((&path.to_string_lossy(), part.to.cast_signed())),
-    )
+    log.append(chat, &entries, Some((&path.to_string_lossy(), to)))
 }
 
 /// A tool call's data once it ended.

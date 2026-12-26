@@ -60,6 +60,13 @@ fn entry(id: &str, kind: Kind) -> Entry {
     }
 }
 
+fn to(offset: i64) -> ReadTo {
+    ReadTo {
+        offset,
+        mark: offset * 7,
+    }
+}
+
 fn picture(bytes: &[u8]) -> NewFile {
     NewFile {
         bytes: bytes.into(),
@@ -165,10 +172,10 @@ fn a_wrong_tie_is_refused_and_writes_nothing() {
     let at = log.position().unwrap();
     let mut tied = entry("stored", Kind::Message);
     tied.request = Some("one".into());
-    let wrong = log.append("a", &[entry("new", Kind::Reply), tied], Some(("s", 9)));
+    let wrong = log.append("a", &[entry("new", Kind::Reply), tied], Some(("s", to(9))));
     assert!(matches!(wrong, Err(Error::Tied)));
     assert_eq!(log.position().unwrap(), at);
-    assert_eq!(log.read_to("a", "s").unwrap(), 0);
+    assert_eq!(log.read_to("a", "s").unwrap(), to(0));
 }
 
 #[test]
@@ -203,8 +210,9 @@ fn pages_go_back_to_the_beginning() {
     let entries: Vec<Entry> = (1..=7)
         .map(|n| entry(&n.to_string(), Kind::Reply))
         .collect();
-    log.append("a", &entries, Some(("session", 70))).unwrap();
-    assert_eq!(log.read_to("a", "session").unwrap(), 70);
+    log.append("a", &entries, Some(("session", to(70))))
+        .unwrap();
+    assert_eq!(log.read_to("a", "session").unwrap(), to(70));
     log.accept("a", &message("waits")).unwrap();
     let numbers = |page: &Page| -> Vec<i64> { page.rows.iter().filter_map(|row| row.n).collect() };
     let newest = log.page("a", None, 3).unwrap();
@@ -292,7 +300,7 @@ fn a_deleted_chat_leaves_only_its_id() {
         })
         .collect();
     entries[0].content.files = vec![picture(WORDS.as_bytes()), picture(b"shared")];
-    log.append("a", &entries, Some(("session", 1))).unwrap();
+    log.append("a", &entries, Some(("session", to(1)))).unwrap();
     let mut shares = entry("shares", Kind::File);
     shares.content.files = vec![picture(b"shared")];
     log.append("kept", &[shares], None).unwrap();
@@ -382,14 +390,14 @@ fn a_write_that_finds_the_disk_full_leaves_nothing() {
     let mut large = entry("large", Kind::Reply);
     large.content.text = "x".repeat(100_000);
     let entries = [entry("small", Kind::Reply), large];
-    let refused = log.append("a", &entries, Some(("session", 5)));
+    let refused = log.append("a", &entries, Some(("session", to(5))));
     assert!(matches!(refused, Err(Error::DiskFull)));
-    assert_eq!(log.read_to("a", "session").unwrap(), 0);
+    assert_eq!(log.read_to("a", "session").unwrap(), to(0));
     assert!(drawn(&log, "a").is_empty());
     log.db
         .pragma_update(None, "max_page_count", 1_000_000)
         .unwrap();
-    log.append("a", &entries, Some(("session", 5))).unwrap();
+    log.append("a", &entries, Some(("session", to(5)))).unwrap();
     assert_eq!(drawn(&log, "a").len(), 2);
 }
 
@@ -539,6 +547,8 @@ fn a_new_database_keeps_the_files_it_finds() {
     log.append("a", &[row], None).unwrap();
     log.delete_chat("a").unwrap();
     assert_eq!(files(), 1);
+    log.drop_found_files().unwrap();
+    assert_eq!(files(), 0);
 }
 
 #[test]
@@ -610,4 +620,20 @@ fn what_was_written_is_in_no_error_and_no_debug_line() {
     for line in lines {
         assert!(!line.contains(WORDS), "{line}");
     }
+}
+
+#[test]
+fn an_older_description_of_a_chat_takes_nothing_back() {
+    let (_folder, mut log) = log();
+    let mut newer = chat("a");
+    (newer.term, newer.read_n) = (2, 9);
+    log.put_chat(&newer).unwrap();
+    let at = log.position().unwrap();
+    log.put_chat(&chat("a")).unwrap();
+    assert_eq!(log.position().unwrap(), at);
+    newer.read_n = 3;
+    newer.muted = true;
+    log.put_chat(&newer).unwrap();
+    let now = log.chat("a").unwrap();
+    assert_eq!((now.term, now.read_n, now.muted), (2, 9, true));
 }
