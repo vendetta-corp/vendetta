@@ -300,9 +300,6 @@ def main():
             assert (cold / 'target/debug/.fixed-root').exists() == marked, (path, marked)
 
         # The wrapper: our crates compile at the fixed path, everything else goes to sccache.
-        if not shutil.which('bwrap'):
-            print('warm_worktrees: no bwrap, the wrapper compiles in place; its checks skipped')
-            return 0
         fixed = temp / 'fixed'
         log = temp / 'log'
         rustc = temp / 'rustc'
@@ -322,6 +319,27 @@ def main():
             return subprocess.run([wrapper, str(rustc), *args], cwd=cwd, env={**env, **more}, capture_output=True,
                                   text=True)
 
+        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir))
+        assert done.returncode == 0 and log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n'
+        # A build script's output in a checkout, read by its crate, reads as the fixed path; one elsewhere,
+        # or that only the build script names, does not: the flag would keep sccache from sharing it.
+        built = f'{new}/target/debug/build/dep/x/out'
+        package = temp / 'package'
+        (package / 'src').mkdir(parents=True)
+        (package / 'build.rs').write_text('fn main() { std::env::var("OUT_DIR").unwrap(); }\n')
+        (package / 'src/lib.rs').write_text('pub fn one() {}\n')
+        wrap('--crate-name', 'dep', '--out-dir', str(out_dir), OUT_DIR=built, CARGO_MANIFEST_DIR=str(package))
+        assert log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n', log.read_text()
+        (package / 'src/lib.rs').write_text('include!(concat!(env!("OUT_DIR"), "/made.rs"));\n')
+        wrap('--crate-name', 'dep', '--out-dir', str(out_dir), OUT_DIR=built, CARGO_MANIFEST_DIR=str(package))
+        assert log.read_text() == (f'sccache {rustc} --crate-name dep --out-dir {out_dir} '
+                                   f'--remap-path-prefix={new}={fixed}\n'), log.read_text()
+        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir), OUT_DIR=f'{temp}/target/debug/out',
+                    CARGO_MANIFEST_DIR=str(package))
+        assert log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n', log.read_text()
+        if not shutil.which('bwrap'):
+            print('warm_worktrees: no bwrap, our crates compile in place; checks of the fixed path skipped')
+            return 0
         done = wrap('src/a.rs', '-C', f'incremental={new}/target/debug/incremental', '--out-dir', str(out_dir),
                     '--extern', f'dep={new}/target/debug/build/dep/x/out/libdep.rlib', '--extern', f'other={sibling}')
         assert done.returncode == 3, done
@@ -332,16 +350,6 @@ def main():
                         f'other={sibling}'), args
         assert manifest == str(new), manifest
         assert (out_dir / 'x.d').read_text() == f'{out_dir}/x.d: {new}/src/a.rs src/a.rs\n', (out_dir / 'x.d').read_text()
-
-        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir))
-        assert done.returncode == 0 and log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n'
-        # A dependency's build-script output in a checkout reads as the fixed path; one elsewhere does not.
-        built = f'{new}/target/debug/build/dep/x/out'
-        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir), OUT_DIR=built)
-        assert log.read_text() == (f'sccache {rustc} --crate-name dep --out-dir {out_dir} '
-                                   f'--remap-path-prefix={new}={fixed}\n'), log.read_text()
-        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir), OUT_DIR=f'{temp}/target/debug/out')
-        assert log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n', log.read_text()
         # Outside a checkout, and with the fixed path off, our crates compile in place.
         for cwd, more in [(temp, {}), (new, {'VENDETTA_FIXED_ROOT': '0'})]:
             wrap('-C', 'incremental=i', cwd=cwd, **more)

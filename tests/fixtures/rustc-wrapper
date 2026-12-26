@@ -6,11 +6,12 @@
 # checkouts. Everything else goes to VENDETTA_SCCACHE (the shared sccache server), and to rustc
 # itself when that server goes away meanwhile.
 #
-# A dependency with a build script (OUT_DIR set) whose output folder is in a checkout of this
-# repository compiles with that checkout's path read as the fixed path (--remap-path-prefix): a
+# A dependency that reads its build script's output folder (its sources name OUT_DIR), in a checkout
+# of this repository, compiles with that checkout's path read as the fixed path (--remap-path-prefix): a
 # file it includes from OUT_DIR names the checkout, which would give the crate another crate hash,
 # and its dependents other bytes, in every checkout, and crate_cache.py, which keys a compile by
-# the crates it links, would share nothing above it. The dep-info keeps the real paths.
+# the crates it links, would share nothing above it. The dep-info keeps the real paths. One that
+# only has a build script goes without: the flag names the checkout, so sccache would never share it.
 for arg in "$@"; do
   case $arg in
     incremental=*|-Cincremental=*) exec python3 -I "$(dirname "$0")/crate_cache.py" "$@" ;;
@@ -20,7 +21,8 @@ fixed=${VENDETTA_FIXED_ROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/vendetta/checkout}
 case ${OUT_DIR:-} in
   */target/*)
     root=${OUT_DIR%%/target/*}
-    if [ "$fixed" != 0 ] && [ -x "$root/tests/fixtures/rustc-wrapper" ]; then
+    if [ "$fixed" != 0 ] && [ -x "$root/tests/fixtures/rustc-wrapper" ] \
+      && grep -rqs --include='*.rs' --exclude=build.rs OUT_DIR "${CARGO_MANIFEST_DIR:-.}"; then
       set -- "$@" "--remap-path-prefix=$root=$fixed"
     fi ;;
 esac
