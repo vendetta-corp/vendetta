@@ -321,9 +321,9 @@ extension AppModel {
     static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
 
     /// Whether Send again may run a message twice: another server serves than
-    /// the one it went to, which never confirmed it.
+    /// the one it went to, which never confirmed it, or would not know it again.
     func mayRunTwice(_ message: Message) -> Bool {
-        message.clientId.map { state.mayRunTwice(clientId: $0, server: directId) } ?? false
+        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0, server: directId) } ?? false
     }
 
     /// What Send again says first of a send nothing confirmed.
@@ -572,6 +572,7 @@ extension AppModel {
         }
         change { $0.discard(clientId: client) }
         unanswered[client] = nil
+        forgetAttempt(client)
         localUploads[client] = nil
         release(message)
         releaseHeld(client)

@@ -784,6 +784,8 @@ extension AppModel {
                 if let server {
                     keychain.save(.init(server: server, token: token, device: device))
                     hasCredentials = true
+                    computers?.pairedAnew()
+                    if computers == nil { pairedAnew() }
                 }
             case .rejected(let code, let message):
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
@@ -792,16 +794,19 @@ extension AppModel {
             // Refused because its chat's agent is still starting: queued instead.
             case .sendFailed(let client, _, "starting") where queueStarting(client):
                 unanswered[client] = nil
+                forgetAttempt(client)
                 letSleep(client)
                 settleSend(client, .accepted(client))
             case .sendFailed(let client, let message, _):
                 unanswered[client] = nil
+                forgetAttempt(client)
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
                 letSleep(client)
                 settleSend(client, .failed(message))
             case .sent(let client, let id):
                 unanswered[client] = nil
+                forgetAttempt(client)
                 letSleep(client)
                 settleSend(client, .accepted(id))
             case .alerted(let message):
@@ -953,6 +958,7 @@ extension AppModel {
 
     /// Notes the server a send is written to, the only one that knows its ID.
     private func went(_ clientId: String, to server: String?) {
+        attempted(clientId)
         unanswered[clientId]?.server = server
         change(quiet: true) { $0.wentTo(clientId: clientId, server: server) }
         scheduleSave()
@@ -962,6 +968,8 @@ extension AppModel {
     private func dropUnanswered() {
         for client in Array(uploadTasks.keys) { stopUploading(client) }
         unanswered = [:]
+        attempts = [:]
+        defaults.removeObject(forKey: Self.attemptsKey)
         for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }
         for id in Array(sendWaiters.keys) { settleSend(id, .uncertain(Self.sendDropped)) }
     }
@@ -970,16 +978,14 @@ extension AppModel {
     /// and never heard answered: sends in the order they were made (their
     /// files uploaded again first, resumed when Vendetta holds them whole),
     /// then stops and interrupts. Each goes again once. Another server never
-    /// had them, and would run what the last one ran already: there they are
-    /// not confirmed.
+    /// had them, and would run what the last one ran already, as this one would
+    /// after a day or a new pairing (`knownAgain`): there they are not confirmed.
     private func sendUnansweredAgain() {
         // Connected behind another computer for a moment only: what waits here waits for this one to be chosen.
         guard shown else { return }
-        // Vendetta forgets a send's ID after a day: one held longer waits for the owner.
-        let forgotten = left.map { Date().timeIntervalSince($0) > 23 * 3600 } ?? false
         left = nil
         for (client, entry) in unanswered.filter({ $0.value.due }).sorted(by: { $0.value.order < $1.value.order }) {
-            guard entry.server == directId, !forgotten else {
+            guard entry.server == directId, knownAgain(client) else {
                 failLocal(clientId: client, message: ChatState.unconfirmed)
                 continue
             }

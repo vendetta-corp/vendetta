@@ -43,7 +43,8 @@ extension AppModel {
                         let staged = try Self.stageShared(file, at: url)
                         attachments.append(try await FilePreparation.attachment(at: staged, owned: true))
                     } catch {
-                        toast = Toast(text: "\(file.name): \(error.localizedDescription)", isError: true)
+                        // Said on screen, whichever computer the owner went to meanwhile.
+                        (computers?.model ?? self).toast = Toast(text: "\(file.name): \(error.localizedDescription)", isError: true)
                     }
                 }
                 switch record.target {

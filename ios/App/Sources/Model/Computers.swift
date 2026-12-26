@@ -79,6 +79,8 @@ final class Computers {
     /// They changed since it was told, or it was not told yet.
     @ObservationIgnored private var due = true
     @ObservationIgnored private var reporting: Task<Void, Never>?
+    /// Answers from the lock screen on their way.
+    @ObservationIgnored private var answering = 0
 
     init(
         factory: SocketFactory, keychain: CredentialStore, defaults: UserDefaults = .standard,
@@ -171,6 +173,9 @@ final class Computers {
         return model
     }
 
+    /// Every computer knows this iPhone by its pairing.
+    func pairedAnew() { models.values.forEach { $0.pairedAnew() } }
+
     /// Unpaired: nothing of any computer stays.
     func forget() {
         for id in defaults.stringArray(forKey: Self.usedKey) ?? [] {
@@ -223,14 +228,26 @@ final class Computers {
         return sender.id == current.id ? nil : sender
     }
 
+    /// Whether a push's `topic` is the number of a computer the list doesn't have: only its key finds its chat, here
+    /// or on any other.
+    func unknown(_ target: PushTarget) -> Bool {
+        guard case .worker(let id) = target.sender, !workers.isEmpty else { return false }
+        return id != model.direct?.id && id != model.pairedWorker && !workers.contains { $0.id == id }
+    }
+
     /// Opens a push's chat on the computer it came from, and says the app moved there.
     func follow(_ target: PushTarget, to sender: Computer) {
+        let unknown = unknown(target)
+        if unknown, target.fleetKey == nil {
+            model.toast = AppModel.Toast(text: "That chat is on a computer this iPhone doesn't know", isError: true)
+            return
+        }
         guard sender.url != nil else {
             model.toast = AppModel.Toast(text: "That chat is on \(sender.name), which has no address for this iPhone", isError: true)
             return
         }
         choose(sender)
-        model.openPush(PushTarget(topic: target.topic, fleetKey: target.fleetKey))
+        model.openPush(PushTarget(topic: unknown ? "" : target.topic, fleetKey: target.fleetKey))
         model.toast = AppModel.Toast(text: "Switched to \(sender.name) to open this chat", stays: true)
     }
 
@@ -282,7 +299,12 @@ final class Computers {
     func answer(topic: String, message: String, data: String) async -> String? {
         let paired = held(home)
         if paired !== model { paired.foreground = false }
-        defer { if paired !== model { paired.leave() } }
+        // The last of several leaves: one done first would cut off the rest.
+        answering += 1
+        defer {
+            answering -= 1
+            if answering == 0, paired !== model { paired.leave() }
+        }
         return await paired.answerFromLiveActivity(topic: topic, message: message, data: data)
     }
 }

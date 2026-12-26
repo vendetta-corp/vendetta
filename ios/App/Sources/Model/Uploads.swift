@@ -374,10 +374,19 @@ struct Unanswered {
     var files: [OutgoingAttachment] = []
     /// When it was made, to go again in the same order.
     var order: Int
+    /// The device a stop or an interrupt went as; a message's is its `Attempt`.
+    var device: String?
     /// Sent once more already.
     var resent = false
     /// Its connection dropped: it goes once more on the next.
     var due = false
+}
+
+/// A message's first write to a connection, by client ID, kept across launches until Vendetta answers it or
+/// the owner discards it. Vendetta knows a repeat by its device and ID, for a day: any other would run twice.
+struct Attempt: Codable, Equatable {
+    var device: String?
+    var at: Date
 }
 
 /// A send Vendetta took whose attachments this device keeps (`local-CLIENT-N`)
@@ -391,6 +400,48 @@ struct HeldSend: Codable, Equatable {
 extension AppModel {
     static let uploadSendsKey = "uploadSends"
     static let heldSendsKey = "heldSends"
+    static let attemptsKey = "sendAttempts"
+
+    /// The device Vendetta knows this iPhone as; another after a new pairing.
+    private var device: String? { keychain.load()?.device }
+
+    static func loadAttempts(_ defaults: UserDefaults) -> [String: Attempt] {
+        defaults.data(forKey: attemptsKey).flatMap { try? JSONDecoder().decode([String: Attempt].self, from: $0) } ?? [:]
+    }
+
+    private func saveAttempts() {
+        if attempts.isEmpty { return defaults.removeObject(forKey: Self.attemptsKey) }
+        defaults.set(try? JSONEncoder().encode(attempts), forKey: Self.attemptsKey)
+    }
+
+    /// Kept before the message is written: its first time is the one Vendetta may hold, whatever comes after.
+    func attempted(_ client: String) {
+        guard attempts[client] == nil else { return }
+        attempts[client] = Attempt(device: device, at: Date())
+        saveAttempts()
+    }
+
+    func forgetAttempt(_ client: String) {
+        if attempts.removeValue(forKey: client) != nil { saveAttempts() }
+    }
+
+    /// Whether Vendetta would know the message for the one it may have: the same device, within the day it keeps its ID.
+    func knownAgain(_ client: String) -> Bool {
+        guard let first = attempts[client] else { return true }
+        return first.device == device && Date().timeIntervalSince(first.at) < 23 * 3600
+    }
+
+    /// Paired anew, this iPhone is another device: what went before and was not answered would run again. Its messages
+    /// wait for the owner, its stops and interrupts are over.
+    func pairedAnew() {
+        for (client, _) in unanswered.sorted(by: { $0.value.order < $1.value.order }) where !knownAgain(client) {
+            failLocal(clientId: client, message: ChatState.unconfirmed)
+        }
+        for (id, entry) in unansweredRequests where entry.device != device { settle(id, .uncertain(Self.droppedReply)) }
+    }
+
+    /// The device a request goes as.
+    func unansweredRequest(_ frame: JSON) -> Unanswered { Unanswered(frame: frame, server: directId, order: 0, device: device) }
 
     /// An upload's ID, named by its send and its place in it: the same on every
     /// send of it again, so Vendetta resumes, or answers at once for, one it holds.

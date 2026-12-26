@@ -39,7 +39,8 @@ a worker [by itself](/running/coordinator/#when-the-coordinator-is-down).
 
 Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
 Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
-twice. One held for a day, or left when the app closed, shows as not confirmed, with **Send again**.
+twice. One held for a day, left when the app closed, or sent before you paired the iPhone again shows
+as not confirmed, with **Send again**.
 Notifications and Live Activities come from the coordinator wherever the app is connected: the app
 connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
 reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is

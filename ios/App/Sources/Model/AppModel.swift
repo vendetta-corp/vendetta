@@ -680,6 +680,8 @@ final class AppModel {
     /// Sends whose attachments this device keeps until Vendetta passes them
     /// on, by client ID, kept across launches: one a restart lost goes again.
     @ObservationIgnored var heldSends: [String: HeldSend]
+    /// The first write of each message not answered yet, by client ID.
+    @ObservationIgnored var attempts: [String: Attempt]
     /// When the owner chose another computer; nil once this one is connected again.
     @ObservationIgnored var left: Date?
     /// Lost sends this device could not send again, said once: the server
@@ -783,6 +785,7 @@ final class AppModel {
         markSends = Self.loadMarkSends(defaults)
         uploadSends = Self.loadUploadSends(defaults)
         heldSends = Self.loadHeldSends(defaults)
+        attempts = Self.loadAttempts(defaults)
         fleetWorkers = Self.savedFleetWorkers(defaults)
         collapsed = defaults.stringArray(forKey: Self.collapsedKey) ?? []
         markDrafts = Self.loadMarkDrafts(defaults)

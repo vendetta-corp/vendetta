@@ -33,7 +33,7 @@ final class ComputersTests: XCTestCase {
         MockFleet.on = false
         MockFleet.setDown(false)
         MockFleet.resetTimers()
-        MockSocket.cutSends = []
+        (MockSocket.cutSends, MockSocket.cutRequests) = ([], [])
         MockSocket.uploads = MockUploads()
         (MockSocket.showsLive, MockSocket.tokens) = (false, [])
         AppModel.pushMoment = 3_000_000_000
@@ -181,11 +181,95 @@ final class ComputersTests: XCTestCase {
         home.send(text: "long ago", topic: "t-running")
         await until("it went") { self.sends("long ago") == 1 }
         computers.choose(try worker(computers, desk))
-        home.left = Date(timeIntervalSinceNow: -86_400)
+        let client = try XCTUnwrap(message(home, "long ago")?.clientId)
+        home.attempts[client]?.at = Date(timeIntervalSinceNow: -86_400)
         computers.choose(computers.all[0])
         await online(computers)
         await until("it says so") { self.message(home, "long ago")?.error == ChatState.unconfirmed }
         XCTAssertEqual(sends("long ago"), 1)
+        XCTAssertTrue(home.mayRunTwice(try XCTUnwrap(message(home, "long ago"))))
+    }
+
+    private func pairAgain(_ computers: Computers) throws {
+        computers.model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+    }
+
+    /// The same server, paired with again, knows this iPhone as another device: a repeat would be a second message to it.
+    func testAfterPairingAgainNothingUnansweredGoesByItself() async throws {
+        let computers = await started()
+        let model = computers.model
+        MockSocket.cutSends = [.unheard]
+        model.send(text: "once only", topic: "t-running")
+        await until("it went, and its link dropped") { self.sends("once only") == 1 && !model.isOnline }
+        let client = try XCTUnwrap(message(model, "once only")?.clientId)
+        let first = try XCTUnwrap(model.attempts[client])
+        XCTAssertEqual(first.device, "d")
+        try pairAgain(computers)
+        await until("it says so") { self.message(model, "once only")?.error == ChatState.unconfirmed }
+        await online(computers)
+        XCTAssertEqual(keychain.load()?.device, "mock-device")
+        XCTAssertEqual(sends("once only"), 1)
+
+        // Kept across a launch, and through the owner's Send again, whose link drops too.
+        model.flush()
+        model.leave()
+        let again = launch().model
+        again.start()
+        await until("online again") { again.isOnline && again.synced }
+        XCTAssertEqual(again.attempts[client], first)
+        let failed = try XCTUnwrap(message(again, "once only"))
+        XCTAssertEqual(again.sendAgainNote(failed), AppModel.words.againTwice)
+        MockSocket.cutSends = [.unheard]
+        again.resend(failed)
+        await until("not by itself after that either") { self.sends("once only") == 2 && self.message(again, "once only")?.error == ChatState.unconfirmed }
+        await until("online") { again.isOnline }
+        XCTAssertEqual(again.attempts[client], first)
+        again.resend(try XCTUnwrap(message(again, "once only")))
+        await until("taken") { self.message(again, "once only")?.delivery == .accepted }
+        XCTAssertNil(again.attempts[client], "answered")
+        XCTAssertEqual(sends("once only"), 3)
+    }
+
+    func testAfterPairingAgainAStopThatWentUnansweredIsUncertain() async throws {
+        let computers = await started()
+        defer { MockSocket.stopped.remove("t-thinking") }
+        MockSocket.cutRequests = [.taken]
+        let before = MockSocket.stopsAndInterrupts.count
+        let model = computers.model
+        let stop = Task { await model.stop(topic: "t-thinking") }
+        await until("it went, and its link dropped") { MockSocket.cutRequests.isEmpty && !model.isOnline }
+        try pairAgain(computers)
+        await stop.value
+        XCTAssertEqual(model.toast?.isError, true, "it says so")
+        await online(computers)
+        XCTAssertTrue(model.unansweredRequests.isEmpty)
+        XCTAssertEqual(MockSocket.stopsAndInterrupts.count, before + 1, "never by itself")
+    }
+
+    /// Every computer knows this iPhone by its pairing with the coordinator.
+    func testAfterPairingWithTheCoordinatorAgainEachComputersMessagesWaitForTheOwner() async throws {
+        let computers = await started()
+        let home = computers.model
+        MockSocket.cutSends = [.unheard, .unheard]
+        home.send(text: "for the coordinator", topic: "t-running")
+        await until("it went") { self.sends("for the coordinator") == 1 && !home.isOnline }
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        let chosen = computers.model
+        chosen.send(text: "for desk", topic: "t-running")
+        await until("it went too") { self.sends("for desk") == 1 && !chosen.isOnline }
+        home.send(text: "never written", topic: "t-running")
+        try pairAgain(computers)
+        XCTAssertTrue(computers.model === home)
+        await until("both say so") {
+            self.message(home, "for the coordinator")?.error == ChatState.unconfirmed && self.message(chosen, "for desk")?.error == ChatState.unconfirmed
+        }
+        await online(computers)
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        XCTAssertEqual(sends("for the coordinator"), 1)
+        XCTAssertEqual(sends("for desk"), 1)
+        XCTAssertTrue(chosen.mayRunTwice(try XCTUnwrap(message(chosen, "for desk"))))
     }
 
     func testAnUploadsWaitForALinkDoesNotRunOutWhileAnotherComputerIsChosen() async throws {
@@ -273,6 +357,40 @@ final class ComputersTests: XCTestCase {
         computers.model.takeShares()
         await until("it went") { self.message(computers.model, "for desk")?.delivery == .accepted }
         XCTAssertNil(message(home, "for desk"))
+    }
+
+    /// The first of two answers done leaves the link to the second.
+    func testTwoLockScreenAnswersShareTheirLink() async throws {
+        let computers = await started()
+        let home = computers.model
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        // Already closed, the first is over as soon as it is connected.
+        home.cleared.insert("closed")
+        let slow = Task { await computers.answer(topic: "t-running", message: "gone", data: "x") }
+        await until("connected behind") { home.isOnline }
+        _ = await computers.answer(topic: "t-running", message: "closed", data: "x")
+        XCTAssertNotNil(home.session, "the other still waits for its reply")
+        _ = await slow.value
+        XCTAssertNil(home.session)
+    }
+
+    func testAPushFromAComputerNotListedOpensNoChatByItsNumber() async throws {
+        let computers = await started()
+        let unknown = "ffeeddccbbaa9988"
+        // Before a choice, and after one.
+        computers.model.openPush(["topic": "t-lead", "worker": unknown])
+        XCTAssertTrue(computers.model.path.isEmpty)
+        computers.choose(try worker(computers, desk))
+        await online(computers)
+        let chosen = computers.model
+        chosen.openPush(["topic": "t-lead", "worker": unknown])
+        XCTAssertTrue(computers.model === chosen)
+        XCTAssertTrue(chosen.path.isEmpty)
+        XCTAssertEqual(chosen.toast?.isError, true)
+        // Its key finds it wherever it is listed.
+        chosen.openPush(["topic": "t-lead", "fleet_key": "fleet-t-coach", "worker": unknown])
+        XCTAssertEqual(chosen.path, [.topic("t-coach")])
     }
 
     /// The coordinator updates the lock screen and notifies, so it hears of new tokens though another computer is on screen.

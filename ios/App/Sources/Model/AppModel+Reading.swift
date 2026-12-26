@@ -399,8 +399,14 @@ extension AppModel {
         if let sender, target.fleetKey == nil { computers?.follow(target, to: sender); return }
         let from = here()
         let expiry = Task { [weak self] in
-            // A chat just started may be this computer's too, which lists it in a moment.
-            try? await Task.sleep(nanoseconds: sender == nil ? Self.pushWaitLimit : Self.pushMoment)
+            if sender == nil {
+                try? await Task.sleep(nanoseconds: Self.pushWaitLimit)
+            } else {
+                // A chat just started may be this computer's too, which lists it in a moment, once connected.
+                let limit = Date(timeIntervalSinceNow: Double(Self.pushWaitLimit) / 1_000_000_000)
+                while self?.isOnline == false, Date() < limit, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+                try? await Task.sleep(nanoseconds: Self.pushMoment)
+            }
             guard !Task.isCancelled, let self, self.pendingPush?.target == target else { return }
             self.pendingPush = nil
             guard self.stayed(from) else { return }
@@ -414,7 +420,7 @@ extension AppModel {
 
     /// Where a push leads among the chats here. Another computer's `topic` is no id of this one's: only its key finds it.
     private func listed(_ target: PushTarget, foreign: Bool) -> PushTarget.Resolution {
-        guard foreign else { return target.resolve(in: state) }
+        guard foreign || computers?.unknown(target) == true else { return target.resolve(in: state) }
         return target.fleetKey == nil ? .wait : PushTarget(topic: "", fleetKey: target.fleetKey).resolve(in: state)
     }
 
