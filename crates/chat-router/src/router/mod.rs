@@ -42,6 +42,10 @@ const MAX_QUESTION_MENUS: usize = 128;
 /// How long `services` saying whether tasks are served is trusted.
 const TASKS_RECHECK: Duration = Duration::from_secs(10);
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
+/// A worker whose agent's read failed after this long is asked nothing for as long, doubled up
+/// to `SILENT_MOST` times it. `VENDETTA_TEST_ROUTER_READ_MS` in a test.
+const SLOW_READ: Duration = Duration::from_secs(5);
+const SILENT_MOST: u32 = 12;
 // Helper handoffs and tool starts report Unknown for under a second.
 pub(crate) const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
 /// How long a /delete waits for the stopped conversation to read exited in
@@ -234,6 +238,8 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
+    /// The workers that did not answer a read, until when none waits for them, and that pause.
+    silent: HashMap<String, (Instant, Duration)>,
     /// The conversations the last reconcile found listed.
     listed: HashSet<String>,
     /// Those gone from the listing since, until the history records their
@@ -530,6 +536,7 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
+            silent: HashMap::new(),
             listed: HashSet::new(),
             left: HashMap::new(),
             left_retry: std::time::Duration::from_secs(1),
@@ -894,7 +901,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.control.call(name, args) {
+        match self.asked(name, args) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -902,6 +909,46 @@ impl Router {
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }
+    }
+
+    /// Once a worker took `SLOW_READ` to answer nothing, no other read waits for it until its
+    /// pause is over: its chats alone wait.
+    fn asked(&mut self, name: &str, args: Value) -> Result<Value> {
+        let lane = match is_observation(name) || name == "prepare_agent_messages" {
+            true => self.lane_asked(&args),
+            false => String::new(),
+        };
+        if lane.is_empty() {
+            return self.control.call(name, args);
+        }
+        let slow = vendetta_protocol::deadline("ROUTER_READ", SLOW_READ);
+        let pause = match self.silent.get(&lane) {
+            Some((due, _)) if Instant::now() < *due => {
+                let said = format!("No answer to {name}: its worker gave none lately");
+                return Err(vendetta_protocol_rt::Uncertain(said).into());
+            }
+            Some((_, pause)) => (*pause * 2).min(slow * SILENT_MOST),
+            None => slow,
+        };
+        let began = Instant::now();
+        let answer = self.control.call(name, args);
+        if answer.is_err() && began.elapsed() >= slow {
+            self.silent.insert(lane, (Instant::now() + pause, pause));
+        } else {
+            self.silent.remove(&lane);
+        }
+        answer
+    }
+
+    /// Where the agent a call names runs, by its conversation or its handle.
+    fn lane_asked(&self, args: &Value) -> String {
+        let named = args["conversation_key"].as_str();
+        let key = named.or_else(|| {
+            let id = args["id"].as_str()?;
+            let mut handles = self.handles.iter();
+            handles.find_map(|(key, agent)| (agent.id == id).then_some(key.as_str()))
+        });
+        key.map(histories::lane_of).unwrap_or_default()
     }
 
     /// A read of the worker that gives up after `timeout`.
