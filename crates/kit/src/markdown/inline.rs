@@ -317,6 +317,13 @@ impl TextRun {
     }
 }
 
+/// Whether text is one email address and nothing else.
+pub(super) fn is_email(text: &str) -> bool {
+    text.find('@')
+        .and_then(|at| email(text, 0, at))
+        .is_some_and(|found| found == (0, text.len()))
+}
+
 /// The email address around the `@` at `at`: `name@host.tld`, whole words only.
 fn email(text: &str, from: usize, at: usize) -> Option<(usize, usize)> {
     let named = |c: char| c.is_ascii_alphanumeric() || "_.+-".contains(c);

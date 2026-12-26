@@ -198,5 +198,7 @@
   {"text": "- def f():\n      return 1\n\n> a:\n>   b",
    "blocks": [{"type": "list", "items": [{"marker": "•", "blocks": [{"type": "paragraph", "runs": [{"text": "def f():\n    return 1"}]}]}]}, {"type": "quote", "blocks": [{"type": "paragraph", "runs": [{"text": "a:\n  b"}]}]}]},
   {"text": "docker run \\\n  -it foo",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "docker run \\\n  -it foo"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "docker run \\\n  -it foo"}]}]},
+  {"text": "<user@host> ssh <a@b.io>",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "<user@host> ssh "}, {"text": "a@b.io", "link": "mailto:a@b.io"}]}]}
 ]

@@ -361,10 +361,13 @@ impl<'a> Reader<'a> {
                 ..
             } => {
                 self.uses(link_type, &id);
-                let bare = link_type == LinkType::Autolink;
-                let refused = bare && inline::link_target(&dest_url).is_none();
+                let refused = match link_type {
+                    LinkType::Autolink => inline::link_target(&dest_url).is_none(),
+                    LinkType::Email => !inline::is_email(&dest_url),
+                    _ => false,
+                };
                 if refused {
-                    // `<key:value>` is no address: it stays as written.
+                    // `<key:value>` and `<user@host>` are no addresses: they stay as written.
                     self.push("<", false);
                 }
                 self.link(&dest_url, range, false);

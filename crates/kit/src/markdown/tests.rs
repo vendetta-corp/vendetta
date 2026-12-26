@@ -468,6 +468,16 @@ fn a_line_keeps_the_backslash_it_ends_with() {
     assert_eq!(said("a  \nb"), "a\nb");
 }
 
+#[test]
+fn only_an_address_loses_its_brackets() {
+    assert_eq!(said("<user@host> ssh"), "<user@host> ssh");
+    assert_eq!(links("<user@host>"), Vec::<String>::new());
+    assert_eq!(
+        (said("<a@b.io>"), links("<a@b.io>")),
+        ("a@b.io".into(), vec!["mailto:a@b.io".into()])
+    );
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {
