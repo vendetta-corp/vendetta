@@ -146,10 +146,18 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
     );
     // It carries the id of the chat it was started for, whoever lists it.
     wait(
-        || format!("A lists the chat's id: {:?}", agents(&a)),
         || {
-            let agents = agents(&a);
-            let mut carry = agents.iter().filter(|agent| agent["chat"] == CHAT);
+            format!(
+                "A lists the chat's id: {}",
+                a.call("list_agents", json!({}))
+            )
+        },
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let mut carry = listed["agents"]
+                .as_array()?
+                .iter()
+                .filter(|agent| agent["chat"] == CHAT);
             let named = carry.next()?["process_key"] == launched["process_key"];
             (named && carry.next().is_none()).then_some(())
         },

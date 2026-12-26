@@ -215,6 +215,30 @@ fn a_chat_that_names_no_worker_waits_until_every_worker_answered() {
     assert!(router.state.topics[0].deleted);
 }
 
+/// Opened once it is over, such a chat says only that: its computer is not looked for.
+#[test]
+fn an_opened_chat_that_is_over_does_not_say_its_computer_is_looked_for() {
+    let (_directory, harness, mut router) = held_chat(&[("beta", B, "linked")]);
+    {
+        let mut h = harness.lock();
+        h.wants_history = true;
+        h.opened_histories = vec![router.state.topics[0].destination.clone().unwrap()];
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(told_ended(&harness).is_some());
+    assert_eq!(times(&harness, "isn't known"), 0);
+    // One not looked at yet says nothing till it is, and then what is so.
+    let key = router.state.topics[0].conversation_key.clone();
+    router.chats.ended.clear();
+    router.chats.unread.insert(key.clone());
+    router.tell_unnamed(key.clone());
+    assert_eq!(times(&harness, "isn't known"), 0);
+    router.chats.unread.clear();
+    router.tell_unnamed(key);
+    assert_eq!(times(&harness, "isn't known"), 1);
+}
+
 /// The app's Delete of such a chat: taken once it is over, never before.
 #[test]
 fn the_delete_button_takes_a_chat_that_names_no_worker_once_it_is_over() {
@@ -240,7 +264,7 @@ fn the_delete_button_takes_a_chat_that_names_no_worker_once_it_is_over() {
     router.tick().unwrap();
     press(2);
     router.tick().unwrap();
-    assert_eq!(harness.lock().deleted_topics, [chat.clone()]);
+    assert_eq!(harness.lock().deleted_topics, std::slice::from_ref(&chat));
     assert!(router.state.topics[0].deleted);
 }
 
