@@ -182,7 +182,6 @@ fn rejection_receipts_require_exact_id_and_explicit_false_submission() {
 #[test]
 fn confirmed_preflight_refusals_react_without_submitting() {
     for refusal in [
-        "unknown",
         "invalid",
         "oversized",
         "blocked",
@@ -196,14 +195,7 @@ fn confirmed_preflight_refusals_react_without_submitting() {
         "stale-reply",
         "empty-queue",
     ] {
-        let (directory, harness, mut router) = platform_fixture(
-            if refusal == "unknown" {
-                refusal
-            } else {
-                "idle"
-            },
-            true,
-        );
+        let (directory, harness, mut router) = platform_fixture("idle", true);
         if refusal == "question-mismatch" {
             pending_question(&harness);
         }
@@ -406,7 +398,7 @@ fn input_reactions_require_owner_message_and_confirmed_durable_outcome() {
             "{boundary}"
         );
         // An unconfirmed delivery marks its message, never resent.
-        let expected = if matches!(boundary, "unknown" | "rejected" | "uncertain") {
+        let expected = if matches!(boundary, "rejected" | "uncertain") {
             vec![(
                 router.state.topics[0].destination.clone().unwrap(),
                 "owner-message-42".into(),

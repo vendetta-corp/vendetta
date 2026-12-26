@@ -715,10 +715,10 @@ export class NativeBridge {
     this.refreshing = refreshing;
     try { await refreshing; } finally { if (this.refreshing === refreshing) this.refreshing = null; }
   }
-  // A prompt submitted during a turn is queued natively, never typed into a dialog,
-  // so ordinary running tools allow it; questions and permission checks do not.
+  // A prompt submitted during a turn is held, never typed into a dialog, so a
+  // running tool and a permission check allow it; a question or dialog does not.
   canSubmit() {
-    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
+    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion');
     return !this.suspended && !this.pending && !this.dialog && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
   }
   // A prompt is on its way into Claude: another's, or held ones.
@@ -1457,7 +1457,7 @@ export class NativeBridge {
     if (submitted) await this.delivered(api, [command.id], submitted);
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
-  // never while a question, permission check, or permission dialog is open. Aborting the turn
+  // never while a question or permission dialog is open. Aborting the turn
   // would move a running shell command to the background, so running tools
   // are refused instead, which stops them as Escape does. The interrupt holds
   // until the turn ends: a call Claude queued behind them, or one the model
@@ -1466,7 +1466,7 @@ export class NativeBridge {
   // no tool runs any more is aborted, as one without a running tool is at once.
   async interrupt(api, command, socket) {
     const turnId = this.currentTurn;
-    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
+    const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion');
     if (turnId === null || this.state !== 'running' || blocking || this.asking() || this.cancellation) return this.settle(api, command, 'rejected', socket);
     this.pending = command;
     this.keepHeld = turnId;
@@ -2037,9 +2037,8 @@ export class NativeBridge {
   toolRuns(id) {
     const entry = this.tools.get(id);
     if (!entry) return false;
-    const changed = entry.checking === true || (this.state === 'unknown' && this.currentTurn !== null);
-    entry.checking = false;
-    if (this.state === 'unknown' && this.currentTurn !== null) this.state = 'running';
+    const changed = this.state === 'unknown' && this.currentTurn !== null;
+    if (changed) this.state = 'running';
     return changed;
   }
   async finishTool(api, e, result, failed, epoch) {
