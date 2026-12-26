@@ -693,6 +693,54 @@ fn a_lost_connection_reads_no_history_again() {
     assert!(seen.iter().all(|frame| texts(frame).is_empty()), "{seen:?}");
 }
 
+/// A chat last said to have no history, or to be gone, is read once the worker's connection is
+/// back: an owner's Retry that met the end of a read, and a conversation nothing listed for a
+/// moment, leave no chat empty for good.
+#[test]
+fn a_chat_without_a_history_is_read_again_after_a_lost_connection() {
+    rest(Duration::from_millis(30));
+    let fleet = Fleet::new(chats(3, 1, 0));
+    let app = restarted(&fleet, &[], active(&[0, 1]));
+    let ticked = || {
+        let listed = app.worker.called("list_agents").len();
+        wait_for("the router goes on", || {
+            app.worker.emit("agents");
+            (app.worker.called("list_agents").len() > listed + 2).then_some(())
+        });
+    };
+    wait_for("the chats are read", || {
+        [0, 1]
+            .iter()
+            .all(|chat| app.history(*chat).is_null())
+            .then_some(())
+    });
+    {
+        let mut hub = app.plugin.fixture.hub.lock();
+        let (retried, gone) = (&app.topics[&0], &app.topics[&1]);
+        hub.set_history_failed(retried, true);
+        assert!(hub.retry_history(retried));
+        hub.set_history_read(retried);
+        hub.set_history_missing(gone);
+    }
+    ticked();
+    // Nothing tells the router: its connection is cut first.
+    for chat in [0, 1] {
+        let mut fleet = fleet.lock().unwrap();
+        fleet.chats[chat].say(false, &format!("Chat {chat} went on"));
+    }
+    app.worker.cut();
+    for chat in [0, 1] {
+        wait_for("the chat shows what it said", || {
+            let hub = app.plugin.fixture.hub.lock();
+            let messages = hub.messages.get(&Some(app.topics[&chat].clone()))?;
+            messages
+                .iter()
+                .any(|message| message.text.ends_with("went on"))
+                .then_some(())
+        });
+    }
+}
+
 /// A worker that hangs keeps only its own chats waiting, with one read of them at a time.
 #[test]
 fn a_worker_that_hangs_holds_up_only_its_own_chats() {
