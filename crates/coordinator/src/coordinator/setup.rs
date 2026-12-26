@@ -212,6 +212,19 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_leaves_the_plugins_their_time_to_end() {
+        let seconds = |text: &str, before: &str| -> u64 {
+            let (_, rest) = text.split_once(before).unwrap();
+            let end = rest.find(|it: char| !it.is_ascii_digit()).unwrap();
+            rest[..end].parse().unwrap()
+        };
+        let plugins = vendetta_plugins::SHUTDOWN.as_secs();
+        assert!(seconds(UNIT_TEXT, "TimeoutStopSec=") > plugins);
+        let exit = "<key>ExitTimeOut</key><integer>";
+        assert!(seconds(PLIST_TEXT, exit) > plugins);
+    }
+
+    #[test]
     fn the_plist_names_the_binary_escaped() {
         let plist = render_plist("/Users/a&b/.local/bin/vendetta", "/usr/bin:/bin");
         assert!(plist.contains("<string>/Users/a&amp;b/.local/bin/vendetta</string>"));
