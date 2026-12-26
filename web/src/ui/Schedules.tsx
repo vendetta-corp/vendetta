@@ -2,7 +2,7 @@
 // the owner checks the agent and starts it again; nothing is retried.
 import { ChevronRight, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, scheduleName, scheduleOn, target, targetLabel, targetProviders } from "../kit/schedules";
+import { type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, missingRuns, once, parseRuns, runLabel, scheduleConfig, scheduleName, scheduleOn, target, targetLabel, targetProviders } from "../kit/schedules";
 import { dayString, formatDay, formatMoment, formatTime, localZone, otherClock, stamp } from "../kit/time";
 import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
@@ -232,6 +232,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
   const schedules = useApp((s) => s.schedules);
   const schedule = schedules?.schedules.find((s) => s.id === id);
   const [runs, setRuns] = useState<ScheduleRun[]>();
+  const [missing, setMissing] = useState<string[]>([]);
   const [historyError, setHistoryError] = useState<string>();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -240,6 +241,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
     const outcome = await store.call("schedule", "history", { id });
     if (outcome.kind === "done") {
       setRuns(parseRuns(outcome.value));
+      setMissing(missingRuns(outcome.value));
       setHistoryError(undefined);
     } else setHistoryError(outcome.message);
   }, [id]);
@@ -407,6 +409,11 @@ function Detail({ id, project }: { id: string; project?: string }) {
       </section>
       <section aria-label="Runs">
         <SectionLabel title="Runs" as="h3" />
+        {runs && missing.map((said) => (
+          <p key={said} className="schedule-detail__none">
+            {said}
+          </p>
+        ))}
         {runs ? (
           runs.length ? (
             <div className="rows runs">
@@ -415,7 +422,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
               ))}
             </div>
           ) : (
-            <p className="schedule-detail__none">It has not run yet.</p>
+            !missing.length && <p className="schedule-detail__none">It has not run yet.</p>
           )
         ) : historyError ? (
           <p className="schedule-detail__none">{historyError}</p>

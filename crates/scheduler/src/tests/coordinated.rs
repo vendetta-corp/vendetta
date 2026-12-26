@@ -10,6 +10,9 @@ struct Coordinated {
     stale: Cell<bool>,
     committed: RefCell<Vec<Change>>,
     claimed: RefCell<Vec<Record>>,
+    /// What the worker answers, `None` when none runs, and what it was asked.
+    answer: RefCell<Option<std::result::Result<serde_json::Value, String>>>,
+    asked: RefCell<Vec<(String, serde_json::Value)>>,
 }
 
 impl Coordinated {
@@ -19,6 +22,8 @@ impl Coordinated {
             stale: Cell::new(false),
             committed: RefCell::default(),
             claimed: RefCell::default(),
+            answer: RefCell::default(),
+            asked: RefCell::default(),
         }
     }
 }
@@ -76,6 +81,15 @@ impl Agents for Coordinated {
     }
     fn coordinated(&self) -> Option<String> {
         Some("a".into())
+    }
+    fn ask_worker(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>> {
+        self.asked.borrow_mut().push((method.into(), params));
+        let answer = self.answer.borrow().clone();
+        answer.transpose().map_err(anyhow::Error::msg)
     }
     fn commit(&self, changes: &[Change]) -> Result<Committed> {
         ensure!(self.reachable.get(), "coordinator_unreachable: down");
@@ -163,6 +177,114 @@ fn only_the_target_fires_and_the_coordinator_hears_each_claim() {
     // the coordinator's word at 20 brings those.
     let state = paths.state().unwrap();
     assert_eq!((state.version, state.heard.get("test")), (0, Some(&20)));
+}
+
+/// `run-now` runs what fires here itself, as without a coordinator, so the
+/// Master runs its own; only another worker's goes through the worker, which
+/// says who may.
+#[test]
+fn run_now_asks_the_worker_only_for_another_workers_schedule() {
+    use crate::cli::run_elsewhere;
+    let (_root, paths) = setup();
+    let agents = Coordinated::new();
+    let refused = Some(Err("Schedule ID not found".to_owned()));
+    agents.answer.replace(refused);
+    targeted(&paths, on("a", 1));
+    assert!(run_elsewhere(&agents, &paths, "test").unwrap().is_none());
+    assert!(agents.asked.borrow().is_empty());
+    // One no longer there is refused where it runs.
+    assert!(run_elsewhere(&agents, &paths, "gone").unwrap().is_none());
+    assert!(agents.asked.borrow().is_empty());
+
+    targeted(&paths, on("b", 1));
+    let ran = serde_json::json!([{"id": "test", "status": "succeeded"}]);
+    let answer = serde_json::json!({ "outcomes": ran });
+    agents.answer.replace(Some(Ok(answer)));
+    assert_eq!(run_elsewhere(&agents, &paths, "test").unwrap(), Some(ran));
+    let named = serde_json::json!({"id": "test"});
+    assert_eq!(*agents.asked.borrow(), [("run_schedule".into(), named)]);
+    // With no worker here it is said to be elsewhere, as it is run.
+    agents.answer.replace(None);
+    assert!(run_elsewhere(&agents, &paths, "test").unwrap().is_none());
+
+    // The Master's on another worker is the owner's to run.
+    let mut state = paths.state().unwrap();
+    state.records[0].schedule.id = "hub-tea".into();
+    state.records[0].schedule.master = true;
+    state.records[0].schedule.plugin = Some("hub".into());
+    state.records[0].schedule.session_id = Some("master".into());
+    paths.save("state.json", &state).unwrap();
+    let refused = Some(Err("Schedule ID not found".to_owned()));
+    agents.answer.replace(refused);
+    let error = run_elsewhere(&agents, &paths, "hub-tea").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "hub-tea prompts the Master from another worker: only the owner runs it there"
+    );
+}
+
+/// `history` reads this worker's runs itself, whatever becomes of the other
+/// workers', which it gets through the worker, once each and in order.
+#[test]
+fn history_keeps_this_workers_runs_and_says_why_others_are_missing() {
+    use crate::cli::past_runs;
+    let (_root, paths) = setup();
+    let agents = Coordinated::new();
+    targeted(&paths, on("a", 1));
+    assert_eq!(run(&agents, &paths, 103)[0]["status"], "succeeded");
+    let own = serde_json::to_value(&paths.state().unwrap().history).unwrap();
+    let ran_ms = own[0]["started_ms"].as_i64().unwrap();
+    let past = |id: Option<&str>| {
+        let past = past_runs(&agents, &paths, Path::new("/tmp/x.sock"), id).unwrap();
+        let started: Vec<i64> = past.runs.iter().map(|run| run.started_ms).collect();
+        (started, past.missing)
+    };
+
+    let theirs = |ms: i64| {
+        serde_json::json!({"id": "test", "occurrence": "manual:1", "started_ms": ms,
+            "provider": "fixture", "status": "succeeded"})
+    };
+    let answer = serde_json::json!({
+        "history": [theirs(ran_ms - 5), own[0], theirs(ran_ms + 5)],
+        "unanswered": [{"id": "c", "name": "mini", "why": "Not linked now"}],
+    });
+    agents.answer.replace(Some(Ok(answer)));
+    let silent = "mini did not answer; the runs it keeps are missing. Not linked now";
+    assert_eq!(
+        past(None),
+        (
+            vec![ran_ms - 5, ran_ms, ran_ms + 5],
+            vec![silent.to_owned()]
+        )
+    );
+    let _ = past(Some("test"));
+    assert_eq!(
+        *agents.asked.borrow(),
+        [
+            ("schedule_history".into(), serde_json::json!({})),
+            ("schedule_history".into(), serde_json::json!({"id": "test"}))
+        ]
+    );
+
+    for (answer, why) in [
+        (None, "The worker is not running here"),
+        (
+            Some(Err("Schedule ID not found".to_owned())),
+            "only the owner reads",
+        ),
+        (
+            Some(Err("the disk is full".to_owned())),
+            "missing: the disk is full",
+        ),
+    ] {
+        agents.answer.replace(answer);
+        let (runs, missing) = past(Some("test"));
+        assert_eq!(runs, [ran_ms]);
+        assert!(
+            missing.len() == 1 && missing[0].contains(why),
+            "{missing:?}"
+        );
+    }
 }
 
 #[test]
