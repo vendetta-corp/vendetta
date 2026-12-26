@@ -267,7 +267,7 @@ fn a_deleted_conversation_leaves_the_log_even_when_noted_before_a_crash() {
     let _entered = desk.instance.enter();
     let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
     // Without a log nothing is noted, nor its folder made.
-    forget(std::slice::from_ref(&conversation));
+    forget(std::slice::from_ref(&conversation)).unwrap();
     assert!(!directory().exists());
 
     desk.write(&desk.turn("one"));
@@ -276,7 +276,7 @@ fn a_deleted_conversation_leaves_the_log_even_when_noted_before_a_crash() {
     let chat = keeper.chats[&key()].id.clone();
     drop(keeper);
     // Its worker is gone before it deletes anything.
-    forget(&[conversation]);
+    forget(&[conversation]).unwrap();
     let mut keeper = desk.keeper();
     assert!(keeper.log().chat(&chat).is_ok());
     keeper.delete_noted().unwrap();
@@ -396,7 +396,7 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     // As a deletion does: its entry goes, and then what Vendetta holds of it.
     fs::remove_file(history::directory().join("journal.json")).unwrap();
     let conversation = vendetta_protocol::conversation_key("", "fixture", 1, "", "listed");
-    forget(&[conversation]);
+    forget(&[conversation]).unwrap();
     keeper.step().unwrap();
     assert!(matches!(keeper.log().chat(&chat.id), Err(Error::Gone)));
     assert!(transcript.exists());
@@ -427,7 +427,7 @@ fn a_full_disk_stops_the_reading_and_not_the_deleting() {
     assert_eq!((full.queue.len(), full.chats.len()), (1, 1));
     assert!(full.reading);
     let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
-    forget(&[conversation]);
+    forget(&[conversation]).unwrap();
     // Nothing is due, so it rests.
     assert!(full.step().unwrap() > Duration::from_secs(1));
     assert!(matches!(full.log().chat(&known), Err(Error::Gone)));

@@ -77,12 +77,16 @@ impl Control {
     /// Refuses, changing nothing, a kept one, a live one not idle, a manager
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
-    /// may be another: it refuses only one a process runs.
+    /// may be another: it refuses only one a process runs. With `asked_ms_ago`
+    /// one used since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
         key: &str,
         exited: bool,
+        asked_ms_ago: Option<i64>,
     ) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
+        // Before anything that takes a while: it would seem asked later.
+        let asked_ms = asked_ms_ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
             deleted: false,
@@ -132,6 +136,7 @@ impl Control {
                     agent: key.to_owned(),
                     caller: None,
                     exited,
+                    asked_ms_ago,
                 })?,
             );
             let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {
@@ -245,6 +250,19 @@ impl Control {
             .filter(|agent| agent["conversation_key"] == conversation.as_str())
             .cloned()
             .collect();
+        if let Some(asked_ms) = asked_ms {
+            let prompted = (vendetta_agents::agents::prompts::activity().get(&conversation))
+                .is_some_and(|(changed_ms, waiting)| *waiting || *changed_ms > asked_ms);
+            let mut entries = (live["agents"].as_array().into_iter())
+                .chain(history["entries"].as_array())
+                .flatten()
+                .filter(|entry| entry["conversation_key"] == conversation.as_str());
+            if prompted
+                || entries.any(|entry| entry["updated_ms"].as_i64().is_some_and(|at| at > asked_ms))
+            {
+                return Ok(rejected("It was used again after that"));
+            }
+        }
         if exited && !running.is_empty() {
             return Ok(rejected("It runs again"));
         }

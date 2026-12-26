@@ -2,9 +2,11 @@
 
 use crate::types::{Error, Result};
 use std::{
+    collections::HashMap,
     fs, io,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 /// How much room the log leaves, in bytes.
@@ -108,6 +110,9 @@ pub enum Fill {
     Full,
 }
 
+/// What each folder's owner heard, also when that cannot be noted: the disk is full, after all.
+static HEARD: Mutex<Option<HashMap<PathBuf, Fill>>> = Mutex::new(None);
+
 /// Tells once when a disk gets low, and once when it is full, across restarts too.
 pub struct Watch {
     folder: PathBuf,
@@ -128,11 +133,20 @@ impl Watch {
         let disk = rustix::fs::statvfs(&self.folder)?;
         let free = disk.f_bavail.saturating_mul(disk.f_frsize);
         let all = disk.f_blocks.saturating_mul(disk.f_frsize);
-        let known = match fs::read_to_string(self.note()) {
-            Ok(note) if note == "full" => Fill::Full,
-            Ok(_) => Fill::Low,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Fill::Fine,
-            Err(error) => return Err(error),
+        let heard = {
+            let heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+            heard
+                .as_ref()
+                .and_then(|heard| heard.get(&self.folder).copied())
+        };
+        let known = match heard {
+            Some(heard) => heard,
+            None => match fs::read_to_string(self.note()) {
+                Ok(note) if note == "full" => Fill::Full,
+                Ok(_) => Fill::Low,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Fill::Fine,
+                Err(error) => return Err(error),
+            },
         };
         let now = fill(free, all, self.full, known);
         if now < known {
@@ -143,6 +157,11 @@ impl Watch {
 
     /// Keeps that the owner heard of it.
     pub fn told(&self, fill: Fill) -> io::Result<()> {
+        HEARD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_default()
+            .insert(self.folder.clone(), fill);
         match fill {
             Fill::Fine => match fs::remove_file(self.note()) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -188,6 +207,10 @@ fn a_disk_is_told_of_once_at_each_step() {
     assert!(full.look().unwrap().is_some());
     full.told(Fill::Full).unwrap();
     assert_eq!(full.look().unwrap(), None);
+    // Also when that could not be noted.
+    fs::remove_file(full.note()).unwrap();
+    let again = Watch::new(folder.path(), u64::MAX);
+    assert_eq!(again.look().unwrap(), None);
 
     const GB: u64 = 1_000_000_000;
     let after = |free: u64, known| fill(free * GB, 1000 * GB, 2 * GB, known);

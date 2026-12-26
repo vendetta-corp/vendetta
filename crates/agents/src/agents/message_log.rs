@@ -52,7 +52,7 @@ const HISTORY_GONE: &str = "history_gone";
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
 
-pub use copier::linked;
+pub use copier::{changed, linked};
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("log")
@@ -68,21 +68,25 @@ vendetta_instance::instance_local! {
     static NOTED: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
 }
 
-/// Deletes the rows of deleted conversations, soon.
-pub(super) fn forget(gone: &[String]) {
+/// Deletes the rows of deleted conversations, soon. One that cannot be noted is said so here; the
+/// history knows it as deleted for a week still.
+pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
+    let mut done = Ok(());
     // No log was ever kept here.
     if !directory().is_dir() {
-        return;
+        return done;
     }
     for conversation in gone {
         let name = vendetta_harness::hash_bytes(conversation.as_bytes());
         let note = notes().join(format!("{name:016x}"));
         if let Err(error) = vendetta_safe_fs::write_private(&note, conversation.as_bytes()) {
             eprintln!("Message log: a deletion could not be noted: {error}");
+            done = Err(error);
         }
     }
     *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
     NOTED.1.notify_all();
+    done
 }
 
 /// Rests, or until a deletion is noted.

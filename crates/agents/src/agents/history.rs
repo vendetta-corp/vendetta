@@ -628,16 +628,52 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+/// What names a conversation its process left behind by `/clear` or `/resume`, so that it stays when
+/// the one after it is deleted.
+#[derive(Default)]
+pub(crate) struct Spared {
+    kept: std::sync::Arc<crate::agents::kept::Kept>,
+    /// The provider and session each schedule reuses or targets.
+    scheduled: Vec<(String, String)>,
+}
+
+impl Spared {
+    /// None when any of it cannot be read: every one left behind stays then.
+    pub(crate) fn now() -> Option<Self> {
+        let kept = crate::agents::kept::checked().ok()?;
+        let schedules = crate::agents::auto_delete::schedules().ok()?.into_iter();
+        Some(Self {
+            kept,
+            scheduled: schedules
+                .map(|(_, provider, session)| (provider, session))
+                .collect(),
+        })
+    }
+
+    fn names(&self, agent: &(String, String, u32, String), session: &str) -> bool {
+        let (boot, provider, pid, start) = agent;
+        let key = vendetta_protocol::conversation_key(boot, provider, *pid, start, session);
+        let process = vendetta_protocol::process_key(boot, provider, *pid, start);
+        crate::agents::kept::is_kept(&self.kept, &key, &process)
+            || (self.scheduled.iter()).any(|(of, target)| of == provider && target == session)
+    }
+}
+
 /// Deletes `entry`'s conversation from the history, and with it those its process ran before, which
-/// `/clear` left behind: nothing names them any more, so their rows in the message log go now.
+/// `/clear` or `/resume` left behind: nothing names them any more, so their rows in the message log
+/// go now. One that something does name ([`Spared`]) keeps its rows.
 pub fn delete(entry: &Entry) -> Result<()> {
-    let gone = delete_from(&directory(), entry)?;
-    crate::agents::message_log::forget(&gone);
+    let gone = delete_from(&directory(), entry, Spared::now().as_ref())?;
+    let _ = crate::agents::message_log::forget(&gone);
     Ok(())
 }
 
-/// The conversations no entry is left of.
-pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<Vec<String>> {
+/// The conversations no entry is left of, but for those `spared` names, or all left behind without it.
+pub(crate) fn delete_from(
+    dir: &Path,
+    entry: &Entry,
+    spared: Option<&Spared>,
+) -> Result<Vec<String>> {
     ensure!(
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
@@ -703,7 +739,9 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<Vec<String>> {
     ran.retain(|(agent, session)| {
         !session.is_empty()
             && (*session == entry.session_id
-                || !unread && !listed.contains(&(agent.1.clone(), session.clone())))
+                || !unread
+                    && !listed.contains(&(agent.1.clone(), session.clone()))
+                    && spared.is_some_and(|spared| !spared.names(agent, session)))
     });
     let mut gone = Vec::new();
     for (agent, session) in ran {

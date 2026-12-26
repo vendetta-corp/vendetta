@@ -176,7 +176,12 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
     let (_first, first) = agent(&b, "first", "goes-while-off");
     let (_kept, kept) = agent(&b, "kept", "kept-after-all");
     b.owner("keep_agents", json!({"agents": [kept], "kept": true}));
-    copies.same(&b, &id, &["goes-while-off", "kept-after-all"]);
+    let (again, used) = agent(&b, "used", "before-the-delete");
+    copies.same(
+        &b,
+        &id,
+        &["goes-while-off", "kept-after-all", "before-the-delete"],
+    );
 
     coordinator.cut();
     wait(
@@ -195,29 +200,106 @@ fn the_owner_deletes_a_chat_of_a_computer_that_is_off() {
         a.0.as_agent(&caller, "delete_agent", asked.clone())
             .unwrap();
     assert_eq!(by_agent["rejected"], true, "{by_agent}");
-    for key in [&first, &kept] {
+    for key in [&first, &kept, &used] {
         let deleted = a.owner("delete_agent", json!({"agent": there(key)}));
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert!(deleted["continues"].as_str().unwrap().contains("is off"));
     }
-    assert!(!copies.holds("goes-while-off") && !copies.holds("kept-after-all"));
+    for text in ["goes-while-off", "kept-after-all", "before-the-delete"] {
+        assert!(!copies.holds(text), "{text}");
+    }
     let log = b.state().join("log");
     assert!(holds(&log, "goes-while-off"));
+    // The owner goes on with one there.
+    b.0.reply(&again, "after-the-delete");
+    let now = chrono::Utc::now().timestamp_millis();
+    b.0.status(&again, json!({"updated_ms": now}));
+    wait(
+        || "B lists it as used".into(),
+        || {
+            let listed = b.call("list_agents", json!({}));
+            let mut agents = listed["agents"].as_array()?.iter();
+            agents.find(|one| one["pid"] == again.pid && one["updated_ms"] == now)?;
+            Some(())
+        },
+    );
 
     coordinator.restore();
     gone("the chat on B", || holds(&log, "goes-while-off"));
-    // The owner keeps the other there: it stays, is copied again, and the owner is told.
-    copies.same(&b, &id, &["kept-after-all"]);
+    // The owner keeps one of the others there, and used the other since: they stay, are copied
+    // again, and the owner is told.
+    copies.same(
+        &b,
+        &id,
+        &["kept-after-all", "before-the-delete", "after-the-delete"],
+    );
     wait(
         || "the owner is told".into(),
         || {
             let alerts = b.call("alerts", json!({})).to_string();
-            alerts.contains("is still there").then_some(())
+            let told = |why: &str| alerts.contains(&format!("is still there. {why}"));
+            (told("It is kept") && told("It was used again")).then_some(())
         },
     );
     assert!(!copies.holds("goes-while-off"));
     let waiting = std::fs::read_to_string(copies.folder().join("deletions.json")).unwrap();
     assert_eq!(waiting, "[]");
+}
+
+/// After `/clear` one process has run two conversations. Auto-delete takes the second once that
+/// ended; the first is the owner's to keep, and stays on the computer and in the copy.
+#[test]
+fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
+    timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "[auto_delete]\nephemeral_after = \"1m\"\n");
+    let id = a.join(&coordinator, "a");
+    let (mut one, before) = agent(&a, "before", "kept-before-clear");
+    a.owner("keep_agents", json!({"agents": [before], "kept": true}));
+
+    one.session = "after".into();
+    let sessions = a.0.agents_dir().join("fixture-home/sessions/fixture");
+    let header = json!({"type": "session", "id": "after", "cwd": a.0.dir.join("before")});
+    std::fs::write(sessions.join("1_after.jsonl"), format!("{header}\n")).unwrap();
+    a.0.reply(&one, "goes-after-clear");
+    let now = chrono::Utc::now().timestamp_millis();
+    a.0.status(&one, json!({"session_id": "after", "updated_ms": now}));
+    copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
+    let after = vendetta_protocol::conversation_key("", "fixture", 0, "", "after");
+    a.owner(
+        "ephemeral_agents",
+        json!({"agents": [after], "ephemeral": true}),
+    );
+    one.kill();
+    wait(
+        || "it ended".into(),
+        || {
+            let history = a.call("list_history", json!({"limit": 20}));
+            let mut entries = history["entries"].as_array()?.iter();
+            entries
+                .any(|entry| entry["session_id"] == "after" && entry["exited"] == true)
+                .then_some(())
+        },
+    );
+    // Some minutes ago, as its history has it.
+    for file in std::fs::read_dir(a.state().join("history")).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|end| end != "json") || path.ends_with("deleted.json") {
+            continue;
+        }
+        let mut entries: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for entry in entries.as_array_mut().unwrap() {
+            entry["updated_ms"] = json!(entry["updated_ms"].as_i64().unwrap() - 5 * 60_000);
+        }
+        std::fs::write(&path, entries.to_string()).unwrap();
+    }
+
+    let log = a.state().join("log");
+    gone("the chat after /clear", || {
+        holds(&log, "goes-after-clear") || copies.holds("goes-after-clear")
+    });
+    copies.same(&a, &id, &["kept-before-clear"]);
 }
 
 #[test]
