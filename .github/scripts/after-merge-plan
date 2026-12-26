@@ -1,11 +1,9 @@
 #!/bin/bash
 # after-merge-plan: what after-merge.yml checks, to $GITHUB_OUTPUT. `base`: on main the last green
-# commit, else where the branch or pull request left main. `merges`: what came since. `macos`, `dictation`: whether a Mac job is needed.
+# commit, else where the branch left main. `merges`: what came since. `macos`, `dictation`: whether a Mac job is needed.
 set -euo pipefail
 if [ "$GITHUB_REF" = refs/heads/main ]; then
   base=$(.github/scripts/last-green after-merge.yml)
-elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-  base=$(git rev-parse HEAD^1)
 else
   base=$(git merge-base origin/main HEAD)
 fi

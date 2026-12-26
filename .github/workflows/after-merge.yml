@@ -1,14 +1,13 @@
 # The slow checks of what was merged: those only a Mac can do, and the nightly checks the map picks
-# (nightly.yml), for every merge since the last green run here. One run at a time on main: merges that come
+# (nightly.yml), for every merge since the last green run here; and the build of what machines install
+# (build.yml). One run at a time on main: merges that come
 # while it runs share the next, on the newest of them. A red run names its merges. A commit is ready to
 # deploy when its run of ci.yml and one here are green. By hand on a branch: what the branch changes.
-# A pull request runs it only when it changes this file.
+# Never on a pull request: GitHub is short of Macs, and one that is merged would still hold them.
 name: after-merge
 on:
   push:
     branches: [main]
-  pull_request:
-    paths: [.github/workflows/after-merge.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -111,9 +110,12 @@ jobs:
     with:
       since: ${{ needs.plan.outputs.base }}
 
+  build:
+    uses: ./.github/workflows/build.yml
+
   # Names the merges since the last green run when this one is red: fix or revert before the next deploy.
   result:
-    needs: [plan, macos, dictation-macos, nightly]
+    needs: [plan, macos, dictation-macos, nightly, build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

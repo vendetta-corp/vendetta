@@ -162,6 +162,11 @@ def release():
         packed = subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(served), target,
                                  str(built)], capture_output=True, text=True)
         assert packed.returncode == 0, packed.stderr
+        # What build.yml builds in parts is every package, each once.
+        names = lambda *part: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'packages', *part],
+                                             capture_output=True, text=True, check=True).stdout.replace('-p', '').split()
+        parts = [names(f'{k}/3') for k in (1, 2, 3)]
+        assert all(parts) and sorted(sum(parts, [])) == sorted(names()), parts
         # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
         assert archives == [f'vendetta-core-{target}.tar.gz', f'vendetta-plugins-{target}.tar.gz'], archives
