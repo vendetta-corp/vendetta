@@ -806,6 +806,8 @@ def cache_cases():
     check('one that cannot be dropped does not stop the rest', code == 1 and len(tried) == 2 and 'Dropped: 1 caches' in said.getvalue(),
           said.getvalue())
     check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
+    debs = [cache('apt-vm ' + digit * 64, made) for digit, made in (('a', '01:00'), ('b', '02:00'))]
+    check('an older list of packages goes too', goes([*debs[:1], {**debs[1], 'last_accessed_at': at('11:00')}]) == [debs[0]['key']])
     others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
               cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
     check('another cache, environment or version is not a copy', goes([new, *others]) == [])
@@ -905,6 +907,37 @@ def programs_cases():
         check('a job that failed to build them ends the wait', fetch('case "$*" in *artifacts*) echo 0;; *) echo 1;; esac') == {'failed'})
 
 
+def packages_cases():
+    """Ubuntu's packages from the cache (.github/scripts/packages), with an apt that writes down what it is asked."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        debs, lists, kept = root / 'var/cache/apt/archives', root / 'var/lib/apt/lists', root / 'kept'
+        for path in (debs, lists, root / 'bin'):
+            path.mkdir(parents=True)
+        stub = {'sudo': 'exec "$@"', 'timeout': 'while case $1 in -k) shift;; [0-9]*) ;; *) false;; esac; do shift; done; exec "$@"', 'dpkg': 'exit 0',
+                'apt-get': f'echo "$*" >> {root}/asked; case "$*" in update*) touch {lists}/a_list {lists}/lock;; *--no-download*) [ -e {debs}/tool.deb ];; '
+                           f'install*) touch {debs}/tool.deb;; autoclean*) rm -f {debs}/old.deb;; esac'}
+        for name, text in stub.items():
+            (root / 'bin' / name).write_text(f'#!/bin/bash\n{text}\n')
+            (root / 'bin' / name).chmod(0o755)
+
+        def install(whole):
+            (root / 'asked').write_text('')
+            for path in [*debs.iterdir(), *lists.iterdir()]:
+                path.unlink()
+            done = subprocess.run([ROOT / '.github/scripts/packages', kept, 'tool'], capture_output=True, text=True, timeout=60, env={
+                **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0'})
+            return done.returncode, [line.split()[0] + ' --no-download' * ('--no-download' in line) for line in (root / 'asked').read_text().splitlines()]
+        fresh = ['update', 'install', 'autoclean']
+        holds = lambda: sorted(str(path.relative_to(kept)) for path in kept.rglob('*') if path.is_file())
+        check('with no cache packages come from the mirror, and are kept', install('') == (0, fresh) and holds() == ['debs/tool.deb', 'lists/a_list'], holds())
+        check('with this list\'s cache no mirror is asked', install('true') == (0, ['install --no-download']))
+        (kept / 'debs/old.deb').touch()
+        check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == ['debs/tool.deb', 'lists/a_list'], holds())
+        (kept / 'debs/tool.deb').unlink()
+        check('a cache that lacks one falls back to the mirror', install('true') == (0, ['install --no-download', *fresh]))
+
+
 def tools_cases():
     """A change to the tools plugin or the worker's tools module selects the tools checks: no hub of
     run.py's map leaves it with none."""
@@ -952,6 +985,7 @@ def creds_cases():
 def main():
     creds_cases()
     programs_cases()
+    packages_cases()
     tools_cases()
     temporary_folder_cases()
     sleeps_cases()

@@ -1,0 +1,29 @@
+#!/bin/bash
+# packages DIR PACKAGE...: installs Ubuntu packages with what DIR keeps of an earlier install (its packages and
+# apt's lists), and leaves there what this one used (.github/actions/packages). With WHOLE=true DIR is this very
+# list's: no mirror is asked. Else the lists are fetched, and those packages DIR does not have.
+set -euo pipefail
+dir=$1 retry=${0%/*}/retry var=${PACKAGES_VAR:-/var}
+shift
+debs=$var/cache/apt/archives lists=$var/lib/apt/lists
+[ ! -d "$dir/debs" ] || sudo cp -r "$dir/debs/." "$debs/"
+if [ "${WHOLE:-}" = true ]; then
+  sudo cp -r "$dir/lists/." "$lists/"
+  # Not with `retry`: what is missing stays missing.
+  if sudo timeout -k 10 300 apt-get install -yq --no-download "$@"; then
+    echo 'packages: all from the cache'
+    exit 0
+  fi
+  sudo dpkg --configure -a
+  echo 'packages: the cached ones do not do: from the mirror' >&2
+fi
+"$retry" sudo apt-get update -q
+"$retry" sudo apt-get install -yq "$@"
+# Those of an older cache that no list has any more.
+sudo apt-get autoclean -yq > /dev/null
+rm -rf "$dir"
+mkdir -p "$dir/debs" "$dir/lists"
+cp "$debs"/*.deb "$dir/debs/"
+# Not apt's lock and its folders.
+cp "$lists"/*_* "$dir/lists/"
+du -sh "$dir"/*

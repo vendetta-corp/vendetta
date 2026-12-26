@@ -125,11 +125,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Libraries
+      - uses: ./.github/actions/packages
         timeout-minutes: 12
-        run: |
-          .github/scripts/retry sudo apt-get update -q
-          .github/scripts/retry sudo apt-get install -yq clang pkg-config libasound2-dev libpipewire-0.3-dev
+        with:
+          name: build
+          packages: clang pkg-config libasound2-dev libpipewire-0.3-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: nightly-itest
@@ -228,14 +228,13 @@ jobs:
             -p cloud-hypervisor-static -p ch-remote-static
           chmod 755 "$HOME/.local/bin/cloud-hypervisor-static" "$HOME/.local/bin/ch-remote-static"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
-          $retry sudo apt-get install -yq libarchive-dev
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.group == 'vm'
         id: e2fsprogs
         with:
           path: ~/e2fsprogs
           key: ubuntu24.04 ${{ hashFiles('.github/scripts/mke2fs.sh') }}
+      # mke2fs 1.47.1+ makes a VM's disk from its image's tar (libarchive); Ubuntu 24.04 has 1.47.0.
       - name: mke2fs
         if: matrix.group == 'vm'
         run: .github/scripts/mke2fs.sh ~/e2fsprogs
@@ -248,8 +247,6 @@ jobs:
         if: matrix.group == 'desktop'
         timeout-minutes: 12
         run: |
-          # Kitty's X11 libraries, which its bundle leaves to the system.
-          .github/scripts/retry sudo apt-get install -yq libxcb-xkb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1
           .github/scripts/retry curl -fsSL -o /tmp/kitty.sh https://sw.kovidgoyal.net/kitty/installer.sh
           .github/scripts/retry sh /tmp/kitty.sh launch=n
           mkdir -p "$HOME/.local/bin"
