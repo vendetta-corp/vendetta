@@ -38,6 +38,7 @@ mod held_approvals;
 mod held_commands;
 mod held_terminals;
 mod hostless;
+mod hung_workers;
 mod idle;
 mod late_exit;
 mod left_chats;

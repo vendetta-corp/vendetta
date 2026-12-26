@@ -37,12 +37,14 @@ are disconnected within seconds.
 
 A `hello` with `live_diffs: false` gets no [live edits](#live-edits).
 
-A `hello` may list `known`, the content keys (`same`) of messages the client
-holds, each as `CONVERSATION/KEY`, where `CONVERSATION` is the chat's `fleet_key`,
-else its id (empty for the root chat), newest first, at most 10,000: a snapshot
-then leaves out transcript history whose keys it all knows in that conversation,
-since the client keeps its own copy; the same text in another chat still comes.
-After a plugin restart, or a refresh, that is most of a snapshot.
+A `hello` may list `known`, the messages the client holds, newest first, at most
+10,000, each as `CONVERSATION/MESSAGE`, where `CONVERSATION` is the chat's `fleet_key`,
+else its id (empty for the root chat). `MESSAGE` is `#ID` for a history message and for the
+entry a live one stands for (`#ID+` for an agent's), and `KEY@MS` for another live one: a
+content key (`same`) and its time, `KEY@MS+` for an agent's. The snapshot and the histories
+read after it then leave out the transcript entries it holds, since the client keeps its own
+copy; the same words said again are another entry and still come. After a plugin restart, or
+a refresh, that is most of a snapshot. A line of a key alone is matched by the text and order.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
@@ -86,17 +88,18 @@ any messages the chat has, and never call such a chat empty. Retry sends
 reads it at once. Once read, it loses `history` and the messages arrive, without those
 the client's `known` said it holds.
 
-A snapshot's `older` lists the chats whose older messages the server holds
-past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
+A snapshot's `older` lists the chats with older messages past those 20, in the server's memory
+or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
+is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
 not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
+that connection alone, after the events of what it holds; `more` says there are older ones still. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
-holding none of its messages, and when a snapshot's oldest
-message in an `older` chat is newer than the newest it held before: it asks
-before that message until it reaches what it held or `more` is false, so a
-reconnect leaves no gap.
+holding none of its messages, and when a chat a snapshot or `messages` event lists as
+`older` is not `joined`: it asks before the oldest message that came until it reaches what it
+held or `more` is false, so a reconnect leaves no gap. A lone reply it got live before its
+history came says nothing of what is before it, so that doesn't count as held.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -265,7 +268,11 @@ Events (`type`):
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
   edited}`: a running turn's change at its end (see below).
 - `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
-- `messages` `{messages}`: a conversation's transcript history, added at once.
+- `messages` `{messages, topic?, catch_up?, older?, joined?, between?, copies?}`: a conversation's
+  transcript history, added at once. With `catch_up` it is what the client lacks of a history just
+  read, `older` and `joined` as in a snapshot. `between`: the server holds more after its first
+  message, so what the client lacks before its own comes by `older`. `copies` `{MESSAGE: ENTRY}`,
+  also in an `older_result`, says which entry each live message stands for.
 - `receipt` `{topic?,id,receipt?,cancellable?}`: what became of an owner message the server no
   longer holds, as after its restart, on the devices that do.
 - `buttons_cleared` `{topic,id,answerable?}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
@@ -426,8 +433,9 @@ joins the same way once the plugin sees its turn running or its reply. Their IDs
 restarts. They never count as unread and never trigger a push. Each message
 carries `same`, keys of its shown content (a voice note's transcript, each
 response of a running turn); a history message that shares a key with a live
-message is that message, so clients drop it, and a live message replaces history
-copies it shares a key with. `fixtures/app/` holds generated frame sequences
+message is that message, so clients drop it, and a live message replaces the history
+copy it shares a key with: one each, the nearest in time, since the same words said again are
+another message. `copy_of` on a live message names its entry. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).

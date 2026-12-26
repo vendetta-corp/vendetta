@@ -144,6 +144,12 @@ deploy = false  # every merged branch ran it in its gate; nightly runs the whole
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Nightly runs the whole workspace."
 
 [[test]]
+run = "VENDETTA_WALK=100 VENDETTA_WALKS=40 cargo test -p vendetta-app --lib every_app_has_every_message_once"
+tier = "nightly"
+paths = ["plugins/app/src/app/**", "crates/chat-router/src/histories.rs", "crates/kit/src/chat/**", "crates/app-wire/src/copies.rs"]
+note = "More random orders of lost links, restarts, turns, opens and retries than the gate's three; a failure prints its seed."
+
+[[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]

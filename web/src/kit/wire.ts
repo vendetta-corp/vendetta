@@ -658,8 +658,8 @@ export interface Message {
 	 */
 	same?: string[];
 	/**
-	 * On a live reply, the ID its transcript entry has as a history message: that entry's
-	 * only live copy, whatever else shares its content keys.
+	 * On a live message, the ID its transcript entry has as a history message, once the server
+	 * knows it: that entry's only live copy, whatever else shares its content keys.
 	 */
 	copy_of?: string;
 	/**

@@ -1090,8 +1090,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// Content keys: a history message sharing one with a live message is
 	/// the same message.
 	public let same: [String]?
-	/// On a live reply, the ID its transcript entry has as a history message: that entry's
-	/// only live copy, whatever else shares its content keys.
+	/// On a live message, the ID its transcript entry has as a history message, once the server
+	/// knows it: that entry's only live copy, whatever else shares its content keys.
 	public let copy_of: String?
 	/// An agent's alert: clients play this sound when the message arrives
 	/// live, even with notifications muted.

@@ -105,8 +105,8 @@ pub struct Message {
     /// the same message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
-    /// On a live reply, the ID its transcript entry has as a history message: that entry's
-    /// only live copy, whatever else shares its content keys.
+    /// On a live message, the ID its transcript entry has as a history message, once the server
+    /// knows it: that entry's only live copy, whatever else shares its content keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<String>,
     /// An agent's alert: clients play this sound when the message arrives

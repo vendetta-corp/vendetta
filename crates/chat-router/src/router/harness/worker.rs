@@ -30,6 +30,11 @@ pub fn open_with(
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
+        let asked = args["id"].as_str().unwrap_or_default();
+        if let Some(time) = harness.hung.get(asked) {
+            std::thread::sleep(*time);
+            bail!("no answer");
+        }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"
         {

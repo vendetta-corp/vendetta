@@ -225,6 +225,27 @@ pub fn history_since(
     })
 }
 
+/// The newest `limit` entries up to `before_ms`.
+pub fn history_before(
+    harness: &dyn Harness,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+    before_ms: i64,
+) -> Result<Option<Vec<HistoryEntry>>> {
+    harness.history(&HistoryRead {
+        session: session(session_id, hint),
+        limit,
+        content: HistoryContent {
+            responses: false,
+            reasoning: false,
+            hidden: false,
+        },
+        started_ms: None,
+        before_ms: Some(before_ms),
+    })
+}
+
 /// A read with no cursor from `since_ms`, as the worker makes one for an
 /// agent from its process's start: its cursor.
 pub fn read_since(
