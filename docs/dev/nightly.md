@@ -14,8 +14,10 @@ after the push (`--after`).
 
 ## Nightly
 
-`.github/workflows/nightly.yml` runs every other check at 01:00 UTC on main, on GitHub's hosted runners,
-and by hand (`only` names jobs). Its setup is ci.yml's: `.github/actions/`.
+`after-merge.yml` runs the Mac jobs and the nightly checks the gate left (`run.py --tier nightly
+--after-gate`) for all merges since its last green run, one run at a time; a red one names them.
+`nightly.yml` runs every check at 01:00 UTC. For a branch:
+`gh workflow run nightly.yml --ref BRANCH -f since=main` (or `paths`; `only` names jobs).
 
 ## No logins
 

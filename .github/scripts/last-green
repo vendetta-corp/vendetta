@@ -1,0 +1,20 @@
+#!/bin/bash
+# last-green WORKFLOW: the newest commit of main, up to this one, with a green run of WORKFLOW (ci.yml): what
+# came since is what a run on main checks, so a red or dropped run's merges are in the next. Before there is
+# a green one, the commit before the oldest run.
+set -euo pipefail
+# A fork's pull request can come from a branch named main too.
+runs() { gh api "$@" --jq '.workflow_runs[] | select(.event != "pull_request") | .head_sha'; }
+# Not a commit that main no longer holds, or newer than this run's.
+held() { git merge-base --is-ancestor "$1" HEAD 2>/dev/null; }
+url="repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?branch=main&per_page=100"
+green=$(runs "$url&status=success")
+for sha in $green; do
+  if held "$sha"; then echo "$sha"; exit; fi
+done
+oldest=HEAD
+every=$(runs --paginate "$url")
+for sha in $every; do
+  if held "$sha"; then oldest=$sha; fi
+done
+git rev-parse "$oldest^1"
