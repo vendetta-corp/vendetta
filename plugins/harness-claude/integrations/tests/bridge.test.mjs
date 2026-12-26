@@ -351,7 +351,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {} } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, store = new Map() } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -362,7 +362,6 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   const settled = deferred();
   const settles = [];
   const deliveries = [];
-  const store = new Map();
   const clockNow = { value: 1_000_000 };
   let queued = null;
   let held = null;
@@ -1281,6 +1280,51 @@ test('what Claude refuses after Escape, over a turn or a command, says so until 
     await harness.invoke('prompt.submit', { text: 'typed', origin: composer }, async e => ({ text: e.text }));
     assert.equal(await send('hello', '9'), 'rejected');
   } finally { await harness.close(); }
+});
+
+test('after Escape, the stop survives a Mod reload and any input Claude takes lifts it', { timeout: 4000 }, async () => {
+  const send = async (harness, id) => {
+    harness.poll({ id: id.repeat(32), session_id: 'session', op: 'submit', text: 'hello' });
+    for (let i = 0; i < 100 && harness.settles.at(-1)?.id !== id.repeat(32); i++) await settle();
+    return harness.settles.at(-1).status;
+  };
+  const harnesses = [];
+  // Escape over an idle session, then a Mod reload: the instance before is
+  // gone, while the session and its state stay. Claude refuses every prompt.
+  const reloadAfterEscape = async () => {
+    const store = new Map();
+    const before = await nativeHookHarness({ store });
+    harnesses.push(before);
+    await before.invoke('turn.start', { turnId: 'turn', text: '' }, async () => ({ turnId: 'turn' }));
+    await before.invoke('turn.complete', { turnId: 'turn', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    await before.invoke('session.stop', { isTurnRunning: true }, async e => e);
+    await settle();
+    const after = await nativeHookHarness({ store });
+    harnesses.push(after);
+    await after.invoke('turn.start', { turnId: 'turn-2', text: '' }, async () => ({ turnId: 'turn-2' }));
+    await after.invoke('turn.complete', { turnId: 'turn-2', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+    after.$.prompt.submit = async () => ({ drop: 'refused' });
+    return after;
+  };
+  try {
+    const kept = await reloadAfterEscape();
+    assert.equal(await send(kept, '1'), 'stopped', 'the reloaded Mod still has the stop');
+    // Vendetta's own input does not lift it.
+    await kept.invoke('prompt.submit', { text: 'mine', origin: { kind: 'plugin', name: 'vendetta', asUser: true } }, async () => ({ text: 'mine' }));
+    assert.equal(await send(kept, '2'), 'stopped');
+    // Input Claude takes from anywhere else lifts it.
+    for (const origin of [{ kind: 'composer' }, { kind: 'user' }, { kind: 'shell' }, { kind: 'peer' }, { kind: 'plugin', name: 'other' }]) {
+      const lifted = await reloadAfterEscape();
+      await lifted.invoke('prompt.submit', { text: 'typed', origin }, async () => ({ text: 'typed' }));
+      assert.equal(await send(lifted, '3'), 'rejected', JSON.stringify(origin));
+    }
+    // A command run from elsewhere lifts it too.
+    const commanded = await reloadAfterEscape();
+    await commanded.invoke('command.run', { command: 'cost', args: '', origin: { kind: 'composer' } }, async () => ({}));
+    assert.equal(await send(commanded, '4'), 'rejected');
+  } finally {
+    for (const harness of harnesses) await harness.close();
+  }
 });
 
 test('a prompt Claude had queued as Escape came, and a command it cut off, are told apart', async () => {

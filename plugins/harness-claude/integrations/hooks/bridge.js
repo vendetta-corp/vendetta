@@ -353,6 +353,8 @@ export function skillsReminder(known, now) {
 
 /** A held prompt: the helper's command id, which names its fate, and its text. */
 const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
+/** Vendetta's own prompts and commands, which never lift a stop. */
+const ownOrigin = origin => origin?.kind === 'plugin' && origin.name === 'vendetta';
 /** A slash command's name and arguments, or null for prompt text. */
 const slashCommand = text => {
   const slash = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
@@ -653,6 +655,11 @@ export class NativeBridge {
     // refuses prompts and commands from Mods, Vendetta's too, until they send
     // input there. Told as why it refused one, never worked around.
     this.stopped = false;
+    // Whether this instance has read the stop the session kept, and whether it
+    // has set or lifted one since: a read it has not made yet is no truth.
+    this.stoppedRestored = false;
+    this.stoppedTouched = false;
+    this.stoppedSaving = null;
     // The turn Vendetta interrupts keeps its held prompts out of the refused
     // tools' results: they run as the next turn, right after it ends.
     this.keepHeld = null;
@@ -1004,12 +1011,39 @@ export class NativeBridge {
       await api.session.append({ message: { type: 'user', content: [{ type: 'text', text: reminder.text }] } });
     } catch { /* Not told: Claude's own listing comes with a typed prompt. */ }
   }
-  inputEntered(e, result) {
-    if (result?.drop === undefined) this.typed(e);
+  inputEntered(api, e, result) {
+    if (result?.drop === undefined) this.typed(api, e);
   }
-  // A prompt or command typed at the prompt lifts a stop.
-  typed(e) {
-    if (e.origin === undefined || e.origin.kind === 'composer') this.stopped = false;
+  // A prompt or command Claude takes lifts a stop, whatever its origin, except
+  // Vendetta's own, which Claude refuses while the stop stands.
+  typed(api, e) {
+    if (!ownOrigin(e.origin)) this.setStopped(api, false);
+  }
+  // The stop is kept in the session's state too, so a reloaded Mod still has
+  // it. Set in memory at once; written in order, each write with the stop as it
+  // is when the write runs.
+  setStopped(api, stopped) {
+    if (this.stopped === stopped && this.stoppedTouched) return;
+    this.stopped = stopped;
+    this.stoppedTouched = true;
+    this.stoppedSaving = (this.stoppedSaving ?? Promise.resolve())
+      .then(() => this.saveStopped(api)).catch(() => {});
+  }
+  async saveStopped(api) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { version } = await api.stopped.get();
+      if ((await api.stopped.set(this.stopped, version)).isSet) return;
+    }
+  }
+  // Once the session is known, from a bind or a heartbeat: a stop the Mod
+  // before this one kept holds, unless this instance has set or lifted one.
+  async restoreStopped(api) {
+    if (this.stoppedRestored || !this.session) return;
+    try {
+      const { value } = await api.stopped.get();
+      this.stoppedRestored = true;
+      if (value === true && !this.stoppedTouched) this.stopped = true;
+    } catch { /* Read again at the next beat. */ }
   }
   shownState() {
     if (this.suspended) return 'unknown';
@@ -1209,6 +1243,7 @@ export class NativeBridge {
         await this.readUsage(api);
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
+      await this.restoreStopped(api);
       await this.restoreLoop(api);
       await this.watchDialog(api);
       // With no poll held, this is what tells the helper the Mod is there.
@@ -1447,7 +1482,7 @@ export class NativeBridge {
       // Past the helper's deadline its settlement is lost and Claude's own queue
       // held it, accepted as waiting: its fate follows.
       submitted = status === 'accepted' ? 'read' : status === 'rejected' ? 'dropped' : null;
-      if (status === 'accepted') this.stopped = false;
+      if (status === 'accepted') this.setStopped(api, false);
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
     } catch { this.state = 'unknown'; }

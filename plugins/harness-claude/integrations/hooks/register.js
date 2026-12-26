@@ -55,6 +55,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'loop' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'loop' }, value, { ifVersion: version }),
     },
+    stopped: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'stopped' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'stopped' }, value, { ifVersion: version }),
+    },
   };
 }
 
@@ -88,6 +92,7 @@ export const register = on => {
     // other event for days.
     try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
     catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
+    await bridge.restoreStopped(api);
     bridge.start(api);
     void bridge.poll(api);
   };
@@ -169,7 +174,7 @@ export const register = on => {
     void bridge.publish(api);
     try {
       const result = await next(e);
-      bridge.inputEntered(e, result);
+      bridge.inputEntered(api, e, result);
       if (result.drop !== undefined) {
         if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
             readiness.rejected(generation, before.waiting)) bridge.state = before.state;
@@ -272,9 +277,9 @@ export const register = on => {
   });
 
   // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
-  // noted before Claude drops what it had queued. A command typed since lifts it.
-  on('session.stop', ($, e, next) => { bridge.stopped = true; return next(e); });
-  on('command.run', ($, e, next) => { bridge.typed(e); return next(e); });
+  // noted before Claude drops what it had queued. Input Claude takes since lifts it.
+  on('session.stop', ($, e, next) => { bridge.setStopped(nativeApi($), true); return next(e); });
+  on('command.run', ($, e, next) => { bridge.typed(nativeApi($), e); return next(e); });
 
   // Observed: whether Claude waits on the person, and on what.
   on('session.state', ($, e, next) => {
