@@ -95,6 +95,41 @@ impl Desk {
         ]
     }
 
+    /// A conversation the history lists, of the fixture harness; its transcript.
+    fn listed(&self) -> PathBuf {
+        let transcript = self.folder.path().join("listed.jsonl");
+        let lines = [
+            json!({"type": "session", "id": "listed", "cwd": self.folder.path()}),
+            json!({"type": "message", "id": "1", "message": {"role": "user", "content": MARK}}),
+            json!({"type": "message", "id": "2", "message": {"role": "assistant",
+            "content": [{"type": "text", "text": "done"}], "stopReason": "stop"}}),
+        ];
+        fs::write(&transcript, lines.map(|line| format!("{line}\n")).concat()).unwrap();
+        let listed = json!([{
+            "boot": vendetta_protocol_rt::process::boot_id(), "server": "", "pane": "%1", "tmux_session": "$1",
+            "provider": "fixture", "pid": u32::MAX, "process_start": "99", "session_id": "listed",
+            "state": "idle", "detail": "", "updated_ms": chrono::Utc::now().timestamp_millis(),
+            "title": "Listed", "project": "work", "tab": "", "cwd": self.folder.path(),
+            "session_file": transcript,
+        }]);
+        fs::create_dir_all(history::directory()).unwrap();
+        fs::write(
+            history::directory().join("journal.json"),
+            listed.to_string(),
+        )
+        .unwrap();
+        transcript
+    }
+
+    /// Everything listed there, read and compared.
+    fn until_idle(keeper: &mut Keeper) {
+        let steps = (0..20).take_while(|_| {
+            keeper.step().unwrap();
+            keeper.reading || !keeper.queue.is_empty() || !keeper.checks.is_empty()
+        });
+        assert!(steps.count() < 20, "it comes to rest");
+    }
+
     /// A worker's keeper, just started, that knows the one conversation.
     fn keeper(&self) -> Keeper {
         let room = Room {
@@ -337,27 +372,7 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     vendetta_layers_testing::serve();
     let desk = Desk::new("log-steps");
     let _entered = desk.instance.enter();
-    let transcript = desk.folder.path().join("listed.jsonl");
-    let lines = [
-        json!({"type": "session", "id": "listed", "cwd": desk.folder.path()}),
-        json!({"type": "message", "id": "1", "message": {"role": "user", "content": MARK}}),
-        json!({"type": "message", "id": "2", "message": {"role": "assistant",
-            "content": [{"type": "text", "text": "done"}], "stopReason": "stop"}}),
-    ];
-    fs::write(&transcript, lines.map(|line| format!("{line}\n")).concat()).unwrap();
-    let listed = json!([{
-        "boot": vendetta_protocol_rt::process::boot_id(), "server": "", "pane": "%1", "tmux_session": "$1",
-        "provider": "fixture", "pid": u32::MAX, "process_start": "99", "session_id": "listed",
-        "state": "idle", "detail": "", "updated_ms": chrono::Utc::now().timestamp_millis(),
-        "title": "Listed", "project": "work", "tab": "", "cwd": desk.folder.path(),
-        "session_file": transcript,
-    }]);
-    fs::create_dir_all(history::directory()).unwrap();
-    fs::write(
-        history::directory().join("journal.json"),
-        listed.to_string(),
-    )
-    .unwrap();
+    let transcript = desk.listed();
     let found = directory().join("files").join("a".repeat(64));
     vendetta_safe_fs::write_private(&found, b"picture").unwrap();
 
@@ -367,14 +382,7 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     };
     let mut keeper = Keeper::new(Log::open(&directory(), room).unwrap()).unwrap();
     assert!(found.exists());
-    let until_idle = |keeper: &mut Keeper| {
-        let steps = (0..20).take_while(|_| {
-            keeper.step().unwrap();
-            keeper.reading || !keeper.queue.is_empty() || !keeper.checks.is_empty()
-        });
-        assert!(steps.count() < 20, "it comes to rest");
-    };
-    until_idle(&mut keeper);
+    Desk::until_idle(&mut keeper);
     let key = ("fixture".to_owned(), "listed".to_owned());
     let chat = keeper.chats[&key].clone();
     assert_eq!(chat.title.as_deref(), Some("Listed"));
@@ -389,5 +397,99 @@ fn it_reads_what_the_history_lists_until_it_is_deleted() {
     forget(&[conversation]);
     keeper.step().unwrap();
     assert!(matches!(keeper.log.chat(&chat.id), Err(Error::Gone)));
+    assert!(transcript.exists());
+}
+
+/// A full disk leaves the transcripts for later, so that deleting still has room; nothing is lost.
+#[test]
+fn a_full_disk_stops_the_reading_and_not_the_deleting() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-full");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let keeper = |accept: u64| {
+        let room = Room { accept, delete: 0 };
+        Keeper::new(Log::open(&directory(), room).unwrap()).unwrap()
+    };
+    desk.write(&desk.turn("one"));
+    let mut full = keeper(0);
+    full.targets = desk.targets_of(true);
+    desk.read(&mut full);
+    let known = full.chats[&key()].id.clone();
+    drop(full);
+
+    let mut full = keeper(u64::MAX);
+    for _ in 0..5 {
+        full.step().unwrap();
+    }
+    assert_eq!((full.queue.len(), full.chats.len()), (1, 1));
+    assert!(full.reading);
+    let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
+    forget(&[conversation]);
+    // Nothing is due, so it rests.
+    assert!(full.step().unwrap() > Duration::from_secs(1));
+    assert!(matches!(full.log.chat(&known), Err(Error::Gone)));
+    drop(full);
+
+    let mut roomy = keeper(0);
+    Desk::until_idle(&mut roomy);
+    let chat = &roomy.chats[&("fixture".to_owned(), "listed".to_owned())];
+    assert_eq!(roomy.log.page(&chat.id, None, 9).unwrap().rows.len(), 2);
+
+    // A later start, with nothing new, compares nothing again.
+    drop(roomy);
+    let mut again = keeper(0);
+    Desk::until_idle(&mut again);
+    assert!(again.checked.is_empty());
+    assert!(transcript.exists());
+}
+
+#[test]
+fn a_comparison_waits_for_its_harness() {
+    let desk = Desk::new("log-no-harness");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    let later = Instant::now() + LIST;
+    (keeper.next_list, keeper.next_look) = (later, later);
+    keeper.reading = false;
+    let key = ("nowhere".to_owned(), "one".to_owned());
+    keeper.checks.insert(key.clone(), Instant::now());
+    keeper.step().unwrap();
+    assert!(keeper.checks[&key] > Instant::now());
+    // The daily check of the database has its turn.
+    keeper.next_whole = Instant::now();
+    keeper.step().unwrap();
+    assert!(keeper.next_whole > Instant::now());
+    assert!(keeper.step().unwrap() > Duration::from_secs(1));
+}
+
+#[test]
+fn a_listing_with_a_journal_unread_deletes_no_chat() {
+    vendetta_layers_testing::serve();
+    let desk = Desk::new("log-unread");
+    let _entered = desk.instance.enter();
+    let transcript = desk.listed();
+    let mut keeper = desk.keeper();
+    keeper.targets.clear();
+    Desk::until_idle(&mut keeper);
+    let journal = history::directory().join("journal.json");
+    let deleted = json!([{"agent": ["", "fixture", 1, ""], "session_id": "listed",
+        "deleted_ms": chrono::Utc::now().timestamp_millis()}]);
+    fs::write(
+        history::directory().join("deleted.json"),
+        deleted.to_string(),
+    )
+    .unwrap();
+    // Deleted, then resumed: a journal that cannot be read now may say so.
+    fs::write(&journal, "[").unwrap();
+    keeper.targets.clear();
+    keeper.next_list_all = Instant::now();
+    keeper.list(Instant::now()).unwrap();
+    assert_eq!(keeper.chats.len(), 1);
+    // A whole listing without it.
+    fs::remove_file(&journal).unwrap();
+    keeper.list(Instant::now()).unwrap();
+    assert!(keeper.chats.is_empty());
     assert!(transcript.exists());
 }
