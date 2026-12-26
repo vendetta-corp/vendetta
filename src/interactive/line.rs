@@ -87,7 +87,8 @@ pub(super) fn ask(
     editor.bind_sequence(KeyEvent::ctrl('U'), Cmd::Kill(Movement::WholeBuffer));
     // To `rustyline` the offered value is the first edit, and undone it would be empty.
     let undo = Event::KeySeq(vec![KeyEvent::ctrl('X'), KeyEvent::ctrl('U')]);
-    for keys in [KeyEvent::ctrl('_').into(), undo] {
+    // Stopped, it would leave the shell the terminal of [`Restored`].
+    for keys in [KeyEvent::ctrl('_').into(), undo, KeyEvent::ctrl('Z').into()] {
         editor.bind_sequence(keys, Cmd::Noop);
     }
     let prompt = format!("? {title} ");
@@ -317,10 +318,7 @@ extern "C" fn restore(signal: libc::c_int) {
     // SAFETY: async-signal-safe calls alone; `before` is never freed. The signal raised is
     // held until this returns, then ends the process as it would have.
     unsafe {
-        // In the background, after Ctrl+Z, the terminal is the shell's, and this would stop.
-        // There is no background (-1) on a terminal that is not the session's.
-        let front = libc::tcgetpgrp(libc::STDIN_FILENO);
-        if !before.is_null() && [-1, libc::getpgrp()].contains(&front) {
+        if !before.is_null() {
             libc::write(libc::STDERR_FILENO, LEAVE.as_ptr().cast(), LEAVE.len());
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, before);
         }

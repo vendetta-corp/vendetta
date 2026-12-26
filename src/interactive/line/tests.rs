@@ -19,8 +19,6 @@ fn asks() {
         return;
     };
     println!("PID {}", std::process::id());
-    // Of the test's threads this one takes the signals, as in `vendetta`, which has no other.
-    signals(libc::SIG_UNBLOCK);
     let before = settings(std::io::stdin());
     if std::env::var_os("LIST").is_some() {
         let rows = vec!["alpha".to_owned(), "beta".to_owned()];
@@ -44,17 +42,6 @@ fn asks() {
             let rows = vec!["alpha".to_owned(), "beta".to_owned()];
             super::super::pick("Last list", rows, 0, "").unwrap();
         }
-    }
-}
-
-/// Blocks or unblocks, in this thread, the signal that ends a prompt.
-fn signals(how: libc::c_int) {
-    // SAFETY: async-signal-safe calls on a set of its own.
-    unsafe {
-        let mut set = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGTERM);
-        libc::pthread_sigmask(how, &set, std::ptr::null_mut());
     }
 }
 
@@ -117,23 +104,11 @@ impl Terminal {
         rustix::termios::tcsetwinsize(&slave, size).unwrap();
         let stdout = tempfile::NamedTempFile::new().unwrap();
         let (_, name) = concat!(module_path!(), "::asks").split_once("::").unwrap();
-        // Under a shell, as the owner's: the terminal outlives what it runs. One with job
-        // control, which also takes its terminal's settings back, is told by a line typed to end
-        // the job that was stopped.
-        let (shell, flag, script) = match set.iter().any(|(name, _)| *name == "JOB") {
-            true => (
-                "bash",
-                "-ic",
-                "\"$@\"; echo \"left $?\" >&2; read -r _; \
-                 kill %1; kill -CONT %1; wait %1; echo \"ended $?\" >&2; read -r _",
-            ),
-            false => ("sh", "-c", "\"$@\"; echo \"ended $?\" >&2; read -r _"),
-        };
+        // Under a shell, as the owner's: the terminal outlives what it runs.
         let other = set.iter().any(|(name, _)| *name == "OTHER");
-        let mut command = Command::new(shell);
+        let mut command = Command::new("sh");
         command
-            .args((shell == "bash").then_some("--norc"))
-            .args([flag, script, "sh"])
+            .args(["-c", "\"$@\"; echo \"ended $?\" >&2; read -r _", "sh"])
             .arg(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture", "--test-threads=1"])
             .env_remove("TERM_PROGRAM")
@@ -151,7 +126,6 @@ impl Terminal {
         unsafe {
             command.pre_exec(move || {
                 libc::setsid();
-                signals(libc::SIG_BLOCK);
                 if other {
                     // The shell leads no session, or it would take the terminal for its own.
                     let shell = libc::fork();
@@ -353,15 +327,17 @@ fn nothing_that_comes_with_a_byte_that_is_no_text_answers() {
 }
 
 #[test]
-fn a_stopped_prompt_ends_at_the_first_signal() {
-    let mut terminal = Terminal::new("one", 80, 24, &[("JOB", "1")]);
-    let before = settings(&terminal.slave);
+fn ctrl_z_does_nothing() {
+    let mut terminal = Terminal::new("one", 80, 24, &[]);
     terminal.until_asked(1);
     terminal.send("\x1a");
-    terminal.until_shown("left ");
-    assert_eq!(settings(&terminal.slave), before);
-    terminal.send("\n");
-    terminal.until_shown(&format!("ended {}", 128 + libc::SIGTERM));
+    terminal.until_read();
+    terminal.send("!\r");
+    terminal.until_asked(2);
+    assert_eq!(terminal.answers(), [r#"Some("one!")"#]);
+    // A stop would have drawn the line anew, on a terminal set again for pastes.
+    let drawn = String::from_utf8_lossy(&terminal.drawn);
+    assert_eq!(drawn.matches("\x1b[?2004h").count(), 2, "{drawn:?}");
 }
 
 #[test]
