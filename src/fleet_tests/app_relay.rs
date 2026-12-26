@@ -5,15 +5,18 @@ use super::app_delete::BRIDGE;
 use super::*;
 use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
-/// The worker `client` is relayed to: its own agents come under plain keys.
+/// The worker `client` is relayed to: its own agents come without its label,
+/// every agent's key with its computer.
 fn relayed_to(client: &Client, workers: &[(&str, &str)]) -> Option<String> {
     let listed = client
         .call_timeout("list_agents", json!({}), Duration::from_secs(15))
         .ok()?;
-    let own = listed["agents"]
-        .as_array()?
-        .iter()
-        .find(|agent| agent["worker"].is_null())?["title"]
+    let agents = listed["agents"].as_array()?;
+    for agent in agents {
+        let key = agent["conversation_key"].as_str().unwrap();
+        assert!(vendetta_protocol::worker_identity(key).is_some(), "{key}");
+    }
+    let own = agents.iter().find(|agent| agent["worker"].is_null())?["title"]
         .as_str()?
         .to_owned();
     workers
@@ -74,7 +77,7 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
     let _entered = plugin.enter();
     let heartbeat = Heartbeat::new("a relayed plugin", Duration::from_secs(60));
     let mut kept = Kept::start(socket, "app", |_| Ok(())).unwrap();
-    let mut on = |name: &str| {
+    let on = |kept: &mut Kept, name: &str| {
         wait(
             || format!("the plugin is relayed to {name}"),
             || {
@@ -85,20 +88,21 @@ fn a_worker_whose_link_drops_flaps_or_hangs_ends_no_plugin_of_the_coordinators()
             },
         );
     };
-    on("a");
-    // Dropped, then back: a connection made while it is away stays with B, one made
-    // with A linked again goes to A.
+    on(&mut kept, "a");
+    // Dropped, then back: a connection made while it is away stays with B, and one
+    // made with A linked again goes to B too, as all of a plugin's do.
     for _ in 0..2 {
         coordinator.cut();
-        on("b");
+        on(&mut kept, "b");
         coordinator.restore();
         a.0.linked_to(&coordinator.world, "a");
-        on("b");
+        on(&mut kept, "b");
         let fresh = Client::connect(&scratch.path().join("app.sock"), "app").unwrap();
-        wait(
-            || "a new connection goes to the Master's worker".into(),
-            || (relayed_to(&fresh, &workers).as_deref() == Some("a")).then_some(()),
-        );
+        assert_eq!(relayed_to(&fresh, &workers).as_deref(), Some("b"));
+        // Once none is open, the next goes to the Master's worker again.
+        drop(fresh);
+        kept.client().close();
+        on(&mut kept, "a");
     }
     // Hung with its link open, it holds up a new connection no longer than one hello.
     coordinator.hold(true);

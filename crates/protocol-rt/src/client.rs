@@ -675,10 +675,12 @@ mod tests {
 
     #[test]
     fn a_call_asked_again_ends_at_its_own_timeout() {
+        // The steps between them are what a timeout begun again would add.
+        const ASKED: u32 = 7;
+        let timeout = Duration::from_millis(1800);
         let (_directory, path, server) = serve(|reader, writer| {
-            let began = Instant::now();
             let error = Some("worker_starting: x".to_owned());
-            while began.elapsed() < Duration::from_millis(700) {
+            for _ in 0..ASKED {
                 let (id, _) = request(reader);
                 let (result, error) = (None, error.clone());
                 write_frame(writer, &Frame::Response { id, result, error }).unwrap();
@@ -689,10 +691,10 @@ mod tests {
         let client = Client::connect(&path, "test").unwrap();
         let began = Instant::now();
         let error = client
-            .call_timeout("secret_policy", json!({}), Duration::from_secs(1))
+            .call_timeout("secret_policy", json!({}), timeout)
             .unwrap_err();
         assert!(uncertain(&error), "{error:#}");
-        assert!(began.elapsed() < Duration::from_millis(1600));
+        assert!(began.elapsed() < timeout + Duration::from_millis(100) * ASKED);
         drop(client);
         server.join().unwrap();
     }

@@ -537,7 +537,9 @@ def closed(directory, streams, *flags):
         during = held(locks)
         (folder / 'go').write_text('\n')
         assert process.wait(timeout=PATIENCE) == 200, (case, process.returncode)
-        assert during == ({'integration', 'integration-slot1'} if flags else {'gate1'}), (case, during)
+        # On macOS's paths the gate's checks take the build slots.
+        gate = 'gate1' if procs.PROCFS and not EXTRA else 'slot1'
+        assert during == ({'integration', 'integration-slot1'} if flags else {gate}), (case, during)
         freed(locks)
         assert not procs.alive(int((folder / 'left').read_text())), case
 
@@ -591,8 +593,34 @@ def ended():
     assert child.returncode is None and child.wait() == 0 and not procs.alive(child.pid)
 
 
+def becoming():
+    """A process in the middle of an exec shows no mark: the reaper looks again."""
+    if procs.PROCFS:
+        # Runs itself again and again.
+        script = 'N=$((${N:-0}+1)); export N; [ $N -gt 1000 ] || exec sh -c "$0" "$0"'
+        with Started(['sh', '-c', script, script], env={**os.environ, reaper.RUN: 'becoming'}) as process:
+            while procs.alive(process.pid):
+                try:
+                    seen = procs.environ(process.pid)
+                except OSError:
+                    break
+                assert seen is None or f'{reaper.RUN}=becoming'.encode() in seen.split(b'\0') or not procs.alive(process.pid), seen
+    # The other pass runs beside this one.
+    token = f'became-{os.getpid()}'
+    child = subprocess.Popen([PYTHON, '-c', STAY], env={**os.environ, reaper.RUN: token})
+    looks, look = [], reaper._marked
+    reaper._marked = lambda *mark: (looks.append(mark), ({}, True) if len(looks) == 1 else look(*mark))[1]
+    try:
+        assert set(reaper.kill_marked(reaper.RUN, token)) == {child.pid} and not procs.alive(child.pid), looks
+    finally:
+        reaper._marked = look
+        child.kill()
+        child.wait()
+
+
 def checks():
     ended()
+    becoming()
     with tempfile.TemporaryDirectory(prefix='vt-real-') as directory:
         real = Path(directory) / 'runtime'
         locks = Path(directory) / 'locks'

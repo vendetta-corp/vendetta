@@ -4,11 +4,7 @@ Where Rust build time goes and the rules that keep it down. The gate's own costs
 
 ## Where time goes
 
-- An edit in `protocol` or `app-wire` rebuilds ~58 dependent crates (13-23 s per profile, against
-  ~2-6 s for a layer or plugin), in each of several profiles: keep churn in those crates low.
-- The cold critical path is `app-wire` → `protocol` → `harness` → `base` → `agents` → `people` →
-  `projects` → `coordinator` → `vendetta`. `protocol`'s cost is its front end: serde and
-  JsonSchema derives.
+- An edit in `protocol` or `app-wire` rebuilds most other crates, in each of several profiles: keep churn in those crates low.
 - Macro expansion is not incremental; heavy macros (`anyhow::ensure!`, `json!`, derives) cost
   every rebuild of a large crate.
 
@@ -22,8 +18,7 @@ Where Rust build time goes and the rules that keep it down. The gate's own costs
 - `protocol` does not depend on `kit`; shared wire types (`live`, `ui`, `names`) live in `app-wire`.
 - Layers are crates: `vendetta-base` < `-agents` < `-people` < `-projects` < `-coordinator` < the
   binary (`crates/NAME/src`, modules keeping their paths). Code names another layer's items by its
-  crate (`vendetta_agents::agents::relay`), with no crate-root aliases or re-exports. The bottom
-  layer is `base` (`core` clashes with Rust's).
+  crate (`vendetta_agents::agents::relay`), with no crate-root aliases or re-exports.
 - What a layer asks of the ones above is a trait it names (`agents::above`, `people::above`),
   answered by `vendetta-projects` and registered from `main` (`projects::above::install`). One handle
   trait per layer, installed by `control::methods::install_handles`. A unit test that opens a handle

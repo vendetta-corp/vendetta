@@ -307,6 +307,125 @@ fn another_workers_chat_takes_input_on_a_worker() {
     }
 }
 
+/// A chat whose saved key names no computer, in the coordinator's app: the
+/// worker its calls reach has a copy of the conversation, and no button may
+/// name it there.
+#[test]
+fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("control.sock");
+    let key = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a");
+    let copy = json!({"id": "agent-1", "conversation_key": key, "state": "idle",
+                      "process_key": "process-1"});
+    let calls = fake_control(path.clone(), move |method, _| {
+        Some(Ok(match method {
+            "list_agents" => json!({"agents": [copy]}),
+            _ => json!({}),
+        }))
+    });
+    let fixture = fixture_of(Some(path.to_str().unwrap()), IDLE, true);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("✓ held", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics": [{"conversation_key": key,
+                           "destination": {"channel": "app", "thread": topic}}]})
+        .to_string(),
+    )
+    .unwrap();
+    fixture.hub.lock().set_workers(vec![wire::WorkerAddress {
+        id: VM.into(),
+        name: "vm".into(),
+        state: wire::WorkerState::Unreachable,
+        url: None,
+        os: String::new(),
+        icon: None,
+        run: None,
+    }]);
+    let (mut socket, _, _) = pair(&fixture);
+    let of_chat = |mut args: Value| {
+        args["topic"] = json!(topic);
+        args
+    };
+    let mut asked = vec![
+        ("notes", "people", of_chat(json!({}))),
+        (
+            "notes",
+            "add",
+            of_chat(json!({"text": "hi", "mentions": []})),
+        ),
+        (
+            "agents",
+            "assign",
+            json!({"manager": topic, "members": [topic]}),
+        ),
+        ("agents", "release", json!({"topics": [topic]})),
+        ("agents", "reorder", json!({"topics": [topic]})),
+        (
+            "agents",
+            "create",
+            json!({"placement": "terminal", "project": "p", "in_team": topic}),
+        ),
+    ];
+    for (action, args) in [
+        ("stop", json!({})),
+        ("force_stop", json!({})),
+        ("interrupt", json!({})),
+        ("restart", json!({})),
+        ("delete", json!({})),
+        ("rename", json!({"name": "x"})),
+        ("mute", json!({"muted": true})),
+        ("pin", json!({"pinned": true})),
+        ("keep", json!({"kept": true})),
+        ("ephemeral", json!({"ephemeral": true})),
+        ("managers", json!({"managers": []})),
+        ("info", json!({})),
+        ("commands", json!({})),
+        ("set_choice", json!({"model": "m"})),
+        ("team_choices", json!({})),
+        (
+            "set_team_choice",
+            json!({"provider": "claude", "model": "m"}),
+        ),
+        ("set_team_updates", json!({"on": true})),
+    ] {
+        asked.push(("agents", action, of_chat(args)));
+    }
+    // As `history` lists one, by its key.
+    for (action, args) in [
+        ("delete", json!({})),
+        ("rename", json!({"name": "x"})),
+        ("keep", json!({"kept": true})),
+        ("ephemeral", json!({"ephemeral": true})),
+    ] {
+        let mut args = args;
+        args["conversation_key"] = json!(key);
+        asked.push(("agents", action, args));
+    }
+    for (number, (kind, action, args)) in asked.into_iter().enumerate() {
+        write(
+            &mut socket,
+            json!({"type": kind, "request": number.to_string(), "action": action, "args": args}),
+        );
+        let result = format!("{kind}_result");
+        let refused = loop {
+            let frame = next(&mut socket);
+            if frame["type"] == "error" || frame["type"] == result.as_str() {
+                break frame;
+            }
+        };
+        assert_ne!(refused["ok"], true, "{action}: {refused}");
+        let said = refused.to_string();
+        let sentence = action == "reorder" || said.contains("vm can't be asked");
+        assert!(sentence, "{action}: {refused}");
+    }
+    let calls = calls.lock().unwrap();
+    let named = calls.iter().filter(|(method, params)| {
+        params.to_string().contains("session-a") || method == "close_agent"
+    });
+    assert_eq!(named.collect::<Vec<_>>(), Vec::<&(String, Value)>::new());
+}
+
 /// An agent of a worker out of reach runs on: what would stop, interrupt, or
 /// restart it says that worker can't be reached, whether the listings lack
 /// the agent already or its link ends as the call goes out.

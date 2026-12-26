@@ -193,7 +193,7 @@ impl Router {
             && !topic.closed
             && !topic.superseded
             && !self.deletion_asked(index)
-            && !self.deletion_names(&agent.conversation_key, None)
+            && !self.deletion_names(&agent.conversation_key)
             && !self
                 .state
                 .topics
@@ -322,13 +322,6 @@ impl Router {
             return Ok(());
         }
         let requests = self.deletions()?;
-        if requests
-            .iter()
-            .any(|request| vendetta_protocol::worker_identity(&request.conversation_key).is_some())
-        {
-            // Which of the agents listed plainly it names.
-            self.learn_fleet();
-        }
         // Requests that only wait for an exit or exit proof resume on events.
         let mut settled = true;
         self.local_deletions = withheld(&requests);
@@ -360,7 +353,7 @@ impl Router {
             }
             let agents = self.discover()?;
             if request.state == DeletionState::Prepared {
-                if agents.iter().any(|agent| self.names(&request, agent)) {
+                if agents.iter().any(|agent| names(&request, agent)) {
                     continue;
                 }
                 let recovered = self
@@ -379,7 +372,7 @@ impl Router {
             if !blocked
                 || agents
                     .iter()
-                    .any(|agent| self.same_key(&agent.process_key, None, &request.process_key))
+                    .any(|agent| agent.process_key == request.process_key)
             {
                 settled = false;
             }
@@ -388,9 +381,8 @@ impl Router {
                 .iter()
                 .map(|reference| {
                     self.state.topics.iter().position(|topic| {
-                        let own = topic.worker.as_deref();
-                        self.same_key(&topic.conversation_key, own, &request.conversation_key)
-                            && self.same_key(&topic.process_key, own, &request.process_key)
+                        topic.conversation_key == request.conversation_key
+                            && topic.process_key == request.process_key
                             && topic.provider == request.provider
                             && topic.destination.as_ref() == Some(&reference.destination)
                             && topic.pending.is_none()
@@ -404,7 +396,7 @@ impl Router {
                     .deletions()?
                     .iter()
                     .any(|current| current.id == request.id && current.process_exited);
-            let safe = exited && !agents.iter().any(|agent| self.names(&request, agent));
+            let safe = exited && !agents.iter().any(|agent| names(&request, agent));
             let Some(indices) = indices.filter(|_| safe) else {
                 if !blocked {
                     self.transition_deletion(
@@ -437,29 +429,14 @@ impl Router {
         Ok(())
     }
 
-    /// Whether `key`, bound on fleet worker `worker` when it names none, is
-    /// `asked`, in whichever form either has.
-    fn same_key(&self, key: &str, worker: Option<&str>, asked: &str) -> bool {
-        let here = self.fleet_id.as_deref();
-        key == asked || topics::fleet_form(key, worker.or(here)) == topics::fleet_form(asked, here)
-    }
-
     /// Whether a deletion of topic `index`'s conversation was asked for elsewhere.
     pub(super) fn deletion_asked(&self, index: usize) -> bool {
-        let topic = &self.state.topics[index];
-        self.deletion_names(&topic.conversation_key, topic.worker.as_deref())
+        self.deletion_names(&self.state.topics[index].conversation_key)
     }
 
-    /// Whether such a deletion names `key`, bound on fleet worker `worker`.
-    pub(super) fn deletion_names(&self, key: &str, worker: Option<&str>) -> bool {
-        let mut asked = self.local_deletions.iter();
-        asked.any(|asked| self.same_key(key, worker, asked))
-    }
-
-    /// Whether `agent` runs what `request` deletes.
-    fn names(&self, request: &Deletion, agent: &Agent) -> bool {
-        self.same_key(&agent.conversation_key, None, &request.conversation_key)
-            || self.same_key(&agent.process_key, None, &request.process_key)
+    /// Whether such a deletion names `key`.
+    pub(super) fn deletion_names(&self, key: &str) -> bool {
+        self.local_deletions.contains(key)
     }
 
     pub(super) fn confirm_delete(&mut self, index: usize, sequence: i64) -> Result<()> {
@@ -705,10 +682,13 @@ impl Router {
                 Some(_) => return Ok(Ok(None)),
                 None => {}
             }
-            if self.elsewhere(index) {
-                return Ok(Err(format!(
-                    "Which worker the agent runs on can't be checked now, so it was not ended. Send {again} again shortly."
-                )));
+            if self.unnamed(index) {
+                // Every computer that could have it said it is gone.
+                if self.ended_already(&key).is_some() {
+                    return Ok(Ok(None));
+                }
+                let sentence = self.unnamed_sentence();
+                return Ok(Err(format!("The agent was not ended. {sentence}.")));
             }
             let history = self.call("list_history", json!({"conversation_key": key}))?;
             let recorded = history["entries"].as_array().is_some_and(|entries| {
@@ -1043,4 +1023,9 @@ pub(super) fn withheld(requests: &[Deletion]) -> std::collections::HashSet<Strin
         .filter(|request| !(request.state == DeletionState::Deleted && request.process_exited))
         .map(|request| request.conversation_key.clone())
         .collect()
+}
+
+/// Whether `agent` runs what `request` deletes.
+fn names(request: &Deletion, agent: &Agent) -> bool {
+    agent.conversation_key == request.conversation_key || agent.process_key == request.process_key
 }

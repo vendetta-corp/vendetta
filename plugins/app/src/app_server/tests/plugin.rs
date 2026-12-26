@@ -205,6 +205,7 @@ impl Plugin {
             apns,
             web_push: Default::default(),
             web: Some(web),
+            web_address: None,
         };
         let options = Options {
             directory: state.clone(),
@@ -217,6 +218,7 @@ impl Plugin {
             has_master: false,
             idle: IDLE,
             watch_worker: true,
+            coordinator: false,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
         let transport_hub = hub.clone();

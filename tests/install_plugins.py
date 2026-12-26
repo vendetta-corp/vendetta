@@ -92,7 +92,8 @@ def resolve():
     assert out.stdout.strip() == "speech,dictation", out.stdout
     out = sh('resolve_plugins "$1" "$2"', GROUPS, "telegrm", success=False)
     assert "No plugin telegrm" in out.stderr, out.stderr
-    assert sh('resolve_plugins "$1" ""', GROUPS).stdout.strip() == ""
+    for nothing in ("", "none", ","):
+        assert sh('resolve_plugins "$1" "$2"', GROUPS, nothing).stdout.strip() == "", nothing
 
 
 def entries():
@@ -113,6 +114,8 @@ def removal_and_record():
         root = Path(temporary)
         bin_dir, data = root / "bin", root / "data"
         bin_dir.mkdir()
+        # The core alone, under the installer's own `set -u`.
+        assert sh('set -euo pipefail; present_plugins "$1" "$2"', GROUPS, bin_dir).stdout.strip() == ""
         for name in ("vendetta", "vendetta-telegram", "vendetta-discord", "vendetta-app"):
             (bin_dir / name).write_text("")
         (data / "vendetta/web").mkdir(parents=True)

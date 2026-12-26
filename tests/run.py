@@ -1053,9 +1053,9 @@ def missing_program(entry):
 
 
 # The jobs of .github/workflows/{ci,nightly}.yml, a group or two each.
-GROUPS = ('lint', 'rust', 'web', 'kit', 'vm', 'containers', 'desktop', 'other')
+GROUPS = ('lint', 'rust', 'web', 'e2e', 'kit', 'vm', 'containers', 'desktop', 'other')
 # Into how many jobs nightly.yml splits all of a group's checks: a change's few go into fewer.
-SHARDS = {'other': 4, 'web': 2, 'vm': 2}
+SHARDS = {'other': 4, 'vm': 2}
 
 
 def jobs(selected, config):
@@ -1105,7 +1105,8 @@ def plan(file, paths, config, selected, chosen, tier):
 
 
 def group(entry, tier='gate'):
-    """The job a check runs in: rustfmt and clippy, the other Rust checks, the web's and website's (and
+    """The job a check runs in: rustfmt and clippy, the other Rust checks, the web's and website's but
+    the web e2e, which take a job for each of their parts, and what needs the worker's build (and
     the kit's Swift bindings: the web job caches the kit's dependencies), the iPhone packages' tests (in
     nightly with the rest), the VMs (KVM), the containers
     (the sandbox image, rootless Podman), the desktop (Kitty), or the rest."""
@@ -1114,8 +1115,9 @@ def group(entry, tier='gate'):
         return 'lint'
     if run.startswith(('cargo ', 'tests/rust-tests', 'swift ')):
         return 'rust'
-    if run.startswith(('cd web', 'cd website', 'bun ', 'node ', 'ios/scripts/kit.sh ')) and not run.startswith('node tests/'):
-        return 'web'
+    if run.startswith(('cd web', 'cd website', 'bun ', 'node ', 'ios/scripts/kit.sh ')) and not run.startswith('node tests/') \
+            and 'itest' not in entry.get('before', []):
+        return 'e2e' if 'bun run e2e' in run else 'web'
     if run == 'ios/scripts/kit-test.sh' and tier != 'nightly':
         return 'kit'
     if entry.get('exclusive') == 'kvm' or '/dev/kvm' in entry.get('needs', ''):

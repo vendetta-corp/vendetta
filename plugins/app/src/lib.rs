@@ -13,6 +13,7 @@ mod app_web;
 mod live_activity;
 mod media_store;
 mod narration;
+mod origin;
 mod page_marks;
 #[cfg(test)]
 mod router_tests;
@@ -47,6 +48,12 @@ pub struct Settings {
     /// Web Push to browsers that subscribe from their Settings.
     #[serde(default)]
     pub web_push: web_push::WebPushSettings,
+    /// The `https://` address of the web app when it is served apart from this
+    /// endpoint. Its page may use this endpoint, beside the endpoint's own page and
+    /// its coordinator's; browsers' pages from anywhere else are refused.
+    #[serde(default)]
+    #[schemars(with = "String", extend("x-shared" = true))]
+    pub web_address: Option<String>,
     /// The built web client's folder, served on the same port. Without it, the
     /// default install location is served when it holds a built client.
     #[schemars(extend("default" = "~/.local/share/vendetta/web"))]
@@ -141,6 +148,7 @@ pub struct AppSettings {
     pub apns: Option<apns::ApnsSettings>,
     pub web_push: web_push::WebPushSettings,
     pub web: Option<std::path::PathBuf>,
+    pub web_address: Option<String>,
 }
 
 fn app_listen() -> std::net::SocketAddr {
@@ -155,6 +163,7 @@ impl Settings {
             apns: self.apns.clone(),
             web_push: self.web_push.clone(),
             web: self.web.clone(),
+            web_address: self.web_address.clone(),
         }
     }
 
@@ -203,6 +212,9 @@ pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Resu
             && !settings.public_url.contains(char::is_whitespace),
         "plugins.app.public_url must be a wss:// URL"
     );
+    if let Some(web_address) = &settings.web_address {
+        origin::validate(web_address)?;
+    }
     if let Some(apns) = &settings.apns {
         apns::validate(apns)?;
     }
@@ -263,6 +275,7 @@ pub fn start(
         has_master: master.on(),
         idle: app_server::IDLE,
         watch_worker: true,
+        coordinator: app_server::coordinator::own_app(),
     });
     // References that open nowhere else link to the web client there.
     let public_url = Some(settings.public_url.clone());

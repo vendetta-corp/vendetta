@@ -49,7 +49,8 @@ impl Router {
             let shared = agent.shared.is_some();
             let movable = key != vendetta_protocol::CHATS
                 && if shared {
-                    sandbox_of(&agent.conversation_key).is_some_and(|(person, _)| person.is_some())
+                    sandbox_of(&agent.conversation_key)
+                        .is_some_and(|(_, person, _)| person.is_some())
                 } else {
                     !agent.project_id.is_empty()
                 };
@@ -138,7 +139,7 @@ impl Router {
                 };
                 moving.entry(into).or_default().push((index, agent));
             }
-            let mut groups_of: BTreeMap<(Option<&str>, &str), BTreeSet<&str>> = BTreeMap::new();
+            let mut groups_of: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
             for (into, chats) in &moving {
                 for (_, agent) in chats {
                     if let Some(sandbox) = sandbox_of(&agent.conversation_key) {
@@ -247,14 +248,13 @@ fn followers(
         .collect()
 }
 
-/// The sandbox a key is one of, and its sharer for another person's.
-fn sandbox_of(key: &str) -> Option<(Option<&str>, &str)> {
-    match vendetta_protocol::peer_identity(key) {
-        Some((person, inner)) => {
-            vendetta_protocol::sandbox_identity(inner).map(|(sandbox, _)| (Some(person), sandbox))
-        }
-        None => vendetta_protocol::sandbox_identity(key).map(|(sandbox, _)| (None, sandbox)),
-    }
+/// The sandbox a key is one of, with its worker, and its sharer for another person's.
+fn sandbox_of(key: &str) -> Option<(Option<&str>, Option<&str>, &str)> {
+    let (worker, own) = vendetta_protocol::worker_identity(key)
+        .map_or((None, key), |(worker, own)| (Some(worker), own));
+    let (person, own) = vendetta_protocol::peer_identity(own)
+        .map_or((None, own), |(person, inner)| (Some(person), inner));
+    vendetta_protocol::sandbox_identity(own).map(|(sandbox, _)| (worker, person, sandbox))
 }
 
 /// Every destination (an object with a `channel`) in group `from`, of one of

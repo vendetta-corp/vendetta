@@ -255,6 +255,10 @@ impl Router {
             }
             if let Err(error) = self.interrupt(index, update.sequence, &current) {
                 let Some(why) = error.downcast_ref().copied() else {
+                    // Whether it was interrupted is said as for any lost answer.
+                    if let Some(dropped) = dropped {
+                        let _ = self.notice(&update.destination, &dropped);
+                    }
                     return Err(error);
                 };
                 let dropped = dropped.map_or(String::new(), |dropped| format!(" {dropped}"));
