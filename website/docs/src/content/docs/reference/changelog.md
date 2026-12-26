@@ -10,6 +10,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 ## Latest changes
 
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.
+- [`vendetta coordinator rollout`](/running/coordinator/#update-every-host) leaves out the [hosts you made](/running/hosts/) and names them. With one in the fleet, every rollout failed and went back. Once it is done, update each with `vendetta host update NAME`.
 
 ## 0.3.0
 

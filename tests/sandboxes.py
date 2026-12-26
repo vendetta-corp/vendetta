@@ -9,10 +9,10 @@ image's environment and git config, instructions read-only, the link through the
 runtime with its image current, the runtime's stats, an agent on the image's Claude,
 root's programs and a reporter agents cannot write to, the memory limit, no host
 loopback port reachable, Ctrl+P through the attach pane's runtime, recreate checking
-the image first, refresh, and remove --purge. Everything it creates is removed by
-exact name; nothing is pruned. What sandboxes do with their link (agents, teams,
-schedules, history, project files, proxies) is tests/sandbox_logic.py's, on the fake
-provisioner.
+the image first, refresh, remove --purge, and the image of the proxy's token mode.
+Everything it creates is removed by exact name; nothing is pruned. What sandboxes do
+with their link (agents, teams, schedules, history, project files, proxies) is
+tests/sandbox_logic.py's, on the fake provisioner.
 
 With --people (Podman), two people instead, added by the real `vendetta people
 add` under the test's account (tests/people.py), each with a sandbox of the same
@@ -440,6 +440,12 @@ print(",".join(reached))
         assert not clone.exists() and run([runtime, 'volume', 'inspect', f'{container}-claude'],
                                           check=False).returncode != 0
         print('PASS remove --purge keeps unfetched work unless forced, then removes it all')
+
+        # Token mode's image: its check lets Claude send no credential but that mode's placeholder.
+        config.write_text(config.read_text().replace('[sandboxes]\n', '[sandboxes]\nclaude_proxy = "token"\n'))
+        built = run([*cli, 'image', 'build'], env=env, timeout=900)
+        assert "Checked the Claude proxy's token mode" in built.stdout, built.stdout[-2000:]
+        print('PASS an image for the Claude proxy\'s token mode builds, and its Claude answers through it')
     finally:
         model.terminate()
         model.wait()
@@ -447,7 +453,8 @@ print(",".join(reached))
         for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
             run([runtime, 'volume', 'rm', volume], check=False)
         if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+            for made in (tag, f'{tag}-token'):
+                run([runtime, 'image', 'rm', made], check=False)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
