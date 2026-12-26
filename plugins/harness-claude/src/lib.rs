@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    Background, Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
@@ -515,6 +515,10 @@ impl Plugin for Claude {
 
     fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
         ended_task(value)
+    }
+
+    fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+        background(value)
     }
 
     fn is_final_record(&self, value: &Value) -> bool {
@@ -1067,9 +1071,56 @@ fn task_notification(value: &Value) -> Option<Option<String>> {
     )
 }
 
+/// The background work a call asks for, or its result says was started.
+fn background(value: &Value) -> Vec<Background<'_>> {
+    if !root(value) {
+        return Vec::new();
+    }
+    if value["type"] != "user" || result_ids(value).is_empty() {
+        return calls(value)
+            .into_iter()
+            .filter(|(_, _, input)| input["run_in_background"] == true)
+            .filter_map(|(id, _, _)| id.map(Background::Asked))
+            .collect();
+    }
+    let result = &value["toolUseResult"];
+    let status = result["status"].as_str().unwrap_or_default();
+    let launched = status.ends_with("_launched") || result["isAsync"] == true;
+    let id = [
+        &result["backgroundTaskId"],
+        &result["resumedAgentId"],
+        &result["revivedAgentId"],
+        &result["subscription"]["taskId"],
+    ]
+    .into_iter()
+    // Claude's todo list calls its entries tasks too.
+    .chain(
+        (launched || !result["persistent"].is_null() || !result["timeoutMs"].is_null())
+            .then_some(&result["taskId"]),
+    )
+    .chain(launched.then_some(&result["agentId"]))
+    .find_map(Value::as_str);
+    let failed = || {
+        let blocks = value["message"]["content"].as_array();
+        blocks.is_some_and(|blocks| blocks.iter().any(|block| block["is_error"] == true))
+    };
+    match id {
+        Some(id) => vec![Background::Started(id)],
+        // A teammate among them, whose end is told otherwise.
+        None if launched || status.ends_with("_spawned") => vec![Background::Unknown],
+        None if status == "completed" || failed() => vec![Background::Nothing],
+        None => Vec::new(),
+    }
+}
+
 /// The background task whose end Claude is told of, between turns or, as an
-/// attachment, within one. A monitor's events have no status.
+/// attachment, within one, or that it stopped. A monitor's events have no
+/// status, nor has its time running out.
 fn ended_task(value: &Value) -> Option<&str> {
+    let stopped = &value["toolUseResult"];
+    if root(value) && value["type"] == "user" && stopped["task_type"].is_string() {
+        return stopped["task_id"].as_str();
+    }
     let text = if root(value) && value["type"] == "attachment" {
         &value["attachment"]["prompt"]
     } else {
@@ -1083,11 +1134,13 @@ fn ended_task(value: &Value) -> Option<&str> {
         let (_, rest) = body.split_once(&format!("<{tag}>"))?;
         Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
     };
-    matches!(
-        within("status")?,
-        "completed" | "failed" | "killed" | "stopped"
-    )
-    .then(|| within("task-id"))?
+    let ended = match within("status") {
+        Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
+        None => within("event").is_some_and(|event| {
+            event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
+        }),
+    };
+    ended.then(|| within("task-id"))?
 }
 
 fn reminder_content(value: &Value) -> Option<&Value> {

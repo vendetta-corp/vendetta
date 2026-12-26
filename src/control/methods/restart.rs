@@ -266,7 +266,7 @@ impl Control {
 
     /// Whether an agent whose bridge no longer says what it does has nothing
     /// open: its transcript's newest turn ended a while ago, and before it all
-    /// background work its bridge last named, no shell of it runs, and its
+    /// background work its bridge last named or it shows started since, no shell of it runs, and its
     /// terminal shows its prompt, empty, which a turn's question, an approval,
     /// and any other dialog cover.
     fn settled_unseen(&self, pane: Option<&Pane>, agent: &Agent, start: &str) -> bool {
@@ -288,6 +288,7 @@ impl Control {
             &agent.session_id,
             hint.as_deref(),
             work,
+            vendetta_protocol_rt::process::started_ms(start),
         );
         !agent.question_pending
             && ended.ok().flatten().is_some_and(|at| {

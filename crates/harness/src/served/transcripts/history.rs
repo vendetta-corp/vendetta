@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use super::progress::agent_text;
 use super::scan::{attach_images, continued, links_continued, sent_back_maybe};
 use super::{complete_end, stamp};
 use crate::wire::{HistoryContent, HistoryEntry};
-use crate::{HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
+use crate::{Background, HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
 
 const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
 /// How far back a page before a time is looked for.
@@ -80,7 +80,7 @@ fn history_within(
             blob_root: blob_root.as_deref(),
             started_ms,
             before_ms,
-            work: &[],
+            work: None,
         };
         (entries, _) = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
@@ -116,12 +116,14 @@ fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option
 
 /// When a transcript was last written, if its newest turn is over by it: ended,
 /// with nothing given to the agent since that it goes on with, and all of `work`
-/// ended before that. `None` with no turn, or one whose end the newest part of the file does not show.
+/// and of what the process started at `started_ms` runs in the background ended
+/// before that. `None` with no turn, or one whose end the newest part of the file does not show.
 pub(crate) fn turn_over(
     provider: &Kit,
     session_id: &str,
     hint: Option<&Path>,
     work: &[String],
+    started_ms: Option<i64>,
 ) -> Result<Option<i64>> {
     if !provider.capabilities.transcripts || session_id.is_empty() {
         return Ok(None);
@@ -136,20 +138,28 @@ pub(crate) fn turn_over(
         // A record is being written.
         return Ok(None);
     }
-    let window = Window {
-        start: end.saturating_sub(HISTORY_SCAN_BYTES[0]),
-        end,
-        blob_root: blob_root.as_deref(),
-        started_ms: None,
-        before_ms: None,
-        work,
-    };
     let content = HistoryContent {
         responses: false,
         reasoning: false,
         hidden: true,
     };
-    let (_, over) = scan_history(&mut file, provider, session_id, window, 1, content)?;
+    let mut over = None;
+    // What says it is over is asked further back too, for work started there.
+    for bytes in HISTORY_SCAN_BYTES {
+        let window = Window {
+            start: end.saturating_sub(bytes),
+            end,
+            blob_root: blob_root.as_deref(),
+            started_ms,
+            before_ms: None,
+            work: Some(work),
+        };
+        let start = window.start;
+        (_, over) = scan_history(&mut file, provider, session_id, window, 1, content)?;
+        if over.is_none() || start == 0 {
+            break;
+        }
+    }
     Ok(over)
 }
 
@@ -209,8 +219,85 @@ struct Window<'a> {
     started_ms: Option<i64>,
     /// Nothing recorded after it is read.
     before_ms: Option<i64>,
-    /// The background work that keeps its turn from being over until it ended.
-    work: &'a [String],
+    /// The background work that keeps its turn from being over until it ended, besides what
+    /// the records say was started. `None` where that isn't asked.
+    work: Option<&'a [String]>,
+}
+
+/// The background work of a scan, by its ids.
+struct Work<'a> {
+    named: &'a [String],
+    started: HashSet<String>,
+    /// Calls that asked for some, until their results say what became of it.
+    asked: HashSet<String>,
+    /// What ended, and whether a turn ended since.
+    ended: HashMap<String, bool>,
+    /// Some was started that no end can be told of.
+    unknown: bool,
+}
+
+impl<'a> Work<'a> {
+    fn new(named: &'a [String]) -> Self {
+        Self {
+            named,
+            started: HashSet::new(),
+            asked: HashSet::new(),
+            ended: HashMap::new(),
+            unknown: false,
+        }
+    }
+
+    /// The process that started it is gone, and it with it.
+    fn left(&mut self) {
+        self.started.clear();
+        self.asked.clear();
+        self.unknown = false;
+    }
+
+    fn read(&mut self, provider: &Kit, value: &Value, line: &[u8]) {
+        for work in provider.background(value) {
+            let answered = provider.result_ids(value);
+            match work {
+                Background::Asked(call) => {
+                    self.asked.insert(call.to_owned());
+                    continue;
+                }
+                Background::Started(id) => {
+                    self.ended.remove(id);
+                    self.started.insert(id.to_owned());
+                }
+                Background::Unknown => self.unknown = true,
+                Background::Nothing => {}
+            }
+            self.asked.retain(|call| !answered.contains(&call.as_str()));
+        }
+        if let Some(id) = provider.ended_work(value) {
+            if self.started.contains(id) || self.named.iter().any(|named| named == id) {
+                self.ended.insert(id.to_owned(), false);
+            }
+        } else if self.ended.keys().any(|id| self.named.contains(id))
+            && !provider.result_ids(value).is_empty()
+        {
+            // A call that names it after its end may have started it again.
+            let line = String::from_utf8_lossy(line);
+            self.ended
+                .retain(|id, _| !(self.named.contains(id) && line.contains(id.as_str())));
+        }
+    }
+
+    fn turn_ended(&mut self) {
+        self.ended.values_mut().for_each(|since| *since = true);
+    }
+
+    fn over(&self) -> bool {
+        !self.unknown
+            && self.asked.is_empty()
+            && self
+                .named
+                .iter()
+                .chain(&self.started)
+                .all(|id| self.ended.get(id) == Some(&true))
+    }
 }
 
 /// Where the turn a transcript shows is.
@@ -267,13 +354,12 @@ fn scan_history(
     // A turn was seen to end, and when the newest record was written.
     let mut any_ended = false;
     let mut newest_ms = 0;
-    // The work that ended, and whether a turn ended since.
-    let mut work_ended: HashMap<&str, bool> = HashMap::new();
+    let mut work = work.map(Work::new);
     // Its process ended, and nothing came since: it stopped its work itself.
     let mut exited = false;
     // Tool calls made since the last prompt shown, and their jobs: a follow-up of one continues
     // its turn.
-    let mut calls_since_prompt = std::collections::HashSet::new();
+    let mut calls_since_prompt = HashSet::new();
     let mut line = Vec::new();
     let mut offset = start;
     loop {
@@ -306,18 +392,10 @@ fn scan_history(
             goes_on = false;
             calls_since_prompt.clear();
             exited = exits;
+            work.iter_mut().for_each(Work::left);
         }
-        if !work.is_empty() {
-            if let Some(id) = provider
-                .ended_work(&value)
-                .and_then(|ended| work.iter().find(|id| *id == ended))
-            {
-                work_ended.insert(id, false);
-            } else if !provider.result_ids(&value).is_empty() {
-                // A call that names it after its end may have started it again.
-                let line = String::from_utf8_lossy(&line);
-                work_ended.retain(|id, _| !line.contains(id));
-            }
+        if let Some(work) = &mut work {
+            work.read(provider, &value, &line);
         }
         let works = works_on(provider, &value);
         let mut input = content
@@ -501,7 +579,7 @@ fn scan_history(
         if ends || closes || provider.is_final_record(&value) {
             stage = Stage::Over;
             any_ended = true;
-            work_ended.values_mut().for_each(|since| *since = true);
+            work.iter_mut().for_each(Work::turn_ended);
         } else if works {
             stage = Stage::Working;
         } else if prompted && !is_command {
@@ -526,10 +604,11 @@ fn scan_history(
     let excess = entries.len().saturating_sub(limit);
     entries.drain(..excess);
     let over = any_ended && stage == Stage::Over && !goes_on && !woken_goes_on;
-    let over = over
-        && work
-            .iter()
-            .all(|id| work_ended.get(id.as_str()) == Some(&true));
+    if started_ms.is_some() {
+        // Its process has recorded nothing yet.
+        work.iter_mut().for_each(Work::left);
+    }
+    let over = over && work.is_none_or(|work| work.over());
     Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0)))
 }
 

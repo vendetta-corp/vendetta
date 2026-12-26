@@ -1719,6 +1719,8 @@ both! {
 both! {
     fn a_turn_is_over_only_where_nothing_after_its_end_goes_on() {
         type Told<'a> = dyn Fn(&Path) -> Vec<Value> + 'a;
+        // Five seconds into the minute, when what an earlier process ran is gone.
+        const STARTED: i64 = 1_798_279_205_000;
         let at = |mut record: Value, second: u32| {
             record["timestamp"] = json!(format!("2026-12-26T10:00:{second:02}.000Z"));
             record
@@ -1741,10 +1743,10 @@ both! {
             user(cwd, "<task-notification>\n<tool-use-id>own</tool-use-id>\n</task-notification>")
         };
         let hook = |cwd: &Path| meta(cwd, "Stop hook feedback:\nPRIVATE");
-        let over_with = |work: &[&str], then: &Told| {
+        let over_from = |from: u32, work: &[&str], then: &Told| {
             let dir = tempdir();
             let (path, mut file) = claude_file(dir.path());
-            let mut second = 0;
+            let mut second = from;
             for record in then(dir.path()) {
                 second += 1;
                 writeln!(file, "{}", at(record, second)).unwrap();
@@ -1754,23 +1756,28 @@ both! {
                 hint: Some(path.clone()),
             };
             let work = work.iter().map(|id| (*id).to_owned()).collect();
-            let session = vendetta_harness::wire::TurnOverRead { session, work };
+            let session = vendetta_harness::wire::TurnOverRead {
+                session,
+                work,
+                started_ms: Some(STARTED),
+            };
             let over = harness().turn_over(&session).unwrap();
             // While a record is being written, nothing is certain.
             write!(file, "{{\"type\":").unwrap();
             assert_eq!(harness().turn_over(&session).unwrap(), None);
             over.map(|at| at / 1000 % 60)
         };
+        let over_with = |work: &[&str], then: &Told| over_from(10, work, then);
         let over = |then: &Told| over_with(&[], then);
         let stopped = |cwd: &Path| {
             let text = json!([{"type": "text", "text": "[Request interrupted by user]"}]);
             claude_record(cwd, "stop", "user", "", text)
         };
         let ended: [(&str, i64, &Told); 4] = [
-            ("answered", 2, &|cwd| vec![call(cwd), done(cwd)]),
-            ("stopped", 2, &|cwd| vec![call(cwd), stopped(cwd)]),
-            ("woken and answered", 4, &|cwd| vec![done(cwd), task(cwd), call(cwd), done(cwd)]),
-            ("answered, then a note", 2, &|cwd| {
+            ("answered", 12, &|cwd| vec![call(cwd), done(cwd)]),
+            ("stopped", 12, &|cwd| vec![call(cwd), stopped(cwd)]),
+            ("woken and answered", 14, &|cwd| vec![done(cwd), task(cwd), call(cwd), done(cwd)]),
+            ("answered, then a note", 12, &|cwd| {
                 vec![done(cwd), meta(cwd, "<system-reminder>PRIVATE</system-reminder>")]
             }),
         ];
@@ -1824,6 +1831,76 @@ both! {
             assert_eq!(over_with(&["sub"], records).is_some(), is_over, "{what}");
             assert_eq!(over_with(&["sub", "other"], records), None, "{what}, with another");
         }
+
+        // Work no status named, as the transcript alone shows it started.
+        let asks = |cwd: &Path| {
+            let call = json!([{"type": "tool_use", "id": "own", "name": "Agent",
+                "input": {"run_in_background": true}}]);
+            claude_record(cwd, "asks", "assistant", "tool_use", call)
+        };
+        let result = |cwd: &Path, result: Value| {
+            let content = json!([{"type": "tool_result", "tool_use_id": "own", "content": "PRIVATE",
+                "is_error": result.is_string()}]);
+            let mut record = claude_record(cwd, "result", "user", "", content);
+            record["toolUseResult"] = result;
+            record
+        };
+        let expired = "<event>[Monitor expired after 30m with no events delivered.]</event>";
+        for started in [
+            json!({"status": "async_launched", "isAsync": true, "agentId": "sub"}),
+            json!({"status": "async_launched", "taskId": "sub", "runId": "run"}),
+            json!({"status": "remote_launched", "taskId": "sub"}),
+            json!({"stdout": "", "backgroundTaskId": "sub"}),
+            json!({"taskId": "sub", "timeoutMs": 1000, "persistent": false}),
+            json!({"success": true, "resumedAgentId": "sub"}),
+            json!({"subscription": {"taskId": "sub"}}),
+        ] {
+            let starts = |cwd: &Path| vec![asks(cwd), result(cwd, started.clone()), done(cwd)];
+            let then = |last: &dyn Fn(&Path) -> Value| {
+                over(&|cwd| [starts(cwd), vec![last(cwd), done(cwd)]].concat()).is_some()
+            };
+            assert_eq!(over(&starts), None, "{started}");
+            assert!(then(&ends), "{started}");
+            assert!(then(&within), "{started}");
+            assert!(then(&|cwd| user(cwd, &told(expired))), "{started}");
+            assert!(then(&|cwd| result(cwd, json!({"task_id": "sub", "task_type": "local_bash"}))));
+            assert!(!then(&event), "{started}");
+            assert_eq!(over(&|cwd| [starts(cwd), vec![ends(cwd)]].concat()), None, "{started}");
+            let again = |cwd: &Path| [starts(cwd), vec![ends(cwd), done(cwd)], starts(cwd)].concat();
+            assert_eq!(over(&again), None, "{started}, again");
+            // By a process before this one.
+            assert!(over_from(0, &[], &|cwd| [starts(cwd), vec![done(cwd); 3]].concat()).is_some());
+        }
+        for (answered, is_over) in [
+            (json!({"status": "teammate_spawned", "agent_id": "sub"}), false),
+            (json!({"status": "other_launched"}), false),
+            (json!({"something": "new"}), false),
+            (json!({"status": "completed", "agentId": "sub"}), true),
+            (json!("Error: refused"), true),
+        ] {
+            let records = |cwd: &Path| {
+                vec![asks(cwd), result(cwd, answered.clone()), done(cwd), ends(cwd), done(cwd)]
+            };
+            assert_eq!(over(&records).is_some(), is_over, "{answered}");
+        }
+        // Its todo list counts tasks too.
+        let todo = |cwd: &Path| {
+            vec![call(cwd), result(cwd, json!({"taskId": "1", "updatedFields": []})), done(cwd)]
+        };
+        assert!(over(&todo).is_some());
+        // Started before the part of the file that is read first.
+        let long = |cwd: &Path| {
+            let filler = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "x".repeat(5 * 1024 * 1024)}]);
+            vec![
+                asks(cwd),
+                result(cwd, json!({"backgroundTaskId": "sub"})),
+                claude_record(cwd, "long", "user", "", filler),
+                done(cwd),
+                done(cwd),
+            ]
+        };
+        assert_eq!(over(&long), None);
     }
 }
 

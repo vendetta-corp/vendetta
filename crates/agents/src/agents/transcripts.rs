@@ -193,13 +193,15 @@ pub fn history_of(
 
 /// When an exact transcript was last written, if its newest turn is over by it:
 /// a call still running, a question, an approval, and what the agent was given
-/// to go on with since all keep it open, and so does background `work` whose end
-/// it does not show before. `None` when that is not certain.
+/// to go on with since all keep it open, and so does background work whose end
+/// it does not show before: `work`, and what it shows the process started at
+/// `started_ms` has started. `None` when that is not certain.
 pub fn turn_over(
     provider: &str,
     session_id: &str,
     hint: Option<&Path>,
     work: Vec<String>,
+    started_ms: Option<i64>,
 ) -> Result<Option<i64>> {
     if !keeps_transcripts(provider) {
         return Ok(None);
@@ -209,6 +211,7 @@ pub fn turn_over(
         .turn_over(&TurnOverRead {
             session: session(session_id, hint),
             work,
+            started_ms,
         })
 }
 

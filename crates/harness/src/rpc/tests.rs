@@ -543,7 +543,11 @@ fn every_call_answers_over_the_socket_as_in_process() {
         );
         for (work, over) in [(vec![], Some(8)), (vec!["w".to_owned()], None)] {
             let session = session("s1");
-            let read = TurnOverRead { session, work };
+            let read = TurnOverRead {
+                session,
+                work,
+                started_ms: Some(7),
+            };
             assert_eq!(harness.turn_over(&read).unwrap(), over);
         }
         let log = LogRead {

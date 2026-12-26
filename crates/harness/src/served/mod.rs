@@ -284,6 +284,7 @@ impl Harness for Served {
             &read.session.session_id,
             read.session.hint.as_deref(),
             &read.work,
+            read.started_ms,
         )
     }
 
