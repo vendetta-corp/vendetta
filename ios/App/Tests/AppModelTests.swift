@@ -1634,8 +1634,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.holdsDelivery = false
         MockSocket.taken[client] = nil
         MockSocket.lost = [["client_id": .string(client), "id": .string(id), "topic": "t-running"]]
-        let first = try XCTUnwrap(MockSocket.live)
-        first.close()
+        await model.session?.reconnect()
         let accepted = await wait { self.owned(model, client).first?.delivery == .accepted }
         XCTAssertTrue(accepted)
         XCTAssertEqual(sends(client).count, 2)
@@ -3959,6 +3958,7 @@ extension AppModelTests {
             UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
         }
         let model = model()
+        addTeardownBlock { @MainActor in model.leave() }
         model.start()
         _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == "vm" }
         return model

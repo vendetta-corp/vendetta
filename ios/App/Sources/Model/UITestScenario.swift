@@ -134,7 +134,8 @@ enum MockFleet {
         }
         return lock.withLock {
             if down { return false }
-            coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
+            // Not an earlier test's: dropped with these, it would come back during the next one.
+            if on { coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)] }
             return true
         }
     }
