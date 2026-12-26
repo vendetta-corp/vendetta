@@ -194,6 +194,10 @@ extension AppModel {
         return 45
     }()
 
+    /// As long as the server gives what stops or starts an agent, and past it: a sandbox
+    /// that starts for one takes minutes.
+    static let runTimeout: Double = 200
+
     /// Sends one request and waits for its own reply.
     func request(_ kind: String, _ action: String, _ args: JSON = .null, timeout: Double = AppModel.requestTimeout) async -> RequestOutcome {
         var frame: [String: JSON] = ["type": .string(kind), "action": .string(action)]

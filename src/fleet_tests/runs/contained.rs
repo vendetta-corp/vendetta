@@ -550,6 +550,7 @@ fn a_run_answers_each_call_that_names_it_until_it_ends() {
                 params["name"] = json!("box");
                 params["kind"] = json!(KIND);
             }
+            "read_page" => params["page"] = json!("plan"),
             "sandbox_project_create" => params["from"] = json!({"new": "box"}),
             "sandbox_project_remove" => params["plan"] = json!("box"),
             _ if FILES.contains(&method) => {

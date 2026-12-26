@@ -26,8 +26,6 @@ pub trait Above: Send + Sync {
     fn team_settings(&self, project: &str) -> Settings;
     /// The projects with team settings of their own.
     fn scoped_projects(&self) -> BTreeSet<String>;
-    /// The app's address on the tailnet, and its port.
-    fn app_address(&self) -> (Option<String>, Option<u16>);
     /// What a launch of `provider` on the host takes from the proxies.
     fn launch_environment(
         &self,
@@ -99,9 +97,6 @@ pub fn stand_in() {
         }
         fn scoped_projects(&self) -> BTreeSet<String> {
             BTreeSet::new()
-        }
-        fn app_address(&self) -> (Option<String>, Option<u16>) {
-            (None, None)
         }
         fn launch_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()

@@ -1,6 +1,20 @@
 //! Web links to pages agents write: `<web base>/?page=<name>`, where the web
 //! base is the app's `public_url` as an HTTP origin and the name is the
-//! page's file name without `.html`.
+//! page's file name without `.html`. The coordinator's app has the pages of
+//! every worker, each named with its worker ([`fleet_page`]).
+
+/// What a page of `worker` is called away from it: on the coordinator's app,
+/// and on another worker's.
+pub fn fleet_page(worker: &str, page: &str) -> String {
+    format!("{worker}~{page}")
+}
+
+/// The page of `worker` that `name` is, as [`fleet_page`] names it.
+pub fn page_of<'a>(worker: &str, name: &'a str) -> Option<&'a str> {
+    name.strip_prefix(worker)?
+        .strip_prefix('~')
+        .filter(|page| !page.is_empty())
+}
 
 /// The web client's address for the app endpoint's `public_url`:
 /// `wss://host:port/v1` serves it at `https://host:port/`.
@@ -98,6 +112,21 @@ mod tests {
         ] {
             assert_eq!(web_base(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_page_away_from_its_worker_is_named_with_it() {
+        let name = fleet_page("build box", "2026-10-29-arms");
+        assert_eq!(name, "build box~2026-10-29-arms");
+        assert_eq!(
+            page_link("wss://hub.ts.net/v1", &name).as_deref(),
+            Some("https://hub.ts.net/?page=build%20box~2026-10-29-arms")
+        );
+        assert_eq!(page_of("build box", &name), Some("2026-10-29-arms"));
+        for other in ["build", "build box~2026", "mini"] {
+            assert_eq!(page_of(other, &name), None, "{other}");
+        }
+        assert_eq!(page_of("build box", "build box~"), None);
     }
 
     #[test]

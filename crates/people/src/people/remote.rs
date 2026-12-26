@@ -9,7 +9,7 @@
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
-use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
+use vendetta_protocol::{reach::STATE_READS, rpc::coordinator::WORKER_UNCERTAIN};
 
 /// A remote worker's agent or entry, as a handle names it.
 pub trait Target: Clone + Eq + Hash {
@@ -240,10 +240,50 @@ impl Bounds {
         if self.slow.contains(&method) {
             self.long
         } else {
-            self.short
+            read_time(method).map_or(self.short, |most| most.min(self.short))
         }
     }
+
+    /// How long the side that asks for a forwarded method waits: past
+    /// [`Self::timeout`], to hear why the other gave up.
+    pub fn wait(&self, method: &str, args: &Value) -> Duration {
+        self.timeout(method, args) + Duration::from_secs(5)
+    }
 }
+
+/// What the coordinator gives a worker for another's call.
+pub const FLEET: Bounds = Bounds {
+    wait_max: 600,
+    slow: &[
+        "create_agent",
+        "start_master",
+        "resume_agent",
+        "delete_agent",
+        "close_agent",
+        "kill_agent",
+        "restart_agent",
+        "close_idle_agent",
+    ],
+    long: Duration::from_secs(180),
+    short: Duration::from_secs(60),
+};
+
+/// The longest a read takes, over every place on its way, where that is less
+/// than any other call. A chat router asks what each agent does on the one
+/// thread all its chats share, so a place that hangs is given up soon; a
+/// transcript or a file may take its time to arrive.
+fn read_time(method: &str) -> Option<Duration> {
+    match method {
+        // Opened by the owner, whose apps wait 20 s. `VENDETTA_TEST_FLEET_PAGE_MS` in a test.
+        "read_agent_page" | "read_page" => Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE)),
+        _ => STATE_READS.contains(&method).then_some(STATE),
+    }
+}
+
+/// How long another place has to say what an agent does now.
+pub const STATE: Duration = Duration::from_secs(12);
+/// How long another place has to hand over a page.
+pub const PAGE: Duration = Duration::from_secs(10);
 
 pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
@@ -515,9 +555,16 @@ mod tests {
             Duration::from_secs(200)
         );
         assert_eq!(
-            bounds.timeout("read_agent", &json!({})),
+            bounds.timeout("send_message", &json!({})),
             Duration::from_secs(70)
         );
+        // A transcript with its images may be slow to arrive; what an agent does now is not.
+        assert_eq!(
+            bounds.timeout("read_agent_messages", &json!({})),
+            Duration::from_secs(70)
+        );
+        assert_eq!(bounds.timeout("read_page", &json!({})), PAGE);
+        assert_eq!(bounds.timeout("read_agent", &json!({})), STATE);
     }
 
     /// A prompt goes by the remote's name wherever an answer names it, and

@@ -42,10 +42,6 @@ const MAX_QUESTION_MENUS: usize = 128;
 /// How long `services` saying whether tasks are served is trusted.
 const TASKS_RECHECK: Duration = Duration::from_secs(10);
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
-/// A worker whose agent's read failed after this long is asked nothing for as long, doubled up
-/// to `SILENT_MOST` times it. `VENDETTA_TEST_ROUTER_READ_MS` in a test.
-const SLOW_READ: Duration = Duration::from_secs(5);
-const SILENT_MOST: u32 = 12;
 // Helper handoffs and tool starts report Unknown for under a second.
 pub(crate) const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
 /// How long a /delete waits for the stopped conversation to read exited in
@@ -71,6 +67,7 @@ mod live;
 mod writes;
 pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
 pub use live::{Listed as LiveListed, StatusAgent, StatusSource};
+pub use pages::keep_page;
 #[path = "../commands.rs"]
 pub mod commands;
 #[path = "../delivery_diagnostics.rs"]
@@ -110,6 +107,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../pages.rs"]
+mod pages;
 #[path = "../progress.rs"]
 pub mod progress;
 #[path = "../recovery.rs"]
@@ -128,6 +127,8 @@ mod secrets;
 mod session_wizard;
 #[path = "../shared.rs"]
 mod shared;
+#[path = "../silent.rs"]
+mod silent;
 #[path = "../staging.rs"]
 mod staging;
 #[path = "../status.rs"]
@@ -238,8 +239,6 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
-    /// The workers that did not answer a read, until when none waits for them, and that pause.
-    silent: HashMap<String, (Instant, Duration)>,
     /// The conversations the last reconcile found listed.
     listed: HashSet<String>,
     /// Those gone from the listing since, until the history records their
@@ -276,6 +275,8 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) next_topic: usize,
     next_agent: usize,
+    /// Other places that leave the tick's reads unanswered.
+    silent: silent::Silent,
     /// The groups and the Master's conversation put in place this run, by
     /// id: each is arranged once, never retried until the next run.
     arranged: HashSet<String>,
@@ -536,7 +537,6 @@ impl Router {
             master_start_timeout: Duration::from_secs(30),
             stop,
             handles: HashMap::new(),
-            silent: HashMap::new(),
             listed: HashSet::new(),
             left: HashMap::new(),
             left_retry: std::time::Duration::from_secs(1),
@@ -553,6 +553,7 @@ impl Router {
             next_topic: 0,
             arranged: HashSet::new(),
             next_agent: 0,
+            silent: silent::Silent::default(),
             troubled: HashMap::new(),
             unconfirmed: HashSet::new(),
             unread: HashSet::new(),
@@ -748,6 +749,7 @@ impl Router {
     /// The router thread is making progress; it next waits on one bounded
     /// operation.
     pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol_rt::Heartbeat>) {
+        self.control.watch(heartbeat.clone());
         self.heartbeat = Some(heartbeat);
     }
 
@@ -894,6 +896,14 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        self.asked(name, |router| {
+            router.heard(name, args, crate::backend::CALL)
+        })
+    }
+
+    /// The call `name`, which `ask` makes.
+    #[track_caller]
+    fn asked(&mut self, name: &str, ask: impl FnOnce(&mut Self) -> Result<Value>) -> Result<Value> {
         self.active()?;
         // A call that may change the worker is an effect: what led to it is
         // written first. Reads skip the write, as does settling the Master's
@@ -901,7 +911,7 @@ impl Router {
         if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
-        match self.asked(name, args) {
+        match ask(self) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
@@ -909,46 +919,6 @@ impl Router {
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }
-    }
-
-    /// Once a worker took `SLOW_READ` to answer nothing, no other read waits for it until its
-    /// pause is over: its chats alone wait.
-    fn asked(&mut self, name: &str, args: Value) -> Result<Value> {
-        let lane = match is_observation(name) || name == "prepare_agent_messages" {
-            true => self.lane_asked(&args),
-            false => String::new(),
-        };
-        if lane.is_empty() {
-            return self.control.call(name, args);
-        }
-        let slow = vendetta_protocol::deadline("ROUTER_READ", SLOW_READ);
-        let pause = match self.silent.get(&lane) {
-            Some((due, _)) if Instant::now() < *due => {
-                let said = format!("No answer to {name}: its worker gave none lately");
-                return Err(vendetta_protocol_rt::Uncertain(said).into());
-            }
-            Some((_, pause)) => (*pause * 2).min(slow * SILENT_MOST),
-            None => slow,
-        };
-        let began = Instant::now();
-        let answer = self.control.call(name, args);
-        if answer.is_err() && began.elapsed() >= slow {
-            self.silent.insert(lane, (Instant::now() + pause, pause));
-        } else {
-            self.silent.remove(&lane);
-        }
-        answer
-    }
-
-    /// Where the agent a call names runs, by its conversation or its handle.
-    fn lane_asked(&self, args: &Value) -> String {
-        let named = args["conversation_key"].as_str();
-        let key = named.or_else(|| {
-            let id = args["id"].as_str()?;
-            let mut handles = self.handles.iter();
-            handles.find_map(|(key, agent)| (agent.id == id).then_some(key.as_str()))
-        });
-        key.map(histories::lane_of).unwrap_or_default()
     }
 
     /// A read of the worker that gives up after `timeout`.
@@ -960,7 +930,7 @@ impl Router {
     ) -> Result<Value> {
         debug_assert!(is_observation(name));
         self.active()?;
-        self.control.call_within(name, args, timeout)
+        self.heard(name, args, timeout)
     }
 
     fn notice_pending(&self, destination: &Destination) -> bool {
@@ -1285,7 +1255,7 @@ mod tests;
 
 /// Worker methods that change nothing the router's state records: reads, and
 /// `report_shown`, redone from memory. Any other call commits saves first.
-fn is_observation(method: &str) -> bool {
+pub(crate) fn is_observation(method: &str) -> bool {
     method.starts_with("read_")
         || method.starts_with("list_")
         || matches!(
