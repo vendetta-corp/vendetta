@@ -133,11 +133,23 @@ impl Links {
         self.links.lock().unwrap().get(name).cloned()
     }
 
-    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there.
-    pub(crate) fn page(&self, name: &str) -> Option<(Arc<Link>, String)> {
-        name.match_indices("--")
+    /// The sandbox a page named `SANDBOX--PAGE` is of, and its name there. A
+    /// name that fits two sandboxes is refused: `a--b--plan` is `b--plan` of
+    /// `a` as well as `plan` of `a--b`.
+    pub(crate) fn page(&self, name: &str) -> Result<Option<(Arc<Link>, String)>> {
+        let mut fits = name
+            .match_indices("--")
             .filter(|(at, _)| at + 2 < name.len())
-            .find_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())))
+            .filter_map(|(at, _)| Some((self.get(&name[..at])?, name[at + 2..].to_owned())));
+        let first = fits.next();
+        if let (Some((one, _)), Some((other, _))) = (&first, fits.next()) {
+            bail!(
+                "Two sandboxes can have a page {name}: {} and {}",
+                one.sandbox.name,
+                other.sandbox.name
+            );
+        }
+        Ok(first)
     }
 
     /// The link of `name`, reading the projects again first when it has

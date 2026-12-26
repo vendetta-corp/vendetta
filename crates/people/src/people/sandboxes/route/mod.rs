@@ -216,11 +216,11 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             >(page)?)?)
         }
         "read_page" => {
+            control.require_owner(name)?;
             let mut read: wire::ReadPage = serde_json::from_value(args.clone())?;
-            let Some((link, page)) = links.page(&read.page) else {
+            let Some((link, page)) = links.page(&read.page)? else {
                 return Ok(None);
             };
-            control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
             Ok(serde_json::to_value(read_page(&link, named, read)?)?)
