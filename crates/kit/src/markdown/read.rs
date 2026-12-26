@@ -223,11 +223,17 @@ impl<'a> Reader<'a> {
                 let mut from = 0;
                 for to in apart {
                     let items = items.by_ref().take(to - from).collect();
-                    self.add(Block::List { items });
+                    self.add(Block::List {
+                        items,
+                        joined: false,
+                    });
                     from = to;
                 }
                 let items = items.collect();
-                self.add(Block::List { items });
+                self.add(Block::List {
+                    items,
+                    joined: false,
+                });
             }
             None => {}
         }

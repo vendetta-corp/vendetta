@@ -122,7 +122,7 @@ final class KitFixturesTests: XCTestCase {
                 case "list":
                     .list(items: (block["items"].array ?? []).map {
                         BlockItem(marker: $0["marker"].string ?? "", checked: $0["checked"].bool, blocks: blocks($0["blocks"]))
-                    })
+                    }, joined: false)
                 case "table": .table(header: cells(block["header"]), rows: (block["rows"].array ?? []).map(cells))
                 case "tool": .tool(name: block["name"].string ?? "", detail: block["detail"].string)
                 default: .rule

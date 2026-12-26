@@ -28,7 +28,8 @@ export type MarkdownBlock =
   | { type: "paragraph"; runs: Run[] }
   | { type: "code"; language?: string; text: string }
   | { type: "quote"; callout?: Callout; blocks: MarkdownBlock[] }
-  | { type: "list"; items: ListItem[] }
+  /** `joined` goes on from the list before it, parted only where a collapsed message is cut. */
+  | { type: "list"; items: ListItem[]; joined?: boolean }
   | { type: "table"; header: Run[][]; rows: Run[][][] }
   | { type: "rule" }
   /** A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */

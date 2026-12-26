@@ -58,6 +58,7 @@ struct MarkdownBlocks: View {
         ForEach(MarkdownView.runs(blocks, hidingTools: hidesToolCalls), id: \.first!.id) { run in
             if run.count == 1, !run[0].isTool {
                 MarkdownBlock(block: run[0], secondary: secondary)
+                    .padding(.top, run[0].isJoined && run[0].id != blocks.first?.id ? ChatBubble.itemGap - ChatBubble.gap : 0)
             } else {
                 ToolCallRun(calls: run)
             }
@@ -92,7 +93,7 @@ private struct MarkdownBlock: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-        case .list(let items):
+        case .list(let items, _):
             VStack(alignment: .leading, spacing: ChatBubble.itemGap) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -196,6 +197,10 @@ final class RenderedMarkdown: @unchecked Sendable {
         let id: Int
         let kind: Kind
 
+        var isJoined: Bool {
+            if case .list(_, joined: true) = kind { true } else { false }
+        }
+
         var isTool: Bool {
             if case .tool = kind { return true }
             return false
@@ -207,7 +212,8 @@ final class RenderedMarkdown: @unchecked Sendable {
         case paragraph(AttributedString)
         case code(language: String?, code: String, highlighted: AttributedString)
         case quote(Callout?, [Block])
-        case list([Item])
+        /// `joined` goes on from the list before it, parted only where a collapsed message is cut.
+        case list([Item], joined: Bool)
         case table(header: [AttributedString], rows: [[AttributedString]])
         case rule
         case tool(name: String, detail: String?)
@@ -255,7 +261,8 @@ final class RenderedMarkdown: @unchecked Sendable {
                 case .code(let language, let code):
                     .code(language: language, code: code, highlighted: Highlighter.highlight(code, language: language))
                 case .quote(let callout, let blocks): .quote(callout, styled(blocks))
-                case .list(let items): .list(items.map { Item(marker: $0.marker, checked: $0.checked, blocks: styled($0.blocks)) })
+                case .list(let items, let joined):
+                    .list(items.map { Item(marker: $0.marker, checked: $0.checked, blocks: styled($0.blocks)) }, joined: joined)
                 case .table(let header, let rows): .table(header: header.map { styled($0) }, rows: rows.map { $0.map { styled($0) } })
                 case .rule: .rule
                 case .tool(let name, let detail): .tool(name: name, detail: detail)

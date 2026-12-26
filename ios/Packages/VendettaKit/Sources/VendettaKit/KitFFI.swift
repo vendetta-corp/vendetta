@@ -21989,7 +21989,11 @@ public enum Block {
     /**
      * Items with no blank line between them; after one, a new list goes on.
      */
-    case list(items: [BlockItem]
+    case list(items: [BlockItem], 
+        /**
+         * It goes on from the list before it, parted only where a collapsed message is cut
+         * (`excerpt::rendered`): drawn as close as one item to the next.
+         */joined: Bool
     )
     case table(header: [[TextRun]], rows: [[[TextRun]]]
     )
@@ -22028,7 +22032,7 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
         case 4: return .quote(callout: try FfiConverterOptionTypeCallout.read(from: &buf), blocks: try FfiConverterSequenceTypeBlock.read(from: &buf)
         )
         
-        case 5: return .list(items: try FfiConverterSequenceTypeBlockItem.read(from: &buf)
+        case 5: return .list(items: try FfiConverterSequenceTypeBlockItem.read(from: &buf), joined: try FfiConverterBool.read(from: &buf)
         )
         
         case 6: return .table(header: try FfiConverterSequenceSequenceTypeTextRun.read(from: &buf), rows: try FfiConverterSequenceSequenceSequenceTypeTextRun.read(from: &buf)
@@ -22070,9 +22074,10 @@ public struct FfiConverterTypeBlock: FfiConverterRustBuffer {
             FfiConverterSequenceTypeBlock.write(blocks, into: &buf)
             
         
-        case let .list(items):
+        case let .list(items,joined):
             writeInt(&buf, Int32(5))
             FfiConverterSequenceTypeBlockItem.write(items, into: &buf)
+            FfiConverterBool.write(joined, into: &buf)
             
         
         case let .table(header,rows):

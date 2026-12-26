@@ -46,6 +46,17 @@ test("a numbered step holds its code, its next paragraph, and its list", () => {
   expect(items[0].querySelector("figure code")?.textContent).toBe("make");
 });
 
+test("a long list collapses between its items, and whole is one list to the eye", () => {
+  const text = Array.from({ length: 11 }, (_, k) => `${k + 1}. Step\n   \`\`\`sh\n   ${"a".repeat(500)}\n   \`\`\``).join("\n");
+  const items = (collapsed: boolean) => render(<Markdown text={text} cut="start" collapsed={collapsed} onToggle={() => {}} />).container;
+  const markers = (md: HTMLElement) => [...md.querySelectorAll(".md-marker")].map((e) => e.textContent);
+  expect(markers(items(true))).toEqual(["1.", "2."]);
+  const whole = items(false);
+  expect(markers(whole)).toHaveLength(11);
+  const lists = [...whole.querySelectorAll(".md-list")];
+  expect(lists.map((e) => e.classList.contains("md-list--joined"))).toEqual(lists.map((_, k) => k > 0));
+});
+
 test("a callout is a quote under its name", () => {
   const quote = draw("> [!WARNING]\n> Mind *this*.").querySelector("blockquote")!;
   expect(quote.className).toContain("md-callout--warning");

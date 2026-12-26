@@ -16,7 +16,7 @@ fn runs(blocks: &[Block], out: &mut Vec<TextRun>) {
         match block {
             Block::Heading { runs, .. } | Block::Paragraph { runs } => out.extend(runs.clone()),
             Block::Quote { blocks, .. } => runs_of(blocks, out),
-            Block::List { items } => items.iter().for_each(|item| runs_of(&item.blocks, out)),
+            Block::List { items, .. } => items.iter().for_each(|item| runs_of(&item.blocks, out)),
             Block::Table { header, rows } => {
                 out.extend(
                     header
@@ -381,7 +381,7 @@ fn a_line_that_defines_no_link_is_text() {
 fn markers(text: &str) -> Vec<String> {
     let blocks = blocks(text);
     let items = blocks.iter().filter_map(|block| match block {
-        Block::List { items } => Some(items),
+        Block::List { items, .. } => Some(items),
         _ => None,
     });
     items.flatten().map(|item| item.marker.clone()).collect()
@@ -406,7 +406,7 @@ fn list_numbers_are_as_written() {
 fn items_part_only_where_a_blank_line_is() {
     let sizes = |text: &str| -> Vec<usize> {
         let count = |block: &Block| match block {
-            Block::List { items } => items.len(),
+            Block::List { items, .. } => items.len(),
             _ => 0,
         };
         blocks(text).iter().map(count).collect()
@@ -630,7 +630,7 @@ fn a_link_does_nothing_but_open_something() {
 fn depth(blocks: &[Block]) -> usize {
     let inner = blocks.iter().map(|block| match block {
         Block::Quote { blocks, .. } => 1 + depth(blocks),
-        Block::List { items } => 1 + items.iter().map(|i| depth(&i.blocks)).max().unwrap_or(0),
+        Block::List { items, .. } => 1 + items.iter().map(|i| depth(&i.blocks)).max().unwrap_or(0),
         _ => 0,
     });
     inner.max().unwrap_or(0)

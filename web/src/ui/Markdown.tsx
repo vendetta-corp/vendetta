@@ -265,7 +265,7 @@ function drawBlock(block: MarkdownBlock, key: number, dimQuotes?: boolean, onLin
       );
     case "list":
       return (
-        <ul key={key} className="md-list">
+        <ul key={key} className={cx("md-list", block.joined && "md-list--joined")}>
           {block.items.map((item, i) => (
             <li key={i}>
               {item.checked !== undefined ? (

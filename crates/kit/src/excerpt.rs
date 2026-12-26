@@ -1,7 +1,7 @@
 //! How much of a long message's Markdown shows while it is collapsed: whole
 //! blocks from the start, or for live progress the end, totalling about the
 //! limit in characters.
-use crate::markdown::{Block, TextRun};
+use crate::markdown::{Block, BlockItem, TextRun};
 use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -14,11 +14,15 @@ pub fn length(block: &Block) -> usize {
         Block::Heading { runs: text, .. } | Block::Paragraph { runs: text } => runs(text),
         Block::Code { text, .. } => count(text),
         Block::Quote { blocks, .. } => all(blocks),
-        Block::List { items } => items.iter().map(|item| all(&item.blocks)).sum(),
+        Block::List { items, .. } => items.iter().map(item_length).sum(),
         Block::Table { header, rows } => header.iter().chain(rows.iter().flatten()).map(runs).sum(),
         Block::Rule => 1,
         Block::Tool { name, detail } => count(name) + detail.as_deref().map_or(0, count),
     }
+}
+
+fn item_length(item: &BlockItem) -> usize {
+    item.blocks.iter().map(length).sum()
 }
 
 /// Text this much longer than the limit collapses.
@@ -80,7 +84,7 @@ pub struct Shown {
 /// What shows of blocks this long: everything unless the message has a
 /// toggle, runs past `limit` by more than [`SLACK`], and is `collapsed`; then
 /// whole blocks from the start (from the end for `tail`) until the next would
-/// pass `limit`, at least one.
+/// pass `limit`, at least one. It collapses only if that hides some.
 pub fn shown(
     lengths: &[usize],
     limit: Option<usize>,
@@ -97,12 +101,6 @@ pub fn shown(
     let Some(limit) = limit.filter(|&l| toggle && total > l + SLACK) else {
         return all;
     };
-    if !collapsed {
-        return Shown {
-            collapsible: true,
-            ..all
-        };
-    }
     let mut sum = 0;
     let mut count = 0;
     let order: Box<dyn Iterator<Item = &usize>> = if tail {
@@ -116,6 +114,16 @@ pub fn shown(
         }
         sum += length;
         count += 1;
+    }
+    // One long block is no shorter collapsed.
+    if count == lengths.len() {
+        return all;
+    }
+    if !collapsed {
+        return Shown {
+            collapsible: true,
+            ..all
+        };
     }
     let (start, end) = if tail {
         (lengths.len() - count, lengths.len())
@@ -137,14 +145,44 @@ pub struct Rendered {
     pub cuts: Cuts,
 }
 
-/// [`Rendered`] of a message's text.
+/// [`Rendered`] of a message's text. A list is cut between its items, into lists that are `joined`.
 pub fn rendered(text: &str) -> Rendered {
     let blocks = crate::markdown::blocks(text);
-    let lengths: Vec<usize> = blocks.iter().map(length).collect();
-    Rendered {
-        cuts: cuts(&lengths),
-        blocks,
+    let mut lengths = Vec::new();
+    for block in &blocks {
+        match block {
+            Block::List { items, .. } => lengths.extend(items.iter().map(item_length)),
+            _ => lengths.push(length(block)),
+        }
     }
+    let mut cuts = cuts(&lengths);
+    let at = [cuts.start.end, cuts.end.start];
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len() + at.len());
+    // The block each of `lengths` is in, and past the last.
+    let mut places = Vec::with_capacity(lengths.len() + 1);
+    for block in blocks {
+        let Block::List { items, .. } = block else {
+            places.push(out.len());
+            out.push(block);
+            continue;
+        };
+        for (index, item) in items.into_iter().enumerate() {
+            let cut = index > 0 && at.contains(&places.len());
+            match out.last_mut() {
+                Some(Block::List { items, .. }) if index > 0 && !cut => items.push(item),
+                _ => out.push(Block::List {
+                    items: vec![item],
+                    joined: cut,
+                }),
+            }
+            places.push(out.len() - 1);
+        }
+    }
+    places.push(out.len());
+    for shown in [&mut cuts.start, &mut cuts.end] {
+        (shown.start, shown.end) = (places[shown.start], places[shown.end]);
+    }
+    Rendered { cuts, blocks: out }
 }
 
 #[cfg(test)]
@@ -192,6 +230,37 @@ mod tests {
             );
             assert_eq!(got.as_deref(), case["short"].as_str(), "{}", case["name"]);
         }
+    }
+
+    /// A long list is cut between its items, which stay one list to the eye.
+    #[test]
+    fn a_reply_of_steps_collapses() {
+        let step = |n: usize| format!("{n}. Step\n   ```sh\n   {}\n   ```\n", "a".repeat(500));
+        let text: String = (1..=11).map(step).collect();
+        let found = rendered(&text);
+        let items = |shown: Shown| -> Vec<String> {
+            let blocks = &found.blocks[shown.start..shown.end];
+            let items = blocks.iter().flat_map(|block| match block {
+                Block::List { items, .. } => items.clone(),
+                _ => Vec::new(),
+            });
+            items.map(|item| item.marker).collect()
+        };
+        assert!(found.cuts.start.collapsible && found.cuts.end.collapsible);
+        assert_eq!(items(found.cuts.start), ["1.", "2."]);
+        assert_eq!(items(found.cuts.end), ["11."]);
+        let all = Shown {
+            start: 0,
+            end: found.blocks.len(),
+            collapsible: true,
+        };
+        assert_eq!(items(all).len(), 11);
+        let joined = |block: &Block| matches!(block, Block::List { joined: true, .. });
+        let joined: Vec<bool> = found.blocks.iter().map(joined).collect();
+        assert_eq!(joined, [false, true, true]);
+        // Nothing to hide: nothing to show more of.
+        let one = rendered(&"a ".repeat(2_000));
+        assert!(!one.cuts.start.collapsible && !one.cuts.end.collapsible);
     }
 
     #[test]

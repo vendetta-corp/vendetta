@@ -367,8 +367,9 @@ enum ChatBubble {
                 nest.bars.removeLast()
                 nest.left = left
                 nest.gap = nil
-            case .list(let items):
+            case .list(let items, let joined):
                 let left = nest.left
+                if joined && index > 0 { nest.gap = itemGap }
                 for (index, item) in items.enumerated() {
                     if index > 0 { nest.gap = itemGap }
                     let marker = marker(item, dark: row.dark)

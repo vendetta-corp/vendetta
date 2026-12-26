@@ -105,6 +105,9 @@
   display: grid;
   gap: 3px;
 }
+.md-list + .md-list--joined {
+  margin-top: calc(3px - 0.65em);
+}
 .md-list li {
   display: flex;
   gap: var(--space-xs);

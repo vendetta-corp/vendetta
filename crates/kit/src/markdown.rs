@@ -41,6 +41,10 @@ pub enum Block {
     /// Items with no blank line between them; after one, a new list goes on.
     List {
         items: Vec<BlockItem>,
+        /// It goes on from the list before it, parted only where a collapsed message is cut
+        /// (`excerpt::rendered`): drawn as close as one item to the next.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        joined: bool,
     },
     Table {
         header: Vec<Vec<TextRun>>,

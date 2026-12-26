@@ -141,7 +141,7 @@ fn block_lines(block: &Block, width: usize) -> Vec<Line<'static>> {
         Block::Paragraph { runs } => runs_lines(runs, Style::default(), width, &[], &[]),
         Block::Code { language, text } => code(language.as_deref(), text, width),
         Block::Quote { callout, blocks } => quote(*callout, blocks, width),
-        Block::List { items } => items
+        Block::List { items, .. } => items
             .iter()
             .flat_map(|item| list_item(item, width))
             .collect(),

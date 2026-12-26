@@ -59,6 +59,21 @@ final class MarkdownRowTests: XCTestCase {
         XCTAssertGreaterThan(layout.bars[1].frame.minY, layout.bars[0].frame.maxY)
     }
 
+    /// A long list collapses between its items, and whole shows no wider gap there.
+    func testAListOfStepsCollapsesBetweenItsItems() throws {
+        let step = String(repeating: "word ", count: 60)
+        let text = (1...12).map { "\($0). \(step)" }.joined(separator: "\n")
+        let rendered = RenderedMarkdown.of(text)
+        let cut = try XCTUnwrap(rendered.cut(.start))
+        XCTAssertLessThan(cut.upperBound, rendered.blocks.count)
+        let (parts, layout) = try layout(text)
+        XCTAssertEqual(parts.count, 13, "every step, and Show less")
+        let steps = layout.parts.dropLast()
+        for (above, below) in zip(steps, steps.dropFirst()) {
+            XCTAssertEqual(below.frame.minY - above.frame.maxY, ChatBubble.itemGap, accuracy: 0.5)
+        }
+    }
+
     /// The styles and links are the kit's; what it refuses to link, and HTML, is plain text.
     func testRunsKeepTheirStylesAndOnlyAllowedLinks() {
         let value = RenderedMarkdown.inline(
