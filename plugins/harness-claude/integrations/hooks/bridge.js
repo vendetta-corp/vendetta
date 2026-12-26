@@ -1,5 +1,6 @@
 import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRace } from './questions.js';
 import { Approved } from './approvals.js';
+import { answersPlan, awaitPlan, planOf, tookAnswer } from './plans.js';
 import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
@@ -45,8 +46,8 @@ const INTERRUPTED = 'The owner interrupted this turn from Vendetta.';
 // again, runs once.
 const APPROVED = 'The owner approved this call from Vendetta, but it has not run yet. Make exactly the same call again, unchanged, to run it.';
 const DECLINED = 'The owner declined this call from Vendetta.';
-// Tools whose dialog only a person in the terminal settles: a hook's allow
-// does not dismiss it.
+// Tools whose dialog only a person settles: a hook's allow of the call does not
+// dismiss it. A plan's takes the owner's answer its own way (plans.js).
 const PERSON_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode']);
 // The open dialogs told at once, oldest first, and the characters they take
 // together at most: the rest follow as these are answered.
@@ -763,7 +764,8 @@ export class NativeBridge {
     const shown = this.dialogsByState && this.waitingOn === PERMISSION_PROMPT;
     this.asks.set(e.tool_use_id, {
       agent: e.agentId ?? null, tool: e.tool, input: JSON.stringify(e.input ?? null), shown,
-      remote, id: dialogId(), shownInput: named ? shownInput(e.input) : {},
+      remote, plans: e.tool === 'ExitPlanMode' && e.agentId === undefined && e.ceiling === undefined && result.ceiling === undefined,
+      id: dialogId(), shownInput: named ? shownInput(e.input) : {},
       ...(named ? approvalText(e.tool, e.input) : { full: {}, whole: false }),
       reason: clip(plain(result.reason), 300) || null,
     });
@@ -781,8 +783,8 @@ export class NativeBridge {
     const told = [];
     let left = MAX_APPROVALS_TEXT;
     for (const [toolUseId, ask] of this.asks) {
-      if (!ask.shown || this.askedCall(toolUseId)?.approval) continue;
-      const approval = { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
+      if (!ask.shown || ask.answer || this.askedCall(toolUseId)?.approval || this.askedCall(toolUseId)?.planned) continue;
+      const approval = ask.plan?.shown ? { id: ask.id, tool: ask.tool, input: {}, full: {}, whole: false, plan: ask.plan.shown, reason: null } : { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
         ...(ask.agent === null ? {} : { agent: this.maker(ask.agent) }),
         ...(ask.remote && this.askedCall(toolUseId)?.interrupt ? {} : { terminal: true }) };
       left -= JSON.stringify(approval).length;
@@ -824,6 +826,42 @@ export class NativeBridge {
     }
     ask.shown = true;
     return true;
+  }
+  // The plan whose dialog just opened, held for the owner's answer from
+  // Vendetta: the decision Claude takes, or undefined for none.
+  async planAnswered(api, e) {
+    if (e.tool_name !== 'ExitPlanMode' || typeof e.agent_id === 'string') return undefined;
+    const input = JSON.stringify(e.tool_input ?? null);
+    const [id, ask] = [...this.asks].findLast(([, ask]) => ask.shown && ask.plans && ask.input === input) ?? [];
+    const entry = id && this.tools.get(id);
+    const plan = entry && planOf(e.tool_input, argumentText);
+    if (!plan) return undefined;
+    ask.plan = plan;
+    const held = {
+      open: () => this.asks.get(id) === ask && this.tools.get(id) === entry,
+      refuse: answer => this.settlePlan(api, answer, 'rejected'),
+      changed: () => {
+        ask.id = dialogId();
+        Object.assign(ask, approvalText(ask.tool, { plan: plan.text ?? '' }));
+        void this.publish(api);
+      },
+      given: answer => { ask.answer = null; entry.planned = { answer, plan: plan.text }; },
+    };
+    try { return await awaitPlan(api, ask, held, argumentText); } catch {
+      // Claude can't be held: the terminal's alone, as without Vendetta.
+      ask.plan = null;
+      if (ask.answer) await held.refuse(ask.answer);
+      return undefined;
+    }
+  }
+  answerPlan(api, command, socket, ask) {
+    if (ask.answer || !answersPlan(command)) return this.settle(api, command, 'rejected', socket);
+    this.pending = command;
+    ask.answer = { command, socket };
+  }
+  settlePlan(api, { command, socket }, status) {
+    if (this.pending === command) this.pending = null;
+    return this.settle(api, command, status, socket);
   }
   // A call that runs was allowed in the terminal: an answer from Vendetta now
   // would end it midway. True when its dialog was shown.
@@ -1711,6 +1749,9 @@ export class NativeBridge {
   // unrun and the same call, made again soon by the same loop, runs once.
   // Settled when the call has ended (`answered`).
   async approve(api, command, socket) {
+    const plan = [...this.asks.values()].find(ask => ask.shown && ask.plan?.shown && ask.id === command.approval_id);
+    if (plan) return this.answerPlan(api, command, socket, plan);
+    if (command.words !== undefined) return this.settle(api, command, 'rejected', socket);
     const found = () => {
       const [toolUseId, ask] = [...this.asks].find(([, ask]) => ask.shown && ask.remote && ask.id === command.approval_id) ?? [];
       const entry = toolUseId && this.askedCall(toolUseId);
@@ -2253,6 +2294,10 @@ export class NativeBridge {
     if (entry?.approval) {
       if (!failed) this.state = 'running';
       await this.answered(api, entry, failed);
+    }
+    if (entry?.planned) {
+      const { answer, plan } = entry.planned;
+      await this.settlePlan(api, answer, failed ? 'uncertain' : tookAnswer(answer, plan, result) ? 'accepted' : 'rejected');
     }
     await this.finishCancellation(api);
     void this.publish(api);
