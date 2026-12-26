@@ -36,3 +36,6 @@ unicode-segmentation = "1.13"
 wasm-bindgen = { version = "=0.2.128", optional = true }
 uniffi = { version = "=0.29.4", optional = true }
 
+[dev-dependencies]
+# A thread's own processor time, for the test that time grows with the text alone.
+rustix = { workspace = true, features = ["time"] }

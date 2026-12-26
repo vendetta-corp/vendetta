@@ -5302,6 +5302,7 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_json",
  "unicode-segmentation",
