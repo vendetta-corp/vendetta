@@ -112,9 +112,10 @@ jobs:
     if: needs.plan.outputs.matrix != '[]'
     runs-on: ubuntu-24.04
     # Near twice what each takes: a job that hangs costs minutes, not the run. A part of the web e2e takes 12
-    # minutes, all of it (at 01:00) 40.
+    # minutes, all of it (at 01:00) 40. The build from source in a VM is in the whole nightly alone.
     timeout-minutes: >-
       ${{ matrix.group == 'e2e' && endsWith(matrix.shard, '/4') && 30
+      || matrix.group == 'vm' && (inputs.since || inputs.paths) && 45
       || fromJSON('{"web": 40, "desktop": 25, "other": 40, "e2e": 80, "containers": 80, "vm": 180}')[matrix.group] }}
     strategy:
       fail-fast: false

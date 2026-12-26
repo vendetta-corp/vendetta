@@ -11,6 +11,8 @@
 # what runs again alone when it fails: its failed tests, not the whole suite; `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
 # paths is run by hand. `test_code = true` also takes Rust test-only files.
+# `takes = SECONDS`, about what it takes on GitHub, shares a group's checks out so its jobs end together
+# (run.py's in_shard). `whole = true` runs it only in the whole nightly at 01:00, never after a merge.
 # `tier` is when it runs: "gate" (the default) for every change that needs it, light checks only
 # (formatting, clippy and unit tests of the changed packages and their direct dependents, web types
 # and related unit tests, doc caps), about a minute; "deploy", once per Deploy round on the round's
@@ -1613,13 +1615,26 @@ exclusive = "container-runtime"  # it builds and removes a sandbox image
 [[test]]
 run = "python3 tests/fleet_vm.py"
 tier = "nightly"
-timeout = 4800  # install.sh builds Vendetta from nothing in the VM: some 15 minutes on a hosted runner
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "src/worker/proxies/**", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
+takes = 480
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "src/worker/proxies/**", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "scripts/release/pack.sh", "integrations/get.sh", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once and a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
-exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
+needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages (skipped without the first three); a glibc no newer than Debian 13's, else --archives DIR; Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once"
+exclusive = true  # an 8-CPU, 6 GB VM
 dirs = "real"  # rootless Podman for the sandbox image (never rootful Docker: its builds leave the tests slice)
-note = "One VM: install.sh from nothing at a terminal and uninstall; then the fleet; then the VM as an SSH sandbox remote: an agent answers, the sandbox comes back after a reboot, a power cut reads unreachable, remove --purge empties it."
+note = "One VM: get.sh with this commit's archives (scripts/release/pack.sh, of the itest build) at a terminal and uninstall; then the fleet; then the VM as an SSH sandbox remote: an agent answers, the sandbox comes back after a reboot, a power cut reads unreachable, remove --purge empties it."
+
+[[test]]
+run = "python3 tests/fleet_vm.py --source"
+tier = "nightly"
+whole = true  # over an hour: no deploy waits for it
+takes = 5400
+timeout = 9000  # install.sh builds Vendetta from nothing in the VM, several times
+paths = ["install.sh", "tests/fleet_vm.py"]
+before = ["itest", "sandbox"]
+needs = "/dev/kvm and the rest tests/fleet_vm.py needs, and Rust from the network; a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
+exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
+dirs = "real"
+note = "As tests/fleet_vm.py, its installs by a clone's install.sh, which builds each plugin group added."
 
 
 [[test]]
@@ -1967,6 +1982,7 @@ note = "The real app plugin on an owned worker: an agent whose worktree is remov
 [[test]]
 run = "python3 tests/vms_provision_microvm.py"
 tier = "nightly"
+takes = 200
 paths = ["plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_provision_microvm.py"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, and a systemd user manager (skipped without them); builds the guest and host images once per run"
@@ -1976,6 +1992,7 @@ dirs = "real"  # rootless Podman
 [[test]]
 run = "python3 tests/vms_provision_vm.py"
 tier = "nightly"
+takes = 200
 paths = ["plugins/provision-vm/**", "plugins/provision-docker/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "tests/vms_provision_vm.py"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, and rootless Podman (skipped without them); builds the guest and host images once per run"
@@ -1986,6 +2003,7 @@ note = "vendetta-provision-vm by direct calls in its own [vms] dir (12 GiB budge
 [[test]]
 run = "python3 tests/vms_image.py"
 tier = "nightly"
+takes = 290
 paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "crates/people/src/people/sandboxes/cli.rs", "integrations/binaries.txt", "tests/vms_image.py"]
 before = ["itest", "sandbox"]
 needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+, a libvirt session (skipped without them); the network for the guest stage's packages once"
@@ -2013,6 +2031,7 @@ note = "Placement refusals, the Login row, a place change, the manager's sheet, 
 [[test]]
 run = "python3 tests/vms_sandbox.py --kind microvm"
 tier = "nightly"
+takes = 370
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/people/sandboxes/**", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_sandbox.py", "crates/base/src/settings/sandboxes.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager (skipped without them); builds the guest image once"
@@ -2023,6 +2042,7 @@ note = "A sandbox project in a micro VM through the core, its own [vms] dir (12 
 [[test]]
 run = "python3 tests/vms_sandbox.py --kind vm"
 tier = "nightly"
+takes = 150
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/people/sandboxes/**", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_sandbox.py", "crates/base/src/settings/sandboxes.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman (skipped without them); builds the guest image once"
@@ -2033,6 +2053,7 @@ note = "As vms_sandbox.py --kind microvm, in a full VM of the libvirt session."
 [[test]]
 run = "python3 tests/vms_host.py --kind microvm"
 tier = "nightly"
+takes = 380
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager (skipped without them); builds the host image once"
@@ -2043,6 +2064,7 @@ note = "A host made as a micro VM on an owned coordinator on loopback, reached f
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
 tier = "nightly"
+takes = 300
 paths = ["tests/fixtures/podman_pause.py", "crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman (skipped without them); builds the host image once"
