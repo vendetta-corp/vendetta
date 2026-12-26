@@ -185,7 +185,9 @@ impl Session {
         } else {
             (method, params, None)
         };
-        if let Err(error) = super::auth::refuse_linked(control, &method) {
+        let allowed = super::auth::refuse_linked(control, &method)
+            .and_then(|()| super::auth::refuse_log(peer, &method));
+        if let Err(error) = allowed {
             respond(writer, &mut *reply_buf, id, Err(error))?;
             return Ok(());
         }

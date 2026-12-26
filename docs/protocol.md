@@ -77,7 +77,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), secrets (`secret_*`), credentials (`credential_*`) and
+  `owner_agents_confirm`), the message log (`chat_log*`), secrets (`secret_*`), credentials (`credential_*`) and
   sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
@@ -150,6 +150,7 @@ afresh.
 | `transcript {process_key}` | That agent's transcript grew or was replaced, or `read_agent_messages` now gives a reply it held back. |
 | `history` | The lifecycle history changed. |
 | `deletions` | A local deletion request changed. |
+| `chat_log {worker}` | The [message log](#message-log) of computer `worker` has something new, or its chats changed; read on with `chat_log_changes`. |
 | `tasks` | The owner's tasks changed; the plugin serving [`tasks`](#tasks) raises it. |
 | `dictation` | A dictation started, changed, or ended. |
 | `notifications` | An alert arrived, or one came due for plugins that push it. |
@@ -760,6 +761,27 @@ these ([Chat list](app-protocol.md#chat-list)).
 
 A client that hides exited agents, searches, or shows one project derives that view from
 the list without reordering it, as [Chat list](app-protocol.md#chat-list) says.
+
+## Message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`. A worker answers from
+its own log; the coordinator answers its own app, on a connection whose hello names the plugin
+`message-log`, from the copies of every computer's, whether or not one is linked. For the owner
+and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
+refused `owner_only`.
+
+| Method | Answer |
+|---|---|
+| `chat_log` | `{computers: [{worker, at?, as_of_ms?}]}`: whose logs can be read here (`worker` is empty for one with no coordinator), where each stands, and when one that is off was last there. |
+| `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. |
+| `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
+| `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
+| `chat_log_file {worker, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
+
+A row has `key`, its name in the chat, which never changes; `n`, its place, from 1 on without
+holes, none while a message waits; and `rev`, its last change: of two, the higher is the row now. A
+place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
+conversation key, also when no agent is listed for it.
 
 ## Command mode
 

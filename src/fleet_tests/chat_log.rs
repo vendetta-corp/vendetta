@@ -57,7 +57,7 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     assert_eq!(chats.chats.len(), 2);
     let page = json!({"worker": id, "chat": chat(&before)});
     let copied: LogPage = ask(&app, "chat_log_page", page.clone());
-    assert_eq!(texts(&copied), ["said-before-clear"]);
+    assert_eq!(texts(&copied), ["Go", "said-before-clear"]);
     // The computer itself says the same, but for where it stands.
     let own: LogPage = serde_json::from_value(b.owner("chat_log_page", page.clone())).unwrap();
     assert_eq!(own.rows, copied.rows);
@@ -69,22 +69,33 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
         || "the next reply".into(),
         || {
             let event = app.next_event(Duration::from_millis(100)).unwrap()?;
-            assert_eq!(event, Event::ChatLog { worker: id.clone() });
+            let of_b = Event::ChatLog { worker: id.clone() };
+            assert!([Event::Resync, of_b].contains(&event), "{event:?}");
             let asked = json!({"worker": id, "after": at, "open": [chat(&after)]});
             let news: LogChanges = ask(&app, "chat_log_changes", asked);
             at = news.at?;
-            news.rows.into_iter().next()
+            news.rows
+                .into_iter()
+                .find(|row| row.text == "said-while-reading")
         },
     );
-    assert_eq!((row.text.as_str(), row.n), ("said-while-reading", Some(2)));
+    assert_eq!(row.n, Some(4));
 
     // Nobody else reads any of it.
-    let refused = |result: anyhow::Result<Value>| {
+    let refused = |who: &str, result: anyhow::Result<Value>| {
+        // Not with the answer: it has a chat's words.
+        assert!(result.is_err(), "{who} read a chat");
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("owner_only"), "{error}");
     };
-    refused(relayed.call("chat_log_page", page.clone()));
-    refused(b.0.as_agent(&one, "chat_log_page", page.clone()));
+    refused(
+        "the relayed app",
+        relayed.call("chat_log_page", page.clone()),
+    );
+    refused(
+        "an agent",
+        b.0.as_agent(&one, "chat_log_page", page.clone()),
+    );
 
     // The one before `/clear` is in no list of agents, and goes alone.
     let there = |key: &str| vendetta_protocol::worker_key(&id, key).unwrap();
@@ -105,7 +116,8 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     );
     let page = json!({"worker": id, "chat": chat(&after)});
     let copied: LogPage = ask(&app, "chat_log_page", page);
-    assert_eq!(texts(&copied), ["said-after-clear", "said-while-reading"]);
+    let said = ["Go", "said-after-clear", "Go", "said-while-reading"];
+    assert_eq!(texts(&copied), said);
     let deleted = app.call("delete_agent", json!({"agent": there(&after)}));
     assert_eq!(deleted.unwrap()["deleted"], true);
     assert!(!copies.holds("said-after-clear"));

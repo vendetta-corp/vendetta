@@ -3349,6 +3349,211 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 	}
 }
 
+/// An earlier epoch of a log, and its last change.
+public struct WireLogEpoch: Codable, Equatable, Sendable {
+	public let epoch: String
+	public let until: UInt64
+
+	public init(epoch: String, until: UInt64) {
+		self.epoch = epoch
+		self.until = until
+	}
+}
+
+/// A place in one computer's log. An app gives it back as it got it.
+public struct WireLogPlace: Codable, Equatable, Sendable {
+	public let epoch: String
+	public let rev: UInt64
+	public let seen: UInt64
+	public let before: [WireLogEpoch]?
+
+	public init(epoch: String, rev: UInt64, seen: UInt64, before: [WireLogEpoch]?) {
+		self.epoch = epoch
+		self.rev = rev
+		self.seen = seen
+		self.before = before
+	}
+}
+
+/// A computer whose chats can be read here: `computers`' answer lists them.
+public struct WireLogComputer: Codable, Equatable, Sendable {
+	/// Its worker's ID, empty for one with no coordinator.
+	public let worker: String
+	public let name: String?
+	/// Where its log stands; absent while there is nothing of it yet.
+	public let at: WireLogPlace?
+	/// It can't be reached: its chats are as they were then.
+	public let as_of: Int64?
+
+	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?) {
+		self.worker = worker
+		self.name = name
+		self.at = at
+		self.as_of = as_of
+	}
+}
+
+/// `computers`' answer.
+public struct WireLogComputers: Codable, Equatable, Sendable {
+	public let computers: [WireLogComputer]
+
+	public init(computers: [WireLogComputer]) {
+		self.computers = computers
+	}
+}
+
+/// A kept chat, whatever its age.
+public struct WireLogChat: Codable, Equatable, Sendable {
+	public let id: String
+	public let harness: String
+	/// The app chat of its conversation, when there is one.
+	public let topic: String?
+	public let project: String?
+	public let title: String?
+	public let created: Int64
+	/// Its newest row's place, and when that was said.
+	public let n: UInt64
+	public let ts: Int64
+	/// Read up to this place.
+	public let read_n: UInt64
+
+	public init(id: String, harness: String, topic: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
+		self.id = id
+		self.harness = harness
+		self.topic = topic
+		self.project = project
+		self.title = title
+		self.created = created
+		self.n = n
+		self.ts = ts
+		self.read_n = read_n
+	}
+}
+
+/// `chats`' answer: the last active first.
+public struct WireLogChats: Codable, Equatable, Sendable {
+	public let chats: [WireLogChat]
+	/// There are more: ask again with `after`, the last one's `ts` and `id`.
+	public let more: Bool?
+
+	public init(chats: [WireLogChat], more: Bool?) {
+		self.chats = chats
+		self.more = more
+	}
+}
+
+/// A stored picture or file, read with `file`.
+public struct WireLogFile: Codable, Equatable, Sendable {
+	public let hash: String
+	public let size: UInt64
+	public let mime: String
+
+	public init(hash: String, size: UInt64, mime: String) {
+		self.hash = hash
+		self.size = size
+		self.mime = mime
+	}
+}
+
+/// One row of a chat, whole, as it is now.
+public struct WireLogRow: Codable, Equatable, Sendable {
+	public let chat: String
+	/// Its name in the chat, which never changes.
+	public let key: UInt64
+	/// Its place, from 1 on without holes; absent while a message waits.
+	public let n: UInt64?
+	public let rev: UInt64
+	/// `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
+	/// or `place`.
+	public let kind: String
+	/// Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`.
+	public let state: String?
+	public let why: String?
+	/// The key of the row it replies to or answers.
+	public let about: UInt64?
+	/// The ID its device gave a message.
+	public let request: String?
+	public let ts: Int64
+	/// What it said was deleted.
+	public let erased: Bool?
+	/// What to draw, its ID `CHAT.KEY`; absent for a row that draws no message.
+	public let message: WireMessage?
+	/// The tool's name, or what a notice says.
+	public let name: String?
+	/// How a tool call ended; absent while it runs.
+	public let failed: Bool?
+	public let files: [WireLogFile]?
+
+	public init(chat: String, key: UInt64, n: UInt64?, rev: UInt64, kind: String, state: String?, why: String?, about: UInt64?, request: String?, ts: Int64, erased: Bool?, message: WireMessage?, name: String?, failed: Bool?, files: [WireLogFile]?) {
+		self.chat = chat
+		self.key = key
+		self.n = n
+		self.rev = rev
+		self.kind = kind
+		self.state = state
+		self.why = why
+		self.about = about
+		self.request = request
+		self.ts = ts
+		self.erased = erased
+		self.message = message
+		self.name = name
+		self.failed = failed
+		self.files = files
+	}
+}
+
+/// `page`'s answer.
+public struct WireLogPage: Codable, Equatable, Sendable {
+	/// Oldest first; on the newest page those still waiting for a place come last.
+	public let rows: [WireLogRow]
+	/// There are older rows.
+	public let more: Bool?
+	public let at: WireLogPlace
+
+	public init(rows: [WireLogRow], more: Bool?, at: WireLogPlace) {
+		self.rows = rows
+		self.more = more
+		self.at = at
+	}
+}
+
+/// `changes`' answer.
+public struct WireLogChanges: Codable, Equatable, Sendable {
+	/// The log asked has not come as far as the app has: keep what is there.
+	public let behind: Bool?
+	/// The place is not one of this log: read its chats anew.
+	public let anew: Bool?
+	public let rows: [WireLogRow]?
+	/// Every chat described anew or with new rows.
+	public let chats: [WireLogChat]?
+	/// The deleted chats' IDs.
+	public let gone: [String]?
+	/// Ask after this next; at once with `more`.
+	public let at: WireLogPlace?
+	public let more: Bool?
+
+	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?) {
+		self.behind = behind
+		self.anew = anew
+		self.rows = rows
+		self.chats = chats
+		self.gone = gone
+		self.at = at
+		self.more = more
+	}
+}
+
+/// `file`'s answer.
+public struct WireLogFilePart: Codable, Equatable, Sendable {
+	/// Base64, 512 KB at most; empty past its end, absent when it is not here (yet).
+	public let data: String?
+
+	public init(data: String?) {
+		self.data = data
+	}
+}
+
 /// Why the worker refused a request about a project sandbox, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.

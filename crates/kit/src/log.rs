@@ -483,14 +483,11 @@ impl LogBook {
                     changed.chats.insert((listed.worker.clone(), chat.clone()));
                 }
             }
-            match (&computer.at, listed.at) {
-                // Followed from before its chats are listed, so none is missed.
-                (None, Some(at)) => {
-                    computer.at = Some(at);
-                    computer.listing = Some(Listing::default());
-                }
-                (Some(known), Some(at)) => computer.news |= *known != at,
-                (_, None) => {}
+            // Followed from before its chats are listed, so none is missed. What is new of one
+            // known already is asked for by itself.
+            if let (None, Some(at)) = (&computer.at, listed.at) {
+                computer.at = Some(at);
+                computer.listing = Some(Listing::default());
             }
         }
         changed
@@ -701,3 +698,7 @@ struct Deleted {
 fn read<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {
     serde_json::from_str(value).ok()
 }
+
+#[cfg(test)]
+#[path = "log_tests.rs"]
+mod tests;
