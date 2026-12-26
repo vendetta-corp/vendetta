@@ -286,7 +286,7 @@ impl<'a> Reader<'a> {
             Event::End(tag) => self.end(tag, range),
             Event::Text(text) if self.code.is_some() => {
                 if let Some((_, code)) = &mut self.code {
-                    code.push_str(&text);
+                    code.push_str(&text.replace(GUARD, ""));
                 }
             }
             Event::Text(text) => self.write(&text, range),

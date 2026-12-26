@@ -1,6 +1,8 @@
 //! What the end of a streaming reply means while it is still being typed, so nothing it shows
 //! turns into something else a word later. An open fence is code to the parser already.
 
+use std::borrow::Cow;
+
 /// Before a mark that is not to be read as one yet; [`super::read`] leaves it out. No text has
 /// one: Unicode keeps it for a program's own use.
 pub(super) const GUARD: char = '\u{FDD0}';
@@ -40,6 +42,36 @@ pub(super) fn divider(header: &str, line: &str, last: bool) -> Option<String> {
 /// rule still being typed, or the `--` before a signature.
 pub(super) fn underline(line: &str) -> bool {
     matches!(line.trim(), "-" | "--" | "=" | "==")
+}
+
+/// A line with [`GUARD`] where bold ends or starts between a mark and a letter: `**Note:**text`.
+/// By CommonMark alone a mark there is neither end nor start, and shows.
+pub(super) fn bold(line: &str) -> Cow<'_, str> {
+    if !line.contains("**") {
+        return line.into();
+    }
+    let mark = |c: char| !c.is_alphanumeric() && !c.is_whitespace() && c != '*';
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut last = 0;
+    let mut open = false;
+    for (at, stars) in line.match_indices("**") {
+        let before = line[..at].chars().next_back();
+        let after = line[at + stars.len()..].chars().next();
+        let (inside, outside) = if open {
+            (before, after)
+        } else {
+            (after, before)
+        };
+        if inside.is_some_and(mark) && outside.is_some_and(char::is_alphanumeric) {
+            let inside = if open { at } else { at + stars.len() };
+            out.push_str(&line[last..inside]);
+            out.push(GUARD);
+            last = inside;
+        }
+        open = !open;
+    }
+    out.push_str(&line[last..]);
+    out.into()
 }
 
 /// Whether emphasis at `start..end` of the text is bold missing its last mark, `**bold*`: raw

@@ -87,7 +87,7 @@ pub(super) fn single(lead: char, line: &str) -> String {
     if line.bytes().filter(|b| *b == b'_').count() > UNDERSCORES {
         return format!("{lead}{}", only_underscores(line));
     }
-    format!("{lead}{line}")
+    format!("{lead}{}", half_typed::bold(line))
 }
 
 /// A code block's opening fence.
@@ -427,6 +427,8 @@ impl Lines {
         self.underscores += line.bytes().filter(|b| *b == b'_').count();
         if self.underscores > UNDERSCORES && fence.is_none() {
             self.push(&only_underscores(&line[guarded..]));
+        } else if fence.is_none() {
+            self.push(&half_typed::bold(&line[guarded..]));
         } else {
             self.push(&line[guarded..]);
         }

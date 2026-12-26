@@ -507,6 +507,30 @@ fn a_star_between_letters_or_digits_is_a_star() {
     assert!(paragraph("(*a*)")[1].italic && paragraph("a**b**")[1].bold);
 }
 
+#[test]
+fn bold_ends_and_starts_between_a_mark_and_a_letter() {
+    for (text, bold) in [
+        ("**Важно:**текст", "Важно:"),
+        ("- **Важно:**текст и **ещё.**да", "Важно:"),
+        ("текст**«да»**", "«да»"),
+    ] {
+        let mut found = Vec::new();
+        runs(&blocks(text), &mut found);
+        assert_eq!(
+            found
+                .iter()
+                .find(|run| run.bold)
+                .map(|run| run.text.as_str()),
+            Some(bold),
+            "{text:?}"
+        );
+        assert!(!said(text).contains('*'), "{text:?}");
+    }
+    assert_eq!(said("`a:**b` **c**"), "a:**b c");
+    // Nothing put in to say so is left, in code either.
+    assert_eq!(said("a\n\n    **b:**c\n    <b>"), "a**b:**c\n<b>");
+}
+
 // MARK: Hostile text
 
 fn depth(blocks: &[Block]) -> usize {

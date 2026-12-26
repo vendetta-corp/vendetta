@@ -204,5 +204,7 @@
   {"text": "Thanks,\n--\nGeorgi",
    "blocks": [{"type": "paragraph", "runs": [{"text": "Thanks,\n--\nGeorgi"}]}]},
   {"text": "2*3*4 and 2**3**4",
-   "blocks": [{"type": "paragraph", "runs": [{"text": "2*3*4 and 2**3**4"}]}]}
+   "blocks": [{"type": "paragraph", "runs": [{"text": "2*3*4 and 2**3**4"}]}]},
+  {"text": "**Важно:**текст",
+   "blocks": [{"type": "paragraph", "runs": [{"text": "Важно:", "bold": true}, {"text": "текст"}]}]}
 ]
