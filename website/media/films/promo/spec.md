@@ -4,14 +4,14 @@
 
 | | Value | Source |
 | --- | --- | --- |
-| Type | IBM Plex Sans 400/500 for words; JetBrains Mono 400 only for commands and figures | `shared/fonts`, `--font-body`, `--font-mono` |
-| Captions | Plex Sans 500, 60 px, tracking −0.015em, one line | Quiet type scale, enlarged for video |
-| Stage | `#0b0b0d` under paper `#171719`; hairlines `#262628`, `#3a3a3c` | `--q-paper`, `--q-rule`, `--color-terminal` |
-| Ink | `#eeeeef`, secondary `#a4a4a6` | `--q-ink`, `--q-ink-2` |
-| Day paper | `#fbfbfc` with ink `#151619`, for the opening only | Day tokens |
-| Chroma | Only the four state tones and the logo's cursor red | `--tone-live/ready/ask/alarm`, `shared/logo.svg` |
-| Radius | 4, 6, 8 px on anything drawn; device slabs follow the captures | `--radius-*` |
-| Materials | Flat surfaces, 1 px hairlines, one soft shadow under a lifted object. Light is neutral white; no coloured glows, no gradients on type |
+| Type | Inter: 640 for words, 800 for the opening's letters; JetBrains Mono 400 only for commands and figures | `shared/look.css`, `shared/fonts` |
+| Captions | Inter 640, 60 px, tracking −0.03em, one line | The sites' headings, enlarged for video |
+| Stage | `#0b0c10` under cards of `#111214`; hairlines `#24272b`, `#3b3f45` | The app's dark grounds, `web/src/styles/tokens.css` |
+| Ink | `#f3f4f6`, secondary `#a4a9b1` | `--ink`, `--ink-2` |
+| Day paper | White with ink `#15171b`, for the opening only | The light grounds |
+| Colour | A use-case film's stage is lit in its page's tone (`FilmDef.tone`), the promo's in blue; states keep the app's colours, and the cursor its red | `shared/look.css`, `shared/logo.svg` |
+| Radius | 6, 10, 14 px on anything drawn; device slabs follow the captures | `--r-*` |
+| Materials | Flat surfaces, 1 px hairlines, one soft shadow under a lifted object, one wide light on the stage; no gradients on type |
 
 The opening stands on Day paper so the dark interface reads through the headline's letters; the plunge through them lands in the night interface, where the rest of the film stays.
 
@@ -49,7 +49,7 @@ materials are the product's.
 
 | Shot | Card | Kept from the card | Changed for this film |
 | --- | --- | --- | --- |
-| open | `opening/text-as-mask` | Thick headline cut as a window onto the moving product, the breath before the plunge, the exponential zoom through a letter | Day paper stage, Plex Sans, the real chooser inside the letters |
+| open | `opening/text-as-mask` | Thick headline cut as a window onto the moving product, the breath before the plunge, the exponential zoom through a letter | Day paper stage, Inter, the real chooser inside the letters |
 | left | `camera/terminal-3d` | Terminal windows at different places in one dark space, the camera flying window to window with a pull-out on the way, each window alive when the camera arrives | The windows are captures: the chooser, a Claude Code pane, an omp pane that asks its question as the camera rests on it. Nothing is typed by the film |
 | adds | `transition/shot-transitions` (whip-pan) into `camera/crash-zoom-punch` | A pan that brakes hard on the new subject; a wide hold, a six-frame punch to the target, a long hold on the close-up | The target is the answer options in the native iPhone capture; the tap happens in the close-up |
 | harness | `ui-entrance/deck-deal-flyin` | Stack close-up with an orbit, the light moving to the board, cards dealt faster and faster into their real slots, the camera rising to a full board, half a second of rest | The `promo` world's nine agent cards, run by six different harnesses, into the real overview's lanes |

@@ -71,7 +71,8 @@ test("expands on demand, sends tool_detail, shows loading, input, output, status
   expect(frames).toHaveLength(1);
   expect(frames[0]).toMatchObject({ type: "tool_detail", topic: "t1", key: "kr1" });
   expect(typeof frames[0].request).toBe("string");
-  expect(readCall()!).toHaveTextContent('"file_path": "src/a.rs"');
+  const fields = [...readCall()!.querySelectorAll(".tool-field__label")].map((label) => label.textContent);
+  expect(fields).toEqual(["file_path", "limit", "offset"]);
   expect(readCall()!).toHaveTextContent("let n = 1;");
   expect(within(readCall()!).getByLabelText("Completed")).toBeInTheDocument();
 
@@ -147,6 +148,21 @@ test("refreshes a running tool call when re-expanded and clears cache when leavi
   await waitFor(() => expect(frames.filter((f) => f.key === "kr1")).toHaveLength(2));
 });
 
+test("shows an input as labelled fields, its prompt as Markdown", async () => {
+  const { user } = await openApp("#/topic/t1");
+  await mock("/tool-parts?topic=t1&extra=1");
+  const agent = () => document.querySelector<HTMLElement>('.tool-call[data-tool-key="kagent1"]');
+  await openRuns(user, agent);
+  await user.click(within(agent()!).getByRole("button"));
+  await waitFor(() => expect(agent()!).toHaveAttribute("data-status", "ok"));
+  const input = agent()!.querySelector<HTMLElement>('[data-section="input"]')!;
+  expect([...input.querySelectorAll(".tool-field__label")].map((label) => label.textContent)).toEqual(["description", "effort", "prompt"]);
+  const prompt = input.querySelector<HTMLElement>(".tool-field__prose")!;
+  expect(prompt).toHaveTextContent('You are fixing a test ("retry overlap").');
+  expect(within(prompt).getAllByRole("listitem")).toHaveLength(2);
+  expect(input.textContent).not.toContain("\\n");
+});
+
 test("hides tool parts when showToolCalls is off while keeping text and live-diff cards", async () => {
   await openApp("#/topic/t1", { prefs: { showToolCalls: "false" } });
   await mock("/tool-parts?topic=t1");
@@ -204,7 +220,7 @@ function said(): string {
   return [document.body.textContent, ...labels].join("\n");
 }
 
-const KEYS = /\uFDD1|kr1|kb2|krun1|kfail1|ktrunc1|kmiss1/;
+const KEYS = /\uFDD1|kr1|kb2|krun1|kfail1|ktrunc1|kmiss1|kagent1/;
 
 test("no key or mark shows on a tool line, folded and open, running and finished", async () => {
   const { user } = await openApp("#/topic/t1");

@@ -17,6 +17,7 @@ use vendetta_base::link;
 pub mod master;
 pub mod plugin_secrets;
 pub mod plugins;
+pub mod policy;
 pub mod projects;
 pub mod proxies;
 pub mod registry;
@@ -57,7 +58,7 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Make a single-use code a worker joins with: 10 minutes, 5 tries.
+    /// Make a single-use code a worker joins with, for 10 minutes.
     Invite {
         /// The joining worker's name; else the name it gives.
         name: Option<String>,
@@ -112,8 +113,9 @@ pub enum Command {
     },
     /// The releases workers uploaded (`vendetta release publish`), newest first.
     Releases,
-    /// Update the coordinator, then every enrolled worker together, to REVISION,
-    /// all rolled back if any is not healthy; without REVISION, the last rollout.
+    /// Update the coordinator, then every worker but made hosts together, to
+    /// REVISION, all rolled back if any is not healthy; without REVISION, the
+    /// last rollout.
     Rollout {
         /// The release, as `coordinator releases` lists it.
         revision: Option<String>,

@@ -7,14 +7,42 @@
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use vendetta_protocol::secrets::{
-    Access, Actor, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest,
-    SecretValue, VaultName,
+    Access, Actor, AgentRef, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, RequestsAnswer,
+    Scope, SecretRequest, SecretValue, VaultName,
 };
 
-/// The open requests `secret_requests` lists, oldest first.
-pub(crate) fn parse(reply: &Value) -> Result<Vec<SecretRequest>, String> {
-    serde_json::from_value(reply["requests"].clone())
+/// The open requests `secret_requests` lists, oldest first, and the workers
+/// whose requests it does not.
+pub(crate) fn parse(reply: Value) -> Result<RequestsAnswer, String> {
+    serde_json::from_value(reply)
         .map_err(|error| format!("The secret requests did not read: {error}"))
+}
+
+/// `answer` with the requests of `shown` whose worker did not answer: open
+/// still, as far as is known, until their time is up.
+pub(crate) fn kept(
+    mut answer: RequestsAnswer,
+    shown: Vec<SecretRequest>,
+    now_ms: u64,
+) -> RequestsAnswer {
+    let waits = |request: &SecretRequest| {
+        request.expires_ms > now_ms && answer.silent(&request.id).is_some()
+    };
+    let shown: Vec<_> = shown.into_iter().filter(waits).collect();
+    answer.requests.extend(shown);
+    answer.requests.sort_by_key(|request| request.at_ms);
+    answer
+}
+
+/// What the list says of the requests it cannot show.
+pub(crate) fn missing(answer: &RequestsAnswer) -> Vec<String> {
+    let silent = answer.unanswered.iter().map(|silent| {
+        format!(
+            "{} did not answer; what its agents ask for may be missing. {}",
+            silent.name, silent.why
+        )
+    });
+    silent.chain(answer.withheld.clone()).collect()
 }
 
 /// One of a card's answers.
@@ -266,6 +294,14 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                 .join(" · "),
         ),
     };
+    // Another worker's agent: what is allowed or typed goes there.
+    let place = match &request.requester {
+        Actor::Agent(AgentRef {
+            worker: Some(worker),
+            ..
+        }) => format!("{place} · on {worker}"),
+        _ => place,
+    };
     Ask {
         request: request.id.clone(),
         headline,
@@ -341,7 +377,7 @@ pub(crate) fn decide_with(
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
     drop(args);
-    call("secret_decide", params).map_err(|error| refused(&error))?;
+    call("secret_decide", params).map_err(|error| refused(request, &error))?;
     match (request.access, allow) {
         (Access::Ask, true) => return Ok(format!("Sent {what}.")),
         (Access::Confirm, true) if is_command(request) => return Ok(format!("Allowed {what}.")),
@@ -376,12 +412,28 @@ pub(crate) fn decide_with(
     })
 }
 
-/// A decision the worker refused, in the owner's words.
-fn refused(error: &str) -> String {
-    use vendetta_protocol::secrets::ErrorCode;
+/// A decision that failed, in the owner's words.
+fn refused(request: &SecretRequest, error: &str) -> String {
+    use vendetta_protocol::{rpc::coordinator::WORKER_UNCERTAIN, secrets::ErrorCode};
+    let worker = match &request.requester {
+        Actor::Agent(agent) => agent.worker.as_deref(),
+        _ => None,
+    };
+    let worker = worker.unwrap_or("the worker");
+    let (code, why) = error.split_once(": ").unwrap_or_default();
     match ErrorCode::of(error) {
         Some(ErrorCode::Expired) => "That request expired before your answer.".into(),
         Some(ErrorCode::NotFound) => "That request is no longer open.".into(),
+        Some(ErrorCode::Unsealed) => format!("Nothing was sent: {why}."),
+        // The other worker's, or this one's, whose connection ended.
+        _ if code == WORKER_UNCERTAIN || error.starts_with("Control request ") => {
+            format!(
+                "Whether {worker} took your answer is unknown. Its card stays while the request is open."
+            )
+        }
+        _ if code == "worker_unreachable" => {
+            format!("Nothing was decided: {worker} cannot be reached now.")
+        }
         _ => format!("The answer was not taken: {error}"),
     }
 }

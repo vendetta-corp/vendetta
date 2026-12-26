@@ -15,6 +15,10 @@ pub const OFFLINE: &str = "Offline. Nothing was sent.";
 pub const TIMED_OUT: &str = "Vendetta did not reply in time.";
 /// A request whose connection dropped before its reply.
 pub const DROPPED: &str = "The connection dropped before Vendetta replied.";
+/// What Send again says first of a send nothing confirmed, on the server it went to.
+pub const AGAIN_ONCE: &str = "The connection dropped before Vendetta confirmed it. Sending it again is safe: if Vendetta already has it, it runs once.";
+/// The same once another server serves (`Message::may_run_twice`).
+pub const AGAIN_TWICE: &str = "It went to another server, which didn't confirm it. Check the chat first: sent again, it may run twice.";
 /// How long an attachment's fetch waits for its reply.
 pub const FETCH_TIMEOUT_MS: i64 = 20_000;
 

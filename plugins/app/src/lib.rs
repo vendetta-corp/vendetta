@@ -219,7 +219,7 @@ pub fn apps(settings: &Settings) -> vendetta_chat_router::service::Apps {
     vendetta_chat_router::service::Apps {
         endpoint: settings.endpoint(),
         pair,
-        starts: app_server::starts_call,
+        chats: app_server::chats_call,
     }
 }
 

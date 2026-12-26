@@ -380,6 +380,13 @@ impl Transport for FakeTransport {
         ensure!(!harness.fail_confirm, "confirmation read failed");
         Ok(harness.remote_name.as_deref() == Some(name))
     }
+    fn chat_activity(&self, destination: &Destination) -> Option<u64> {
+        let harness = self.0.lock();
+        harness
+            .activity
+            .get(destination.thread.as_deref()?)
+            .copied()
+    }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
         let mut harness = self.0.lock();
         harness.deleted_topics.push(destination.clone());
@@ -471,7 +478,7 @@ impl Transport for FakeTransport {
     }
     fn input_delivery(
         &mut self,
-        _destination: &Destination,
+        destination: &Destination,
         message_id: &str,
         delivery: Option<crate::app_wire::Receipt>,
     ) -> Result<bool> {
@@ -479,6 +486,14 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        let shown = harness.input_deliveries.iter().rev();
+        let last = shown.clone().find(|(id, _)| id == message_id).cloned();
+        if delivery.is_none()
+            && last.is_some_and(|(_, last)| last != Some(crate::app_wire::Receipt::Waiting))
+        {
+            return Ok(false);
+        }
+        harness.delivered_to = Some(destination.clone());
         harness.input_deliveries.push((message_id.into(), delivery));
         Ok(true)
     }
@@ -582,6 +597,9 @@ impl Transport for FakeTransport {
         if let Some((attempt, retry_after)) = harness.refuse_send_at
             && attempt == harness.send_attempts
         {
+            if let Some(delay) = retry_after.filter(|_| harness.discord) {
+                return Err(crate::RateLimited(delay).into());
+            }
             return Err(crate::Refused { retry_after }.into());
         }
         harness.sent.push(message.payload.clone());

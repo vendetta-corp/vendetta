@@ -1,7 +1,8 @@
 //! Enrollment on the coordinator: single-use invite codes, as the app's
-//! pairing has (10 minutes, 5 tries, one pending), redeemed by a worker's
-//! `join` for an id and a token. The owner's commands reach a running
-//! coordinator through its control socket.
+//! pairing has (10 minutes), redeemed by a worker's `join` for an id and a
+//! token: the owner's one, and one per host being made. A wrong code ends none:
+//! anyone may send one, and none guesses 100 bits. The owner's commands reach a
+//! running coordinator through its control socket.
 
 use super::{
     digest, now_ms, random,
@@ -10,10 +11,12 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{sync::Mutex, time::Duration};
-use vendetta_protocol::rpc::coordinator::{Invitation, Join, Joined, ListWorkersReply};
+use vendetta_protocol::rpc::{
+    coordinator::{Invitation, Join, Joined, ListWorkersReply},
+    hosts::RunKind,
+};
 
 pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
-const INVITE_ATTEMPTS: u32 = 5;
 /// Unambiguous uppercase letters and digits, for codes typed by hand.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 20;
@@ -22,9 +25,8 @@ struct Pending {
     code_sha256: String,
     name: Option<String>,
     /// The worker making the host this code is for.
-    provisioned_by: Option<String>,
+    made: Option<Made>,
     expires_ms: i64,
-    failures: u32,
 }
 
 /// A code just redeemed: the same worker may ask again with it for a
@@ -34,15 +36,69 @@ struct Redeemed {
     identity_pub: String,
     worker_id: String,
     name: Option<String>,
-    provisioned_by: Option<String>,
+    made: Option<Made>,
     until_ms: i64,
 }
+
+/// A host another worker makes: which one, and its kind when it is a run.
+#[derive(Clone)]
+struct Made {
+    by: String,
+    run: Option<RunKind>,
+}
+
+/// Why a code that was redeemed is refused.
+pub(super) const USED: &str = "The invite was used already";
+
+/// Whom a code was made for: its name, if any, and who makes its host.
+type Invited = (Option<String>, Option<Made>);
 
 /// How long a worker may join again with a code it redeemed.
 const REJOIN: Duration = Duration::from_secs(60);
 
+/// A code that is over: whoever tries it is told why.
+struct Over {
+    code_sha256: String,
+    why: &'static str,
+    until_ms: i64,
+}
+
+/// How long a code that is over is known: a made host's machine may come
+/// up, and try its code, hours after it was asked for.
+const OVER: Duration = Duration::from_secs(24 * 60 * 60);
+
 #[derive(Default)]
-pub struct Invites(Mutex<Option<Pending>>, Mutex<Option<Redeemed>>);
+struct Codes {
+    pending: Vec<Pending>,
+    redeemed: Vec<Redeemed>,
+    over: Vec<Over>,
+}
+
+impl Codes {
+    /// Ends the pending codes `ended` picks, `why` said to whoever tries one.
+    fn end(&mut self, why: &'static str, ended: impl FnMut(&mut Pending) -> bool) {
+        let until_ms = now_ms() + OVER.as_millis() as i64;
+        let ended = self.pending.extract_if(.., ended);
+        self.over.extend(ended.map(|invite| Over {
+            code_sha256: invite.code_sha256,
+            why,
+            until_ms,
+        }));
+    }
+
+    /// Ends what is late, and forgets what was over long ago.
+    fn settle(&mut self) {
+        let now = now_ms();
+        self.over.retain(|over| over.until_ms > now);
+        self.end("The invite expired: make another", |invite| {
+            invite.expires_ms <= now
+        });
+    }
+}
+
+/// Each code is found by its digest.
+#[derive(Default)]
+pub struct Invites(Mutex<Codes>);
 
 /// A code compared after dropping spacing and dashes, in any case.
 fn normalize(code: &str) -> String {
@@ -72,22 +128,26 @@ fn valid_key(key: &str) -> bool {
 }
 
 impl Invites {
-    /// A new code, replacing any pending one.
+    /// A new code of the owner's, replacing their pending one.
     pub fn invite(&self, name: Option<String>) -> Result<Invitation> {
         self.invite_as(name, None)
     }
 
     /// A code for a host worker `parent` makes, named `name`: the worker
-    /// that joins with it is marked `provisioned_by` `parent`.
-    pub(crate) fn invite_for(&self, name: String, parent: &str) -> Result<Invitation> {
-        self.invite_as(Some(name), Some(parent.to_owned()))
+    /// that joins with it is marked `provisioned_by` `parent`, and `run`
+    /// when its host is one. It replaces that host's own alone.
+    pub(crate) fn invite_for(
+        &self,
+        name: String,
+        parent: &str,
+        run: Option<RunKind>,
+    ) -> Result<Invitation> {
+        ensure!(run.as_ref().is_none_or(RunKind::valid), "Not a run's kind");
+        let by = parent.to_owned();
+        self.invite_as(Some(name), Some(Made { by, run }))
     }
 
-    fn invite_as(
-        &self,
-        name: Option<String>,
-        provisioned_by: Option<String>,
-    ) -> Result<Invitation> {
+    fn invite_as(&self, name: Option<String>, made: Option<Made>) -> Result<Invitation> {
         if let Some(name) = &name {
             ensure!(
                 valid_worker_name(name),
@@ -100,81 +160,113 @@ impl Invites {
             .map(|byte| CODE_ALPHABET[(*byte & 31) as usize] as char)
             .collect();
         let expires_ms = now_ms() + INVITE_TTL.as_millis() as i64;
-        *self.0.lock().unwrap() = Some(Pending {
+        let codes = &mut *self.0.lock().unwrap();
+        codes.settle();
+        codes.end("A newer invite replaced this one", |other| {
+            match (&other.made, &made) {
+                (None, None) => true,
+                (Some(other_made), Some(made)) => other_made.by == made.by && other.name == name,
+                _ => false,
+            }
+        });
+        codes.pending.push(Pending {
             code_sha256: digest(&code),
             name,
-            provisioned_by,
+            made,
             expires_ms,
-            failures: 0,
         });
         Ok(Invitation { code, expires_ms })
     }
 
-    /// Takes the pending code: the name it was made for, if any, and the
-    /// worker making its host. A wrong code counts against it; the fifth
-    /// discards it.
-    fn redeem(&self, code: &str) -> Result<(Option<String>, Option<String>)> {
-        let mut pending = self.0.lock().unwrap();
-        let Some(invite) = pending.as_mut() else {
-            bail!("No invite is pending: make one with `vendetta coordinator invite`");
+    /// Ends the code of host `name` worker `parent` makes, also for the
+    /// machine that redeemed it.
+    pub(crate) fn cancel(&self, name: &str, parent: &str) {
+        let codes = &mut *self.0.lock().unwrap();
+        let its = |other: &Option<String>, made: &Option<Made>| {
+            other.as_deref() == Some(name) && made.as_ref().is_some_and(|made| made.by == parent)
         };
-        if invite.expires_ms <= now_ms() {
-            *pending = None;
-            bail!("The invite expired: make another");
+        codes.redeemed.retain(|code| !its(&code.name, &code.made));
+        codes.end("The invite was cancelled", |code| {
+            its(&code.name, &code.made)
+        });
+    }
+
+    /// Takes a pending code: the name it was made for, if any, and the
+    /// worker making its host.
+    fn redeem(&self, code: &str) -> Result<Invited> {
+        let codes = &mut *self.0.lock().unwrap();
+        codes.settle();
+        let code_sha256 = digest(&normalize(code));
+        let mut pending = codes.pending.iter();
+        if let Some(invite) = pending.find(|invite| invite.code_sha256 == code_sha256) {
+            let taken = (invite.name.clone(), invite.made.clone());
+            codes.end(USED, |invite| invite.code_sha256 == code_sha256);
+            return Ok(taken);
         }
-        let code = normalize(code);
-        if code.len() != CODE_LEN || digest(&code) != invite.code_sha256 {
-            invite.failures += 1;
-            if invite.failures >= INVITE_ATTEMPTS {
-                *pending = None;
-            }
-            bail!("Invalid invite code");
+        let mut over = codes.over.iter();
+        if let Some(over) = over.find(|over| over.code_sha256 == code_sha256) {
+            bail!(over.why);
         }
-        Ok(pending
-            .take()
-            .map(|invite| (invite.name, invite.provisioned_by))
-            .unwrap_or_default())
+        ensure!(
+            !codes.pending.is_empty(),
+            "No invite is pending: make one with `vendetta coordinator invite`"
+        );
+        bail!("Invalid invite code")
     }
 
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
-        let (named, provisioned_by) = match self.rejoin(registry, &join) {
-            Some(again) => again,
-            None => self.redeem(&join.code)?,
+        let (again, (named, made)) = match self.rejoin(&join) {
+            Some((id, invited)) => (Some(id), invited),
+            None => (None, self.redeem(&join.code)?),
         };
         let code_sha256 = digest(&normalize(&join.code));
         let identity_pub = join.identity_pub.clone();
-        let joined = self.enroll(registry, join, named.clone(), provisioned_by.clone())?;
-        *self.1.lock().unwrap() = Some(Redeemed {
+        let joined = self.enroll(
+            registry,
+            again.as_deref(),
+            join,
+            named.clone(),
+            made.clone(),
+        )?;
+        let redeemed = &mut self.0.lock().unwrap().redeemed;
+        redeemed.retain(|other| other.until_ms > now_ms() && other.code_sha256 != code_sha256);
+        redeemed.push(Redeemed {
             code_sha256,
             identity_pub,
             worker_id: joined.worker_id.clone(),
             name: named,
-            provisioned_by,
+            made,
             until_ms: now_ms() + REJOIN.as_millis() as i64,
         });
         Ok(joined)
     }
 
-    /// The same worker's join again with the code it just redeemed, before
-    /// it linked: a join whose answer was lost. Its name and maker, as then.
-    fn rejoin(&self, registry: &Registry, join: &Join) -> Option<(Option<String>, Option<String>)> {
-        let redeemed = self.1.lock().unwrap();
-        let redeemed = redeemed.as_ref()?;
-        (redeemed.until_ms > now_ms()
-            && redeemed.code_sha256 == digest(&normalize(&join.code))
-            && redeemed.identity_pub == join.identity_pub
-            && !registry.ever_linked(&redeemed.worker_id))
-        .then(|| (redeemed.name.clone(), redeemed.provisioned_by.clone()))
+    /// The same worker's join again with the code it just redeemed, whose
+    /// answer was lost: its id, and its name and maker, as then. Whether it
+    /// still may is `Registry::enroll_as`'s to say.
+    fn rejoin(&self, join: &Join) -> Option<(String, Invited)> {
+        let code_sha256 = digest(&normalize(&join.code));
+        let codes = self.0.lock().unwrap();
+        let redeemed = codes
+            .redeemed
+            .iter()
+            .find(|redeemed| redeemed.code_sha256 == code_sha256)?;
+        (redeemed.until_ms > now_ms() && redeemed.identity_pub == join.identity_pub).then(|| {
+            let invited = (redeemed.name.clone(), redeemed.made.clone());
+            (redeemed.worker_id.clone(), invited)
+        })
     }
 
     fn enroll(
         &self,
         registry: &Registry,
+        again: Option<&str>,
         join: Join,
         named: Option<String>,
-        provisioned_by: Option<String>,
+        made: Option<Made>,
     ) -> Result<Joined> {
+        let (provisioned_by, run) = made.map(|made| (made.by, made.run)).unzip();
         let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
@@ -194,7 +286,8 @@ impl Invites {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        let id = registry.enroll(
+        let id = registry.enroll_as(
+            again,
             Record {
                 id: id.clone(),
                 name,
@@ -207,6 +300,7 @@ impl Invites {
                 revision: join.revision,
                 build: join.build,
                 provisioned_by,
+                run: run.flatten(),
                 ..Record::default()
             },
             &token,
@@ -340,7 +434,7 @@ mod tests {
         assert!(!registry.provisioned(&parent.worker_id));
         // The host it makes joins with the code made for it, under its name.
         let code = invites
-            .invite_for("lab".into(), &parent.worker_id)
+            .invite_for("lab".into(), &parent.worker_id, None)
             .unwrap()
             .code;
         let host = invites.join(&registry, join_as(&code, "other", 2)).unwrap();
@@ -402,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn an_invite_is_single_use_and_five_wrong_codes_end_it() {
+    fn an_invite_is_single_use_and_no_wrong_code_ends_it() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open(
             dir.path().join("workers.json"),
@@ -424,12 +518,12 @@ mod tests {
         let mut other = join(&code);
         other.identity_pub = base64::engine::general_purpose::STANDARD.encode([3; 32]);
         assert!(invites.join(&registry, other).is_err(), "used once");
-        invites.1.lock().unwrap().as_mut().unwrap().until_ms = now_ms() - 1;
+        invites.0.lock().unwrap().redeemed[0].until_ms = now_ms() - 1;
         assert!(
             invites.join(&registry, join(&code)).is_err(),
             "not past its while"
         );
-        invites.1.lock().unwrap().as_mut().unwrap().until_ms = now_ms() + 60_000;
+        invites.0.lock().unwrap().redeemed[0].until_ms = now_ms() + 60_000;
         let again = invites.join(&registry, join(&code)).unwrap();
         assert_eq!(again.worker_id, joined.worker_id);
         assert_ne!(again.token, joined.token);
@@ -452,14 +546,12 @@ mod tests {
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");
         let code = invites.invite(None).unwrap().code;
-        for _ in 0..INVITE_ATTEMPTS {
-            assert!(
-                invites
-                    .join(&registry, join("WRONGWRONGWRONGWRONG"))
-                    .is_err()
-            );
+        for _ in 0..20 {
+            let wrong = invites.join(&registry, join("WRONGWRONGWRONGWRONG"));
+            assert_eq!(wrong.unwrap_err().to_string(), "Invalid invite code");
         }
-        assert!(invites.join(&registry, join(&code)).is_err(), "discarded");
+        let after = invites.join(&registry, join(&code)).unwrap();
+        assert_eq!(after.worker_id, joined.worker_id, "its key's worker");
         // Bad keys refuse the join and spend the code.
         let code = invites.invite(None).unwrap().code;
         let mut bad = join(&code);
@@ -475,5 +567,161 @@ mod tests {
             assert!(invites.join(&registry, named).is_err(), "{name}");
         }
         assert_eq!(registry.list().len(), 1);
+    }
+
+    /// A run's invite marks its worker, which every rule about runs reads.
+    #[test]
+    fn a_runs_worker_is_offered_no_git_and_told_to_every_worker_as_a_run() {
+        use super::super::{projects::Projects, proxies};
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        let kind = RunKind {
+            kind: "svc".into(),
+            name: "Service run".into(),
+            glyph: "S".into(),
+            ..RunKind::default()
+        };
+        let joined = |name: &str, run: Option<RunKind>, key: u8| {
+            let code = invites.invite_for(name.into(), "a", run).unwrap().code;
+            let joined = invites.join(&registry, join_as(&code, "x", key));
+            joined.unwrap().worker_id
+        };
+        let run = joined("svc-x", Some(kind), 1);
+        let vm = joined("lab", None, 2);
+        let all = vendetta_protocol::rpc::coordinator::Proxies {
+            claude: true,
+            git: vec!["git.example.dev".into()],
+            tools: false,
+        };
+        assert_eq!(proxies::of(&all, &registry, &vm), all);
+        let offered = proxies::of(&all, &registry, &run);
+        assert!(offered.claude && offered.git.is_empty(), "{offered:?}");
+
+        let projects = Projects::open(dir.path().join("projects.json")).unwrap();
+        let sync = serde_json::json!({"records": [], "places": [], "trust": {}});
+        let nobody = std::collections::BTreeSet::new();
+        let made = registry.all_provisioned();
+        let told = |id: &str| {
+            let sync = sync.clone();
+            let told = projects.serve(&registry.list(), &nobody, id, &made, "projects_sync", sync);
+            told.unwrap().0
+        };
+        assert_eq!(told(&vm)["runs"], serde_json::json!(["svc-x"]));
+        // Which workers run no project's file: every made one, each told itself alone.
+        assert_eq!(told("a")["made"], serde_json::json!(["svc-x", "lab"]));
+        assert_eq!(told(&vm)["made"], serde_json::json!(["lab"]));
+        assert_eq!(told(&run)["made"], serde_json::json!(["svc-x"]));
+    }
+
+    /// A machine that is late, or whose code was used, may try for long.
+    #[test]
+    fn a_code_that_is_over_says_why_and_ends_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        let refused = |code: &str| {
+            let tries = (0..2).map(|_| {
+                let refused = invites.join(&registry, join_as(code, "x", 9));
+                refused.unwrap_err().to_string()
+            });
+            let said: std::collections::BTreeSet<String> = tries.collect();
+            assert_eq!(said.len(), 1, "{said:?}");
+            said.into_iter().next().unwrap()
+        };
+        let made = |name: &str| invites.invite_for(name.into(), "a", None).unwrap().code;
+        let late = made("late");
+        invites.0.lock().unwrap().pending[0].expires_ms = now_ms() - 1;
+        let used = made("used");
+        invites.join(&registry, join_as(&used, "x", 1)).unwrap();
+        invites.0.lock().unwrap().redeemed[0].until_ms = now_ms() - 1;
+        let other = made("other");
+        invites.join(&registry, join_as(&other, "y", 2)).unwrap();
+        let waits = made("waits");
+        assert!(refused(&late).contains("expired"));
+        assert!(refused(&used).contains("used"));
+        // One cancelled is over for the machine that used it, too.
+        let (one, two) = (made("one"), made("two"));
+        invites.join(&registry, join_as(&one, "x", 4)).unwrap();
+        for (name, by) in [("one", "a"), ("two", "a"), ("waits", "b")] {
+            invites.cancel(name, by);
+        }
+        let again = invites.join(&registry, join_as(&one, "x", 4));
+        assert!(again.unwrap_err().to_string().contains("used"));
+        assert!(refused(&two).contains("cancelled"));
+        invites.join(&registry, join_as(&waits, "x", 3)).unwrap();
+    }
+
+    #[test]
+    fn hosts_made_at_once_each_join_with_their_own_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        let made = |name: &str, by: &str| {
+            let run = Some(RunKind {
+                kind: "svc".into(),
+                name: "Service run".into(),
+                glyph: "S".into(),
+                ..RunKind::default()
+            });
+            invites.invite_for(name.into(), by, run).unwrap().code
+        };
+        let one = made("svc-one", "a");
+        let two = made("svc-two", "b");
+        // The owner's own replaces the owner's own alone.
+        let old = invites.invite(None).unwrap().code;
+        let own = invites.invite(Some("desk".into())).unwrap().code;
+        // One asked again for the same host, too.
+        let lost = made("svc-three", "a");
+        let three = made("svc-three", "a");
+        for (code, name, key) in [
+            (&one, "svc-one", 1),
+            (&two, "svc-two", 2),
+            (&own, "desk", 3),
+            (&three, "svc-three", 4),
+        ] {
+            let joined = invites.join(&registry, join_as(code, "x", key)).unwrap();
+            let listed = registry.list();
+            let worker = listed.iter().find(|w| w.id == joined.worker_id).unwrap();
+            assert_eq!(
+                (worker.name.as_str(), worker.run.is_some()),
+                (name, name != "desk")
+            );
+        }
+        // Each one's answer may be lost, whichever joined since.
+        let again = invites.join(&registry, join_as(&one, "x", 1)).unwrap();
+        assert_eq!(registry.list().len(), 4, "{}", again.worker_id);
+        for replaced in [old, lost] {
+            assert!(invites.join(&registry, join_as(&replaced, "x", 9)).is_err());
+        }
+
+        // One late or used says so, and no wrong one ends another.
+        let late = made("svc-late", "a");
+        invites.0.lock().unwrap().pending[0].expires_ms = now_ms() - 1;
+        let waits = made("svc-waits", "a");
+        let expired = invites.join(&registry, join_as(&late, "x", 9));
+        assert!(expired.unwrap_err().to_string().contains("expired"));
+        for _ in 0..20 {
+            assert!(invites.join(&registry, join_as("WRONG", "x", 9)).is_err());
+            assert!(invites.join(&registry, join_as(&two, "x", 9)).is_err());
+        }
+        invites.join(&registry, join_as(&waits, "x", 5)).unwrap();
+        let after = made("svc-after", "a");
+        invites.join(&registry, join_as(&after, "x", 6)).unwrap();
     }
 }

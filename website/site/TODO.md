@@ -32,7 +32,7 @@ Every capture a page asks for exists. `bun run check:media` lists any that go mi
 
 Other open items:
 
-- `secret-request`, `secrets-settings`, `forges-issues`, `forges-item`, and `model-effort` come
+- `secret-request`, `forges-issues`, `forges-item`, and `model-effort` come
   from the product's web mock; there is no native iPhone or chooser capture of them.
 - The five use case films (`film-developers`, `film-founders`, `film-friends`,
   `film-families`, `film-video`) have no portrait cut, so a phone shows the wide film with

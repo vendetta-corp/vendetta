@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -84,7 +84,7 @@ On the coordinator:
 vendetta coordinator invite            # or: invite desk, to name the worker
 ```
 
-It prints a code that works once, for 10 minutes; five wrong tries end it. On the worker:
+It prints a code that works once, for 10 minutes. On the worker:
 
 ```sh
 vendetta coordinator join https://coordinator.example.ts.net CODE
@@ -141,10 +141,9 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 
 An app connects to the host it was paired with. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there: other workers' chats
-stay listed, marked unreachable, and read-only. You can open and read them, pin, mute,
-and mark them read, but not send, answer a question or approval, or rename, stop,
-restart, or delete them. Pair with the coordinator to work in every worker's chats.
+returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+while that worker is linked. A chat whose worker can't be reached stays listed, marked
+unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way.
@@ -357,10 +356,11 @@ offers every linked worker's places, a launch can name one
 `on = { place = "a" }` places an agent on worker `a`.
 
 One worker runs a project file's agents: the Master's worker when it has a checkout,
-else the first by name among those that do. It starts them on whichever worker their
+else the first by name among those that do, never one on a host another worker made. It starts them on whichever worker their
 `on` picks, and keeps them there. Which agent is which conversation is kept with the
 project, so when another worker comes to run the file (the Master moved, say), it takes
-over the running agents instead of starting them again.
+over the running agents instead of starting them again. Every worker's apps and chooser list
+the file, and trusting it, approving what it adds, and starting its agents work from any of them.
 
 Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
 While the coordinator is down, a renamed project or new trust is refused
@@ -388,8 +388,10 @@ vendetta schedule add --id review --cron '30 9 * * 1-5' \
 `run-now` runs it on its worker. While the coordinator is down, each worker still
 runs its own schedules, and the coordinator hears what ran once it is back; adding,
 changing, or removing one waits for it. Each worker keeps the history of the runs it
-made. Joining, a worker's schedules become the coordinator's; leaving, it keeps
-those it ran.
+made. `history`, the chooser, and the apps show those of every linked worker, and name
+each that did not answer. A schedule that prompts the Master is run from another worker
+by you alone, and its runs there are shown only to you. Joining, a worker's schedules
+become the coordinator's; leaving, it keeps those it ran.
 
 ## Teams and mutes
 
@@ -408,7 +410,8 @@ coordinator is down. Changes wait for it: muting, assigning, or releasing then f
 alone to the coordinator's. One that leaves keeps its last copy as its own.
 
 A team managed on one worker changes only there: the coordinator refuses another worker's
-change that drops it or its members on other workers (`shared_refused`). Each worker logs
+change that drops it or its members on other workers (`shared_refused`). A team managed on a
+[host](/running/hosts/) one of them made, all of your own workers change. Each worker logs
 every team and mute it drops on its own and why, as when an agent's process ended before
 its provider named a conversation, and every copy from the coordinator that drops one.
 
@@ -510,7 +513,9 @@ vendetta plugin fleet retry 5       # have each worker that failed entry 5 try a
 ```
 
 `list` shows each entry's plugin, source, commit, what it asks for, and what each worker
-will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries.
+will do or why it can't ("mac: failed: no macOS build"); `--json` prints the entries. A
+source is shown without a login in its URL, and a shared one can't have any: a private plugin's
+login goes in each worker's own `[plugins.NAME] source` or its git credentials.
 `confirm` shows the same and asks at the terminal (`--yes` answers for you); run by an agent, it
 puts the same lines on a card in its chat and installs only if you allow it there. It installs the
 plugin on each of those workers, and on any worker that joins or turns it on later, without
@@ -572,8 +577,13 @@ vendetta coordinator rollout REVISION   # update everything to it
 vendetta coordinator rollout            # how the last rollout went
 ```
 
-A rollout needs every worker linked. The coordinator installs the release on itself
-first and restarts on it. Then every worker fetches it, installs it, and restarts its
+A rollout needs every worker of yours linked. The [hosts](/running/hosts/) workers made have no
+part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
+under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
+updated: it ends with its agents. If the release changes the link protocol, the list says
+which of them stop linking until updated; this shows once the coordinator runs the
+release. The coordinator installs the release on itself
+first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,

@@ -176,6 +176,47 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
 }
 
 #[test]
+fn a_mention_reaches_a_shared_chat_as_the_app_wrote_it() {
+    use vendetta_protocol::{prompt_lines::written, rpc::conversation as rpc};
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let ends: String = wire::LINE_BREAKS.iter().collect();
+    let group = app.create_group("shop", &format!("shop{ends}x")).unwrap();
+    let other = app.create("✓ Helper", Some(&group)).unwrap();
+    let helper = other.thread.clone().unwrap();
+    let topic = app.create("✓ shop / tests", Some(&group)).unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let asked = "Circle @Photo 1 and ask @Helper";
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"m","topic":topic.thread,"text":asked,
+               "attachments":[{"kind":"photo","mime":"image/png","data":png}],
+               "mentions":[{"kind":"photo","id":"1"},{"kind":"agent","id":helper}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    let text = message["text"].as_str().unwrap();
+    // The words, a blank line, the block's first line, and a line each.
+    assert_eq!(text.split(wire::LINE_BREAKS).count(), 5, "{text:?}");
+    let person = |kind| rpc::Origin {
+        via: Some(rpc::Via { kind, name: None }),
+        ..rpc::Origin::of(rpc::OriginKind::Person, Some("Ana".into()))
+    };
+    // To the sharer's agent as a person's, and read back by both.
+    let there = written(&person(rpc::ViaKind::App), text);
+    assert_eq!(there, text);
+    let (shown, links) = vendetta_kit::mentions::shown(&there).unwrap();
+    assert_eq!(shown, asked);
+    assert!(links.iter().any(|link| link.name == "Photo 1"), "{links:?}");
+    // Not an agent's or a schedule's to write.
+    for via in [rpc::ViaKind::Agent, rpc::ViaKind::Schedule] {
+        let quoted = format!("> {}", wire::REFERENCES_START);
+        assert!(written(&person(via), text).contains(&quoted));
+    }
+}
+
+#[test]
 fn photo_mentions_name_the_album_member_the_agent_gets() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
@@ -401,7 +442,8 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
             {"place": "box", "os": "linux", "tags": [], "clonable": true},
             {"place": "host", "os": "linux", "tags": [], "checkout": "/p", "clonable": false},
             {"place": "vm", "os": "linux", "tags": [], "clonable": true},
-            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true}]},
+            {"place": "vm/gpu", "os": "linux", "tags": [], "clonable": true},
+            {"place": "svc", "kind": "run", "os": "", "tags": [], "clonable": true}]},
     ]}));
     assert_eq!(projects.projects.len(), 2, "{projects:?}");
     super::projections::name_places(&mut projects, "desk", &["desk".into(), "vm".into()]);
@@ -415,7 +457,9 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
     assert_eq!(projects.projects[0].default_place, "desk");
     assert_eq!(named(0), ["desk", "vm"]);
     assert_eq!(projects.projects[1].default_place, "desk/box");
-    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu"]);
+    assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu", "desk/svc"]);
+    // The worker that makes a run, as a sandbox's.
+    assert_eq!(projects.projects[1].places[4].on.as_deref(), Some("desk"));
 }
 
 #[test]
@@ -615,9 +659,11 @@ fn a_links_chat_is_found_or_said_why_not() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
     let listed = boxed("listed");
+    let early = |pid: u32| vendetta_protocol::process_key("boot", "claude", pid, "11");
+    let early_listed = early(2);
     let _calls = fake_control(socket_path.clone(), move |method, _| match method {
         "list_history" => Some(Ok(
-            json!({"entries": [{"id": "h1", "conversation_key": listed}]}),
+            json!({"entries": [{"id": "h1", "conversation_key": listed, "early_keys": [early_listed]}]}),
         )),
         _ => None,
     });
@@ -627,8 +673,8 @@ fn a_links_chat_is_found_or_said_why_not() {
     std::fs::write(
         fixture.directory.join("messaging-app-owner.json"),
         json!({"topics": [
-            {"conversation_key": boxed("live"), "destination": {"thread": chat}},
-            {"conversation_key": boxed("deleted"), "deleted": true, "destination": {"thread": "t-gone"}},
+            {"conversation_key": boxed("live"), "early_keys": [early(1)], "destination": {"thread": chat}},
+            {"conversation_key": boxed("deleted"), "early_keys": [early(3)], "deleted": true, "destination": {"thread": "t-gone"}},
             {"conversation_key": boxed("reset"), "deleted": true, "superseded": true},
         ]})
         .to_string(),
@@ -645,8 +691,21 @@ fn a_links_chat_is_found_or_said_why_not() {
         serde_json::from_value::<wire::LinkedChat>(reply["value"].clone()).unwrap()
     };
     // As its sandbox writes it, and as the host did before.
-    for hash in [conversation_hash(&key("live")), key_hash(&boxed("live"))] {
+    // And as either did before it had a session.
+    for hash in [
+        conversation_hash(&key("live")),
+        key_hash(&boxed("live")),
+        conversation_hash(&early(1)),
+    ] {
         assert_eq!(ask(hash).topic.as_ref(), Some(&chat));
+    }
+    for (pid, reason) in [
+        (2, "That conversation has no chat in the app"),
+        (3, "That conversation was deleted"),
+        (4, "Vendetta can't find that conversation"),
+    ] {
+        let found = ask(conversation_hash(&early(pid)));
+        assert_eq!((found.topic, found.reason.as_deref()), (None, Some(reason)));
     }
     for (session, reason) in [
         ("listed", "That conversation has no chat in the app"),

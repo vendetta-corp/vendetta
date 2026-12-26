@@ -213,6 +213,9 @@ impl App {
                 (0, 0)
             } else if let Some(archive) = row.archive {
                 (3, -self.history[archive].updated_ms)
+            } else if row.key.starts_with(super::ENDED_ROW) {
+                // Older than what the history holds, in the apps' order.
+                (4, 0)
             } else if let Some(latest) = row_agents(row, &self.panes, &self.unplaced)
                 .map(|agent| agent.updated_ms)
                 .max()

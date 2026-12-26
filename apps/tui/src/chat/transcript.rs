@@ -1108,18 +1108,44 @@ impl Drawing<'_> {
                     if show_input {
                         self.lines
                             .push(Line::from(vec![bar.clone(), Span::styled("Input", dim())]));
-                        for raw in detail.input.split('\n') {
-                            let cleaned = clean_code(raw);
-                            if cleaned.is_empty() {
-                                self.lines.push(Line::from(vec![bar.clone()]));
+                        for field in &detail.input {
+                            let indent = "  ".repeat(field.depth as usize + 1);
+                            // A short value beside its label; else the label, then its lines under it.
+                            let (head, rows) = if field.short && !field.label.is_empty() {
+                                (format!("{}  ", field.label), field.text.as_str())
                             } else {
-                                let wrapped = wrap(
-                                    &[Span::styled(cleaned, Style::default().fg(FG))],
-                                    self.width,
-                                    vec![bar.clone(), Span::raw("  ")],
-                                    vec![bar.clone(), Span::raw("  ")],
-                                );
-                                self.lines.extend(wrapped);
+                                if !field.label.is_empty() {
+                                    self.lines.push(Line::from(vec![
+                                        bar.clone(),
+                                        Span::styled(
+                                            format!("{indent}{}", clean_code(&field.label)),
+                                            dim(),
+                                        ),
+                                    ]));
+                                }
+                                (String::new(), field.text.as_str())
+                            };
+                            let under = if field.label.is_empty() || field.short {
+                                indent.clone()
+                            } else {
+                                format!("{indent}  ")
+                            };
+                            for raw in rows.split('\n').filter(|_| !rows.is_empty()) {
+                                let cleaned = clean_code(raw);
+                                if cleaned.is_empty() {
+                                    self.lines.push(Line::from(vec![bar.clone()]));
+                                } else {
+                                    let wrapped = wrap(
+                                        &[
+                                            Span::styled(clean_code(&head), dim()),
+                                            Span::styled(cleaned, Style::default().fg(FG)),
+                                        ],
+                                        self.width,
+                                        vec![bar.clone(), Span::raw(under.clone())],
+                                        vec![bar.clone(), Span::raw(format!("{under}  "))],
+                                    );
+                                    self.lines.extend(wrapped);
+                                }
                             }
                         }
                         if detail.input_truncated {

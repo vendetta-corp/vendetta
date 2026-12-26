@@ -1,7 +1,6 @@
 // The family world: Peter hosts; Ani shares the container project groceries. This is
 // Peter's Vendetta; the chat is the one both of them write to.
 import { type J, type Mock, clear, connections, hour, tools, usage } from "./lib";
-import { capabilities } from "./friends";
 
 const ITEMS = ["Olive oil", "Lemons, 6", "Oat milk", "Eggs", "Tomatoes", "Feta", "Bread", "Coffee beans"];
 export const checklist = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shopping list</title><style>
@@ -39,11 +38,11 @@ export default function family(m: Mock) {
   connections(m, "peter-home");
   usage(m, { gr1: [31_400, 1_000_000, 58] }, [9, 14]);
 
-  t.project("g-groc", "groceries", { machine: { name: "groceries", state: "running" } });
+  t.project("g-groc", "groceries", { sandbox: { name: "groceries", state: "running" } });
   t.project("g-house", "house-papers");
   t.agent("gr1", "Shopping list", "idle", "g-groc", "claude", { created_ms: now - 9 * 24 * hour });
   t.agent("hp1", "Boiler warranty", "idle", "g-house", "claude", { created_ms: now - 2 * 24 * hour });
-  (w.machines ?? w.sandboxes).gr1 = { name: "groceries", state: "running" };
+  w.sandboxes.gr1 = { name: "groceries", state: "running" };
   const ani = (via: J = { kind: "app" }) => ({ origin: { kind: "person", name: "Ani", via } });
 
   said("master", 400, "owner", "Is the grocery list up to date?");
@@ -73,10 +72,6 @@ export default function family(m: Mock) {
     me: { name: "peter", display_name: "Peter" },
     people: [{ name: "peter", display_name: "Peter", admin: true, me: true, state: "linked" }, { name: "ani", display_name: "Ani", admin: false, me: false, state: "linked" }],
     given: [{ id: "s-groc-ani", project: "groceries", person: "ani", name: "Ani", created_ms: now - 9 * 24 * hour }],
-    instances: [{ name: "ani", display_name: "Ani", port: 8744, web_url: "https://workstation.example.ts.net:8744", state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities({ "git-proxy": { on: false } }), own: [] }],
-    projects: { peter: [{ name: "groceries", state: "running", repo: "/home/peter/projects/groceries", origin: "new", image_current: true, memory: "2g", agents: 1, shares: [{ id: "s-groc-ani", name: "Ani" }] }], ani: [] },
-    tools: [{ kind: "skill", name: "recipes", description: "Reads a recipe and lists what is missing at home", state: "ok" }],
-    picks: { people: { ani: ["skill:recipes"] }, machines: ["skill:recipes"], everyone: [], own: {}, stale: {}, reloads: [] },
   });
 
   m.custom.turn = (topic: string, prompt: string) => {

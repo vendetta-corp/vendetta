@@ -1,6 +1,7 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{
     ConfirmMasterStart, Confirmed, HarnessAnswer, HarnessCall, MasterFeed, Told,
     ToolsHarnessImport, ToolsHarnessImported,
@@ -165,12 +166,12 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
-        feed.name == vendetta_agents::agents::command_feed::NAME,
+        feed.name == Own::CommandFeed.name(),
         "Not the command feed: {}",
         feed.name
     );
     Ok(serde_json::to_value(Told {
-        refused: control.tell_master(&feed.text, &feed.name),
+        refused: control.tell_master(&feed.text, Own::CommandFeed),
     })?)
 }
 
@@ -273,7 +274,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let Some(provider) = vendetta_base::harnesses::id_of(&provider)
         .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
-        bail!("Unsupported provider");
+        return Err(vendetta_agents::agents::harnesses::unsupported(&provider));
     };
     ensure!(
         args.session_profile
@@ -453,6 +454,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             sandbox: None,
+            place: None,
+            run: None,
         }))?);
     }
     if args.placement == Placement::Terminal {
@@ -536,7 +539,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // The agent is the pane's process until discovery says otherwise.
     let started = control
         .terminals
-        .master_receipt(&receipt.location())
+        .launched(&receipt)
+        .inspect_err(|error| {
+            eprintln!(
+                "The process of the agent started in {} is unknown: {error:#}",
+                receipt.target
+            );
+        })
         .map(|root| {
             process_key(
                 vendetta_ui_common::process::boot_id(),
@@ -695,6 +704,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ephemeral,
         next: NEXT.into(),
         login,
+        process_error: started.as_ref().err().map(|error| format!("{error:#}")),
         process_key: started.ok(),
         conversation_key: None,
         prompted: None,

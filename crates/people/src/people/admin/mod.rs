@@ -68,7 +68,7 @@ pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
         .spawn(resume_cut_off);
 }
 
-fn publish(event: Event) {
+pub(crate) fn publish(event: Event) {
     if let Some(peers) = crate::people::peers::peers() {
         (peers.context.publish)(&event);
     }
@@ -143,12 +143,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
         "jobs" => {
-            let wire::Jobs { at } = parse(args)?;
-            if let Some(at) = at {
-                // Another worker's, for the owner following a host's job there.
-                control.require_owner(name)?;
-                return crate::hosts::elsewhere(&at, name, args.clone()).map(Some);
-            }
+            let _: wire::Jobs = parse(args)?;
             answer(wire::JobList { jobs: jobs::list() })
         }
         // People are systemd units: refused on a Mac before a job starts.
@@ -289,7 +284,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             answer(wire::JobStarted { job })
         }
         "sandboxes_update_all" => {
-            let wire::SandboxesUpdateAll {} = parse(args)?;
+            let _: wire::SandboxesUpdateAll = parse(args)?;
             // What the worker starts itself on an install whose sandboxes are
             // behind, now: an update starts it once healthy, from no terminal.
             control.require_not_agent(name)?;
@@ -609,6 +604,19 @@ fn create_job(
     create_job_for(source, make_git, remote, placement, SLOW)
 }
 
+/// `sandbox project add`'s arguments for `source`, the project named `name`,
+/// and what it reads from its stdin: a clone's URL, which may have a login.
+fn source_arguments(source: &Source, name: &str) -> (Vec<OsString>, Option<String>) {
+    match source {
+        Source::Existing(folder) => (vec!["--existing".into(), folder.into()], None),
+        Source::New(name) => (vec!["--new".into(), "--".into(), name.into()], None),
+        Source::Clone { url, .. } => (
+            vec!["--clone=-".into(), "--".into(), name.into()],
+            Some(url.clone()),
+        ),
+    }
+}
+
 fn create_job_for(
     source: Source,
     make_git: bool,
@@ -633,22 +641,8 @@ fn create_job_for(
         disk,
     } = placement;
     let mut argv: Vec<OsString> = jobs::vendetta(&["sandbox", "project", "add"]);
-    match &source {
-        Source::Existing(folder) => {
-            argv.push("--existing".into());
-            argv.push(folder.into());
-        }
-        Source::New(name) => {
-            argv.push("--new".into());
-            argv.push("--".into());
-            argv.push(name.into());
-        }
-        Source::Clone { url, .. } => {
-            argv.push(format!("--clone={url}").into());
-            argv.push("--".into());
-            argv.push(plan.name.clone().into());
-        }
-    }
+    let (from, input) = source_arguments(&source, &plan.name);
+    argv.extend(from);
     let flags: Vec<OsString> = [
         make_git.then(|| "--make-git".to_owned()),
         remote.then(|| "--remote".to_owned()),
@@ -672,7 +666,7 @@ fn create_job_for(
     }
     let job = jobs::begin(Kind::ProjectCreate, None, &plan.name, &CREATE_STEPS)?;
     let name = plan.name.clone();
-    jobs::run(&job.id, argv, limit, move |ok| {
+    jobs::run_reading(&job.id, argv, input, limit, move |ok| {
         publish(Event::Sandboxes);
         publish(Event::Agents);
         ok.then_some(jobs::JobResult::Made(wire::Made { name }))
@@ -916,6 +910,11 @@ mod tests {
                 name: Some("h".into())
             }
         );
+        // A clone's URL is read from stdin, never an argument.
+        let url = "https://me:pw@h.dev/r";
+        let (arguments, input) = source_arguments(&from(json!({ "clone": url })).unwrap(), "r");
+        assert_eq!(arguments, ["--clone=-", "--", "r"]);
+        assert_eq!(input.as_deref(), Some(url));
         assert!(from(json!({"shell": "rm -rf"})).is_err());
         assert!(from(json!({})).is_err());
     }

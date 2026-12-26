@@ -231,12 +231,14 @@ pub fn fetch(at: &DefaultRef) -> Result<()> {
         .env("GIT_ASKPASS", "false")
         .env_remove("SSH_ASKPASS")
         .args(["fetch", "--no-tags", "--quiet", remote, &at.branch]);
-    let fetched = vendetta_provision::bounded(fetch, FETCH)?;
+    // What git says may name the remote as it is written.
+    let fetched = vendetta_provision::bounded(fetch, FETCH)
+        .map_err(|error| anyhow::anyhow!(identity::without_login(&format!("{error:#}"))))?;
     ensure!(
         fetched.success(),
         "Fetching {remote}/{}: {}",
         at.branch,
-        fetched.stderr.trim()
+        identity::without_login(fetched.stderr.trim())
     );
     Ok(())
 }
@@ -262,6 +264,26 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    /// Git repeats a remote it cannot read, as this one's password with a `/`
+    /// makes it, as it is written.
+    #[test]
+    fn a_failed_fetch_names_the_remote_without_its_user_info() {
+        let dir = tempfile::tempdir().unwrap();
+        git_in(dir.path(), &["init", "-q"]);
+        let url = "http://me:invented/pw@127.0.0.1:1/o/r";
+        git_in(dir.path(), &["remote", "add", "origin", url]);
+        let error = fetch(&DefaultRef {
+            common: dir.path().join(".git"),
+            remote: Some("origin".into()),
+            branch: "main".into(),
+            refname: "refs/remotes/origin/main".into(),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("http://127.0.0.1:1/o/r"), "{error}");
+        assert!(!error.contains("invented"), "{error}");
     }
 
     #[test]

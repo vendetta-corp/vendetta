@@ -64,8 +64,7 @@ Built from these plans; see [CONTRACT.md](CONTRACT.md) for the layout.
 | What the product really does, against the plan | [plan/gaps.md](plan/gaps.md) | Open |
 
 Missing media: dictation, a custom HUD section, lock screen, Live Activity, share
-sheet, Telegram. Product branches made for capture, unmerged: `site-media` (web mock
-worlds), `site-ios` (app mock world; `site-ios-mac` has it on a newer main for the Mac Simulator).
+sheet, Telegram.
 
 ## Media
 

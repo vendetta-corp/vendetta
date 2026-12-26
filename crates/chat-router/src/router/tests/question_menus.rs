@@ -1177,14 +1177,7 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
         harness.lock().cancellables,
         ["owner-message-1", "owner-message-2"]
     );
-    let mut press = rich_update(3, destination.clone());
-    press.message_id = None;
-    press.callback = Some(crate::Callback {
-        id: "callback-3".into(),
-        data: crate::CANCEL_WAITING.into(),
-        message_id: "owner-message-1".into(),
-    });
-    harness.lock().rich_updates.push(press);
+    super::outcomes::cancel(&harness, 3, destination.clone(), "owner-message-1");
     router.tick().unwrap();
     assert_eq!(
         harness.lock().input_deliveries.last(),
@@ -1204,6 +1197,114 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
     assert!(sent[0].contains("second held sentinel"));
     assert!(!sent.iter().any(|text| text.contains("first held sentinel")));
     assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
+}
+
+/// What the owner's message `sequence` last showed of its delivery.
+pub(super) fn last_delivery(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+) -> Option<crate::app_wire::Receipt> {
+    let id = format!("owner-message-{sequence}");
+    let harness = harness.lock();
+    let shown = harness.input_deliveries.iter().rev();
+    shown
+        .into_iter()
+        .find(|(message, _)| *message == id)
+        .expect("the message was shown waiting")
+        .1
+}
+
+#[test]
+fn a_held_message_stops_waiting_once_it_went() {
+    // Text whose receipt names no read to follow, and a photo, which has none.
+    let (_directory, harness, mut router, destination) = card_chat();
+    {
+        let mut h = harness.lock();
+        h.native_images.insert("live-a".into());
+        h.photos.insert("image".into(), image_bytes());
+    }
+    let mut text = rich_update(1, destination.clone());
+    text.text = Some("held sentinel".into());
+    let mut photo = rich_update(2, destination.clone());
+    photo.text = Some("held photo sentinel".into());
+    photo.photo = Some(vendetta_media::RemotePhoto {
+        id: "image".into(),
+        unique_id: "unique".into(),
+        size: Some(image_bytes().len() as u64),
+    });
+    harness.lock().rich_updates.extend([text, photo]);
+    router.tick().unwrap();
+    for sequence in [1, 2] {
+        assert_eq!(
+            last_delivery(&harness, sequence),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+    }
+    click(&harness, 3, destination, &button(&harness, "1"));
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(sent_prompts(&harness).len(), 1);
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "send_image")
+    );
+    // The text's delivery, then the photo's.
+    assert_eq!([1, 2].map(|at| last_delivery(&harness, at)), [None, None]);
+}
+
+#[test]
+fn a_message_no_longer_followed_stops_waiting() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    // One more than the router follows: the first is let go of.
+    for sequence in 1..=257 {
+        router.follow_prompt(
+            &destination,
+            &format!("owner-message-{sequence}"),
+            &json!({"prompt": format!("prompt-{sequence}"), "delivery": "waiting"}),
+        );
+    }
+    assert_eq!(last_delivery(&harness, 1), None);
+    for sequence in [2, 257] {
+        assert_eq!(
+            last_delivery(&harness, sequence),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+    }
+}
+
+#[test]
+fn a_held_message_refused_or_discarded_stops_waiting() {
+    let fates = [false, true].map(|discarded| {
+        let (_directory, harness, mut router, destination) = card_chat();
+        let mut message = rich_update(1, destination.clone());
+        message.text = Some("held sentinel".into());
+        harness.lock().rich_updates.push(message);
+        router.tick().unwrap();
+        assert_eq!(
+            last_delivery(&harness, 1),
+            Some(crate::app_wire::Receipt::Waiting)
+        );
+        if discarded {
+            // Another process has the conversation: what was held never goes.
+            harness.lock().agents[0]["process_key"] = json!("another-process");
+        } else {
+            harness.lock().input_receipt = Some(
+                json!({"id":"live-a","submitted":false,"rejected":true,"reason":"unavailable"}),
+            );
+            click(&harness, 2, destination, &button(&harness, "1"));
+        }
+        for _ in 0..4 {
+            router.tick().unwrap();
+        }
+        assert!(router.held_prompts.is_empty(), "discarded: {discarded}");
+        last_delivery(&harness, 1)
+    });
+    assert_eq!(fates, [None, Some(crate::app_wire::Receipt::Cancelled)]);
 }
 
 #[test]
@@ -1603,6 +1704,82 @@ fn a_picker_only_codexs_screen_shows_becomes_a_card_and_holds_messages_until_it_
     assert!(sent[2].contains("second while it is open"));
 }
 
+/// Codex has no bridge for its questions: its terminal shows them, for the
+/// owner to answer from the chat as any dialog there.
+#[test]
+fn a_question_codex_asks_in_its_terminal_is_a_card_and_messages_wait_for_its_answer() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.question_cards = true;
+        h.holds_behind_questions = true;
+        h.agents[0]["provider"] = json!("codex");
+    }
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    router.dialog_drawn_wait = std::time::Duration::from_secs(3600);
+    let bridgeless = |harness: &Arc<Mutex<Harness>>| {
+        let said = sent_texts(harness);
+        said.iter()
+            .any(|text| text.contains("no active native question bridge"))
+    };
+    // Told by its hook before its terminal draws it.
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["question_pending"] = json!(true);
+        h.agents[0]["updated_ms"] = json!(5);
+    }
+    router.tick().unwrap();
+    assert!(cards(&harness).is_empty() && !bridgeless(&harness));
+    harness.lock().dialog = Some(screen_dialog(&"e".repeat(32)));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1);
+    let mut message = rich_update(1, destination.clone());
+    message.text = Some("sent while it asks".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty(), "it waits");
+    // It asks another at once, which its state does not tell.
+    harness.lock().next_dialog = Some(screen_dialog(&"f".repeat(32)));
+    click(&harness, 2, destination, &button(&harness, "2"));
+    router.tick().unwrap();
+    assert_eq!(dialog_calls(&harness)[0]["option"], 1);
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 2);
+    assert!(
+        sent_prompts(&harness).is_empty(),
+        "it waits for this one too"
+    );
+    // Answered in the terminal, and gone before it was looked at again.
+    {
+        let mut h = harness.lock();
+        h.dialog = None;
+        h.agents[0]["question_pending"] = json!(false);
+        h.agents[0]["updated_ms"] = json!(9);
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let sent = sent_prompts(&harness);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("sent while it asks"));
+    assert!(!bridgeless(&harness));
+    // One no terminal of its shows is told of, once.
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["question_pending"] = json!(true);
+        h.agents[0]["updated_ms"] = json!(12);
+    }
+    router.tick().unwrap();
+    assert!(!bridgeless(&harness));
+    router.dialog_drawn_wait = std::time::Duration::ZERO;
+    router.tick().unwrap();
+    assert!(bridgeless(&harness));
+}
+
 #[test]
 fn a_card_stays_while_its_terminal_cannot_be_read_and_goes_once_it_shows_no_dialog() {
     let (_directory, harness, mut router) = fixture("idle");
@@ -1816,7 +1993,7 @@ fn a_dialog_answered_in_the_terminal_closes_its_card_and_one_that_stays_open_is_
             .lock()
             .callbacks
             .iter()
-            .any(|(_, text)| text.contains("Nothing was typed")),
+            .any(|(_, text)| text.contains("Nothing was answered")),
         "{:?}",
         harness.lock().callbacks
     );

@@ -1,4 +1,4 @@
-// Screen-space captions in the product's type: IBM Plex Sans 500, 60 px, one line, word by word.
+// Screen-space captions in the sites' type, 60 px, one line, word by word.
 import React from "react";
 import { useCurrentFrame } from "remotion";
 import { C, EASE, SANS, ramp } from "./look";
@@ -29,7 +29,7 @@ export const Caption: React.FC<{
     <div style={{ position: "absolute", left: left ?? 0, right: left === undefined ? 0 : undefined, top, bottom: top === undefined ? bottom : undefined, display: "flex", justifyContent: align === "center" ? "center" : "flex-start", pointerEvents: "none", opacity: out }}>
       <div
         style={{
-          maxWidth, fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.16, letterSpacing: "-0.015em", color, textAlign: align,
+          maxWidth, fontFamily: SANS, fontWeight: 640, fontSize: size, lineHeight: 1.16, letterSpacing: "-0.03em", color, textAlign: align,
           padding: scrim ? `${size * 0.22}px ${size * 0.5}px ${size * 0.28}px` : 0,
           borderRadius: 8,
           background: scrim ? `rgba(11,11,13,${0.78 * ramp(frame, at.from, at.from + 8)})` : undefined,

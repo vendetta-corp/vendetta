@@ -196,6 +196,45 @@ both! {
     );
 }
 
+    // 0.179's question that does not wait: said beside the turn, which goes on.
+    fn codex_says_what_it_asks_without_waiting_once_and_its_turn_goes_on() {
+    let dir = tempdir();
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    write!(file, "{}", codex_header("ask", dir.path())).unwrap();
+    writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}))
+        .unwrap();
+    let base = read("codex", "ask", "c", Some(file.path()), None).unwrap();
+    let text = "Which way?\n- Left\n- Right";
+    for record in [
+        json!({"type":"response_item","payload":{"type":"function_call","id":"f","call_id":"a1",
+            "name":"request_user_input_async","arguments":"{}"}}),
+        json!({"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{
+            "type":"AgentMessage","id":"a1","content":[{"type":"Text","text":text}],
+            "phase":"final_answer","delivery":"async",
+            "questions":[{"title":"Which way?","options":["Left","Right"]}]}}}),
+        json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"a1",
+            "output":"{\"accepted\":true}"}}),
+        // Every other message is an event too, and a record of its own.
+        json!({"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{
+            "type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"On it"}]}}}),
+        json!({"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{
+            "type":"UserMessage","id":"u1","content":[{"type":"text","text":
+            "<send_user_message_question_reply>{\"questionItemId\":\"a1\",\"question\":\"Which way?\",\"answer\":\"Left\"}</send_user_message_question_reply>"}]}}}),
+    ] {
+        writeln!(file, "{record}").unwrap();
+    }
+    write!(file, "{}", codex_message(None, "commentary", json!([{"type":"output_text","text":"Going on"}])))
+        .unwrap();
+    let got = read("codex", "ask", "c", Some(file.path()), Some(&base.cursor)).unwrap();
+    let said: Vec<_> = got.messages.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect();
+    assert_eq!(said, [("a1", text)]);
+    let spoken = got.messages[0].final_reference.as_ref().unwrap();
+    assert_eq!(read_final(spoken).unwrap(), text);
+    let entries = history("codex", "ask", Some(file.path()), 10, false).unwrap().unwrap();
+    let shown: Vec<_> = entries.iter().map(|entry| (entry.owner, entry.text.as_str())).collect();
+    assert_eq!(shown, [(false, text), (true, "> Which way?\n\nLeft")]);
+}
+
     fn progress_codex_uses_explicit_turns_and_never_reasoning_or_event_duplicates() {
     let dir = tempdir();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();

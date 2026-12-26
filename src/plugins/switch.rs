@@ -150,29 +150,29 @@ fn plugins(config_path: &Path) -> Result<vendetta_plugins::Plugins> {
     )
 }
 
+/// `row` as `vendetta plugin list --json` prints it.
+fn as_json(row: &Row) -> serde_json::Value {
+    let mut value = row
+        .record
+        .as_ref()
+        .and_then(|record| serde_json::to_value(record).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    value["name"] = row.name.clone().into();
+    value["summary"] = row.summary.clone().into();
+    value["enabled"] = row.on.into();
+    value["installed"] = row.installed.into();
+    value["state"] = row.state.clone().into();
+    value["shipped"] = vendetta_plugins::shipped_manifest(&row.name)
+        .is_some()
+        .into();
+    value
+}
+
 /// `vendetta plugin list`.
 pub(crate) fn list(config_path: &Path, json: bool) -> Result<()> {
     let rows = rows(config_path)?;
     if json {
-        let list: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                let mut value = row
-                    .record
-                    .as_ref()
-                    .and_then(|record| serde_json::to_value(record).ok())
-                    .unwrap_or_else(|| serde_json::json!({}));
-                value["name"] = row.name.clone().into();
-                value["summary"] = row.summary.clone().into();
-                value["enabled"] = row.on.into();
-                value["installed"] = row.installed.into();
-                value["state"] = row.state.clone().into();
-                value["shipped"] = vendetta_plugins::shipped_manifest(&row.name)
-                    .is_some()
-                    .into();
-                value
-            })
-            .collect();
+        let list: Vec<_> = rows.iter().map(as_json).collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
     }
@@ -460,6 +460,29 @@ mod tests {
         let on = |name: &str| rows.iter().find(|row| row.name == name).unwrap().on;
         assert!(on("dashboard") && on("tools"));
         assert!(!on("ntfy") && !on("telegram"));
+    }
+
+    #[test]
+    fn an_installed_plugins_source_is_listed_without_user_info() {
+        use crate::plugins::install::{self, tests};
+        tests::with_notes(|path| {
+            install::install(tests::reviewed(tests::WRITTEN), path, true).unwrap();
+            let rows = rows(path).unwrap();
+            let notes = rows.iter().find(|row| row.name == "notes").unwrap();
+            assert_eq!(notes.summary, format!("{} 0.1.0", tests::SHOWN));
+            let json = as_json(notes);
+            assert_eq!(json["source"]["url"], tests::SHOWN);
+            assert!(!json.to_string().contains("invented-pw"), "{json}");
+        });
+    }
+
+    #[test]
+    fn a_harness_with_settings_is_turned_off_and_keeps_them() {
+        let (_temp, path) = config("[harnesses.codex]\ncommand = [\"/opt/codex\"]\n");
+        disable("harness-codex", &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[harnesses.codex]\ncommand = [\"/opt/codex\"]"));
+        assert!(!plugins(&path).unwrap()["harness-codex"].enabled);
     }
 
     #[test]

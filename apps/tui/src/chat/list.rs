@@ -383,15 +383,15 @@ pub(crate) fn chat_line(
     (Line::from(spans), flexible)
 }
 
-/// A chat's worker at a glance, as the apps draw its icon: the built-in
-/// icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
+/// A chat's worker at a glance, as the apps draw its icon: a run's mark, the
+/// built-in icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
 /// worker's name cut short. None off a coordinator.
 pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Option<String> {
-    let icon = model.worker_icon(topic)?;
-    Some(match icons.worker(&icon) {
-        Some(glyph) => glyph.to_owned(),
+    let place = model.place(topic);
+    let name = place.host.as_deref()?;
+    Some(match model.mark(&place, icons) {
+        Some(glyph) => glyph,
         None => {
-            let name = topic.worker.as_ref().map_or("", |w| w.name.as_str());
             let short: String = name.chars().take(WORKER_TAG).collect();
             if short.chars().count() < name.chars().count() {
                 format!("{short}…")

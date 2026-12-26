@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -68,7 +68,8 @@ vendetta project adopt FOLDER ID AGENT   # bind declared agent ID to one already
 An agent already doing a declared agent's work can be adopted, before or after trusting,
 so trusting starts none beside it: AGENT is its conversation or process key from
 `vendetta agent list`, of the declared provider, in the folder (or its sandbox). Only you
-may, from a terminal you can see.
+may, from a terminal you can see. Where several workers run a file in that folder, `--at
+WORKER` says which.
 
 Trust or untrust a project, and start a paused or failed agent, from the chooser or the
 Vendetta app.
@@ -79,7 +80,7 @@ overview lists such files under what needs you. Inside the project, the file has
 of its own, `≡ vendetta.toml` and its state, holding its schedules and the declared
 agents not running at the top of their team. Left and Right fold and open it; it is
 open while the file or a declared agent needs you and folded otherwise, until you fold
-or open it, which the chooser remembers for that folder. Enter on it shows the folder,
+or open it, which the chooser remembers. Enter on it shows the folder and its worker,
 its state and error, every agent and schedule it declares, and what waits for approval.
 `A` on the project, its file row, or that info confirms trusting, approving, or
 untrusting it with the agents and schedules it runs. Declared agents carry ≡ and their

@@ -87,11 +87,24 @@ pub(super) fn quarantined_create(topic: &Topic) -> bool {
         })
 }
 
+/// A conversation's receipts follow it to its new chat.
+pub(super) fn follow_chat(topic: &mut Topic) {
+    if topic.destination.is_some() {
+        for receipt in &mut topic.retired_operations {
+            receipt.destination.clone_from(&topic.destination);
+        }
+    }
+}
+
 pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
     ensure!(
         topic.retired_operations.len() <= MAX_RETIRED_OPERATIONS,
         "Too many retired operation receipts"
     );
+    // Receipts keep naming the chat a topic gave up, until it has another.
+    let chatless = topic.destination.is_none()
+        && (topic.deleted || matches!(topic.pending, Some(Pending::Create)));
+    let here = |destination: &Option<Destination>| chatless || *destination == topic.destination;
     let mut previous_offset = None;
     for receipt in &topic.retired_operations {
         ensure!(
@@ -120,7 +133,7 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
                     && bounded(previous_process, 8192)
                     && *previous_process == receipt.process_key
                     && topic.session_known
-                    && receipt.destination == topic.destination
+                    && here(&receipt.destination)
                     && receipt
                         .consumed_offset
                         .is_some_and(|offset| offset > *sequence)
@@ -128,18 +141,18 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
                 "Invalid retired resume receipt"
             ),
             Pending::DeleteTopic { sequence } => ensure!(
-                *sequence >= 0 && topic.deleted && receipt.destination == topic.destination,
+                *sequence >= 0 && topic.deleted && here(&receipt.destination),
                 "Invalid retired topic deletion receipt"
             ),
             Pending::Input { sequence }
             | Pending::Interrupt { sequence }
             | Pending::Terminate { sequence, .. }
             | Pending::ConversationReset { sequence, .. } => ensure!(
-                *sequence >= 0 && receipt.destination == topic.destination,
+                *sequence >= 0 && here(&receipt.destination),
                 "Invalid retired operation receipt"
             ),
             Pending::Close | Pending::Reopen | Pending::Notice | Pending::Blocked => ensure!(
-                receipt.destination == topic.destination,
+                here(&receipt.destination),
                 "Invalid retired operation receipt"
             ),
             Pending::Reply { .. } => bail!("Unsupported retired operation receipt"),

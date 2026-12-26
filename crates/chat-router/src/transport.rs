@@ -694,6 +694,12 @@ pub fn project_title(agent: &crate::router::Agent) -> &str {
 pub struct Chat {
     pub destination: Destination,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     /// The worker's muted flag for its agent: messages into the chat notify
     /// no one, but for the agent's alerts.
     pub muted: bool,
@@ -942,7 +948,8 @@ pub trait Transport: Send {
         anyhow::bail!("Rejection reasons are not supported by this transport")
     }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
-    /// it with `None`; false when the transport shows none. Best effort, never replayed.
+    /// it with `None`; false when the transport shows none, and for `None` on
+    /// a message it shows as settled. Best effort, never replayed.
     fn input_delivery(
         &mut self,
         _destination: &Destination,
@@ -1096,6 +1103,11 @@ pub trait Transport: Send {
         anyhow::bail!("Native status presentation is not supported by this transport")
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
+    /// The newest message the chat at `destination` is known to hold, by an ID
+    /// that grows with time; none where the platform does not keep one.
+    fn chat_activity(&self, _destination: &Destination) -> Option<u64> {
+        None
+    }
     /// The router's bound agent chats, after each change: the conversation
     /// each shows, whether its agent is muted, and whether it is kept from
     /// auto-delete or when that deletes it.

@@ -2,7 +2,7 @@
  "groups": [
   {
    "id": "g-hub",
-   "name": "hub"
+   "name": "Chats"
   },
   {
    "id": "g-api",
@@ -31,6 +31,13 @@
    "title": "Fix flaky auth tests",
    "state": "running",
    "group": "g-api",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-api-wt/fix-flaky-auth",
+    "name": "fix-flaky-auth",
+    "branch": "fix-flaky-auth",
+    "cwd": "~/projects/atlas-api-wt/fix-flaky-auth"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -38,6 +45,13 @@
    "title": "Clean up old tables",
    "state": "running",
    "group": "g-api",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-api-wt/drop-old-tables",
+    "name": "drop-old-tables",
+    "branch": "drop-old-tables",
+    "cwd": "~/projects/atlas-api-wt/drop-old-tables"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -45,6 +59,14 @@
    "title": "Review open PRs",
    "state": "idle",
    "group": "g-api",
+   "provider": "codex",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-api",
+    "name": "atlas-api",
+    "branch": "main",
+    "cwd": "~/projects/atlas-api"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -52,13 +74,26 @@
    "title": "Sessions migration",
    "state": "approval",
    "group": "g-api",
-   "reload_pending": false
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-api-wt/sessions-v2",
+    "name": "sessions-v2",
+    "branch": "sessions-v2",
+    "cwd": "~/projects/atlas-api-wt/sessions-v2"
+   }
   },
   {
    "id": "t-checkout",
    "title": "Checkout redesign",
    "state": "idle",
    "group": "g-web",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-web-wt/checkout-v2",
+    "name": "checkout-v2",
+    "branch": "checkout-v2",
+    "cwd": "~/projects/atlas-web-wt/checkout-v2"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -66,6 +101,14 @@
    "title": "Upgrade to React 19",
    "state": "running",
    "group": "g-web",
+   "provider": "codex",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/atlas-web-wt/react-19",
+    "name": "react-19",
+    "branch": "react-19",
+    "cwd": "~/projects/atlas-web-wt/react-19"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -73,6 +116,13 @@
    "title": "Postgres 17 upgrade",
    "state": "running",
    "group": "g-infra",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/infra",
+    "name": "infra",
+    "branch": "main",
+    "cwd": "~/projects/infra"
+   },
    "read": "9000000000000000000"
   },
   {
@@ -80,6 +130,13 @@
    "title": "Nightly dependency audit",
    "state": "idle",
    "group": "g-infra",
+   "checkout": {
+    "place": "host",
+    "path": "/home/mara/projects/infra",
+    "name": "infra",
+    "branch": "main",
+    "cwd": "~/projects/infra"
+   },
    "read": "9000000000000000000"
   }
  ],
@@ -111,7 +168,50 @@
  },
  "teams": {},
  "muted": [],
- "kept": [],
+ "plans": {
+  "t-running": {
+   "id": "p-auth",
+   "phases": [
+    {
+     "name": "Plan",
+     "items": [
+      {
+       "id": "1",
+       "text": "Reproduce the failure on CI",
+       "status": "done"
+      },
+      {
+       "id": "2",
+       "text": "Find the cause",
+       "status": "done"
+      },
+      {
+       "id": "3",
+       "text": "Fix the lease race",
+       "status": "active"
+      },
+      {
+       "id": "4",
+       "text": "Run the auth suite 200 times",
+       "status": "pending"
+      },
+      {
+       "id": "5",
+       "text": "Open the pull request",
+       "status": "pending"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "details": {
+  "t-running": "Bash(cargo test -p atlas-auth -- --test-threads=1)",
+  "t-question": "Drop sessions_old? It has 0 rows.",
+  "t-react": "Bash(pnpm tsc --noEmit)",
+  "t-approval": "sqlx migrate run --source migrations",
+  "t-postgres": "Bash(pg_upgrade --check)"
+ },
  "queues": {
   "t-running": [
    {
@@ -133,16 +233,8 @@
   {
    "name": "infra",
    "cwd": "/home/mara/projects/infra"
-  },
-  {
-   "name": "hub",
-   "cwd": "/home/mara/projects/hub"
   }
  ],
- "server": "wss://workstation.example.ts.net/v1",
- "project_files": [],
- "tasks": [],
- "schedules": [],
  "approvals": [
   {
    "key": "check",
@@ -210,39 +302,7 @@
    "responses": [
     "I'll reproduce it first by running the auth tests in a loop.\n\n⏺ Bash(cargo test -p atlas-auth -- --test-threads=1)",
     "It fails about one run in five: the session expiry test races the lease timer. Arming the timer once the lease is stored closes the window.\n\n```rust\nlet lease = store.acquire(id).await?;\n// Arm once the lease is stored.\ntimer.arm(lease.expires_at());\n```\n\n⏺ Edit(crates/auth/src/session.rs)"
-   ],
-   "plan": {
-    "title": "Todo",
-    "done": 2,
-    "total": 5,
-    "phases": [
-     {
-      "name": "Plan",
-      "items": [
-       {
-        "text": "Reproduce the failure on CI",
-        "status": "done"
-       },
-       {
-        "text": "Find the cause",
-        "status": "done"
-       },
-       {
-        "text": "Fix the lease race",
-        "status": "active"
-       },
-       {
-        "text": "Run the auth suite 200 times",
-        "status": "pending"
-       },
-       {
-        "text": "Open the pull request",
-        "status": "pending"
-       }
-      ]
-     }
-    ]
-   }
+   ]
   },
   {
    "n": 8,
@@ -508,8 +568,7 @@
        "detail": "sqlx migrate run --source migrations"
       }
      ]
-    },
-    "lanes": true
+    }
    },
    {
     "after": 8,
@@ -525,10 +584,10 @@
   ],
   "press:q:demo:0:pick-0:0": [
    {
-    "cleared": [
-     7,
-     9.9
-    ]
+    "cleared": {
+     "n": 7,
+     "min": 9.9
+    }
    },
    {
     "message": {
@@ -561,8 +620,7 @@
        "detail": "sessions_old in crates/"
       }
      ]
-    },
-    "lanes": true
+    }
    },
    {
     "after": 16,
@@ -578,15 +636,14 @@
   ],
   "connect": [
    {
-    "after": 14,
-    "show": [
-     7,
-     9.9
-    ],
+    "after": 45,
+    "show": {
+     "n": 7,
+     "min": 9.9
+    },
     "state": {
      "t-question": "question"
-    },
-    "lanes": true
+    }
    }
   ]
  },
@@ -623,5 +680,92 @@
    "\"peak-coach\"",
    "\"infra\""
   ]
- ]
+ ],
+ "launch": {
+  "default_provider": "claude",
+  "ephemeral_after_ms": 1800000,
+  "placement": {},
+  "providers": [
+   {
+    "provider": "claude",
+    "team": {},
+    "logins": [
+     {
+      "provider": "claude",
+      "source": "own",
+      "label": "claude"
+     }
+    ],
+    "default_login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "models": [
+     {
+      "id": "claude-opus-5-5",
+      "name": "Opus 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-sonnet-5-5",
+      "name": "Sonnet 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-haiku-5-5",
+      "name": "Haiku 5.5",
+      "login": "claude"
+     }
+    ]
+   },
+   {
+    "provider": "codex",
+    "team": {},
+    "logins": [
+     {
+      "provider": "codex",
+      "source": "own",
+      "label": "codex"
+     }
+    ],
+    "default_login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "omp",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "omp"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "opencode",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "opencode"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   }
+  ]
+ }
 }

@@ -609,6 +609,97 @@ fn a_sessions_group_merges_into_its_records() {
     assert_eq!(harness.lock().moved_chats.len(), 1);
 }
 
+/// The fixture's chat with a waiting message in it, once its group changed:
+/// `before` sends it. Its new destination.
+fn regrouped(
+    harness: &Arc<Mutex<Harness>>,
+    router: &mut Router,
+    before: impl Fn(&Arc<Mutex<Harness>>, &mut Router),
+) -> Destination {
+    harness.lock().holds_behind_questions = true;
+    harness.lock().agents = vec![project_agent("api-cron", "a")];
+    router.tick().unwrap();
+    before(harness, router);
+    let mut agent = harness.lock().agents[0].clone();
+    agent["project_id"] = json!("git:https://git.example.dev/a/api");
+    agent["project_name"] = json!("api");
+    harness.lock().agents = vec![agent];
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    assert_eq!(destination.group.as_deref(), Some("group-2"));
+    destination
+}
+
+/// A chat's waiting messages follow it to its project's other group: read,
+/// each says so, Cancel reaches the worker, and a restart follows them there.
+#[test]
+fn a_chat_that_changes_group_keeps_its_waiting_messages() {
+    use crate::app_wire::Receipt;
+    let (_directory, harness, mut router) = grouped_fixture();
+    let waiting = |id: &str| json!({"prompt":id,"delivery":"waiting","cancellable":true});
+    let destination = regrouped(&harness, &mut router, |harness, router| {
+        for (sequence, id) in [(42, "p1"), (43, "p2")] {
+            harness.lock().input_receipt =
+                Some(json!({"id":"live-a","submitted":true,"prompt":id,"delivery":"waiting"}));
+            harness.lock().prompts.push(waiting(id));
+            update(router, harness, sequence, "waits", false);
+            router.tick().unwrap();
+        }
+    });
+    harness.lock().prompts = vec![waiting("p1"), json!({"prompt":"p2","delivery":"read"})];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().input_deliveries.last(),
+        Some(&("owner-message-43".into(), Some(Receipt::Read)))
+    );
+    assert_eq!(harness.lock().delivered_to, Some(destination.clone()));
+    let saved = serde_json::to_value(&router.state.waiting).unwrap();
+    assert_eq!(saved.as_array().unwrap().len(), 1);
+    assert_eq!(saved[0]["destination"]["group"], "group-2");
+    super::outcomes::cancel(&harness, 44, destination, "owner-message-42");
+    router.tick().unwrap();
+    let harness = harness.lock();
+    let asked = harness
+        .calls
+        .iter()
+        .any(|(to, args)| to == "cancel_prompt" && args["prompt"] == "p1");
+    assert!(asked, "the worker withdraws it");
+    let last = harness.input_deliveries.last();
+    assert_eq!(
+        last,
+        Some(&("owner-message-42".into(), Some(Receipt::Cancelled)))
+    );
+}
+
+/// So do those held here, behind an approval: Cancel takes one back, and the
+/// other goes once the approval is over.
+#[test]
+fn a_chat_that_changes_group_keeps_what_is_held_for_its_agent() {
+    use crate::app_wire::Receipt;
+    let (_directory, harness, mut router) = grouped_fixture();
+    let destination = regrouped(&harness, &mut router, |harness, router| {
+        harness.lock().agents[0]["state"] = json!("approval");
+        for (sequence, text) in [(42, "one"), (43, "two")] {
+            update(router, harness, sequence, text, false);
+            router.tick().unwrap();
+        }
+        assert_eq!(router.held_prompts["conversation-a"].len(), 2);
+    });
+    super::outcomes::cancel(&harness, 44, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().input_deliveries.last(),
+        Some(&("owner-message-42".into(), Some(Receipt::Cancelled)))
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(super::question_menus::sent_prompts(&harness), ["two"]);
+    assert_eq!(super::question_menus::last_delivery(&harness, 43), None);
+}
+
 /// A sandbox is its own project (owner, 2026-12-04). Its agents' chats that
 /// sat with a checkout of the same repository, once both carried that
 /// repository's id, move to the sandbox project's group once: the live ones,

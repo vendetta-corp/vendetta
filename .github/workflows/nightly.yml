@@ -161,7 +161,7 @@ jobs:
           bin="$HOME/.local/bin"
           mkdir -p "$bin"
           echo "$bin" >> "$GITHUB_PATH"
-          .github/scripts/retry sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.346'  # the owner's; the image pins its own
+          .github/scripts/retry sh -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.356'  # the owner's; the image pins its own
           retry=.github/scripts/retry
           $retry curl -fsSL -o "$bin/omp" "https://github.com/can1357/oh-my-pi/releases/download/v$(pin OMP_VERSION)/omp-linux-x64"
           echo "$(pin OMP_SHA256_AMD64)  $bin/omp" | sha256sum -c

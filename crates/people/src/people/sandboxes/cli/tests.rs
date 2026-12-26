@@ -988,3 +988,162 @@ fn the_shipped_image_has_no_sudo_and_names_its_sandbox() {
     );
     assert!(ENTRYPOINT.contains("VENDETTA_SANDBOX"));
 }
+
+const PROXIED: &str = "[url \"http://vendetta-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = ssh://git@git.example.dev/\n\tinsteadOf = git@git.example.dev:\n";
+
+#[test]
+fn a_clones_origin_is_the_remote_without_user_info_in_a_form_the_proxy_rewrites() {
+    let served = || Some(vec!["git.example.dev".to_owned()]);
+    for (written, origin) in [
+        (
+            "https://git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "https://me:pw@git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "https://token@git.example.dev/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "ssh://git:pw@git.example.dev/o/r",
+            "ssh://git@git.example.dev/o/r",
+        ),
+        (
+            "ssh://git@git.example.dev/o/r",
+            "ssh://git@git.example.dev/o/r",
+        ),
+        ("git@git.example.dev:o/r.git", "git@git.example.dev:o/r.git"),
+        // Forms no prefix rewrites, or that the proxy refuses.
+        (
+            "ssh://git@git.example.dev:2222/o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "me@git.example.dev:o/r.git",
+            "https://git.example.dev/o/r.git",
+        ),
+        (
+            "http://me:pw@Git.Example.dev/o/r",
+            "https://git.example.dev/o/r",
+        ),
+        (
+            "git@git.example.dev:/o/r.git",
+            "git@git.example.dev:o/r.git",
+        ),
+        (
+            "https://git.example.dev/o/r.git?private_token=pw",
+            "https://git.example.dev/o/r.git",
+        ),
+    ] {
+        // Its gitconfig alone, as with a provider's host; or, not written yet,
+        // the served hosts alone.
+        for (gitconfig, served) in [(PROXIED, None), ("", served())] {
+            assert_eq!(
+                lifecycle::proxied_origin(written, gitconfig, || served).as_deref(),
+                Some(origin),
+                "{written}"
+            );
+        }
+    }
+    for elsewhere in ["https://me:pw@other.dev/o/r", "/srv/r", ""] {
+        assert_eq!(lifecycle::proxied_origin(elsewhere, PROXIED, served), None);
+    }
+    assert_eq!(
+        lifecycle::proxied_origin("https://me:pw@git.example.dev/o/r", "", || None),
+        None
+    );
+}
+
+/// Every file of a sandbox's clone, and the origin `clone::make` is given for
+/// one made inside the sandbox, name the remote without its user info; the
+/// owner's keeps it.
+#[test]
+fn a_clone_holds_the_remote_without_user_info_and_the_repository_keeps_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("r");
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=o", "-c", "user.email=o@x"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    std::fs::create_dir(&repo).unwrap();
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let written = "https://me:invented-pw@git.example.dev/o/r.git";
+    git(&["remote", "add", "origin", written]);
+    let mut settings = Settings::default();
+    settings.projects.insert(
+        "r".into(),
+        super::super::Project {
+            repo: repo.clone(),
+            ..Default::default()
+        },
+    );
+    let mut sandbox = Sandbox::new(&settings, "r", &dir.path().join("state")).unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("gitconfig"), PROXIED).unwrap();
+    sandbox.git_dir = Some(target);
+    std::fs::create_dir_all(sandbox.clone.parent().unwrap()).unwrap();
+
+    let origin = "https://git.example.dev/o/r.git";
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    lifecycle::clone(&sandbox).unwrap();
+    let config = std::fs::read_to_string(sandbox.clone.join(".git/config")).unwrap();
+    assert!(config.contains(origin), "{config}");
+    let mut folders = vec![sandbox.clone.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else {
+                let bytes = std::fs::read(entry.path()).unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                assert!(!text.contains("invented-pw"), "{:?}", entry.path());
+            }
+        }
+    }
+    assert_eq!(git(&["config", "remote.origin.url"]), written);
+    // Another to push to as well: git fetches from the first.
+    let mirror = "https://git.example.dev/mirror/r.git";
+    git(&["remote", "set-url", "--add", "origin", mirror]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    // An empty one clears those before it.
+    git(&["config", "--add", "remote.origin.url", ""]);
+    git(&["config", "--add", "remote.origin.url", mirror]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(mirror));
+    // Written through the owner's own short name for the host, and rewritten
+    // to a proxy of the asking session's: the short name's host alone is served.
+    git(&["config", "--replace-all", "remote.origin.url", "ex:o/r.git"]);
+    assert_eq!(lifecycle::origin_url(&sandbox), None);
+    let short = "url.https://me:invented-pw@git.example.dev/.insteadOf";
+    git(&["config", short, "ex:"]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+    let proxy = "url.http://127.0.0.1:1/git.example.dev/.insteadOf";
+    git(&["config", proxy, "https://git.example.dev/"]);
+    git(&["config", "remote.origin.url", origin]);
+    assert_eq!(lifecycle::origin_url(&sandbox).as_deref(), Some(origin));
+}
+
+#[test]
+fn a_dash_reads_the_clone_url_from_stdin() {
+    let read = |given: &str, input: &str| super::clone_url(given, input.as_bytes());
+    assert_eq!(
+        read("https://h.dev/r", "unread").unwrap(),
+        "https://h.dev/r"
+    );
+    assert_eq!(
+        read("-", "https://me:pw@h.dev/r\n").unwrap(),
+        "https://me:pw@h.dev/r"
+    );
+    assert!(read("-", "").is_err());
+}

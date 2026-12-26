@@ -17,8 +17,8 @@ use std::{
 };
 use vendetta_protocol_rt::process::{process_start, server_identity};
 use vendetta_terminal::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
-    Screen, Session, TerminalRef, Viewport, split_target, validate_session,
+    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, PaneProcess, Pin, Placement,
+    Root, Scope, Screen, Session, TerminalRef, Viewport, split_target, validate_session,
 };
 
 pub const KIND: &str = "kitty";
@@ -290,13 +290,13 @@ impl Kitty {
             .context("Kitty sent no window; inspect it before retrying")
     }
 
-    /// The location of a window a launch just made.
-    fn located(&self, instance: &Instance, window: u64) -> Result<TerminalRef> {
+    /// The location and process of a window a launch just made.
+    fn located(&self, instance: &Instance, window: u64) -> Result<(TerminalRef, u32)> {
         let server = instance.server();
         tree::panes(&server, instance.pid, self.listing(instance)?.as_slice())
             .into_iter()
             .find(|pane| pane.id == tree::pane_id(instance.pid, window))
-            .map(|pane| pane.location())
+            .map(|pane| (pane.location(), pane.pid))
             .context("The new window closed at once")
     }
 
@@ -541,11 +541,13 @@ impl Backend for Kitty {
             }
         }
         let window = self.launch(&instance, payload)?;
-        let location = self.located(&instance, window)?;
+        let (location, pid) = self.located(&instance, window)?;
+        let start = process_start(pid);
         Ok(LaunchReceipt {
             target: location.target,
             server_key: location.server,
             launch_token: None,
+            process: (!start.is_empty()).then_some(PaneProcess { pid, start }),
         })
     }
 
@@ -740,7 +742,7 @@ impl Backend for Kitty {
                 "tab_title": name,
             }),
         )?;
-        let location = self.located(&instance, window)?;
+        let (location, _) = self.located(&instance, window)?;
         Ok(TerminalRef::new(location.server, tree::session_id(name)))
     }
 

@@ -108,11 +108,14 @@ pub struct OverviewAgent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DeclaredMark {
     pub folder: String,
+    /// The worker that runs the file, as `project_files` names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     /// Its id in the file.
     pub id: String,
     pub paused: bool,
     pub idle_stopped: bool,
-    /// Why it failed: `crash_loop` or `start_uncertain`; null when it did not.
+    /// Why it failed: `crash_loop`, `start_uncertain` or `conversation_gone`; null when it did not.
     pub failed: Option<String>,
 }
 
@@ -209,6 +212,9 @@ pub struct TodayTask {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileSummary {
     pub folder: String,
+    /// The worker that runs it, as `project_files` names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     pub project: String,
     /// `untrusted`, `invalid`, `missing`, or `trusted`.
     pub state: String,

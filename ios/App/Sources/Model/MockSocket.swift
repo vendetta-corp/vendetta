@@ -52,6 +52,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
     private var closed = false
+    private var greeted = false
+    /// Open, its snapshot or welcome sent: an event now reaches the app after it.
+    var serves: Bool { lock.withLock { greeted && !closed } }
     /// A connection to a worker directly (MockFleet), not the paired server.
     var worker = false
     /// The server that made it, which counts its media requests.
@@ -64,6 +67,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         MockSocket.made += 1
         return MockSocket.made
     }
+    /// How many of a chat's next info reads fail, as before a new agent is bound to it.
+    nonisolated(unsafe) static var unbound: [String: Int] = [:]
+    /// How many of a chat's next info reads are never answered, as one the connection drops under.
+    nonisolated(unsafe) static var unanswered: [String: Int] = [:]
     /// `MUX_START_QUEUED=1`: a message waits behind a starting agent's first.
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = ProcessInfo.processInfo.environment["MUX_START_QUEUED"] == nil
         ? runningQueue : runningQueue.merging(["t-starting": [["id": "s1", "text": "Then compare the sizes before and after"]]]) { $1 }
@@ -130,6 +137,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             .split(separator: ",").map { (String($0), "failed") })
     /// Exited chats whose conversation can't continue (`MUX_ENDED=t-legacy,…`).
     nonisolated(unsafe) static var ended = Set((ProcessInfo.processInfo.environment["MUX_ENDED"] ?? "").split(separator: ",").map(String.init))
+    /// Chats of declared agents whose start failed, `crash_loop` (`MUX_START_FAILED=t-store,…`).
+    nonisolated(unsafe) static var startFailed = Set((ProcessInfo.processInfo.environment["MUX_START_FAILED"] ?? "").split(separator: ",").map(String.init))
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
     /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
     nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"
@@ -297,7 +306,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "t-checklist": ["added": 0, "removed": 0, "pr": ["number": 38, "state": "merged"]],
         ] : [:]
     /// The projects new agents start in, most recently used first.
-    static let sessions: [(name: String, cwd: String)] = [
+    nonisolated(unsafe) static var sessions: [(name: String, cwd: String)] = [
         ("vendetta", "/home/me/projects/vendetta"), ("shop", "/home/me/projects/shop"),
         ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
         ("vendetta-wt", "/home/me/projects/vendetta-wt"), ("xdealer", "/home/me/work/xdealer"),
@@ -336,7 +345,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// What new agents can run with, as `agents options` lists it: each
     /// harness's logins, and placement rules: gpu-box keeps Codex off and
     /// omp off this worker's Claude login; the fleet's mac keeps Claude off.
-    static let launchOptions: JSON = [
+    nonisolated(unsafe) static var launchOptions: JSON = [
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
@@ -391,6 +400,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// The model and effort each chat's agent runs on, as its records read once
     /// `set_choice` moved it; others read Opus 5.5 at xhigh.
     nonisolated(unsafe) static var agentChoices: [String: (name: String, effort: String)] = [:]
+    /// When each of those last changed, as the chat's topic says.
+    nonisolated(unsafe) static var choiceMs: [String: Double] = [:]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.
@@ -418,7 +429,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     /// The mock's pages by blob: their name, title, and content.
     static func page(_ blob: String) -> JSON {
-        switch blob {
+        if let page = MockDemo.world?["pages"][blob], !page.isNull { return page }
+        return switch blob {
         case "page-training": ["page": "2026-10-31-training-log", "title": "Training log", "blob": .string(blob)]
         case "page-rest": ["page": "2026-10-31-rest-timer", "title": "Rest timer", "blob": .string(blob)]
         default:
@@ -564,21 +576,24 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         guard born == Self.generation else { return }
         let frame = MockFleet.fields(frame, self)
         // The list a snapshot or welcome carries is the last sent: a `list` event follows only a change.
-        if ["snapshot", "welcome"].contains(frame["type"].string ?? "") { MockList.sent = frame["list"] }
+        let greets = ["snapshot", "welcome"].contains(frame["type"].string ?? "")
+        if greets { MockList.sent = frame["list"] }
         if frame["type"] == "agents_result", ["stop", "interrupt"].contains(frame["action"].string ?? ""),
             let request = frame["request"].string, Self.answered[request] == nil
         {
             Self.answered[request] = frame
         }
+        let text = MockDemo.renamed(frame.serialized())
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
+            if greets { greeted = true }
             if let waiter {
                 self.waiter = nil
                 return waiter
             }
-            outbox.append(frame.serialized())
+            outbox.append(text)
             return nil
         }
-        waiting?.resume(returning: frame.serialized())
+        waiting?.resume(returning: text)
     }
 
     func receive() async throws -> String {

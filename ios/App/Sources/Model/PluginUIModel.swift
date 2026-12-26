@@ -64,6 +64,7 @@ extension AppModel {
         case "ui":
             let list = UiContribution.parse(frame["contributions"])
             if list != uiSlots { uiSlots = list }
+            takeNav()
             return true
         case "ui_page":
             let plugin = frame["plugin"].string ?? "", page = frame["page"].string ?? ""
@@ -224,7 +225,12 @@ extension AppModel {
                 if let other = fields["plugin"], let page = fields["page"] { open(.plugin(plugin: other, page: page)) }
             case "home":
                 closeCovers()
-                if wide { selection = nil } else { path = [] }
+                if wide {
+                    selection = nil
+                } else {
+                    tab = .inbox
+                    path = []
+                }
             default: return false
             }
         case .url(let link):

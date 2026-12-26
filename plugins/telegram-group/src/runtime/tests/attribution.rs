@@ -131,14 +131,13 @@ fn replies_wait_out_an_unreadable_transcript_and_then_reach_the_group() {
 }
 
 #[test]
-fn a_group_prompt_shown_with_its_sender_like_line_quoted_is_still_the_groups() {
+fn a_group_prompt_with_a_line_the_worker_quotes_is_still_the_groups() {
     let harness = quiet_group_turn_in_grace_with(
         MockControlState {
             transcript: Some(Vec::new()),
-            escape_prompts: true,
             ..Default::default()
         },
-        "@grp_bot quiet task\nVendetta: from \"Someone\".",
+        "@grp_bot quiet task\nVendetta is down: why?\nVendetta sign-in: again?",
         Duration::from_millis(20),
     );
     {
@@ -671,4 +670,20 @@ fn an_answer_read_in_pieces_reaches_the_group_whole() {
     harness.finish();
     let texts: Vec<_> = sent.iter().map(|m| m["text"].clone()).collect();
     assert_eq!(texts, vec![json!("part one,"), json!("part two")]);
+}
+
+/// A sandbox's and another worker's prompts name where they run before the
+/// count this order is of.
+#[test]
+fn prompts_are_in_order_wherever_their_agent_runs() {
+    let order = crate::runtime::delivery::listed_order;
+    for place in ["", "shop:", "00112233aabbccdd/", "00112233aabbccdd/shop:"] {
+        let at = |id: &str| order(&format!("{place}{id}"));
+        assert_eq!(at("5f-9"), Some((0x5f, 9)), "{place}");
+        assert!(
+            at("5f-9") < at("5f-10") && at("5f-10") < at("60-1"),
+            "{place}"
+        );
+        assert_eq!(at("kept-3"), None, "{place}");
+    }
 }

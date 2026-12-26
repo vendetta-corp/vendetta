@@ -895,13 +895,14 @@ export const INITIAL_PROJECT_FILES: J[] = [
       { id: "meals", name: "Meal planner", state: "untrusted", manager: "coach", provider: "codex", manages: false },
     ],
     schedules: [{ id: "morning-plan", cron: "30 7 * * *", timezone: "Europe/Athens", agent: "coach", provider: "claude", reuse: false }],
+    workflows: ["review-rules"],
   },
   {
     folder: "/home/demo/billing", project: "billing", hash: "billing-1", state: "trusted", trusted: true,
     agents: [
       { id: "lead", name: "Billing lead", state: "running", conversation_key: "claude:billing-lead", provider: "claude", model: "opus", effort: "high", manages: true },
       { id: "backend", name: "Invoice API", state: "paused", manager: "lead", provider: "codex", manages: false },
-      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop", manager: "lead", provider: "claude", model: "sonnet", manages: false },
+      { id: "tests", name: "Ledger tests", state: "failed", reason: "crash_loop: it exited soon after starting, five times in a row", manager: "lead", provider: "claude", model: "sonnet", manages: false },
       BILLING_DOCS,
     ],
     schedules: [{ id: "nightly-review", cron: "0 3 * * *", timezone: "Europe/Athens", agent: "lead", provider: "claude", reuse: false }, BILLING_DEPS],
@@ -929,7 +930,7 @@ export const features: J = { ...INITIAL_FEATURES };
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, features, sandboxes });
-/** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
+/** Made-up providers' plugins and the connections they offer (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();
 

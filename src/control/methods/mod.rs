@@ -115,6 +115,9 @@ pub(crate) struct Control {
     /// What Vendetta sends in its own name (a brief, a team change or
     /// update), while it sends it.
     sending_as: Option<vendetta_agents::agents::prompts::Origin>,
+    /// The text this control sends is as the agent gets it already
+    /// (`prompt_lines::written`).
+    pub(in crate::control) as_written: bool,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// The listed agent a create or delete no agent runs is made for, as its
@@ -192,6 +195,7 @@ impl Control {
             relay: false,
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
+            as_written: false,
             creating_for: None,
             named_caller: None,
             naming: None,
@@ -256,7 +260,27 @@ impl Control {
         Ok(serde_json::to_value(self.prompt_origin(claimed)?)?)
     }
 
-    /// Whether this connection is a sandbox's link from its host.
+    /// Whether the text this control sends is as the agent gets it already: a
+    /// sandbox's host wrote all it relays, but what this worker says itself.
+    pub(super) fn already_written(&self) -> bool {
+        self.as_written || self.sandbox_link && self.sending_as.is_none()
+    }
+
+    /// Runs `send` with its prompts the worker's own `own`.
+    pub(super) fn as_own<T>(
+        &mut self,
+        own: vendetta_protocol::prompt_lines::Own,
+        send: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let sending_as = self.sending_as.replace(own.origin());
+        let as_written = std::mem::replace(&mut self.as_written, false);
+        let sent = send(self);
+        (self.sending_as, self.as_written) = (sending_as, as_written);
+        sent
+    }
+
+    /// Whether this connection is a sandbox's link from its host, which
+    /// decided the origin of each prompt it sends.
     pub(crate) fn is_sandbox_link(&self) -> bool {
         self.sandbox_link
     }
@@ -267,8 +291,6 @@ impl Control {
         self.sandbox_link || self.coordinator_link
     }
 
-    /// This connection is a sandbox's link from its host, which decided
-    /// the origin of each prompt it sends.
     /// Whether this connection is the coordinator's link into this worker.
     pub(crate) fn is_coordinator_link(&self) -> bool {
         self.coordinator_link
@@ -323,7 +345,8 @@ impl Control {
     }
 
     pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
-        self.fleet_handles.handle("fleet", target)
+        let namespace = self.namespace.clone();
+        self.fleet_handles.handle(&namespace, target)
     }
 
     pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {

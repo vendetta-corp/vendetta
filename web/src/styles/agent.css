@@ -45,7 +45,8 @@
 .place__dot {
   color: var(--ink-3);
 }
-.place__box {
+.place__box,
+.place__run {
   display: inline-block;
   margin-right: 3px;
   vertical-align: -1.5px;
@@ -54,8 +55,17 @@
   color: var(--tone-alarm-ink);
 }
 
-/* Small signs after a name: muted, kept, and one that goes once idle. */
+/* A chat's place, which gives way, then on a phone its marks but muted. */
+.place-marks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Small signs after a name, or its place on a phone: muted, declared in a file, kept, and one that goes once idle. */
 .muted-mark,
+.from-file-mark,
 .kept-mark,
 .ephemeral-mark {
   flex: none;
@@ -91,6 +101,19 @@
 }
 .worker-glyph__emoji {
   line-height: 1;
+}
+/* A plugin's mark, in the colour of the text beside it. */
+.run-mark {
+  flex: none;
+  display: inline-block;
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+@media (forced-colors: active) {
+  .run-mark {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
 }
 
 /* A team in words: Manager, and a member's manager. */

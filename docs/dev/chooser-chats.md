@@ -7,6 +7,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 ### Link and sends
 
 - Pairs once, as "Terminal on HOSTNAME", through the worker's `service_call {service: "app", method: "pair"}`; the token is kept in `tui-app.json` (state directory, 0600) and the chooser connects only there. A coordinator pairing falls back to workers while it is down. App plugin off: Chats says so.
+- Paired with a worker or with the coordinator, every linked worker's chat takes the same input.
 - An unreachable worker's chat (`Model::unreachable`, from the kit's `Endpoints`) is read-only: `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions.
 - With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, never a refusal's codes.
 - A send shows at once and goes again once after a dropped link; still unanswered, it fails. Only stop and interrupt are asked again; other requests settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued.

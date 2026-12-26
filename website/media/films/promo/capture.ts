@@ -1,12 +1,12 @@
 // What the promo's page camera needs from the web client, on the mock's demo worlds:
 // a full-window texture, the same window with its cards hidden (a backplate), a cutout of
 // every card, and layout.json with each element's box in the window's CSS pixels.
-//   bun media/films/promo/capture.ts
+//   bun media/films/promo/capture.ts   (DRAFT=DIR: at 1x, into DIR/promo)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkLeaks, down, launch, note, open, up } from "../../capture/web/lib";
+import { DRAFT, checkLeaks, down, launch, note, open, settled, up } from "../../capture/web/lib";
 
-const OUT = join(import.meta.dir, "assets/textures");
+const OUT = DRAFT ? join(DRAFT, "promo") : join(import.meta.dir, "assets/textures");
 const W = 1440;
 const H = 810;
 const SCALE = 3;
@@ -32,6 +32,7 @@ async function overview(browser: any, world: string, hero: string[]) {
   const dir = join(OUT, world);
   mkdirSync(dir, { recursive: true });
   const page = await open(browser, { w: W, h: H, scale: SCALE, route: "#/p/dashboard/overview" });
+  await settled(page);
   await page.waitForTimeout(800);
   await page.screenshot({ path: join(dir, "page.png") });
   await note(`promo-${world}`, page);
@@ -45,18 +46,18 @@ async function overview(browser: any, world: string, hero: string[]) {
     laneHeads: await boxes(page, ".dash-lane__head", "#"),
     cards: Object.fromEntries(Object.entries(cards).map(([id, box]) => [id, { ...box, title: titles[id], lane: lanesOf[id] }])),
     answers: await boxes(page, ".dash-answer", "#"),
-    top: (await boxes(page, ".dash-top", "#"))["0"],
     strip: (await boxes(page, ".dash-strip", "#"))["0"],
   };
   for (const id of Object.keys(cards)) {
     await page.locator(`.dash-card[data-card="agent:${id}"]`).screenshot({ path: join(dir, `card-${id}.png`) });
   }
-  await page.addStyleTag({ content: ".dash-card{visibility:hidden !important}" });
+  await page.addStyleTag({ content: ".dash-card,.dash-tree__toggle{visibility:hidden !important}" });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(dir, "backplate.png") });
   await page.context().close();
   if (hero.length) {
     const close = await open(browser, { w: W, h: H, scale: HERO_SCALE, route: "#/p/dashboard/overview" });
+    await settled(close);
     await close.waitForTimeout(800);
     for (const id of hero) await close.locator(`.dash-card[data-card="agent:${id}"]`).screenshot({ path: join(dir, `hero-${id}.png`) });
     // The harness marks as the cards show them, for the caption that names them.

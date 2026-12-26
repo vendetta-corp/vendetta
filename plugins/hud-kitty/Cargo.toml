@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-hud-kitty"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Kitty agent panel plugin for Vendetta"
 license = "AGPL-3.0-only"

@@ -226,6 +226,7 @@ fn handle(
                             app.mode = Mode::Kill {
                                 deletion,
                                 sandbox_plan: None,
+                                elsewhere: Vec::new(),
                             };
                         }
                         Err(error) => app.error = error.to_string(),
@@ -556,6 +557,10 @@ pub(super) fn new_agent(
         crate::launch_ui::Dialog::new(project, cwd, app.config.master.sessions.profiles.clone())
             .on_server(app.server.clone())
             .with_projects(app.teams.projects.clone())
+            .with_runs(
+                crate::launch_ui::run_words(&app.teams.runs),
+                app.teams.run_worker_names(),
+            )
             .with_sandboxes(app.teams.sandbox_projects.clone());
     // Started from a plain terminal, new agents open beside it.
     match &launch_terminal {

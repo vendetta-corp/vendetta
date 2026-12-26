@@ -170,6 +170,11 @@ pub fn zombie(pid: u32) -> bool {
     with_stat(pid, ended).unwrap_or(false)
 }
 
+/// Stopped by a signal, as Ctrl+Z does, until it is continued.
+pub fn suspended(pid: u32) -> bool {
+    with_stat(pid, |fields| fields.first() == Some(&"T")).unwrap_or(false)
+}
+
 /// `stat`'s state says it ended: a zombie, or dead.
 fn ended(fields: &[&str]) -> bool {
     matches!(fields.first().copied(), Some("Z" | "X" | "x"))

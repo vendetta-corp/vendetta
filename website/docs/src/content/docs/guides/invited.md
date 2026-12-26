@@ -41,7 +41,7 @@ one.
 
 ## What you see
 
-A list of chats, grouped by project. Each chat is an agent: an AI assistant that works
+A list of chats, the ones that need you first. Each chat is an agent: an AI assistant that works
 on their computer. A project someone shared with you carries their name.
 
 A chat shows one of three things: the agent is working, it needs you, or it is idle.

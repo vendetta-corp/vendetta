@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 13;
+pub const CONTRACT: u32 = 15;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -27,6 +27,12 @@ pub trait Harness: Send + Sync {
     /// The transcript whose header names this conversation, if it exists yet.
     fn locate(&self, _session: &SessionRef) -> Result<Option<Located>> {
         unsupported("locate")
+    }
+    /// Whether nothing of this conversation is saved: no file named for it
+    /// in the session folders, the harness's and the process's, each read
+    /// whole. An error wherever that can't be told.
+    fn unsaved(&self, _session: &SessionProcess) -> Result<bool> {
+        unsupported("unsaved")
     }
     /// The completed replies past the cursor; with none, a baseline at the end.
     fn messages(&self, _read: &MessagesRead) -> Result<Messages> {
@@ -109,14 +115,13 @@ pub trait Harness: Send + Sync {
     fn typed(&self, _screen: &str, _text: &str) -> Result<Option<crate::native::Typed>> {
         unsupported("typed")
     }
-    /// What the prompt that has the keys on `screen`, a shared server's
-    /// terminal, holds of `text`: `Absent`, nothing at all, or `InPrompt`,
-    /// that alone.
+    /// What has the keys on `screen`, and whether its prompt holds `text`;
+    /// `None` when the harness cannot tell.
     fn holds(
         &self,
         _screen: &crate::native::Drawn,
         _text: &str,
-    ) -> Result<Option<crate::native::Typed>> {
+    ) -> Result<Option<crate::native::Holds>> {
         unsupported("holds")
     }
     /// The whole set of live agents whose status the harness derives from

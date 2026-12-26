@@ -64,6 +64,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
         provider: None,
         snoozed_until_ms: None,
         settled: None,
@@ -136,6 +137,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             queues: Vec::new(),
             progress: Vec::new(),
             older: Vec::new(),
+            waiting: Vec::new(),
             workers: Vec::new(),
             self_worker: None,
             list,
@@ -273,6 +275,70 @@ fn receipts() -> Value {
                     {"id": "302", "from": "owner", "text": "and this", "history": false, "delivery": "accepted", "receipt": "dropped"},
                     {"id": "303", "from": "owner", "text": "untracked", "history": false, "delivery": "accepted"},
                     {"id": "304", "from": "owner", "text": "forgotten", "history": false, "delivery": "accepted"},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 0},
+        },
+    })
+}
+
+/// The plugin restarted while messages waited: the router still follows one,
+/// which its snapshot lists by ID, learns of another later, and forgot two.
+fn receipts_restart() -> Value {
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
+    let owner = |id: &str, text: &str| {
+        let mut message = message(id, Some("t1"), Sender::Owner, text);
+        message.outcome = Some(wire::Outcome::Accepted);
+        message.receipt = Some(wire::Receipt::Waiting);
+        message.cancellable = true;
+        message
+    };
+    let waiting = |id: &str| wire::MessageReceipt {
+        topic: Some("t1".into()),
+        id: id.into(),
+        receipt: Some(wire::Receipt::Waiting),
+        cancellable: true,
+    };
+    let mut restarted = snapshot("b", 1, vec![chat.clone()], Vec::new());
+    restarted["waiting"] = json!([waiting("401")]);
+    let frames = vec![
+        snapshot(
+            "a",
+            5,
+            vec![chat],
+            vec![
+                owner("401", "still held"),
+                owner("402", "heard of later"),
+                owner("403", "forgotten"),
+                owner("404", "read since"),
+            ],
+        ),
+        restarted,
+        event(2, wire::frame("receipt", &waiting("402"))),
+        event(
+            3,
+            wire::frame(
+                "receipt",
+                &wire::MessageReceipt {
+                    receipt: Some(wire::Receipt::Read),
+                    cancellable: false,
+                    ..waiting("404")
+                },
+            ),
+        ),
+    ];
+    json!({
+        "description": "Waiting owner prompts over a restart, which forgets the messages: one the snapshot still lists by ID (`waiting`), one a `receipt` event brings back, one nobody knows, which waits no longer and is not read, and one read since.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "401", "from": "owner", "text": "still held", "history": false, "delivery": "accepted", "receipt": "waiting"},
+                    {"id": "402", "from": "owner", "text": "heard of later", "history": false, "delivery": "accepted", "receipt": "waiting"},
+                    {"id": "403", "from": "owner", "text": "forgotten", "history": false, "delivery": "accepted"},
+                    {"id": "404", "from": "owner", "text": "read since", "history": false, "delivery": "accepted", "receipt": "read"},
                 ],
             },
             "queues": {},
@@ -561,8 +627,10 @@ fn catch_up() -> Value {
 
 #[test]
 fn client_fixtures_are_current() {
-    let directory =
-        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../fixtures/app");
+    let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let directory = root.join("fixtures/app");
+    // The iPhone app's tests carry copies of some.
+    let copies = root.join("ios/App/Tests/Fixtures/app");
     let update = std::env::var_os("UPDATE_WIRE").is_some();
     for (name, fixture) in [
         ("sync", sync()),
@@ -577,6 +645,7 @@ fn client_fixtures_are_current() {
         ("media-subtitles", media::media_subtitles()),
         ("catch-up", catch_up()),
         ("receipts", receipts()),
+        ("receipts-restart", receipts_restart()),
         ("progress", cards::progress()),
         ("progress-catch-up", cards::progress_catch_up()),
         ("progress-plan", progress_plan::progress_plan()),
@@ -584,18 +653,21 @@ fn client_fixtures_are_current() {
         ("approval", cards::approval()),
         ("secrets", cards::secrets()),
     ] {
-        let path = directory.join(format!("{name}.json"));
+        let file = format!("{name}.json");
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-        if update {
-            fs::create_dir_all(&directory).unwrap();
-            fs::write(&path, &expected).unwrap();
-        } else {
-            let current = fs::read_to_string(&path).unwrap_or_default();
-            assert!(
-                current == expected,
-                "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app fixtures",
-                path.display()
-            );
+        let copy = Some(copies.join(&file)).filter(|copy| copy.exists());
+        for path in std::iter::once(directory.join(&file)).chain(copy) {
+            if update {
+                fs::create_dir_all(&directory).unwrap();
+                fs::write(&path, &expected).unwrap();
+            } else {
+                let current = fs::read_to_string(&path).unwrap_or_default();
+                assert!(
+                    current == expected,
+                    "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app fixtures",
+                    path.display()
+                );
+            }
         }
     }
 }

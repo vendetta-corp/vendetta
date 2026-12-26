@@ -70,6 +70,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
         tags: Vec::new(),
         worker_id: Some("w1".into()),
         created_ms: 1,
+        ending: false,
     };
     let info = HostInfo {
         status: Status::Running,
@@ -84,6 +85,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
         id: "w1".into(),
         name: "lab".into(),
         linked: true,
+        unlinked_ms: 0,
     }];
     let listed = entry("lab", &made, Some(&info), &workers, false);
     assert_eq!((listed.state.as_str(), listed.linked), ("running", true));
@@ -145,6 +147,7 @@ fn made_vm() -> made::Made {
         tags: vec!["gpu".into()],
         worker_id: None,
         created_ms: 0,
+        ending: false,
     }
 }
 
@@ -209,14 +212,22 @@ fn a_failed_create_keeps_no_record_and_no_code_in_its_error() {
 
 #[test]
 fn destroy_is_refused_naming_the_running_agents() {
-    let refused = refuse_busy_with("lab", &["fix the build".into(), "claude".into()])
+    let refused = refuse_busy_with("lab", false, &["fix the build".into(), "claude".into()])
         .unwrap_err()
         .to_string();
     assert_eq!(
         refused,
-        "host_busy: agents run on lab: fix the build, claude. Stop them first"
+        "host_busy: agents run on lab: fix the build, claude. Stop them first, or the \
+         whole host: `vendetta host stop lab`"
     );
-    refuse_busy_with("lab", &[]).unwrap();
+    refuse_busy_with("lab", false, &[]).unwrap();
+    // A run is never stopped.
+    let refused = refuse_busy_with("svc-x", true, &["claude".into()]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "host_busy: agents run on svc-x: claude. Stop them first, or cancel it at its \
+         service: it is removed within about two minutes"
+    );
 }
 
 /// At one address, whatever network this host is on when the VM is made or

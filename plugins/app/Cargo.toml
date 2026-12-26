@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-app"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "The Vendetta app and web client's endpoint plugin"
 license = "AGPL-3.0-only"
@@ -42,6 +42,7 @@ vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
+vendetta-instance = { path = "../../crates/instance" }
 vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
 chrono.workspace = true
 png.workspace = true

@@ -250,7 +250,9 @@ impl Control {
         // or reading past any dismissible prompt blocker (agy's survey);
         // read-only callers ignore blockers that `clear_key` can dismiss
         // without pressing keys.
-        let blocker = if !native && let Some(lock) = typing_lock {
+        let blocker = if self.goes_to_server(&agent, pane.as_ref(), command) {
+            Ok(None)
+        } else if !native && let Some(lock) = typing_lock {
             if let Some(pane) = &pane {
                 vendetta_agents::agents::screen_input::ensure_pane_lock(lock, pane)
                     .map_err(|_| InputBlockReason::Busy)?;
@@ -268,13 +270,9 @@ impl Control {
             {
                 return Err(InputBlockReason::Busy);
             }
-            vendetta_agents::agents::dialogs::settled_blocker(
-                &agent,
-                pane.as_ref(),
-                &*self.terminals,
-            )
+            vendetta_agents::agents::dialogs::settled_hold(&agent, pane.as_ref(), &*self.terminals)
         } else if !native {
-            vendetta_agents::agents::dialogs::settled_undismissible_blocker(
+            vendetta_agents::agents::dialogs::settled_undismissible_hold(
                 &agent,
                 pane.as_ref(),
                 &*self.terminals,
@@ -289,8 +287,8 @@ impl Control {
         if has_mod || !native {
             newly_unread(agent.pid, &start, None);
         }
-        if blocker.is_some() {
-            return Err(InputBlockReason::TerminalPrompt);
+        if let Some(held) = blocker {
+            return Err(held);
         }
         let target = match &pane {
             _ if native => None,
@@ -308,6 +306,20 @@ impl Control {
             return Err(InputBlockReason::QuestionPending);
         }
         Ok(target)
+    }
+
+    /// Whether a message goes past what holds `agent`'s terminal, to the server
+    /// that runs its conversation; a `command` is always typed.
+    fn goes_to_server(&self, agent: &Agent, pane: Option<&Pane>, command: bool) -> bool {
+        let provider = agent.provider.as_str();
+        let held = || vendetta_agents::agents::dialogs::held(agent, pane, &*self.terminals);
+        !command
+            && vendetta_agents::agents::harness::capabilities(provider).terminal_holds
+            && !matches!(held(), Ok(None))
+            && matches!(
+                discovery::still_shows(provider, agent.pid, &*self.terminals, &agent.session_id),
+                Some(discovery::Runs::Shared { .. })
+            )
     }
 
     pub(super) fn shutdown_target(
@@ -800,7 +812,9 @@ impl Control {
         Ok(closed(true))
     }
 
-    pub(in crate::control) fn send_image(
+    /// Sends `images` with the words `text`, as `prompt_lines` writes them
+    /// unless they are already (`as_written`).
+    pub(crate) fn send_image(
         &mut self,
         id: &str,
         images: &[vendetta_media::Image],
@@ -822,13 +836,22 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
+        let written = if self.already_written() {
+            text.to_owned()
+        } else {
+            vendetta_protocol::prompt_lines::written(&self.prompt_origin(None)?, text)
+        };
+        let text = written.as_str();
         // A provider with no native images gets them as files written here,
         // as a messaging plugin on this machine writes them: whoever sent the
         // bytes (a sandbox's host, another worker, the coordinator's app) has
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            return self.call("send_message", json!({"id": id, "text": prompt}));
+            let before = std::mem::replace(&mut self.as_written, true);
+            let sent = self.call("send_message", json!({"id": id, "text": prompt}));
+            self.as_written = before;
+            return sent;
         }
         let start = &self
             .agents

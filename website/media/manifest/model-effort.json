@@ -4,9 +4,9 @@
   "surface": "web",
   "src": "/media/model-effort-dark.png",
   "srcLight": "/media/model-effort-light.png",
-  "width": 2318,
+  "width": 2140,
   "height": 1520,
-  "alt": "A working agent's chat with Usage & context beside it: the model it is on, and Switch model and Switch effort under it",
+  "alt": "A running agent's chat with its Usage tab beside it: its model and its effort, each a menu that switches it, over its context and the plan's limits",
   "frame": "browser",
   "phone": "model-effort-web"
 }

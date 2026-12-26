@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_agents::agents::bindings::{self, Declared};
+use vendetta_protocol::prompt_lines::TEAM_UPDATE;
 
 impl Reconciler {
     /// Starts, resumes, notes exits, and places teams.
@@ -369,17 +370,17 @@ impl Reconciler {
                 }
                 continue;
             };
-            // The newest that fit in one prompt, oldest first.
+            // The newest that fit in one prompt, oldest first, under one opening.
             let mut text = String::new();
             for update in entry.updates.iter().rev() {
                 if text.len() + update.len() + 2 > MAX_HELD_TEXT {
                     break;
                 }
-                text = if text.is_empty() {
-                    update.clone()
-                } else {
-                    format!("{update}\n\n{text}")
-                };
+                let events = update.strip_prefix(TEAM_UPDATE).unwrap_or(update);
+                text = format!("{}\n\n{text}", events.trim_matches('\n'));
+            }
+            if !text.is_empty() {
+                text = format!("{TEAM_UPDATE}\n\n{}", text.trim_end());
             }
             let manager = manager.to_owned();
             heartbeat.beat();

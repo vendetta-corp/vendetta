@@ -72,10 +72,13 @@ export default function video(m: Mock) {
   m.custom.turn = (topic: string) => {
     m.engine.setState(topic, "running");
     m.engine.setTools(topic, [{ name: "Bash", detail: "ffmpeg -i out/cut-3.mp4 -i sfx/whoosh-2.wav -filter_complex amix" }]);
-    m.engine.later(() => {
+    const answer = () => {
       t.live({ topic, from: "agent", text: "On it: the new logo on the title card, and the whoosh 6 dB lower with a shorter tail. Cut 4 follows when it has rendered." });
       m.engine.setState(topic, "idle");
-    }, 2600);
+    };
+    // A clip that shows the note being sent says itself when the answer comes.
+    if (process.env.WORLD_ANSWER === "beat") m.custom.beats.answer = answer;
+    else m.engine.later(answer, 2600);
     return true;
   };
 }

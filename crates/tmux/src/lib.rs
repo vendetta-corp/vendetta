@@ -23,8 +23,8 @@ pub use vendetta_protocol_rt::process::server_identity;
 pub use vendetta_terminal::canonical_socket;
 
 pub use vendetta_terminal::{
-    LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
-    server_namespace, server_parts, validate_session,
+    LaunchDestination, LaunchReceipt, Pane, PaneProcess, Root, Screen, Session, TerminalRef,
+    is_shell, server_namespace, server_parts, validate_session,
 };
 
 /// The longest a tmux command may take before it is killed; a server that
@@ -420,7 +420,7 @@ impl Tmux {
             "-p",
             "-t",
             pane,
-            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_tty}",
+            "#{pane_width}\t#{pane_height}\t#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_tty}\t#{pane_title}",
             ";",
             "capture-pane",
             "-e",
@@ -432,8 +432,8 @@ impl Tmux {
         let (metadata, text) = capture
             .split_once('\n')
             .context("Missing tmux preview metadata")?;
-        let fields: Vec<_> = metadata.split('\t').collect();
-        anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
+        let fields: Vec<_> = metadata.splitn(7, '\t').collect();
+        anyhow::ensure!(fields.len() == 7, "Invalid tmux preview metadata");
         if viewer_tty == Some(fields[5]) {
             bail!(
                 "This pane is running Vendetta.\nSelect another session, tab, or pane to preview it."
@@ -446,6 +446,7 @@ impl Tmux {
             cursor_x: fields[2].parse()?,
             cursor_y: fields[3].parse()?,
             cursor_visible: fields[4] == "1",
+            title: Some(fields[6].to_owned()),
         })
     }
 
@@ -1432,6 +1433,25 @@ mod tests {
         assert_eq!(before.unwrap(), ";");
         assert_eq!(revised.unwrap().unwrap(), "7;");
         assert!(elsewhere.is_err());
+    }
+
+    #[test]
+    fn a_screen_is_read_with_the_title_drawn_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux {
+            socket: dir.path().join("titled.sock"),
+        };
+        let args = ["-f", "/dev/null", "new-session", "-d", "-s", "work", "cat"];
+        assert!(tmux.command().args(args).status().unwrap().success());
+        let titled = |title: &str| {
+            let args = ["select-pane", "-t", "work:0.0", "-T", title];
+            assert!(tmux.command().args(args).status().unwrap().success());
+            tmux.screen("work:0.0", None).map(|screen| screen.title)
+        };
+        let (asking, none) = (titled("[ ! ] a | b"), titled(""));
+        let _ = tmux.command().arg("kill-server").status();
+        assert_eq!(asking.unwrap().as_deref(), Some("[ ! ] a | b"));
+        assert_eq!(none.unwrap().as_deref(), Some(""));
     }
 
     #[test]

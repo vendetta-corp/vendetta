@@ -78,7 +78,8 @@
           "title": "Fix it"
         }
       ],
-      "type": "snapshot"
+      "type": "snapshot",
+      "waiting": []
     },
     {
       "messages": [

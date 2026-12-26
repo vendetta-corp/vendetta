@@ -1,17 +1,13 @@
 {
- "server": "wss://workstation.example.ts.net/v1",
- "project_files": [],
- "tasks": [],
- "schedules": [],
  "groups": [
   {
    "id": "g-hub",
-   "name": "home"
+   "name": "Chats"
   },
   {
    "id": "g-trail",
    "name": "trail-maps",
-   "machine": {
+   "sandbox": {
     "name": "trail-maps",
     "state": "running"
    }
@@ -31,10 +27,20 @@
    "title": "Eagle Ridge loop",
    "state": "running",
    "group": "g-trail",
-   "machine": {
+   "sandbox": {
     "name": "trail-maps",
     "state": "running"
    },
+   "shares": [
+    {
+     "id": "s-trail-tom",
+     "name": "Tom"
+    },
+    {
+     "id": "s-trail-rui",
+     "name": "Rui"
+    }
+   ],
    "read": "9000000000000000000"
   },
   {
@@ -42,16 +48,25 @@
    "title": "Offline map tiles",
    "state": "idle",
    "group": "g-trail",
-   "machine": {
+   "sandbox": {
     "name": "trail-maps",
     "state": "running"
    },
+   "shares": [
+    {
+     "id": "s-trail-tom",
+     "name": "Tom"
+    },
+    {
+     "id": "s-trail-rui",
+     "name": "Rui"
+    }
+   ],
    "read": "9000000000000000000"
   }
  ],
  "teams": {},
  "muted": [],
- "kept": [],
  "queues": {},
  "pins": {},
  "tools": {
@@ -83,102 +98,6 @@
    "height": 1000,
    "file_name": "trail-sign.jpg"
   }
- },
- "people": [
-  {
-   "name": "dessi",
-   "display_name": "Dessi",
-   "admin": true,
-   "me": true,
-   "state": "linked"
-  },
-  {
-   "name": "tom",
-   "display_name": "Tom",
-   "admin": false,
-   "me": false,
-   "state": "linked"
-  },
-  {
-   "name": "rui",
-   "display_name": "Rui",
-   "admin": false,
-   "me": false,
-   "state": "linked"
-  }
- ],
- "given": [
-  {
-   "id": "s-trail-tom",
-   "project": "trail-maps",
-   "person": "tom",
-   "name": "Tom",
-   "ago_min": 2900
-  },
-  {
-   "id": "s-trail-rui",
-   "project": "trail-maps",
-   "person": "rui",
-   "name": "Rui",
-   "ago_min": 2890
-  }
- ],
- "received": [],
- "received_groups": [],
- "received_topics": [],
- "instances": [
-  {
-   "name": "tom",
-   "display_name": "Tom",
-   "port": 8801,
-   "web_url": "https://workstation.example.ts.net:8801",
-   "state": "ready",
-   "worker_running": true,
-   "endpoint_up": true,
-   "current": true,
-   "link": "linked",
-   "projects": []
-  },
-  {
-   "name": "rui",
-   "display_name": "Rui",
-   "port": 8802,
-   "web_url": "https://workstation.example.ts.net:8802",
-   "state": "ready",
-   "worker_running": true,
-   "endpoint_up": true,
-   "current": true,
-   "link": "linked",
-   "projects": []
-  }
- ],
- "projects": {
-  "dessi": [
-   {
-    "name": "trail-maps",
-    "state": "running",
-    "repo": "/home/dessi/projects/trail-maps",
-    "origin": "new",
-    "image_current": true,
-    "memory": "4g",
-    "agents": 2,
-    "shares": [
-     {
-      "id": "s-trail-tom",
-      "name": "Tom"
-     },
-     {
-      "id": "s-trail-rui",
-      "name": "Rui"
-     }
-    ]
-   }
-  ],
-  "tom": [],
-  "rui": []
- },
- "shared_projects": {
-  "g-trail": "trail-maps"
  },
  "messages": [
   {
@@ -306,80 +225,91 @@
    "\"Dessi’s iPhone\""
   ]
  ],
- "people_overview": {
-  "me": {
-   "name": "dessi",
-   "display_name": "Dessi",
-   "admin": true,
-   "line": "1 project · shared with Tom, Rui",
-   "projects": [
-    {
-     "name": "trail-maps",
-     "sandbox": true,
-     "state": "running",
-     "shared_with": [
-      {
-       "person": "tom",
-       "display_name": "Tom",
-       "share": "s-trail-maps-tom"
-      },
-      {
-       "person": "rui",
-       "display_name": "Rui",
-       "share": "s-trail-maps-rui"
-      }
-     ]
-    }
-   ]
-  },
-  "people": [
+ "launch": {
+  "default_provider": "claude",
+  "ephemeral_after_ms": 1800000,
+  "placement": {},
+  "providers": [
    {
-    "name": "tom",
-    "display_name": "Tom",
-    "status": "online",
-    "setup": null,
-    "fix": null,
-    "account": null,
-    "address": {
-     "state": "live",
-     "url": "https://vendetta-tom.example.ts.net/"
-    },
-    "line": "Claude · Git · Voice · 1 project",
-    "project_sharing": {},
-    "projects": [
+    "provider": "claude",
+    "team": {},
+    "logins": [
      {
-      "name": "trail-maps",
-      "owner": "me",
-      "share": "s-trail-maps-tom",
-      "state": "running"
+      "provider": "claude",
+      "source": "own",
+      "label": "claude"
+     }
+    ],
+    "default_login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "models": [
+     {
+      "id": "claude-opus-5-5",
+      "name": "Opus 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-sonnet-5-5",
+      "name": "Sonnet 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-haiku-5-5",
+      "name": "Haiku 5.5",
+      "login": "claude"
      }
     ]
    },
    {
-    "name": "rui",
-    "display_name": "Rui",
-    "status": "online",
-    "setup": null,
-    "fix": null,
-    "account": null,
-    "address": {
-     "state": "live",
-     "url": "https://vendetta-rui.example.ts.net/"
-    },
-    "line": "Claude · Git · Voice · 1 project",
-    "project_sharing": {},
-    "projects": [
+    "provider": "codex",
+    "team": {},
+    "logins": [
      {
-      "name": "trail-maps",
-      "owner": "me",
-      "share": "s-trail-maps-rui",
-      "state": "running"
+      "provider": "codex",
+      "source": "own",
+      "label": "codex"
      }
-    ]
+    ],
+    "default_login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "omp",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "omp"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "opencode",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "opencode"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
    }
-  ],
-  "projects": {
-   "trail-maps": []
-  }
+  ]
  }
 }

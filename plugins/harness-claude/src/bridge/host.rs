@@ -1,12 +1,12 @@
 //! Session state machine, record persistence, and control/external handlers for the Claude Mod bridge.
 
-use super::transport::{DeadlineReader, read_line, respond_external};
+use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, Identity, MAX_OUTPUT_CHARS, Operation, Pending, Poll,
-    Queued, Settle, Settlement, Snapshot,
+    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
+    Pending, Poll, Queued, Settle, Settlement, Snapshot, SwitchLines, Switching,
 };
 use super::{
-    BEAT, EXTERNAL_LIMIT, FRESH, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
+    BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
     background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
     valid_cwd, valid_session,
 };
@@ -26,6 +26,9 @@ use vendetta_protocol::State;
 
 pub(super) struct Host {
     pub(super) identity: Identity,
+    /// The first session this Claude had, over every helper of it
+    /// (`NativeRecord::first_session`).
+    pub(super) first_session: String,
     pub(super) seq: u64,
     pub(super) snapshot: Option<Snapshot>,
     pub(super) healthy: Option<Instant>,
@@ -53,11 +56,67 @@ pub(super) struct Host {
     /// Since when the Mod waits on Claude's organization policy, which refuses
     /// its posts until it loads; ends at the Mod's next state (#255).
     pub(super) policy_wait: Option<Instant>,
+    /// The Mod's poll waiting for a command: while it is open, the Mod is there.
+    pub(super) held: Option<Held>,
+    /// The model and effort Claude's header last named.
+    pub(super) header: Option<HeaderEffort>,
+    pub(super) switching: Option<Switching>,
+    pub(super) switches: SwitchLines,
+    /// When either last changed, as the record tells it.
+    pub(super) choice_ms: Option<i64>,
 }
 
 impl Host {
     pub(super) fn fresh(&self) -> bool {
-        self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+        self.held.is_some() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+    }
+    /// Whether the poll `bytes` answered with `reply` is left open instead.
+    /// With no state known it is answered at once, which has the Mod send it.
+    pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> bool {
+        path == "/poll"
+            && reply["command"].is_null()
+            && self.snapshot.is_some()
+            && serde_json::from_slice::<Poll>(bytes).is_ok_and(|poll| poll.wait)
+    }
+    /// Leaves the poll on `stream` open until a command comes ([`Host::release`]).
+    pub(super) fn hold(&mut self, stream: UnixStream) {
+        self.held = Some(Held {
+            stream,
+            deadline: Instant::now() + HOLD,
+        });
+    }
+    /// Ends the open poll once a command came, or after [`HOLD`]: the Mod asks
+    /// again at once, and that request takes the command. One given to the open
+    /// poll itself would be lost, or run late, in a Claude that hangs.
+    pub(super) fn release(&mut self) {
+        let Some(held) = &self.held else {
+            return;
+        };
+        let now = Instant::now();
+        let waits = self.pending.as_ref().is_some_and(|p| p.command.is_some());
+        if readable(&held.stream) {
+            self.held = None;
+        } else if waits || now >= held.deadline {
+            self.end_held();
+        } else {
+            return;
+        }
+        self.healthy = Some(now);
+    }
+    /// A suspended Claude keeps its poll open and reads nothing: the poll no
+    /// longer says that the Mod is there.
+    pub(super) fn suspended(&mut self) {
+        if self.held.take().is_some() {
+            self.healthy = Some(Instant::now());
+        }
+    }
+    fn end_held(&mut self) {
+        if let Some(mut held) = self.held.take() {
+            respond_http(
+                &mut held.stream,
+                Ok(json!({"v":1,"command":null,"again":true})),
+            );
+        }
     }
     pub(super) fn ready(&self) -> bool {
         self.fresh()
@@ -97,6 +156,7 @@ impl Host {
                     Settlement::Rejected => "unavailable",
                     Settlement::Invalid => "invalid_answer",
                     Settlement::Terminal => "terminal_prompt",
+                    Settlement::Stopped => "stopped",
                     Settlement::Taken => "taken",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
@@ -104,6 +164,7 @@ impl Host {
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected
+                        | Settlement::Stopped
                         | Settlement::Invalid
                         | Settlement::Taken
                         | Settlement::AfterTurn
@@ -153,6 +214,7 @@ impl Host {
             Settlement::Rejected
         };
         self.finish(status, None, None);
+        self.end_held();
         self.snapshot = None;
         self.healthy = None;
     }
@@ -188,6 +250,48 @@ impl Host {
         servers.sort();
         servers
     }
+    /// Notes a model or effort the header newly names.
+    fn note_header(&mut self) {
+        let Some(now) = self.snapshot.as_ref().and_then(|s| s.effort.clone()) else {
+            return;
+        };
+        if self.header.as_ref() == Some(&now) {
+            return;
+        }
+        let was = self.header.replace(now.clone());
+        self.switching = match (was, self.switching.take()) {
+            (Some(was), Some(switching)) => Some(switching.then(was, now)),
+            (Some(was), None) => Some(Switching::new(was, now)),
+            // The first a helper reads is no change. One an earlier helper of the
+            // session did not live to tell has its line since that one last did.
+            (None, _) => {
+                let session = &self.identity.session_id;
+                let earlier = self.observed.as_ref().filter(|was| was.session == *session);
+                self.switches = SwitchLines::since(earlier.map_or_else(
+                    || chrono::Utc::now().timestamp_millis(),
+                    |was| was.choice_ms.map_or(was.heard, |told| told + 1),
+                ));
+                earlier.map(|_| Switching::handed_over(now))
+            }
+        };
+    }
+    /// Tells of a noted change once `agent_info` answers with it, else after
+    /// [`super::SWITCH_WAIT`] and again if its line comes later.
+    pub(super) fn settle_switch(&mut self) -> Result<()> {
+        let Some(switching) = &mut self.switching else {
+            return Ok(());
+        };
+        let (tell, over) = switching.look(&mut self.switches, &self.identity.session_id);
+        if over {
+            self.switching = None;
+        }
+        if tell {
+            let now = chrono::Utc::now().timestamp_millis();
+            self.choice_ms = Some(self.choice_ms.map_or(now, |was| now.max(was + 1)));
+            self.persist()?;
+        }
+        Ok(())
+    }
     pub(super) fn persist(&mut self) -> Result<()> {
         self.write(false)
     }
@@ -217,6 +321,7 @@ impl Host {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
                         serving: serves(id),
+                        commands: Vec::new(),
                     });
                 }
             }
@@ -345,6 +450,7 @@ impl Host {
             background_since_ms: None,
             policy_wait: waiting,
             permission_mode,
+            choice_ms: self.choice_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
@@ -364,6 +470,7 @@ impl Host {
             hook,
             known,
             replaced,
+            first_session: self.first_session.clone(),
         };
         let missing = match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
@@ -437,6 +544,8 @@ impl Host {
                 approval_ms,
                 turn: turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
+                choice_ms: record.hook.choice_ms,
+                heard: record.hook.heartbeat_ms,
                 at: updated_ms,
             });
         }
@@ -490,10 +599,13 @@ impl Host {
                     self.invalidate();
                     self.settled = None;
                     self.commands = None;
+                    self.header = None;
+                    self.switching = None;
                     self.identity.session_id = snapshot.session_id.clone();
                 }
                 self.seq = snapshot.seq;
                 self.snapshot = Some(snapshot);
+                self.note_header();
                 self.healthy = Some(Instant::now());
                 self.judge_servers(Instant::now());
                 self.persist()?;
@@ -683,8 +795,6 @@ impl Host {
                 } else {
                     Value::Null
                 };
-                response["stopped"] =
-                    json!(self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.stopped));
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),
@@ -737,14 +847,21 @@ impl Host {
                         .filter(|_| self.fresh())
                         .and_then(|s| s.usage.as_ref())
                 );
-                response["config"] = json!(
-                    std::env::var_os("CLAUDE_CONFIG_DIR")
-                        .filter(|dir| !dir.is_empty())
-                        .map(PathBuf::from)
-                        .or_else(|| std::env::var_os("HOME")
-                            .map(|home| PathBuf::from(home).join(".claude")))
-                        .and_then(|dir| fs::canonicalize(dir).ok())
+                let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .filter(|dir| !dir.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude"))
+                    })
+                    .and_then(|dir| fs::canonicalize(dir).ok());
+                response["running"] = json!(
+                    self.snapshot
+                        .as_ref()
+                        .filter(|_| self.fresh())
+                        .and_then(|s| s.effort.as_ref())
+                        .map(|effort| effort.running(config.as_deref()))
                 );
+                response["config"] = json!(config);
                 Ok(None)
             }
             Operation::Commands => {

@@ -296,6 +296,9 @@ pub struct SecretRequester {
     /// The container sandbox the agent runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// The worker the agent runs on, another than the one that shows this card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
     /// The person whose agent it is, for a vault the admin shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,

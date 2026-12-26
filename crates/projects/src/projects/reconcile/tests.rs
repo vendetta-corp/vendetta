@@ -6,6 +6,7 @@ use super::fleet::{shared_binding, taken_binding};
 use super::launch::{Failed, await_listed, brief_note, never_showed};
 use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
 use super::*;
+use vendetta_protocol::prompt_lines::Own;
 
 #[test]
 fn a_failing_fetch_is_said_once_until_it_changes_or_clears() {
@@ -308,7 +309,7 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         ) -> Result<Value> {
             unreachable!()
         }
-        fn send_as_worker(&mut self, _: &str, _: &str, _: &str) -> Result<Value> {
+        fn send_as_worker(&mut self, _: &str, _: &str, _: Own) -> Result<Value> {
             unreachable!()
         }
         fn stop_and_delete(
@@ -319,7 +320,7 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         ) -> Result<std::result::Result<usize, &'static str>> {
             unreachable!()
         }
-        fn tell_master(&mut self, _: &str, _: &str) -> Option<String> {
+        fn tell_master(&mut self, _: &str, _: Own) -> Option<String> {
             unreachable!()
         }
         fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {

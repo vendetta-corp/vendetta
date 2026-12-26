@@ -22,7 +22,7 @@ FG = '#dcdde1'
 ANSI = ["#2d2c37", "#ed7477", "#6fc884", "#e8be62", "#6fa7ee", "#ca91e3", "#5dcbd1", "#c4c3cd",
         "#71707d", "#ff8a8c", "#89e29d", "#f6d476", "#8dc1ff", "#e2acfa", "#82e0e5", "#f1f1f8"]
 import os
-NODE_MODULES = Path(os.environ.get('CAPTURE_NODE_MODULES') or Path.home() / 'projects/vendetta-wt/site-media/web/node_modules')
+NODE_MODULES = Path(os.environ.get('CAPTURE_NODE_MODULES') or Path(__file__).resolve().parents[4] / 'web/node_modules')
 FONTS = NODE_MODULES / '@fontsource/jetbrains-mono/files'
 NERD_FAMILY = 'Symbols Nerd Font'
 # Light, heavy, or double; (up, down, left, right).

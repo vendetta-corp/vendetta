@@ -36,7 +36,7 @@ pub(super) struct InFlightSend {
     images_empty: bool,
     voice_transcript: Option<String>,
     cut: Vec<(&'static str, Option<u32>, u32)>,
-    receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
+    pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
 }
 

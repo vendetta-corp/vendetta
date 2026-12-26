@@ -50,7 +50,7 @@ fn a_conversation_listed_under_the_other_form_of_its_key_keeps_its_topic() {
 }
 
 #[test]
-fn two_topics_of_one_conversation_become_the_older_one() {
+fn two_topics_of_one_conversation_become_the_one_listed() {
     let (_directory, harness, mut router) = fixture("idle");
     // As before this was so: the relay's id unknown, a second topic was made.
     listed_as(&harness, &on_b());
@@ -60,14 +60,14 @@ fn two_topics_of_one_conversation_become_the_older_one() {
     assert_eq!(live(&router).len(), 2);
     let older = router.state.topics[0].destination.clone();
     let newer = router.state.topics[1].destination.clone().unwrap();
-    // Its id known, the older takes the key and the newer's chat goes.
+    // Its id known, the chat of the listed key stays and the other goes.
     harness.lock().fleet_id = Some(B.into());
     router.tick().unwrap();
     let topics = live(&router);
     assert_eq!(topics.len(), 1);
-    assert_eq!(topics[0].destination, older);
+    assert_eq!(topics[0].destination, Some(newer));
     assert_eq!(topics[0].conversation_key, inner());
-    assert_eq!(harness.lock().deleted_topics, [newer]);
+    assert_eq!(harness.lock().deleted_topics, [older.unwrap()]);
     // And it stays so.
     router.tick().unwrap();
     assert_eq!(live(&router).len(), 1);
@@ -208,7 +208,7 @@ fn of_two_topics_of_one_conversation_the_retired_one_loads_again_too() {
     drop(router);
     let router = reopen(&directory, &harness);
     assert_eq!(live(&router).len(), 1);
-    assert_eq!(router.state.topics[0].conversation_key, inner());
+    assert_eq!(live(&router)[0].conversation_key, inner());
 }
 
 /// The state as main at b7ed26560 wrote it after a merge: the topic took the
@@ -715,6 +715,226 @@ fn a_worker_given_a_new_id_keeps_its_chats() {
     }
 }
 
+/// A worker's id before it enrolled again.
+const FORMER: &str = "0123456789abcdef";
+
+fn on(worker: &str) -> String {
+    vendetta_protocol::worker_key(worker, &inner()).unwrap()
+}
+
+/// The coordinator lists these workers as enrolled.
+fn enrolled(harness: &Arc<Mutex<Harness>>, workers: &[&str]) {
+    let workers: Vec<_> = workers
+        .iter()
+        .map(|id| json!({"id": id, "state": "linked"}))
+        .collect();
+    harness.lock().workers = Some(json!({"workers": workers}));
+}
+
+#[test]
+fn a_chat_under_a_workers_former_id_and_one_under_its_new_become_the_one_listed() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().away_from_worker = true;
+    harness.lock().fleet_id = Some(A.into());
+    enrolled(&harness, &[A, FORMER, B]);
+    listed_as(&harness, &on(FORMER));
+    router.tick().unwrap();
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    // Both workers enrolled: each holds its own.
+    assert_eq!(live(&router).len(), 2);
+    let older = router.state.topics[0].destination.clone();
+    let newer = router.state.topics[1].destination.clone().unwrap();
+    enrolled(&harness, &[A, B]);
+    router.enrolled = None; // Asked again after a while.
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let topics = live(&router);
+    assert_eq!(topics.len(), 1, "one chat for the conversation");
+    assert_eq!(topics[0].destination, Some(newer));
+    assert_eq!(topics[0].conversation_key, on_b());
+    assert_eq!(harness.lock().deleted_topics, [older.unwrap()]);
+}
+
+#[test]
+fn a_worker_that_enrolled_again_makes_no_second_chat() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().away_from_worker = true;
+    harness.lock().fleet_id = Some(A.into());
+    enrolled(&harness, &[A, FORMER]);
+    listed_as(&harness, &on(FORMER));
+    router.tick().unwrap();
+    let chat = router.state.topics[0].destination.clone();
+    enrolled(&harness, &[A, B]);
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].destination, chat);
+    assert_eq!(router.state.topics[0].conversation_key, on_b());
+    assert!(harness.lock().deleted_topics.is_empty());
+}
+
+/// Two exited chats no listing reaches: the older bound plainly before workers
+/// were recorded, the newer under its worker. The one written to last stays;
+/// with nothing to tell them apart, the newer.
+#[test]
+fn exited_chats_of_one_conversation_keep_the_one_written_to_last() {
+    for written in [None, Some(0), Some(1)] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().away_from_worker = true;
+        listed_as(&harness, &inner());
+        router.tick().unwrap();
+        listed_as(&harness, &on_b());
+        router.tick().unwrap();
+        assert_eq!(live(&router).len(), 2);
+        assert_eq!(router.state.topics[0].worker, None);
+        let chats: Vec<_> = (0..2)
+            .map(|index| router.state.topics[index].destination.clone().unwrap())
+            .collect();
+        {
+            let mut harness = harness.lock();
+            if let Some(index) = written {
+                let thread = chats[index].thread.clone().unwrap();
+                harness.activity.insert(thread, 7);
+            }
+            harness.agents.clear();
+            harness.fleet_id = Some(A.into());
+        }
+        enrolled(&harness, &[A, B]);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let kept = written.unwrap_or(1);
+        let topics = live(&router);
+        assert_eq!(topics.len(), 1, "{written:?}");
+        assert_eq!(
+            topics[0].destination.as_ref(),
+            Some(&chats[kept]),
+            "{written:?}"
+        );
+        assert_eq!(topics[0].conversation_key, on_b());
+        assert_eq!(harness.lock().deleted_topics, [chats[1 - kept].clone()]);
+    }
+}
+
+/// Two chats, under a worker's former id and its new one, neither deleted
+/// while input waits in the former's; after a restart reported it, the chat
+/// stays for that run, and the next one makes them one.
+#[test]
+fn chats_wait_to_become_one_while_input_is_held() {
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().away_from_worker = true;
+    harness.lock().fleet_id = Some(A.into());
+    enrolled(&harness, &[A, FORMER, B]);
+    listed_as(&harness, &on(FORMER));
+    router.tick().unwrap();
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    let older = router.state.topics[0].destination.clone().unwrap();
+    router.state.offset = Some(2);
+    router.record_held_input(&on(FORMER), &older, 1).unwrap();
+    router.persist().unwrap();
+    enrolled(&harness, &[A, B]);
+    // The restart reports the lost input in the older chat, which stays.
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_eq!(live(&router).len(), 2);
+    assert!(harness.lock().deleted_topics.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(live(&router).len(), 1);
+    assert_eq!(harness.lock().deleted_topics, [older]);
+}
+
+/// The listed chat stays, and reads on from where the other had read to when
+/// that one was written to last.
+#[test]
+fn the_listed_chat_takes_the_other_ones_cursor_when_that_was_written_to_last() {
+    for other_last in [false, true] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().away_from_worker = true;
+        listed_as(&harness, &inner());
+        router.tick().unwrap();
+        listed_as(&harness, &on_b());
+        router.tick().unwrap();
+        router.state.topics[0].cursor = Some("read".into());
+        router.state.topics[1].cursor = Some("further".into());
+        {
+            let mut harness = harness.lock();
+            let thread = router.state.topics[usize::from(other_last)]
+                .destination
+                .clone()
+                .unwrap()
+                .thread
+                .unwrap();
+            harness.activity.insert(thread, 7);
+            harness.fleet_id = Some(B.into());
+        }
+        listed_as(&harness, &inner());
+        router.history_shown.insert(on_b());
+        let listed = json!(harness.lock().agents);
+        let listed: Vec<Agent> = serde_json::from_value(listed).unwrap();
+        router.follow_relay(&listed).unwrap();
+        let kept = live(&router);
+        assert_eq!(kept.len(), 1);
+        let expected = if other_last { "further" } else { "read" };
+        assert_eq!(kept[0].cursor.as_deref(), Some(expected), "{other_last}");
+        // What history showed by the retired chat's key shows again.
+        assert!(!router.history_shown.contains(&on_b()));
+    }
+}
+
+#[test]
+fn a_chat_that_will_not_delete_is_not_tried_on_every_pass() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().away_from_worker = true;
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    {
+        let mut harness = harness.lock();
+        harness.fail_delete = true;
+        harness.fleet_id = Some(B.into());
+    }
+    listed_as(&harness, &inner());
+    for _ in 0..3 {
+        let _ = router.tick();
+    }
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+    harness.lock().fail_delete = false;
+    router.undeletable.clear(); // Tried again after a while.
+    router.tick().unwrap();
+    assert_eq!(live(&router).len(), 1);
+}
+
+#[test]
+fn the_enrolled_workers_are_not_read_on_every_pass() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().away_from_worker = true;
+    harness.lock().fleet_id = Some(A.into());
+    // FORMER is still enrolled: its chat stays beside B's, unlisted.
+    enrolled(&harness, &[A, FORMER, B]);
+    listed_as(&harness, &on(FORMER));
+    router.tick().unwrap();
+    listed_as(&harness, &on_b());
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert_eq!(live(&router).len(), 2);
+    let asked = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(method, _)| method == "list_workers")
+        .count();
+    assert_eq!(asked, 1);
+}
+
 /// How many conversations were deleted.
 fn deleted(harness: &Arc<Mutex<Harness>>) -> usize {
     let harness = harness.lock();
@@ -879,6 +1099,81 @@ fn an_exited_chat_is_not_called_gone_by_another_worker() {
     assert_eq!((told()[0].ended.clone(), told()[0].muted), (None, true));
 }
 
+/// The relay moves to A while B, which holds an exited chat bound with no
+/// worker recorded, is away.
+fn unrecorded_chat_of_a_worker_away() -> (tempfile::TempDir, Arc<Mutex<Harness>>, Router, Value) {
+    let (directory, harness, mut router) = fixture("idle");
+    let agent = bound_through_b(&mut router, &harness);
+    exits_on_b(&harness, &agent);
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        for field in ["conversation_key", "process_key"] {
+            h.history[0][field] = agent[field].clone();
+        }
+    }
+    for _ in 0..2 {
+        router.tick().unwrap();
+    }
+    router.state.topics[0].worker = None;
+    relay_moves_to_a(&harness);
+    {
+        let mut h = harness.lock();
+        h.history.clear();
+        h.workers = Some(json!({"workers": [{"id": B, "state": "unreachable"}]}));
+    }
+    router.chats.ended.clear();
+    router.tick().unwrap();
+    (directory, harness, router, agent)
+}
+
+fn worker_returns(harness: &Arc<Mutex<Harness>>, agent: &Value) {
+    harness.lock().workers = Some(json!({"workers": [{"id": B, "state": "linked"}]}));
+    exits_on_b(harness, agent);
+}
+
+fn told_ended(harness: &Arc<Mutex<Harness>>) -> Option<String> {
+    harness.lock().chats.clone().unwrap()[0].ended.clone()
+}
+
+/// A chat bound with no worker recorded is not called gone while its own
+/// worker can't answer, and follows it once it does, soon after.
+#[test]
+fn an_exited_chat_with_no_recorded_worker_is_followed_not_called_gone() {
+    let (_directory, harness, mut router, agent) = unrecorded_chat_of_a_worker_away();
+    assert_eq!(told_ended(&harness), None);
+    worker_returns(&harness, &agent);
+    // Not read again on every tick.
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[0].conversation_key, inner());
+    // Due long before a chat known gone or resumable is.
+    for (_, again) in router.chats.ended.values_mut() {
+        assert!(*again <= Instant::now() + Duration::from_secs(60));
+        *again = Instant::now();
+    }
+    for _ in 0..2 {
+        router.tick().unwrap();
+        assert_eq!(told_ended(&harness), None);
+    }
+    assert_eq!(router.state.topics[0].conversation_key, on_b());
+}
+
+#[test]
+fn a_send_to_an_unrecorded_chat_of_a_worker_away_or_just_back_never_calls_it_gone() {
+    let (_directory, harness, mut router, agent) = unrecorded_chat_of_a_worker_away();
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    assert_eq!(times(&harness, "can't be checked now"), 1);
+    // Back, and not yet read again: the send asks every worker.
+    worker_returns(&harness, &agent);
+    update(&mut router, &harness, 2, "again", false);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(times(&harness, "can't be checked now"), 2);
+    assert_eq!(times(&harness, "conversation is gone"), 0);
+    assert_eq!(router.state.topics[0].conversation_key, on_b());
+}
+
 /// What an agent asks stays open, and is answered, on the card it was sent as.
 #[test]
 fn an_open_approval_keeps_its_card_after_the_relay_moved() {
@@ -938,11 +1233,11 @@ fn an_open_terminal_dialog_is_not_told_again_after_the_relay_moved() {
     assert!(router.state.topics[0].dialog.is_some());
 }
 
-/// Two chats of one conversation whose agent exited: the older stays, closed
-/// after the last answer, whichever of them holds the form listed now, and
+/// Two chats of one conversation whose agent exited: the one written to last,
+/// here the older, stays, closed after the last answer, whichever of them holds the form listed now, and
 /// also when it was closed before the conversation ran again in the newer.
 #[test]
-fn two_chats_of_an_exited_agent_become_the_older_one() {
+fn two_chats_of_an_exited_agent_become_the_one_written_to_last() {
     for (plain_first, closed, back) in [
         (true, false, false),
         (false, false, false),
@@ -968,6 +1263,8 @@ fn two_chats_of_an_exited_agent_become_the_older_one() {
         router.state.topics[0].closed = closed;
         let older = router.state.topics[0].destination.clone();
         let newer = router.state.topics[1].destination.clone().unwrap();
+        let written = older.clone().unwrap().thread.unwrap();
+        harness.lock().activity.insert(written, 7);
         router.persist().unwrap();
         drop(router);
         let mut router = reopen(&directory, &harness);

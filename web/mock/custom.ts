@@ -21,8 +21,6 @@ export const custom: {
   /** Plugin UI contributions of the world's own plugins, and their pages. */
   contributions?: () => J[];
   page?: (plugin: string, page: string) => { title: string; root: string; nodes: Record<string, J> } | undefined;
-  /** People and sharing as the world has them: gets a copy of fixtures/kit/people_overview.json, returns the one to use. */
-  people?: (fixture: J) => J;
   /** Any plugin page as built, before it is sent: the world's names in place of the fixtures'. */
   pageFilter?: (plugin: string, page: string, built: { title: string; root: string; nodes: Record<string, J> }) => { title: string; root: string; nodes: Record<string, J> };
   /** This device's name, as Settings shows it. */

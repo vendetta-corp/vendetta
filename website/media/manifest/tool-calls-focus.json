@@ -1,0 +1,11 @@
+{
+  "slug": "tool-calls-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/tool-calls-focus-dark.png",
+  "srcLight": "/media/tool-calls-focus-light.png",
+  "width": 1846,
+  "height": 1400,
+  "alt": "The same turn with everything shown: each file the agent read and edited and each command it ran, between its replies",
+  "frame": "browser"
+}

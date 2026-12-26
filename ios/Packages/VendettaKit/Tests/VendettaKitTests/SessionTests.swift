@@ -453,6 +453,140 @@ final class SessionTests: XCTestCase {
     }
 }
 
+/// A coordinator, a worker switched off for good, listed first, and one that runs: each connection
+/// opens or hangs as its host does at the time.
+final class SilentFleetFactory: SocketFactory, @unchecked Sendable {
+    let lock = NSLock()
+    /// Hosts whose connections never open, as a switched-off machine's.
+    private var silent: Set<String> = ["off"]
+    /// Hosts that refuse at once.
+    private var refusing: Set<String> = []
+    private var opened: [(host: String, socket: ScriptedSocket)] = []
+
+    func set(silent: Set<String>, refusing: Set<String> = []) {
+        lock.withLock { (self.silent, self.refusing) = (silent, refusing) }
+    }
+
+    var hosts: [String] { lock.withLock { opened.map(\.host) } }
+    func last(_ host: String) -> ScriptedSocket? { lock.withLock { opened.last { $0.host == host }?.socket } }
+
+    static let workers = #"[{"id":"w-off","name":"off","url":"wss://off/v1","state":"linked"},{"id":"w-on","name":"on","url":"wss://on/v1","state":"linked"}]"#
+
+    func connect(_ url: URL) async throws -> SocketConnection {
+        let host = url.host ?? ""
+        return try lock.withLock {
+            if refusing.contains(host) { throw SessionError(message: "refused") }
+            let welcome = #"{"type":"welcome","epoch":"\#(host)","seq":0,"workers":\#(Self.workers)}"#
+            let socket = ScriptedSocket(replies: silent.contains(host) ? [] : [welcome])
+            opened.append((host, socket))
+            return socket
+        }
+    }
+}
+
+final class ComingBackTests: XCTestCase {
+    /// Online on the coordinator, which then refuses until a worker is tried.
+    func leftForAWorker(_ factory: SilentFleetFactory, silent: Set<String>, worker: String, retryMs: Int64 = 30_000) async -> (Session, KitEndpoints) {
+        let endpoints = KitEndpoints(coordinator: "wss://hub/v1", fallbackMs: 300, retryMs: retryMs)
+        let session = Session(
+            factory: factory, url: URL(string: "wss://hub/v1")!, credentials: .token("t"), pingInterval: 60,
+            resume: { ("hub", 0) }, endpoints: endpoints, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        factory.set(silent: silent, refusing: ["hub"])
+        factory.last("hub")?.drop()
+        let moved = await eventually { factory.hosts.last == worker }
+        XCTAssertTrue(moved, "\(factory.hosts)")
+        return (session, endpoints)
+    }
+
+    /// Back while the switched-off worker, listed first, is being tried: the coordinator is tried at once,
+    /// not that worker again until it times out.
+    func testBackTheCoordinatorIsTriedNotTheWorkerThatIsOff() async {
+        let factory = SilentFleetFactory()
+        let (session, endpoints) = await leftForAWorker(factory, silent: ["off"], worker: "off")
+        factory.set(silent: ["off"])
+        let before = factory.hosts.count
+        await session.reconnect()
+        let back = await eventually(2) { await session.state == .online }
+        XCTAssertTrue(back)
+        XCTAssertNil(endpoints.direct())
+        XCTAssertEqual(Array(factory.hosts.dropFirst(before)), ["hub"])
+        await session.stop()
+    }
+
+    /// Back while a worker serves, with a connection to the coordinator begun before the app left: that one is as
+    /// dead as the link, and a new one is made at once.
+    func testBackADeadTryAtTheCoordinatorIsReplaced() async throws {
+        let factory = SilentFleetFactory()
+        let (session, endpoints) = await leftForAWorker(factory, silent: [], worker: "off", retryMs: 1_000)
+        let served = await eventually { await session.state == .online && endpoints.direct()?.name == "off" }
+        XCTAssertTrue(served)
+        let tries = factory.hosts.filter { $0 == "hub" }.count
+        factory.set(silent: ["hub"])
+        let tried = await eventually { factory.hosts.filter { $0 == "hub" }.count > tries }
+        XCTAssertTrue(tried)
+        let dead = try XCTUnwrap(factory.last("hub"))
+        factory.set(silent: [])
+        await session.reconnect()
+        let back = await eventually(2) { await session.state == .online && endpoints.direct() == nil }
+        XCTAssertTrue(back, "\(factory.hosts)")
+        XCTAssertTrue(dead.isClosed)
+        await session.stop()
+    }
+
+    /// A try at the coordinator that hangs is no time away: the worker that ends meanwhile makes way for the next,
+    /// and no second try begins beside the first.
+    func testAHangingTryIsNoTimeAway() async throws {
+        let factory = SilentFleetFactory()
+        let (session, endpoints) = await leftForAWorker(factory, silent: [], worker: "off", retryMs: 1_000)
+        let served = await eventually { await session.state == .online && endpoints.direct()?.name == "off" }
+        XCTAssertTrue(served)
+        let tries = factory.hosts.filter { $0 == "hub" }.count
+        factory.set(silent: ["hub"])
+        let tried = await eventually { factory.hosts.last == "hub" }
+        XCTAssertTrue(tried)
+        // Longer than the gap the endpoints take for time away.
+        try await Task.sleep(nanoseconds: 6_500_000_000)
+        XCTAssertEqual(factory.hosts.filter { $0 == "hub" }.count, tries + 1)
+        factory.last("off")?.drop()
+        let next = await eventually { endpoints.direct()?.name == "on" }
+        XCTAssertTrue(next, "\(factory.hosts)")
+        await session.stop()
+    }
+
+    /// Back on screen, a link a call uses, or one just welcomed, stays when it answers; one that does not is
+    /// replaced soon, and one neither used nor new at once.
+    func testBackALinkInUseOrJustMadeStaysWhileItAnswers() async throws {
+        let ping = #"{"type":"ping"}"#
+        for (inUse, fresh, answers) in [(true, 0.0, true), (false, 5.0, true), (true, 0.0, false), (false, 0.0, true)] {
+            let factory = SilentFleetFactory()
+            let session = Session(
+                factory: factory, url: URL(string: "wss://hub/v1")!, credentials: .token("t"), pingInterval: 60,
+                resume: { ("hub", 0) }, onFrame: { _, _ in }, onState: { _ in })
+            await session.start()
+            let online = await eventually { await session.state == .online }
+            XCTAssertTrue(online)
+            let link = try XCTUnwrap(factory.last("hub"))
+            let checked = inUse || fresh > 0
+            let back = Task { await session.back(inUse: inUse, fresh: fresh, pingWait: answers ? 5 : 0.3) }
+            if checked {
+                let pinged = await eventually { link.sentSoFar.contains(ping) }
+                XCTAssertTrue(pinged)
+                // What came before it died says nothing of a link.
+                link.reply(answers ? #"{"type":"pong"}"# : #"{"type":"toast","text":"Old"}"#)
+            }
+            let stayed = await back.value
+            XCTAssertEqual(stayed, checked && answers)
+            let up = await eventually(2) { await session.state == .online && factory.hosts.count == (stayed ? 1 : 2) }
+            XCTAssertTrue(up, "\(factory.hosts)")
+            XCTAssertEqual(link.isClosed, !stayed)
+            await session.stop()
+        }
+    }
+}
+
 final class LinkHealthTests: XCTestCase {
     /// A send checks the link once the server has been silent for 15 s.
     func testASendChecksALinkSilentForFifteenSeconds() {

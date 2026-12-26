@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    effortLevel: () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
     skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
@@ -88,6 +89,7 @@ export const register = on => {
     try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
     catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
     bridge.start(api);
+    void bridge.poll(api);
   };
 
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
@@ -149,7 +151,7 @@ export const register = on => {
       if (e.reason !== 'clear') {
         bridge.enabled = false;
         bridge.timer?.cancel();
-        bridge.pollTimer?.cancel();
+        bridge.watchTimer?.cancel();
         void bridge.child?.return().catch(() => {});
       }
     }
@@ -178,8 +180,14 @@ export const register = on => {
       }
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
-    // Submittable again once no prompt is entering: told now, not at the next heartbeat.
-    finally { bridge.activePrompts--; void bridge.publish(api); }
+    // What was sent meanwhile is held: it goes now, unless a turn took it over or
+    // the session is still being named from it. Never awaited: Claude takes no
+    // prompt of the Mod's until this hook is over.
+    finally {
+      bridge.activePrompts--;
+      if (!bridge.naming) void bridge.flushHeld(api);
+      void bridge.publish(api);
+    }
   });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
@@ -197,6 +205,9 @@ export const register = on => {
     bridge.limit = null;
     bridge.authFailed = false;
     bridge.state = 'running';
+    // Before any wait: the prompt that starts it may be in meanwhile, and what
+    // was held behind that one is this turn's.
+    bridge.currentTurn = e.turnId;
     await bind(api);
     await bridge.readMode(api);
     turn = e.turnId;
@@ -259,6 +270,11 @@ export const register = on => {
     if (text) sections.push({ id: 'vendetta:workflows', text, scope: 'session' });
     return { sections };
   });
+
+  // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
+  // noted before Claude drops what it had queued. A command typed since lifts it.
+  on('session.stop', ($, e, next) => { bridge.stopped = true; return next(e); });
+  on('command.run', ($, e, next) => { bridge.typed(e); return next(e); });
 
   // Observed: whether Claude waits on the person, and on what.
   on('session.state', ($, e, next) => {
@@ -423,6 +439,11 @@ export const register = on => {
       return await Promise.race([local, entry.race.remote]);
     } finally { next.signal.removeEventListener('abort', abort); }
   });
+  // Observed: the header names the model and effort the next prompt runs with.
+  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+    void bridge.header(nativeApi($), e.props);
+    return next(e);
+  });
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);
     const generation = readiness.generation;
@@ -438,6 +459,9 @@ export const register = on => {
         void bridge.publish(api);
       }
     }
+    // The read subscribes the band here too: a mode changed in the terminal
+    // redraws it, and is told at once.
+    if (await bridge.readMode(api)) void bridge.publish(api);
     return drawHeld($, e, api, result);
   });
   on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {

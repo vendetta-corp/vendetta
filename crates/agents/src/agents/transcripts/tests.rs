@@ -34,6 +34,8 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
         ),
         // The owner quoting an update is still the owner's.
         ("quote", format!("Why? {update}")),
+        // In a shared conversation the sender line comes first.
+        ("shared", format!("Vendetta: from \"Georgi\".\n{update}")),
     ] {
         write!(file, "{}", user(id, &text)).unwrap();
     }
@@ -46,6 +48,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
         .map(|entry| (entry.owner, entry.text.as_str(), entry.origin.clone()))
         .collect();
     let quoted = format!("Why? {update}");
+    let shared = format!("Vendetta: from \"Georgi\".\n{update}");
     assert_eq!(
         shown,
         [
@@ -57,6 +60,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
                 Some(Origin::of(OriginKind::Schedule, Some("hub-1".into())))
             ),
             (true, quoted.as_str(), None),
+            (true, shared.as_str(), team),
         ]
     );
     let wire = serde_json::to_value(&entries[1]).unwrap();

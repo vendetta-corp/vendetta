@@ -1,12 +1,8 @@
 {
- "server": "wss://workstation.example.ts.net/v1",
- "project_files": [],
- "tasks": [],
- "schedules": [],
  "groups": [
   {
    "id": "g-hub",
-   "name": "home"
+   "name": "Chats"
   },
   {
    "id": "g-film",
@@ -39,9 +35,9 @@
  ],
  "teams": {},
  "muted": [],
- "kept": [],
  "queues": {},
  "pins": {},
+ "plans": {},
  "tools": {},
  "sessions": [
   {
@@ -219,5 +215,92 @@
    "\"mock-device\"",
    "\"Lena’s iPhone\""
   ]
- ]
+ ],
+ "launch": {
+  "default_provider": "claude",
+  "ephemeral_after_ms": 1800000,
+  "placement": {},
+  "providers": [
+   {
+    "provider": "claude",
+    "team": {},
+    "logins": [
+     {
+      "provider": "claude",
+      "source": "own",
+      "label": "claude"
+     }
+    ],
+    "default_login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "models": [
+     {
+      "id": "claude-opus-5-5",
+      "name": "Opus 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-sonnet-5-5",
+      "name": "Sonnet 5.5",
+      "login": "claude"
+     },
+     {
+      "id": "claude-haiku-5-5",
+      "name": "Haiku 5.5",
+      "login": "claude"
+     }
+    ]
+   },
+   {
+    "provider": "codex",
+    "team": {},
+    "logins": [
+     {
+      "provider": "codex",
+      "source": "own",
+      "label": "codex"
+     }
+    ],
+    "default_login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "omp",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "omp"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   },
+   {
+    "provider": "opencode",
+    "team": {},
+    "logins": [
+     {
+      "provider": "native",
+      "source": "own",
+      "label": "opencode"
+     }
+    ],
+    "default_login": {
+     "provider": "native",
+     "source": "own"
+    },
+    "models": []
+   }
+  ]
+ }
 }

@@ -114,7 +114,7 @@ const Label: React.FC<{ text: string; at: { from: number; to: number }; frame: n
     <div
       style={{
         position: "absolute", ...(tall ? { left: 64, bottom: short ? 62 : 54, width: 960 } : { left: 72, top: 0, bottom: 0, width, display: "flex", alignItems: "center" }),
-        fontFamily: SANS, fontWeight: 500, fontSize: tall ? (short ? 104 : 70) : short ? 96 : 74, lineHeight: 1.06, letterSpacing: "-0.03em", color: C.ink,
+        fontFamily: SANS, fontWeight: 640, fontSize: tall ? (short ? 104 : 70) : short ? 96 : 74, lineHeight: 1.06, letterSpacing: "-0.03em", color: C.ink,
         opacity: Math.min(ramp(frame, at.from, at.from + 6, EASE.out), 1 - tout), transform: `translateX(${((1 - tin) * 190 - tout * 230).toFixed(2)}px)`, filter: soft > 0.2 ? `blur(${soft.toFixed(1)}px)` : undefined,
         textShadow: "0 2px 24px rgba(11,11,13,0.9)", textWrap: "balance",
       }}
@@ -201,7 +201,7 @@ export const Rail: React.FC<{ spec: RailSpec }> = ({ spec }) => {
 
       {/* The frame's own layer: the type stays while the world moves. */}
       {spec.head && (
-        <div style={{ position: "absolute", left: tall ? 64 : 72, top: tall ? 66 : 84, width: tall ? 760 : 520, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
+        <div style={{ position: "absolute", left: tall ? 64 : 72, top: tall ? 66 : 84, width: tall ? 760 : 520, fontFamily: SANS, fontWeight: 640, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.034em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
           {words.map((word, i) => {
             const t = ramp(frame, headFrom + i * 3, headFrom + i * 3 + 14);
             return (
