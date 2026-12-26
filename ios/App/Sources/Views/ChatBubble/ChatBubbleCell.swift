@@ -394,7 +394,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         guard linked.indices.contains(button.tag) else { return }
         Haptics.select()
         let link = linked[button.tag]
-        if actions?.open(link.url, link.refs) != true { UIApplication.shared.open(link.url) }
+        if actions?.open(link.url, link.refs) != true { MessageLink.open(link.url) }
     }
 
     @objc private func replyItem(_ button: UIButton) {
@@ -481,7 +481,7 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
             actions?.chat(String(url.absoluteString.dropFirst("vendetta-chat:".count)))
             return
         }
-        if actions?.open(url, message.refs) != true { UIApplication.shared.open(url) }
+        if actions?.open(url, message.refs) != true { MessageLink.open(url) }
     }
 
     func contextMenuInteraction(
