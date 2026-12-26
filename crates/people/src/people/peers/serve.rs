@@ -1325,7 +1325,7 @@ mod tests {
     #[test]
     fn a_shared_chat_is_read_by_its_history_entry() {
         use crate::people::remote::takes_history;
-        for method in BY_ID.iter().filter(|method| method.starts_with("read_")) {
+        for method in SHARED.iter().filter(|method| method.starts_with("read_")) {
             // What only a running agent has now.
             let live = [
                 "read_agent_progress",
