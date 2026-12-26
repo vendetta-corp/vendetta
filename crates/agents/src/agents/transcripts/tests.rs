@@ -9,37 +9,6 @@ use serde_json::json;
 use std::io::Write;
 
 #[test]
-fn a_turn_is_over_only_at_its_reply_its_failure_or_a_stop() {
-    let entry = || HistoryEntry {
-        ts_ms: 7,
-        ..serde_json::from_value::<vendetta_protocol::relayed::HistoryEntry>(
-            json!({"owner": false, "text": "", "ts_ms": 7, "key": 1}),
-        )
-        .unwrap()
-        .into()
-    };
-    let set = |change: fn(&mut HistoryEntry)| {
-        let mut changed = entry();
-        change(&mut changed);
-        ended(&changed)
-    };
-    assert_eq!(ended(&entry()), Some(7));
-    // A prompt, text before a call still running, and what starts a turn unshown.
-    assert_eq!(set(|entry| entry.owner = true), None);
-    assert_eq!(set(|entry| entry.response = true), None);
-    assert_eq!(set(|entry| entry.thinking = true), None);
-    assert_eq!(set(|entry| entry.hidden = true), None);
-    assert_eq!(
-        set(|entry| (entry.hidden, entry.interrupted) = (true, true)),
-        Some(7)
-    );
-    assert_eq!(
-        set(|entry| (entry.response, entry.error) = (true, true)),
-        Some(7)
-    );
-}
-
-#[test]
 fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();

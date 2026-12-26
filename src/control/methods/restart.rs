@@ -4,6 +4,7 @@
 //! failed, sent again once it takes input.
 
 use super::*;
+use vendetta_agents::agents::handle::{BY_HAND, RestartBy};
 use vendetta_agents::agents::stopping;
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
@@ -13,9 +14,10 @@ pub(super) const METHODS: &[Method] = &[("restart_agent", restart_agent)];
 fn restart_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: RestartAgent = serde_json::from_value(arguments)?;
     control.require_owner_or_worker(name)?;
-    Ok(serde_json::to_value(
-        control.restart(&args.id, args.force, None)?,
-    )?)
+    Ok(serde_json::to_value(control.restart(
+        &args.id,
+        RestartBy::Owner { force: args.force },
+    )?)?)
 }
 
 /// Why nothing was restarted, as a receipt: `reason` starts with a code.
@@ -38,15 +40,22 @@ pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval 
      nothing was restarted. Force restarts it anyway.";
 
 impl Control {
-    /// Restarts agent `id`; with `force` mid-turn or with a question open.
-    /// `failed_since`: its last turn ended on a refused login, and the
-    /// newest prompt it read since then is sent again.
-    pub(crate) fn restart(
-        &mut self,
-        id: &str,
-        force: bool,
-        failed_since: Option<i64>,
-    ) -> Result<Restarted> {
+    /// Restarts agent `id` for who asks ([`RestartBy`]).
+    pub(crate) fn restart(&mut self, id: &str, by: RestartBy) -> Result<Restarted> {
+        let force = by == RestartBy::Owner { force: true };
+        let owners = matches!(by, RestartBy::Owner { .. });
+        let repairs = matches!(by, RestartBy::Repair { .. });
+        let failed_since = match by {
+            RestartBy::Repair { failed_since } => failed_since,
+            _ => None,
+        };
+        let by_hand = || {
+            refused(
+                id,
+                &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
+            )
+        };
+        let stopped_first = || refused(id, "stopped: It is being stopped; nothing was restarted.");
         let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
         };
@@ -76,6 +85,13 @@ impl Control {
                 id,
                 "master: The Master is not restarted this way; nothing was restarted.",
             ));
+        }
+        if repairs
+            && !pane
+                .as_ref()
+                .is_some_and(|pane| pane.managed_project.is_some())
+        {
+            return Ok(by_hand());
         }
         // Unknown to its bridge, what else tells that nothing is open.
         let unknown = !force && agent.state == State::Unknown;
@@ -146,12 +162,15 @@ impl Control {
         }
         // Vendetta's launch is kept for the resume; another resumes as its
         // harness's program resumes a conversation.
-        let _ = self.terminals.validate_idle_restore(
+        let launch = self.terminals.validate_idle_restore(
             &entry,
             identity.pane_pid,
             &identity.pane_start,
             true,
         );
+        if repairs && launch.is_err() {
+            return Ok(by_hand());
+        }
         history::save_before_idle_stop(&entry)?;
         let process = match AgentProcess::pin(agent.pid) {
             Ok(process) => process,
@@ -164,8 +183,14 @@ impl Control {
         if unknown && !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
             return Ok(refused(id, BUSY));
         }
-        let resend = self.withdraw_for_restart(id, failed_since);
         let (conversation, process_key) = self.identity_keys(id)?;
+        if !owners
+            && (stopping::since(&process_key).is_some()
+                || stopping::ended(&process_key) == Some(EndedBy::Stopped))
+        {
+            return Ok(stopped_first());
+        }
+        let resend = self.withdraw_for_restart(id, failed_since);
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
@@ -184,7 +209,11 @@ impl Control {
         let ended = stopping::begin(keys[1], agent.provider.as_str(), &stopped, &*self.terminals);
         let continues = ended.and_then(|ended| ended.continues(idle));
         let before = stopping::ended(keys[1]);
-        stopping::set_ended(keys[1], Some(EndedBy::Restarted));
+        if owners {
+            stopping::set_ended(keys[1], Some(EndedBy::Restarted));
+        } else if !stopping::restarts(keys[1]) {
+            return Ok(stopped_first());
+        }
         if let Err(error) = process.terminate() {
             stopping::forget(keys[1]);
             stopping::set_ended(keys[1], before);
@@ -206,8 +235,13 @@ impl Control {
         }
         // Whatever failed, what waits for the agent waits for no new process.
         let target = self
-            .resume_ended(&process, &roots, entry, declared.then_some(&keys))
+            .resume_ended(&process, &roots, entry, declared.then_some(&keys), || {
+                !owners && stopping::ended(keys[1]) == Some(EndedBy::Stopped)
+            })
             .inspect_err(|_| stopping::set_ended(keys[1], Some(EndedBy::Unresumed)))?;
+        let Some(target) = target else {
+            return Ok(stopped_first());
+        };
         agents_launched();
         let resent = resend.len();
         if !resend.is_empty() {
@@ -259,22 +293,19 @@ impl Control {
 
     /// Resumes the conversation of `entry` once its `process`, told to end, and
     /// the `roots` it ran in have: where it runs now. `declared`: the keys of a
-    /// declared agent.
+    /// declared agent. `None` when `stopped` says meanwhile that it stays ended.
     fn resume_ended(
         &self,
         process: &AgentProcess,
         roots: &[(u32, String)],
         mut entry: history::Entry,
         declared: Option<&[&str; 2]>,
-    ) -> Result<String> {
+        stopped: impl Fn() -> bool,
+    ) -> Result<Option<String>> {
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             process.kill()?;
             process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
         }
-        let claim = match declared {
-            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
-            None => None,
-        };
         // Its exit is seen before its parent reaps it: a resume, whose fence
         // counts a process until then, waits for that and for the roots.
         let deadline = std::time::Instant::now()
@@ -286,6 +317,13 @@ impl Control {
         {
             std::thread::sleep(Duration::from_millis(50));
         }
+        if stopped() {
+            return Ok(None);
+        }
+        let claim = match declared {
+            Some(keys) => vendetta_agents::agents::bindings::claim_owner_resume(keys)?,
+            None => None,
+        };
         // Its exit is confirmed: the entry is the exited conversation's.
         entry.exited = true;
         let receipt = self.terminals.restore(&entry);
@@ -301,7 +339,7 @@ impl Control {
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
         })?;
-        Ok(receipt.target)
+        Ok(Some(receipt.target))
     }
 
     /// Whether agent `id`'s native bridge says its integration on disk was

@@ -444,7 +444,8 @@ bridge still held are withdrawn first and sent again, once, as their senders sen
 the new run takes input. It replies `{id, restarted: true, target, conversation_key,
 resending, continues?}`, `continues` as `close_agent`'s, or `{id, restarted: false,
 rejected: true, reason}` with nothing stopped; the reason starts with `busy:`, `gone:`,
-`unsupported:`, or `master:`. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
+`unsupported:`, or `master:`. The worker's own restarts after a refused login or a lost state
+take only agents Vendetta launched. A SIGTERM the agent outlives for 5 s is followed by SIGKILL.
 `vendetta agent restart KEY [--force]` calls it.
 
 A `list_agents` entry carries `stale_build {running?, installed?}` while its agent runs an
