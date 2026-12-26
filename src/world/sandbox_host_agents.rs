@@ -75,13 +75,29 @@ fn a_host_agent_manages_its_sandbox_member_but_never_mutes_or_speaks_for_others(
     .unwrap();
     assert_ne!(sent["submitted"], false, "{sent}");
     let owner = host.worker.owner();
+    let prompts = |args: Value| host.worker.as_agent(&owner, "prompts", args).unwrap();
+    let mut recorded = Value::Null;
     wait("the host agent's prompt recorded as its own", || {
-        let prompts = host.worker.as_agent(&owner, "prompts", json!({})).unwrap();
-        prompts["prompts"].as_array().unwrap().iter().any(|prompt| {
-            prompt["origin"]["kind"] == "agent"
-                && prompt["conversation_key"] == agent["conversation_key"]
-        })
+        recorded = prompts(json!({}))["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|prompt| {
+                prompt["origin"]["kind"] == "agent"
+                    && prompt["conversation_key"] == agent["conversation_key"]
+            })
+            .cloned()
+            .unwrap_or(Value::Null);
+        !recorded.is_null()
     });
+    // Asked by the id it lists, the sandbox answers for it; one the sandbox
+    // never had is not there, and not waited for.
+    let id = recorded["prompt"].as_str().unwrap();
+    assert!(id.starts_with(&format!("{NAME}:")), "{recorded}");
+    let named = prompts(json!({"prompts": [id, format!("{NAME}:none")]}));
+    assert_eq!(named["prompts"].as_array().unwrap().len(), 1, "{named}");
+    assert_eq!(named["prompts"][0]["prompt"], id, "{named}");
+    assert!(named.get("unanswered").is_none(), "{named}");
 
     // An agent it starts in the sandbox is its muted member.
     let created = call(

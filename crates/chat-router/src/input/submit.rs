@@ -282,6 +282,7 @@ impl Router {
             let image = match self.transport.unrecorded().download(photo) {
                 Ok(image) => image,
                 Err(error) => {
+                    self.active()?;
                     delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
                     return self.rejected_input(update, Refusal::UnreadablePhoto, "A photo could not be downloaded or validated as a supported image within the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
                 }

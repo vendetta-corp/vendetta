@@ -81,6 +81,11 @@ pub struct Topic {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// When the model or effort its agent's next prompt runs with last changed:
+    /// a client that shows them reads `info` again when this moves; live state,
+    /// never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_ms: Option<Millis>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -92,10 +97,10 @@ pub struct Topic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_build: Option<StaleBuild>,
     /// Its conversation's history could not be read from its transcript
-    /// (`failed`), or is being read again at the owner's `retry_history`
+    /// (`failed`), or is not read yet, as after a restart or `retry_history`
     /// (`retrying`); absent once read. Clients show "Couldn't load this chat's
-    /// history" with Retry while `failed`, never an empty chat; live state,
-    /// never history.
+    /// history" with Retry, or "Loading history", never an empty chat; live
+    /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<TopicHistory>,
     /// Its agent exited and its conversation can't continue (its saved

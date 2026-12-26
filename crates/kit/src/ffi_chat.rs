@@ -332,10 +332,11 @@ pub struct KitTopic {
     pub background_since_ms: Option<i64>,
     pub turn_started_ms: Option<i64>,
     pub permission_mode: Option<String>,
+    pub choice_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
-    /// "failed" while its history could not be read, "retrying" after Retry.
+    /// "failed" while its history could not be read, "retrying" until it is read.
     pub history: Option<String>,
     /// Why its exited conversation can't continue.
     pub ended: Option<String>,
@@ -412,6 +413,7 @@ fn topic(t: &Topic) -> KitTopic {
         background_since_ms: t.background_since_ms,
         turn_started_ms: t.turn_started_ms,
         permission_mode: t.permission_mode.clone(),
+        choice_ms: t.choice_ms,
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
         history: t.history.map(|history| match history {
@@ -1067,6 +1069,30 @@ impl ChatEngine {
         })
     }
 
+    /// Notes the server a send is written to (`Chat::went_to`).
+    pub fn went_to(&self, client_id: String, server: Option<String>) -> KitReport {
+        self.with(|chat| {
+            chat.went_to(&client_id, server.as_deref());
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Fails a send that did not leave this device (`Chat::fail_local`).
+    pub fn fail_local(&self, client_id: String, why: String) -> KitReport {
+        self.with(|chat| {
+            chat.fail_local(&client_id, &why);
+            report(chat, vec![], false)
+        })
+    }
+
+    /// Whether Send again may run a send twice (`Message::may_run_twice`).
+    pub fn may_run_twice(&self, client_id: String, server: Option<String>) -> bool {
+        self.with(|chat| {
+            chat.find_local(&client_id)
+                .is_some_and(|m| m.may_run_twice(server.as_deref()))
+        })
+    }
+
     /// Sends still unconfirmed fail, but for those `keep` names: the ones
     /// the app sends once more when it reconnects.
     pub fn fail_unconfirmed(&self, keep: Vec<String>) -> KitFailed {
@@ -1424,7 +1450,8 @@ fn wire_blob(b: KitBlob) -> wire::BlobRef {
 }
 
 /// A message an app made, as the engine holds it; none when its kind,
-/// sender, or format is not one the kit knows.
+/// sender, or format is not one the kit knows. An app isn't told which transcript entries one
+/// stands for, so `upsert` fills those in.
 fn from_kit(m: KitMessage) -> Option<Message> {
     Some(Message {
         from: named(&m.from)?,
@@ -1490,6 +1517,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         client_id: m.client_id,
         edited: m.edited,
         error: m.error,
+        went_to: Vec::new(),
         reason: m.reason,
         history: m.history,
         transcript: m.transcript,
@@ -1499,6 +1527,8 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         is_thinking: false,
         links: m.links,
         same: m.same,
+        copy_of: None,
+        copies: Default::default(),
         step: false,
         page: m.page,
         anchor: m.anchor,
@@ -1510,8 +1540,16 @@ fn from_kit(m: KitMessage) -> Option<Message> {
 impl ChatEngine {
     /// Inserts or replaces messages an app made, as frames' messages are.
     pub fn upsert(&self, messages: Vec<KitMessage>) -> KitReport {
-        let messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
+        let mut messages: Vec<Message> = messages.into_iter().filter_map(from_kit).collect();
         self.with(|chat| {
+            // One held already goes on standing for the entries it stood for: they would show
+            // beside it.
+            for message in &mut messages {
+                if let Some(held) = chat.find(message.topic.as_deref(), &message.id) {
+                    message.copy_of = held.copy_of.clone();
+                    message.copies = held.copies.clone();
+                }
+            }
             chat.upsert_all(messages);
             report(chat, vec![], false)
         })
@@ -1521,6 +1559,81 @@ impl ChatEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An owner's message the app hands back still stands for its transcript entry, whose words
+    /// may differ: the chat shows the two once.
+    #[test]
+    fn a_message_handed_back_stands_for_the_same_entry() {
+        let engine = ChatEngine::new();
+        let message = |id: &str, history: bool| {
+            serde_json::json!({"id": id, "topic": "42", "from": "owner", "ts": 1000, "kind": "text",
+                "format": "plain", "text": id, "same": [id], "history": history})
+        };
+        let mut own = message("1000000", false);
+        own["copy_of"] = "1000500".into();
+        engine.apply(json(
+            &serde_json::json!({"type": "message", "seq": 1, "message": own}),
+        ));
+        engine.upsert(vec![KitMessage {
+            id: "1000000".into(),
+            topic: Some("42".into()),
+            from: "owner".into(),
+            ts: 1000,
+            kind: "text".into(),
+            text: "1000000".into(),
+            format: "plain".into(),
+            bold: vec![],
+            buttons: vec![],
+            reply_prompt: false,
+            reply_to: None,
+            blobs: vec![],
+            client_id: None,
+            edited: None,
+            delivery: None,
+            receipt: None,
+            cancellable: false,
+            error: None,
+            reason: None,
+            refusal: None,
+            history: false,
+            quiet: false,
+            routine: false,
+            transcript: None,
+            interrupted: false,
+            responses: None,
+            thinking: None,
+            progress: None,
+            progress_update: None,
+            progress_item: None,
+            question: None,
+            answered: None,
+            approval: None,
+            secret: None,
+            links: None,
+            same: Some(vec!["1000000".into()]),
+            alert: None,
+            page: None,
+            timer: None,
+            anchor: None,
+            refs: None,
+            origin: None,
+            marks: None,
+            marked: None,
+            spoken: None,
+            page_marks: None,
+            mentions: None,
+            note: None,
+            rev: 0,
+        }]);
+        engine.with(|chat| {
+            let own = chat.find(Some("42"), "1000000").unwrap();
+            assert_eq!(own.copy_of.as_deref(), Some("1000500"));
+            assert!(own.copies.has("1000500"));
+        });
+        engine.apply(json(&serde_json::json!({"type": "messages", "seq": 2,
+            "messages": [message("1000500", true)]})));
+        engine.with(|chat| assert_eq!(chat.list("42").len(), 1));
+    }
 
     /// A message's page marks reach the app in the pack, as their JSON, after `spoken`.
     #[test]

@@ -708,9 +708,14 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
             json!({"id": format!("agent-{}-ok", calls[0].0), "guard_state": true})
         );
     }
-    // Nothing is typed into the agent or added to the chat.
+    // Nothing is typed into the agent or added to the chat, which reads
+    // exited before the router renames it.
     {
         let state = fixture.hub.lock();
+        assert_eq!(
+            state.wire_topic(state.topic(&chats["ok"]).unwrap()).state,
+            crate::app::TopicState::Exited
+        );
         assert!(state.incoming.is_empty());
         assert!(
             state
@@ -838,9 +843,15 @@ fn a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone()
     let stopping = act("1", "stop", &chats["stuck"]);
     assert_eq!(stopping["ok"], true, "{stopping}");
     assert_eq!(stopping["value"], json!({"stopping": true}));
+    let shown = |id: &str| {
+        let state = fixture.hub.lock();
+        state.wire_topic(state.topic(id).unwrap()).state
+    };
+    assert_ne!(shown(&chats["stuck"]), crate::app::TopicState::Exited);
     let forced = act("2", "force_stop", &chats["stuck"]);
     assert_eq!(forced["ok"], true, "{forced}");
     assert_eq!(forced["value"], json!({}));
+    assert_eq!(shown(&chats["stuck"]), crate::app::TopicState::Exited);
     // A question open never holds a force stop back.
     assert_eq!(act("3", "force_stop", &chats["asking"])["ok"], true);
     // One the worker holds no Stop for is refused, in words.
@@ -1532,7 +1543,8 @@ fn a_tool_call_is_read_on_its_own_connection() {
             .push((connection, method.to_owned()));
         match method {
             "read_agent_tool" => Some(Ok(json!({"detail": {"key": params["key"], "name": "Bash",
-                "status": "ok", "input": "ls", "output": "files"}}))),
+                "status": "ok", "input": [{"label": "command", "text": "ls", "style": "code"}],
+                "output": "files"}}))),
             "mute_agents" => Some(Ok(
                 json!({"agents":params["agents"],"muted":params["muted"]}),
             )),

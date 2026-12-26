@@ -55,8 +55,8 @@ struct ChatView: View {
     /// The chat's Changes screen, open.
     @State private var viewingChanges = false
     /// The edited file Changes opens at.
-    @State private var changedFile: String?
-    /// The agent's model, effort and context use, read as the chat opens and its turns end.
+    @State private var changedFile: ChangesTarget?
+    /// The agent's model, effort and context use, as `FactsReader` reads them.
     @State private var facts = ChatFacts()
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
@@ -310,7 +310,7 @@ struct ChatView: View {
             let environment = ProcessInfo.processInfo.environment
             // `MUX_CHANGED_FILE=path` opens them at that file, as a tap on it does.
             if let shown = environment["MUX_OPEN_CHANGES"], shown == topic {
-                changedFile = environment["MUX_CHANGED_FILE"]
+                changedFile = environment["MUX_CHANGED_FILE"].map { ChangesTarget(path: $0) }
                 viewingChanges = true
             }
             // `MUX_OPEN_INFO=agent|usage` opens the info sheet with the chat.
@@ -396,8 +396,8 @@ struct ChatView: View {
                     withTransaction(transaction) { shown = 0 }
                 }
                 puller.prefetch = { ids in prefetch(ids) }
-                puller.openFile = { path in
-                    changedFile = path
+                puller.openFile = { edit in
+                    changedFile = ChangesTarget(path: edit.file.path, edit: edit)
                     viewingChanges = true
                 }
             }
@@ -450,10 +450,6 @@ struct ChatView: View {
         let rows = drawn.rows
         var items: [ChatItem] = []
         items.reserveCapacity(rows.count + 3)
-        // Its history could not be read: said above what it has, never an empty chat.
-        if let history = info?.history, !messages.isEmpty {
-            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
-        }
         if !messages.isEmpty, feed.hasOlder || drawn.earlier {
             // Earlier ones load as the reader reaches the top.
             items.append(ChatItem(id: "~older", look: .line("older \(feed.loadingOlder || drawn.earlier)")))
@@ -510,6 +506,11 @@ struct ChatView: View {
         if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }), !lastMarked {
             items.append(ChatItem(id: "~interrupted", look: .line("interrupted")))
         }
+        // Its history is not read yet, or could not be: said below what it has, where the chat
+        // opens, as what it lacks is most often its newest.
+        if let history = info?.history, !messages.isEmpty {
+            items.append(ChatItem(id: "~history", look: .line("history \(history)")))
+        }
         return items
     }
 
@@ -523,7 +524,7 @@ struct ChatView: View {
         // Before the first sync, an empty chat is one not loaded yet; one with older messages asks for them.
         if (!model.isOnline && !model.synced) || feed.hasOlder { return "loading" }
         if let away {
-            return "away \(away.name) \(model.pairedWorker != nil) \(model.unreachableDirect)"
+            return "away \(away.name)"
         }
         return "none \(info?.ended == nil)"
     }
@@ -577,8 +578,7 @@ struct ChatView: View {
         } else if kind.hasPrefix("away"), let away = model.unreachableWorker(info) {
             EmptyState(
                 "\(away.name) can't be reached",
-                model.pairedWorker != nil ? nil
-                    : model.unreachableDirect ? "Its messages show once the coordinator is back." : "Its messages show once it links again.")
+                "Its messages show once it can be reached again.")
                 .padding(.top, 80)
         } else {
             EmptyState("No messages yet", info?.ended == nil ? "Send a prompt to start." : nil)

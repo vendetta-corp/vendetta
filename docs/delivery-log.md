@@ -10,6 +10,13 @@ you sent. Read them with:
 journalctl --user -u vendetta-notify -o cat | grep messaging_delivery
 ```
 
+On a Mac, read the worker's log instead:
+
+```sh
+cd ~/.local/state/vendetta/notifications
+cat worker.log.old worker.log 2>/dev/null | grep messaging_delivery
+```
+
 Each line has `event`, how far the message got; on `rejected`, `reason`, why it was
 refused; and when a call failed, `cause`, what failed underneath, with the source line
 (`control_file`, `control_line`).
@@ -96,7 +103,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_native_inspection` | The native question state could not be safely inspected. |
 | `worker_no_terminal` | This agent has no terminal that Vendetta can type into. |
 | `worker_not_running` | The agent isn't working on a turn. |
-| `worker_stopped` | Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there. |
+| `worker_stopped` | A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent takes messages from Vendetta again once something is typed there. |
 | `worker_working` | The agent is working, and what was asked waits for it to be idle. |
 | `worker_terminal_prompt` | A dialog in the agent's terminal waits for an answer there. |
 | `worker_terminal_draft` | The message box of the agent's terminal has something else unsent in it. |

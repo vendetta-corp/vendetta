@@ -42,10 +42,6 @@ pub struct Inspection {
     /// The bridge queues text prompts itself.
     #[serde(default)]
     pub text_supported: bool,
-    /// The harness drops the bridge's prompts after Escape in the terminal
-    /// until someone types there.
-    #[serde(default)]
-    pub stopped: bool,
     /// The bridge moves the session to another model or effort itself,
     /// running or not.
     #[serde(default)]
@@ -118,7 +114,7 @@ struct Response {
     #[serde(default)]
     usage: Option<vendetta_harness::native::Usage>,
     #[serde(default)]
-    stopped: bool,
+    running: Option<vendetta_harness::native::Running>,
     #[serde(default)]
     config: Option<std::path::PathBuf>,
     #[serde(default)]
@@ -352,12 +348,18 @@ pub fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<TodoSnapsh
     Ok((supported, todos))
 }
 
-/// A Mod bridge's reading of its session's account limits and cost, with the
-/// configuration whose account it is; none before the Mod read one.
-pub fn read_usage(
-    agent: &Agent,
-    start: &str,
-) -> Result<Option<(vendetta_harness::native::Usage, Option<std::path::PathBuf>)>> {
+/// What a Mod bridge reads of its session beside the session's own records.
+pub struct UsageReading {
+    /// Its account's limits, and its cost.
+    pub usage: vendetta_harness::native::Usage,
+    /// The configuration whose account it is.
+    pub config: Option<std::path::PathBuf>,
+    /// What its next prompt runs with.
+    pub running: Option<vendetta_harness::native::Running>,
+}
+
+/// A Mod bridge's reading of its session; none before the Mod read one.
+pub fn read_usage(agent: &Agent, start: &str) -> Result<Option<UsageReading>> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return Ok(None);
     }
@@ -373,7 +375,11 @@ pub fn read_usage(
         return Ok(None);
     };
     ensure!(usage.valid(), "Invalid native usage");
-    Ok(Some((usage, response.config)))
+    Ok(Some(UsageReading {
+        usage,
+        config: response.config,
+        running: response.running,
+    }))
 }
 
 /// A native bridge's sub-agents' calls in flight (a Mod's), and the
@@ -715,7 +721,6 @@ impl Client {
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,
-            stopped: response.stopped,
             choice_supported: response.choice_supported,
             replaced: response.replaced,
             dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
@@ -929,6 +934,10 @@ impl Client {
                     "Native interaction was rejected before submission",
                     why,
                 ));
+            }
+            // Escape in its terminal: the harness takes nothing until someone types there.
+            if response.rejected == Some(true) && response.error.as_deref() == Some("stopped") {
+                return Err(InputBlockReason::Stopped.into());
             }
             // Run, and a dialog it opened waits in the terminal.
             if response.error.as_deref() == Some("terminal_prompt") {

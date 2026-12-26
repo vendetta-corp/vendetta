@@ -1,6 +1,6 @@
 [package]
 name = "vendetta-provision-docker"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 description = "Rootful Docker as a Vendetta sandbox provisioner"
 license = "AGPL-3.0-only"

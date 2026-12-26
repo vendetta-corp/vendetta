@@ -515,46 +515,139 @@ fn shift_m_releases_a_member_or_dissolves_a_team_and_a_failure_is_never_retried(
     assert!(app.error.contains("Check the tree"), "{}", app.error);
 }
 
-#[test]
-fn agents_deleted_on_another_worker_before_one_that_is_not_are_named_with_their_reasons() {
-    for refused in [true, false] {
-        let flow = Flow::new();
-        let mut app = history_app();
-        let agent = |key: &str, name: &str| TeamAgent {
-            key: key.into(),
-            name: name.into(),
-            project: String::new(),
-            cwd: String::new(),
-            provider: "codex".into(),
-            master: false,
-            manager: false,
-            managers: vec![],
-        };
-        flow.worker.answer("delete_agent", move |args| {
-            match args["agent"].as_str().unwrap() {
-                "k-a" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
-                "k-b" => Ok(json!({"deleted": true})),
-                _ if refused => Ok(json!({"deleted": false, "reason": "It is kept"})),
-                _ => Err("the link closed".into()),
-            }
-        });
-        let agents = [("k-a", "Alpha"), ("k-b", "Beta"), ("k-c", "Gamma")];
-        app.mode = Mode::DeleteElsewhere(agents.map(|(key, name)| agent(key, name)).into());
-        flow.key(&mut app, KeyCode::Enter);
-        settle_team(&mut app);
-        let failed = if refused {
-            "Gamma was not deleted: It is kept."
-        } else {
-            "Deleting Gamma failed: "
-        };
-        assert!(app.error.starts_with(failed), "{}", app.error);
-        assert!(
-            app.error
-                .ends_with(" Already deleted: Alpha, Beta. Alpha: Its turn may go on."),
-            "{}",
-            app.error
-        );
+/// An agent of another worker, as a deletion names it.
+fn on_another_worker(key: &str, name: &str) -> TeamAgent {
+    TeamAgent {
+        key: key.into(),
+        name: name.into(),
+        project: String::new(),
+        cwd: String::new(),
+        provider: "codex".into(),
+        master: false,
+        manager: false,
+        managers: vec![],
+        exited: false,
     }
+}
+
+#[test]
+fn x_on_another_workers_exited_conversation_deletes_it_there_as_exited() {
+    let flow = Flow::new();
+    let (mut app, _, recorded) = super::tests::elsewhere_fixture();
+    flow.worker
+        .answer("delete_agent", |_| Ok(json!({"deleted": true})));
+    app.focus = Focus::History;
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("It ran on another worker"), "{screen}");
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        vec![json!({"agent": recorded[0]["conversation_key"], "exited": true})]
+    );
+    assert!(app.error.is_empty(), "{}", app.error);
+}
+
+#[test]
+fn other_workers_agents_tagged_with_this_ones_are_asked_about_once_these_are_confirmed() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    let exited = archived(&app.panes[1]);
+    app.update_history(vec![exited]);
+    app.focus = Focus::History;
+    flow.worker.answer("delete_selection", |_| Ok(json!({})));
+    flow.worker
+        .answer("delete_agent", |_| Ok(json!({"deleted": true})));
+    let tag = |app: &mut App| match &mut app.mode {
+        Mode::Kill { elsewhere, .. } => elsewhere.push(on_another_worker("k-a", "Alpha")),
+        _ => panic!("no confirmation: {}", app.error),
+    };
+    // Cancelled, neither is deleted and nothing more is asked.
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    tag(&mut app);
+    flow.key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.mode, Mode::Normal));
+    // Confirmed, this worker's goes and the other's is asked about.
+    flow.key(&mut app, KeyCode::Char('x'));
+    tag(&mut app);
+    flow.key(&mut app, KeyCode::Enter);
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("Delete Alpha?"), "{screen}");
+    assert!(flow.worker.calls_of("delete_agent").is_empty());
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    flow.deleted(&mut app);
+    assert_eq!(flow.worker.calls_of("delete_selection").len(), 1);
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        vec![json!({"agent": "k-a"})]
+    );
+    assert!(app.error.is_empty(), "{}", app.error);
+}
+
+#[test]
+fn agents_of_other_workers_that_are_not_deleted_are_all_named_and_the_others_go() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    flow.worker.answer("delete_agent", move |args| {
+        match args["agent"].as_str().unwrap() {
+            "k-a" => Ok(json!({"deleted": false, "reason": "It is kept"})),
+            "k-b" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
+            "k-c" => Err("the link closed".into()),
+            _ => Ok(json!({"deleted": true})),
+        }
+    });
+    let agents = [
+        ("k-a", "Alpha"),
+        ("k-b", "Beta"),
+        ("k-c", "Gamma"),
+        ("k-d", "Delta"),
+    ];
+    app.mode = Mode::DeleteElsewhere(
+        agents
+            .map(|(key, name)| on_another_worker(key, name))
+            .into(),
+    );
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    // Each asked once, whatever became of the one before it.
+    assert_eq!(
+        flow.worker.calls_of("delete_agent"),
+        agents.map(|(key, _)| json!({"agent": key}))
+    );
+    assert_eq!(
+        app.error,
+        "Alpha was not deleted: It is kept. Deleting Gamma failed: the link closed. \
+         Check the tree before trying again. Deleted: Beta, Delta. Beta: Its turn may go on."
+    );
+}
+
+/// An agent's worker can take a while, or not answer at all: the chooser's
+/// other calls do not wait behind it.
+#[test]
+fn a_delete_on_another_worker_holds_no_other_call() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let (asked, deleting) = std::sync::mpsc::channel();
+    flow.worker.answer("delete_agent", move |_| {
+        asked.send(()).unwrap();
+        let _ = held.recv();
+        Ok(json!({"deleted": true}))
+    });
+    app.mode = Mode::DeleteElsewhere(vec![on_another_worker("k-a", "Alpha")]);
+    flow.key(&mut app, KeyCode::Enter);
+    deleting.recv().unwrap();
+    let (done, other) = std::sync::mpsc::channel();
+    let shared = crate::server::shared(flow.terminals.socket()).unwrap();
+    std::thread::spawn(move || done.send(shared.call("list_agents", json!({})).is_ok()));
+    assert_eq!(other.recv_timeout(Duration::from_secs(10)), Ok(true));
+    answer.send(()).unwrap();
+    settle_team(&mut app);
+    assert_eq!(app.notice, "Deleted 1 agent.");
 }
 
 #[test]
@@ -613,6 +706,16 @@ fn a_listing_asked_for_before_a_mute_never_undoes_it_and_d_again_unmutes() {
     );
 }
 
+/// Waits for the project file's change under way and takes its outcome.
+fn settle_file(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.file_change.is_some() {
+        assert!(Instant::now() < deadline, "the change never ended");
+        app.poll_file_change();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on_enter() {
     use super::tests::row_of;
@@ -643,6 +746,8 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     assert!(flow.worker.calls_of("trust_project").is_empty());
     flow.key(&mut app, KeyCode::Char('A'));
     flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(app.notice, "Trusting…");
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("trust_project"),
         vec![json!({"folder": folder, "trusted": true, "hash": "h1"})]
@@ -659,11 +764,38 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.rebuild();
     app.selected = row_of(&app, "Backend");
     assert!(app.start_declared(flow.terminals.socket()));
+    assert_eq!(app.notice, "Starting Backend…");
+    settle_file(&mut app);
     assert_eq!(
         flow.worker.calls_of("start_declared"),
         vec![json!({"folder": folder, "id": "backend"})]
     );
     assert_eq!(app.notice, "Starting it on the worker's next pass.");
+    // Another worker's file is that worker's to trust and start.
+    let theirs = |state: &str, agents: [&str; 3]| {
+        let mut files = listing(&folder, state, agents);
+        files["files"][0]["worker"] = json!("mac");
+        crate::project_file_ui::parse(files).unwrap()
+    };
+    app.teams.files = theirs("trusted", ["running", "paused", "failed"]);
+    app.rebuild();
+    app.selected = row_of(&app, "Backend");
+    assert!(app.start_declared(flow.terminals.socket()));
+    settle_file(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("start_declared")[1],
+        json!({"folder": folder, "at": "mac", "id": "backend"})
+    );
+    app.teams.files = theirs("untrusted", ["untrusted"; 3]);
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    settle_file(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("trust_project")[1],
+        json!({"folder": folder, "at": "mac", "trusted": true, "hash": "h1"})
+    );
     // A refusal is the worker's sentence.
     flow.worker
         .answer("trust_project", |_| Err("the file changed since".into()));
@@ -673,11 +805,56 @@ fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on
     app.selected = row_of(&app, "shop");
     flow.key(&mut app, KeyCode::Char('A'));
     flow.key(&mut app, KeyCode::Enter);
+    settle_file(&mut app);
     assert!(
         app.error.contains("the file changed since"),
         "{}",
         app.error
     );
+    assert!(app.notice.is_empty(), "{}", app.notice);
+}
+
+#[test]
+fn a_worker_slow_to_trust_a_project_file_holds_no_key_up() {
+    use super::tests::row_of;
+    use crate::project_file_ui::tests::listing;
+    let flow = Flow::new();
+    let (answer, asked) = std::sync::mpsc::channel::<()>();
+    flow.worker.answer("trust_project", move |_| {
+        // Until the test lets it, or for long enough to be noticed.
+        let _ = asked.recv_timeout(Duration::from_secs(5));
+        Ok(json!({}))
+    });
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files =
+        crate::project_file_ui::parse(listing("/p/shop", "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    // The keys go on, though nothing about a project file is asked twice.
+    app.poll_file_change();
+    assert!(app.file_change.is_some() && matches!(app.mode, Mode::Normal));
+    let selected = app.selected;
+    flow.key(&mut app, KeyCode::Down);
+    assert_ne!(app.selected, selected);
+    for ask in [App::project_file_mode as fn(&mut App), |app| {
+        app.decide_file("/p/shop")
+    }] {
+        app.error.clear();
+        ask(&mut app);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert!(app.error.contains("still under way"), "{}", app.error);
+    }
+    answer.send(()).unwrap();
+    settle_file(&mut app);
+    assert_eq!(app.notice, "Trusted; its agents start a few at a time.");
+    assert_eq!(flow.worker.calls_of("trust_project").len(), 1);
 }
 
 /// Three agents: an approval, a question, and one working.

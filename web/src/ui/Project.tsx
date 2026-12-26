@@ -9,7 +9,7 @@ import { countIn } from "../kit/tasks";
 import type { SectionKind } from "../kit/lists";
 import { nameMatches } from "../kit/projects";
 import { foldTeams } from "../kit/teams";
-import { filesOf, placeDeclared, placedTopic, searchPlaced } from "../kit/projectFiles";
+import { fileKey, filesOf, placeDeclared, placedTopic, placeholderId, searchPlaced } from "../kit/projectFiles";
 import { store, useApp } from "../model/store";
 import { ProjectSquare } from "./plugin/AgentCard";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, SectionLabel, SkeletonRows, colorItems, projectColorItem, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
@@ -163,7 +163,7 @@ export function Project({ project }: { project: string }) {
           {files.length > 0 && (
             <div className="rows">
               {files.map((file) => (
-                <ProjectFileLine key={file.folder} file={file} folder={files.length > 1} onConfirm={setConfirm} />
+                <ProjectFileLine key={fileKey(file)} file={file} folder={files.length > 1} onConfirm={setConfirm} />
               ))}
             </div>
           )}
@@ -171,7 +171,7 @@ export function Project({ project }: { project: string }) {
             <section className="project-group" aria-label="Agents">
               <SectionLabel title={<>Agents <span className="num">{new Set(placed.map((r) => r.topic.id)).size}</span></>} />
               <div className="list">
-                {shown.rows.map(({ p, topic }) => (p.kind === "chat" ? row(shown.teams, chats)(p.row) : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} {...teamProps(shown.teams.get(topic.id), !searching)} onConfirm={setConfirm} />))}
+                {shown.rows.map(({ p, topic }) => (p.kind === "chat" ? row(shown.teams, chats)(p.row) : <DeclaredRow key={placeholderId(p.file, p.agent)} file={p.file} agent={p.agent} depth={p.depth} {...teamProps(shown.teams.get(topic.id), !searching)} onConfirm={setConfirm} />))}
               </div>
             </section>
           )}

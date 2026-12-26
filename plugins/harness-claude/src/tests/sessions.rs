@@ -100,3 +100,45 @@ both! {
         assert!(vendetta_harness::served::find_session(&crate::Claude, &roots, CLAUDE_ID).is_err());
     }
 }
+
+/// Absence is proved by name: a transcript the header checks pass over still
+/// counts, and so does one under the config folder a process was given.
+#[test]
+fn a_conversation_is_unsaved_only_where_no_file_is_named_for_it() {
+    let (worker, process) = (tempdir(), tempdir());
+    let environment = |assignment: String| {
+        let environment = ["HOME=/home/owner".to_owned(), assignment];
+        vendetta_harness::Plugin::process_session_roots(&crate::Claude, &environment)
+    };
+    let own = environment(format!("CLAUDE_CONFIG_DIR={}", process.path().display())).unwrap();
+    assert_eq!(own, [process.path().join("projects")]);
+    assert_eq!(
+        environment("CLAUDE_CONFIG_DIR=".into()),
+        Some(vec!["/home/owner/.claude/projects".into()])
+    );
+    assert_eq!(environment("CLAUDE_CONFIG_DIR=relative".into()), None);
+
+    let roots = [worker.path().join("projects"), own[0].clone()];
+    let unsaved = || vendetta_harness::served::no_session(&crate::Claude, &roots, CLAUDE_ID);
+    assert!(
+        vendetta_harness::served::no_session(&crate::Claude, &[], CLAUDE_ID).is_err(),
+        "no folders prove nothing"
+    );
+    assert!(unsaved().is_err(), "an unread folder proves nothing");
+    for root in &roots {
+        fs::create_dir_all(root.join("project")).unwrap();
+    }
+    assert!(unsaved().unwrap());
+    let long = "x".repeat(2 * 1024 * 1024);
+    for root in &roots {
+        let saved = root.join("project").join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(
+            &saved,
+            format!("{{\"type\":\"summary\",\"summary\":\"{long}\"}}\n"),
+        )
+        .unwrap();
+        assert!(!unsaved().unwrap(), "{saved:?}");
+        fs::remove_file(saved).unwrap();
+    }
+    assert!(unsaved().unwrap());
+}

@@ -19,61 +19,23 @@ pub(super) const HELD_EDITS: &str = "held_edits";
 /// What a queued reply sends, read under the lock its connection's waiting events are taken
 /// under and sent after them: it neither holds what an event still to come reports as new, nor
 /// undoes a later change.
-pub(super) fn when_sent(state: &crate::app::State, connection: u64, payload: Value) -> Vec<Value> {
+pub(super) fn when_sent(
+    state: &mut crate::app::State,
+    connection: u64,
+    payload: Value,
+) -> Vec<Value> {
     match payload["type"].as_str() {
         // Only while the connection still has them on.
         Some(HELD_EDITS) if state.live_diffs(connection) => state.held_edit_frames(),
         Some(HELD_EDITS) => Vec::new(),
         // An `older` request, replaced by its page.
         Some("older") => serde_json::from_value(payload)
-            .map(|request| state.older(request))
+            .ok()
+            .and_then(|request| state.older(connection, request))
             .into_iter()
             .collect(),
         _ => vec![payload],
     }
-}
-
-/// Input for a chat another worker of the fleet runs, sent directly to this
-/// one: read-only here (docs/app-protocol.md, "Workers").
-pub(super) const ELSEWHERE: &str = "This chat's worker can't be reached from here.";
-
-/// Refuses input for `topic` when it is another worker's chat on this
-/// worker's own app; the coordinator's app reaches every worker.
-fn refuse_elsewhere(shared: &Shared, topic: &str) -> Result<()> {
-    if !super::coordinator::own_app() && shared.hub.lock().elsewhere(topic) {
-        bail!("worker_unreachable: {ELSEWHERE}");
-    }
-    Ok(())
-}
-
-/// As [`refuse_elsewhere`], for a conversation named by its key, as a
-/// history entry is: another worker's is wrapped with its id.
-fn refuse_elsewhere_key(shared: &Shared, key: &str) -> Result<()> {
-    if super::coordinator::own_app() {
-        return Ok(());
-    }
-    let own = shared.hub.lock().worker_id.clone();
-    if let (Some(own), Some((worker, _))) = (own, vendetta_protocol::worker_identity(key))
-        && worker != own
-    {
-        bail!("worker_unreachable: {ELSEWHERE}");
-    }
-    Ok(())
-}
-
-/// The chats an `agents` request that changes something names: `topic`,
-/// `topics`, `manager`, `members`, and `managers`.
-fn named_chats(args: &Value) -> Vec<&str> {
-    let mut chats: Vec<&str> = ["topic", "manager"]
-        .into_iter()
-        .filter_map(|field| args[field].as_str())
-        .collect();
-    for field in ["topics", "members", "managers"] {
-        if let Some(list) = args[field].as_array() {
-            chats.extend(list.iter().filter_map(Value::as_str));
-        }
-    }
-    chats
 }
 
 /// A request's short ID: a string of 1 to 64 bytes.
@@ -102,6 +64,18 @@ pub(super) fn handle(
     value: &Value,
 ) -> Option<Value> {
     let kind = value["type"].as_str().unwrap_or_default();
+    // Whatever an app asks of a chat, it shows it.
+    let topic = value["topic"].as_str().or(value["args"]["topic"].as_str());
+    if let Some(topic) = topic {
+        let mut hub = shared.hub.lock();
+        // A page of earlier messages is read by itself.
+        let page = kind == "older" && value["before"].as_str().is_some_and(|id| !id.is_empty());
+        let waits = (!page || hub.history_unread(topic)) && hub.open_history(topic);
+        drop(hub);
+        if waits {
+            shared.hub.input_queued();
+        }
+    }
     let result = (|| -> Result<Option<Value>> {
         match kind {
             "ping" => Ok(Some(wire::tagged("pong", &wire::Bare {}))),
@@ -126,7 +100,8 @@ pub(super) fn handle(
             "live_diffs" => requests::handle_live_diffs(shared, connection, value),
             "presence" => {
                 let presence: wire::Presence = read_frame(value, "Invalid presence")?;
-                shared.hub.lock().set_foreground(
+                let mut hub = shared.hub.lock();
+                hub.set_foreground(
                     connection,
                     presence.foreground == Some(true),
                     presence.topic,

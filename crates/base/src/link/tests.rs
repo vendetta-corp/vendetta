@@ -387,6 +387,34 @@ fn either_end_opens_channels_and_calls_the_other() {
     assert!(coordinator.lease().is_err());
 }
 
+/// A lease dropped gives its channel's number to the next one at once, whose
+/// calls are its own.
+#[test]
+fn a_dropped_lease_ends_no_call_of_the_next_on_its_channel() {
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (a, from_a) = end(Side::Dialer, "a", none.clone());
+    let (b, from_b) = end(Side::Listener, "b", none);
+    pump(from_a, b.clone());
+    pump(from_b, a.clone());
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..16)
+            .map(|_| {
+                scope.spawn(|| {
+                    let call = || a.lease()?.call("ask", json!({}), Duration::from_secs(10));
+                    (0..200)
+                        .filter_map(|_| call().err())
+                        .map(|error| format!("{error:#}"))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        (callers.into_iter())
+            .flat_map(|caller| caller.join().unwrap())
+            .collect()
+    });
+    assert_eq!(failed, Vec::<String>::new());
+}
+
 #[test]
 fn a_pipe_carries_a_connection_to_the_peers_socket_until_the_link_ends() {
     use std::os::unix::net::UnixListener;
@@ -463,6 +491,53 @@ fn a_pipe_carries_a_connection_to_the_peers_socket_until_the_link_ends() {
     assert_eq!((worker.pipes(), coordinator.pipes()), (0, 0));
     let (_late, near) = UnixStream::pair().unwrap();
     assert!(worker.open_pipe("host", "claude.sock", near).is_err());
+}
+
+/// A worker's own link failing before its call went is the coordinator out of
+/// reach, whether it had ended, ended during the channel's hello, or gave none.
+#[test]
+fn a_call_that_never_went_says_the_coordinator_is_unreachable() {
+    let instance = vendetta_instance::Instance::new("unsent");
+    let _entered = instance.enter();
+    let asked = |link: &Arc<Link>| {
+        let error = ask(link, "fleet_host", json!({}), Duration::from_secs(10)).unwrap_err();
+        assert!(error.is::<Unsent>(), "{error:#}");
+        format!("{error:#}")
+    };
+    // Nothing takes its lines, as on a link whose other end stopped.
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (link, lines) = end(Side::Dialer, "a", none);
+    std::thread::scope(|scope| {
+        let during = vendetta_instance::scoped(scope, || asked(&link));
+        // Its channel's opening, and its hello.
+        for _ in 0..2 {
+            lines.recv().unwrap();
+        }
+        link.close();
+        let said = during.join().unwrap();
+        assert_eq!(
+            said,
+            "coordinator_unreachable: The coordinator's link ended"
+        );
+    });
+    assert_eq!(asked(&link), "coordinator_unreachable: the link is down");
+    let (none, _heard) = mpsc::sync_channel(8);
+    let (silent, asked_of) = end(Side::Dialer, "a", none);
+    let late = "coordinator_unreachable: The other side did not answer in time";
+    // One with no time left to wait says nothing of the other end.
+    let soon = Instant::now() + Duration::from_millis(1);
+    let hurried = vendetta_protocol_rt::deadline::by(soon, || asked(&silent));
+    assert_eq!(hurried, late);
+    assert!(!silent.hangs());
+    instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "1");
+    assert_eq!(asked(&silent), late);
+    // Hung, it is asked nothing more until it is heard again.
+    instance.set_var("VENDETTA_TEST_LINK_HELLO_MS", "600000");
+    while asked_of.try_recv().is_some() {}
+    assert_eq!(asked(&silent), late);
+    assert!(asked_of.try_recv().is_none());
+    silent.hear();
+    assert!(!silent.hangs());
 }
 
 #[test]

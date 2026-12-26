@@ -145,6 +145,12 @@ deploy = false  # every merged branch ran it in its gate; nightly runs the whole
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Nightly runs the whole workspace."
 
 [[test]]
+run = "VENDETTA_WALK=100 VENDETTA_WALKS=40 cargo test -p vendetta-app --lib every_app_has_every_message_once"
+tier = "nightly"
+paths = ["plugins/app/src/app/**", "crates/chat-router/src/histories.rs", "crates/kit/src/chat/**", "crates/app-wire/src/copies.rs"]
+note = "More random orders of lost links, restarts, turns, opens and retries than the gate's three; a failure prints its seed."
+
+[[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
@@ -250,7 +256,7 @@ run = "python3 tests/tmux_chats_fleet.py"
 tier = "nightly"
 paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/naming.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
-note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
+note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat. A chooser paired with A itself sends to B's agent through A, once; its open chat turns read-only as B's link is cut and takes a message once B is back; with the coordinator down it says why it can't. A device paired with A renames, restarts, stops, and deletes B's agents. A chooser started on A joined, after leaving, and after joining again, from its agent to its chat and back to its terminal."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
@@ -435,7 +441,7 @@ run = "python3 tests/rollout.py"
 tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/rollout.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/identity.rs", "crates/coordinator/src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/projects/src/above.rs", "crates/base/src/settings/coordinator_file.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers on their own installs: a good rollout, and one a worker fails, which rolls every one back."
+note = "An owned coordinator and two owned workers on their own installs, and a made host left out: a good rollout, and one a worker fails, which rolls every one back."
 
 [[test]]
 run = "python3 tests/coordinator_apps.py"
@@ -463,6 +469,13 @@ paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agent
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/harness_path.py"
+tier = "nightly"
+paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/settings/harnesses.rs", "crates/plugins/src/config.rs", "crates/plugins/src/demand.rs", "src/plugins/switch.rs", "src/worker/status.rs", "src/worker/notifications/lifecycle.rs", "tests/harness_path.py"]
+before = ["itest"]
+note = "A worker whose PATH lacks codex: `vendetta status` and create_agent name it and its key, `[harnesses.codex] command` alone gets it declared, and its plugin is disabled while that is set."
+
+[[test]]
 run = "python3 tests/harness_race.py"
 tier = "nightly"
 paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
@@ -479,6 +492,13 @@ before = ["itest"]
 run = "python3 tests/omp_subagents.py"
 tier = "nightly"
 paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs"]
+before = ["itest"]
+needs = "omp"
+
+[[test]]
+run = "python3 tests/omp_background.py"
+tier = "nightly"
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/src/serving.rs", "crates/agents/src/agents/servers.rs", "src/worker/notifications/transitions.rs"]
 before = ["itest"]
 needs = "omp"
 
@@ -800,6 +820,14 @@ note = "The Node unit tests importing a changed web/src file (vitest related), o
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
+run = "cd web && bun run test:related src/ui/person-sidebar.test.tsx"
+paths = ["web/src/App.tsx", "web/src/ui/Sidebar.tsx", "web/src/ui/ProjectHeader.tsx", "web/src/ui/TopicRow.tsx", "web/src/ui/Sharing.tsx", "web/src/ui/NewChat.tsx", "web/src/ui/RichField.tsx", "web/src/ui/common/controls.tsx", "web/src/model/store.ts", "web/src/model/store/preferences.ts", "web/src/model/store/navigation.ts", "web/src/test/app.tsx", "web/src/test/personSidebar.ts", "web/mock/sharing.ts", "web/src/ui/person-sidebar.test.tsx"]
+within = "cd web && bun run test"
+before = ["web"]
+note = "What tests/person_sidebar.py finds on the page (web/src/test/personSidebar.ts) is there, against the mock: that one runs nightly only."
+budget = 120  # as test:related: it builds the kit when crates/kit changed
+
+[[test]]
 run = "cd web && bun run e2e"
 tier = "nightly"
 rerun = "cd web && bun run e2e --failed"
@@ -859,6 +887,15 @@ paths = []
 before = ["web"]
 needs = "Chrome"
 note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=1 measures it sent with every hunk on the page. On its own ports."
+
+[[test]]
+run = "ios/scripts/kit.sh check"
+deploy = false  # every merged branch ran it in its gate, and main does
+# Cargo.lock: UniFFI's version, and main's run with a new one fills the web job's cache.
+paths = ["crates/kit/src/**", "crates/kit/Cargo.toml", "crates/kit/uniffi*", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**", "Cargo.lock", "ios/scripts/kit.sh", "ios/Packages/VendettaKit/Sources/VendettaKit/KitFFI.swift", "ios/Packages/VendettaKit/FFI/include/VendettaKitFFI.h"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
+note = "The kit compiles with its FFI feature, and the committed Swift bindings are what it generates: else run `ios/scripts/kit.sh bindings` and commit them."
+budget = 120  # builds the kit and UniFFI's generator: seconds warm, over a minute cold
 
 [[test]]
 run = "ios/scripts/kit-test.sh"
@@ -1415,7 +1452,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/secrets_sandboxes.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/sandboxes/host_calls.rs", "crates/people/src/people/sandboxes/link/host_calls.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 
@@ -1448,9 +1485,14 @@ needs = "bwrap"
 note = "Nightly: the in-process `world::people_overview` covers every field and people_connect; this keeps `vendetta people list` and `connect` in the terminal. People's sandboxes' logic on the fake provisioner (VENDETTA_TEST_PEOPLE_RUNTIME): Masters, apps, labels, refusals, project files, proxies, sharing, removal."
 
 [[test]]
+run = "python3 tests/person_sidebar.py --frame"
+paths = ["web/mock/fixtures/person-sidebar.json", "tests/person_sidebar.py"]
+note = "How the nightly tests/person_sidebar.py reads a person's list, on the frame plugins/app's own test built."
+
+[[test]]
 run = "python3 tests/person_sidebar.py"
 tier = "nightly"
-paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
+paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "web/src/test/personSidebar.ts", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
 before = ["itest", "sandbox", "web"]
 needs = "Podman, Chrome, and Node"
 dirs = "real"  # rootless Podman
@@ -1800,6 +1842,11 @@ run = "python3 tests/install_runtime.py"
 tier = "gate"
 paths = ["install.sh", "integrations/plugins.txt", "tests/install_runtime.py"]
 note = "install.sh's runtime programs on a stubbed PATH: installed through apt/dnf/pacman, or a stop naming each and its command."
+
+[[test]]
+run = "python3 tests/github_action.py"
+paths = ["integrations/github-action/**", "tests/github_action.py"]
+note = "integrations/github-action's script on this machine, with stand-ins for Vendetta and its installer: on a real runner, vendetta-corp/actions-sandbox."
 
 [[test]]
 run = "python3 tests/install_plugins.py"
@@ -2778,7 +2825,7 @@ run = "python3 tests/central_coordinator.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "crates/coordinator/src/coordinator/plugins.rs", "crates/plugins/src/lib.rs", "tests/central_coordinator.py", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
+note = "The central library with an owned coordinator and a joined worker, no plugin tables: a skill installed on the worker returns through the manifest, a session calls a server through the coordinator's gateway, mcp list has each state, mcp login's tokens are kept and renewed in the coordinator's local://MCP."
 
 [[test]]
 run = "python3 tests/codex_late_bridge.py"
@@ -2792,4 +2839,4 @@ run = "python3 tests/central_mcp.py"
 tier = "nightly"
 paths = ["crates/library/**", "plugins/tools/**", "src/control/methods/library.rs", "src/tools/**", "tests/central_mcp.py", "tests/stand_in_mcp.py"]
 before = ["itest"]
-note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, remove."
+note = "MCP servers of the library through an owned worker: add, refusals, the gateway socket relays tools/list and tools/call, mcp list has each state, remove."

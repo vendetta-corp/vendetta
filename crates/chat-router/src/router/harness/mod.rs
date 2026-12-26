@@ -127,17 +127,35 @@ pub struct Harness {
     pub listings_after_resume: Vec<Vec<Value>>,
     /// The worker refuses reading transcripts with this text.
     pub refuse_reads: Option<String>,
+    /// How long an agent's worker takes to answer nothing, by the agent's id.
+    pub hung: HashMap<String, Duration>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
+    /// The conversations the worker says nothing was ever saved of.
+    pub unsaved: std::collections::HashSet<String>,
+    /// A worker too old to know `conversation_unsaved`.
+    pub unsaved_unknown: bool,
+    /// The newest message the platform keeps of each chat, by its thread.
+    pub activity: HashMap<String, u64>,
     /// The worker's notes for agents' chats, oldest first.
     pub notes: Vec<Value>,
     /// Notes between people in the shared chat of `conversation-a`.
     pub person_notes: Vec<Value>,
     /// The worker's tracked prompts, as `prompts` lists them.
     pub prompts: Vec<Value>,
+    /// Prompts whose worker does not answer `prompts`.
+    pub unanswered: Vec<&'static str>,
     /// Open secret requests, as `secret_requests` lists them; a decision
     /// ends one.
     pub secret_requests: Vec<Value>,
+    /// The other workers that do not answer `secret_requests`, by id.
+    pub secrets_unanswered: Vec<String>,
+    /// Those are not linked, so none was asked.
+    pub secrets_unlinked: bool,
+    /// Each `secret_requests`' arguments, in order.
+    pub secret_reads: Vec<Value>,
+    /// `secret_decide` is refused with this, as before it leaves the worker.
+    pub refuse_secret_decide: Option<String>,
     /// Each `secret_decide`'s arguments, in order.
     pub secret_decisions: Vec<Value>,
     /// The grants `secret_grants` lists.
@@ -261,10 +279,14 @@ pub struct Harness {
     pub lose_answer: Option<&'static str>,
     /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
     pub refuse_history_plan: bool,
+    /// Another worker's answer to `delete_agent`; it deletes when none.
+    pub delete_agent_reply: Option<std::result::Result<Value, &'static str>>,
     /// `delete_history` fails, once its caller's state file shows the intent handed over.
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.
     pub history_answers: Option<usize>,
+    /// The refusal of any history read once an agent was stopped.
+    pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
     /// How `process_gone` says each process was ended, by its key.
@@ -355,6 +377,8 @@ pub struct Harness {
     pub holds_behind_questions: bool,
     /// Receipts shown on the owner's messages, by message.
     pub input_deliveries: Vec<(String, Option<crate::app_wire::Receipt>)>,
+    /// Where the last of them went.
+    pub delivered_to: Option<Destination>,
     /// The owner's messages Cancel was offered on.
     pub cancellables: Vec<String>,
     /// The worker's answer to `cancel_prompt`; it cancels when none.

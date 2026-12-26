@@ -28,6 +28,15 @@ pub struct SessionRef {
     pub hint: Option<PathBuf>,
 }
 
+/// One exact conversation, and a live process that ran it, whose environment
+/// may name its own session folders.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionProcess {
+    pub session_id: String,
+    pub pid: u32,
+}
+
 /// A conversation's transcript, whose header names it, and its working directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +144,9 @@ pub struct HistoryRead {
     /// When the agent's process started: what one before it was at is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
+    /// Only entries up to this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
 }
 
 /// What history includes besides prompts and final replies.

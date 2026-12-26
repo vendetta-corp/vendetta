@@ -3,7 +3,7 @@
 //! A worker uploads a release it published and signed (`releases/REVISION-
 //! PLATFORM`, the newest two per platform kept). A rollout of a revision
 //! updates the coordinator first, which then restarts on it, and then every
-//! enrolled worker together: each fetches its platform's release over its own
+//! enrolled worker together, but the hosts workers made: each fetches its platform's release over its own
 //! connection, applies it, and reports. Each is healthy once it reported
 //! `applied` and relinked as the release's build. If any is not, every one
 //! returns to what it ran: the coordinator first, then each worker by
@@ -22,7 +22,7 @@ use std::{
 };
 use tungstenite::{Message, WebSocket};
 use vendetta_protocol::rpc::coordinator::{
-    Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState,
+    LINK_PROTOCOL_MIN, Release, ReleaseManifest, Rollout, RolloutPhase, RolloutWorker, UpdateState,
 };
 use vendetta_protocol_rt::write_private;
 
@@ -111,7 +111,8 @@ impl Rollouts {
     }
 
     /// Starts a rollout of `revision`: refused while one runs, while a worker
-    /// is not linked, or while a platform among them has no release.
+    /// is not linked, or while a platform among them has no release. A host a
+    /// worker made has no part in it: its Vendetta is its image's.
     pub fn start(&self, registry: &Registry, revision: &str) -> Result<Rollout> {
         let mut state = self.state.lock().unwrap();
         if let Some(current) = state.as_ref() {
@@ -121,7 +122,8 @@ impl Rollouts {
                 current.revision
             );
         }
-        let records = registry.records();
+        let mut records = registry.records();
+        records.retain(|record| !record.made());
         let mut platforms = vec![crate::update::layout::platform()];
         for record in &records {
             ensure!(
@@ -157,6 +159,13 @@ impl Rollouts {
                     ..RolloutWorker::default()
                 })
                 .collect(),
+            // What the last one knew of a host stopped since: this
+            // coordinator started anew after that host's last link.
+            left_out: registry.left_out(
+                state
+                    .as_ref()
+                    .map_or(&[][..], |last| last.left_out.as_slice()),
+            ),
         };
         self.save(&rollout)?;
         *state = Some(rollout.clone());
@@ -223,6 +232,12 @@ impl Rollouts {
             return;
         };
         let before = rollout.clone();
+        // Made hosts come and go meanwhile, and the coordinator that started
+        // this may have run a release that gave them a part in it.
+        rollout.left_out = registry.left_out(&before.left_out);
+        rollout
+            .workers
+            .retain(|worker| !registry.provisioned(&worker.id));
         let restart = match rollout.phase {
             RolloutPhase::Coordinator => self.coordinator(registry, &mut rollout),
             RolloutPhase::Workers => {
@@ -490,12 +505,17 @@ impl Rollouts {
         }
         std::fs::rename(&staging, &folder)?;
         self.prune(&manifest.triple);
+        self.arrived(registry, revision);
+        Ok(name)
+    }
+
+    /// A release of `revision` is kept: `updates = "auto"` starts its rollout.
+    fn arrived(&self, registry: &Registry, revision: &str) {
         if self.updates == "auto"
             && let Err(error) = self.start(registry, revision)
         {
             eprintln!("Coordinator: no rollout of {revision} yet: {error:#}");
         }
-        Ok(name)
     }
 
     /// Keeps the newest [`KEEP`] releases of `platform`, and the rollout's.
@@ -603,6 +623,7 @@ pub(crate) fn rollout_command(revision: Option<String>, json: bool) -> Result<()
         words(&rollout.phase),
         words(&rollout.coordinator)
     );
+    let left_out = left_out_lines(&rollout);
     for worker in rollout.workers {
         println!(
             "  {}  {}{}{}",
@@ -624,7 +645,50 @@ pub(crate) fn rollout_command(revision: Option<String>, json: bool) -> Result<()
                 .unwrap_or_default()
         );
     }
+    print!("{left_out}");
     Ok(())
+}
+
+/// What the owner reads of the hosts a rollout leaves out: how to update one
+/// only once it is done, for until then their makers have the old release.
+fn left_out_lines(rollout: &Rollout) -> String {
+    use std::fmt::Write;
+    let hosts = &rollout.left_out;
+    let mut lines = String::new();
+    if !hosts.is_empty() {
+        lines.push_str("Left out, for a host a worker made runs its image's Vendetta:\n");
+    }
+    for host in hosts {
+        let _ = write!(lines, "  {}  ", host.name);
+        if host.run {
+            lines.push_str("a run, which ends with its agents");
+        } else if rollout.phase == RolloutPhase::Done {
+            let mut update = ["vendetta", "host", "update", &host.name]
+                .map(str::to_owned)
+                .to_vec();
+            if let Some(at) = &host.made_by {
+                update.extend(["--at".to_owned(), at.clone()]);
+            }
+            let update = vendetta_base::install::shell_words(&update);
+            let _ = write!(lines, "update it with `{update}`");
+        } else {
+            lines.push_str("to be updated once this is done");
+        }
+        if host.cut_off {
+            let _ = write!(
+                lines,
+                "; the release changes the link protocol (from {} to {LINK_PROTOCOL_MIN} or newer), so it {}",
+                host.link_protocol,
+                if host.run {
+                    "no longer links"
+                } else {
+                    "links again only once updated"
+                }
+            );
+        }
+        lines.push('\n');
+    }
+    lines
 }
 
 /// A wire value's own word, as `rollout_status` says it.
@@ -633,4 +697,340 @@ fn words(value: &impl serde::Serialize) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::registry::Record;
+    use super::*;
+    use vendetta_protocol::{
+        BuildInfo,
+        rpc::{
+            coordinator::{LINK_PROTOCOL, LinkHello},
+            hosts::RunKind,
+        },
+    };
+
+    const OWNER: &str = "00000000000000aa";
+    const OTHER: &str = "00000000000000bb";
+    const LAB: &str = "00000000000000cc";
+    const RUN: &str = "00000000000000dd";
+
+    /// A coordinator on release `r1`'s build, and the workers a test enrolls.
+    struct Fleet {
+        dir: tempfile::TempDir,
+        registry: Registry,
+        rollouts: Rollouts,
+    }
+
+    impl Fleet {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let registry = Registry::open(
+                dir.path().join("workers.json"),
+                BuildInfo {
+                    build: "new".into(),
+                    ..BuildInfo::default()
+                },
+                Box::new(|_| {}),
+            )
+            .unwrap();
+            let rollouts = Rollouts::open(dir.path(), "auto".into()).unwrap();
+            let release = Release {
+                manifest: ReleaseManifest {
+                    build: "new".into(),
+                    ..ReleaseManifest::default()
+                },
+                ..Release::default()
+            };
+            // None for `lone`, a made host's platform.
+            for platform in [&crate::update::layout::platform(), "cpu-owned"] {
+                let folder = rollouts.folder("r1", platform);
+                std::fs::create_dir_all(&folder).unwrap();
+                let release = serde_json::to_vec(&release).unwrap();
+                std::fs::write(folder.join("release.json"), release).unwrap();
+            }
+            Self {
+                dir,
+                registry,
+                rollouts,
+            }
+        }
+
+        fn made(&self, id: &str, name: &str, os: &str, run: Option<RunKind>) {
+            self.enroll(id, name, os, Some(OWNER), run);
+        }
+
+        fn enroll(
+            &self,
+            id: &str,
+            name: &str,
+            os: &str,
+            maker: Option<&str>,
+            run: Option<RunKind>,
+        ) {
+            let record = Record {
+                id: id.into(),
+                name: name.into(),
+                identity_pub: name.into(),
+                arch: "cpu".into(),
+                os: os.into(),
+                provisioned_by: maker.map(str::to_owned),
+                run,
+                ..Record::default()
+            };
+            self.registry.enroll(record, name).unwrap();
+        }
+
+        fn owned(&self, id: &str, name: &str) {
+            self.enroll(id, name, "owned", None, None);
+        }
+
+        fn link(&self, id: &str, name: &str, build: &str) {
+            let hello = LinkHello {
+                worker_id: id.into(),
+                token: name.into(),
+                protocol: LINK_PROTOCOL,
+                build: build.into(),
+                version: String::new(),
+                revision: None,
+                app_url: None,
+                master_harness: None,
+                master_logins: None,
+                plugins_state: None,
+            };
+            self.registry.link(&hello).unwrap();
+        }
+
+        /// As the coordinator restarting: the rollout it kept, once `change`d,
+        /// for its own update touches the install.
+        fn restart(&mut self, change: impl FnOnce(&mut Rollout)) {
+            let mut rollout = self.rollouts.status().unwrap();
+            change(&mut rollout);
+            self.rollouts.save(&rollout).unwrap();
+            self.rollouts = Rollouts::open(self.dir.path(), "auto".into()).unwrap();
+        }
+
+        fn on_the_release(&mut self) {
+            self.restart(|rollout| rollout.coordinator = UpdateState::Applying);
+            self.tick();
+            assert_eq!(self.now().phase, RolloutPhase::Workers);
+        }
+
+        fn tick(&self) {
+            self.rollouts.tick(&self.registry);
+        }
+
+        fn now(&self) -> Rollout {
+            self.rollouts.status().unwrap()
+        }
+
+        fn told(&self, id: &str) -> usize {
+            self.rollouts.take(id).len()
+        }
+
+        /// Worker `id` takes the release and is back on it.
+        fn applies(&self, id: &str, name: &str) {
+            assert_eq!(self.told(id), 1, "{name}");
+            self.rollouts.report(id, "r1", "applied", None);
+            self.link(id, name, "new");
+        }
+
+        fn states(&self) -> Vec<(String, UpdateState)> {
+            let workers = self.now().workers.into_iter();
+            workers.map(|worker| (worker.id, worker.state)).collect()
+        }
+    }
+
+    fn left_out(rollout: &Rollout) -> Vec<&str> {
+        rollout
+            .left_out
+            .iter()
+            .map(|host| host.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_made_host_linked_has_no_part_in_a_rollout() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.link(LAB, "lab", "old");
+        let started = fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        assert_eq!(left_out(&started), ["lab"]);
+        fleet.on_the_release();
+        fleet.tick();
+        assert_eq!(fleet.told(LAB), 0);
+        fleet.applies(OWNER, "owner");
+        fleet.tick();
+        assert_eq!(fleet.now().phase, RolloutPhase::Done, "{:?}", fleet.now());
+        assert_eq!(fleet.states(), [(OWNER.to_owned(), UpdateState::Healthy)]);
+        assert_eq!(left_out(&fleet.now()), ["lab"]);
+    }
+
+    #[test]
+    fn made_hosts_not_linked_hold_no_rollout_up() {
+        let fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.made(LAB, "lab", "lone", None);
+        fleet.made(RUN, "run", "lone", Some(RunKind::default()));
+        // An owner's worker not linked still does.
+        let refused = fleet.rollouts.start(&fleet.registry, "r1").unwrap_err();
+        let refused = refused.to_string();
+        assert!(refused.contains("Worker owner is not linked"), "{refused}");
+        fleet.link(OWNER, "owner", "old");
+        // As `updates = "auto"` starts it.
+        fleet.rollouts.arrived(&fleet.registry, "r1");
+        assert_eq!(fleet.states(), [(OWNER.to_owned(), UpdateState::Waiting)]);
+        assert_eq!(left_out(&fleet.now()), ["lab", "run"]);
+    }
+
+    #[test]
+    fn a_run_joining_and_one_leaving_leave_a_rollout_as_it_was() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(RUN, "leaves", "owned", Some(RunKind::default()));
+        fleet.link(RUN, "leaves", "old");
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        fleet.on_the_release();
+        fleet.tick();
+        assert_eq!(left_out(&fleet.now()), ["leaves"]);
+        fleet.registry.remove(RUN).unwrap();
+        fleet.made(LAB, "joins", "owned", Some(RunKind::default()));
+        fleet.link(LAB, "joins", "old");
+        fleet.tick();
+        assert_eq!(left_out(&fleet.now()), ["joins"]);
+        assert_eq!((fleet.told(RUN), fleet.told(LAB)), (0, 0));
+        fleet.applies(OWNER, "owner");
+        fleet.tick();
+        assert_eq!(fleet.now().phase, RolloutPhase::Done, "{:?}", fleet.now());
+        assert_eq!(fleet.states(), [(OWNER.to_owned(), UpdateState::Healthy)]);
+    }
+
+    #[test]
+    fn an_owners_worker_failing_rolls_back_the_others_and_tells_no_made_host() {
+        let mut fleet = Fleet::new();
+        for (id, name) in [(OWNER, "owner"), (OTHER, "other")] {
+            fleet.owned(id, name);
+            fleet.link(id, name, "old");
+        }
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.link(LAB, "lab", "old");
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        fleet.on_the_release();
+        fleet.tick();
+        fleet.applies(OWNER, "owner");
+        let error = Some("a plugin is down".to_owned());
+        fleet.rollouts.report(OTHER, "r1", "rolled_back", error);
+        fleet.tick();
+        assert_eq!(fleet.now().phase, RolloutPhase::RollingBack);
+        // Its own install back, the coordinator restarted.
+        fleet.restart(|rollout| rollout.coordinator = UpdateState::RolledBack);
+        fleet.tick();
+        assert_eq!(
+            (fleet.told(OWNER), fleet.told(OTHER), fleet.told(LAB)),
+            (1, 0, 0)
+        );
+        fleet.rollouts.report(OWNER, "r1", "rolled_back", None);
+        fleet.tick();
+        assert_eq!(fleet.now().phase, RolloutPhase::RolledBack);
+        assert_eq!(
+            fleet.states(),
+            [
+                (OWNER.to_owned(), UpdateState::RolledBack),
+                (OTHER.to_owned(), UpdateState::Failed)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollout_begun_with_a_made_host_in_it_goes_on_without() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.link(LAB, "lab", "old");
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        fleet.restart(|rollout| {
+            rollout.left_out.clear();
+            rollout.workers.push(RolloutWorker {
+                id: LAB.into(),
+                ..RolloutWorker::default()
+            });
+        });
+        fleet.on_the_release();
+        fleet.tick();
+        assert_eq!(fleet.told(LAB), 0);
+        assert_eq!(fleet.states(), [(OWNER.to_owned(), UpdateState::Applying)]);
+        assert_eq!(left_out(&fleet.now()), ["lab"]);
+    }
+
+    #[test]
+    fn a_rollout_says_how_a_made_host_updates_and_that_it_stops_linking() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.made(RUN, "run", "owned", Some(RunKind::default()));
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        let ended = |phase, maker: &str| {
+            let mut rollout = fleet.now();
+            rollout.phase = phase;
+            rollout.left_out[0].made_by = Some(maker.into());
+            left_out_lines(&rollout)
+        };
+        // Its maker has the release only once the rollout is done.
+        for phase in [RolloutPhase::Coordinator, RolloutPhase::RolledBack] {
+            let said = ended(phase, "owner");
+            assert!(!said.contains("host update"), "{said}");
+            assert!(said.contains("  lab  to be updated once"), "{said}");
+        }
+        let said = ended(RolloutPhase::Done, "owner");
+        assert!(
+            said.contains("  lab  update it with `vendetta host update lab --at owner`\n")
+                && said.contains("  run  a run, which ends with its agents\n"),
+            "{said}"
+        );
+        let said = ended(RolloutPhase::Done, "my desk");
+        assert!(said.contains("--at 'my desk'`"), "{said}");
+        // Begun by a coordinator whose link protocol this one no longer speaks.
+        fleet.restart(|rollout| {
+            for host in &mut rollout.left_out {
+                host.link_protocol = LINK_PROTOCOL_MIN - 1;
+            }
+        });
+        fleet.on_the_release();
+        let said = left_out_lines(&fleet.now());
+        assert_eq!(said.matches("changes the link protocol").count(), 2);
+        assert!(
+            said.contains("so it links again only once updated\n"),
+            "{said}"
+        );
+        // One updated meanwhile links again.
+        fleet.link(LAB, "lab", "new");
+        fleet.tick();
+        let lab = fleet.now().left_out.remove(0);
+        assert_eq!((lab.link_protocol, lab.cut_off), (LINK_PROTOCOL, false));
+        assert_eq!(left_out_lines(&Rollout::default()), "");
+    }
+
+    #[test]
+    fn the_next_rollout_knows_the_protocol_a_stopped_host_last_spoke() {
+        let mut fleet = Fleet::new();
+        fleet.owned(OWNER, "owner");
+        fleet.link(OWNER, "owner", "old");
+        fleet.made(LAB, "lab", "owned", None);
+        fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        // Ended, with `lab` last heard on an older protocol; it never links to
+        // the coordinator that starts the next one.
+        fleet.restart(|rollout| {
+            rollout.phase = RolloutPhase::Done;
+            rollout.left_out[0].link_protocol = LINK_PROTOCOL_MIN - 1;
+        });
+        let next = fleet.rollouts.start(&fleet.registry, "r1").unwrap();
+        assert_eq!(next.left_out[0].link_protocol, LINK_PROTOCOL_MIN - 1);
+        assert!(next.left_out[0].cut_off);
+    }
 }

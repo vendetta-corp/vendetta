@@ -207,6 +207,12 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The session roots a process with this environment keeps, which may be
+    /// other than [`Plugin::session_roots`]; `None` where it can't be told.
+    fn process_session_roots(&self, _environment: &[String]) -> Option<Vec<PathBuf>> {
+        None
+    }
+
     /// A session ID this provider could have written, beyond `safe_session_id`.
     fn valid_session_id(&self, _id: &str) -> bool {
         true

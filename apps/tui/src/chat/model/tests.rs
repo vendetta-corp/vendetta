@@ -121,6 +121,68 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     assert!(sent(&mut model).iter().all(|f| f["type"] != "send"));
 }
 
+/// Only the server a send or a stop went to knows its ID: another one would
+/// run it a second time.
+#[test]
+fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    let mut endpoints =
+        vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
+    let mut now = 0;
+    endpoints.workers(
+        serde_json::from_value(json!([
+            {"id": "w1", "name": "desk", "url": "ws://127.0.0.1:2/v1", "state": "linked"}]))
+        .unwrap(),
+    );
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    model.stop("t1");
+    sent(&mut model);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    // The coordinator stays silent: its worker serves.
+    while endpoints.direct().is_none() {
+        endpoints.failed(now);
+        now += 60_000;
+        endpoints.target(now);
+        assert!(now < 3_600_000, "no worker serves");
+    }
+    model.apply(Incoming::Endpoint(Box::new(super::super::session::Reach(
+        endpoints,
+    ))));
+    model.apply(Incoming::Link(Link::Online));
+    assert!(
+        sent(&mut model)
+            .iter()
+            .all(|f| f["type"] != "send" && f["action"] != "stop")
+    );
+    let message = model.chat.find_local(&client).unwrap();
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+    assert!(model.may_run_twice(message));
+    let (said, failed) = model.toast.clone().unwrap();
+    assert!(failed, "{said}");
+}
+
+#[test]
+fn a_send_made_offline_says_it_was_not_sent() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    let message = model.chat.find_local(&client).unwrap();
+    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
+    assert!(!model.may_run_twice(message));
+    // Back online it says so still, and goes only when it is sent again.
+    model.apply(Incoming::Link(Link::Online));
+    let sends = |model: &mut Model| {
+        let frames = sent(model).into_iter();
+        frames.filter(|frame| frame["type"] == "send").count()
+    };
+    assert_eq!(sends(&mut model), 0);
+    let message = model.chat.find_local(&client).unwrap().clone();
+    assert_eq!(message.error.as_deref(), Some("Offline. Not sent."));
+    model.send_again(&message);
+    assert_eq!(sends(&mut model), 1);
+}
+
 #[test]
 fn a_confirmed_send_is_not_sent_again() {
     let mut model = online(&fixture("sync.json")[..1]);
@@ -377,7 +439,7 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     // On the coordinator: only a worker it does not hear.
     let mut endpoints = Endpoints::new("wss://hub/v1", timers);
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Unreachable)]);
-    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     assert!(model.unreachable(&topic).is_some());
     assert_eq!(model.state_of(&topic), None);
     // Direct to w2 while the coordinator is down: w2's own chat takes input.
@@ -389,17 +451,21 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
     endpoints.failed(21);
     let target = endpoints.target(22);
     assert_eq!(target.worker.map(|w| w.id).as_deref(), Some("w2"));
-    model.apply(Incoming::Endpoint(Reach(endpoints)));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints))));
     assert_eq!(model.direct().map(|w| w.id).as_deref(), Some("w2"));
     assert!(model.unreachable(&topic).is_none());
-    // Paired with w1, a worker: w2's chat is read-only, with the kit's note.
+    // Paired with w1, a worker: w2's chat takes input through it, until w1
+    // has no link to the coordinator and lists none linked.
     let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1", timers);
     endpoints.serving(Some("w1"));
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
-    model.apply(Incoming::Endpoint(Reach(endpoints.clone())));
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
+    assert!(model.unreachable(&topic).is_none());
+    endpoints.workers(vec![worker("w1", Unreachable), worker("w2", Unreachable)]);
+    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
     let note = model.unreachable(&topic).unwrap();
     assert_eq!(note, endpoints.unreachable_note("pi"));
-    assert!(note.contains("read-only"), "{note}");
+    assert!(note.contains("isn't linked to the coordinator"), "{note}");
     topic.worker.as_mut().unwrap().id = "w1".into();
     assert!(model.unreachable(&topic).is_none());
 }
@@ -408,26 +474,38 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
 fn a_chats_worker_icon_is_the_kits_for_its_os_and_the_owners_pick() {
     let mut model = online(&fixture("sync.json")[..1]);
     let mut topic = model.topic("t1").unwrap().clone();
-    assert_eq!(model.worker_icon(&topic), None);
+    assert_eq!(model.worker_icon(&model.place(&topic)), None);
     topic.worker = Some(vendetta_app_wire::TopicWorker {
         id: "w2".into(),
         name: "mac".into(),
     });
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("linux"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("linux")
+    );
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1000, "workers": [
             {"id": "w2", "name": "mac", "os": "macos", "state": "linked"},
             {"id": "w3", "name": "pi", "os": "linux", "icon": "🦊", "state": "linked"},
         ]}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("apple"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("apple")
+    );
     topic.worker.as_mut().unwrap().id = "w3".into();
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
     // An empty list keeps the one known.
     model.apply(Incoming::Frame(
         json!({"type": "workers", "seq": 1001, "workers": []}),
     ));
-    assert_eq!(model.worker_icon(&topic).as_deref(), Some("🦊"));
+    assert_eq!(
+        model.worker_icon(&model.place(&topic)).as_deref(),
+        Some("🦊")
+    );
 }
 
 #[test]
@@ -723,4 +801,22 @@ fn send_again_takes_the_files_it_kept_and_names_what_a_refused_one_named() {
     model.resent.clear();
     model.send_again(&refused);
     assert!(sent(&mut model)[0].get("mentions").is_none());
+}
+
+/// Issue 879: the server restarted while messages waited. What nobody follows is no longer
+/// queued, what still waits keeps Cancel, and nothing goes again by itself.
+#[test]
+fn a_restart_leaves_queued_only_what_still_waits() {
+    let mut model = online(&fixture("receipts-restart.json"));
+    let queued = model.chat.queued(Some("t1"), true, true);
+    let ids: Vec<&str> = queued.cards.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids, ["401", "402"]);
+    let offers = |model: &Model, id: &str| {
+        let message = model.chat.find(Some("t1"), id).unwrap().clone();
+        (message.receipt, message.cancellable)
+    };
+    use vendetta_app_wire::Receipt;
+    assert_eq!(offers(&model, "401"), (Some(Receipt::Waiting), true));
+    assert_eq!(offers(&model, "403"), (None, false));
+    assert!(sent(&mut model).is_empty());
 }

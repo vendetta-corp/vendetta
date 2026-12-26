@@ -268,7 +268,11 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
                         continue;
                     };
                     let states = live_states(&listed);
-                    shared.hub.lock().set_live_states(&states);
+                    let processes = listed_processes(&listed);
+                    let mut hub = shared.hub.lock();
+                    hub.set_live_states(&states);
+                    hub.set_processes(processes);
+                    drop(hub);
                     shared.hub.changed.notify_all();
                 }
                 if read_order
@@ -297,6 +301,21 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
+/// Each listed agent's process key by conversation key.
+fn listed_processes(listed: &Value) -> std::collections::HashMap<String, String> {
+    listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| {
+            Some((
+                agent["conversation_key"].as_str()?.to_owned(),
+                agent["process_key"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
 /// Each listed agent's state by conversation key, as its chat's name shows
 /// it, with its turn's start; agents whose state is unknown are left to the
 /// router.
@@ -316,6 +335,7 @@ pub(super) fn live_states(listed: &Value) -> std::collections::HashMap<String, c
                     state,
                     turn_started_ms,
                     permission_mode: agent.permission_mode,
+                    choice_ms: agent.choice_ms,
                 },
             ))
         })
@@ -599,6 +619,25 @@ pub(super) fn watch_known_projects(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
+/// The projects of this person's own ended conversations, the newest updated
+/// first. What another shares is listed as the share, never as one of theirs.
+pub(super) fn ended_projects(entries: &Value) -> Vec<String> {
+    let mut entries = super::projections::history_entries(entries);
+    entries.retain(|entry| {
+        entry.state == wire::TopicState::Exited
+            && !entry.project.is_empty()
+            && entry.shared.is_none()
+    });
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
+    let mut projects: Vec<String> = Vec::new();
+    for entry in entries {
+        if !projects.contains(&entry.project) {
+            projects.push(entry.project);
+        }
+    }
+    projects
+}
+
 /// The projects home lists with no chats, as the worker knows them: each
 /// part it answers replaces `known`'s.
 fn known_projects(
@@ -612,16 +651,7 @@ fn known_projects(
         known.sandboxes = crate::app::list::KnownProjects::sandboxes_of(listed);
     }
     if let Ok(listed) = client.call_timeout("list_history", json!({}), CALL_TIMEOUT) {
-        let mut entries = super::projections::history_entries(&listed["entries"]);
-        entries
-            .retain(|entry| entry.state == wire::TopicState::Exited && !entry.project.is_empty());
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_ms));
-        known.history.clear();
-        for entry in entries {
-            if !known.history.contains(&entry.project) {
-                known.history.push(entry.project);
-            }
-        }
+        known.history = ended_projects(&listed["entries"]);
     }
     if let Ok(files) = client.call_timeout("project_files", json!({}), CALL_TIMEOUT) {
         known.files.clear();

@@ -41,11 +41,12 @@ pub fn secret_plain(text: &str) -> String {
 
 use crate::{agent_toasts, launch};
 
-/// A place as a picker and the new chat show it, as JSON, from its wire JSON.
-#[wasm_bindgen(js_name = launchPlaceView)]
-pub fn launch_place_view(place: &str, project: &str, chats: bool) -> Option<String> {
-    let place = serde_json::from_str(place).ok()?;
-    serde_json::to_string(&launch::place_view(&place, project, chats)).ok()
+/// The places of `project` (`launch::LaunchProject` JSON) as a picker lists
+/// them, as JSON (`launch::PlaceView`).
+#[wasm_bindgen(js_name = launchPlaceViews)]
+pub fn launch_place_views(project: &str) -> String {
+    let project: launch::LaunchProject = serde_json::from_str(project).unwrap_or_default();
+    serde_json::to_string(&project.views()).unwrap_or_default()
 }
 
 #[wasm_bindgen(js_name = launchPlaceTitle)]
@@ -230,7 +231,8 @@ pub fn request_busy_pause(tries: u32) -> Option<f64> {
 #[wasm_bindgen(js_name = requestWords)]
 pub fn request_words() -> String {
     use crate::requests::*;
-    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
+    serde_json::json!({"offline": OFFLINE, "timedOut": TIMED_OUT, "dropped": DROPPED,
+                       "againOnce": AGAIN_ONCE, "againTwice": AGAIN_TWICE, "fetchTimeoutMs": FETCH_TIMEOUT_MS})
         .to_string()
 }
 

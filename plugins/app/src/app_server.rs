@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     io::ErrorKind,
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -106,15 +106,18 @@ pub(crate) struct Options {
 /// The endpoint's state, once it runs, for the service's owner methods.
 static SERVED: std::sync::OnceLock<Arc<Shared>> = std::sync::OnceLock::new();
 
-/// The service's `starts` and `delete_start`: the owner lists the starting
-/// chats, failed ones too, and deletes one as the app's Delete does, from
-/// the worker's side, without a device.
-pub fn starts_call(method: &str, args: &Value) -> Result<Value> {
+/// The service's `starts`, `delete_start`, and `ended_chats`: the owner
+/// lists the starting chats, failed ones too, deletes one as the app's Delete
+/// does, and lists the exited ones, from the worker's side, without a device.
+pub fn chats_call(method: &str, args: &Value) -> Result<Value> {
     let shared = SERVED
         .get()
         .context("The app's endpoint is not running yet")?;
     match method {
         vendetta_chat_router::service::STARTS => Ok(json!({"starts": shared.hub.lock().starts()})),
+        vendetta_protocol::services::ENDED_CHATS => {
+            Ok(json!({"chats": shared.hub.lock().ended_chats()}))
+        }
         vendetta_chat_router::service::DELETE_START => {
             let topic = args["topic"].as_str().context("delete_start needs topic")?;
             ensure!(

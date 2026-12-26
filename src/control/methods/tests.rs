@@ -456,6 +456,31 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// A harness whose plugin is not installed waits for an install, not a declaration.
+#[test]
+fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[harnesses.codex]\ncommand = ['/bin/sh']\n[harnesses.agy]\ncommand = ['/bin/sh']\n\
+         [harnesses.omp]\ncommand = ['/no/omp']\n[plugins.harness-agy]\ncommand = ['stand-in']\n",
+    )
+    .unwrap();
+    vendetta_base::config::set_running(Some(path));
+    let config = vendetta_base::config::load_current().unwrap();
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    let (_dir, mut control) = plugin_control(true);
+    let listed = control.call("harnesses", json!({})).unwrap();
+    // Codex's binary is not beside this test's; agy's table names its own.
+    assert_eq!(listed["undeclared"], json!(["agy"]), "{listed}");
+    let unfound = listed["unfound"].as_array().unwrap();
+    assert!(
+        unfound.contains(&json!({"id": "omp", "program": "/no/omp"})),
+        "{listed}"
+    );
+}
+
 /// What the harnesses hold, and taking it into the library, are the owner's
 /// at their terminal alone: no supervised plugin, one that relays the owner's
 /// decisions neither, lists or removes, and the owner gets past the check.
@@ -736,6 +761,12 @@ fn deletion_transitions_validate_before_touching_the_journal() {
 }
 
 #[test]
+#[ignore = "a child that lives until its stdin closes"]
+fn waits_for_stdin() {
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
@@ -774,6 +805,59 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     assert!(
         control
             .call("process_replaced", json!({"previous":"only"}))
+            .is_err()
+    );
+    // Never saved: no file named for it where the harness, or the live process
+    // that left it, keeps sessions.
+    let own = vendetta_protocol_rt::dirs::of_test_process("home").join(".fixture/sessions");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(dir.path().join("agent/sessions")).unwrap();
+    let mut agent = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "control::methods::tests::waits_for_stdin",
+            "--ignored",
+        ])
+        .env("FIXTURE_AGENT_DIR", dir.path().join("agent"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = agent.id();
+    // Just after spawn returns, its environment can still read as empty.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while vendetta_protocol_rt::process::environment(pid).is_none_or(|read| read.is_empty()) {
+        assert!(std::time::Instant::now() < deadline, "the child never ran");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let strict = vendetta_layers_testing::STRICT;
+    let id = "0f6c2a9e-5b1d-4c7e-9a43-2d8e6b1f7c05";
+    let conversation = vendetta_protocol::conversation_key("", strict, 0, "", id);
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let boot = vendetta_ui_common::process::boot_id();
+    let running = vendetta_protocol::process_key(boot, strict, pid, &start);
+    let replaced = vendetta_protocol::process_key(boot, strict, pid, "1");
+    for (key, process, unsaved) in [
+        (conversation.as_str(), running.as_str(), true),
+        (conversation.as_str(), replaced.as_str(), false),
+        (conversation.as_str(), "not a key", false),
+        ("not a key", running.as_str(), false),
+    ] {
+        let arguments = json!({"conversation_key": key, "process_key": process});
+        assert_eq!(
+            control.call("conversation_unsaved", arguments).unwrap(),
+            json!({"unsaved": unsaved}),
+            "{key} {process}"
+        );
+    }
+    drop(agent.stdin.take());
+    let _ = agent.wait();
+    assert!(
+        control
+            .call(
+                "conversation_unsaved",
+                json!({"conversation_key": conversation})
+            )
             .is_err()
     );
     // Proven gone: a process of another boot, or a sandbox's whose project
@@ -900,6 +984,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let pane = |session: &str| Pane {
         pid,
@@ -924,13 +1009,16 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
     let identity = Control::identity(Some(&before), &before.agents[0]);
     let id = control.handle(identity.clone());
     shown(&mut control, "before");
-    assert_eq!(control.live_agent(&key(&identity)), Some((id, pid)));
+    assert_eq!(
+        control.live_agent(&key(&identity)).unwrap(),
+        Some((id, pid))
+    );
     // /clear: the same process, its pane, and its executable, another session.
     shown(&mut control, "after");
-    assert_eq!(control.live_agent(&key(&identity)), None);
+    assert_eq!(control.live_agent(&key(&identity)).unwrap(), None);
     let after = pane("after");
     let now = Control::identity(Some(&after), &after.agents[0]);
-    let found = control.live_agent(&key(&now)).unwrap();
+    let found = control.live_agent(&key(&now)).unwrap().unwrap();
     assert!(
         control.agents[&found.0] == now,
         "the fresh handle is the new session's"
@@ -1103,6 +1191,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         background: None,
         turn_started_ms: None,
         permission_mode: None,
+        choice_ms: None,
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -1167,7 +1256,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 170);
+    assert_eq!(seen.len(), 171);
 }
 
 #[test]
@@ -1293,6 +1382,28 @@ fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
         .call("deliver_first", json!({"agent": own, "wait_ms": 10}))
         .unwrap();
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+}
+
+#[test]
+fn a_first_message_goes_to_the_launched_agent_of_a_pane_with_several() {
+    let key = vendetta_protocol::process_key("boot", "claude", 2, "1");
+    let agent = |provider: &str, process: &str| {
+        json!({"provider": provider, "process_key": process,
+            "conversation_key": "", "server_key": "s", "pane": "%1"})
+    };
+    let found = |agents: &[Value]| {
+        super::handoff::launched(agents, &[&key], Some(("s", "%1")))
+            .map(|agent| agent["process_key"].clone())
+    };
+    let (omp, other) = (agent("omp", "omp"), agent("claude", "other"));
+    // By its key, wherever it is listed among the pane's agents.
+    let own = agent("claude", &key);
+    assert_eq!(found(&[omp.clone(), other.clone(), own]), Some(json!(key)));
+    // Listed as another process: the only agent of its harness there.
+    assert_eq!(found(&[omp.clone(), other.clone()]), Some(json!("other")));
+    // Never another harness's, nor a guess between two.
+    assert_eq!(found(std::slice::from_ref(&omp)), None);
+    assert_eq!(found(&[other.clone(), agent("claude", "third")]), None);
 }
 
 #[test]

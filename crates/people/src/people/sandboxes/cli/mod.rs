@@ -53,6 +53,24 @@ use super::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
+/// Whose sandboxes a command is about, when not this worker's.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct Of {
+    /// In this person's Vendetta (the admin only), done there by their worker.
+    #[arg(long, value_name = "PERSON", conflicts_with = "at")]
+    pub person: Option<String>,
+    /// On another worker of the fleet, by name, done there by it.
+    #[arg(long, value_name = "WORKER")]
+    pub at: Option<String>,
+}
+
+impl Of {
+    /// The person or worker named, when it is another's.
+    pub(super) fn other(&self) -> Option<&str> {
+        self.person.as_deref().or(self.at.as_deref())
+    }
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// The sandbox image.
@@ -69,17 +87,15 @@ pub enum Command {
     Start {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Stop a sandbox; its agents end and resume later.
     Stop {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Move a stopped sandbox onto the current image, keeping its volumes and clone;
     /// with --stop, the conversations running in it resume after.
@@ -89,9 +105,8 @@ pub enum Command {
         /// Stop it first if it runs.
         #[arg(long)]
         stop: bool,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Remove a sandbox's container.
     Remove {
@@ -107,7 +122,11 @@ pub enum Command {
     },
     /// What a new sandbox project can run on here, as JSON: the container
     /// runtime and the VMs, each available or why not.
-    Runtimes,
+    Runtimes {
+        /// On another worker of the fleet, by name.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
+    },
     /// State, image, memory, and unfetched branches.
     Status {
         /// Only this sandbox project.
@@ -125,9 +144,8 @@ pub enum Command {
     Fetch {
         /// The sandbox project's name.
         name: String,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// Send a branch of your repo into the sandbox as refs/remotes/owner/*.
     Update {
@@ -135,9 +153,8 @@ pub enum Command {
         name: String,
         /// The branch; your current one by default.
         reference: Option<String>,
-        /// In this person's Vendetta (the admin only), done there by their worker.
-        #[arg(long, value_name = "PERSON")]
-        person: Option<String>,
+        #[command(flatten)]
+        of: Of,
     },
     /// A shell in the sandbox's clone.
     Shell {
@@ -160,8 +177,11 @@ pub enum Command {
         #[arg(long)]
         wait: bool,
         /// Do it in this process: what the worker's job runs.
-        #[arg(long, hide = true)]
+        #[arg(long, hide = true, conflicts_with = "at")]
         run: bool,
+        /// Those of another worker of the fleet, by name.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// Sandbox projects: which of your projects run in a sandbox.
     Project {
@@ -489,7 +509,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Detach { name } = command {
         return super::attached::detach(&name);
     }
-    if let Command::Runtimes = command {
+    if let Command::Runtimes { .. } = command {
         let settings = super::settings(config)?;
         let listed = super::runtimes::listed(&settings, |name| {
             super::provisioner::Runtime::named(&settings, name)
@@ -498,12 +518,12 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());
     }
-    if let Command::UpdateAll { wait, run } = command {
+    if let Command::UpdateAll { wait, run, at } = command {
         if run {
             let client = super::updates::worker().ok();
             return super::updates::run(config, client.as_ref());
         }
-        return super::updates::command(config, wait);
+        return super::updates::command(config, wait, at.as_deref());
     }
     // Needs no configuration: a pane must not end for want of one.
     if let Command::AttachPane { name, argv } = &command {
@@ -611,7 +631,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::AttachPane { .. } => unreachable!(),
         Command::UpdateAll { .. }
-        | Command::Runtimes
+        | Command::Runtimes { .. }
         | Command::Project { .. }
         | Command::Attach { .. }
         | Command::Detach { .. }

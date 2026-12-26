@@ -79,8 +79,7 @@ impl Router {
             crate::trace::phase("reconcile");
             self.sync_chats(agents);
             crate::trace::phase("sync_chats");
-            self.retry_history(agents);
-            self.show_exited_history(agents);
+            self.read_histories(agents);
             crate::trace::phase("history");
         }
         // An uncertain operation holds back only its own chat, never the others.
@@ -369,6 +368,7 @@ impl Router {
             self.last_master = Some(master.conversation_key.clone());
         }
         let master = master.map(|agent| agent.id);
+        self.note_left(agents);
         self.unknown_since
             .retain(|key, _| agents.iter().any(|agent| &agent.process_key == key));
         self.answered_approvals
@@ -435,6 +435,9 @@ impl Router {
             .collect();
         let renamed = self.renamed_topics(agents, &order, &fresh);
         fresh.extend(renamed);
+        // So does one whose agent exited, as after a Stop.
+        let exited = self.exited_topics(&order, &fresh);
+        fresh.extend(exited);
         // So do chats whose agent's state changed: a question, an approval,
         // or a turn's end shows at once, not after a round of every chat.
         let changed = self.changed_topics(agents, &order, &fresh);

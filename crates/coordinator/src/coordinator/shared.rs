@@ -7,12 +7,14 @@
 //! worker's first link folds in what it held alone (`shared_merge`). Every
 //! link hears each store whole at its welcome and whenever its version rises.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 use vendetta_agents::agents::shared::{MUTES, ORDER, PINS, Shared, TEAMS};
 use vendetta_agents::agents::{mutes::Mutes, order::Order, pins::Pins, teams::Teams};
@@ -22,6 +24,44 @@ use vendetta_agents::agents::{mutes::Mutes, order::Order, pins::Pins, teams::Tea
 struct Saved<T> {
     version: u64,
     value: T,
+}
+
+/// Whose change it is.
+#[derive(Clone, Copy)]
+enum Whose<'a> {
+    /// An owner's worker's, with the contained workers there are.
+    Owners(&'a [String]),
+    /// A contained worker's, of its own agents alone, with the managers whose
+    /// teams it is joining now.
+    Made(&'a [String]),
+}
+
+/// How many changes a contained worker makes at once, and one more each
+/// [`CHANGE_EVERY`]: each has the others make theirs again on the new copy.
+const CHANGES: u32 = 120;
+const CHANGE_EVERY: Duration = Duration::from_millis(500);
+/// How long it takes to have [`CHANGES`] back, or
+/// `VENDETTA_TEST_MADE_CHANGES_MS` in a test, for as many fewer.
+fn all_back() -> Duration {
+    vendetta_protocol::deadline("MADE_CHANGES", CHANGE_EVERY * CHANGES)
+}
+
+/// When a contained worker has all its [`CHANGES`] back.
+#[derive(Default)]
+struct Spent(Option<Instant>);
+
+impl Spent {
+    /// How long until it may make one more: none when it may now.
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        let left = self.0?.saturating_duration_since(now);
+        (left + CHANGE_EVERY)
+            .checked_sub(all_back())
+            .filter(|wait| !wait.is_zero())
+    }
+
+    fn spend(&mut self, now: Instant) {
+        self.0 = Some(self.0.unwrap_or(now).max(now) + CHANGE_EVERY);
+    }
 }
 
 struct One<T> {
@@ -54,21 +94,37 @@ impl<T: Shared> One<T> {
         vendetta_protocol_rt::write_private(&self.path, &serde_json::to_vec(saved)?)
     }
 
-    /// `value` from worker `by` (`name` in the log), made from version `base`.
-    fn set(&self, base: u64, value: T, by: &str, name: &str) -> Result<Value> {
+    /// `value` from worker `by` (`name` in the log), made from version `base`:
+    /// The answer, and the value this one replaced.
+    fn set(
+        &self,
+        base: u64,
+        value: T,
+        by: &str,
+        name: &str,
+        whose: Whose,
+    ) -> Result<(Value, Option<T>)> {
         let mut saved = self.saved.lock().unwrap();
         if base != saved.version {
-            return Ok(json!({"conflict": true, "version": saved.version, "value": saved.value}));
+            let newer = json!({"conflict": true, "version": saved.version, "value": saved.value});
+            return Ok((newer, None));
         }
+        let mut replaced = None;
         if value != saved.value {
-            if let Some(refused) = saved.value.refused(&value, by) {
+            let refused = match whose {
+                Whose::Made(joining) => (saved.value.beyond(&value, by, joining))
+                    .or_else(|| saved.value.crowded(&value, by))
+                    .or_else(|| saved.value.refused(&value, by, &[])),
+                Whose::Owners(made) => saved.value.refused(&value, by, made),
+            };
+            if let Some(refused) = refused {
                 eprintln!(
                     "Coordinator: refused {name}'s change to the {}: {refused}",
                     self.what()
                 );
-                return Ok(
-                    json!({"refused": refused, "version": saved.version, "value": saved.value}),
-                );
+                let kept =
+                    json!({"refused": refused, "version": saved.version, "value": saved.value});
+                return Ok((kept, None));
             }
             for dropped in saved.value.dropped(&value) {
                 eprintln!(
@@ -81,9 +137,9 @@ impl<T: Shared> One<T> {
                 value,
             };
             self.save(&next)?;
-            *saved = next;
+            replaced = Some(std::mem::replace(&mut *saved, next).value);
         }
-        Ok(json!({"version": saved.version}))
+        Ok((json!({"version": saved.version}), replaced))
     }
 
     /// The store's name, as its file has it.
@@ -94,10 +150,19 @@ impl<T: Shared> One<T> {
             .unwrap_or_default()
     }
 
-    fn merge(&self, value: T) -> Result<Value> {
+    fn merge(&self, value: T, by: &str, contained: bool) -> Result<Value> {
+        let beyond = contained.then(|| T::default().beyond(&value, by, &[]));
         let mut saved = self.saved.lock().unwrap();
         let mut merged = saved.value.clone();
         merged.merge(value);
+        let refused = beyond.and_then(|beyond| beyond.or_else(|| saved.value.crowded(&merged, by)));
+        if let Some(refused) = refused {
+            bail!(
+                "{}: the {} are the fleet's: {refused}",
+                vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+                self.what()
+            );
+        }
         if merged != saved.value {
             let next = Saved {
                 version: saved.version + 1,
@@ -108,6 +173,22 @@ impl<T: Shared> One<T> {
         }
         Ok(json!({"version": saved.version}))
     }
+
+    /// Worker `id` is gone, and every entry of its agents.
+    fn drop_worker(&self, id: &str) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let mut value = saved.value.clone();
+        value.forget(id);
+        if value != saved.value {
+            let next = Saved {
+                version: saved.version + 1,
+                value,
+            };
+            self.save(&next)?;
+            *saved = next;
+        }
+        Ok(())
+    }
 }
 
 pub struct Stores {
@@ -115,6 +196,37 @@ pub struct Stores {
     mutes: One<Mutes>,
     order: One<Order>,
     pins: One<Pins>,
+    /// The agents contained workers are starting for a team now.
+    joining: Mutex<Vec<Start>>,
+    /// What each contained worker spent of its changes, held while it makes one.
+    spent: Mutex<HashMap<String, Spent>>,
+}
+
+struct Start {
+    worker: String,
+    manager: String,
+    /// Its agent is in the team: it adds no other.
+    joined: bool,
+}
+
+/// While held, its contained worker may add one agent to its manager's team.
+pub struct Joining<'a> {
+    stores: &'a Stores,
+    worker: String,
+    manager: String,
+}
+
+impl Drop for Joining<'_> {
+    fn drop(&mut self) {
+        let mut joining = self.stores.joining.lock().unwrap();
+        // Of two alike, the one that joined.
+        let at = (0..joining.len())
+            .filter(|at| joining[*at].worker == self.worker && joining[*at].manager == self.manager)
+            .max_by_key(|at| joining[*at].joined);
+        if let Some(at) = at {
+            joining.swap_remove(at);
+        }
+    }
 }
 
 fn parse<T: DeserializeOwned>(params: &Value) -> Result<T> {
@@ -128,7 +240,39 @@ impl Stores {
             mutes: One::open(state.join("mutes.json"))?,
             order: One::open(state.join("order.json"))?,
             pins: One::open(state.join("pins.json"))?,
+            joining: Mutex::default(),
+            spent: Mutex::default(),
         })
+    }
+
+    /// Contained worker `id` was removed, or left: nothing of its agents stays.
+    pub fn drop_worker(&self, id: &str) -> Result<()> {
+        self.spent.lock().unwrap().remove(id);
+        self.teams.drop_worker(id)?;
+        self.mutes.drop_worker(id)?;
+        self.order.drop_worker(id)?;
+        self.pins.drop_worker(id)
+    }
+
+    /// Whether an agent of worker `worker`'s is in `manager`'s team.
+    pub fn has_member_on(&self, manager: &str, worker: &str) -> bool {
+        let teams = self.teams.saved.lock().unwrap();
+        teams.value.members_on(manager, worker) > 0
+    }
+
+    /// An owner's worker has worker `worker` start an agent for `manager`'s team.
+    pub fn joining(&self, worker: &str, manager: &str) -> Joining<'_> {
+        let (worker, manager) = (worker.to_owned(), manager.to_owned());
+        self.joining.lock().unwrap().push(Start {
+            worker: worker.clone(),
+            manager: manager.clone(),
+            joined: false,
+        });
+        Joining {
+            stores: self,
+            worker,
+            manager,
+        }
     }
 
     /// Each store's version, for a link to tell when it changed.
@@ -152,26 +296,100 @@ impl Stores {
         (name, version, value)
     }
 
-    /// `shared_set` and `shared_merge` from worker `by`'s link, `name` in the log.
-    pub fn serve(&self, by: &str, name: &str, method: &str, params: &Value) -> Result<Value> {
+    /// The teams from contained worker `by`, each agent it adds to another's
+    /// team one of those it is starting now.
+    fn set_joining(&self, base: u64, value: Teams, by: &str, name: &str) -> Result<Value> {
+        let mut joining = self.joining.lock().unwrap();
+        let open: Vec<String> = joining
+            .iter()
+            .filter(|one| one.worker == by && !one.joined)
+            .map(|one| one.manager.clone())
+            .collect();
+        let (answer, replaced) =
+            self.teams
+                .set(base, value.clone(), by, name, Whose::Made(&open))?;
+        if let Some(before) = replaced {
+            for manager in open.iter().collect::<BTreeSet<_>>() {
+                if value.members_on(manager, by) > before.members_on(manager, by)
+                    && let Some(one) = joining
+                        .iter_mut()
+                        .find(|one| one.worker == by && one.manager == *manager && !one.joined)
+                {
+                    one.joined = true;
+                }
+            }
+        }
+        Ok(answer)
+    }
+
+    /// `shared_set` and `shared_merge` from contained worker `by`'s link: its
+    /// own agents' alone, and so many in a while. One over them is told when to
+    /// make it again.
+    pub fn serve_made(&self, by: &str, name: &str, method: &str, params: &Value) -> Result<Value> {
+        let mut spent = self.spent.lock().unwrap();
+        let spent = spent.entry(by.to_owned()).or_default();
+        if let Some(wait) = spent.wait(Instant::now()) {
+            let store = params["store"].as_str().unwrap_or_default();
+            let (_, version, value) = (0..self.versions().len())
+                .map(|index| self.whole(index))
+                .find(|(name, ..)| *name == store)
+                .with_context(|| format!("No store {store}"))?;
+            ensure!(
+                method == "shared_set",
+                "{}: worker {by} changes the {store} too often; try again in a moment",
+                vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+            );
+            if params["base"] == version && params["value"] == value {
+                return Ok(json!({"version": version}));
+            }
+            let wait = wait.as_millis().max(1) as u64;
+            return Ok(
+                json!({"conflict": true, "version": version, "value": value, "wait_ms": wait}),
+            );
+        }
+        let answer = self.serve(by, name, None, method, params)?;
+        // One not taken, or that changes nothing, costs the others nothing.
+        let taken = answer["conflict"].is_null() && answer["refused"].is_null();
+        if taken && answer["version"] != params["base"] {
+            spent.spend(Instant::now());
+        }
+        Ok(answer)
+    }
+
+    /// `shared_set` and `shared_merge` from worker `by`'s link, `name` in the
+    /// log: an owner's, with the contained workers there are, or none for a
+    /// contained one's own.
+    pub fn serve(
+        &self,
+        by: &str,
+        name: &str,
+        made: Option<&[String]>,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value> {
+        let contained = made.is_none();
         let store = params["store"].as_str().unwrap_or_default();
         match (method, store) {
             ("shared_set", _) => {
                 let base = params["base"]
                     .as_u64()
                     .context("shared_set names its base")?;
-                match store {
-                    TEAMS => self.teams.set(base, parse(params)?, by, name),
-                    MUTES => self.mutes.set(base, parse(params)?, by, name),
-                    ORDER => self.order.set(base, parse(params)?, by, name),
-                    PINS => self.pins.set(base, parse(params)?, by, name),
-                    _ => bail!("No store {store}"),
+                if contained && store == TEAMS {
+                    return self.set_joining(base, parse(params)?, by, name);
                 }
+                let whose = made.map_or(Whose::Made(&[]), Whose::Owners);
+                Ok(match store {
+                    TEAMS => self.teams.set(base, parse(params)?, by, name, whose)?.0,
+                    MUTES => self.mutes.set(base, parse(params)?, by, name, whose)?.0,
+                    ORDER => self.order.set(base, parse(params)?, by, name, whose)?.0,
+                    PINS => self.pins.set(base, parse(params)?, by, name, whose)?.0,
+                    _ => bail!("No store {store}"),
+                })
             }
-            ("shared_merge", TEAMS) => self.teams.merge(parse(params)?),
-            ("shared_merge", MUTES) => self.mutes.merge(parse(params)?),
-            ("shared_merge", ORDER) => self.order.merge(parse(params)?),
-            ("shared_merge", PINS) => self.pins.merge(parse(params)?),
+            ("shared_merge", TEAMS) => self.teams.merge(parse(params)?, by, contained),
+            ("shared_merge", MUTES) => self.mutes.merge(parse(params)?, by, contained),
+            ("shared_merge", ORDER) => self.order.merge(parse(params)?, by, contained),
+            ("shared_merge", PINS) => self.pins.merge(parse(params)?, by, contained),
             _ => bail!("No store {store}"),
         }
     }
@@ -201,6 +419,7 @@ mod tests {
                 .serve(
                     by,
                     by,
+                    Some(&[]),
                     "shared_set",
                     &json!({"store": "teams", "base": base, "value": teams}),
                 )
@@ -247,6 +466,7 @@ mod tests {
             .serve(
                 A,
                 "a",
+                Some(&[]),
                 "shared_set",
                 &json!({"store": "pins", "base": 0, "value": pins}),
             )
@@ -256,6 +476,7 @@ mod tests {
             .serve(
                 B,
                 "b",
+                Some(&[]),
                 "shared_merge",
                 &json!({"store": "pins", "value": {"agents": [key(B, "theirs")], "projects": ["web", "ios"]}}),
             )
@@ -277,6 +498,7 @@ mod tests {
                 .serve(
                     A,
                     "a",
+                    Some(&[]),
                     "shared_set",
                     &json!({"store": "mutes", "base": base, "value": keys}),
                 )
@@ -292,6 +514,7 @@ mod tests {
             .serve(
                 A,
                 "a",
+                Some(&[]),
                 "shared_merge",
                 &json!({"store": "mutes", "value": ["c"]}),
             )
@@ -306,6 +529,7 @@ mod tests {
                 .serve(
                     A,
                     "a",
+                    Some(&[]),
                     "shared_set",
                     &json!({"store": "x", "base": 0, "value": []})
                 )

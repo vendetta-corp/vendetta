@@ -107,6 +107,10 @@ pub(crate) struct TopicMeta {
     /// lack, or a restart while the coordinator is down, still names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<wire::TopicWorker>,
+    /// The place in a team last shown, kept for while the listings lack the
+    /// chat or a manager of it, as while that host is offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Placement>,
     /// The picture last drawn for its conversation, a `gen-` blob, kept so
     /// a chat whose worker the listings lack, such as one unreachable, still shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +223,8 @@ pub(crate) struct Live {
     pub(crate) turn_started_ms: Option<i64>,
     /// Its harness's permission mode, where it reports one.
     pub(crate) permission_mode: Option<String>,
+    /// When its model or effort last changed, where its harness says.
+    pub(crate) choice_ms: Option<i64>,
 }
 
 pub(crate) struct State {
@@ -289,12 +295,17 @@ pub(crate) struct State {
     /// Counts the times sends were found lost in a restart, for connections
     /// to tell their device again.
     pub(crate) lost_sends: u64,
+    /// Owner messages that wait for their agent and are not in `messages`: from
+    /// before a restart, or past what a chat keeps. The router follows them.
+    followed: Vec<wire::MessageReceipt>,
     /// The pins each chat's last `topic` event showed.
     shown_pins: HashMap<String, Vec<wire::Pin>>,
     pins_checked: Option<Instant>,
     /// Each chat's place in a team, as the core's teams last read: whether
     /// it manages one, and its manager's chat. Never persisted.
     teams: HashMap<String, Placement>,
+    /// Whether the teams were read since this endpoint started.
+    teams_read: bool,
     /// Each bound chat's managers' conversations as the worker lists its
     /// agent: its place until `teams` has it. Never persisted.
     listed_managers: HashMap<String, Vec<String>>,
@@ -353,10 +364,9 @@ pub(crate) struct State {
     pictures: HashMap<String, String>,
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
-    /// The chats whose history could not be read, or is read again at Retry.
-    history: HashMap<String, wire::TopicHistory>,
-    /// The chats whose Retry the router has not taken yet.
-    history_retries: Vec<String>,
+    histories: histories::Histories,
+    /// The transcript entries each live message stands for, by its ID.
+    copies: HashMap<String, vendetta_app_wire::copies::Copies>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -377,10 +387,18 @@ pub(crate) struct State {
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
+    /// The keys links name each bound chat's conversation by
+    /// (`vendetta_protocol::reference::link_keys`).
+    link_keys: HashMap<String, Vec<String>>,
     /// Each bound chat's state and turn start as the worker last listed its
     /// agent, shown before the router's saved name catches up
     /// (`watch_states`). Never persisted.
     live_states: HashMap<String, Live>,
+    /// Each listed conversation's process, as last read.
+    processes: HashMap<String, String>,
+    /// Chats whose agent a Stop here ended, with that process: exited until
+    /// another runs their conversation.
+    stopped: HashMap<String, String>,
     /// On a worker's own app, its id in its coordinator's fleet, while it has one.
     pub(crate) worker_id: Option<String>,
     /// Whether `worker_id` was read since this app started: `None` then says
@@ -437,6 +455,12 @@ pub(crate) struct State {
 pub(crate) struct BoundChat {
     pub topic: String,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     pub muted: bool,
     pub kept: bool,
     pub ephemeral: bool,
@@ -472,7 +496,8 @@ pub(crate) struct BoundChat {
 }
 
 /// A chat's place in a team.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub(crate) struct Placement {
     pub manager: bool,
     /// Its managers' chats, oldest first.
@@ -537,6 +562,7 @@ impl Hub {
             .filter(|topic| topic.muted && !topic.deleted)
             .map(|topic| topic.id.clone())
             .collect();
+        let histories = histories::Histories::restarted(&persisted.topics);
         Ok(Self {
             taken: Mutex::new(None),
             state: Mutex::new(State {
@@ -580,10 +606,12 @@ impl Hub {
                 page_cache: RefCell::default(),
                 command_waiters: HashMap::new(),
                 sends_settled: false,
+                followed: Vec::new(),
                 lost_sends: 0,
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),
+                teams_read: false,
                 listed_managers: HashMap::new(),
                 chats: HashMap::new(),
                 links: HashMap::new(),
@@ -611,8 +639,8 @@ impl Hub {
                 known_projects: Default::default(),
                 pictures: HashMap::new(),
                 ended: HashMap::new(),
-                history: HashMap::new(),
-                history_retries: Vec::new(),
+                histories,
+                copies: HashMap::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),
@@ -621,7 +649,10 @@ impl Hub {
                 self_worker: None,
                 locals: HashSet::new(),
                 conversation_keys: HashMap::new(),
+                link_keys: HashMap::new(),
                 live_states: HashMap::new(),
+                processes: HashMap::new(),
+                stopped: HashMap::new(),
                 worker_id: None,
                 worker_read: false,
                 checkouts: HashMap::new(),
@@ -787,6 +818,8 @@ pub(crate) struct App {
     alerting: bool,
     /// What is delivered now is a worker's note: a quiet message, never unread.
     note: bool,
+    /// The transcript record of the reply delivered next.
+    record: Option<vendetta_protocol::relayed::Record>,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.
@@ -858,6 +891,9 @@ mod command;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
+pub(crate) mod histories;
+mod known;
+pub(crate) use known::Known;
 mod live_diffs;
 pub(crate) use live_diffs::without_edits;
 pub(crate) mod ledger;

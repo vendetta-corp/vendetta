@@ -423,6 +423,7 @@ fn content(value: &Value, context: &ParseContext<'_>, is_final: bool) -> Result<
         final_reference: None,
         schedule_run: None,
         error: false,
+        record: None,
     }))
 }
 

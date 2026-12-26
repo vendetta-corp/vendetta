@@ -10,7 +10,7 @@
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
-use vendetta_people::people::sandboxes::cli::Command;
+use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 /// The sandbox's agents the host lists with a conversation, by session.
 fn sessions(host: &Host, states: &[&str]) -> Vec<String> {
@@ -76,7 +76,7 @@ fn recreate_stop_resumes_exactly_the_conversations_that_were_running() {
     host.sandbox(Command::Recreate {
         name: "again".into(),
         stop: true,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     wait("the two running conversations resumed", || {
@@ -114,7 +114,7 @@ fn recreate_stop_resumes_a_running_sandbox_that_does_not_answer() {
     host.sandbox(Command::Recreate {
         name: "again".into(),
         stop: true,
-        person: None,
+        of: Of::default(),
     })
     .unwrap();
     wait("its conversation resumed on a new process", || {

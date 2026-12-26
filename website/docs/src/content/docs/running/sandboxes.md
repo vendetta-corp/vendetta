@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -62,8 +62,10 @@ state directory, changed only through `vendetta sandbox project`:
 | `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
 | `vendetta sandbox project list` | The sandbox projects as JSON. |
 
-The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
-`update`: that person's Vendetta does it as them, and the steps show here.
+The admin adds `--person PERSON` to `project add`, `project remove`, `project list`, `start`,
+`stop`, `recreate`, `fetch`, and `update`: that person's Vendetta does it as them, and the steps
+show here. With a [coordinator](/running/coordinator/), `--at WORKER` on any of them, `update-all`, and
+`runtimes` does it on another of your workers; `--existing DIR` and `--host` are that worker's.
 
 Each step checks before it acts (`config`, `image`, `clone`, `claude`, `create`,
 `restart`, `ready`), so running a command that failed again finishes it, with the sizes
@@ -489,7 +491,8 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   state with `vendetta apps state`. `vendetta apps add` takes an app only from inside the
   sandbox's clone.
 - Telegram, Discord, and the apps send a sandbox agent photos and text, not documents.
-  A page its reply links is copied from the sandbox as `NAME--page`.
+  A page its reply links is copied from the sandbox as `NAME--page`, from a sandbox on another
+  worker as `WORKER_ID--NAME--page`.
 - A stopped sandbox's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the sandbox.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse

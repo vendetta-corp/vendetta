@@ -32,6 +32,9 @@ describe("Endpoints", () => {
           case "back":
             endpoints.coordinatorAnswered();
             break;
+          case "alive":
+            endpoints.alive(step.at);
+            break;
           case "resumed":
             endpoints.resumed(step.at);
             break;

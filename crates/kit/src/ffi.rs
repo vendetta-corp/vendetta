@@ -52,6 +52,30 @@ pub fn start_view(start: String, now_ms: i64) -> Option<crate::start::KitStartVi
     Some(crate::start::start_view(&start, now_ms))
 }
 
+use vendetta_app_wire::RunKind;
+
+/// A run's kind as the wire has it, as the bindings name it.
+#[uniffi::remote(Record)]
+pub struct RunKind {
+    pub kind: String,
+    pub name: String,
+    pub glyph: String,
+    pub svg: String,
+    pub png: String,
+}
+
+/// Where the agent of the wire `Start` will run (`start::start_place`); it and
+/// `workers`, the wire's list, as JSON.
+#[uniffi::export]
+pub fn start_place(start: String, workers: String) -> crate::start::KitStartPlace {
+    let place = || {
+        let start = serde_json::from_str(&start).ok()?;
+        let workers: Vec<_> = serde_json::from_str(&workers).ok()?;
+        Some(crate::start::start_place(&start, &workers))
+    };
+    place().unwrap_or_default()
+}
+
 /// Every view of the wire `Start`, as JSON, as time passes (`start::start_views`).
 #[uniffi::export]
 pub fn start_views(start: String) -> Vec<crate::start::KitTimedStart> {

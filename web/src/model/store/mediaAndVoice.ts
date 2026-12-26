@@ -109,7 +109,7 @@ export class MediaAndVoiceSlice {
     const frame = { ...fields, request: id };
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: REQUESTS.timedOut }), timeout * 1000);
-      this.requests.set(id, { resolve, timer, part, ...(again ? { again: { frame, sent: false } } : {}) });
+      this.requests.set(id, { resolve, timer, part, ...(again ? { again: { frame, sent: false, server: this.direct?.id } } : {}) });
       if (!this.sendFrame(frame)) this.settle(id, { kind: "failed", message: REQUESTS.offline });
     });
   }

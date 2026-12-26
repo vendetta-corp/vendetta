@@ -251,7 +251,7 @@ impl Router {
         self.live_text.remove(&old_key);
         self.delete_confirmations.remove(&old_key);
         let topic = &mut self.state.topics[index];
-        topic.conversation_key = agent.conversation_key.clone();
+        topic.hold(&agent);
         topic.cursor = Some(cursor);
         topic.supported = Some(true);
         topic.progress.clear();
@@ -805,7 +805,14 @@ impl Router {
     pub(super) fn delete_topic(&mut self, index: usize, sequence: i64) -> Result<()> {
         match self.terminate_topic(index, sequence, false)? {
             Terminated::Refused => Ok(()),
-            Terminated::Exited { .. } => self.delete_exited(index, sequence),
+            Terminated::Exited { .. } => {
+                let done = self.delete_exited(index, sequence);
+                // Its worker went before it was asked to delete anything.
+                match done.as_ref().err().and_then(sandboxes::refused) {
+                    Some(why) => self.not_deleted(index, &why.to_string()),
+                    None => done,
+                }
+            }
             Terminated::Stopping { continues } => {
                 let topic = &self.state.topics[index];
                 let key = topic.conversation_key.clone();
@@ -833,24 +840,39 @@ impl Router {
         match self.delete_conversation(index, sequence)? {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
+            Conversation::Refused(why) => self.not_deleted(index, &why),
             Conversation::Unrecorded => self.delete_bound_topic(index, sequence),
         }
     }
 
     /// Ends a deletion whose conversation another process runs now: both stay.
     pub(super) fn kept_running(&mut self, index: usize) -> Result<()> {
+        self.kept(index, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+    }
+
+    /// Ends a deletion refused with `why` once its agent had stopped.
+    fn not_deleted(&mut self, index: usize, why: &str) -> Result<()> {
+        let why = why.trim_end_matches('.');
+        self.kept(
+            index,
+            &format!("The agent has stopped, but nothing was deleted: {why}. Send /delete again to delete it."),
+        )
+    }
+
+    /// Ends a deletion that deleted nothing, saying why in its chat.
+    fn kept(&mut self, index: usize, why: &str) -> Result<()> {
         self.state.topics[index].pending = None;
         self.save()?;
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Agent topic is unbound")?;
-        self.notice(&destination, "The agent exited, but its conversation already runs again, so nothing was deleted. Send /delete again to delete it.")
+        self.notice(&destination, why)
     }
 
-    /// Deletes the topic's exited conversation through the worker's own
-    /// confirmed history deletion, unless another process runs it now. A
-    /// failed deletion is never retried.
+    /// Deletes the topic's exited conversation, unless another process runs it
+    /// now: through the worker's own confirmed history deletion, or, another
+    /// worker's, through that worker's. A failed deletion is never retried.
     fn delete_conversation(&mut self, index: usize, sequence: i64) -> Result<Conversation> {
         let topic = &self.state.topics[index];
         let (key, process_key) = (topic.conversation_key.clone(), topic.process_key.clone());
@@ -881,12 +903,18 @@ impl Router {
         let Some(id) = id else {
             return Ok(Conversation::Unrecorded);
         };
-        let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
-            return Ok(if self.resumed_meanwhile(&key, &process_key)? {
-                Conversation::Runs
-            } else {
-                Conversation::Unrecorded
-            });
+        let elsewhere = vendetta_protocol::worker_identity(&key).is_some();
+        let (method, args) = if elsewhere {
+            ("delete_agent", json!({"agent": key, "exited": true}))
+        } else {
+            let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
+                return Ok(if self.resumed_meanwhile(&key, &process_key)? {
+                    Conversation::Runs
+                } else {
+                    Conversation::Unrecorded
+                });
+            };
+            ("delete_history", json!({"plan": planned["plan"]}))
         };
         // A late deletion's intent ends here; the claim explains an
         // interruption from now on, as it does for a direct /delete.
@@ -903,13 +931,28 @@ impl Router {
             });
             self.save()?;
         }
-        match self.call("delete_history", json!({"plan": planned["plan"]})) {
-            Ok(_) => Ok(Conversation::Deleted),
+        match self.call(method, args) {
+            Ok(reply) if !elsewhere || reply["deleted"] == true => Ok(Conversation::Deleted),
+            Ok(reply) if reply["rejected"] == true => {
+                Ok(if self.resumed_meanwhile(&key, &process_key)? {
+                    Conversation::Runs
+                } else {
+                    let why = reply["reason"].as_str().unwrap_or("Refused");
+                    Conversation::Refused(why.to_owned())
+                })
+            }
+            Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
                 Ok(Conversation::Runs)
             }
-            Err(error) => Err(error
-                .context("Conversation deletion outcome is uncertain; it will not be replayed")),
+            // Its worker has no record of it, as when this one's has no plan.
+            Err(error) if elsewhere && super::delivery_diagnostics::unknown_agent(&error) => {
+                Ok(Conversation::Unrecorded)
+            }
+            Err(error) => match sandboxes::refused(&error) {
+                Some(why) => Ok(Conversation::Refused(why.to_string())),
+                None => Err(error.context(UNCERTAIN)),
+            },
         }
     }
 
@@ -954,12 +997,16 @@ impl Router {
     }
 }
 
+const UNCERTAIN: &str = "Conversation deletion outcome is uncertain; it will not be replayed";
+
 /// What became of the conversation of a topic to delete.
 enum Conversation {
     /// Its history went, and its deletion request takes the topic.
     Deleted,
     /// Another process runs it: nothing was deleted.
     Runs,
+    /// Its worker deleted nothing, and why.
+    Refused(String),
     /// The history has no exit of it, or no plan to delete it: the topic
     /// goes alone.
     Unrecorded,

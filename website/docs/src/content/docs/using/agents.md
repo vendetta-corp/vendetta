@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -91,6 +91,17 @@ chooser, the apps, or `vendetta agent create`, by a schedule or a project file, 
 Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
 your other hosts never take them.
 
+**A harness missing from New agent.** The worker looks for its program on its own `PATH`,
+which launchd and systemd may keep shorter than your shell's. `vendetta status` names each
+program the worker does not find, and exits 1. That includes a harness you never installed
+but turned on with a `[plugins.harness-ID]` table: turn it off with
+`vendetta plugin disable harness-ID`. For one you have, give its full path:
+
+```toml
+[harnesses.codex]
+command = ["/Users/ana/.npm-global/bin/codex"]
+```
+
 To have a provider's agents run without asking (YOLO), give it these. Tools are then
 approved automatically, and Codex runs without its sandbox: use it only in projects you
 trust.
@@ -172,9 +183,9 @@ Claude's own APIs, and bridges its questions and permission dialogs.
   overload) is continued after 5 s, 30 s, and 2 min.
 - **Background work.** A turn that ends while its subagents, background tasks, or
   background commands run reads running until they end; the apps say "Background ·
-  2 jobs · 12m". You hear it finished only then; its manager hears at once. On Linux, a
-  background command that listens on a TCP port for 5 s is a server and leaves the agent
-  ready.
+  2 jobs · 12m". You hear it finished only then; its manager hears at once. In Claude
+  Code and omp, a background command that listens on a TCP port for 5 s is a server and
+  leaves the agent ready.
 
 ## Restart
 
@@ -276,7 +287,9 @@ vendetta agent keep KEY...             # never auto-delete these; unkeep undoes 
 ```
 
 **P** in the chooser and **Keep** in the apps and `/keep` in messaging do the same. A kept
-conversation shows a bookmark.
+conversation shows a bookmark: in the apps, after its name (on a phone, under it) on its row and in
+its chat's header, where an ephemeral one shows a flame and an agent its `vendetta.toml` declares a
+file with a gear.
 
 ### Ephemeral chats
 

@@ -4,16 +4,17 @@ use super::*;
 
 /// Transcript entries keep one ID across restarts, ordered by their time. Live
 /// IDs are a millisecond times 1000 plus a small count, so the upper half is free.
-pub(super) fn history_id(entry: &crate::HistoryEntry) -> u64 {
-    (entry.ts_ms.max(0) as u64)
+pub(super) fn history_id(ts_ms: i64, key: u64) -> u64 {
+    (ts_ms.max(0) as u64)
         .saturating_mul(1000)
-        .saturating_add(500 + entry.key % 500)
+        .saturating_add(500 + key % 500)
 }
 
 /// Whether `text`, an owner prompt read from the transcript, is two or more
-/// of this chat's own sends in a row joined line by line: a harness that runs
-/// prompts queued behind a turn as one (agy) records them so, and the chat
-/// already shows each.
+/// of this chat's own sends in a row, joined: a harness that runs prompts
+/// queued behind a turn as one records them so (agy line by line, Claude a
+/// blank line between), and the chat already shows each. The router parts
+/// what the worker still lists; this needs no listing.
 fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text: &str) -> bool {
     let text = text.trim();
     if !text.contains('\n') {
@@ -22,6 +23,7 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     let sends: Vec<[String; 2]> = messages
         .into_iter()
         .filter(|shown| !shown.history && shown.from == Sender::Owner && shown.origin.is_none())
+        .filter(|shown| crate::app::histories::in_a_turn(shown))
         .map(|shown| match (shown.kind, &shown.transcript) {
             (Kind::Voice, Some(transcript)) => crate::app_wire::as_sent(transcript.trim()),
             _ => crate::app_wire::as_sent(shown.text.trim()),
@@ -31,24 +33,28 @@ fn joined_sends<'a>(messages: impl IntoIterator<Item = &'a wire::Message>, text:
     (0..2).any(|shared| joins(sends.iter().map(|send| send[shared].as_str()), text))
 }
 
-/// Whether `text` is two or more of `sends` in a row, joined line by line.
+/// Whether `text` is two or more of `sends` in a row, a line break or a blank
+/// line between each. One without text (a photo alone) left none in it.
 fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
-    let sends: Vec<&str> = sends.collect();
+    let sends: Vec<&str> = sends.filter(|send| !send.is_empty()).collect();
     (0..sends.len()).any(|start| {
-        let mut joined = String::new();
+        let mut rest = text;
         for (count, send) in sends[start..].iter().enumerate() {
-            if send.is_empty() {
-                return false;
-            }
             if count > 0 {
-                joined.push('\n');
+                let Some(next) = rest
+                    .strip_prefix("\n\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                else {
+                    return false;
+                };
+                rest = next;
             }
-            joined.push_str(send);
-            if joined.len() >= text.len() {
-                return count > 0 && joined == text;
-            }
-            if !text.starts_with(joined.as_str()) {
+            let Some(after) = rest.strip_prefix(send) else {
                 return false;
+            };
+            rest = after;
+            if rest.is_empty() {
+                return count > 0;
             }
         }
         false
@@ -114,8 +120,21 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            state.follow_by_id(wire::MessageReceipt {
+                topic,
+                id: message_id.to_owned(),
+                receipt: delivery,
+                cancellable: false,
+            });
+            drop(state);
+            self.hub.changed.notify_all();
+            // A device without the message sees nothing of a dropped one: the chat says it.
+            return Ok(delivery != Some(wire::Receipt::Dropped));
         };
+        // Only a wait ends in not knowing: what is settled stays as it was told.
+        if delivery.is_none() && message.receipt != Some(wire::Receipt::Waiting) {
+            return Ok(false);
+        }
         if message.from != Sender::Owner || message.receipt == delivery {
             return Ok(message.from == Sender::Owner);
         }
@@ -138,7 +157,14 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            let Some(mut held) = state.followed(&topic, message_id).cloned() else {
+                return Ok(false);
+            };
+            held.cancellable = true;
+            state.follow_by_id(held);
+            drop(state);
+            self.hub.changed.notify_all();
+            return Ok(true);
         };
         if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);
@@ -153,171 +179,262 @@ impl App {
         Ok(true)
     }
 
-    pub(super) fn show_history(
+    /// A transcript entry as the chat shows it, with the media its reply carries (`blobs`); none
+    /// for one that shows nothing.
+    fn entry_message(
+        &self,
+        state: &State,
+        topic: &Option<String>,
+        entry: &crate::HistoryEntry,
+        blobs: Vec<wire::BlobRef>,
+    ) -> Option<wire::Message> {
+        // Prompts Vendetta delivered show as the owner wrote them; a photo
+        // alone is already in the chat as the photo. One someone else
+        // sent in the owner's place shows as it was sent.
+        // A marked prompt reads back its marks; the text is what precedes them.
+        let paged = (entry.owner && entry.origin.is_none())
+            .then(|| crate::page_marks::parse(&entry.text))
+            .flatten();
+        let marked = (entry.owner && entry.origin.is_none() && paged.is_none())
+            .then(|| crate::marks::parse(&entry.text))
+            .flatten();
+        let (text, page) = if entry.owner && entry.origin.is_some() {
+            (entry.text.trim().to_owned(), None)
+        } else if let Some(read) = &paged {
+            (
+                owner_text(read.before)
+                    .map(|(text, _)| text)
+                    .unwrap_or_default(),
+                None,
+            )
+        } else if let Some(read) = &marked {
+            // Spoken text comes back exactly as it went.
+            if read.voice.message {
+                (read.before.to_owned(), None)
+            } else {
+                owner_text(read.before).unwrap_or_default()
+            }
+        } else if entry.owner {
+            owner_text(&entry.text)?
+        } else {
+            (entry.text.clone(), None)
+        };
+        let mut message = wire::Message::new(
+            history_id(entry.ts_ms, entry.key).to_string(),
+            topic.clone(),
+            if entry.owner {
+                Sender::Owner
+            } else {
+                Sender::Agent
+            },
+            entry.ts_ms,
+            Kind::Text,
+            text,
+        );
+        message.page = page;
+        if let Some(read) = paged {
+            message.page_marks = read.shown;
+            message.same.push(crate::page_marks::key(read.block));
+        }
+        if let Some(read) = marked {
+            let media = self.hub.media();
+            message.marked = read
+                .items
+                .iter()
+                .map(|item| {
+                    let mut reference = media.blob_ref(&item.id).unwrap_or_else(|| gone(item));
+                    // The tracks its marks named: from the store while kept.
+                    reference.subtitles = item
+                        .tracks
+                        .iter()
+                        .map(|track| {
+                            media
+                                .track_of(topic.as_deref(), &item.id, &track.id)
+                                .and_then(|kept| media.subtitles(&[kept]).pop())
+                                .unwrap_or_else(|| wire::Subtitle {
+                                    id: track.id.clone(),
+                                    file_name: track.file_name.clone(),
+                                    role: track.role,
+                                    label: track.label.clone(),
+                                    language: None,
+                                    cues: 0,
+                                })
+                        })
+                        .collect();
+                    reference
+                })
+                .collect();
+            message.marks = read.marks;
+            message.same.push(crate::marks::key(read.block));
+            // Spoken notes and text come back as transcripts, without audio.
+            if read.voice.message {
+                message.spoken.push(wire::Spoken {
+                    mark: None,
+                    blob: None,
+                    transcript: Some(std::mem::take(&mut message.text)),
+                });
+            }
+            message
+                .spoken
+                .extend(
+                    read.voice
+                        .notes
+                        .into_iter()
+                        .map(|(mark, transcript)| wire::Spoken {
+                            mark: Some(mark),
+                            blob: None,
+                            transcript: Some(transcript),
+                        }),
+                );
+        }
+        if entry.response {
+            // Text between steps shows as a turn's response, like live progress.
+            message.format = TextFormat::Progress;
+            message.responses = vec![std::mem::take(&mut message.text)];
+            if entry.thinking {
+                message.thinking = vec![0];
+            }
+        } else if !entry.owner {
+            message.format = TextFormat::Markdown;
+            message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
+            // Its photos and videos ride on it, keyed as their live messages are.
+            if let Some(anchor) = &message.anchor {
+                for blob in blobs {
+                    message.same.push(wire::media_key(anchor, &blob.id));
+                    message.blobs.push(blob);
+                }
+            }
+        } else if let Some(origin) = &entry.origin {
+            message.format = TextFormat::Markdown;
+            message.origin = Some(state.wire_origin(origin));
+        }
+        message.history = true;
+        crate::app_wire::derive(&mut message);
+        state.link_refs(&mut message);
+        Some(message)
+    }
+
+    /// The messages of `entries` the chat doesn't show yet, oldest first. A live message there
+    /// stands for its own entry, and for no other of the same words.
+    fn lacking(
+        &self,
+        state: &mut State,
+        topic: &Option<String>,
+        entries: &[crate::HistoryEntry],
+        mut media: HashMap<usize, Vec<wire::BlobRef>>,
+    ) -> Vec<wire::Message> {
+        let shown = state.shown_ids(topic);
+        let entries = entries.iter().enumerate();
+        let messages = entries
+            .filter(|(_, entry)| !shown.contains(&history_id(entry.ts_ms, entry.key).to_string()))
+            .filter_map(|(index, entry)| {
+                let blobs = media.remove(&index).unwrap_or_default();
+                self.entry_message(state, topic, entry, blobs)
+            })
+            .collect();
+        let messages = state.unpaired(topic, messages);
+        let held = state.messages.get(topic);
+        let joined = |message: &wire::Message| {
+            message.from == Sender::Owner
+                && message.origin.is_none()
+                && held.is_some_and(|held| joined_sends(held, &message.text))
+        };
+        messages
+            .into_iter()
+            .filter(|message| !joined(message))
+            .collect()
+    }
+
+    /// Shows the entries the chat lacks: its transcript as read (`catch_up`), else its newest
+    /// prompts as its agent takes them.
+    pub(super) fn show_entries(
         &mut self,
         destination: &Destination,
         entries: &[crate::HistoryEntry],
+        catch_up: bool,
     ) -> Result<()> {
         let topic = Self::check(&self.hub.lock(), destination)?;
-        let mut media = self.history_media(topic.as_deref(), entries)?;
+        // Of a chat nobody asked for, the newest alone.
+        let tail = topic.as_deref().filter(|topic| {
+            let newest = entries.last().map(|entry| entry.ts_ms);
+            catch_up
+                && entries.len() > 1
+                && newest.is_some_and(|newest| self.hub.lock().tail_only(topic, newest))
+        });
+        let shown = tail.map_or(entries, |_| &entries[entries.len() - 1..]);
+        let media = self.history_media(topic.as_deref(), shown)?;
         let mut state = self.hub.lock();
+        if let Some(topic) = tail {
+            state.set_tail(topic);
+        }
         let topic = Self::check(&state, destination)?;
-        let mut batch = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            let id = history_id(entry).to_string();
-            if state
-                .messages
-                .get(&topic)
-                .is_some_and(|messages| messages.iter().any(|message| message.id == id))
-            {
-                continue;
-            }
-            // Prompts Vendetta delivered show as the owner wrote them; a photo
-            // alone is already in the chat as the photo. One someone else
-            // sent in the owner's place shows as it was sent.
-            // A marked prompt reads back its marks; the text is what precedes them.
-            let paged = (entry.owner && entry.origin.is_none())
-                .then(|| crate::page_marks::parse(&entry.text))
-                .flatten();
-            let marked = (entry.owner && entry.origin.is_none() && paged.is_none())
-                .then(|| crate::marks::parse(&entry.text))
-                .flatten();
-            let (text, page) = if entry.owner && entry.origin.is_some() {
-                (entry.text.trim().to_owned(), None)
-            } else if let Some(read) = &paged {
-                (
-                    owner_text(read.before)
-                        .map(|(text, _)| text)
-                        .unwrap_or_default(),
-                    None,
-                )
-            } else if let Some(read) = &marked {
-                // Spoken text comes back exactly as it went.
-                if read.voice.message {
-                    (read.before.to_owned(), None)
-                } else {
-                    owner_text(read.before).unwrap_or_default()
-                }
-            } else if entry.owner {
-                match owner_text(&entry.text) {
-                    Some(text) => text,
-                    None => continue,
-                }
-            } else {
-                (entry.text.clone(), None)
-            };
-            let mut message = wire::Message::new(
-                id,
-                topic.clone(),
-                if entry.owner {
-                    Sender::Owner
-                } else {
-                    Sender::Agent
-                },
-                entry.ts_ms,
-                Kind::Text,
-                text,
-            );
-            message.page = page;
-            if let Some(read) = paged {
-                message.page_marks = read.shown;
-                message.same.push(crate::page_marks::key(read.block));
-            }
-            if let Some(read) = marked {
-                let media = self.hub.media();
-                message.marked = read
-                    .items
-                    .iter()
-                    .map(|item| {
-                        let mut reference = media.blob_ref(&item.id).unwrap_or_else(|| gone(item));
-                        // The tracks its marks named: from the store while kept.
-                        reference.subtitles = item
-                            .tracks
-                            .iter()
-                            .map(|track| {
-                                media
-                                    .track_of(topic.as_deref(), &item.id, &track.id)
-                                    .and_then(|kept| media.subtitles(&[kept]).pop())
-                                    .unwrap_or_else(|| wire::Subtitle {
-                                        id: track.id.clone(),
-                                        file_name: track.file_name.clone(),
-                                        role: track.role,
-                                        label: track.label.clone(),
-                                        language: None,
-                                        cues: 0,
-                                    })
-                            })
-                            .collect();
-                        reference
-                    })
-                    .collect();
-                message.marks = read.marks;
-                message.same.push(crate::marks::key(read.block));
-                // Spoken notes and text come back as transcripts, without audio.
-                if read.voice.message {
-                    message.spoken.push(wire::Spoken {
-                        mark: None,
-                        blob: None,
-                        transcript: Some(std::mem::take(&mut message.text)),
-                    });
-                }
-                message
-                    .spoken
-                    .extend(
-                        read.voice
-                            .notes
-                            .into_iter()
-                            .map(|(mark, transcript)| wire::Spoken {
-                                mark: Some(mark),
-                                blob: None,
-                                transcript: Some(transcript),
-                            }),
-                    );
-            }
-            if entry.response {
-                // Text between steps shows as a turn's response, like live progress.
-                message.format = TextFormat::Progress;
-                message.responses = vec![std::mem::take(&mut message.text)];
-                if entry.thinking {
-                    message.thinking = vec![0];
-                }
-            } else if !entry.owner {
-                message.format = TextFormat::Markdown;
-                message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
-                // Its photos and videos ride on it, keyed as their live messages are.
-                if let Some(anchor) = &message.anchor {
-                    for blob in media.remove(&index).unwrap_or_default() {
-                        message.same.push(wire::media_key(anchor, &blob.id));
-                        message.blobs.push(blob);
-                    }
-                }
-            } else if let Some(origin) = &entry.origin {
-                message.format = TextFormat::Markdown;
-                message.origin = Some(state.wire_origin(origin));
-            }
-            message.history = true;
-            crate::app_wire::derive(&mut message);
-            state.link_refs(&mut message);
-            // The chat already shows what it sent itself.
-            let live = state.messages.get(&topic).is_some_and(|messages| {
-                messages.iter().any(|shown| {
-                    !shown.history && shown.same.iter().any(|key| message.same.contains(key))
-                }) || (entry.owner
-                    && entry.origin.is_none()
-                    && joined_sends(messages.iter(), &message.text))
-            });
-            if !live {
-                batch.push(message);
-            }
+        let ids = shown.iter().map(|entry| history_id(entry.ts_ms, entry.key));
+        let judged = state.judge_again(&topic, &ids.collect());
+        let mut batch = self.lacking(&mut state, &topic, shown, media);
+        // One the owner's message stood for until now shows again, also where an app said it holds
+        // it: by itself, once that message is told apart from it.
+        let freed = state.judged(&topic, judged);
+        let freed: Vec<_> = batch.extract_if(.., |m| freed.contains(&m.id)).collect();
+        for mut message in freed {
+            state.push_quiet(message.clone());
+            message.same.clear();
+            state.emit(json!({"type": "edit", "message": message}));
         }
         // One frame for the whole backfill, so clients add it at once
         // instead of scrolling through it message by message.
         if !batch.is_empty() {
+            let between = state.between(&topic, &batch);
+            let older = state.before(&topic, &batch);
             for message in &batch {
                 state.push_quiet(message.clone());
             }
-            state.emit(json!({"type": "messages", "messages": batch}));
+            let copies = state.copies_beside(&topic, &batch);
+            // What the chat says twice goes without content keys: a client would take the
+            // second for the first.
+            let mut sent = batch;
+            for message in &mut sent {
+                if state.says_again(message) {
+                    message.same.clear();
+                }
+            }
+            let mut event = json!({"type": "messages", "messages": sent});
+            crate::app::histories::note_copies(&mut event, copies);
+            if catch_up {
+                event["catch_up"] = json!(true);
+                if between {
+                    event["between"] = json!(true);
+                }
+                if older {
+                    event["older"] = json!(true);
+                }
+            }
+            state.emit(event);
         }
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    /// A page of earlier messages an app asked for, from the transcript: to that app alone.
+    pub(super) fn show_page(
+        &mut self,
+        page: &crate::HistoryPage,
+        entries: &[crate::HistoryEntry],
+        goes_on: bool,
+    ) -> Result<()> {
+        let Ok(topic) = Self::check(&self.hub.lock(), &page.destination) else {
+            self.hub
+                .lock()
+                .histories
+                .pages
+                .retain(|held| held.id != page.id);
+            return Ok(());
+        };
+        let media = self.history_media(topic.as_deref(), entries)?;
+        let mut state = self.hub.lock();
+        let messages = self.lacking(&mut state, &topic, entries, media);
+        let oldest = entries.iter().map(|entry| entry.ts_ms).min();
+        state.page_read(page, messages, goes_on.then_some(oldest).flatten());
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
@@ -437,5 +554,16 @@ mod joined_tests {
         let lines = [sent("one\ntwo", false), sent("three", false)];
         assert!(joined_sends(&lines[..], "one\ntwo\nthree"));
         assert!(!joined_sends(&lines[..], "one\ntwo\nthree\nfour"));
+        // A blank line between, past a photo alone and a cancelled one.
+        let mut held = [
+            sent("one", false),
+            sent("", false),
+            sent("taken back", false),
+            sent("two\n\nmore", false),
+        ];
+        held[2].receipt = Some(wire::Receipt::Cancelled);
+        assert!(joined_sends(&held[..], "one\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one\n\n\ntwo\n\nmore"));
+        assert!(!joined_sends(&held[..], "one two\n\nmore"));
     }
 }

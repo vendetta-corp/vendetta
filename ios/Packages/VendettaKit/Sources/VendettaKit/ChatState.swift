@@ -243,24 +243,27 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
-    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
-    /// a snapshot leaves out transcript history the app already has in that
-    /// conversation, never the same text in another chat.
+    /// What is held, each with its chat's conversation (the chat's `fleet_key`, else its id,
+    /// empty for the root chat), the newest of each chat before the rest, newest first: the
+    /// server sends only the transcript history missing here. A transcript's entry goes by its
+    /// ID, `#ID`, a live message by its content keys and time, `KEY@MS`, a running turn's with a `+`.
     public func knownKeys(limit: Int = 8000) -> [String] {
-        // Only each keyed message's time and keys are sorted, not whole messages.
-        var held: [(ts: Int64, same: [String])] = []
+        // Only each message's time and keys are sorted, not whole messages.
+        var held: [(newest: Bool, ts: Int64, keys: [String])] = []
         for list in messages.values {
+            let newest = list.max { $0.ts < $1.ts }?.id
             for message in list {
-                guard let same = message.same, !same.isEmpty else { continue }
+                let time = "@\(message.ts)\(message.format == .progress ? "+" : "")"
+                let keys = message.history == true ? ["#\(message.id)"] : (message.same ?? []).map { $0 + time }
+                if keys.isEmpty || message.delivery == .rejected { continue }
                 let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
-                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
+                held.append((message.id == newest, message.ts, keys.map { "\(conversation)/\($0)" }))
             }
         }
-        held.sort { $0.ts > $1.ts }
+        held.sort { $0.newest == $1.newest ? $0.ts > $1.ts : $0.newest }
         var keys: [String] = []
         for entry in held {
-            keys += entry.same
+            keys += entry.keys
             if keys.count >= limit { break }
         }
         return Array(keys.prefix(limit))
@@ -326,6 +329,26 @@ public struct ChatState: Codable, Equatable, Sendable {
     public mutating func failingUnconfirmed(except keep: [String] = []) -> (clients: [String], changes: Changes) {
         let failed = own().failUnconfirmed(keep: keep)
         return (failed.clients, take(failed.report))
+    }
+
+    /// Notes the server a send is written to, the only one that knows its ID:
+    /// the worker serving directly, or the paired one.
+    @discardableResult
+    public mutating func wentTo(clientId: String, server: String?) -> Changes {
+        take(own().wentTo(clientId: clientId, server: server))
+    }
+
+    /// Fails a send that did not leave this device; one that went before,
+    /// unanswered, stays not confirmed.
+    @discardableResult
+    public mutating func failLocal(clientId: String, why: String) -> Changes {
+        take(own().failLocal(clientId: clientId, why: why))
+    }
+
+    /// Whether Send again may run it twice: `server` serves now, not the one
+    /// it went to, which never confirmed it.
+    public func mayRunTwice(clientId: String, server: String?) -> Bool {
+        engine.engine.mayRunTwice(clientId: clientId, server: server)
     }
 
     /// A local placeholder for a message being sent; `page` is the title of

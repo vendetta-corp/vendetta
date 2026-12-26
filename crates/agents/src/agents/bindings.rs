@@ -599,11 +599,22 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+vendetta_instance::instance_local! {
+    static WORKER: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+}
+
+/// How this worker is named among a coordinator's, which each mark says, as
+/// it runs the file; set once it serves.
+pub fn install(worker: fn() -> Option<String>) {
+    let _ = WORKER.set(worker);
+}
+
 /// `declared` for a `list_agents` or `list_history` entry, from one store read.
 pub fn mark(entries: &mut [Value]) {
     let Ok(store) = current() else {
         return;
     };
+    let worker = std::cell::LazyCell::new(|| WORKER.get().and_then(|worker| worker()));
     for entry in entries {
         let conversation = entry["conversation_key"]
             .as_str()
@@ -620,6 +631,9 @@ pub fn mark(entries: &mut [Value]) {
             entry["declared"] = json!({"folder": agent.folder, "id": agent.id, "paused": agent.paused,
                 "idle_stopped": agent.idle_stopped,
                 "failed": agent.failed.as_ref().map(|failed| &failed.reason)});
+            if let Some(worker) = &*worker {
+                entry["declared"]["worker"] = json!(worker);
+            }
         }
     }
 }

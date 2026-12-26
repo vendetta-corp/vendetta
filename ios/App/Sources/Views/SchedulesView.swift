@@ -312,6 +312,8 @@ struct ScheduleDetailView: View {
     }
 
     @State private var historyError: String?
+    /// Why runs are missing, a sentence for each worker that did not answer.
+    @State private var missing: [String] = []
     @State private var editing = false
     @State private var busy: String?
     @State private var confirm: Confirmation?
@@ -519,7 +521,11 @@ struct ScheduleDetailView: View {
     @ViewBuilder
     private var history: some View {
         if let runs {
-            if runs.isEmpty {
+            ForEach(missing, id: \.self) { said in
+                Text(said).secondFont().foregroundStyle(Quiet.muted).padding(.vertical, 10)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if runs.isEmpty && missing.isEmpty {
                 Text("No runs yet.").secondFont().foregroundStyle(Quiet.muted).padding(.vertical, 10)
             }
             ForEach(runs) { run in
@@ -616,6 +622,7 @@ struct ScheduleDetailView: View {
             switch await model.request("schedule", "history", ["id": .string(id)]) {
             case .done(let value):
                 runs = ScheduleRun.list(value)
+                missing = ScheduleRun.missing(value)
                 historyError = nil
             case .failed(let message), .uncertain(let message):
                 historyError = message

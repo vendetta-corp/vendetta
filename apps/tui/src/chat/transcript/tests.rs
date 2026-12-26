@@ -5,6 +5,7 @@ use crate::chat::markdown::tests::text;
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_app_wire::{FieldStyle, ToolField};
 use vendetta_kit::chat::{self, Chat};
 
 const NOW: i64 = 1_700_000_600_000;
@@ -1011,7 +1012,7 @@ fn expanded_tool_row_renders_loading_status_input_output_truncated_and_unavailab
             key: "kb2".to_owned(),
             name: "Bash".to_owned(),
             status: ToolStatus::Running,
-            input: "cargo test -p vendetta-tui".to_owned(),
+            input: command("cargo test -p vendetta-tui"),
             input_truncated: false,
             output: None,
             output_truncated: false,
@@ -1043,7 +1044,7 @@ fn expanded_tool_row_renders_loading_status_input_output_truncated_and_unavailab
             key: "kb2".to_owned(),
             name: "Bash".to_owned(),
             status: ToolStatus::Ok,
-            input: "cargo test".to_owned(),
+            input: command("cargo test"),
             input_truncated: true,
             output: Some("test result: ok. 12 passed".to_owned()),
             output_truncated: true,
@@ -1087,7 +1088,7 @@ fn expanded_tool_row_renders_loading_status_input_output_truncated_and_unavailab
             key: "kb2".to_owned(),
             name: "Bash".to_owned(),
             status: ToolStatus::Failed,
-            input: "cargo test".to_owned(),
+            input: command("cargo test"),
             input_truncated: false,
             output: Some("error: failed".to_owned()),
             output_truncated: false,
@@ -1146,4 +1147,15 @@ fn falls_back_to_text_and_edits_when_parts_is_empty() {
         rendered.iter().any(|l| l.contains("▸ src/parse.rs")),
         "{rendered:#?}"
     );
+}
+
+/// A call's input of one command, as the server gives it.
+fn command(text: &str) -> Vec<ToolField> {
+    vec![ToolField {
+        label: "command".to_owned(),
+        text: text.to_owned(),
+        style: FieldStyle::Code,
+        short: false,
+        depth: 0,
+    }]
 }

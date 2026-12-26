@@ -127,6 +127,8 @@ pub struct Message {
     pub(super) final_reference: Option<vendetta_protocol::FinalReference>,
     #[serde(default)]
     pub(super) schedule_run: Option<String>,
+    #[serde(default)]
+    pub(super) record: Option<vendetta_protocol::relayed::Record>,
 }
 
 #[derive(Deserialize)]
@@ -218,13 +220,24 @@ pub struct RenameIntent {
     pub(crate) name: Option<String>,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
     pub(super) message_id: String,
     pub(super) chunks: usize,
     pub(super) total_chunks: usize,
+    /// Of the chunks sent, without those of the task list the Master's chat adds.
     pub(super) fingerprint: String,
+    /// How many of the chunks sent are of that task list.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) listed: usize,
+    /// Of that whole task list, which may change before a reply cut part-way goes on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) footer: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -394,6 +407,14 @@ pub struct Topic {
     /// still this topic's (`topics.rs`, `fleet_form`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worker: Option<String>,
+    /// The process keys its conversation was listed by before it had a
+    /// session, as the worker last gave them: links made then open this chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) process_key_spent: bool,
     #[serde(default)]
     pub(super) closing: bool,
     pub(super) state: Option<AgentState>,

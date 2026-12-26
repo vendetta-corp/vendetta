@@ -56,6 +56,9 @@ pub(super) struct Idle {
 /// stop is guarded by the worker's own fresh inspection either way.
 const IDLE_RECHECK: Duration = Duration::from_secs(60);
 
+/// The early keys of each conversation that has some.
+pub(super) type EarlyKeys = HashMap<String, Vec<String>>;
+
 /// What the router reads from `list_history`.
 pub(super) struct History {
     /// Names the owner gave conversations, by conversation key.
@@ -85,6 +88,12 @@ pub(super) struct History {
     masters: HashSet<String>,
     /// Every conversation it lists.
     listed: HashSet<String>,
+    /// When each conversation last did something.
+    pub(super) updated: Arc<HashMap<String, i64>>,
+    /// The early keys of each conversation that has some.
+    early: Arc<EarlyKeys>,
+    /// The process keys that name no conversation, or not their entry's.
+    spent: Arc<HashSet<String>>,
 }
 
 impl Observed {
@@ -200,6 +209,7 @@ impl Router {
                 | Event::UiCall { .. }
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
+                | Event::HostCallEnded { .. }
                 | Event::FocusMaster { .. }
                 | Event::AgentStarted(_)
                 | Event::AgentExited(_)
@@ -221,6 +231,12 @@ impl Router {
             return Ok(agents);
         }
         self.discover()
+    }
+
+    /// When each conversation last did something, while events keep the history current.
+    pub(super) fn history_updated(&mut self) -> Option<Arc<HashMap<String, i64>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.updated.clone())
     }
 
     /// The name the owner gave a conversation, if any.
@@ -288,6 +304,14 @@ impl Router {
             })
             .collect(),
         )
+    }
+
+    /// The early keys the history gives, by conversation, and the process
+    /// keys it says are spent; none while it cannot be read.
+    pub(super) fn history_early(&mut self) -> (Arc<EarlyKeys>, Arc<HashSet<String>>) {
+        self.history()
+            .map(|history| (history.early.clone(), history.spent.clone()))
+            .unwrap_or_default()
     }
 
     /// History read once per history change (on every call without events).
@@ -371,6 +395,29 @@ impl Router {
                     .filter_map(key)
                     .collect(),
                 listed: entries.iter().filter_map(key).collect(),
+                updated: Arc::new(entries.iter().fold(HashMap::new(), |mut updated, entry| {
+                    if let Some((key, at)) = key(entry).zip(entry["updated_ms"].as_i64()) {
+                        let last = updated.entry(key).or_insert(at);
+                        *last = at.max(*last);
+                    }
+                    updated
+                })),
+                early: Arc::new(
+                    entries
+                        .iter()
+                        .filter_map(|entry| {
+                            let early = serde_json::from_value(entry.get("early_keys")?.clone());
+                            Some((key(entry)?, early.ok()?))
+                        })
+                        .collect(),
+                ),
+                spent: Arc::new(
+                    entries
+                        .iter()
+                        .filter(|entry| entry["process_key_spent"] == true)
+                        .filter_map(|entry| Some(entry["process_key"].as_str()?.to_owned()))
+                        .collect(),
+                ),
             });
         }
         self.observed.history.as_ref()

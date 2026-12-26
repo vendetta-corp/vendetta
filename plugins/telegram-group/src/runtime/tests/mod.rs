@@ -1258,6 +1258,8 @@ fn outbound_queue_retries_429_without_losing_tail_chunks_and_drops_uncertain() {
 
 fn sample_history_entry() -> Value {
     serde_json::to_value(HistoryListing {
+        early_keys: Vec::new(),
+        process_key_spent: false,
         entry: vendetta_protocol::history::Entry {
             boot: "b".into(),
             server: String::new(),

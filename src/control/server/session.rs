@@ -6,7 +6,7 @@ use super::connection::{Shared, Writer};
 use super::dispatch;
 use super::hub::{
     EVENTS_BEFORE_ANSWER, Hub, agent_key, alert, cancel_alert, dictation_state, hold_alerts,
-    live_end, live_set, report_dictation, report_health, report_shown, set_actions,
+    live_end, live_set, prompts, report_dictation, report_health, report_shown, set_actions,
     subscribe_events,
 };
 use super::{CONNECTIONS, UnderWay};
@@ -17,11 +17,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     ops::ControlFlow,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use vendetta_agents::agents::owner::Refusal;
 use vendetta_base::conduit::{Reply, respond, respond_raw};
+use vendetta_base::peer::while_connected;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, WORKER_STARTING, rpc::plugins as rpc_plugins,
 };
@@ -181,6 +185,10 @@ impl Session {
         } else {
             (method, params, None)
         };
+        if let Err(error) = super::auth::refuse_linked(control, &method) {
+            respond(writer, &mut *reply_buf, id, Err(error))?;
+            return Ok(());
+        }
         crate::control::load::count(crate::control::load::Count::Served(
             crate::control::load::served(&method),
             caller,
@@ -218,12 +226,18 @@ impl Session {
             method if vendetta_people::people::sandboxes::secrets::forwards(method) => {
                 (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
-                    vendetta_people::people::sandboxes::secrets::forward(
-                        method,
-                        params,
-                        &caller,
-                        |call| hub.lock().unwrap().publish(&Event::HostCall { call }),
-                    )
+                    let peer = writer.peer()?;
+                    // The caller's end alone: a stop ends it by `host_calls::close`.
+                    let never = AtomicBool::new(false);
+                    while_connected(&peer, &never, |gone| {
+                        vendetta_people::people::sandboxes::secrets::forward(
+                            method,
+                            params,
+                            &caller,
+                            gone,
+                            |event| hub.lock().unwrap().publish(event),
+                        )
+                    })
                 })()
             }
             // A subscriber (or a supervised plugin / process holding an
@@ -292,7 +306,14 @@ impl Session {
                     })(),
                     "alert" => alert(hub, &mut *control, peer, params),
                     "agent_key" => agent_key(&mut *control, params),
-                    "cancel_alert" => cancel_alert(hub, params),
+                    "cancel_alert" => (|| {
+                        // Over the coordinator's link, one of this worker's own.
+                        let elsewhere = match coordinator {
+                            true => None,
+                            false => crate::worker::fleet::cancel_alert(control, &params)?,
+                        };
+                        elsewhere.map_or_else(|| cancel_alert(hub, params), Ok)
+                    })(),
                     "alerts" => (|| -> Result<Value> {
                         let _: vendetta_protocol::rpc::alerts::ListAlerts = arguments(params)?;
                         let local = serde_json::to_value(vendetta_protocol::rpc::alerts::Alerts {
@@ -347,20 +368,12 @@ impl Session {
                     })(),
                     "prompts" => (|| -> Result<Value> {
                         let args: rpc_plugins::ListPrompts = arguments(params)?;
-                        let prompts = hub.lock().unwrap().prompts.clone();
-                        let conversation = args.conversation_key.as_deref();
-                        let mut listed = match conversation {
-                            Some(key) => prompts.lock().unwrap().list_for(key),
-                            None => prompts.lock().unwrap().list(),
-                        };
-                        listed.extend(
-                            vendetta_people::people::sandboxes::route::sandbox_prompts()
-                                .into_iter()
-                                .filter(|prompt| {
-                                    conversation.is_none_or(|key| prompt.conversation_key == key)
-                                }),
-                        );
-                        answer(rpc_plugins::Prompts { prompts: listed })
+                        // The coordinator's link asks for this worker's own alone.
+                        answer(if coordinator {
+                            prompts(hub, &args)
+                        } else {
+                            crate::worker::fleet::prompts(args, |args| prompts(hub, args))?
+                        })
                     })(),
                     // Any caller: it says only where the caller itself shows.
                     "chooser_shown" => (|| {

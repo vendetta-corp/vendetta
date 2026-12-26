@@ -278,6 +278,7 @@ fn serve_control(
 
 mod agents;
 mod handle;
+mod histories;
 mod live_activity;
 mod media_link;
 mod page_state;
@@ -293,3 +294,4 @@ mod starting;
 mod transport;
 mod unreadable;
 mod voice_call;
+mod waiting;

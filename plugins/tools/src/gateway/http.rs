@@ -4,7 +4,7 @@
 //! bearer token (`oauth`). Lines are JSON-RPC messages; the definition, the
 //! references' values and the token never cross the socket.
 use super::{
-    oauth::{SignIn, Tokens},
+    oauth::{self, Tokens},
     upstream::Server,
     vault::{Vault, VaultError},
 };
@@ -29,17 +29,29 @@ pub const CALLER_HEADER: &str = vendetta_library::mcp::CALLER_HEADER;
 /// taken off before the message goes on.
 pub const CALLER_FIELD: &str = "vendetta/caller";
 
-/// How a connection to a server went, for the admin's picker.
+/// How a connection to a server went, for `mcp list`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Started,
     /// It would not start; the cause is in this plugin's log.
     Failed,
-    /// It asks for a sign-in the owner hasn't made, or that could not be
-    /// renewed: `vendetta mcp login NAME`.
+    /// It asks for a sign-in the owner hasn't made, or that ran out:
+    /// `vendetta mcp login NAME`.
     SignIn,
+    /// It refused the secret it was given: the sign-in's, a header's or the URL's.
+    Refused,
     /// A header's reference waits for the owner: `vendetta secret confirm`.
     Confirm,
+}
+
+impl From<oauth::SignIn> for Outcome {
+    fn from(why: oauth::SignIn) -> Self {
+        match why {
+            oauth::SignIn::Missing => Self::SignIn,
+            oauth::SignIn::Refused => Self::Refused,
+            oauth::SignIn::Failed => Self::Failed,
+        }
+    }
 }
 
 /// Tells the target only that the server would not start: its bridge answers
@@ -83,10 +95,13 @@ struct Session {
     /// The owner signed in to the server (`mcp login`) and its headers carry
     /// no `Authorization` of their own.
     oauth: bool,
+    /// Its headers or its URL carry a secret of the owner's.
+    keyed: bool,
     /// The admin's access token sent now: never logged or sent back.
     bearer: Mutex<Option<String>>,
-    /// Set once the sign-in failed: the connection ends with it.
-    signed_out: std::sync::atomic::AtomicBool,
+    /// Set once the server can't be used with what it is given: the
+    /// connection ends with it.
+    ended: Mutex<Option<Outcome>>,
     id: Mutex<Option<String>>,
     version: Mutex<Option<String>>,
     client: Mutex<UnixStream>,
@@ -121,24 +136,18 @@ impl Session {
         ));
     }
 
-    /// The sign-in can't be used: the target hears only that the server
-    /// would not start, and the connection ends, so its bridge tries again.
-    /// Not logged: the picker says it, and a failed renewal is logged once.
-    fn sign_in_failed(&self) {
-        if !self
-            .signed_out
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
+    /// The sign-in or the headers can't be used: the target hears only that
+    /// the server would not start, and the connection ends, so its bridge
+    /// tries again. Not logged: `mcp list` says it, and a failed renewal is
+    /// logged once.
+    fn end(&self, why: Outcome) {
         {
-            let client = self.client.lock().unwrap();
-            start_failed(&client, &self.name);
-            let _ = client.shutdown(std::net::Shutdown::Both);
+            let mut ended = self.ended.lock().unwrap();
+            if ended.is_some() {
+                return;
+            }
+            *ended = Some(why);
         }
-    }
-
-    /// The server refused the headers it was given: the target hears that it
-    /// would not start, and the connection ends, as [`Self::sign_in_failed`]
-    /// does, with nothing to sign in to.
-    fn refused(&self) {
         let client = self.client.lock().unwrap();
         start_failed(&client, &self.name);
         let _ = client.shutdown(std::net::Shutdown::Both);
@@ -146,7 +155,7 @@ impl Session {
 
     /// The owner's token at the start, when they signed in: a stale one
     /// renewed now. Err when that sign-in can't be used.
-    fn sign_in(&self) -> Result<(), SignIn> {
+    fn sign_in(&self) -> Result<(), oauth::SignIn> {
         if !self.oauth {
             return Ok(());
         }
@@ -155,19 +164,23 @@ impl Session {
         Ok(())
     }
 
-    /// After a 401: a renewed token to try once more with, if there is one.
-    fn renewed(&self) -> bool {
+    /// After a 401: a renewed token to try once more with, or how the
+    /// connection ends with none.
+    fn renewed(&self) -> Result<(), Outcome> {
         if !self.oauth {
-            return false;
+            // With no secret sent there was none to refuse: it asks for a sign-in.
+            return Err(if self.keyed {
+                Outcome::Refused
+            } else {
+                Outcome::SignIn
+            });
         }
         let refused = self.bearer.lock().unwrap().clone();
-        match self.tokens.token(&self.name, &self.url, refused.as_deref()) {
-            Ok(token) => {
-                *self.bearer.lock().unwrap() = Some(token);
-                true
-            }
-            Err(_) => false,
-        }
+        let token = self
+            .tokens
+            .token(&self.name, &self.url, refused.as_deref())?;
+        *self.bearer.lock().unwrap() = Some(token);
+        Ok(())
     }
 
     fn post(&self, body: &[u8], id: &Value, caller: Option<&str>) -> Result<u16> {
@@ -175,19 +188,17 @@ impl Session {
         if status != 401 {
             return Ok(status);
         }
-        if self.renewed() {
-            let status = self.post_once(body, id, caller)?;
-            if status != 401 {
-                return Ok(status);
+        let why = match self.renewed() {
+            Ok(()) => {
+                let status = self.post_once(body, id, caller)?;
+                if status != 401 {
+                    return Ok(status);
+                }
+                Outcome::Refused
             }
-        }
-        // Only a sign-in can be out of date; a server of fixed headers that
-        // refuses them ends the session the same way, but as a failed start.
-        if self.oauth {
-            self.sign_in_failed();
-        } else {
-            self.refused();
-        }
+            Err(why) => why,
+        };
+        self.end(why);
         Ok(401)
     }
 
@@ -381,6 +392,11 @@ pub fn serve(
         && !headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+    let keyed = vendetta_library::mcp::url_keyed(&server.url)
+        || server
+            .headers
+            .iter()
+            .any(|(_, value)| !vendetta_library::mcp::references_in(value).is_empty());
     let session = Arc::new(Session {
         name: server.name.clone(),
         url: server.url.clone(),
@@ -389,21 +405,23 @@ pub fn serve(
         headers,
         tokens: tokens.clone(),
         oauth,
+        keyed,
         bearer: Mutex::new(None),
-        signed_out: std::sync::atomic::AtomicBool::new(false),
+        ended: Mutex::new(None),
         id: Mutex::new(None),
         version: Mutex::new(None),
         client: Mutex::new(stream.try_clone()?),
         takes_caller: takes_caller(server),
     });
-    if session.sign_in().is_err() {
-        session.sign_in_failed();
-        started(Outcome::SignIn);
+    if let Err(why) = session.sign_in() {
+        started(why.into());
+        session.end(why.into());
         return Ok(());
     }
     let result = relay_http(&session, stream, started);
-    if session.signed_out.load(std::sync::atomic::Ordering::SeqCst) {
-        started(Outcome::SignIn);
+    let ended = *session.ended.lock().unwrap();
+    if let Some(why) = ended {
+        started(why);
     }
     result
 }
@@ -435,7 +453,8 @@ fn relay_http(session: &Arc<Session>, stream: UnixStream, started: &dyn Fn(Outco
         if message["method"] == "initialize" {
             match session.post(&body, &id, None) {
                 Ok(status) if (200..300).contains(&status) => started(Outcome::Started),
-                Ok(401) if session.oauth => started(Outcome::SignIn),
+                // `post` ended the connection, and `serve` says why.
+                Ok(401) => {}
                 Ok(_) => started(Outcome::Failed),
                 Err(failure) => {
                     started(Outcome::Failed);
@@ -723,10 +742,10 @@ mod failure_tests {
         assert_eq!(*outcomes.lock().unwrap(), vec![Outcome::Failed]);
     }
 
-    /// A 401 from a server the owner never signed in to is a failed start,
-    /// not a sign-in to renew.
+    /// A 401 from a server sent no secret asks for a sign-in; one sent a
+    /// secret, in a header or its URL, refused it.
     #[test]
-    fn a_refusal_from_a_server_with_fixed_headers_is_a_failed_start() {
+    fn a_401_asks_for_a_sign_in_or_refuses_the_secret_sent() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -748,31 +767,47 @@ mod failure_tests {
                 );
             }
         });
-        let server = Server {
-            name: "fixed".into(),
-            url: format!("http://127.0.0.1:{port}/mcp"),
-            headers: Vec::new(),
-            oauth: false,
-            caller: false,
-            hash: String::new(),
-        };
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
-        let heard = outcomes.clone();
-        let vault: Arc<Fake> = Arc::default();
-        let tokens = Arc::new(Tokens::new(vault.clone(), "local://MCP"));
-        let serving = std::thread::spawn(move || {
-            serve(theirs, &server, &*vault, &tokens, &|outcome| {
-                heard.lock().unwrap().push(outcome)
-            })
-        });
-        (&ours)
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
-            .unwrap();
-        let mut line = String::new();
-        std::io::BufReader::new(&ours).read_line(&mut line).unwrap();
-        ours.shutdown(std::net::Shutdown::Both).unwrap();
-        let _ = serving.join();
-        assert_eq!(*outcomes.lock().unwrap(), vec![Outcome::Failed]);
+        let plain = ("Accept", "text/event-stream");
+        let secret = ("Authorization", "Bearer {local://MCP/fixed/key}");
+        for (header, query, outcome) in [
+            (plain, "", Outcome::SignIn),
+            (secret, "", Outcome::Refused),
+            (plain, "?api_key=hunter2", Outcome::Refused),
+        ] {
+            let server = Server {
+                name: "fixed".into(),
+                url: format!("http://127.0.0.1:{port}/mcp{query}"),
+                headers: vec![(header.0.into(), header.1.into())],
+                oauth: false,
+                caller: false,
+                hash: String::new(),
+            };
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
+            let heard = outcomes.clone();
+            let vault: Arc<Fake> = Arc::default();
+            vault.put("local://MCP/fixed/key", "x");
+            let tokens = Arc::new(Tokens::new(vault.clone(), "local://MCP"));
+            let serving = std::thread::spawn(move || {
+                serve(theirs, &server, &*vault, &tokens, &|outcome| {
+                    heard.lock().unwrap().push(outcome)
+                })
+            });
+            (&ours)
+                .write_all(
+                    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+                )
+                .unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&ours).read_line(&mut line).unwrap();
+            // The serving end closed it: macOS then refuses a shutdown here.
+            let _ = ours.shutdown(std::net::Shutdown::Both);
+            let _ = serving.join();
+            assert_eq!(
+                *outcomes.lock().unwrap(),
+                vec![outcome],
+                "{header:?} {query}"
+            );
+        }
     }
 }

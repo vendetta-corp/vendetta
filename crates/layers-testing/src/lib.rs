@@ -148,6 +148,12 @@ impl Plugin for Strict {
     fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
         fixture::Fixture.session_roots(home)
     }
+    fn process_session_roots(&self, environment: &[String]) -> Option<Vec<std::path::PathBuf>> {
+        environment.iter().find_map(|assignment| {
+            let folder = assignment.strip_prefix("FIXTURE_AGENT_DIR=")?;
+            Some(vec![std::path::Path::new(folder).join("sessions")])
+        })
+    }
     fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
         fixture::Fixture.session_layout(id)
     }

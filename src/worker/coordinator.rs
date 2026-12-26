@@ -111,8 +111,9 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
 const WORKERS_FILE: &str = "workers.json";
 
 vendetta_instance::instance_local! {
-    /// The coordinator said its workers changed: asked again in the next pass.
-    static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// When the coordinator's workers are asked again: at once as it says they
+    /// changed, or a while after it did not answer.
+    static WANT_WORKERS: std::sync::Mutex<Option<Instant>> = const { std::sync::Mutex::new(None) };
 }
 
 vendetta_instance::instance_local! {
@@ -135,9 +136,51 @@ impl Drop for OneAtATime {
     }
 }
 
+/// Settles the runs this worker made, each minute, on a thread of its own:
+/// one whose worker is gone is removed.
+fn tidy_runs() {
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    }
+    vendetta_instance::instance_local! {
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    }
+    let every = vendetta_protocol::timer("RUN_TIDY", Duration::from_secs(60));
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|at| at.elapsed() < every) {
+        return;
+    }
+    let Some(running) = OneAtATime::start(RUNNING.instance_value()) else {
+        return;
+    };
+    *last = Some(Instant::now());
+    let _ = vendetta_instance::Builder::new()
+        .name("runs".into())
+        .spawn(move || {
+            let _running = running;
+            if let Err(error) = vendetta_people::hosts::runs::tidy() {
+                eprintln!("Hosts: looking after the runs made here: {error:#}");
+            }
+        });
+}
+
 /// The coordinator's `workers` event: its list is asked again.
 pub(crate) fn want_workers() {
-    WANT_WORKERS.store(true, std::sync::atomic::Ordering::Release);
+    *WANT_WORKERS.lock().unwrap() = Some(Instant::now());
+}
+
+/// How soon a coordinator that did not answer is asked for its workers again,
+/// while this link is up: a relink asks at once.
+const WORKERS_AGAIN: Duration = Duration::from_secs(15);
+
+/// The coordinator did not answer with its workers: asked again in a while,
+/// or at once as it says they changed.
+fn want_workers_again() {
+    let again = vendetta_protocol::timer("WORKERS_AGAIN", WORKERS_AGAIN);
+    WANT_WORKERS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(|| Instant::now() + again);
 }
 
 /// How soon another worker that did not answer is asked for its notes again.
@@ -155,6 +198,15 @@ pub(crate) fn want_notes() {
         .lock()
         .unwrap()
         .get_or_insert_with(|| Instant::now() + again);
+}
+
+/// Whether a failed ask of the coordinator's workers waits to go again.
+#[cfg(test)]
+pub(crate) fn workers_asked_again() -> bool {
+    WANT_WORKERS
+        .lock()
+        .unwrap()
+        .is_some_and(|at| at > Instant::now())
 }
 
 /// What the coordinator last said of its workers, kept in `directory`.
@@ -196,10 +248,19 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                     )
                 })
                 .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            let known = workers().workers;
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
-                Ok(true) => (hooks.deliver)(&Event::Workers),
+                Ok(true) => {
+                    (hooks.deliver)(&Event::Workers);
+                    if known.iter().any(|worker| !enrolled_with(&worker.id)) {
+                        crate::worker::fleet::left(&hooks);
+                    }
+                }
                 Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: its workers: {error:#}"),
+                Err(error) => {
+                    eprintln!("Coordinator link: its workers: {error:#}");
+                    want_workers_again();
+                }
             }
         });
 }
@@ -225,6 +286,11 @@ pub fn workers() -> ListWorkersReply {
         }
     }
     told
+}
+
+/// Whether worker `id` is one of the coordinator's, as it last said.
+pub(crate) fn enrolled_with(id: &str) -> bool {
+    workers().workers.iter().any(|worker| worker.id == id)
 }
 
 /// `worker_set_icon` on a worker: passed to the coordinator, which keeps it.
@@ -643,7 +709,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     crate::worker::fleet::retell_deleted();
     vendetta_projects::projects::registry::want_sync();
     ask_app(&link, hooks);
-    WANT_WORKERS.store(false, std::sync::atomic::Ordering::Release);
+    *WANT_WORKERS.lock().unwrap() = None;
     ask_workers(&link, hooks);
     up();
     if resumable {
@@ -760,7 +826,12 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             }
             projects_sync(&link);
             super::shared_settings::retry();
-            if WANT_WORKERS.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            let workers_due = WANT_WORKERS
+                .lock()
+                .unwrap()
+                .take_if(|at| *at <= Instant::now())
+                .is_some();
+            if workers_due {
                 ask_workers(&link, hooks);
             }
             let notes_due = WANT_NOTES
@@ -819,6 +890,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 sync_claims();
                 super::proxies::sync();
                 crate::tools::pipe::sync();
+                tidy_runs();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }

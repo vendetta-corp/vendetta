@@ -628,6 +628,15 @@ pub struct HistoryEntry {
     pub files: Vec<std::path::PathBuf>,
 }
 
+/// Earlier messages of a chat than an app holds, asked for by page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryPage {
+    pub id: u64,
+    pub destination: Destination,
+    /// Those up to this time.
+    pub before_ms: i64,
+}
+
 /// Who sent a prompt in the owner's place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptOrigin {
@@ -694,6 +703,12 @@ pub fn project_title(agent: &crate::router::Agent) -> &str {
 pub struct Chat {
     pub destination: Destination,
     pub conversation_key: String,
+    /// The process keys the conversation was listed by before it had a
+    /// session: links made then open it.
+    pub early_keys: Vec<String>,
+    /// Its process key named another conversation first: links by it don't
+    /// open this one.
+    pub process_key_spent: bool,
     /// The worker's muted flag for its agent: messages into the chat notify
     /// no one, but for the agent's alerts.
     pub muted: bool,
@@ -942,7 +957,8 @@ pub trait Transport: Send {
         anyhow::bail!("Rejection reasons are not supported by this transport")
     }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
-    /// it with `None`; false when the transport shows none. Best effort, never replayed.
+    /// it with `None`; false when the transport shows none, and for `None` on
+    /// a message it shows as settled. Best effort, never replayed.
     fn input_delivery(
         &mut self,
         _destination: &Destination,
@@ -1096,6 +1112,11 @@ pub trait Transport: Send {
         anyhow::bail!("Native status presentation is not supported by this transport")
     }
     fn delete_topic(&mut self, destination: &Destination) -> Result<()>;
+    /// The newest message the chat at `destination` is known to hold, by an ID
+    /// that grows with time; none where the platform does not keep one.
+    fn chat_activity(&self, _destination: &Destination) -> Option<u64> {
+        None
+    }
     /// The router's bound agent chats, after each change: the conversation
     /// each shows, whether its agent is muted, and whether it is kept from
     /// auto-delete or when that deletes it.
@@ -1357,12 +1378,67 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
-    /// A chat's history could not be read (`failed`), or was read: the app
+    /// The newest prompts of a chat whose history shows, as its agent takes them. Whether the
+    /// chat showed the oldest of them before: none between is missing.
+    fn show_prompts(
+        &mut self,
+        destination: &Destination,
+        entries: &[HistoryEntry],
+    ) -> Result<bool> {
+        self.show_history(destination, entries)?;
+        Ok(true)
+    }
+    /// The transcript record the reply sent next was read from, or none.
+    fn set_record(&mut self, _record: Option<vendetta_protocol::relayed::Record>) {}
+    /// A chat's history could not be read (`failed`), or it has none to read: the app
     /// says so in the chat and offers Retry.
     fn history_failed(&mut self, _destination: &Destination, _failed: bool) {}
+    /// A chat's history was read and shows.
+    fn history_read(&mut self, _destination: &Destination) {}
+    /// Whether a chat's transcript goes back further than the history shown next.
+    fn history_goes_on(&mut self, _destination: &Destination, _goes_on: bool) {}
     /// The chats whose owner asked to read their history again now.
     fn take_history_retries(&mut self) -> Vec<Destination> {
         Vec::new()
+    }
+    /// A chat's history is being read.
+    fn history_reading(&mut self, _destination: &Destination) {}
+    /// Something may have been missed in a chat: its history is to be read again.
+    fn history_lacking(&mut self, _destination: &Destination) {}
+    /// Until when a chat shows everything, by its conversation's history entry (`updated_ms`),
+    /// as an earlier router left it; none for one whose history was not read.
+    fn holds_history(&self, _destination: &Destination) -> Option<i64> {
+        None
+    }
+    /// A chat shows everything until `ms`.
+    fn history_whole(&mut self, _destination: &Destination, _ms: i64) {}
+    /// What was recorded before then, a chat showed: no more is read back than from there.
+    fn history_since(&self, _destination: &Destination) -> Option<i64> {
+        None
+    }
+    /// The chats whose history is still to be read, once as a router starts: no other has any.
+    fn histories_waiting(&mut self, _waiting: &std::collections::HashSet<Destination>) {}
+    /// The chats still without their history that an app opened, the latest first.
+    fn opened_histories(&mut self) -> Vec<Destination> {
+        Vec::new()
+    }
+    /// The chats without their history, the last active first, and how many of them are to be
+    /// read soon: those with something the owner may have missed.
+    fn unread_histories(&self) -> (Vec<Destination>, usize) {
+        (Vec::new(), 0)
+    }
+    /// The pages of earlier messages an app waits for, each until `show_page` took it.
+    fn wanted_pages(&mut self) -> Vec<HistoryPage> {
+        Vec::new()
+    }
+    /// A wanted page's entries; none left when `goes_on` is false.
+    fn show_page(
+        &mut self,
+        _page: &HistoryPage,
+        _entries: &[HistoryEntry],
+        _goes_on: bool,
+    ) -> Result<()> {
+        Ok(())
     }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}

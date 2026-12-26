@@ -44,6 +44,13 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         vendetta_protocol::text_ok(&told.text, 64 * 1024),
         "A team update is 1 to 64 KiB of text"
     );
+    // A made host's words are not this worker's: a team update alone, quoted.
+    if !control.is_linked_owner() {
+        let host = told.host.context("team_update names the host it is from")?;
+        let text = vendetta_agents::agents::relay::from_host(&host, &told.manager, &told.text);
+        let refused = control.tell_team_update(&told.manager, &text);
+        return Ok(serde_json::to_value(Told { refused })?);
+    }
     let own = Own::named(&told.name)
         .with_context(|| format!("Not a prompt of the worker's: {}", told.name))?;
     let refused = control.tell(
@@ -392,7 +399,9 @@ pub(crate) fn list_order_of(
 
 fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: DeleteAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(control.delete_agent(&args.agent)?)?)
+    Ok(serde_json::to_value(
+        control.delete_agent(&args.agent, args.exited)?,
+    )?)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

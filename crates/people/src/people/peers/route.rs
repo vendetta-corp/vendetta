@@ -48,6 +48,9 @@ pub type Handles = crate::people::remote::Handles<Target>;
 /// How a person's worker's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
     key: peer_key,
+    // A person's prompts are theirs: `prompts` lists none of them here.
+    prompt: |_, id| id.to_owned(),
+    prompt_of: |_| None,
     marker: "peer",
     removed: &["image_refs", "local_root", "cwd", "share", "shares"],
     emptied: &[],
@@ -910,6 +913,7 @@ mod tests {
         let mut value = json!({"conversation_key": mine, "managers": ["not a key"],
             "cwd": "/home/georgi/x", "image_refs": ["/x.png"],
             "members": [mine, "junk"],
+            "early_keys": [mine, "junk"],
             "final_reference": {"record_id": "r", "digest": "d", "inode": 1, "sandbox": "groceries"}});
         wrap("georgi", &mut value);
         assert_eq!(
@@ -920,6 +924,7 @@ mod tests {
         assert!(value.get("cwd").is_none());
         assert!(value.get("image_refs").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);
+        assert_eq!(value["early_keys"], json!([value["conversation_key"]]));
         assert_eq!(value["final_reference"]["peer"], "georgi");
     }
 

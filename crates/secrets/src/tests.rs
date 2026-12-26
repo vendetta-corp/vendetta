@@ -10,7 +10,9 @@ pub(crate) const VALUE: &str = "fixture-value-0123";
 pub(crate) struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
-    reveal: usize,
+    pub(crate) reveal: usize,
+    /// What each reveal told its provider of the call.
+    pub(crate) told: Vec<Context>,
     /// Each save's vault id and title.
     pub(crate) saved: Vec<(String, String)>,
 }
@@ -160,14 +162,19 @@ impl Providers for Fixture {
         &self,
         _: &str,
         _: &RevealArgs,
-        _: &super::Asker,
+        asker: &super::Asker,
         _: &AtomicBool,
     ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
             // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
             std::thread::sleep(Duration::from_millis(100));
         }
-        self.calls.lock().unwrap().reveal += 1;
+        if *self.state.lock().unwrap() == ProviderState::Locked {
+            return Err(error(ErrorCode::Locked, ""));
+        }
+        let mut calls = self.calls.lock().unwrap();
+        calls.reveal += 1;
+        calls.told.push(asker.context.clone());
         Ok(SecretValue::new(VALUE.into()))
     }
     fn urls(
@@ -230,7 +237,7 @@ pub(crate) struct Setup {
     /// The schemes the admin's provider serves.
     pub(crate) admin: Arc<Mutex<Vec<String>>>,
     pub(crate) config: Arc<Mutex<String>>,
-    alerts: Arc<Mutex<Vec<String>>>,
+    pub(crate) alerts: Arc<Mutex<Vec<String>>>,
     pub(crate) notices: Arc<Mutex<Vec<(String, String)>>>,
     pub(crate) dir: tempfile::TempDir,
 }
@@ -316,6 +323,7 @@ pub(crate) fn agent(key: &str) -> AgentRef {
         project: Some("vendetta".into()),
         sandbox: None,
         person: None,
+        worker: None,
     }
 }
 
@@ -506,12 +514,7 @@ fn a_request_waits_for_the_owner_and_a_session_grant_covers_the_next() {
         )
         .unwrap();
     assert_eq!(values[0].value.expose(), VALUE);
-    assert_eq!(
-        granted,
-        GrantedBy::Grant {
-            grant: grant.clone()
-        }
-    );
+    assert_eq!(granted, GrantedBy::grant(&grant));
     let grants = setup.secrets.grants(&Who::Owner).unwrap();
     let end = grants[0].expires_ms.unwrap();
     assert!(end > now_ms() && end <= now_ms() + SESSION_MS);
@@ -935,7 +938,7 @@ fn a_grant_that_runs_out_is_audited() {
     assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
     let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
     assert_eq!(entries[0].action, AuditAction::Expire);
-    assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
+    assert_eq!(entries[0].granted, Some(GrantedBy::grant(grant)));
     assert_eq!(entries[0].items[0].title, "GitHub PAT");
 }
 
@@ -1467,9 +1470,7 @@ fn deciding_an_expired_request_writes_nothing() {
         .unwrap()
         .request
         .unwrap();
-    let mut open = setup.secrets.requests.get(&id).unwrap();
-    open.request.expires_ms = 1;
-    setup.secrets.requests.add(open);
+    setup.secrets.requests.ends(&id, 1);
     assert!(
         setup
             .secrets

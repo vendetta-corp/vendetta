@@ -249,7 +249,9 @@ impl Router {
             if let Some((_, process)) = &mut update.album_target {
                 process.clone_from(&self.state.topics[index].process_key);
             }
-            self.dispatch_collected_input(&update)?;
+            let sent = self.dispatch_collected_input(&update);
+            self.settle_held(&key, &update);
+            sent?;
             // It waits again, as for the restored terminal: so does the rest.
             if self.held_prompts.contains_key(&key) {
                 for update in held.updates {

@@ -19,6 +19,17 @@ pub(crate) struct StartRecord {
     pub retry: bool,
     #[serde(default)]
     pub manager: bool,
+    /// What its place is made with first: the step it is on, of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// Where it goes, and the kind of the run made for it
+    /// ([`State::start_place`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<wire::RunKind>,
     /// The worker's `create_agent` arguments without the first message.
     pub choices: Value,
 }
@@ -31,6 +42,9 @@ pub(crate) struct LaunchRecord {
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_key: Option<String>,
+    /// Why the launch's receipt named no process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,6 +62,18 @@ pub(crate) struct LaunchRecord {
     /// under that manager's, muted, until bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_by: Option<String>,
+    /// The conversation the chat showed as this launch began: an earlier
+    /// launch's, which this one takes over from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+
+impl LaunchRecord {
+    /// Whether `bound`, the conversation the router shows in the chat, is this
+    /// launch's: any but the one it takes over from.
+    fn bound(&self, bound: Option<&String>) -> bool {
+        bound.is_some() && bound != self.replaces.as_ref()
+    }
 }
 
 /// A start's first message as the worker takes it, kept in memory only.
@@ -82,6 +108,10 @@ impl StartRecord {
             since_ms: self.since_ms,
             retry: self.retry,
             manager: self.manager,
+            step: self.step.clone(),
+            steps: self.steps.clone(),
+            place: self.place.clone(),
+            run: self.run.clone(),
         }
     }
 }
@@ -145,15 +175,91 @@ impl State {
                     start.since_ms = now;
                 }
                 start.phase = phase;
+                (start.step, start.steps) = (None, Vec::new());
                 start.reason = reason;
                 start.retry = retry && phase == wire::StartPhase::Failed;
             }
         })
     }
 
-    /// The agent is ready: the chat shows its own state from now on.
+    /// The conversation the router shows in a chat.
+    pub(crate) fn bound_conversation(&self, topic: &str) -> Option<String> {
+        self.conversation_keys.get(topic).cloned()
+    }
+
+    /// The job making its place first moved.
+    pub(crate) fn set_step(
+        &mut self,
+        topic: &str,
+        step: Option<String>,
+        steps: Vec<String>,
+    ) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                (start.step, start.steps) = (step, steps);
+            }
+        })
+    }
+
+    /// Where a launch goes by the worker's `answer`, and the kind of the run
+    /// it makes: another worker or a sandbox as the chats there name it, a run
+    /// once it has a name; nothing for this computer's own.
+    pub(crate) fn start_place(&self, answer: &Value) -> (Option<String>, Option<wire::RunKind>) {
+        let place = answer["place"].as_str().or(answer["sandbox"].as_str());
+        let run: Option<wire::RunKind> = serde_json::from_value(answer["run"].clone()).ok();
+        let place = place.filter(|place| *place != vendetta_protocol::rpc::projects::HOST);
+        let place = place.and_then(|place| match &run {
+            Some(run) => {
+                let name = place.rsplit('/').next().unwrap_or(place);
+                (name != run.kind).then(|| name.to_owned())
+            }
+            None if place.contains('/') || self.worker_names.iter().any(|name| name == place) => {
+                Some(place.to_owned())
+            }
+            // This worker's own sandbox.
+            None => Some(
+                match self.own_worker.as_ref().or(self.self_worker.as_ref()) {
+                    Some(own) => format!("{}/{place}", own.name),
+                    None => place.to_owned(),
+                },
+            ),
+        });
+        (place, run)
+    }
+
+    /// The worker placed the launch: a run being made has its name now.
+    pub(crate) fn set_start_place(&mut self, topic: &str, answer: &Value) -> Result<()> {
+        let (place, run) = self.start_place(answer);
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                (start.place, start.run) = (place, run);
+            }
+        })
+    }
+
+    /// Its place has this name: Retry asks for it.
+    pub(crate) fn set_place(&mut self, topic: &str, place: Value) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(start) = meta.start.as_mut() {
+                start.choices["place"] = place;
+            }
+        })
+    }
+
+    /// The agent is ready: the chat shows its own state from now on. One the
+    /// router bound while it started is done with its launch.
     pub(crate) fn end_start(&mut self, topic: &str) -> Result<()> {
-        self.update_topic(topic, |meta| meta.start = None)
+        let bound = self.bound_conversation(topic);
+        self.update_topic(topic, |meta| {
+            meta.start = None;
+            if meta
+                .launch
+                .as_ref()
+                .is_some_and(|launch| launch.bound(bound.as_ref()))
+            {
+                meta.launch = None;
+            }
+        })
     }
 
     pub(crate) fn set_launch(&mut self, topic: &str, launch: Option<LaunchRecord>) -> Result<()> {
@@ -207,6 +313,7 @@ impl State {
             launch: Some(launch),
             fleet_key: None,
             worker: None,
+            place: None,
             picture: None,
             unread: Vec::new(),
             master: false,
@@ -250,8 +357,10 @@ impl State {
                     .conversation_key
                     .as_deref()
                     .is_some_and(|key| key == agent.conversation_key);
+            // A bound chat takes no other agent for sharing its pane: only
+            // the launched process, as after a Retry.
             let by_pane = match (&launch.server_key, &launch.pane) {
-                (Some(server), Some(pane)) => {
+                (Some(server), Some(pane)) if !self.conversation_keys.contains_key(&meta.id) => {
                     agent.server_key.as_deref() == Some(server.as_str()) && agent.pane == *pane
                 }
                 _ => false,
@@ -277,13 +386,19 @@ impl State {
         }
     }
 
-    /// Chats the router bound: their launch has done its work.
-    pub(crate) fn launches_bound(&mut self, topics: &[String]) {
+    /// Chats the router bound: their launch has done its work, but one still
+    /// starting keeps it, for Retry to find what it began.
+    pub(crate) fn launches_bound(&mut self, chats: &[BoundChat]) {
         let mut changed = false;
-        for topic in topics {
-            if let Some(meta) = self.persisted.topics.get_mut(topic)
-                && meta.launch.take().is_some()
+        for chat in chats {
+            if let Some(meta) = self.persisted.topics.get_mut(&chat.topic)
+                && meta.start.is_none()
+                && meta
+                    .launch
+                    .as_ref()
+                    .is_some_and(|launch| launch.bound(Some(&chat.conversation_key)))
             {
+                meta.launch = None;
                 changed = true;
             }
         }
@@ -380,7 +495,7 @@ impl State {
         meta.pins.clear();
         self.save()?;
         self.forget_avatar(avatar.as_ref());
-        self.messages.remove(&Some(topic.to_owned()));
+        self.drop_messages(topic);
         self.queues.remove(topic);
         self.emit(json!({"type": "topic_deleted", "topic": topic}));
         Ok(())

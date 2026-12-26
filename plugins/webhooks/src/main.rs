@@ -25,9 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
-use vendetta_plugin_rt::{plugin_table, terminating};
+use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::rpc::schedules::TriggerSchedule;
-use vendetta_protocol_rt::{Client, Heartbeat};
+use vendetta_protocol_rt::{Heartbeat, Kept, control_socket};
 
 /// The largest request body; larger ones are refused unread.
 const MAX_BODY: usize = 64 * 1024;
@@ -455,10 +455,9 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
 /// Hands each queued run to the worker's scheduler on a connection of its own,
 /// one at a time. An answer that never came is reported, never retried.
 fn runs(queue: Receiver<Job>) -> Result<()> {
-    let client = Client::from_env("webhooks-runs")?;
+    let mut control = Kept::start(control_socket()?, "webhooks-runs", |_| Ok(()))?;
     let heartbeat = Heartbeat::new("Webhook runs", RUN_LIMIT + Duration::from_secs(60));
-    while !terminating() {
-        heartbeat.beat();
+    while control.running(&heartbeat)? {
         let job = match queue.recv_timeout(Duration::from_secs(1)) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -472,7 +471,15 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             run: job.run,
             data: job.data,
         };
-        match client.request_timeout(&trigger, RUN_LIMIT) {
+        // Not sent yet, it waits for the coordinator to reach a worker again.
+        let given_up = Instant::now() + RUN_LIMIT;
+        while control.client().closed() && Instant::now() < given_up {
+            if !control.running(&heartbeat)? {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        match control.client().request_timeout(&trigger, RUN_LIMIT) {
             Ok(value) => {
                 let status = value
                     .outcomes
@@ -485,7 +492,6 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             }
             Err(error) => eprintln!("{prefix}: refused: {error:#}"),
         }
-        ensure!(!client.closed(), "Control connection closed");
     }
     Ok(())
 }
@@ -500,7 +506,10 @@ fn run() -> Result<()> {
     let config = plugin_table::<Settings>(cli.config.as_deref(), "webhooks")?;
     let settings = config.settings.unwrap_or_default();
     validate(&settings)?;
-    let client = Client::from_env("webhooks")?;
+    let mut control = Kept::start(control_socket()?, "webhooks", |client| {
+        client.call("report_health", json!({"state": "running"}))?;
+        Ok(())
+    })?;
     let now = Instant::now();
     let hooks = hooks(&settings, now);
     let listener = TcpListener::bind(settings.listen)
@@ -520,7 +529,6 @@ fn run() -> Result<()> {
                 std::process::exit(1);
             }
         })?;
-    client.call("report_health", json!({"state": "running"}))?;
     eprintln!(
         "vendetta-webhooks: listening on {} for {} hooks",
         listener.local_addr()?,
@@ -528,7 +536,7 @@ fn run() -> Result<()> {
     );
     let active = Arc::new(AtomicUsize::new(0));
     let heartbeat = Heartbeat::new("Webhooks", Duration::from_secs(120));
-    while heartbeat.running(&client)? {
+    while control.running(&heartbeat)? {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {

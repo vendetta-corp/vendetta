@@ -376,19 +376,11 @@ impl Model {
             },
         );
         if !self.online() {
-            self.chat.fail_unconfirmed_except(&self.held());
-            self.toast = Some(("Offline. Not sent.".into(), true));
+            self.fail_unsent(&client_id, "Offline. Not sent.");
             return Some(client_id);
         }
         if uploads.is_empty() {
-            self.outbox.push(frame.clone());
-            self.unanswered.insert(
-                client_id.clone(),
-                Unanswered {
-                    frame,
-                    again: false,
-                },
-            );
+            self.write_send(client_id.clone(), frame);
         } else {
             for upload in &uploads {
                 self.outbox.push(upload.start());
@@ -397,6 +389,33 @@ impl Model {
                 .insert(client_id.clone(), Sending { frame, uploads });
         }
         Some(client_id)
+    }
+
+    /// Writes a send to the server now, the one that knows its ID.
+    fn write_send(&mut self, client_id: String, frame: Value) {
+        let server = self.server();
+        self.outbox.push(frame.clone());
+        self.chat.went_to(&client_id, server.as_deref());
+        self.unanswered.insert(
+            client_id,
+            Unanswered {
+                frame,
+                again: false,
+                server,
+            },
+        );
+    }
+
+    /// Fails a send that did not leave this device, saying why.
+    fn fail_unsent(&mut self, client_id: &str, why: &str) {
+        self.chat.fail_local(client_id, why);
+        self.toast = Some((why.to_owned(), true));
+    }
+
+    /// Whether Send again may run `message` twice: another server serves than
+    /// the one it went to, which never confirmed it.
+    pub(crate) fn may_run_twice(&self, message: &models::Message) -> bool {
+        message.may_run_twice(self.server().as_deref())
     }
 
     /// The sends still going: those written and unanswered, and those uploading.
@@ -446,14 +465,7 @@ impl Model {
             upload.complete = true;
             if sending.uploads.iter().all(|u| u.complete) {
                 let sending = self.sending.remove(&client_id).expect("found");
-                self.outbox.push(sending.frame.clone());
-                self.unanswered.insert(
-                    client_id,
-                    Unanswered {
-                        frame: sending.frame,
-                        again: false,
-                    },
-                );
+                self.write_send(client_id, sending.frame);
             }
             return Changed::default();
         }
@@ -491,10 +503,8 @@ impl Model {
 
     fn fail_sending(&mut self, client_id: &str, why: &str) -> Changed {
         self.sending.remove(client_id);
-        let held = self.held();
-        self.chat.fail_unconfirmed_except(&held);
+        self.fail_unsent(client_id, why);
         self.settled(client_id);
-        self.toast = Some((why.to_owned(), true));
         Changed {
             open: true,
             ..Changed::default()

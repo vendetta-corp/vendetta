@@ -25,6 +25,16 @@ pub struct Message {
     /// Its harness's own words for why the turn ended without a reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub error: bool,
+    /// The record it was read from, as the history names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+/// A transcript's record: the `ts_ms` and `key` its history entry has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Record {
+    pub ts_ms: i64,
+    pub key: u64,
 }
 
 /// One user prompt or assistant reply from a transcript. Who sent a prompt
@@ -64,8 +74,9 @@ pub struct HistoryEntry {
 }
 
 pub use vendetta_app_wire::{
-    DETAIL_INPUT_BYTES, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK, EditFile, EditStatus,
-    LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail, ToolStatus,
+    DETAIL_INPUT_BYTES, DETAIL_INPUT_FIELDS, DETAIL_OUTPUT_BYTES, DETAIL_OUTPUT_LINES, EDIT_MARK,
+    EditFile, EditStatus, FieldStyle, LiveEdit, Subagent, SubagentStatus, ToolCall, ToolDetail,
+    ToolField, ToolStatus,
 };
 
 /// What became of a prompt after its settlement, as the helper saw it.

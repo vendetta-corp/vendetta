@@ -232,6 +232,9 @@ impl App {
         if let Some((_, agent)) = self.placeholder(row) {
             return agent.conversation_key.iter().cloned().collect();
         }
+        if let Some(key) = row.key.strip_prefix(ENDED_ROW) {
+            return vec![key.to_owned()];
+        }
         if row.kind == Kind::Session {
             return Vec::new();
         }
@@ -285,7 +288,7 @@ impl App {
             || keys.iter().any(|key| self.teams.declared.contains_key(key))
         {
             KitBand::Declared
-        } else if row.archive.is_some() {
+        } else if row.archive.is_some() || row.key.starts_with(ENDED_ROW) {
             KitBand::Exited
         } else {
             KitBand::Live

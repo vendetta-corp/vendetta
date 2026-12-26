@@ -24,6 +24,7 @@ pub fn media_key(anchor: &str, blob: &str) -> String {
 pub(crate) fn declared_from_info(declared: &vendetta_protocol::Declared) -> Declared {
     Declared {
         folder: declared.folder.clone(),
+        worker: declared.worker.clone(),
         id: declared.id.clone(),
         paused: declared.paused,
         idle_stopped: declared.idle_stopped,
@@ -36,6 +37,7 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
     let declared = entry.get("declared")?;
     Some(Declared {
         folder: declared["folder"].as_str()?.to_owned(),
+        worker: declared["worker"].as_str().map(str::to_owned),
         id: declared["id"].as_str()?.to_owned(),
         paused: declared["paused"] == true,
         idle_stopped: declared["idle_stopped"] == true,
@@ -176,7 +178,7 @@ pub(crate) fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom
 }
 
 /// A worker entry's `shared`, when it names its sharer.
-pub(crate) fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
+pub fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
     let shared: vendetta_protocol::Shared =
         serde_json::from_value(entry.get("shared")?.clone()).ok()?;
     (vendetta_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())

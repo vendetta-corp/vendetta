@@ -249,6 +249,53 @@ fn a_link_from_inside_a_sandbox_goes_to_its_agents_channel() {
     );
 }
 
+/// A link made before the agent had a session goes to its channel once it has
+/// one, over a restart and past its exit; after `/clear`, to the first
+/// conversation's channel still, and nowhere once its key is spent.
+#[test]
+fn a_link_from_before_the_session_goes_to_its_agents_channel_alone() {
+    use vendetta_protocol::reference::{conversation_hash, link};
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().status_enabled = true;
+    let process = vendetta_protocol::process_key("boot", "omp", 7, "11");
+    let text = format!("[a]({})", link(&conversation_hash(&process), None));
+    let conversation =
+        |session: &str| vendetta_protocol::serialized_key("conversation", &["omp", session]);
+    let list = |conversation: &str, session: &str, early: Value, spent: bool| {
+        let mut agent = agent("idle");
+        agent["process_key"] = json!(process);
+        agent["conversation_key"] = json!(conversation);
+        agent["session_id"] = json!(session);
+        agent["early_keys"] = early;
+        agent["process_key_spent"] = json!(spent);
+        agent
+    };
+    let channel = |router: &Router, key: &str| {
+        let mut topics = router.state.topics.iter();
+        let topic = topics.find(|topic| topic.conversation_key == key).unwrap();
+        let thread = topic.destination.clone().unwrap().thread.unwrap();
+        format!("[a](https://discord.com/channels/1/{thread})")
+    };
+    let (first, second) = (conversation("first"), conversation("second"));
+
+    harness.lock().agents = vec![list(&first, "first", json!([process]), false)];
+    router.tick().unwrap();
+    let there = channel(&router, &first);
+    assert_eq!(router.outbound_references(&text), there);
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    assert_eq!(router.outbound_references(&text), there, "after a restart");
+
+    harness.lock().agents = vec![list(&second, "second", json!([]), false)];
+    router.tick().unwrap();
+    assert_ne!(channel(&router, &second), there);
+    assert_eq!(router.outbound_references(&text), there, "after a /clear");
+
+    harness.lock().agents = vec![list(&second, "second", json!([]), true)];
+    router.tick().unwrap();
+    assert_eq!(router.outbound_references(&text), "a", "spent");
+}
+
 /// A session on a host and in its sandbox, each with its own channel: a link
 /// naming one copy (`fleet_key`), as the Master is given when there are two,
 /// goes to that copy's channel, on a worker joined to a coordinator or not.

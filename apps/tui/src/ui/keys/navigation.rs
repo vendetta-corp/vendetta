@@ -280,6 +280,7 @@ impl App {
             && row.archive.is_none()
             && row.hostless().is_none()
             && !row.key.starts_with("cron:")
+            && !row.key.starts_with(ENDED_ROW)
         {
             if self.is_expanded(&row.key) {
                 self.move_by(1);
@@ -300,6 +301,7 @@ impl App {
             }
             if row.kind != Kind::Pane
                 && row.archive.is_none()
+                && !row.key.starts_with(ENDED_ROW)
                 && row.hostless().is_none()
                 && self.is_expanded(&row.key)
             {
@@ -317,8 +319,8 @@ impl App {
     /// Opens or folds the row `key`; a project file's is remembered.
     pub(in crate::ui) fn set_expanded(&mut self, key: String, open: bool) {
         match key.strip_prefix(crate::project_file_ui::FILE_ROW_PREFIX) {
-            Some(folder) => {
-                self.file_open.insert(folder.to_owned(), open);
+            Some(place) => {
+                self.file_open.insert(place.to_owned(), open);
                 self.file_open_changed = true;
             }
             None => {

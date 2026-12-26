@@ -1010,7 +1010,8 @@ struct StepMarker: View {
 
 // MARK: - Rows
 
-/// A mark set large: a chat's picture, else a monochrome symbol on a neutral ground. The words beside it say the rest.
+/// A mark set large: a chat's picture, an empty square while it loads, else a monochrome symbol on that
+/// ground. The words beside it say the rest.
 struct RowMark: View {
     var symbol: String? = nil
     var picture: ChatPicture? = nil
@@ -1024,7 +1025,7 @@ struct RowMark: View {
             .overlay {
                 switch picture {
                 case .emoji(let emoji): Text(emoji).font(.system(size: size * 0.5))
-                case .image(let id), .generated(let id): PictureImage(id: id) { mark(size) }.clipShape(shape)
+                case .image(let id), .generated(let id): PictureImage(id: id) { loading(shape) }.clipShape(shape)
                 case nil: mark(size)
                 }
             }
@@ -1032,8 +1033,16 @@ struct RowMark: View {
             .accessibilityHidden(true)
     }
 
+    /// The symbol that stands here: never for a chat with a picture, even while it loads.
+    var stands: String? { picture == nil ? symbol : nil }
+
+    /// Where a picture comes: an edge too, as its ground alone hardly shows on a grouped list's.
+    private func loading(_ shape: RoundedRectangle) -> some View {
+        shape.fill(Quiet.paper3).overlay(shape.strokeBorder(Quiet.rule2))
+    }
+
     @ViewBuilder private func mark(_ size: CGFloat) -> some View {
-        if let symbol {
+        if let symbol = stands {
             Image(systemName: symbol).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(Quiet.ink2)
         }
     }

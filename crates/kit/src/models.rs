@@ -2,8 +2,10 @@
 //! `vendetta-app-wire` types as the iOS kit built them, with what both apps
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
+use crate::chat::{PAIRED, UNCONFIRMED};
 use serde::{Deserialize, Serialize};
 use vendetta_app_wire as wire;
+use vendetta_app_wire::copies::Copies;
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
@@ -193,6 +195,8 @@ pub struct Topic {
     /// Its harness's permission mode, shown after the effort.
     #[serde(default)]
     pub permission_mode: Option<String>,
+    /// When its model or effort last changed: what shows them reads `info` again.
+    pub choice_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on.
     #[serde(default)]
     pub stopping_ms: Option<i64>,
@@ -200,7 +204,7 @@ pub struct Topic {
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
-    /// history" with Retry), or is read again.
+    /// history" with Retry), or is not read yet.
     #[serde(default)]
     pub history: Option<wire::TopicHistory>,
     /// Its exited conversation can't continue: why, shown with Delete in
@@ -289,6 +293,7 @@ impl Topic {
                 .turn_started_ms
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             permission_mode: topic.permission_mode.clone(),
+            choice_ms: topic.choice_ms,
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             history: topic.history,
@@ -414,6 +419,10 @@ pub struct Message {
     #[serde(default)]
     pub cancellable: bool,
     pub error: Option<String>,
+    /// The servers the owner's send was written to that have not answered it,
+    /// the last one last: a worker that served directly, or `chat::PAIRED`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub went_to: Vec<String>,
     /// Why the worker refused it, while `rejected`.
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
@@ -471,6 +480,12 @@ pub struct Message {
     pub secret: Option<wire::SecretCard>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
+    /// The ID its transcript entry has, on a live message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+    /// The transcript entries a live message stands for: the chat shows none of them.
+    #[serde(default, skip_serializing_if = "Copies::is_empty")]
+    pub copies: Copies,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
     pub alert: Option<wire::AlertSound>,
@@ -603,6 +618,7 @@ impl Message {
             cancellable: message.cancellable && message.receipt == Some(wire::Receipt::Waiting),
             receipt: message.receipt,
             error: None,
+            went_to: Vec::new(),
             reason,
             refusal: None,
             history: message.history,
@@ -627,6 +643,8 @@ impl Message {
             secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),
+            copy_of: message.copy_of,
+            copies: Copies::default(),
             step: false,
             alert: message.alert,
             page: message.page,
@@ -996,6 +1014,18 @@ impl Message {
     pub fn offers_send_again(&self) -> bool {
         matches!(self.delivery, Some(Delivery::Failed | Delivery::Rejected))
             && self.refusal.is_none()
+    }
+
+    /// Whether Send again may run it twice: another server than `server` (the
+    /// worker serving directly now, none for the paired one) has it and never
+    /// confirmed it. Only a server it went to runs its ID once.
+    pub fn may_run_twice(&self, server: Option<&str>) -> bool {
+        let server = server.unwrap_or(PAIRED);
+        let elsewhere = match self.went_to.as_slice() {
+            [] => self.error.as_deref() == Some(UNCONFIRMED) && server != PAIRED,
+            went => went.iter().any(|to| to != server),
+        };
+        self.delivery == Some(Delivery::Failed) && elsewhere
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

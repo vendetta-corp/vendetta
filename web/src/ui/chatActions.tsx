@@ -5,6 +5,7 @@ import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../ki
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 import * as chat from "../kit/chatState";
 import { deletionWords, resumeNote } from "../kit/launch";
+import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
 import { forceRestartPrompt, restartOffersForce, updateLabel } from "../kit/restart";
 import { providerName } from "../kit/usage";
@@ -35,6 +36,7 @@ function ChatPreview({ topic }: { topic: string }) {
   const drawn = useMemo(() => chat.rows(store.state, topic, { rows: 12, showThinking: true, showToolCalls: true, running }), [messages, topic, running, zone]);
   const shown = drawn.shown;
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
+  const history = useApp((s) => s.state.topics[topic]?.history);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -52,7 +54,9 @@ function ChatPreview({ topic }: { topic: string }) {
             return look && <MessageRow key={m.id} message={m} look={look} gallery={[]} preview />;
           })
         ) : (
-          <p className="muted">No messages yet.</p>
+          <p className="muted">
+            {history === "failed" ? "Couldn't load this chat's history." : history ? "Loading history…" : "No messages yet."}
+          </p>
         )}
       </div>
     </div>
@@ -235,7 +239,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   const deleting = useApp((s) => s.deleting.has(topic.id));
   const keeping = useApp((s) => s.keeping.has(topic.id));
   const ephemeraling = useApp((s) => s.ephemeraling.has(topic.id));
-  const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${topic.declared.folder} agent:${topic.declared.id}`));
+  const starting = useApp((s) => !!topic.declared && s.fileBusy.has(`${fileKey(topic.declared)} agent:${topic.declared.id}`));
   const menu = useMenu();
   const openHere = useApp((s) => s.route.kind === "topic" && s.route.topic === topic.id);
   const readKeys = useHint("markRead");
@@ -340,7 +344,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "stopManaging":
         return onConfirm(stopManagingConfirmation(topic));
       case "start":
-        return topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title);
+        return topic.declared && void store.startDeclared(topic.declared, topic.declared.id, title);
       case "retry":
         return void store.retryStart(topic.id);
       case "restart":

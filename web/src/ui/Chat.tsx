@@ -8,6 +8,7 @@ import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
 import { sandboxDownNote } from "../kit/connect";
+import { fileKey } from "../kit/projectFiles";
 import { type ChatAction as ShareAction, allows, groupTitle, inputBlocked } from "../kit/sharing";
 import type * as Wire from "../kit/wire";
 import { type Outgoing, store, useApp, voiceModeOn } from "../model/store";
@@ -58,7 +59,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const starting = useApp((s) => {
     const declared = topic ? s.state.topics[topic]?.declared : undefined;
-    return !!declared && s.fileBusy.has(`${declared.folder} agent:${declared.id}`);
+    return !!declared && s.fileBusy.has(`${fileKey(declared)} agent:${declared.id}`);
   });
   // What is on its way, as the kit marks it in a header; a Stop the agent outlived reads as stopping too, until it exits.
   const busyFacts = useApp((s) => {
@@ -86,10 +87,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  // Another worker's while the app is on a worker, or one the coordinator does not hear: read-only until it can be reached.
+  // One the coordinator does not hear: read-only until it can be reached.
   const away = useApp((s) => unreachableWorker(info, s.endpoints));
-  const direct = useApp((s) => !!s.direct);
-  const pairedWorker = useApp((s) => s.pairedWorker);
   // Its sandbox down or its share out of reach keeps an answer or a message from it as its host does.
   const unheard = useApp((s) => outOfReach(info, s.endpoints));
   const standing = useShown(info).state;
@@ -379,9 +378,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               )}
             </div>
           )}
-          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
           {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {nothing && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {nothing && away && <Empty title={`${away.name} can't be reached`}>Its messages show once it can be reached again.</Empty>}
           {nothing && !info?.start && !away && (
             <Empty title="No messages yet">
               {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
@@ -430,6 +428,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             })}
           </HoldPlace>
           {interrupted && <InterruptedMark />}
+          {/* What it lacks is most often its newest: said where the chat opens. */}
+          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} below={messages.length > 0} />}
         </div>
       </div>
       <div className="chat__bottom">

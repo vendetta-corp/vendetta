@@ -122,7 +122,7 @@ fn bytes(value: &str, total: u64) -> Option<u64> {
         }
         let percent: f64 = percent.parse().ok()?;
         return (percent > 0.0 && percent <= 100.0 && total > 0)
-            .then(|| (total as f64 * percent / 100.0) as u64);
+            .then_some((total as f64 * percent / 100.0) as u64);
     }
     let (digits, shift) = match value.as_bytes().last()? {
         b'K' => (&value[..value.len() - 1], 10),

@@ -67,6 +67,32 @@ fn not_ready(who: &str, blocked: &Value) -> String {
     format!("The {who} is not taking input yet. {why}")
 }
 
+/// The launched agent among `agents`: the one listed under one of `keys`.
+/// A harness may list another process in the launch's pane, so without one,
+/// the agent of the keys' harness there, while it is the only one.
+pub(super) fn launched<'a>(
+    agents: &'a [Value],
+    keys: &[&str],
+    pane: Option<(&str, &str)>,
+) -> Option<&'a Value> {
+    let keyed = agents.iter().find(|agent| {
+        keys.iter()
+            .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
+    });
+    keyed.or_else(|| {
+        let (server, pane) = pane?;
+        let provider = keys
+            .iter()
+            .find_map(|key| vendetta_protocol::key_provider(key));
+        let mut here = agents.iter().filter(|agent| {
+            agent["server_key"] == server
+                && agent["pane"] == pane
+                && provider.is_none_or(|provider| agent["provider"] == provider)
+        });
+        here.next().filter(|_| here.next().is_none())
+    })
+}
+
 /// A launch's server key and pane, where its agent is listed.
 pub(super) fn launch_pane(
     receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
@@ -549,11 +575,8 @@ impl Control {
                 .call("list_agents", json!({}))
                 .ok()
                 .and_then(|listing| {
-                    listing["agents"]
-                        .as_array()?
-                        .iter()
-                        .find(|agent| agent["pane"] == pane && agent["server_key"] == server)
-                        .cloned()
+                    let agents = listing["agents"].as_array()?;
+                    launched(agents, &[&key, started], Some((server, pane))).cloned()
                 });
             if let Some(agent) = found {
                 let conversation = agent["conversation_key"].as_str().unwrap_or_default();
@@ -977,17 +1000,8 @@ impl Control {
                 .call("list_agents", json!({}))
                 .ok()
                 .and_then(|listing| {
-                    listing["agents"]
-                        .as_array()?
-                        .iter()
-                        .find(|agent| {
-                            agent["process_key"] == key
-                                || agent["conversation_key"] == key
-                                || pane.is_some_and(|(server, pane)| {
-                                    agent["server_key"] == server && agent["pane"] == pane
-                                })
-                        })
-                        .cloned()
+                    let agents = listing["agents"].as_array()?;
+                    launched(agents, &[key], pane).cloned()
                 });
             match found {
                 None => {
