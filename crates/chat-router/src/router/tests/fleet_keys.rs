@@ -1205,6 +1205,128 @@ fn an_open_approval_keeps_its_card_after_the_relay_moved() {
     assert!(harness.lock().refusals.is_empty());
 }
 
+/// An agent of B seen from A, with what it asks shown; and its card's chat.
+fn asks_from_b(
+    ask: impl Fn(&Arc<Mutex<Harness>>),
+) -> (tempfile::TempDir, Arc<Mutex<Harness>>, Router, Destination) {
+    let (directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.away_from_worker = true;
+        h.approval_buttons = true;
+        h.fleet_id = Some(A.into());
+        h.workers = Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
+    }
+    listed_as(&harness, &inner());
+    own_process(&harness);
+    let agent = harness.lock().agents[0].clone();
+    harness.lock().agents = vec![seen_from_a(&agent)];
+    router.tick().unwrap();
+    ask(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    (directory, harness, router, destination)
+}
+
+/// B drops off: its agents leave the listing, and its history can't be asked.
+fn b_drops_off(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    let mut h = harness.lock();
+    h.workers = Some(json!({"workers": [{"id": B, "name": "beta", "state": "unreachable"}]}));
+    h.history_refusal = Some("worker_unreachable: asking worker beta for its history".into());
+    std::mem::take(&mut h.agents)
+}
+
+fn b_returns(harness: &Arc<Mutex<Harness>>, agents: Vec<Value>) {
+    let mut h = harness.lock();
+    h.workers = Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
+    h.history_refusal = None;
+    h.agents = agents;
+}
+
+/// A worker out of reach proves no exit: what its agent asked stays on its
+/// card, a press there says why nothing was sent, and the same card takes the
+/// answer once the worker is back.
+#[test]
+fn an_approval_waits_on_its_card_while_its_worker_is_away() {
+    let (_directory, harness, mut router, destination) =
+        asks_from_b(|harness| super::question_menus::open_approval(harness, &"a".repeat(32)));
+    let cards = harness.lock().tracked.clone();
+    assert_eq!(cards.len(), 1);
+    let name = router.state.topics[0].name.clone();
+    let allow = button(&harness, "Allow once");
+    let agents = b_drops_off(&harness);
+    for _ in 0..2 {
+        router.tick().unwrap();
+    }
+    click(&harness, 1, destination.clone(), &allow);
+    router.tick().unwrap();
+    assert!(super::question_menus::approval_calls(&harness).is_empty());
+    assert_eq!(
+        harness.lock().refusals,
+        [
+            "Nothing was sent. This chat's agent runs on worker beta, which can't be reached now. Try again once it is back"
+        ]
+    );
+    b_returns(&harness, agents);
+    // It drops off again just as the answer goes out.
+    harness.lock().approval_refusal = Some("worker_unreachable: beta is not linked".into());
+    click(&harness, 2, destination.clone(), &allow);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().refusals.last().unwrap(),
+        "Nothing was sent. beta is not linked"
+    );
+    assert!(harness.lock().settled.is_empty() && harness.lock().unanswerable.is_empty());
+    assert_eq!(router.state.topics[0].name, name);
+    harness.lock().approval_refusal = None;
+    click(&harness, 3, destination, &allow);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked, cards);
+    assert_eq!(super::question_menus::approval_calls(&harness).len(), 2);
+    assert_eq!(
+        harness.lock().settled,
+        [(
+            cards[0].1.clone(),
+            crate::app_wire::ApprovalDecision::Allowed
+        )]
+    );
+}
+
+/// The same for a question's menu.
+#[test]
+fn a_question_waits_on_its_card_while_its_worker_is_away() {
+    let (_directory, harness, mut router, destination) = asks_from_b(|harness| {
+        harness.lock().agents[0]["state"] = json!("input");
+        pending_question(harness);
+    });
+    let menus = router.state.topics[0].question_menus.clone();
+    assert_eq!(menus.len(), 1, "{:?}", sent_text(&harness));
+    let agents = b_drops_off(&harness);
+    for _ in 0..2 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().unanswerable.is_empty());
+    assert_eq!(router.state.topics[0].question_menus, menus);
+    let data = harness.lock().sent.last().unwrap()["reply_markup"]["inline_keyboard"][0][0]
+        ["callback_data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    click(&harness, 1, destination.clone(), &data);
+    router.tick().unwrap();
+    assert!(native_answers(&harness).is_empty());
+    assert_eq!(
+        sent_text(&harness).last().unwrap(),
+        "Nothing was sent. This chat's agent runs on worker beta, which can't be reached now. Try again once it is back"
+    );
+    b_returns(&harness, agents);
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[0].question_menus, menus);
+    click(&harness, 2, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+}
+
 #[test]
 fn an_open_terminal_dialog_is_not_told_again_after_the_relay_moved() {
     let (directory, harness, mut router) = fixture("idle");

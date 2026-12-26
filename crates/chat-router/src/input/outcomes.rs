@@ -268,7 +268,8 @@ impl Router {
             self.refuse_input(update, Refusal::SandboxRefused)?;
         }
         self.save()?;
-        self.notice(&update.destination, &format!("Nothing was sent. {error}"))
+        let why = sandboxes::refused(error).map_or_else(|| error.to_string(), ToString::to_string);
+        self.notice(&update.destination, &format!("Nothing was sent. {why}"))
     }
 
     #[track_caller]

@@ -295,6 +295,8 @@ pub struct Harness {
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.
     pub history_answers: Option<usize>,
+    /// What `list_history` is refused with, asked for another worker's conversation.
+    pub history_refusal: Option<String>,
     /// The refusal of any history read once an agent was stopped.
     pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
@@ -406,6 +408,8 @@ pub struct Harness {
     pub approvals: Vec<Value>,
     /// The answer's receipt; else accepted for the open dialog.
     pub approval_receipt: Option<Value>,
+    /// What `answer_agent_approval` is refused with, before it reaches the agent.
+    pub approval_refusal: Option<String>,
     /// The agents, by id, whose terminal cannot be read: what is open there
     /// is not known, and a typed prompt is refused.
     pub unread_terminals: Vec<String>,

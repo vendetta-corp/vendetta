@@ -1725,6 +1725,13 @@ impl Router {
         if !self.state.topics[index].closed && self.restarting(index) {
             return Ok(false);
         }
+        // Its history says first: a worker or sandbox that can't be asked proves
+        // no exit, so what the chat shows and its open cards stay as they are.
+        let exited = if self.state.topics[index].closed {
+            None
+        } else {
+            self.exited_agent(index)?
+        };
         let named = owner.and_then(|title| named_topic_name(&self.state.topics[index], &title));
         let topic = &self.state.topics[index];
         if let Some(name) = named {
@@ -1752,7 +1759,6 @@ impl Router {
         let key = self.state.topics[index].conversation_key.clone();
         // Any other answer than that nothing has it starts the wait anew.
         let absent = self.absent.remove(&key);
-        let exited = self.exited_agent(index)?;
         // Elsewhere: in a sandbox, on another worker, or shared.
         let lost = exited.is_none()
             && (vendetta_protocol::sandbox_identity(&key).is_some()

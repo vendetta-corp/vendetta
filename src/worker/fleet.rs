@@ -1441,14 +1441,18 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     Ok(board)
 }
 
-/// The schedules an agent may read other workers' runs of, and when each was
-/// made, in Unix milliseconds: those listed here that do not prompt the Master.
-/// Nothing tells whose an unlisted one's runs were, nor one's from before it was made.
+/// The schedules an agent may read other workers' runs of, and from when, in
+/// Unix milliseconds: those listed here that do not prompt the Master, each
+/// from the minute after the one it was made in. Nothing tells whose an unlisted
+/// one's runs were, nor one's from before it was made.
 fn open_schedules() -> Result<HashMap<String, i64>> {
     let records = vendetta_scheduler::records()?.into_iter();
     Ok(records
         .filter(|record| !record.schedule.master)
-        .map(|record| (record.schedule.id, record.created_minute * 60_000))
+        .map(|record| {
+            let from = record.created_minute.saturating_add(1);
+            (record.schedule.id, from.saturating_mul(60_000))
+        })
         .collect())
 }
 
@@ -1472,8 +1476,8 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
         let mut runs = result["history"].as_array().cloned().unwrap_or_default();
         if let Some(open) = &open {
             runs.retain(|run| {
-                let made = open.get(text(run, "id"));
-                made.is_some_and(|made| run["started_ms"].as_i64() >= Some(*made))
+                let from = open.get(text(run, "id"));
+                from.is_some_and(|from| run["started_ms"].as_i64() >= Some(*from))
             });
         }
         extend(&mut listing, "history", runs);

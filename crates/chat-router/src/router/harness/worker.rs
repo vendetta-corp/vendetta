@@ -403,6 +403,13 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                if let Some(refusal) = &harness.history_refusal
+                    && args["conversation_key"]
+                        .as_str()
+                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                {
+                    bail!("{refusal}");
+                }
                 // In a fleet a worker finds only the conversation asked for, by
                 // the key it has here: its own plainly, another's wrapped.
                 let mut entries = harness.history.clone();
@@ -653,6 +660,9 @@ pub fn open_with(
                 Ok(json!({"id":args["id"],"approvals":harness.approvals.clone()}))
             }
             "answer_agent_approval" => {
+                if let Some(refusal) = &harness.approval_refusal {
+                    bail!("{refusal}");
+                }
                 if let Some(receipt) = &harness.approval_receipt {
                     return Ok(receipt.clone());
                 }
