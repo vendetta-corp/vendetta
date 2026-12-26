@@ -498,7 +498,7 @@ pub(in super::super) fn spawn_call(
         action,
     } = call;
     let timeout = if matches!(method, "run_schedule" | "create_agent") {
-        RUN_TIMEOUT
+        run_time()
     } else {
         CALL_TIMEOUT
     };
