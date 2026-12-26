@@ -665,6 +665,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
      */
     func hasOlder(topic: String?)  -> Bool
     
+    /**
+     * What is held, for a hello's `known` (`Chat::known_keys`).
+     */
+    func knownKeys()  -> [String]
+    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
@@ -1028,6 +1033,16 @@ open func hasOlder(topic: String?) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_has_older(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
+    /**
+     * What is held, for a hello's `known` (`Chat::known_keys`).
+     */
+open func knownKeys() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_known_keys(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -32292,6 +32307,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_known_keys() != 22435) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {

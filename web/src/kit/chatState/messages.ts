@@ -3,27 +3,9 @@ import type { Message } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, call, engineOf, key } from "./engine";
 
-/** What is held, each with its chat's conversation (its `fleet_key`, else its id), the newest of
- *  each chat before the rest, newest first: the server sends only the transcript history missing
- *  here. A transcript's entry goes by its ID, `#ID`, a live message by its content keys and time, `KEY@MS`, a running turn's with a `+`. */
-export function knownKeys(state: ChatState, limit = 8000): string[] {
-  const all = Object.values(state.messages).flat().filter((m) => m.delivery !== "rejected").sort((a, b) => b.ts - a.ts);
-  const chats = new Set<string | undefined>();
-  const newest: Message[] = [];
-  const rest: Message[] = [];
-  for (const m of all) {
-    if (chats.has(m.topic)) rest.push(m);
-    else newest.push(m);
-    chats.add(m.topic);
-  }
-  return [...newest, ...rest]
-    .flatMap((m) => {
-      const conversation = m.topic === undefined ? "" : (state.topics[m.topic]?.fleetKey ?? m.topic);
-      const time = `@${m.ts}${m.format === "progress" ? "+" : ""}`;
-      const held = m.history ? [`#${m.id}`] : (m.same ?? []).map((key) => key + time);
-      return held.map((key) => `${conversation}/${key}`);
-    })
-    .slice(0, limit);
+/** What is held, as a hello's `known` says it: the server sends only the transcript history missing here. */
+export function knownKeys(state: ChatState): string[] {
+  return engineOf(state).knownKeys();
 }
 
 export function find(state: ChatState, topic: string | undefined, messageId: string): Message | undefined {

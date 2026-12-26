@@ -1476,7 +1476,7 @@ impl Router {
                 let more = entries.len() >= PROMPT_HISTORY;
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                let joined = self.effect()?.show_prompts(destination, &prompts)?;
+                let joined = self.effect()?.show_prompts(destination, &prompts, more)?;
                 if more && !joined {
                     // Others came before them: its history read again brings those.
                     self.read_again(&agent.conversation_key, destination);

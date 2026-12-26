@@ -1143,6 +1143,11 @@ impl ChatEngine {
         self.with(|chat| chat.loading_older(topic.as_deref()))
     }
 
+    /// What is held, for a hello's `known` (`Chat::known_keys`).
+    pub fn known_keys(&self) -> Vec<String> {
+        self.with(|chat| chat.known_keys(chat::KNOWN_KEYS))
+    }
+
     pub fn mark_read(&self, topic: Option<String>, upto: u64) -> KitReport {
         self.with(|chat| {
             chat.mark_read(topic.as_deref(), upto);
