@@ -3954,6 +3954,9 @@ extension AppModelTests {
             MockFleet.setDown(false)
             MockFleet.lateKeys = false
             MockFleet.keysHeld = false
+            MockFleet.resetTimers()
+            // Its workers, else a later test's app moves to one when its link drops.
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
         }
         let model = model()
         model.start()

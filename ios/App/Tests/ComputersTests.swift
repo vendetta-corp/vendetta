@@ -28,6 +28,7 @@ final class ComputersTests: XCTestCase {
     override func tearDown() {
         MockFleet.on = false
         MockFleet.setDown(false)
+        MockFleet.resetTimers()
         MockSocket.cutSends = []
         MockSocket.uploads = MockUploads()
         defaults.removePersistentDomain(forName: suite)

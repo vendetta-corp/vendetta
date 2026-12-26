@@ -118,6 +118,12 @@ enum MockFleet {
 
     private struct Weak { weak var socket: MockSocket? }
 
+    /// The app's own times again, after a test that moves to a worker sooner: tests share one process.
+    static func resetTimers() {
+        unsetenv("VENDETTA_TEST_FALLBACK_MS")
+        unsetenv("VENDETTA_TEST_RETRY_MS")
+    }
+
     static func isWorker(_ url: URL) -> Bool { url.host?.hasPrefix("desk.") == true }
 
     /// A socket to `url`, or nil while the coordinator is down.
