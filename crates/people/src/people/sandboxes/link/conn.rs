@@ -272,12 +272,11 @@ impl Conn {
         })
     }
 
-    /// Closes channel `c`, unless the reporter did, and lets its number go behind the close:
-    /// whoever has it next opens it after that.
+    /// Closes channel `c` and lets its number go behind the close: whoever has it next opens it
+    /// after that. Also one the reporter said is closed: that may have been of the number's
+    /// channel before, which an earlier version tells twice, and this one is open there still.
     fn let_go(&self, c: u32) {
-        if !self.numbers.is_closed(c) {
-            let _ = self.write(&Down::Close { c });
-        }
+        let _ = self.write(&Down::Close { c });
         self.numbers.let_go(c);
     }
 
