@@ -31,9 +31,22 @@ pub(super) fn is_mark(text: &str, at: usize, cell: bool) -> bool {
         '*' | '_' => {
             let is = |c: Option<char>, test: fn(char) -> bool| c.is_some_and(test);
             let inside = is(previous, char::is_alphanumeric) && is(next, char::is_alphanumeric);
-            let blank = |c: Option<char>| c.is_none_or(char::is_whitespace);
-            let alone = blank(previous) && blank(next);
-            !inside && !alone && (before.contains(c) || after.contains(c))
+            // One with text after it opens, one with text before it closes: each needs the other.
+            let beside = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+            let opened = || {
+                before
+                    .split(c)
+                    .skip(1)
+                    .any(|rest| beside(rest.chars().next().or(next)))
+            };
+            let closed = || {
+                let mut parts = after
+                    .split(c)
+                    .map(|part| part.strip_suffix('\\').unwrap_or(part));
+                let last = parts.next_back();
+                last.is_some() && parts.any(|part| beside(part.chars().next_back().or(Some(c))))
+            };
+            !inside && (beside(next) && closed() || beside(previous) && opened())
         }
         '~' => previous == Some('~') || after.starts_with('~') || after.starts_with("\\~"),
         '`' => before.contains(c) || after.contains(c),

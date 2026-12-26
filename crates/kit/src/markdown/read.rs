@@ -23,7 +23,7 @@ fn options() -> Options {
 }
 
 /// The blocks of a text that `lines.rs` made ready, added to `out`. The parser takes a link's
-/// definition out of the text; one that led no link is text like any other.
+/// definition out of the text; one that led no link, or has a title, is text like any other.
 pub(super) fn blocks(text: &str, out: &mut Vec<Block>) {
     parsed(text, 0, out);
 }
@@ -35,13 +35,14 @@ fn parsed(text: &str, looks: u8, out: &mut Vec<Block>) {
     for (event, range) in parser.by_ref() {
         reader.event(event, range);
     }
-    let led = |label: &str, target: &str| {
-        inline::link_target(target).is_some() && reader.used.contains(&folded(label))
-    };
     let mut plain: Vec<usize> = parser
         .reference_definitions()
         .iter()
-        .filter(|(label, definition)| !led(label, &definition.dest))
+        .filter(|(label, definition)| {
+            definition.title.is_some()
+                || inline::link_target(&definition.dest).is_none()
+                || !reader.used.contains(&folded(label))
+        })
         .map(|(_, definition)| definition.span.start)
         .collect();
     if plain.is_empty() || looks > 1 {
@@ -93,8 +94,9 @@ pub(super) fn line(line: &str) -> Vec<TextRun> {
 enum Level {
     Quote(Option<Callout>, Vec<Block>),
     List {
-        /// The number the last item was written with, and the one it shows.
-        number: Option<(u64, u64)>,
+        /// The number the last item was written with, the one it shows, and whether the list
+        /// began with one number twice.
+        number: Option<(u64, u64, bool)>,
         items: Vec<BlockItem>,
         /// The items that stand apart from the one before, after a blank line.
         apart: Vec<usize>,
@@ -114,8 +116,8 @@ struct Open {
     from: usize,
     /// In a link, where no bare address is another.
     linked: bool,
-    /// Its marks show as typed, this long.
-    raw: Option<usize>,
+    /// Its marks show as typed.
+    raw: bool,
 }
 
 struct Reader<'a> {
@@ -137,6 +139,8 @@ struct Reader<'a> {
     read: usize,
     /// The column the paragraph's first line starts at, in its quote if it is in one.
     edge: Option<usize>,
+    /// Where what was read last ends, whatever it is.
+    passed: usize,
     /// The text up to here is a bare address already taken.
     taken: usize,
     /// Labels of the definitions links led by.
@@ -161,6 +165,7 @@ impl<'a> Reader<'a> {
             budget: 4 * text.len() + 100_000,
             read: 0,
             edge: None,
+            passed: 0,
             taken: 0,
             used: HashSet::new(),
             code: None,
@@ -248,19 +253,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The item written at `at`, under its own number; one written with the number before it, as
-    /// `1.` on every line, counts on.
+    /// The item written at `at`, under its own number; a list that begins with one number twice,
+    /// as with `1.` on every line, counts on.
     fn item(&mut self, at: usize) -> Level {
         let source = self.text[at..].trim_start();
         let digits = source.bytes().take_while(u8::is_ascii_digit).count();
         let written = source[..digits].parse::<u64>().ok();
         let marker = match (self.levels.last_mut(), written) {
-            (Some(Level::List { number, .. }), Some(written)) if self.deeper == 0 => {
+            (Some(Level::List { number, items, .. }), Some(written)) if self.deeper == 0 => {
+                let counts = number.is_some_and(|(before, _, counts)| {
+                    counts || items.len() == 1 && written == before
+                });
                 let shown = match *number {
-                    Some((before, shown)) if written >= before && written <= shown => shown + 1,
+                    Some((before, shown, _)) if counts && (before..=shown).contains(&written) => {
+                        shown + 1
+                    }
                     _ => written,
                 };
-                *number = Some((written, shown));
+                *number = Some((written, shown, counts));
                 if shown == written {
                     format!("{}.", &source[..digits])
                 } else {
@@ -300,6 +310,7 @@ impl<'a> Reader<'a> {
             let line = self.text[..range.start].rfind('\n').map_or(0, |at| at + 1);
             self.edge = Some(column(&self.text[line..range.start]));
         }
+        let passed = (!matches!(event, Event::Start(_))).then_some(range.end);
         match event {
             Event::Start(tag) => self.start(tag, range),
             Event::End(tag) => self.end(tag, range),
@@ -328,6 +339,7 @@ impl<'a> Reader<'a> {
                 self.push(&text, false);
             }
         }
+        self.passed = passed.unwrap_or(self.passed);
     }
 
     fn start(&mut self, tag: Tag<'a>, range: Range<usize>) {
@@ -380,21 +392,7 @@ impl<'a> Reader<'a> {
                 ..
             } => {
                 self.uses(link_type, &id);
-                let refused = match link_type {
-                    LinkType::Autolink => inline::link_target(&dest_url).is_none(),
-                    LinkType::Email => !inline::is_email(&dest_url),
-                    _ => false,
-                };
-                if refused {
-                    // `<key:value>` and `<user@host>` are no addresses: they stay as written.
-                    self.push("<", false);
-                }
-                self.link(&dest_url, range, false);
-                if let Some(open) = self.open.last_mut()
-                    && refused
-                {
-                    open.raw = Some(1);
-                }
+                self.link(&dest_url, range, link_type, false);
             }
             Tag::Image {
                 link_type,
@@ -403,7 +401,7 @@ impl<'a> Reader<'a> {
                 ..
             } => {
                 self.uses(link_type, &id);
-                self.link(&dest_url, range, true);
+                self.link(&dest_url, range, link_type, true);
             }
             _ => {}
         }
@@ -414,10 +412,15 @@ impl<'a> Reader<'a> {
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.paragraph(),
             TagEnd::Heading(level) => {
                 let runs = self.take_runs();
-                self.add(Block::Heading {
-                    level: level as u32,
-                    runs,
-                });
+                if runs.is_empty() {
+                    // One of nothing is only its marks.
+                    let source = self.text;
+                    self.push(source[range.clone()].trim(), false);
+                    self.paragraph();
+                } else {
+                    let level = level as u32;
+                    self.add(Block::Heading { level, runs });
+                }
             }
             TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item => self.leave(),
             TagEnd::CodeBlock => {
@@ -446,13 +449,11 @@ impl<'a> Reader<'a> {
             | TagEnd::Strikethrough
             | TagEnd::Link
             | TagEnd::Image => {
-                if let Some(Open {
-                    raw: Some(marks), ..
-                }) = self.open.pop()
-                    && range.end - marks >= self.taken
-                {
+                // What it holds is read: the rest is its own mark, or a link's address.
+                let from = self.passed.max(self.taken);
+                if self.open.pop().is_some_and(|open| open.raw) && from < range.end {
                     let text = self.text;
-                    self.push(&text[range.end - marks..range.end], false);
+                    self.push(&text[from..range.end], false);
                 }
             }
             _ => {}
@@ -469,7 +470,7 @@ impl<'a> Reader<'a> {
             until: self.cell.unwrap_or(self.text.len()),
             from: 0,
             linked: false,
-            raw: None,
+            raw: false,
         })
     }
 
@@ -504,14 +505,13 @@ impl<'a> Reader<'a> {
                     open.from,
                     self.typed,
                 );
+        open.raw = raw;
         if raw {
-            open.raw = Some(marks);
             if range.start >= self.taken {
                 let text = self.text;
                 self.push(&text[range.start..range.start + marks], false);
             }
         } else {
-            open.raw = None;
             open.from = range.start + marks;
             open.until = range.end - marks;
             set(&mut open.style);
@@ -544,35 +544,36 @@ impl<'a> Reader<'a> {
         before.is_some_and(|c| c.is_alphanumeric() && c < '\u{2E80}')
     }
 
-    fn link(&mut self, target: &str, range: Range<usize>, image: bool) {
+    /// A link or an image opens. One that may not lead to its target shows as written:
+    /// `handlers[name](event)`, `<key:value>`. An email address becomes a link with the bare ones.
+    fn link(&mut self, target: &str, range: Range<usize>, kind: LinkType, image: bool) {
         let mut open = self.around();
-        open.raw = None;
-        open.from = range.start + 1;
-        open.linked = true;
-        if image {
-            open.style.image = true;
-        }
+        let source = self.text;
+        let from = range.start + 1 + usize::from(image);
+        let address = target.replace(GUARD, "");
+        let own = inline::link_target(&address);
         // An image that is a link's text leads where the link does.
         if open.link.is_none() {
-            let target = target.replace(GUARD, "");
-            open.link = inline::link_target(&target).map(|link| (range.start + 1, link.into()));
+            open.link = own.map(|link| (range.start + 1, link.into()));
         }
-        // One with no text shows its address, or as written where it may not lead there.
-        let source = self.text;
-        let source = &source[range];
-        let label = source.trim_start_matches('!').strip_prefix('[');
-        let label = label
-            .unwrap_or(source)
-            .trim_start_matches(|c: char| c.is_whitespace() || c == GUARD);
-        let led = open.link.is_some();
-        self.open.push(open);
-        if !label.starts_with(']') {
-            return;
-        }
-        if led {
-            self.push(target, false);
+        open.raw = own.is_none() && !(kind == LinkType::Email && inline::is_email(target));
+        open.from = from;
+        open.linked = true;
+        if open.raw {
+            self.push(&source[range.start..from], false);
         } else {
-            self.push(source, false);
+            open.style.image |= image;
+        }
+        self.passed = from;
+        let blank = |c: char| c.is_whitespace() || c == GUARD;
+        let unnamed = source[from..range.end]
+            .trim_start_matches(blank)
+            .starts_with(']');
+        let raw = open.raw;
+        self.open.push(open);
+        if unnamed && !raw {
+            // One with no text shows its address.
+            self.push(target, false);
         }
     }
 

@@ -7,19 +7,22 @@ use std::borrow::Cow;
 /// one: Unicode keeps it for a program's own use.
 pub(super) const GUARD: char = '\u{FDD0}';
 
+/// What the parser takes for blank around a row; any other space is a cell's text.
+pub(super) const BLANK: [char; 4] = [' ', '\t', '\x0b', '\x0c'];
+
+/// Where a row's pipes part cells: the parser takes one after any backslash for text.
+pub(super) fn pipes(row: &str) -> impl Iterator<Item = usize> {
+    let bytes = row.as_bytes();
+    let parts = |at: &usize| *at == 0 || bytes[at - 1] != b'\\';
+    row.match_indices('|').map(|(at, _)| at).filter(parts)
+}
+
 /// Cells a table's row has, by its pipes.
 pub(super) fn cells(row: &str) -> usize {
-    let row = row.trim();
+    let row = row.trim_matches(BLANK);
     let row = row.strip_prefix('|').unwrap_or(row);
-    let mut escaped = false;
-    let mut pipes = 0;
-    let mut ends = false;
-    for c in row.chars() {
-        ends = c == '|' && !escaped;
-        pipes += usize::from(ends);
-        escaped = c == '\\' && !escaped;
-    }
-    pipes + usize::from(!ends)
+    let last = pipes(row).last();
+    pipes(row).count() + usize::from(last.is_none_or(|at| at + 1 < row.len()))
 }
 
 /// The whole divider row under `header`, where `line` is one or the start of one: a table shows as
@@ -30,7 +33,7 @@ pub(super) fn divider(header: &str, line: &str, last: bool) -> Option<String> {
     if !line.contains('-') || !line.chars().all(|c| "|-: ".contains(c)) || !header.contains('|') {
         return None;
     }
-    let led = line.starts_with('|') && header.trim_start().starts_with('|');
+    let led = line.starts_with('|') && header.trim_start_matches(BLANK).starts_with('|');
     let columns = cells(header);
     if cells(line) == columns && line.split('|').all(|c| c.is_empty() || c.contains('-')) {
         return (line.contains('|') || line.len() > 2).then(|| line.to_owned());

@@ -25,7 +25,7 @@ enum Bracket<'a> {
     Inline,
     /// A definition a link could use, by its label.
     Definition(&'a str),
-    /// The like of one, that no link could: only text.
+    /// The like of one, that no link could or that has a title, which would show nowhere: text.
     Text,
 }
 
@@ -46,17 +46,11 @@ impl<'a> Bracket<'a> {
         };
         let rest = rest.trim();
         let (target, title) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
-        let title = title.trim();
-        let titled = title.is_empty()
-            || title.len() > 1
-                && [('"', '"'), ('\'', '\''), ('(', ')')]
-                    .iter()
-                    .any(|(a, b)| title.starts_with(*a) && title.find(*b) == Some(title.len() - 1));
         let target = target
             .strip_prefix('<')
             .and_then(|target| target.strip_suffix('>'))
             .unwrap_or(target);
-        if titled && super::link_target(target).is_some() {
+        if title.is_empty() && super::link_target(target).is_some() {
             Self::Definition(&line[1..end + 1])
         } else {
             Self::Text
@@ -164,28 +158,24 @@ fn deeper(rest: &str) -> bool {
 /// A table's row with no more cells than its columns: what a pipe too many cuts off stays in
 /// the last.
 fn fitted(row: &str, columns: usize) -> std::borrow::Cow<'_, str> {
+    let (marks, cells) = unquoted(row);
+    let ends = row.trim_end_matches(half_typed::BLANK).len();
     // The parser takes a lone pipe, a row just begun, for text.
-    if unquoted(row).1.trim_end() == "|" {
-        return format!("{} |", row.trim_end()).into();
+    if cells.trim_end_matches(half_typed::BLANK) == "|" {
+        return format!("{} |", &row[..ends]).into();
     }
-    if half_typed::cells(unquoted(row).1) <= columns {
+    if half_typed::cells(cells) <= columns {
         return row.into();
     }
-    let ends = row.trim_end().len();
-    let first = row.len() - unquoted(row).1.len();
     let mut out = String::with_capacity(row.len() + 8);
-    let mut pipes = 0;
-    let mut escaped = false;
-    for (at, c) in row.char_indices() {
-        if c == '|' && !escaped && at != first {
-            pipes += 1;
-            if pipes >= columns && at + 1 != ends {
-                out.push('\\');
-            }
-        }
-        escaped = c == '\\' && !escaped;
-        out.push(c);
+    let mut last = 0;
+    let parts = half_typed::pipes(row).filter(|at| *at != marks.len() && at + 1 != ends);
+    for at in parts.skip(columns - 1) {
+        out.push_str(&row[last..at]);
+        out.push('\\');
+        last = at;
     }
+    out.push_str(&row[last..]);
     out.into()
 }
 
@@ -372,7 +362,8 @@ impl Lines {
             self.text.push_str(marks.trim_end());
             self.push("\t");
         }
-        let fence = Fence::opens(&line);
+        // One this far in is the text above going on, but for a list's.
+        let fence = Fence::opens(&line).filter(|_| self.list.is_some() || indent(&line).0 < 4);
         // HTML is text, and Markdown in it is Markdown: no line starts a block of it.
         let html = line[at..].strip_prefix('<').is_some_and(|rest| {
             rest.starts_with(|c: char| c.is_ascii_alphabetic() || "/!?".contains(c))

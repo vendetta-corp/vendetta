@@ -398,6 +398,7 @@ fn list_numbers_are_as_written() {
         ("1. a\n1. b\n2. c", vec!["1.", "2.", "3."]),
         ("3. a\n2. b\n1. c", vec!["3.", "2.", "1."]),
         ("0. a\n1. b", vec!["0.", "1."]),
+        ("1. a\n2. b\n2. c\n3. d", vec!["1.", "2.", "2.", "3."]),
         ("1. a\n\n4. b", vec!["1.", "4."]),
         ("08. a\n09. b", vec!["08.", "09."]),
     ] {
@@ -648,10 +649,34 @@ fn drawn(value: &serde_json::Value, out: &mut String) {
     }
 }
 
-/// No letter or digit goes but a mark's own: a link's address and label, where a link is drawn.
+/// As many random texts as a test reads, or as VENDETTA_TEST_MARKDOWN_TEXTS says, of up to 14
+/// `parts` each.
+fn random_texts(parts: &'static [&str]) -> impl Iterator<Item = String> {
+    let count =
+        std::env::var("VENDETTA_TEST_MARKDOWN_TEXTS").map_or(20_000, |n| n.parse().unwrap());
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as usize % below
+    };
+    (0..count).map(move |_| {
+        let length = 1 + next(14);
+        (0..length).map(|_| parts[next(parts.len())]).collect()
+    })
+}
+
+/// No letter or digit goes but a mark's own, nor a sign that is never one (`%$,{}&`), a space
+/// that does not break before a letter, or a backslash before a letter. An entity counts as what it stands for.
+///
+/// Not counted here: other punctuation and backslashes, as most are marks somewhere (the test
+/// below has them where they are not); order, blank space and style; the label of a definition a
+/// link uses, and its address, which the link has; the title of an inline link that opens; the
+/// allowed address of an image in a link. A fence's language counts as shown, though the web hides it.
 #[test]
 fn nothing_written_disappears() {
-    const PARTS: [&str; 57] = [
+    const PARTS: &[&str] = &[
         "a",
         "b",
         "é",
@@ -689,7 +714,25 @@ fn nothing_written_disappears() {
         "[k]:",
         "\n[k]: ",
         "\n[a]: ",
-        "](/k)",
+        "](/b)",
+        "](b.c \"d7\")",
+        "[c](d)",
+        "![d](7)",
+        "[k]: https://k.io \"8\"\n",
+        "\n[k]: https://k.io (b c)\n",
+        "&amp;",
+        "&#8364;",
+        "&b;",
+        "\u{a0}",
+        "b\u{a0}c",
+        "\u{a0}|",
+        "\\\\|",
+        "\\d",
+        "\\.c",
+        "%",
+        "$8,",
+        "{b}",
+        "#",
         "](https://k.io)",
         "https://k.io",
         "<",
@@ -710,32 +753,34 @@ fn nothing_written_disappears() {
         "'",
         "\n⏺ Bash(b)\n",
     ];
-    let count =
-        std::env::var("VENDETTA_TEST_MARKDOWN_TEXTS").map_or(20_000, |n| n.parse().unwrap());
-    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
-    let mut next = move |below: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed >> 16) as usize % below
-    };
-    for _ in 0..count {
-        let text: String = (0..1 + next(14))
-            .map(|_| PARTS[next(PARTS.len())])
-            .collect();
+    for text in random_texts(PARTS) {
+        // The space before a fence's language is no text.
+        let text = text.replace("~\u{a0}", "~ ").replace("`\u{a0}", "` ");
         let found = blocks(&text);
         let mut out = Vec::new();
         runs(&found, &mut out);
         let mut shown = String::new();
         drawn(&serde_json::to_value(&found).unwrap(), &mut shown);
         // Words, whatever is linked; labels and addresses too where nothing is.
-        let marks = if out.iter().any(|run| run.link.is_some()) || text.contains("](/k)") {
+        let marks = if out.iter().any(|run| run.link.is_some()) {
             ""
         } else {
             "k"
         };
         // An address is on its link, whether it shows or not.
-        let bare = |text: &str| text.replace('\\', "");
+        let bare = |text: &str| {
+            let mut out = String::new();
+            let mut rest = text.chars().peekable();
+            while let Some(c) = rest.next() {
+                match c {
+                    '\\' if rest.peek().is_some_and(|c| "bcéд78d".contains(*c)) => out.push('¦'),
+                    '\\' => {}
+                    '\u{a0}' if rest.peek() == Some(&'c') => out.push('¬'),
+                    _ => out.push(c),
+                }
+            }
+            out.replace("&amp;", "&").replace("&#8364;", "€")
+        };
         let mut addresses: Vec<String> = out
             .iter()
             .filter_map(|run| run.link.as_deref())
@@ -748,11 +793,162 @@ fn nothing_written_disappears() {
                 .iter()
                 .fold(text, |text, link| text.replace(link.as_str(), ""));
             text.chars()
-                .filter(|c| "bcéд78".contains(*c) || marks.contains(*c))
+                .filter(|c| "bcéд78d%$,{}&€¦¬".contains(*c) || marks.contains(*c))
                 .collect()
         };
         assert_eq!(words(&shown), words(&text), "{text:?}: {found:?}");
     }
+}
+
+/// Text with no Markdown in it is drawn to the letter, though it is full of signs that are marks
+/// elsewhere: code, paths, patterns and sums.
+#[test]
+fn what_is_no_markdown_stays_to_the_letter() {
+    const PARTS: &[&str] = &[
+        "a",
+        "word ",
+        " ",
+        "é",
+        "7",
+        "f(x)",
+        "x[i](e)",
+        "[f.rs](src/f.rs)",
+        "[0]",
+        "\\d+",
+        "\\.",
+        "C:\\.config\\x ",
+        "z\\(",
+        " \\ ",
+        "2*3*4",
+        " * ",
+        "a_b",
+        "x_",
+        "$5",
+        "%",
+        "{",
+        "}",
+        " && ",
+        "&b;",
+        "; ",
+        ": ",
+        "k:v",
+        "=",
+        "==",
+        "#",
+        " # ",
+        " - ",
+        "--",
+        " + ",
+        "!",
+        "?",
+        "'",
+        "\"",
+        ", ",
+        "...",
+        "~/",
+        " > ",
+        " < ",
+        "|",
+        "\u{a0}",
+        "@",
+        "/",
+        "^",
+    ];
+    for text in random_texts(PARTS) {
+        let text = format!("a{}", text.trim_end());
+        assert_eq!(said(&text), text);
+        assert_eq!(inline(&text), [TextRun::plain(text.as_str())]);
+    }
+}
+
+// MARK: Text that is kept
+
+/// All the text drawn, blocks apart by a line.
+fn shown(text: &str) -> String {
+    let mut out = String::new();
+    drawn(&serde_json::to_value(blocks(text)).unwrap(), &mut out);
+    out
+}
+
+/// The parser and the kit agree on how many columns a header has, or a row's last cells go.
+#[test]
+fn a_row_keeps_every_cell_whatever_its_header_holds() {
+    for header in [
+        "\u{a0} | A | B",
+        "a\\\\|b|A|B",
+        "\u{a0}|A|B",
+        "A|B|C|\u{a0}",
+    ] {
+        for divider in ["-|-|-", "|-|-|-|", "-|-|-|-"] {
+            for row in ["x | 1 | 2 | 3 | 4", "|x|1|2|3|4|"] {
+                let text = format!("{header}\n{divider}\n{row}");
+                let shown = shown(&text);
+                for cell in ["x", "1", "2", "3", "4"] {
+                    assert!(shown.contains(cell), "{cell} of {text:?}: {shown:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_definition_with_a_title_is_text() {
+    let text = "[api]: https://a.io (down since noon)\n\nThe [api] is broken";
+    assert_eq!(
+        said(text),
+        "[api]: https://a.io (down since noon)The [api] is broken"
+    );
+}
+
+/// A fence this far in under text is that text, and what follows it no code.
+#[test]
+fn definitions_after_an_indented_fence_are_kept() {
+    let text = "a [k]\n    ```\n\n[k]: https://a.io\n\n[k]: https://b.io";
+    assert_eq!(said(text), "a k\n    ```k: https://b.io");
+}
+
+#[test]
+fn a_heading_of_nothing_is_its_marks() {
+    for text in ["#", "###", "## #", "> #"] {
+        assert_eq!(
+            shown(text).trim_matches('\0'),
+            text.trim_start_matches("> ")
+        );
+    }
+}
+
+/// What a refused link was written with stays: often it is code, or a file's place.
+#[test]
+fn a_refused_link_shows_as_written() {
+    for text in [
+        "handlers[name](event)",
+        "See [file.rs](src/file.rs), line 3",
+        "[](/b)",
+        "![alt](x.png)",
+        "[a b](/c \"title\")",
+        "[a\nb](<c d>)",
+        "[a]( /b )",
+        "x[ a ](b)[c](d)",
+        "[a](vendetta://voice)",
+    ] {
+        assert_eq!(
+            blocks(text),
+            [Block::Paragraph {
+                runs: vec![TextRun::plain(text)]
+            }],
+            "{text:?}"
+        );
+    }
+    assert_eq!(said("[**a** `b`](/c)"), "[a b](/c)");
+    assert_eq!(said("**[a](/c)**"), "[a](/c)");
+}
+
+#[test]
+fn a_star_that_neither_opens_nor_closes_keeps_its_backslash() {
+    let text = "find . -name \\*.rs -o -name \\*.md";
+    assert_eq!(said(text), text);
+    assert_eq!(said("\\*a b\\*"), "*a b*");
+    assert_eq!(said("*a \\* b*"), "a \\* b");
 }
 
 // MARK: Hostile text

@@ -68,7 +68,7 @@ test("no text of a message becomes an element, or a link the kit refused", () =>
   for (const text of [hostile, `# ${hostile}`, `- ${hostile}`, `> ${hostile}`, `| ${hostile} |\n|---|\n| ${hostile} |`, `<div>\n${hostile}`]) {
     const md = draw(text);
     expect(md.querySelector("a, img, script, iframe")).toBeNull();
-    expect(md.textContent).toContain("<img src=x onerror=alert(1)> a b c <javascript:x>");
+    expect(md.textContent).toContain(hostile);
   }
   // One of this app's own scheme that it has no screen for is text too.
   expect(draw("[x](vendetta://nowhere/at/all)").querySelector("a")).toBeNull();

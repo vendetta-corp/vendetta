@@ -933,10 +933,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_link_that_may_not_open_is_its_text() {
-        let lines = markdown_lines("[a](javascript:x) [b](/etc/passwd) <script>", 40);
-        assert_eq!(text(&lines), ["a b <script>"]);
-        assert_eq!(styled(&lines, "a").style, Style::default());
+    fn a_link_that_may_not_open_shows_as_written() {
+        let written = "[a](javascript:x) [b](/etc/passwd) <script>";
+        let lines = markdown_lines(written, 60);
+        assert_eq!(text(&lines), [written]);
+        assert_eq!(styled(&lines, "[a](javascript:x)").style, Style::default());
         assert_eq!(
             web_links("[a](javascript:x) `https://a.io`"),
             ["https://a.io"]

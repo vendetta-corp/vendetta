@@ -63,27 +63,29 @@ pub fn link_target(link: &str) -> Option<&str> {
     (open && !rest.is_empty() || own).then_some(link)
 }
 
+/// The places of this app's own links that a message may open.
+const OPENED: [&str; 16] = [
+    "conversation",
+    "topic",
+    "root",
+    "project",
+    "tasks",
+    "task",
+    "schedules",
+    "schedule",
+    "settings",
+    "bottom-bar",
+    "history",
+    "overview",
+    "shortcuts",
+    "p",
+    "page",
+    "photo",
+];
+
 /// Whether a link of this app's own, from its place on, opens a chat or a screen. Its links that
 /// do something, for the lock screen and other apps to use, are no message's.
 fn opens(place: &str) -> bool {
-    const OPENED: [&str; 16] = [
-        "conversation",
-        "topic",
-        "root",
-        "project",
-        "tasks",
-        "task",
-        "schedules",
-        "schedule",
-        "settings",
-        "bottom-bar",
-        "history",
-        "overview",
-        "shortcuts",
-        "p",
-        "page",
-        "photo",
-    ];
     let end = place.find(['/', '?', '#']).unwrap_or(place.len());
     OPENED.contains(&&place[..end])
 }
@@ -197,11 +199,19 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
     } else {
         "www.".len()
     };
-    // Told before its end is looked for: a text may have one of these every few letters.
-    if source[..head].eq_ignore_ascii_case("vendetta://")
-        && !source[head..].starts_with(|c: char| c.is_ascii_alphabetic())
-    {
-        return None;
+    let closes = |c: char| ".,;:!?'*_~\\(".contains(c) || c == GUARD;
+    // Where only the end of the sentence may follow: after a place of the app's own that nothing
+    // else is said of. Told before the end is looked for, as a text may have one every few letters.
+    let mut closing = source.len();
+    if source[..head].eq_ignore_ascii_case("vendetta://") {
+        let rest = &source[head..];
+        let place = rest.trim_start_matches(|c: char| c.is_ascii_lowercase() || c == '-');
+        if !OPENED.contains(&&rest[..rest.len() - place.len()]) {
+            return None;
+        }
+        if !place.starts_with(['/', '?', '#']) {
+            closing = source.len() - place.len();
+        }
     }
     let mut parens = 0usize;
     let mut end = source.len();
@@ -225,6 +235,9 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
             end = at;
             break;
         }
+        if at >= closing && !closes(c) {
+            return None;
+        }
         before = c;
     }
     loop {
@@ -235,7 +248,7 @@ pub(super) fn address(text: &str, start: usize, to: usize, markdown: bool) -> Op
             && let Some(at) = entity(body)
         {
             end = at;
-        } else if ".,;:!?'*_~\\(".contains(last) {
+        } else if closes(last) {
             end -= last.len_utf8();
         } else {
             break;
