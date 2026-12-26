@@ -1,9 +1,7 @@
 ---
 // Every page: head, nav, footer, and the few lines of script the site uses.
-import "../../../shared/product-tokens.css";
 import "../styles/global.css";
-import plex400 from "../../../shared/fonts/ibm-plex-sans-latin-400-normal.woff2?url";
-import plex500 from "../../../shared/fonts/ibm-plex-sans-latin-500-normal.woff2?url";
+import inter from "../../../shared/fonts/inter-latin-opsz-normal.woff2?url";
 import Logo from "../components/Logo.astro";
 import { SITE_URL, nav, footer } from "../lib/site";
 
@@ -34,11 +32,10 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0c10" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f7f7fa" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href={plex400} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={plex500} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={inter} as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Vendetta" />
     <meta property="og:title" content={title} />
@@ -144,13 +141,15 @@ const current = (href: string) => (path === href ? "page" : undefined);
         }
         for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")) {
           meta.dataset.color ??= meta.content;
-          meta.content = mode ? (mode === "light" ? "#fcfcfd" : "#0e0f11") : meta.dataset.color;
+          meta.content = mode ? (mode === "light" ? "#f7f7fa" : "#0b0c10") : meta.dataset.color;
         }
         const next = isLight() ? "dark" : "light";
         for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
           button.setAttribute("aria-label", `Switch to ${next} mode`);
           button.title = `Switch to ${next} mode`;
         }
+        // The hero's map keeps its pictures in a shadow root and swaps them itself.
+        dispatchEvent(new Event("modechange"));
       };
       for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
         button.addEventListener("click", () => {
@@ -162,7 +161,7 @@ const current = (href: string) => (path === href ? "page" : undefined);
       systemLight.addEventListener("change", applyMode);
       applyMode();
 
-      // The nav gets its hairline once the page has scrolled.
+      // The nav gets its ground once the page has scrolled.
       const nav = document.querySelector(".nav");
       const onScroll = () => nav?.classList.toggle("scrolled", scrollY > 4);
       addEventListener("scroll", onScroll, { passive: true });

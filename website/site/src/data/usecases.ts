@@ -8,7 +8,8 @@ export interface UseCase {
   label: string;
   title: string;
   description: string;
-  h1: string;
+  /** The headline, in its two tones. */
+  h1: [string, string];
   sub: string;
   film: string;
   beats: Beat[];
@@ -64,7 +65,7 @@ export const usecases: UseCase[] = [
     label: "For developers",
     title: "Vendetta for developers: run agents in every project and answer them from the train",
     description: "Vendetta lists every coding agent across your projects by what it needs. The ones that wait for you reach your phone.",
-    h1: "Run agents in every project and answer them from the train",
+    h1: ["Run agents in every project ", "and answer them from the train"],
     sub: "Vendetta lists every agent across your projects by what it needs. The ones that wait for you reach your phone.",
     film: "film-developers",
     beats: [
@@ -87,7 +88,7 @@ export const usecases: UseCase[] = [
     label: "For founders",
     title: "Vendetta for founders: give recurring work to a team of agents",
     description: "Declare a lead agent for each part of the business in one file. Each lead runs its own agents and reports up.",
-    h1: "Give the company's recurring work to a team of agents",
+    h1: ["Give the company's recurring work ", "to a team of agents"],
     sub: "Declare a lead for each part of the business in one file. Each lead runs its own agents and reports up. You read one message on Monday and answer what only you can.",
     film: "film-founders",
     beats: [
@@ -117,7 +118,7 @@ export const usecases: UseCase[] = [
     label: "For friends",
     title: "Vendetta for friends: build something together, each from your own phone",
     description: "One of you runs Vendetta. The others get an invite, their own chats, and the shared project.",
-    h1: "Build something together, each from your own phone",
+    h1: ["Build something together, ", "each from your own phone"],
     sub: "One of you runs Vendetta. The others get an invite, their own chats, and the shared project. Everyone prompts the same agents, and every message says who sent it.",
     film: "film-friends",
     beats: [
@@ -145,7 +146,7 @@ export const usecases: UseCase[] = [
     label: "For families",
     title: "Vendetta for families: a grocery list an agent keeps",
     description: "Say what you've run out of. An agent on your computer keeps the list, in a chat you share with the people you live with.",
-    h1: "A grocery list an agent keeps, on both your phones",
+    h1: ["A grocery list an agent keeps, ", "on both your phones"],
     sub: "Say what you've run out of. The agent keeps the list.",
     film: "film-families",
     beats: [
@@ -170,7 +171,7 @@ export const usecases: UseCase[] = [
     label: "For video work",
     title: "Edit a video with an agent and review every cut from your phone",
     description: "The agent renders. You scrub, mark the frames that are wrong, and rewrite the narration line by line. It sends the next cut.",
-    h1: "Edit a video with an agent, and review every cut from your phone",
+    h1: ["Edit a video with an agent, ", "and review every cut from your phone"],
     sub: "The agent renders. You scrub, mark the frames that are wrong, and rewrite the narration line by line. It sends the next cut.",
     film: "film-video",
     beats: [

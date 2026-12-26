@@ -1,13 +1,15 @@
 ---
-// A sequence as a line with dots. Each step has a verb-led label, a sentence, and a clip.
+// A sequence as a line with dots. Each step has a verb-led label, a sentence, and a clip beside them.
 import Media from "./Media.astro";
 import Code from "./Code.astro";
-import { hasMedia } from "../lib/media";
+import { getMedia, hasMedia } from "../lib/media";
 interface Step { title: string; text: string; slug?: string; code?: string; file?: string; lang?: "sh" | "text" }
-interface Props { steps: Step[]; compact?: boolean }
-const { steps, compact = false } = Astro.props;
+interface Props { steps: Step[] }
+const { steps } = Astro.props;
+// Clips are shot in the dark theme only: beside one, the path's stills are dark too.
+const dark = steps.some((step) => step.slug && getMedia(step.slug, Astro.url.pathname)?.kind === "clip");
 ---
-<ol class:list={["path", compact && "compact"]}>
+<ol class="path">
   {steps.map((step, i) => {
     const shown = step.slug ? hasMedia(step.slug, Astro.url.pathname) : false;
     return (
@@ -17,7 +19,7 @@ const { steps, compact = false } = Astro.props;
           <p set:html={step.text} />
           {step.code && <Code code={step.code} lang={step.lang ?? "sh"} file={step.file} />}
         </div>
-        {shown && <div class="path-visual"><Media slug={step.slug!} eager={i === 0} /></div>}
+        {shown && <div class="path-visual"><Media slug={step.slug!} eager={i === 0} dark={dark} /></div>}
       </li>
     );
   })}

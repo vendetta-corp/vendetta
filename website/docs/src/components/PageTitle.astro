@@ -3,6 +3,8 @@
 const { entry, sidebar } = Astro.locals.starlightRoute;
 
 let crumb: [string, string] | undefined;
+// The folder names the group, and with it the page's colour and sign (styles/theme.css).
+const group = Astro.url.pathname.split("/")[1];
 for (const group of sidebar) {
   if (group.type !== "group") continue;
   const current = group.entries.find((item) => item.type === "link" && item.isCurrent);
@@ -14,7 +16,7 @@ const lead = data.lead !== false ? data.description : undefined;
 
 {
   crumb && (
-    <p class="vt-crumb">
+    <p class="vt-crumb" data-group={group}>
       <span>{crumb[0]}</span>
       <span aria-hidden="true">›</span>
       <span>{crumb[1]}</span>

@@ -7,7 +7,7 @@ import { srcset } from "./media";
 const shots: Record<string, Partial<Record<string, string>>> = {
   "See every agent by project": { ios: "beat-company", web: "projects-layout-focus", tui: "tui-projects" },
   "Overview dashboard": { web: "still-overview", tui: "tui-overview" },
-  "Find agents that need you": { ios: "screen-iphone-still", web: "overview-answer", tui: "tui-needs-you" },
+  "Find agents that need you": { ios: "screen-iphone-still", web: "overview-answer-still", tui: "tui-needs-you" },
   "Search agents and chats": { web: "search", tui: "tui-search" },
   "Answer an agent's question": { ios: "question-buttons-still", web: "still-question-focus", tui: "tui-chat-question" },
   "Approve or deny a permission request": { ios: "approval-still", web: "still-approval-focus", tui: "tui-chat-approval" },
@@ -20,7 +20,7 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Resume an exited conversation": { web: "history-focus", tui: "restore" },
   "Switch model and effort of a running agent": { web: "model-effort", tui: "tui-chat-usage" },
   "Start a manager": { ios: "new-manager", web: "new-manager-focus", tui: "tui-new-manager" },
-  "See teams under their manager": { web: "team-tree", tui: "tui-team-fold" },
+  "See teams under their manager": { web: "team-tree-still", tui: "tui-team-fold" },
   "Voice notes": { ios: "voice-note-still", web: "voice-note-focus" },
   "Listen to a reply": { ios: "listen-still", web: "listen-focus" },
   "Voice mode": { ios: "voice-mode", web: "voice-mode-focus" },
@@ -29,8 +29,8 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Mark frames and segments of a video": { ios: "marks-video-still", web: "marks-video-focus" },
   "Mark audio": { web: "marks-audio" },
   "Interactive pages in a chat": { web: "page-chat-focus" },
-  "Plugin pages and menu items": { web: "plugin-page" },
-  "Comment on code": { web: "change-diff-full" },
+  "Plugin pages and menu items": { web: "plugin-page-still" },
+  "Comment on code": { web: "change-diff-full-still" },
   "Read a diff": { web: "change-diff", tui: "tui-diff" },
   "Issues and pull requests": { web: "forges-issues", tui: "tui-issues" },
   "Start an agent on an issue": { web: "forges-item" },
@@ -126,7 +126,7 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Restart the worker notice": { web: "restart-notice-focus" },
   "Resources page": { web: "resources-focus" },
   "Agent scopes": { web: "scopes-focus" },
-  "Your own plugins": { web: "plugin-page" },
+  "Your own plugins": { web: "plugin-page-still" },
   "Work in a project shared with you": { web: "shared-with-you-focus" },
   "Projects by repository and checkout": { tui: "tui-checkouts" },
 };
@@ -189,7 +189,7 @@ export const ordered =<G extends { name: string; capabilities: { name: string }[
     })
     .concat(groups.filter((g) => !priority.some(([n]) => n === g.name)));
 
-export interface Shot { slug: string; alt: string; frame: string; surface?: string; dark?: string; light?: string }
+export interface Shot { slug: string; alt: string; frame: string; surface?: string; width: number; dark?: string; light?: string }
 
 const manifestDir = path.resolve(process.cwd(), "../media/manifest");
 const cache = new Map<string, Shot | undefined>();
@@ -205,7 +205,7 @@ export function shot(capability: string, app: string): Shot | undefined {
     const dark = m && srcset(m.kind === "still" ? m.src : m.poster);
     if (!dark) console.warn(`capability shots: ${m ? "no sized copies of" : "no manifest"} ${slug}`);
     if (!dark) return undefined;
-    cache.set(slug, { slug, alt: m.alt, frame: m.frame, surface: m.surface, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
+    cache.set(slug, { slug, alt: m.alt, frame: m.frame, surface: m.surface, width: m.width, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
   }
   return cache.get(slug);
 }

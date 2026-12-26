@@ -1921,7 +1921,7 @@ paths = ["website/**", "tests/fixtures/file_limits.mjs"]
 [[test]]
 run = "cd website/site && bun run build && bun run check:overflow"
 tier = "nightly"
-paths = ["website/site/**", "website/shared/**", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**", "plugins/*/PLUGIN.md", "workflows/**", "apps/tui/PLUGIN.md", "integrations/plugins.txt", "website/docs/scripts/sync.ts"]
+paths = ["website/site/**", "website/shared/**", "web/src/styles/tokens.css", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**", "plugins/*/PLUGIN.md", "workflows/**", "apps/tui/PLUGIN.md", "integrations/plugins.txt", "website/docs/scripts/sync.ts"]
 before = ["website-site"]
 needs = "Chrome, or Playwright's Chromium"
 note = "The build downloads the site's videos from R2 (website/README.md, \"Media\"); `bun run check:media` lists captures pages ask for that aren't made yet."
@@ -1936,7 +1936,7 @@ note = "Fails when running/commands.md differs from the binary's --help, in a wo
 [[test]]
 run = "cd website/docs && bun run check:sync && bun run build && bun run check:links"
 tier = "nightly"
-paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
+paths = ["website/docs/**", "website/shared/**", "web/src/styles/tokens.css", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
 before = ["website-docs"]
 note = "check:sync fails when the docs/ pages the docs site copies changed: run `cd website/docs && bun run sync` and commit what it writes."
 

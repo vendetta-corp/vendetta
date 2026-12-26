@@ -1,10 +1,16 @@
 ---
-// What Vendetta does: the main capabilities first, each with a screenshot of the hovered one. A
-// button opens every capability by app: the apps along the top; under them the chosen
-// app's groups, the chosen group's capabilities as they work on that app, and screenshots.
-// A blinking dot marks those with a screenshot.
+// What Vendetta does: the main capabilities first, each group in its own colour, with a screenshot
+// of the hovered one on a stage in that colour. A button opens every capability by app: the apps
+// along the top; under them the chosen app's groups, the chosen group's capabilities as they work
+// on that app, and screenshots. A dot marks those with a screenshot.
 import { groups as source, apps, cell, has, code, type Capability } from "../lib/capabilities";
 import { main, ordered, shot, type Shot } from "../lib/capability-shots";
+import Activity from "@lucide/astro/icons/activity";
+import Blocks from "@lucide/astro/icons/blocks";
+import GitPullRequest from "@lucide/astro/icons/git-pull-request";
+import KeyRound from "@lucide/astro/icons/key-round";
+import Question from "@lucide/astro/icons/message-circle-question-mark";
+import Users from "@lucide/astro/icons/users";
 
 const groups = ordered(source);
 const count = (k: string) => groups.reduce((n, g) => n + g.capabilities.filter((c) => has(c, k)).length, 0);
@@ -25,7 +31,24 @@ const top = main
     }),
   }))
   .filter((g) => g.items.length);
+// Each group's colour and icon, as the app colours the same things: a question, work going on,
+// other agents, what is ready to read, and what a plugin or a password brings.
+const looks: Record<string, [tone: string, icon: typeof Users]> = {
+  "Answer from anywhere": ["ask", Question],
+  "Every agent at a glance": ["live", Activity],
+  "Run a team": ["agent", Users],
+  "Review their work": ["ready", GitPullRequest],
+  "Pages, apps, and plugins": ["think", Blocks],
+  "Secrets, people, machines": ["web", KeyRound],
+};
+const look = (name: string) => {
+  const found = looks[name];
+  if (!found) throw new Error(`main capabilities: no colour for "${name}"`);
+  return found;
+};
 const topPics = new Map<string, Shot>(top.flatMap((g) => g.items.map((x) => [x.s.slug, x.s] as const)));
+// How wide a screenshot is drawn on the stage: a phone whole, a window at four fifths of its size.
+const drawn = (s: Shot) => (s.frame === "phone" ? "400px" : `${Math.round(s.width * 0.4)}px`);
 const on = (c: Capability) => apps.filter((a) => has(c, a.key)).map((a) => a.name).join(" · ");
 const where: Record<string, string> = {
   ios: "On the iPhone", web: "On the web", tui: "In the terminal", chat: "In Telegram and Discord", desktop: "On the desktop", cli: "From the CLI",
@@ -34,10 +57,17 @@ const where: Record<string, string> = {
 <div class="cx" data-cx>
   <section class="panel top" data-main>
     <div class="lists">
-      {top.map((g, k) => (
-        <div class:list={["tg", { shut: k > 0 }]} data-tg>
-          <h4><button type="button" aria-expanded={k === 0 ? "true" : "false"} data-tg-h>{g.name}<small>{g.items.length}</small></button></h4>
-          <p class="blurb">{g.blurb}</p>
+      {top.map((g, k) => {
+        const [tone, Icon] = look(g.name);
+        return (
+        <div class:list={["tg", { shut: k > 0 }]} data-tg data-tone={tone}>
+          <div class="tg-head">
+            <span class="ic"><Icon aria-hidden="true" /></span>
+            <div>
+              <h3><button type="button" disabled role="presentation" data-tg-h>{g.name}<small>{g.items.length}</small></button></h3>
+              <p class="blurb">{g.blurb}</p>
+            </div>
+          </div>
           <ul>
             {g.items.map(({ c, s, app, plug }) => (
               <li data-shot={s.slug} data-on={apps.find((a) => a.key === app)!.name} tabindex="0">
@@ -55,13 +85,14 @@ const where: Record<string, string> = {
             ))}
           </ul>
         </div>
-      ))}
+        );
+      })}
     </div>
-    <figure class="pv">
+    <figure class="pv" data-tone={look(top[0]!.name)[0]}>
       {[...topPics.values()].map((s, n) => (
-        <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
-          {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
-          <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+        <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} style={`--w:${s.width}`} hidden={n !== 0}>
+          {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes={drawn(s)} />}
+          <img srcset={s.dark} sizes={drawn(s)} alt={s.alt} loading="lazy" decoding="async" />
         </picture>
       ))}
       <figcaption></figcaption>
@@ -105,7 +136,7 @@ const where: Record<string, string> = {
                   return (
                     <li data-shot={s?.slug} tabindex={s ? 0 : undefined}>
                       {s ? <i class="hot" aria-hidden="true"></i> : <i class="dot" aria-hidden="true"></i>}
-                      <b>{c.name}{cell(c, a.key).level === "partial" && <em>partly</em>}</b>
+                      <b>{c.name}{cell(c, a.key).level === "partial" && <> <em>partly</em></>}</b>
                       <span set:html={code(cell(c, a.key).how)} />
                     </li>
                   );
@@ -117,9 +148,9 @@ const where: Record<string, string> = {
         {pics.size > 0 && (
           <figure class="pv">
             {[...pics.values()].map((s, n) => (
-              <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
-                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
-                <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+              <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} style={`--w:${s.width}`} hidden={n !== 0}>
+                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes={drawn(s)} />}
+                <img srcset={s.dark} sizes={drawn(s)} alt={s.alt} loading="lazy" decoding="async" />
               </picture>
             ))}
             <figcaption></figcaption>
@@ -175,17 +206,28 @@ const where: Record<string, string> = {
         fig.querySelector("figcaption")!.textContent = li.dataset.on ? `${name} · ${li.dataset.on}` : name;
         panel.querySelectorAll("li.on").forEach((x) => x.classList.remove("on"));
         li.classList.add("on");
+        const tone = li.closest<HTMLElement>("[data-tone]")?.dataset.tone;
+        if (tone) fig.dataset.tone = tone;
         // On a phone the screenshot opens under the capability tapped.
         if (narrow.matches) li.after(fig);
         else if (fig.parentElement !== home) home!.append(fig);
       };
+      const shut = () => {
+        fig?.remove();
+        fig?.classList.remove("empty");
+        panel.querySelector("li.on")?.classList.remove("on");
+      };
       const group = (k: number) => {
         groups.forEach((g, j) => g.setAttribute("aria-current", String(j === k)));
         lists.forEach((l, j) => (l.hidden = j !== k));
-        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
+        if (narrow.matches) {
+          if (lists.some((l) => l.hidden && l.contains(fig))) shut();
+          return;
+        }
         // A group with no screenshot shows none, rather than the last group's.
-        if (fig && !narrow.matches) fig.classList.toggle("empty", !first);
-        if (!narrow.matches) show(first);
+        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
+        fig?.classList.toggle("empty", !first);
+        show(first);
       };
       groups.forEach((g, k) => {
         g.addEventListener("mouseenter", () => group(k));
@@ -203,44 +245,88 @@ const where: Record<string, string> = {
           if (e.key === "Enter" || e.key === " ") e.preventDefault(), li.click();
         });
       }
-      // On a phone the main list's groups fold; the first starts open.
-      for (const tg of panel.querySelectorAll<HTMLElement>("[data-tg]")) {
-        const head = tg.querySelector<HTMLButtonElement>("[data-tg-h]")!;
+      // On a phone the main list's groups fold; the first starts open. Elsewhere their headings are no buttons.
+      const folds = [...panel.querySelectorAll<HTMLElement>("[data-tg]")].map((tg) => ({ tg, head: tg.querySelector<HTMLButtonElement>("[data-tg-h]")! }));
+      for (const { tg, head } of folds) {
         head.addEventListener("click", () => {
-          if (!narrow.matches) return;
-          const open = tg.classList.toggle("shut") === false;
+          const open = !tg.classList.toggle("shut");
           head.setAttribute("aria-expanded", String(open));
-          if (!open && fig && tg.contains(fig)) fig.remove(), tg.querySelector("li.on")?.classList.remove("on");
+          if (!open && fig && tg.contains(fig)) shut();
         });
       }
-      if (!narrow.matches) show(panel.querySelector<HTMLElement>("li[data-shot]"));
-      else if (fig) fig.hidden = false, fig.remove();
-      narrow.addEventListener("change", () => { if (!narrow.matches && fig && !fig.isConnected) home!.append(fig); });
+      const settle = () => {
+        for (const { tg, head } of folds) {
+          head.disabled = !narrow.matches;
+          if (narrow.matches) head.removeAttribute("role"), head.setAttribute("aria-expanded", String(!tg.classList.contains("shut")));
+          else head.setAttribute("role", "presentation"), head.removeAttribute("aria-expanded");
+        }
+        const open = panel.querySelector<HTMLElement>("li.on");
+        if (narrow.matches) shut();
+        else if (open) show(open);
+        else if (groups.length) group(Math.max(0, groups.findIndex((g) => g.getAttribute("aria-current") === "true")));
+        else show(panel.querySelector<HTMLElement>("li[data-shot]"));
+      };
+      settle();
+      narrow.addEventListener("change", settle);
+      // Beside the main list the stage keeps up: the group in the middle of the screen shows on it, in its colour.
+      const reading = new IntersectionObserver((entries) => {
+        const here = entries.find((e) => e.isIntersecting)?.target;
+        if (!here || narrow.matches || here.querySelector("li.on") || panel.querySelector("li:hover, li:focus-visible")) return;
+        show(here.querySelector<HTMLElement>("li[data-shot]"));
+      }, { rootMargin: "-45% 0px -54% 0px" });
+      for (const tg of panel.querySelectorAll("[data-tg]")) reading.observe(tg);
     }
   }
 </script>
 
 <style>
-  .cx {
-    --tone: var(--tone-ready);
-    text-align: left;
-    scroll-margin-top: calc(var(--s-nav) + 16px);
-  }
   .all[hidden],
   .panel.top[hidden] {
     display: none;
   }
-  /* The main list: every group open, one screenshot beside them. */
+  /* The main list: every group open on a card of its own, and beside them the stage. */
   .panel.top {
-    grid-template-columns: minmax(0, 1fr) 400px;
-    grid-template-areas: "list pv";
-    grid-template-rows: auto;
-    padding-top: 30px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+    gap: var(--s-gap);
   }
-  .tg + .tg {
-    margin-top: 26px;
+  .top .lists {
+    display: grid;
+    gap: var(--s-gap);
   }
-  h4 button {
+  /* A group's card is lit in its colour from the corner its sign stands in. */
+  .tg {
+    padding: 32px 34px 24px;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background:
+      radial-gradient(520px 260px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
+      radial-gradient(420px 200px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
+      var(--card);
+    background-origin: border-box;
+    box-shadow: var(--lift);
+  }
+  .tg-head {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+  .tg .ic {
+    width: 52px;
+    height: 52px;
+    border-radius: 17px;
+  }
+  .tg .ic :global(svg) {
+    width: 26px;
+    height: 26px;
+  }
+  .tg h3 {
+    font-size: 1.5rem;
+    letter-spacing: -0.024em;
+    line-height: 1.2;
+  }
+  .tg h3 button {
     display: flex;
     align-items: baseline;
     gap: 8px;
@@ -249,74 +335,257 @@ const where: Record<string, string> = {
     border: 0;
     background: none;
     font: inherit;
+    letter-spacing: inherit;
     color: inherit;
     text-align: left;
     cursor: default;
   }
-  h4 small {
+  .tg h3 small {
     display: none;
-    font-weight: 400;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--color-muted);
+    font-weight: 500;
+    font-size: var(--s-small);
+    color: var(--ink-3);
   }
-  h4 {
-    margin: 0;
+  .blurb {
     font-size: var(--s-ui);
-    font-weight: 600;
-    color: var(--color-ink);
+    line-height: 1.45;
+    color: var(--ink-2);
   }
   .tg .blurb {
-    margin: 2px 0 10px;
+    margin-top: 3px;
+    font-size: 1rem;
+  }
+  ul {
+    columns: 2 240px;
+    column-gap: 20px;
+    margin: 0 -12px;
+  }
+  li {
+    break-inside: avoid;
+    position: relative;
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr);
+    column-gap: 12px;
+    padding: 11px 14px 12px 12px;
+    border-radius: var(--r-in);
+  }
+  li[data-shot] {
+    cursor: pointer;
+  }
+  li[data-shot]:hover {
+    background: var(--hover);
+  }
+  li.on,
+  li.on:hover {
+    background: var(--tint);
+    box-shadow: inset 0 0 0 1px var(--tint-edge);
+  }
+  li:focus-visible {
+    outline-offset: -2px;
+  }
+  li b {
+    grid-column: 2;
+    font-size: var(--s-ui);
+    letter-spacing: -0.01em;
+    line-height: 1.4;
+  }
+  li em {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: var(--radius-tag);
+    background: var(--fill);
+    font-style: normal;
+    font-weight: 500;
+    font-size: 0.75rem;
+    color: var(--ink-2);
+  }
+  li span {
+    grid-column: 2;
+    margin-top: 2px;
+    font-size: var(--s-small);
+    line-height: 1.45;
+    color: var(--ink-2);
   }
   li .plug {
     display: flex;
     align-items: baseline;
-    gap: 6px;
-    margin-top: 4px;
-    font-size: 0.8125rem;
-    line-height: 1.45;
-    color: var(--color-ink-2);
+    gap: 7px;
+    margin-top: 6px;
+    font-size: var(--s-xs);
+    color: var(--ink);
   }
   .plug svg {
     flex: none;
-    width: 12px;
-    height: 12px;
-    transform: translateY(1px);
+    width: 13px;
+    height: 13px;
+    transform: translateY(2px);
     fill: none;
-    stroke: var(--tone);
-    stroke-width: 1.5;
+    stroke: var(--tone-ink);
+    stroke-width: 1.6;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
+  .tg li {
+    padding: 14px 16px 16px 14px;
+  }
+  .tg li.on {
+    background: color-mix(in oklab, var(--tone) 13%, transparent);
+    box-shadow: none;
+  }
+  .tg li.on small {
+    color: var(--ink-2);
+  }
+  .tg li b {
+    font-size: 1.0625rem;
+    letter-spacing: -0.014em;
+  }
   li small {
     grid-column: 2;
-    margin-top: 3px;
-    font-size: 0.6875rem;
-    letter-spacing: 0.01em;
-    color: color-mix(in oklab, var(--color-muted) 75%, transparent);
+    margin-top: 6px;
+    font-size: var(--s-xs);
+    line-height: 1.4;
+    color: var(--ink-3);
+  }
+  li :global(code) {
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+  /* The mark of a screenshot behind this one: it breathes until that is the one shown. */
+  .hot,
+  .dot {
+    grid-row: 1;
+    align-self: center;
+    justify-self: center;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .dot {
+    width: 5px;
+    height: 5px;
+    background: var(--line-2);
+  }
+  .hot {
+    position: relative;
+    background: color-mix(in oklab, var(--tone) 45%, transparent);
+  }
+  li:hover .hot,
+  li.on .hot {
+    background: var(--tone);
+  }
+  .hot::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 1px solid var(--tone);
+    opacity: 0;
+    animation: ring 2.6s ease-out infinite;
+  }
+  li.on .hot::after {
+    display: none;
+  }
+  @keyframes ring {
+    0% { opacity: 0.6; transform: scale(0.6); }
+    70%, 100% { opacity: 0; transform: scale(1.6); }
+  }
+  /* The stage: the screenshot, framed as the device it was taken on, on its group's colour. */
+  .pv {
+    align-self: start;
+    position: sticky;
+    top: calc(var(--s-nav) + 16px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    height: min(700px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
+    padding: 24px;
+    border-radius: var(--r-card);
+    background: var(--lit);
+    /* It is as wide as its place, not as the window that runs out of it. */
+    contain: inline-size;
+    overflow: clip;
+  }
+  .pv.empty {
+    visibility: hidden;
+  }
+  .pv picture {
+    display: block;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--line-2), var(--shadow-float);
+    animation: fade 0.25s ease-out;
+  }
+  .pv picture[hidden] {
+    display: none;
+  }
+  /* Not the global .phone frame's padding: the bezel is the shadow, following the screen's corners
+     (an iPhone's are the stills' own, 62 of 402 points), and the whole screen shows. */
+  .pv picture.phone {
+    height: min(560px, 100% - 60px);
+    aspect-ratio: 402 / 874;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    border-radius: 30px;
+    background: var(--bezel);
+    box-shadow: 0 0 0 7px var(--bezel), 0 0 0 8.5px var(--rim), 0 28px 56px -16px rgb(8 9 10 / 0.42);
+  }
+  .pv picture.phone.iphone {
+    border-radius: 15.42% / 7.09%;
+  }
+  /* A window keeps one readable size, whatever its own, and runs out of the stage on the right. */
+  .pv picture:not(.phone) {
+    align-self: flex-start;
+    align-self: safe center;
+    width: calc(var(--w) * 0.4px);
+    max-height: min(560px, 100% - 44px);
+    border-radius: var(--r-in);
+  }
+  .pv img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: auto;
+  }
+  .pv picture.phone img {
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+  }
+  .pv figcaption {
+    font-size: var(--s-small);
+    font-weight: 550;
+    color: var(--ink);
+    text-align: center;
+  }
+  @keyframes fade {
+    from { opacity: 0; transform: translateY(4px); }
   }
   .more {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 22px auto 0;
-    padding: 11px 22px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--color-paper-3);
-    font: inherit;
-    font-size: var(--s-ui);
-    color: var(--color-ink);
+    height: 44px;
+    margin: 24px auto 0;
+    padding: 0 20px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-btn);
+    background: var(--card);
+    font: 550 var(--s-ui) / 1 var(--font-body);
+    letter-spacing: -0.008em;
+    color: var(--ink);
     cursor: pointer;
-    transition: background 0.15s;
+    transition: background-color 150ms ease-out;
   }
   .more::after {
     content: "";
     width: 7px;
     height: 7px;
-    border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
+    border-right: 1.75px solid currentColor;
+    border-bottom: 1.75px solid currentColor;
     transform: translateY(-2px) rotate(45deg);
     transition: transform 0.2s;
   }
@@ -324,81 +593,99 @@ const where: Record<string, string> = {
     transform: translateY(2px) rotate(-135deg);
   }
   .more:hover {
-    background: color-mix(in oklab, var(--color-ink) 12%, var(--color-paper-3));
+    background: var(--fill);
   }
-  .more [hidden] {
+  .more [hidden],
+  :global(html:not(.js)) .more {
     display: none;
   }
-  /* The apps: a row of names over a hairline, the chosen one lifted onto the panel. */
+
+  /* Every capability: the apps, then the chosen one's groups, capabilities, and pictures. */
   .apps {
     display: flex;
-    gap: 4px;
-    justify-content: center;
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    gap: 2px;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: var(--s-gap);
+    padding: 4px;
+    border: 1px solid var(--edge);
+    border-radius: calc(var(--r-btn) + 4px);
+    background: var(--card);
   }
   .apps button {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    padding: 9px 16px;
+    gap: 7px;
+    padding: 8px 14px;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--r-btn);
     background: none;
     font: inherit;
-    color: var(--color-muted);
+    font-size: var(--s-ui);
+    letter-spacing: inherit;
+    color: var(--ink-2);
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
+    transition: background-color 0.15s, color 0.15s;
   }
   .apps b {
-    font-weight: 500;
+    font-weight: 550;
   }
   .apps span {
-    font-size: 0.75rem;
+    font-size: var(--s-xs);
     font-variant-numeric: tabular-nums;
-    opacity: 0.75;
+    color: var(--ink-3);
   }
   .apps button:hover {
-    color: var(--color-ink);
+    background: var(--hover);
+    color: var(--ink);
   }
   .apps button[aria-selected="true"] {
-    background: var(--color-ink);
-    color: var(--color-paper);
+    background: var(--ink);
+    color: var(--panel);
   }
-  .panel {
+  .apps button[aria-selected="true"] span {
+    color: inherit;
+    opacity: 0.7;
+  }
+  .all .panel {
     display: grid;
-    grid-template-columns: 13rem minmax(0, 1fr) 400px;
+    grid-template-columns: 13rem minmax(0, 1fr) 380px;
     grid-template-areas: "head head pv" "nav list pv";
     grid-template-rows: auto 1fr;
-    column-gap: 36px;
-    padding: 28px 32px 32px;
-    border-radius: 20px;
-    background:
-      radial-gradient(120% 90% at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 60%),
-      var(--color-paper-2);
-    box-shadow: 0 1px 0 color-mix(in oklab, var(--color-ink) 6%, transparent) inset, 0 30px 80px -40px rgb(0 0 0 / 0.5);
+    column-gap: 28px;
+    padding: 28px;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: var(--lift);
   }
-  .panel[hidden] {
+  .all .panel[hidden] {
     display: none;
   }
-  .panel.bare {
+  .all .panel.bare {
     grid-template-columns: 14rem minmax(0, 1fr);
     grid-template-areas: "head head" "nav list";
+  }
+  .all .lists {
+    grid-area: list;
+    min-width: 0;
+  }
+  .all .blurb {
+    margin: 6px 0 12px;
+  }
+  .all .pv {
+    grid-area: pv;
+    height: min(660px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
   }
   header {
     grid-area: head;
     margin-bottom: 20px;
   }
-  h3 {
-    margin: 0;
-    font-size: var(--s-h3);
-    font-weight: 500;
-    color: var(--color-ink);
-  }
   header p {
-    margin: 4px 0 0;
-    font-size: var(--s-small);
-    color: var(--color-muted);
+    margin-top: 4px;
+    font-size: var(--s-ui);
+    color: var(--ink-2);
   }
   nav {
     grid-area: nav;
@@ -414,214 +701,45 @@ const where: Record<string, string> = {
     justify-content: space-between;
     align-items: baseline;
     gap: 10px;
-    padding: 7px 12px;
+    padding: 8px 12px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-btn);
     background: none;
     font: inherit;
     font-size: var(--s-small);
+    font-weight: 500;
+    letter-spacing: inherit;
     text-align: left;
-    color: var(--color-muted);
+    color: var(--ink-2);
     cursor: pointer;
   }
   nav small {
     font-variant-numeric: tabular-nums;
-    opacity: 0.7;
+    color: var(--ink-3);
   }
   nav button:hover {
-    color: var(--color-ink);
+    background: var(--hover);
+    color: var(--ink);
   }
   nav button[aria-current="true"] {
-    background: var(--color-paper-3);
-    color: var(--color-ink);
-  }
-  .lists {
-    grid-area: list;
-    min-width: 0;
+    background: var(--fill);
+    color: var(--ink);
   }
   [data-gl][hidden] {
     display: none;
   }
-  .blurb {
-    margin: 6px 0 12px;
-    font-size: var(--s-small);
-    color: var(--color-muted);
-  }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    columns: 2 260px;
-    column-gap: 28px;
-  }
-  li {
-    break-inside: avoid;
-    position: relative;
-    display: grid;
-    grid-template-columns: 14px minmax(0, 1fr);
-    column-gap: 8px;
-    padding: 8px 10px 9px 8px;
-    margin: 0 -10px 2px -8px;
-    border-radius: 10px;
-  }
-  li[data-shot] {
-    cursor: pointer;
-  }
-  li[data-shot]:hover,
-  li.on {
-    background: color-mix(in oklab, var(--color-ink) 5%, transparent);
-  }
-  li:focus-visible {
-    outline: 2px solid var(--color-focus);
-  }
-  li b {
-    grid-column: 2;
-    font-weight: 500;
-    font-size: var(--s-ui);
-    color: var(--color-ink);
-  }
-  li em {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--color-paper-3);
-    font-style: normal;
-    font-weight: 400;
-    font-size: 0.6875rem;
-    color: var(--color-muted);
-    vertical-align: 2px;
-  }
-  li span {
-    grid-column: 2;
-    font-size: 0.8125rem;
-    line-height: 1.45;
-    color: var(--color-muted);
-  }
-  li :global(code) {
-    font-size: 0.92em;
-    overflow-wrap: anywhere;
-  }
-  /* The hero's attention dot: a screenshot waits behind this one. */
-  .hot,
-  .dot {
-    grid-row: 1;
-    align-self: center;
-    justify-self: center;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
-  .dot {
-    width: 4px;
-    height: 4px;
-    background: var(--color-rule-2);
-  }
-  .hot {
-    position: relative;
-    background: var(--tone);
-    animation: blink 2.6s ease-in-out infinite;
-  }
-  .hot::after {
-    content: "";
-    position: absolute;
-    inset: -4px;
-    border-radius: 50%;
-    border: 1px solid var(--tone);
-    opacity: 0;
-    animation: ring 2.6s ease-out infinite;
-  }
-  li.on .hot {
-    animation: none;
-    opacity: 1;
-  }
-  li.on .hot::after {
-    display: none;
-  }
-  @keyframes blink {
-    0%, 100% { opacity: 0.3; transform: scale(0.8); }
-    50% { opacity: 0.95; transform: scale(1); }
-  }
-  @keyframes ring {
-    0% { opacity: 0.6; transform: scale(0.6); }
-    70%, 100% { opacity: 0; transform: scale(1.6); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .hot, .hot::after { animation: none; opacity: 1; }
-  }
-  /* The screenshot, framed as the device it was taken on. */
-  .pv {
-    grid-area: pv;
-    align-self: start;
-    position: sticky;
-    top: calc(var(--s-nav) + 16px);
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
-  .pv picture {
-    display: block;
-    overflow: hidden;
-    background: var(--color-paper);
-    box-shadow: 0 0 0 1px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
-    animation: fade 0.25s ease-out;
-  }
-  .pv.empty {
-    visibility: hidden;
-  }
-  .pv picture[hidden] {
-    display: none;
-  }
-  /* Not the global .phone frame's padding: the bezel is the shadow, following the screen's corners
-     (an iPhone's are the stills' own, 62 of 402 points), and the whole screen shows. */
-  .pv picture.phone {
-    width: 250px;
-    margin: 7px 0 0;
-    padding: 0;
-    border-radius: 30px;
-    background: var(--color-paper-3);
-    box-shadow: 0 0 0 6px var(--color-paper-3), 0 0 0 7px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
-  }
-  .pv picture.phone.iphone {
-    border-radius: 15.42% / 7.09%;
-  }
-  .pv picture.phone img {
-    max-height: none;
-  }
-  .pv picture.terminal,
-  .pv picture.browser,
-  .pv picture.none {
-    width: 100%;
-    border-radius: 10px;
-  }
-  .pv img {
-    display: block;
-    width: 100%;
-    height: auto;
-    max-height: 520px;
-    object-fit: cover;
-    object-position: top;
-  }
-  .pv figcaption {
-    font-size: var(--s-small);
-    color: var(--color-muted);
-    text-align: center;
-  }
-  @keyframes fade {
-    from { opacity: 0; transform: translateY(4px); }
-  }
   @media (max-width: 1100px) {
     .panel.top {
-      grid-template-columns: minmax(0, 1fr) 300px;
+      grid-template-columns: minmax(0, 1fr) 320px;
     }
-    .panel {
-      grid-template-columns: 12rem minmax(0, 1fr) 260px;
-      column-gap: 24px;
-      padding: 24px;
+    .all .panel {
+      grid-template-columns: 11rem minmax(0, 1fr) 260px;
+      column-gap: 20px;
+      padding: 20px;
     }
-    .pv picture.phone {
-      width: 220px;
+    .pv {
+      height: min(600px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
+      padding: 16px;
     }
     ul {
       columns: 1;
@@ -629,81 +747,109 @@ const where: Record<string, string> = {
   }
   @media (max-width: 860px) {
     /* The main list's groups fold to their heading. */
-    .tg + .tg {
-      margin-top: 0;
+    .panel.top {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .top .lists {
+      gap: 8px;
     }
     .tg {
-      border-bottom: 1px solid var(--color-rule);
+      padding: 8px 16px;
     }
-    .tg:first-child {
-      border-top: 1px solid var(--color-rule);
+    .tg-head {
+      gap: 14px;
+      margin: 0;
     }
-    h4 button {
+    .tg .ic {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+    }
+    .tg .ic :global(svg) {
+      width: 21px;
+      height: 21px;
+    }
+    .tg h3 {
+      font-size: 1.1875rem;
+    }
+    .tg-head > div {
+      flex: 1;
+      min-width: 0;
+    }
+    .tg h3 button {
       align-items: center;
-      min-height: 48px;
+      min-height: 52px;
+    }
+    .tg h3 button:enabled {
       cursor: pointer;
     }
-    h4 small {
+    .tg h3 small {
       display: inline;
     }
-    h4 button::after {
+    .tg h3 button:enabled::after {
       content: "";
-      width: 7px;
-      height: 7px;
-      margin: 0 4px 0 auto;
-      border-right: 1.5px solid var(--color-muted);
-      border-bottom: 1.5px solid var(--color-muted);
+      width: 8px;
+      height: 8px;
+      margin: 0 6px 0 auto;
+      border-right: 1.75px solid var(--ink-3);
+      border-bottom: 1.75px solid var(--ink-3);
       transform: translateY(-2px) rotate(45deg);
       transition: transform 0.2s;
     }
-    .tg:not(.shut) h4 button::after {
+    .tg:not(.shut) h3 button:enabled::after {
       transform: translateY(2px) rotate(-135deg);
     }
-    .tg.shut .blurb,
-    .tg.shut ul {
+    .tg .blurb,
+    :global(.js) .tg.shut ul {
       display: none;
     }
     .tg ul {
-      padding-bottom: 12px;
+      margin: 0 -6px;
+      padding-bottom: 8px;
     }
     .apps {
       flex-wrap: nowrap;
-      justify-content: flex-start;
       overflow-x: auto;
       scrollbar-width: none;
-      margin: 0 calc(-1 * var(--s-gutter)) 14px;
-      padding: 0 var(--s-gutter);
     }
     .apps button {
       flex: none;
+      align-items: center;
+      min-height: 44px;
     }
-    .panel,
-    .panel.bare {
+    .all .panel,
+    .all .panel.bare {
       display: block;
-      padding: 20px 16px 16px;
-      border-radius: 16px;
+      padding: 20px 14px 14px;
     }
     nav {
       position: static;
       flex-direction: row;
       overflow-x: auto;
       scrollbar-width: none;
-      margin: 0 -16px 4px;
-      padding: 0 16px;
+      margin: 0 -14px 4px;
+      padding: 0 14px;
     }
     nav button {
       flex: none;
+      align-items: center;
+      min-height: 44px;
       white-space: nowrap;
     }
-    li {
-      margin-right: -6px;
+    nav button:focus-visible {
+      outline-offset: -2px;
     }
-    .pv {
+    .pv,
+    .all .pv {
       position: static;
-      margin: 6px 0 14px;
+      height: auto;
+      margin: 6px 6px 14px;
+      padding: 22px 14px 16px;
+      gap: 18px;
     }
     .pv picture.phone {
-      width: min(240px, 70%);
+      width: min(250px, 78%);
+      height: auto;
     }
   }
 </style>

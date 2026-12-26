@@ -4,11 +4,13 @@ interface Props { code: string; lang?: "sh" | "text"; file?: string; class?: str
 const { code, lang = "text", file, class: cls } = Astro.props;
 const lines = code.replace(/\n$/, "").split("\n");
 const isComment = (line: string) => /^\s*#/.test(line);
+// A line that goes on from the one above it takes no prompt.
+const isCommand = (i: number) => lang === "sh" && lines[i] !== "" && !isComment(lines[i]!) && !lines[i - 1]?.endsWith("\\");
 ---
-<div class:list={["code", file && "has-file", cls]}>
-  {file && <div class="code-file">{file}</div>}
+<div class:list={["code", lang === "sh" && "sh", file && "has-file", cls]}>
+  {file && <div class="code-file">{file.split(/(?<=\/)/).map((part) => <>{part}<wbr /></>)}</div>}
   <button class="code-copy" type="button" data-copy={code.replace(/\n$/, "")}>Copy</button>
   <pre><code>{lines.map((line, i) => (
-    <Fragment>{lang === "sh" && line && !isComment(line) && <span class="prompt">$ </span>}{isComment(line) ? <span class="comment">{line}</span> : line}{i < lines.length - 1 ? "\n" : ""}</Fragment>
+    <Fragment>{isCommand(i) && <span class="prompt">$ </span>}{isComment(line) ? <span class="comment">{line}</span> : line}{i < lines.length - 1 ? "\n" : ""}</Fragment>
   ))}</code></pre>
 </div>

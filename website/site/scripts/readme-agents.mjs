@@ -1,6 +1,6 @@
 // Writes the icons of the README's table of supported agents, docs/images/readme/agents/ID-{dark,light}.svg:
-// the tiles of the homepage's agents strip (src/components/AgentsStrip.astro), their marks from
-// src/lib/agent-marks.ts and their colors from shared/product-tokens.css. Run it after either
+// the marks of the homepage's agents strip (src/components/AgentsStrip.astro) on its tiles, their
+// shapes from src/lib/agent-marks.ts and the rest from the app's tokens. Run it after any of them
 // changes: node scripts/readme-agents.mjs
 import fs from "node:fs";
 import path from "node:path";
@@ -8,32 +8,13 @@ import { marks } from "../src/lib/agent-marks.ts";
 
 const out = path.resolve("../../docs/images/readme/agents");
 
-// oklch(L C H) to #rrggbb, as the tokens give them.
-function hex(l, c, h) {
-  const a = c * Math.cos((h * Math.PI) / 180), b = c * Math.sin((h * Math.PI) / 180);
-  const l_ = l + 0.3963377774 * a + 0.2158037573 * b;
-  const m_ = l - 0.1055613458 * a - 0.0638541728 * b;
-  const s_ = l - 0.0894841775 * a - 1.291485548 * b;
-  const [L, M, S] = [l_ ** 3, m_ ** 3, s_ ** 3];
-  const rgb = [
-    4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
-    -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
-    -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
-  ];
-  return "#" + rgb.map((v) => {
-    const x = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
-    return Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0");
-  }).join("");
-}
+const tokens = fs.readFileSync(path.resolve("../../web/src/styles/tokens.css"), "utf8");
+const themes = Object.fromEntries(["light", "dark"].map((name, n) => {
+  const token = (id) => new RegExp(`--${id}: light-dark\\((#\\w{6}), (#\\w{6})\\)`).exec(tokens)[n + 1];
+  return [name, { card: token("panel"), ink: token("ink"), ink2: token("ink-2") }];
+}));
 
-const themes = {
-  dark: { paper: hex(0.165, 0.004, 264), card: hex(0.195, 0.005, 264), rule: hex(0.265, 0.006, 264),
-    rule2: hex(0.35, 0.008, 264), ink: hex(0.95, 0.003, 264), muted: hex(0.68, 0.008, 264), tint: 0.14 },
-  light: { paper: hex(0.99, 0.001, 264), card: hex(0.97, 0.002, 264), rule: hex(0.91, 0.003, 264),
-    rule2: hex(0.82, 0.005, 264), ink: hex(0.2, 0.006, 264), muted: hex(0.49, 0.01, 264), tint: 0.14 },
-};
-
-// `mix(a, b, t)`: a with t of b, in sRGB (close enough to the site's oklab mix at 14%).
+// `mix(a, b, t)`: a with t of b, in sRGB (close enough to the site's oklab mix at 12%).
 function mix(a, b, t) {
   const p = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
   const [x, y] = [p(a), p(b)];
@@ -41,11 +22,11 @@ function mix(a, b, t) {
 }
 
 const agents = [
-  { id: "claude", name: "Claude Code", tint: marks.claude.color },
+  { id: "claude", name: "Claude Code", brand: marks.claude.color },
   { id: "codex", name: "Codex" },
-  { id: "omp", name: "omp", tint: "#9362f4" },
+  { id: "omp", name: "omp", brand: "#9362f4" },
   { id: "opencode", name: "OpenCode" },
-  { id: "agy", name: "Antigravity CLI", tint: "#89b4fa" },
+  { id: "agy", name: "Antigravity CLI", brand: "#4285f4" },
   { id: "own", name: "Your agent" },
 ];
 
@@ -56,11 +37,11 @@ function gradient(id, stops) {
 
 function mark(a, t, x, y) {
   // The tile: 36 square at (x, y); the mark centred in it.
-  const tile = a.tint
-    ? `<rect x="${x + 0.5}" y="${y + 0.5}" width="35" height="35" rx="9" fill="${mix(t.paper, a.tint, 0.14)}" stroke="${mix(t.rule, a.tint, 0.3)}"/>`
-    : a.id === "own"
-      ? `<rect x="${x + 0.5}" y="${y + 0.5}" width="35" height="35" rx="9" fill="none" stroke="${t.rule2}" stroke-dasharray="3 3"/>`
-      : `<rect x="${x + 0.5}" y="${y + 0.5}" width="35" height="35" rx="9" fill="${t.paper}" stroke="${t.rule}"/>`;
+  const brand = a.brand ?? t.ink;
+  const box = `<rect x="${x + 0.5}" y="${y + 0.5}" width="35" height="35" rx="9.5"`;
+  const tile = a.id === "own"
+    ? `${box} fill="none" stroke="${t.ink}" stroke-opacity="0.3" stroke-dasharray="3 3"/>`
+    : `${box} fill="${mix(t.card, brand, 0.12)}" stroke="${brand}" stroke-opacity="0.26"/>`;
   const at = (size, box = 24) => `transform="translate(${x + 18 - size / 2} ${y + 18 - size / 2}) scale(${size / box})"`;
   const stroke = `fill="none" stroke="${t.ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
   const glyph = {
@@ -69,7 +50,7 @@ function mark(a, t, x, y) {
     omp: `<path ${at(20, 64)} fill="url(#omp)" d="${marks.omp.path}"/>`,
     opencode: `<path ${at(16)} fill="${t.ink}" fill-rule="evenodd" d="${marks.opencode.path}"/>`,
     codex: `<path ${at(20)} ${stroke} d="M4.5 6.5 10 12l-5.5 5.5M12.5 18h7"/>`,
-    own: `<path ${at(20)} fill="none" stroke="${t.muted}" stroke-width="2" stroke-linecap="round" d="M12 6v12M6 12h12"/>`,
+    own: `<path ${at(20)} fill="none" stroke="${t.ink2}" stroke-width="2" stroke-linecap="round" d="M12 6v12M6 12h12"/>`,
   }[a.id];
   return tile + glyph;
 }

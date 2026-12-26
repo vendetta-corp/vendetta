@@ -48,12 +48,14 @@ const steps = [
   description="Install Vendetta on Linux or macOS with one command, or from source: what you need, the commands, pairing your phone, and starting your first agent."
 >
   <section class="page-head">
-    <div class="col">
+    <div class="wrap">
       <h1 class="rise">Install Vendetta</h1>
       <p class="lead rise" style="--i:1">Linux or macOS, a provider you already use, and a phone to pair.</p>
     </div>
   </section>
 
+  <div class="wrap">
+  <div class="sheet" data-tone="live">
   <Section title="What you need">
     <div slot="visual" class="table-wrap">
       <table class="pairs">
@@ -67,7 +69,7 @@ const steps = [
   </Section>
 
   <Section title="From source">
-    <div slot="visual" class="prose next">
+    <div slot="visual" class="words">
       <p>Build it yourself with a stable Rust toolchain; on Linux also a C toolchain, pkg-config, clang, and the ALSA and PipeWire development files. The web client needs Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>; without them the installer skips it. Building every plugin takes about 3 minutes on an 8-core desktop. The Hyprland HUD comes only this way.</p>
       <Code lang="sh" code={`git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`} />
       <p><a class="link" href={`${docs("start/install")}#from-source`}>Building from source</a></p>
@@ -75,14 +77,14 @@ const steps = [
   </Section>
 
   <Section title="Removing it">
-    <div slot="visual" class="prose next">
+    <div slot="visual" class="words">
       <p>Take out one plugin with <code>vendetta plugin remove NAME</code>. Remove Vendetta with <code>bash ~/.local/share/vendetta/kit/install.sh --uninstall</code>, or from your checkout <code>bash install.sh --uninstall</code>: the services, binaries, and each provider's hooks go, and your config and chats stay. Add <code>--purge</code> to delete those too.</p>
       <p><a class="link" href={`${docs("start/install")}#uninstalling`}>What it removes</a></p>
     </div>
   </Section>
 
   <Section title="Where to go next">
-    <div slot="visual" class="prose next">
+    <div slot="visual" class="words">
       <ul>
         <li><a class="link" href={docs("start/install")}>The full install guide</a>: provider integrations, upgrading, macOS, tmux setup.</li>
         <li><a class="link" href={docs("start/connect")}>Connect your phone and browser</a>: publishing the port, pairing, and revoking a device.</li>
@@ -91,10 +93,6 @@ const steps = [
       </ul>
     </div>
   </Section>
+  </div>
+  </div>
 </Base>
-
-<style>
-  .next ul {
-    margin-top: 0;
-  }
-</style>

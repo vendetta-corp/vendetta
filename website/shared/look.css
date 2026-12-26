@@ -37,27 +37,63 @@
 :root {
   --line-2: light-dark(rgb(16 20 28 / 0.2), rgb(255 255 255 / 0.17));
   /* The page's ground, what lies on it, and what is set into that. */
-  --page: var(--bg);
-  --card: var(--panel);
-  --well: var(--rise);
-  --edge: var(--line);
-  --lift: var(--shadow-panel);
+  --page: light-dark(#f7f7fa, #0b0c10);
+  --card: light-dark(#ffffff, #15171c);
+  --well: light-dark(#f4f5f9, #1b1e24);
+  /* A card is held by its shadow and its own light more than by its edge. */
+  --edge: light-dark(rgb(16 20 28 / 0.055), rgb(255 255 255 / 0.07));
+  --lift: 0 1px 2px light-dark(rgb(24 32 56 / 0.05), rgb(0 0 0 / 0.3)), 0 24px 48px -26px light-dark(rgb(24 32 56 / 0.24), rgb(0 0 0 / 0.85));
   /* Long reading: between the ink and the second ink. */
   --read: light-dark(#383d46, #c3c7ce);
-  --r-card: 14px;
-  --r-in: 10px;
-  --r-btn: 8px;
+  /* What scrolls under a bar is blurred away and leaves its colour. */
+  --glass: color-mix(in oklab, var(--page) 74%, transparent);
+  --glass-blur: blur(20px) saturate(1.3);
+  /* Safari paints the strip over a page in its plain colour: on a phone the page's light starts under it. */
+  --top-fade: linear-gradient(var(--page), transparent 110px);
+  --r-card: 28px;
+  --r-in: 16px;
+  --r-btn: 999px;
 
   /* A part's own colour, and its words'. */
   --tone: var(--tone-ready);
   --tone-ink: var(--tone-ready-ink);
+  /* In a terminal: what isn't typed, and the prompt. */
+  --terminal-dim: #8b919a;
+  --terminal-prompt: #3ecf8e;
   /* The logo's cursor. */
   --cursor: light-dark(#d6293e, #ff4d5e);
 }
+:focus-visible {
+  outline: 2px solid var(--tone-ready);
+  outline-offset: 2px;
+}
+:where(a, summary):focus-visible {
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+/* What is mixed from a part's colour. A group of docs pages sets its own the same way. */
 :root,
-[data-tone] {
+[data-tone],
+[data-group] {
   --tint: color-mix(in oklab, var(--tone) 11%, var(--card));
   --tint-edge: color-mix(in oklab, var(--tone) 34%, transparent);
+  /* The ground a capture stands on, lit from two corners. The dark takes more of the colour to show as much. */
+  --lit:
+    radial-gradient(90% 80% at 0% 0%, light-dark(color-mix(in oklab, var(--tone) 34%, var(--card)), color-mix(in oklab, var(--tone) 48%, var(--card))), transparent 75%),
+    radial-gradient(90% 90% at 100% 100%, light-dark(color-mix(in oklab, var(--tone) 14%, var(--card)), color-mix(in oklab, var(--tone) 26%, var(--card))), transparent 80%),
+    light-dark(color-mix(in oklab, var(--tone) 11%, var(--card)), color-mix(in oklab, var(--tone) 19%, var(--card)));
+  /* The ground of a part's sign. */
+  --sign-ground: linear-gradient(
+    light-dark(var(--tone), color-mix(in oklab, var(--tone) 76%, #fff)),
+    light-dark(color-mix(in oklab, var(--tone) 35%, var(--tone-ink)), var(--tone))
+  );
 }
 [data-tone="live"] {
   --tone: var(--tone-live);
@@ -94,4 +130,18 @@
 [data-tone="slate"] {
   --tone: var(--bar-low);
   --tone-ink: light-dark(#4d5f76, #a9bbd2);
+}
+
+/* On paper everything is light, commands too, and cards lie flat. */
+@media print {
+  * {
+    color-scheme: light !important;
+  }
+  :root {
+    --lift: none;
+    --terminal: var(--well);
+    --terminal-ink: var(--ink);
+    --terminal-dim: var(--ink-3);
+    --terminal-prompt: var(--tone-live-ink);
+  }
 }

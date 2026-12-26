@@ -32,5 +32,6 @@ export default defineConfig({
   build: { format: "file" },
   devToolbar: { enabled: false },
   integrations: [mediaReport()],
-  vite: { server: { fs: { allow: [".."] } } },
+  // The oldest browsers that know light-dark(): Safari 17 still needs its prefix for the blur under the bar.
+  vite: { build: { cssTarget: ["chrome123", "firefox120", "safari17.5"] }, server: { fs: { allow: [".."] } } },
 });

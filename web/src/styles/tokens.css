@@ -3,6 +3,7 @@
  * Grounds step up from the app's own (rail and list) to the panel a screen sits on, what is
  * raised on it, and fills; hairlines part them. Colour means something: an agent's state, a
  * project, a change's lines, what a tool call does, or the app colour the owner chose.
+ * vendetta.sh and docs.vendetta.sh are built on them too (website/shared/look.css).
  */
 :root {
   color-scheme: dark;

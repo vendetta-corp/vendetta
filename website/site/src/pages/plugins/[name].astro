@@ -5,6 +5,7 @@ import Media from "../../components/Media.astro";
 import Arrow from "../../components/Arrow.astro";
 import { SOURCE_URL } from "../../lib/site";
 import { AVAILABILITY, docsUrl, inline, plugins, shots, type Plugin } from "../../lib/plugins";
+import { categoryLooks } from "../../lib/looks";
 
 export function getStaticPaths() {
   return plugins.map((plugin) => ({ params: { name: plugin.slug }, props: { plugin } }));
@@ -14,6 +15,7 @@ const { plugin } = Astro.props;
 shots(plugin, Astro.url.pathname);
 const [lead, ...rest] = plugin.media;
 const group = plugin.group;
+const [tone, Icon] = categoryLooks[plugin.category];
 const needs = group?.needs.map((name) => plugins.find((p) => p.group?.name === name)).filter((p) => p !== undefined) ?? [];
 const and = (items: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(items);
 const platforms = plugin.platforms.map((p) => (p === "macos" ? "macOS" : "Linux")).join(" and ");
@@ -29,21 +31,22 @@ const related = plugins
   .sort((a, b) => a.title.localeCompare(b.title));
 ---
 <Base title={`${plugin.title}: Vendetta plugins`} description={plugin.summary} og="plugins">
+  <div data-tone={tone}>
   <section class="page-head">
-    <div class="col">
-      <p class="crumb mono rise"><a href="/plugins">Plugins</a> / <a href={`/plugins#${plugin.category.toLowerCase().replace(/[^a-z]+/g, "-")}`}>{plugin.category}</a></p>
+    <div class="wrap">
+      <p class="crumb rise"><Icon aria-hidden="true" /><a href="/plugins">Plugins</a> / <a href={`/plugins#${plugin.category.toLowerCase().replace(/[^a-z]+/g, "-")}`}>{plugin.category}</a></p>
       <h1 class="rise">{plugin.title}</h1>
       <p class="lead rise" style="--i:1">{plugin.summary}.</p>
-      <ul class="facts mono rise" style="--i:2">
+      <ul class="facts rise" style="--i:2">
         <li>{group ? AVAILABILITY[group.mode] : "Its own install"}</li>
         <li>{platforms}</li>
-        <li><a href={`${SOURCE_URL}/tree/main/${plugin.folder}`}>{plugin.folder}</a></li>
+        <li class="mono"><a href={`${SOURCE_URL}/tree/main/${plugin.folder}`}>{plugin.folder}</a></li>
       </ul>
     </div>
-    {lead && <div class="col wide page-film rise" style="--i:2"><Media slug={lead} eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
+    {lead && <div class="wrap page-film rise" style="--i:2"><div class="stage"><Media slug={lead} eager sizes="(max-width: 1264px) 100vw, 1110px" /></div></div>}
   </section>
 
-  <div class="col prose about">
+  <div class="wrap"><div class="sheet prose">
     <p set:html={inline(plugin.body)} />
     {plugin.requires && (
       <>
@@ -102,16 +105,16 @@ const related = plugins
       </>
     )}
     <p class="guide"><a class="more" href={docsUrl(plugin.docs)}>Read the guide<Arrow /></a></p>
-  </div>
+  </div></div>
 
   {rest.length > 0 && (
-    <div class="col wide more-shots">
-      {rest.map((slug) => <Media slug={slug} still sizes="(max-width: 760px) 100vw, 590px" />)}
-    </div>
+    <div class="wrap"><div class="stage more-shots">
+      {rest.map((slug) => <Media slug={slug} still sizes="(max-width: 760px) 100vw, 540px" />)}
+    </div></div>
   )}
 
   {related.length > 0 && (
-    <section class="col related">
+    <section class="wrap related">
       <h2>More in {plugin.category}</h2>
       <ul>
         {related.map((p) => (
@@ -120,79 +123,15 @@ const related = plugins
       </ul>
     </section>
   )}
+  </div>
 </Base>
 
 <style>
-  .crumb {
-    margin: 0 0 12px;
-    font-size: var(--s-small);
-    color: var(--color-muted);
-  }
-  .crumb a {
-    color: inherit;
-  }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    list-style: none;
-    margin: 24px 0 0;
-    padding: 0;
-    font-size: 0.75rem;
-  }
-  .facts li {
-    padding: 4px 10px;
-    border: 1px solid var(--color-rule-2);
-    border-radius: 999px;
-    color: var(--color-ink-2);
-  }
-  .facts a {
-    color: inherit;
-  }
-  .about {
-    margin-top: var(--s-section);
-  }
-  .guide {
-    margin-top: 32px;
-  }
   .more-shots {
-    margin-top: var(--s-section);
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: var(--s-gap);
+    gap: clamp(16px, 3vw, 36px);
     align-items: start;
-  }
-  .related {
-    margin-top: var(--s-section);
-    padding-top: 24px;
-    border-top: 1px solid var(--color-rule);
-  }
-  .related h2 {
-    font-size: var(--s-h3);
-    margin: 0 0 12px;
-  }
-  .related ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .related a {
-    display: grid;
-    grid-template-columns: 12rem minmax(0, 1fr);
-    gap: 16px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--color-rule);
-    color: var(--color-ink);
-    text-decoration: none;
-    font-size: var(--s-ui);
-  }
-  .related a:hover span:first-child {
-    text-decoration: underline;
-  }
-  @media (max-width: 560px) {
-    .related a {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 2px;
-    }
+    margin-top: var(--s-gap);
   }
 </style>

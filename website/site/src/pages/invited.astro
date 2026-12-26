@@ -11,55 +11,48 @@ const shots = ["still-question-focus"].filter((slug) => hasMedia(slug, Astro.url
   title="You've been invited to Vendetta"
   description="Someone you know runs Vendetta and has added you. Join their network, open their link or scan their code, and you're in."
 >
-  <section class="page-head">
-    <div class="col note">
-      <h1 class="rise">You've been invited to Vendetta</h1>
-      <div class="big rise" style="--i:1">
+  <section class="page-head" data-tone="agent">
+    <div class="wrap">
+      <h1 class="rise"><span>You've been invited </span><span>to Vendetta</span></h1>
+      <div class="note rise" style="--i:1">
+      <div class="big">
         <p>Someone you know runs Vendetta and has added you. They sent you a pairing code, and a QR code or a web address.</p>
         <p>Their computer is private, so first your phone has to be allowed to reach it. Install the Tailscale app, sign in, and accept the invitation they sent. You do this once.</p>
         <p>On an iPhone, install Vendetta from TestFlight{TESTFLIGHT_URL ? <Fragment> (<a class="link" href={TESTFLIGHT_URL}>get the app</a>)</Fragment> : ""}, tap Scan pairing code, and point the camera at their QR code. On any other phone or a computer, open the web address and type the code. You don't install anything on a computer.</p>
         <p>You'll see your chats, the ones that need you first. Type, attach a photo, or hold the mic and talk if they set up voice, and an agent on their computer does the work.</p>
         <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes. <a class="link" href={docs("guides/invited")}>The full guide</a></p>
       </div>
-      {shots.length > 0 && <div class="shots">{shots.map((slug) => <Media slug={slug} />)}</div>}
+      {shots.length > 0 && <div class="stage shots">{shots.map((slug) => <Media slug={slug} />)}</div>}
+      </div>
     </div>
   </section>
 </Base>
 
 <style>
+  .note {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 32px 64px;
+    align-items: start;
+    margin-top: 40px;
+  }
+  .note > :only-child {
+    grid-column: 1 / -1;
+    max-width: 44em;
+  }
   .big p {
-    margin-top: 24px;
+    margin-top: 20px;
     font-size: var(--s-lead);
     line-height: 1.5;
-    color: var(--color-ink-2);
+    color: var(--ink-2);
   }
   .big p:first-child {
-    margin-top: 32px;
-    color: var(--color-ink);
+    margin-top: 0;
+    color: var(--ink);
   }
-  /* The screenshots run wider than the text, so their own text stays readable. */
-  .shots {
-    display: flex;
-    gap: var(--s-gap);
-    align-items: flex-start;
-    margin-top: 56px;
-    --wide: min(880px, 100vw - 2 * var(--s-gutter));
-    width: var(--wide);
-    margin-inline: calc((100% - var(--wide)) / 2);
-  }
-  .shots :global(.media) {
-    flex: 1;
-  }
-  .shots :global(.media-phone) {
-    flex: 0 1 240px;
-  }
-  @media (max-width: 760px) {
-    .shots {
-      flex-direction: column;
-      align-items: stretch;
-    }
-    .shots :global(.media-phone) {
-      flex: none;
+  @media (max-width: 900px) {
+    .note {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

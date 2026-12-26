@@ -172,7 +172,11 @@ function tabs(node: Node): Node {
   const panels = (node.children ?? []).filter(
     (child) => child.type === "containerDirective" && child.name === "tab",
   );
-  const labels = panels.map((panel, index) => takeLabel(panel) ?? panel.attributes?.label ?? `Tab ${index + 1}`);
+  const labels = panels.map((panel) => {
+    const label = takeLabel(panel) ?? panel.attributes?.label;
+    if (!label) throw new Error("a :::tab without a [label]");
+    return label;
+  });
   const buttons = labels
     .map(
       (label, index) =>
@@ -252,26 +256,45 @@ export function remarkVendetta() {
         if (id) node.data = { hProperties: { id } };
       }
 
-      // Short inline code stays on one line; long code may wrap.
-      if (node.type === "inlineCode" && (node.value ?? "").length <= 32) {
-        node.data = { hProperties: { class: "vt-nowrap" } };
+      // Short inline code stays on one line, but in a table it may break at its spaces; a long
+      // path breaks after a slash.
+      if (node.type === "inlineCode") {
+        const value = node.value ?? "";
+        if (value.length <= 32) node.data = { hProperties: { class: /\s/.test(value) ? "vt-nowrap vt-words" : "vt-nowrap" } };
+        else if (/^[^\s/]*(\/[^\s/]*)+$/.test(value)) {
+          const parts = value.split(/(?<=\/)/);
+          node.data = { hChildren: parts.flatMap((part, n) => [...(n > 0 ? [{ type: "element", tagName: "wbr", properties: {}, children: [] }] : []), { type: "text", value: part }]) };
+        }
         return;
       }
 
-      // A table scrolls sideways inside its own box on a phone.
+      // A table stands in a box of its own. Where the box is narrow a row is a block, and each
+      // cell after the first says what its column is.
       if (node.type === "table") {
-        if ((parent.data?.hProperties as { class?: string } | undefined)?.class === "vt-table") return;
-        parent.children[index] = el("div", { class: "vt-table" }, [node]);
-        return index;
+        if ((parent.data?.hProperties as { class?: string } | undefined)?.class?.startsWith("vt-table")) return;
+        const [head, ...rows] = node.children ?? [];
+        const labels = (head?.children ?? []).map((cell) => toString(cell as never));
+        if (labels.length > 2) {
+          for (const row of rows) {
+            row.children?.slice(1).forEach((cell, n) => {
+              if (cell.children?.length) cell.data = { hProperties: { "data-label": labels[n + 1] } };
+            });
+          }
+        }
+        // What a key sets stands under its type and default rather than in a fourth column.
+        const settings = labels[0] === "Key" && labels[1] === "Type";
+        parent.children[index] = el("div", { class: settings ? "vt-table vt-settings" : "vt-table" }, [node]);
+        return [SKIP, index];
       }
 
+      // What stands in their place is visited next, and only that: a tab gives its label once.
       if (node.type === "containerDirective" && node.name === "path") {
         parent.children[index] = path(node);
-        return index;
+        return [SKIP, index];
       }
       if (node.type === "containerDirective" && node.name === "tabs") {
         parent.children[index] = tabs(node);
-        return index;
+        return [SKIP, index];
       }
 
       if (node.type === "leafDirective" && (node.name === "clip" || node.name === "still")) {
