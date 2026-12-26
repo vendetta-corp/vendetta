@@ -4,7 +4,7 @@
 //! failed, sent again once it takes input.
 
 use super::*;
-use vendetta_agents::agents::handle::{BY_HAND, RestartBy};
+use vendetta_agents::agents::handle::{BY_HAND, NO_LAUNCH, RestartBy};
 use vendetta_agents::agents::stopping;
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::{EndedBy, RestartAgent, Restarted};
@@ -49,12 +49,6 @@ impl Control {
             RestartBy::Repair { failed_since } => failed_since,
             _ => None,
         };
-        let by_hand = || {
-            refused(
-                id,
-                &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
-            )
-        };
         let stopped_first = || refused(id, "stopped: It is being stopped; nothing was restarted.");
         let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
@@ -91,7 +85,10 @@ impl Control {
                 .as_ref()
                 .is_some_and(|pane| pane.managed_project.is_some())
         {
-            return Ok(by_hand());
+            return Ok(refused(
+                id,
+                &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
+            ));
         }
         // Unknown to its bridge, what else tells that nothing is open.
         let unknown = !force && agent.state == State::Unknown;
@@ -139,6 +136,7 @@ impl Control {
             ));
         };
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
+        vendetta_agents::agents::harness::at_home(&mut entry)?;
         if let Some(provider) = vendetta_base::harnesses::id_of(&entry.provider) {
             vendetta_agents::agents::harnesses::verify_resume(
                 provider,
@@ -169,7 +167,10 @@ impl Control {
             true,
         );
         if repairs && launch.is_err() {
-            return Ok(by_hand());
+            return Ok(refused(
+                id,
+                &format!("{NO_LAUNCH} It can't be started as it was; nothing was restarted."),
+            ));
         }
         history::save_before_idle_stop(&entry)?;
         let process = match AgentProcess::pin(agent.pid) {
@@ -264,8 +265,8 @@ impl Control {
     }
 
     /// Whether an agent whose bridge no longer says what it does has nothing
-    /// open: its transcript's newest turn ended a while ago, no background work
-    /// is recorded, and its terminal shows its prompt, empty, which a turn's
+    /// open: its transcript's newest turn ended a while ago, and before it all
+    /// background work its bridge last named, no shell of it runs, and its terminal shows its prompt, empty, which a turn's
     /// question, an approval, and any other dialog cover.
     fn settled_unseen(&self, pane: Option<&Pane>, agent: &Agent, start: &str) -> bool {
         let quiet = vendetta_protocol::timer("UNKNOWN_QUIET", UNKNOWN_QUIET);
@@ -276,13 +277,18 @@ impl Control {
             start,
             &agent.session_id,
         );
+        let Some(work) =
+            vendetta_agents::agents::native::work_named(agent.provider.as_str(), agent.pid, start)
+        else {
+            return false;
+        };
         let ended = vendetta_agents::agents::transcripts::turn_over(
             agent.provider.as_str(),
             &agent.session_id,
             hint.as_deref(),
+            work,
         );
         !agent.question_pending
-            && !vendetta_agents::agents::native::works(agent.provider.as_str(), agent.pid, start)
             && ended.ok().flatten().is_some_and(|at| {
                 chrono::Utc::now().timestamp_millis().saturating_sub(at)
                     >= i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX)

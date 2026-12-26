@@ -1741,7 +1741,7 @@ both! {
             user(cwd, "<task-notification>\n<tool-use-id>own</tool-use-id>\n</task-notification>")
         };
         let hook = |cwd: &Path| meta(cwd, "Stop hook feedback:\nPRIVATE");
-        let over = |then: &Told| {
+        let over_with = |work: &[&str], then: &Told| {
             let dir = tempdir();
             let (path, mut file) = claude_file(dir.path());
             let mut second = 0;
@@ -1753,12 +1753,15 @@ both! {
                 session_id: CLAUDE_SESSION.into(),
                 hint: Some(path.clone()),
             };
+            let work = work.iter().map(|id| (*id).to_owned()).collect();
+            let session = vendetta_harness::wire::TurnOverRead { session, work };
             let over = harness().turn_over(&session).unwrap();
             // While a record is being written, nothing is certain.
             write!(file, "{{\"type\":").unwrap();
             assert_eq!(harness().turn_over(&session).unwrap(), None);
             over.map(|at| at / 1000 % 60)
         };
+        let over = |then: &Told| over_with(&[], then);
         let stopped = |cwd: &Path| {
             let text = json!([{"type": "text", "text": "[Request interrupted by user]"}]);
             claude_record(cwd, "stop", "user", "", text)
@@ -1786,6 +1789,40 @@ both! {
         ];
         for (what, records) in open {
             assert_eq!(over(records), None, "{what}");
+        }
+
+        // Work the session's status last named: over once it ended, and a turn since.
+        let told = |status: &str| {
+            format!("<task-notification>\n<task-id>sub</task-id>\n{status}\n</task-notification>")
+        };
+        let ends = |cwd: &Path| user(cwd, &told("<status>completed</status>"));
+        let within = |cwd: &Path| {
+            let mut record = user(cwd, "");
+            record["type"] = json!("attachment");
+            record.as_object_mut().unwrap().remove("message");
+            record["attachment"] =
+                json!({"type": "queued_command", "prompt": told("<status>failed</status>")});
+            record
+        };
+        let event = |cwd: &Path| user(cwd, &told("<event>PRIVATE</event>"));
+        let resumed = |cwd: &Path| {
+            let result = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "Resuming agent sub"}]);
+            claude_record(cwd, "resumed", "user", "", result)
+        };
+        let works: [(&str, bool, &Told); 6] = [
+            ("not told of", false, &|cwd| vec![done(cwd)]),
+            ("ended, no turn since", false, &|cwd| vec![done(cwd), ends(cwd)]),
+            ("ended, then answered", true, &|cwd| vec![done(cwd), ends(cwd), done(cwd)]),
+            ("ended within a turn", true, &|cwd| vec![call(cwd), within(cwd), done(cwd)]),
+            ("an event of it", false, &|cwd| vec![done(cwd), event(cwd), done(cwd)]),
+            ("resumed since", false, &|cwd| {
+                vec![done(cwd), ends(cwd), call(cwd), resumed(cwd), done(cwd)]
+            }),
+        ];
+        for (what, is_over, records) in works {
+            assert_eq!(over_with(&["sub"], records).is_some(), is_over, "{what}");
+            assert_eq!(over_with(&["sub", "other"], records), None, "{what}, with another");
         }
     }
 }

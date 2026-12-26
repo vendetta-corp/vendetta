@@ -243,15 +243,32 @@ pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<S
     })
 }
 
-/// Whether any native record of harness `id`'s root `root`, started at `start`,
-/// names background work still running, whatever its state reads.
-pub fn works(id: &str, root: u32, start: &str) -> bool {
-    let dir = vendetta_protocol_rt::records_directory();
-    native::earlier_records(&dir, id, root, start, Path::new(""))
+/// The background work the native records of harness `id`'s root `root`, started
+/// at `start`, name as running, by its ids, whatever their state reads; `None`
+/// while a shell runs, whose end its harness need not record.
+pub fn work_named(id: &str, root: u32, start: &str) -> Option<Vec<String>> {
+    work_in(&vendetta_protocol_rt::records_directory(), id, root, start)
+}
+
+fn work_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<Vec<String>> {
+    use vendetta_harness::status::BackgroundKind;
+    let mut ids = Vec::new();
+    for work in native::earlier_records(dir, id, root, start, Path::new(""))
         .iter()
         .filter_map(|(path, _)| fs::read(path).ok())
         .filter_map(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
-        .any(|record| record.hook.process_start == start && record.hook.background_jobs() > 0)
+        .filter(|record| record.hook.process_start == start)
+        .flat_map(|record| record.hook.background)
+        .filter(|work| !work.serving)
+    {
+        if work.kind == BackgroundKind::Shell {
+            return None;
+        }
+        if !ids.contains(&work.id) {
+            ids.push(work.id);
+        }
+    }
+    Some(ids)
 }
 
 #[cfg(test)]

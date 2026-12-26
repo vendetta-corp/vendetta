@@ -513,6 +513,10 @@ impl Plugin for Claude {
                         .is_some_and(|text| !text.trim_start().starts_with(['<', '['])))
     }
 
+    fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        ended_task(value)
+    }
+
     fn is_final_record(&self, value: &Value) -> bool {
         is_final(value)
     }
@@ -1061,6 +1065,29 @@ fn task_notification(value: &Value) -> Option<Option<String>> {
             .map(|(id, _)| id.trim().to_owned())
             .filter(|id| !id.is_empty()),
     )
+}
+
+/// The background task whose end Claude is told of, between turns or, as an
+/// attachment, within one. A monitor's events have no status.
+fn ended_task(value: &Value) -> Option<&str> {
+    let text = if root(value) && value["type"] == "attachment" {
+        &value["attachment"]["prompt"]
+    } else {
+        reminder_content(value)?
+    };
+    let body = text
+        .as_str()?
+        .trim_start()
+        .strip_prefix("<task-notification>")?;
+    let within = |tag: &str| {
+        let (_, rest) = body.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    matches!(
+        within("status")?,
+        "completed" | "failed" | "killed" | "stopped"
+    )
+    .then(|| within("task-id"))?
 }
 
 fn reminder_content(value: &Value) -> Option<&Value> {

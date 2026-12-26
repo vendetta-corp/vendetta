@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -79,6 +80,7 @@ fn history_within(
             blob_root: blob_root.as_deref(),
             started_ms,
             before_ms,
+            work: &[],
         };
         (entries, _) = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
@@ -113,12 +115,14 @@ fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option
 }
 
 /// When a transcript was last written, if its newest turn is over by it: ended,
-/// with nothing given to the agent since that it goes on with. `None` with no
+/// with nothing given to the agent since that it goes on with, and all of `work`
+/// ended before that. `None` with no
 /// turn, or one whose end the newest part of the file does not show.
 pub(crate) fn turn_over(
     provider: &Kit,
     session_id: &str,
     hint: Option<&Path>,
+    work: &[String],
 ) -> Result<Option<i64>> {
     if !provider.capabilities.transcripts || session_id.is_empty() {
         return Ok(None);
@@ -139,6 +143,7 @@ pub(crate) fn turn_over(
         blob_root: blob_root.as_deref(),
         started_ms: None,
         before_ms: None,
+        work,
     };
     let content = HistoryContent {
         responses: false,
@@ -205,6 +210,8 @@ struct Window<'a> {
     started_ms: Option<i64>,
     /// Nothing recorded after it is read.
     before_ms: Option<i64>,
+    /// The background work that keeps its turn from being over until it ended.
+    work: &'a [String],
 }
 
 /// Where the turn a transcript shows is.
@@ -233,6 +240,7 @@ fn scan_history(
         blob_root,
         mut started_ms,
         before_ms,
+        work,
     } = window;
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(end - start));
@@ -260,6 +268,8 @@ fn scan_history(
     // A turn was seen to end, and when the newest record was written.
     let mut any_ended = false;
     let mut newest_ms = 0;
+    // The work that ended, and whether a turn ended since.
+    let mut work_ended: HashMap<&str, bool> = HashMap::new();
     // Its process ended, and nothing came since: it stopped its work itself.
     let mut exited = false;
     // Tool calls made since the last prompt shown, and their jobs: a follow-up of one continues
@@ -297,6 +307,18 @@ fn scan_history(
             goes_on = false;
             calls_since_prompt.clear();
             exited = exits;
+        }
+        if !work.is_empty() {
+            if let Some(id) = provider
+                .ended_work(&value)
+                .and_then(|ended| work.iter().find(|id| *id == ended))
+            {
+                work_ended.insert(id, false);
+            } else if !provider.result_ids(&value).is_empty() {
+                // A call that names it after its end may have started it again.
+                let line = String::from_utf8_lossy(&line);
+                work_ended.retain(|id, _| !line.contains(id));
+            }
         }
         let works = works_on(provider, &value);
         let mut input = content
@@ -480,6 +502,7 @@ fn scan_history(
         if ends || closes || provider.is_final_record(&value) {
             stage = Stage::Over;
             any_ended = true;
+            work_ended.values_mut().for_each(|since| *since = true);
         } else if works {
             stage = Stage::Working;
         } else if prompted && !is_command {
@@ -504,6 +527,10 @@ fn scan_history(
     let excess = entries.len().saturating_sub(limit);
     entries.drain(..excess);
     let over = any_ended && stage == Stage::Over && !goes_on && !woken_goes_on;
+    let over = over
+        && work
+            .iter()
+            .all(|id| work_ended.get(id.as_str()) == Some(&true));
     Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0)))
 }
 

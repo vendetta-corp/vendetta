@@ -7,7 +7,9 @@ use crate::agents::harness_link;
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use vendetta_harness::wire::{self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef};
+use vendetta_harness::wire::{
+    self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef, TurnOverRead,
+};
 use vendetta_protocol::{FinalReference, ProgressContent};
 
 pub use vendetta_harness::wire::{HistoryContent, Message, ToolCall};
@@ -191,14 +193,23 @@ pub fn history_of(
 
 /// When an exact transcript was last written, if its newest turn is over by it:
 /// a call still running, a question, an approval, and what the agent was given
-/// to go on with since all keep it open. `None` when that is not certain.
-pub fn turn_over(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<i64>> {
+/// to go on with since all keep it open, and so does background `work` whose end
+/// it does not show before. `None` when that is not certain.
+pub fn turn_over(
+    provider: &str,
+    session_id: &str,
+    hint: Option<&Path>,
+    work: Vec<String>,
+) -> Result<Option<i64>> {
     if !keeps_transcripts(provider) {
         return Ok(None);
     }
     harness_link::link(provider)?
         .get()
-        .turn_over(&session(session_id, hint))
+        .turn_over(&TurnOverRead {
+            session: session(session_id, hint),
+            work,
+        })
 }
 
 /// A conversation's newest prompts, replies, and in-between text, as of its

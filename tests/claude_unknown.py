@@ -7,7 +7,8 @@ one that takes up nothing the Mod before it kept, as a reload that loses the sta
 it asks Claude, reads idle in the same process, and takes a prompt. Then one that
 cannot ask either: the session stays unknown, is left alone while its prompt holds
 unsent text, and once cleared is restarted by the worker, its conversation going on;
-so is one whose Mod goes silent, but not while the subagent it last named works, and not
+so is one whose Mod goes silent, in a worktree it went into too, but not before the transcript
+shows that the subagent it last named ended, and not
 one started by hand in a terminal, whose chat is told, and which the owner's restart brings back.
 """
 import json
@@ -28,9 +29,9 @@ from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
-PROMPTS = FIRST, ASKED, RESTARTED, WORKING, SILENT, BY_HAND = tuple(
+PROMPTS = FIRST, ASKED, RESTARTED, WORKING, MOVED, SILENT, BY_HAND = tuple(
     f'SYNTHETIC {name} PROMPT about the owned fixture'
-    for name in ('FIRST', 'ASKED', 'RESTARTED', 'WORKING', 'SILENT', 'BY HAND'))
+    for name in ('FIRST', 'ASKED', 'RESTARTED', 'WORKING', 'MOVED', 'SILENT', 'BY HAND'))
 SUBAGENT = 'SYNTHETIC SUBAGENT TASK of the owned fixture'
 UNSENT = 'half a thought'
 TITLE_ASK = 'Write a title of 3 to 6 words'
@@ -57,6 +58,8 @@ def reply(text, request):
         return anthropic_model.tool('toolu_unknown_subagent', spawn, {
             'description': 'Owned subagent', 'prompt': SUBAGENT,
             'subagent_type': 'general-purpose', 'run_in_background': True})
+    if newest == MOVED and 'toolu_unknown_worktree' not in text:
+        return anthropic_model.tool('toolu_unknown_worktree', 'EnterWorktree', {'name': 'owned'})
     return newest.replace('PROMPT', 'REPLY')
 
 
@@ -76,8 +79,10 @@ def main():
             'projects': {str(project): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         (config / 'settings.json').write_text(json.dumps({
-            'permissions': {'disableAutoMode': 'disable', 'allow': ['Agent', 'Task']}}))
+            'permissions': {'disableAutoMode': 'disable', 'allow': ['Agent', 'Task', 'EnterWorktree']}}))
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
+        subprocess.run(['git', '-C', str(project), '-c', 'user.name=Owned', '-c', 'user.email=owned@example.invalid',
+                        'commit', '-q', '--allow-empty', '-m', 'Owned'], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(owned_worker.tmux_table(socket))
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
@@ -189,16 +194,23 @@ def main():
             assert listed('unknown')['pid'] == working['pid'] == fresh['pid'], listed()
             print('PASS the subagent a silent Mod last named holds the restart')
 
-            quiet.unlink()
+            # It ends while the Mod says nothing: the transcript tells.
             subagent_ends.set()
-            wait(lambda: listed('idle'), lambda: f'Not idle once its subagent ended: {listed()}\n{screen()}', timeout=90)
+            again = restarted_from(fresh)
+            assert again['conversation_key'] == before['conversation_key'], (before, again)
+            quiet.unlink()
+            print('PASS once the transcript shows its end, the session is restarted')
+
+            moving = ask(MOVED)
+            assert moving['cwd'] != before['cwd'], f'It did not go to its worktree: {moving}\n{screen()}'
             bridge.write_text(silent)
-            again = wait(lambda: (a := listed()) and a['pid'] != fresh['pid'] and a,
+            again = wait(lambda: (a := listed()) and a['pid'] != moving['pid'] and a,
                          lambda: f'The silent one was not restarted: {listed()}\n{screen()}', timeout=120)
             assert again['conversation_key'] == before['conversation_key'], (before, again)
             reload(again, source)
             ask(SILENT)
-            print('PASS one whose Mod went silent is restarted too')
+            assert MOVED in seen[SILENT], 'The restarted session lost its conversation'
+            print('PASS one that went into a worktree, and whose Mod went silent, is restarted too')
 
             closed = rpc.call('close_agent', {'id': listed()['id']})
             assert closed['terminated'] is True, closed

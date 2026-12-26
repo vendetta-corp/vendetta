@@ -621,6 +621,12 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The id of the background work, as the session's status names it, that a
+    /// record says has ended.
+    fn ended_work<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
     /// The background jobs a record says its calls started, as a later
     /// [follow-up](HiddenInput::FollowUp) names them.
     fn jobs(&self, _value: &Value) -> Vec<String> {

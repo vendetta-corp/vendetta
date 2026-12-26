@@ -278,11 +278,12 @@ impl Harness for Served {
         )
     }
 
-    fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
+    fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
         transcripts::turn_over(
             self.transcripts()?,
-            &session.session_id,
-            session.hint.as_deref(),
+            &read.session.session_id,
+            read.session.hint.as_deref(),
+            &read.work,
         )
     }
 

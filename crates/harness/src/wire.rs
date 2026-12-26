@@ -149,6 +149,16 @@ pub struct HistoryRead {
     pub before_ms: Option<i64>,
 }
 
+/// Whether the newest turn is over, and all of the background `work` named by
+/// its ids ended before that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnOverRead {
+    pub session: SessionRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<String>,
+}
+
 /// What history includes besides prompts and final replies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
