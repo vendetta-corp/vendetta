@@ -223,6 +223,16 @@ impl Plugin {
     }
 }
 
+impl Plugin {
+    /// The plugin stopped and started again on what it saved, its worker running on.
+    pub(super) fn restarted(mut self) -> Self {
+        let directory =
+            std::mem::replace(&mut self.fixture._directory, tempfile::tempdir().unwrap());
+        drop(self);
+        Self::start(directory, None, None)
+    }
+}
+
 impl Client {
     /// The next frame `matches` takes, the frames before it kept in `seen`.
     pub(super) fn until(

@@ -469,6 +469,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            waiting: Vec::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -504,6 +505,7 @@ impl Router {
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
         let service = transport.platform().to_owned();
+        let receipts = receipts::Receipts::restored(&state);
         Ok(Self {
             store,
             state,
@@ -611,7 +613,7 @@ impl Router {
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
-            receipts: receipts::Receipts::default(),
+            receipts,
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),

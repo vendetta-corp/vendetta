@@ -215,6 +215,17 @@ fn held(known: &HashSet<String>, conversation: &str, message: &wire::Message) ->
             .all(|key| known.contains(&wire::known_key(conversation, key)))
 }
 
+/// The owner's message as one that waits for its agent, while it does.
+fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
+    let waits = message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting);
+    waits.then(|| wire::MessageReceipt {
+        topic: message.topic.clone(),
+        id: message.id.clone(),
+        receipt: message.receipt,
+        cancellable: message.cancellable,
+    })
+}
+
 impl State {
     /// Whether a connection is still open.
     pub(crate) fn is_open(&self, connection: u64) -> bool {
@@ -372,6 +383,7 @@ impl State {
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
+            waiting: self.snapshot_waiting(),
             workers: self.workers.clone(),
             self_worker: self.worker_id.clone(),
             list: self.list.clone(),
@@ -405,6 +417,7 @@ impl State {
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
+            waiting: Vec<wire::MessageReceipt>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -444,6 +457,7 @@ impl State {
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
+            waiting: self.snapshot_waiting(),
             workers: &self.workers,
             self_worker: self.worker_id.as_deref(),
             list: self.list.clone(),
@@ -459,6 +473,37 @@ impl State {
             self.topic_fleet_key(topic)
                 .unwrap_or_else(|| topic.to_owned())
         })
+    }
+
+    /// Every owner message that waits for its agent: those held here, and those only
+    /// the router still follows.
+    fn snapshot_waiting(&self) -> Vec<wire::MessageReceipt> {
+        let held = self.messages.values().flatten().filter_map(waiting_receipt);
+        let mut waiting: Vec<_> = held.chain(self.followed.iter().cloned()).collect();
+        waiting.sort_by(|a, b| (&a.topic, &a.id).cmp(&(&b.topic, &b.id)));
+        waiting
+    }
+
+    /// An owner message that waits and is no longer held here.
+    pub(super) fn followed(
+        &self,
+        topic: &Option<String>,
+        id: &str,
+    ) -> Option<&wire::MessageReceipt> {
+        self.followed
+            .iter()
+            .find(|held| held.topic == *topic && held.id == id)
+    }
+
+    /// The router's word on an owner message no longer held here, as after a
+    /// restart: kept while it waits, and told to the devices that hold it.
+    pub(super) fn follow_by_id(&mut self, receipt: wire::MessageReceipt) {
+        self.followed
+            .retain(|held| held.topic != receipt.topic || held.id != receipt.id);
+        self.emit(wire::frame("receipt", &receipt));
+        if receipt.receipt == Some(wire::Receipt::Waiting) {
+            self.followed.push(receipt);
+        }
     }
 
     /// The chats a snapshot lists that hold more messages than it carries.
@@ -606,7 +651,10 @@ impl State {
             messages.insert(at, message);
         }
         while messages.len() > MAX_TOPIC_MESSAGES {
-            messages.pop_front();
+            // One that still waits is followed on by its ID.
+            let gone = messages.pop_front();
+            self.followed
+                .extend(gone.as_ref().and_then(waiting_receipt));
         }
     }
 

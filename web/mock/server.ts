@@ -21,7 +21,7 @@ import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
 import { RUN, VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, runNamed, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
-import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
+import { emit, epoch, followed, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, fleetWorkers, offerRuns, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
@@ -681,8 +681,15 @@ const served = Bun.serve<J>({
       const topic = url.searchParams.get("topic");
       const count = Number(url.searchParams.get("add") ?? 0);
       if (topic && !topics[topic]) topics[topic] = { id: topic, title: "Long chat", state: "idle", group: "g-shop", master: false, read: "0", created_ms: Date.now() - 3_600_000 };
+      // `forget=TOPIC`: that chat's waiting prompts are gone from memory; with `follow`, the router
+      // still knows their IDs, which the snapshot lists.
+      const forget = url.searchParams.get("forget");
+      const waits = (m: J) => m.topic === forget && m.from === "owner" && m.receipt === "waiting";
+      const gone = messages.filter(waits);
+      messages.splice(0, messages.length, ...messages.filter((m) => !waits(m)));
       for (const ws of sockets) ws.close();
       restartLog();
+      if (url.searchParams.has("follow")) followed.push(...gone.map(({ topic, id, receipt, cancellable }) => ({ topic, id, receipt, cancellable })));
       // `long=1`: the agent's replies are long Markdown, as a manager's reports are.
       const long = url.searchParams.get("long") === "1";
       for (let i = 0; i < count; i++) {
