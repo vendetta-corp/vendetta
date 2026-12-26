@@ -150,7 +150,8 @@ A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker
 confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
-An app connects to the host it was paired with. Paired with the coordinator, it shows
+An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to this
+computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
 returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
