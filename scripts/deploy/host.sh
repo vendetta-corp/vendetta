@@ -22,9 +22,11 @@ root="$HOME/.cache/vendetta-deploy" here="$HOME/.cache/vendetta-deploy/$commit"
 bin="$HOME/.local/bin" config="$HOME/.config/vendetta" share="$HOME/.local/share/vendetta"
 state="$HOME/.local/state" units="$HOME/.config/systemd/user" agents="$HOME/Library/LaunchAgents"
 coordinator="" mac=""
-[[ ! -d "$state/vendetta-coordinator" ]] || coordinator=1
 [[ "$(uname -s)" != Darwin ]] || mac=1
 [[ -n "$mac" ]] || export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+# By its service, up or down: a computer that once was the coordinator still has its files.
+if [[ -n "$mac" ]]; then ! launchctl print "gui/$(id -u)/dev.vendetta.coordinator" >/dev/null 2>&1 || coordinator=1
+else ! systemctl --user is-enabled vendetta-coordinator.service >/dev/null 2>&1 || coordinator=1; fi
 export SHELL="${SHELL:-/bin/bash}" GIT_TERMINAL_PROMPT=0
 
 # The worker's own PATH: an install finds the providers with it, and on a Mac writes it into the launchd jobs.

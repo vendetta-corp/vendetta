@@ -38,6 +38,7 @@ SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$HOME/calls"; cd "$HOME/units" || exit 1; shift
 case "$1" in
     list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
+    is-enabled) [ -e "$2" ];;
     show) cut -d' ' -f1 "$2";;
     stop) rm "$2";;
     restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
@@ -144,6 +145,8 @@ def machine(top: Path, name: str) -> Path:
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
         write(home / "units/vendetta-coordinator.service", started.format(11))
         return home
+    if name == "desk":  # it was the coordinator once
+        (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
     for pid, unit in enumerate(("notify", "schedule") if name == "air" else (NOTIFY, SCHEDULE), 21):
         write(home / "units" / unit, started.format(pid))
     write(home / ".config/vendetta/install.toml", f'plugins = "app"\nsource = "/none"\nrevision = "{OLD}"\n')

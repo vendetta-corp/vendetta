@@ -341,7 +341,7 @@ def own_agents(facts):
             if not agent.get("worker") and not agent.get("sandbox")}
 
 
-def machines(asked):
+def machines(asked, ssh_command=None):
     config = tomllib.loads(CONFIG.read_text()).get("deploy", {}) if CONFIG.exists() else {}
     known = {name: host.get("ssh") for name, host in config.get("hosts", {}).items()}
     chosen = known
@@ -354,7 +354,7 @@ def machines(asked):
             chosen[name] = ssh if given else known[name]
     if not chosen:
         raise Failed(f"no machines: name them in [deploy.hosts] of {CONFIG} or with --host NAME=SSH")
-    return [Host(name, ssh, config.get("ssh_command", SSH)) for name, ssh in chosen.items()]
+    return [Host(name, ssh, ssh_command or config.get("ssh_command", SSH)) for name, ssh in chosen.items()]
 
 
 def together(hosts, work):
@@ -394,7 +394,7 @@ def others(coordinator, workers, commit):
 
 
 def deploy(args):
-    hosts = machines(args.host)
+    hosts = machines(args.host, args.ssh)
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines
         chosen = None if args.archives or args.back else pool.submit(choose, args.commit)
         answers, failed = together(hosts, Host.reach)
@@ -488,6 +488,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("commit", nargs="?")
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
+    parser.add_argument("--ssh", metavar="COMMAND", help="in place of [deploy] ssh_command, as 'tailscale ssh'")
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")

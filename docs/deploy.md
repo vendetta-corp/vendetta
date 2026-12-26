@@ -22,7 +22,7 @@ install at the same time. Running agents are not waited for: they go on through 
 ssh = "me@coordinator.example"
 ```
 
-`--host NAME` takes only that machine; `--host NAME=SSH` one the config does not have, `--host NAME=` this one.
+`--host NAME` takes only that machine; `--host NAME=SSH` one the config does not have, `--host NAME=` this one. `--ssh COMMAND` takes the place of `ssh_command`.
 
 - **Only forward:** without COMMIT, a machine whose version did not come before the chosen one is left alone.
 - **Checked after the install:** the programs and what runs are the commit's, the worker, the scheduler, the
