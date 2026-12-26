@@ -173,6 +173,10 @@ pub(super) fn session(
                 .into_iter()
                 .flat_map(|payload| super::handle::when_sent(&mut state, connection, payload))
                 .collect();
+            let direct = direct.into_iter();
+            let direct: Vec<Value> = direct
+                .map(|payload| state.page_without_known(payload, known))
+                .collect();
             out.1 = state.live_diffs(connection);
             match state.events_after(&epoch, cursor) {
                 Some(mut events) => {

@@ -258,13 +258,40 @@ impl Chat {
 
     /// The oldest message of chat `k` read so far after `boundary`, to ask before.
     fn frontier(&self, k: &str, boundary: u64) -> Option<String> {
+        self.first_after(k, boundary).map(|(_, id)| id)
+    }
+
+    fn first_after(&self, k: &str, boundary: u64) -> Option<(u64, String)> {
         let held = self.state.messages.get(k).into_iter().flatten();
         held.filter(|m| sent(m))
             .map(|m| (sort_key(m), &m.id))
             .chain(self.state.reached.get(k).map(|(at, id)| (*at, id)))
             .filter(|(at, _)| *at > boundary)
             .min()
-            .map(|(_, id)| id.clone())
+            .map(|(at, id)| (at, id.clone()))
+    }
+
+    /// Takes one message told as it happens. An edit may bring one from before all that is held,
+    /// where the chat goes on: what is between the two is asked for.
+    fn take(&mut self, message: Message) -> Vec<Effect> {
+        let k = key(message.topic.as_deref());
+        let at = sort_key(&message);
+        let own = |m: &Message| m.client_id.is_some() && m.client_id == message.client_id;
+        let held = |m: &Message| m.id == message.id || own(m);
+        let first = self.first_after(&k, 0).filter(|(first, _)| {
+            at < *first
+                && sent(&message)
+                && !message.is_hidden()
+                && self.state.older.contains(&k)
+                && !self.list(&k).iter().any(held)
+        });
+        self.upsert_all(vec![message]);
+        let Some(first) = first else {
+            return vec![];
+        };
+        self.state.gaps.insert(k.clone(), at);
+        self.state.gap_ends.entry(k.clone()).or_insert(first);
+        self.fill_gap(&k, at)
     }
 
     /// Notes how far back what the server brought of chat `k` goes, to its message `id`, when the
@@ -670,8 +697,7 @@ impl Chat {
                     let from = (sort_key(&message), false);
                     self.state.early.entry(k).or_insert(from);
                 }
-                self.upsert_all(vec![message]);
-                let mut effects = vec![];
+                let mut effects = self.take(message);
                 if incoming {
                     effects.push(Effect::Incoming {
                         topic: topic.clone(),
@@ -696,10 +722,11 @@ impl Chat {
                 let previous = self.find(message.topic.as_deref(), &message.id).cloned();
                 let alerted = brings_alert(&message, previous.as_ref());
                 let (topic, id) = (message.topic.clone(), message.id.clone());
-                self.upsert_all(vec![message]);
+                let mut effects = self.take(message);
                 if alerted {
-                    return vec![Effect::Alerted { topic, id }];
+                    effects.push(Effect::Alerted { topic, id });
                 }
+                return effects;
             }
             "receipt" => {
                 if let Ok(told) = wire::MessageReceipt::deserialize(frame) {
@@ -823,9 +850,9 @@ impl Chat {
 
     /// The answer to `get_message`: the message as it is now replaces a copy
     /// not newer than it; held events that follow on from it apply in order.
-    pub(super) fn apply_copy(&mut self, frame: &Value) {
+    pub(super) fn apply_copy(&mut self, frame: &Value) -> Vec<Effect> {
         let Some(id) = text(frame, "id") else {
-            return;
+            return vec![];
         };
         let topic = text(frame, "topic");
         let held = self
@@ -838,11 +865,12 @@ impl Chat {
             .filter(|m| !m.is_null())
             .cloned()
             .and_then(Message::from_json);
+        let mut effects = vec![];
         if let Some(message) = message {
             let current = self.find(topic.as_deref(), &id).map_or(0, |m| m.rev);
             // A copy older than the one held, as after a newer full edit, leaves it.
             if message.rev >= current {
-                self.upsert_all(vec![message]);
+                effects = self.take(message);
             }
         }
         for event in held {
@@ -856,6 +884,7 @@ impl Chat {
                 self.upsert_all(vec![next]);
             }
         }
+        effects
     }
 }
 

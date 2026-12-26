@@ -191,6 +191,50 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
     );
 }
 
+/// The entry of a prompt an app shows live is kept from it: an earlier one of the same words, on
+/// a page, is another message, and comes as such.
+#[test]
+fn a_page_tells_apart_the_same_words_the_device_shows_live() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let entry = |text: &str, key: u64| crate::HistoryEntry {
+        owner: true,
+        text: text.into(),
+        ts_ms: 1_700_000_000_000 + key as i64 * 1000,
+        key,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    let entries = [entry("continue", 1), entry("Next", 2), entry("continue", 3)];
+    app.show_history(&destination, &entries).unwrap();
+    let mut state = hub.lock();
+    let held: Vec<wire::Message> = state.messages.values().flatten().cloned().collect();
+    let conversation = destination.thread.as_deref().unwrap();
+    let key = &held[2].same[0];
+    let same = |live_ms: i64, state: &mut State| {
+        let listed = [
+            wire::known_key(conversation, &format!("{key}@{live_ms}")),
+            wire::known_key(conversation, &format!("#{}", held[1].id)),
+        ];
+        let request = wire::Older {
+            request: "r1".into(),
+            topic: destination.thread.clone(),
+            before: held[1].id.clone(),
+            limit: None,
+        };
+        let page = state.older(1, request).unwrap();
+        let page = state.page_without_known(page, &Known::new(listed, i64::MAX));
+        assert_eq!(page["messages"][0]["id"], held[0].id.as_str());
+        page["messages"][0]["same"] != json!([])
+    };
+    assert!(!same(held[2].ts - 20, &mut state));
+    // It is the entry of the one the device shows.
+    assert!(same(held[0].ts - 20, &mut state));
+}
+
 #[test]
 fn a_message_shows_until_the_hub_restarts() {
     let (directory, _hub, mut app) = hub();

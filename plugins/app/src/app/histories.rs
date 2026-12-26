@@ -599,6 +599,37 @@ impl State {
             .collect()
     }
 
+    /// `frame` for the device that `known`s these: a page of earlier messages goes whole, those
+    /// that say what another it shows live says without their content keys. That one's own entry
+    /// was kept from the device, which would take the page's for it.
+    pub(crate) fn page_without_known(&self, mut frame: Value, known: &Known) -> Value {
+        if frame["type"] != "older_result" {
+            return frame;
+        }
+        let topic = frame["topic"].as_str().map(str::to_owned);
+        let conversation = self.known_conversation(topic.as_deref());
+        let texts = known.texts(&conversation);
+        let page = Vec::<wire::Message>::deserialize(&frame["messages"]).unwrap_or_default();
+        let says = |message: &wire::Message| message.same.iter().any(|key| texts.says(key));
+        if !texts.exact || !page.iter().any(|message| message.history && says(message)) {
+            return frame;
+        }
+        let brought: HashSet<&str> = page.iter().map(|message| message.id.as_str()).collect();
+        let held = self.messages.get(&topic).into_iter().flatten();
+        let mut all: Vec<&wire::Message> = held
+            .filter(|message| !brought.contains(message.id.as_str()))
+            .chain(&page)
+            .collect();
+        all.sort_by_key(|message| order_key(message));
+        let overlap = known.overlap(&conversation, all.into_iter(), frame["more"] == true);
+        for (at, message) in page.iter().enumerate() {
+            if message.history && says(message) && !overlap.holds(message) {
+                frame["messages"][at]["same"] = json!([]);
+            }
+        }
+        frame
+    }
+
     fn lacked(&self, event: Arc<String>, known: &Known) -> Option<Arc<String>> {
         // A quote within a message's text is escaped, so this is the frame's own type.
         if !event.contains("\"type\":\"messages\"") {

@@ -950,6 +950,26 @@ fn a_gap_is_filled_around_the_replies_held_in_it() {
     assert_eq!(held(&chat), all);
 }
 
+/// An edit of a message from before those held brings it, and what is between is asked for: the
+/// next page would begin before it.
+#[test]
+fn an_edit_of_a_message_from_before_those_held_leaves_no_gap() {
+    let mut chat = Chat::new();
+    let mut first = restarted("e1", &[said("agent", "last", 400, false)]);
+    first["older"] = json!(["t1"]);
+    assert!(asks(&chat.apply(&first)).is_empty());
+    let late = said("owner", "late", 200, false);
+    let edit = json!({"type": "edit", "seq": next_seq(), "message": late});
+    assert_eq!(asks(&chat.apply(&edit)), ["400000000"]);
+    let between = said("agent", "between", 300, false);
+    let page = json!({"type": "older_result", "request": "r", "topic": "t1",
+        "before": "400000000", "messages": [late, between], "more": true});
+    assert!(asks(&chat.apply(&page)).is_empty());
+    assert_eq!(held(&chat), ["late@200", "between@300", "last@400"]);
+    // One it holds is only edited.
+    assert!(asks(&chat.apply(&edit)).is_empty());
+}
+
 /// A chat once held whole misses what came between it and what the server reads later, however
 /// much of the end came live.
 #[test]
