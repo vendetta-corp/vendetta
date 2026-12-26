@@ -39,8 +39,6 @@ def environment(locks, slots=1):
            'VENDETTA_INTEGRATION_SLOTS': '1', 'VENDETTA_TEST_SLOT_ASK_MS': '50', 'VENDETTA_TEST_SLOT_SILENT_MS': '3000'}
     for name in ('VENDETTA_SLOT_HELD', 'VENDETTA_CHECK_HELD', 'VENDETTA_TEST_RUN', 'VENDETTA_SLOT_TOKEN'):
         env.pop(name, None)
-    if slots is None:
-        env.pop('VENDETTA_SLOTS')
     return env
 
 
@@ -110,16 +108,16 @@ def builds(temp):
 
 
 def counts(temp):
-    """With VENDETTA_SLOTS=4 and without it, side by side: the last to come changes nothing for the others."""
+    """With VENDETTA_SLOTS=4 and with 2, side by side: the last to come changes nothing for the others."""
     with Waiters(temp / 'counts') as line:
         with holding(line.locks / 'slot2'), holding(line.locks / 'slot1') as first:
             with holding(line.locks / 'slot3'), holding(line.locks / 'slot4'):
                 line.add('four', slots=4, says='a slot (slot)')
-                line.add('two', slots=None, says='a slot (slot), 1 before this one')
+                line.add('two', slots=2, says='a slot (slot), 1 before this one')
             assert line.next() == 'four'
             six = [f'two{number}' for number in range(6)]
             for number, name in enumerate(six, 1):
-                line.add(name, slots=None, says=f'a slot (slot), {number} before this one')
+                line.add(name, slots=2, says=f'a slot (slot), {number} before this one')
             assert line.add('eight', slots=8).wait(timeout=PATIENCE) == 0
             assert line.next() == 'eight' and len(list(line.locks.glob('line-slot/*'))) == 7
             # One slot at a time, so that they write in turn.

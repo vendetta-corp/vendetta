@@ -537,7 +537,9 @@ def closed(directory, streams, *flags):
         during = held(locks)
         (folder / 'go').write_text('\n')
         assert process.wait(timeout=PATIENCE) == 200, (case, process.returncode)
-        assert during == ({'integration', 'integration-slot1'} if flags else {'gate1'}), (case, during)
+        # On macOS's paths the gate's checks take the build slots.
+        gate = 'gate1' if procs.PROCFS and not EXTRA else 'slot1'
+        assert during == ({'integration', 'integration-slot1'} if flags else {gate}), (case, during)
         freed(locks)
         assert not procs.alive(int((folder / 'left').read_text())), case
 
