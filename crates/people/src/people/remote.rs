@@ -288,7 +288,9 @@ fn read_time(method: &str) -> Option<Duration> {
         | "read_agent_question"
         | "read_agent_todos" => Some(Duration::from_secs(12)),
         // Opened by the owner, whose apps wait 20 s. `VENDETTA_TEST_FLEET_PAGE_MS` in a test.
-        "read_agent_page" | "read_page" => Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE)),
+        "page_state" | "read_agent_page" | "read_page" | "save_page_state" => {
+            Some(vendetta_protocol::deadline("FLEET_PAGE", PAGE))
+        }
         // Messages with their images, and files.
         "prepare_agent_messages" => Some(READ),
         _ => method.starts_with("read_").then_some(READ),
@@ -557,7 +559,9 @@ mod tests {
             Duration::from_secs(70)
         );
         assert_eq!(bounds.timeout("read_agent_messages", &json!({})), READ);
-        assert_eq!(bounds.timeout("read_page", &json!({})), PAGE);
+        for method in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(bounds.timeout(method, &json!({})), PAGE, "{method}");
+        }
         assert!(bounds.timeout("read_agent", &json!({})) < READ);
     }
 

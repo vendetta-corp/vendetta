@@ -27,13 +27,10 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
-use vendetta_protocol::rpc::people as wire;
+use vendetta_protocol::rpc::{coordinator::WORKER_UNCERTAIN, people as wire};
 use vendetta_protocol::{
     SandboxState, process_identity, prompt_sandbox, sandbox_identity, sandbox_key, sandbox_prompt,
 };
-
-/// How long a sandbox has to read or keep a page's state.
-const PAGE_STATE_WAIT: Duration = Duration::from_secs(10);
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -166,6 +163,22 @@ pub(super) fn read_page(
     }
 }
 
+/// Asks a page's sandbox for its state, or to replace it. That the sandbox did
+/// not answer is told as a code, which another worker or the app reads as that.
+pub(super) fn page_state<R: vendetta_protocol::rpc::Request>(
+    link: &Link,
+    asked: &R,
+) -> Result<R::Reply> {
+    let within = timeout(R::METHOD, &Value::Null);
+    match link.call(R::METHOD, asked.params()?, within) {
+        Ok(state) => Ok(serde_json::from_value(state)?),
+        Err(error) if vendetta_protocol_rt::uncertain(&error) => {
+            bail!("{WORKER_UNCERTAIN}: {} did not answer", link.sandbox.name)
+        }
+        Err(answer) => Err(answer),
+    }
+}
+
 /// Routes one call, or `None` for the host to answer alone.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
@@ -236,8 +249,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             control.require_owner(name)?;
             let named = std::mem::replace(&mut read.page, page);
             read.at = None;
-            let state = link.call(name, serde_json::to_value(read)?, PAGE_STATE_WAIT)?;
-            let mut state: wire::PageState = serde_json::from_value(state)?;
+            let mut state = page_state(&link, &read)?;
             state.page = named;
             state.sandbox = Some(link.sandbox.name.clone());
             Ok(serde_json::to_value(state)?)
@@ -251,7 +263,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             control.require_owner(name)?;
             let named = std::mem::replace(&mut save.page, page);
             save.at = None;
-            link.call(name, serde_json::to_value(save)?, PAGE_STATE_WAIT)?;
+            page_state(&link, &save)?;
             Ok(serde_json::to_value(wire::SavedPageState {
                 page: named,
                 sandbox: Some(link.sandbox.name.clone()),

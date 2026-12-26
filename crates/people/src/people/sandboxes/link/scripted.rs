@@ -533,6 +533,41 @@ fn a_page_is_read_in_its_sandbox_and_its_copy_only_while_the_sandbox_says_nothin
 }
 
 #[test]
+fn a_page_state_its_sandbox_leaves_unanswered_is_told_as_that() {
+    let instance = vendetta_instance::Instance::new("a sandbox's page state");
+    instance.set_var("VENDETTA_TEST_FLEET_PAGE_MS", "200");
+    let _entered = instance.enter();
+    let linked = linked(&[
+        ("page_state", Err(HELD.into())),
+        ("save_page_state", Err(HELD.into())),
+    ]);
+    running(&linked);
+    use super::super::route::page_state;
+    use vendetta_protocol::rpc::people::{ReadPageState, SavePageState};
+    let page = || "log".to_owned();
+    let read = page_state(
+        &linked.link,
+        &ReadPageState {
+            page: page(),
+            ..Default::default()
+        },
+    );
+    let saved = page_state(
+        &linked.link,
+        &SavePageState {
+            page: page(),
+            ..Default::default()
+        },
+    );
+    // The code goes with it over the socket and past another worker.
+    for error in [read.map(drop), saved.map(drop)] {
+        let error = error.unwrap_err().to_string();
+        assert_eq!(error, "worker_uncertain: m did not answer");
+        assert!(vendetta_protocol_rt::unanswered(&anyhow::anyhow!(error)));
+    }
+}
+
+#[test]
 fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable() {
     let linked = linked(&[]);
     running(&linked);
