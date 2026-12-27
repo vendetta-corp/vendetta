@@ -83,6 +83,11 @@ struct Computer {
     /// The listing under way: the chats it has named, and the last one.
     #[serde(skip)]
     listing: Option<Listing>,
+    /// How many of its lost logs its chats were listed with, and how many are read here.
+    #[serde(default)]
+    earlier: u32,
+    #[serde(skip)]
+    earlier_here: u32,
     /// There may be changes after `at`.
     #[serde(skip)]
     news: bool,
@@ -748,6 +753,10 @@ impl LogBook {
             computer.failed = listed.failed;
             // The changes say when it can be read again.
             computer.news |= listed.failed && computer.at.is_some();
+            if !listed.failed {
+                computer.earlier_here = listed.earlier;
+                computer.news |= computer.earlier != listed.earlier;
+            }
             if (&computer.name, computer.as_of) != (&listed.name, listed.as_of) {
                 (computer.name, computer.as_of) = (listed.name, listed.as_of);
                 changed.list = true;
@@ -760,6 +769,7 @@ impl LogBook {
             if let (None, Some(at)) = (&computer.at, listed.at) {
                 computer.at = Some(at);
                 computer.listing = Some(Listing::default());
+                computer.earlier = computer.earlier_here;
                 if computer.is_partly() {
                     let held = computer.held.keys();
                     let held = held.map(|chat| (listed.worker.clone(), chat.clone()));
@@ -787,13 +797,9 @@ impl LogBook {
         listing.after = (answer.chats.last()).map(|last| (last.ts, last.id.clone()));
         let mut named = Vec::new();
         for chat in answer.chats {
-            if listing.gone.contains(&chat.id) {
-                continue;
-            }
-            listing.named.insert(chat.id.clone());
-            // Changes may have told more of it already.
-            let known = computer.chats.get(&chat.id);
-            if known.is_none_or(|known| known.n <= chat.n) {
+            // What changes told since the listing began is as new, or newer; what was known before
+            // says nothing.
+            if !listing.gone.contains(&chat.id) && listing.named.insert(chat.id.clone()) {
                 named.push(chat);
             }
         }
@@ -880,6 +886,11 @@ impl LogBook {
         }
         computer.at = Some(at);
         computer.news |= answer.more;
+        // Changes say nothing of what only a lost log had. Not before: the log may have been behind.
+        if computer.listing.is_none() && computer.earlier != computer.earlier_here {
+            computer.earlier = computer.earlier_here;
+            computer.listing = Some(Listing::default());
+        }
         if !answer.more && computer.listing.as_ref().is_some_and(|of| of.asked) {
             changed.list = true;
             let (shown, gone) = computer.end_listing();

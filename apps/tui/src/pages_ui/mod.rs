@@ -418,6 +418,8 @@ pub(crate) struct Screen {
     changed: HashMap<String, (Option<String>, Instant)>,
     /// A request waiting for the owner to confirm Always.
     always: Option<String>,
+    /// A confirmation being read whole before the yes: its request.
+    confirming: Option<(String, Reading)>,
     /// An ask being answered: its request, and what was typed, shown masked.
     typing_answer: Option<(String, zeroize::Zeroizing<String>)>,
     chat_items: Vec<ChatItem>,
@@ -527,6 +529,7 @@ impl Screen {
             vault_menu: None,
             changed: HashMap::new(),
             always: None,
+            confirming: None,
             typing_answer: None,
             chat_items: Vec::new(),
             back: Vec::new(),

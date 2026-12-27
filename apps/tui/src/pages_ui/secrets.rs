@@ -151,6 +151,13 @@ impl Screen {
         {
             self.always = None;
         }
+        if self
+            .confirming
+            .as_ref()
+            .is_some_and(|(id, _)| !listed.contains(id.as_str()))
+        {
+            self.confirming = None;
+        }
         let decided: HashSet<String> = self.decided.keys().cloned().collect();
         self.asks = crate::secrets_ui::asks(&self.secrets, &self.vaults, &decided);
         // A card whose request came, went, or gave way to another holds its
@@ -215,6 +222,10 @@ impl Screen {
                 .position(|vault| vault.id == current)
                 .unwrap_or_default();
             self.vault_menu = Some((id.to_owned(), menu));
+            return;
+        }
+        if choice == crate::secrets_ui::Choice::Read {
+            self.confirming = Some((id.to_owned(), crate::secrets_ui::reading(&request)));
             return;
         }
         if choice == crate::secrets_ui::Choice::Allow(Scope::Always) {

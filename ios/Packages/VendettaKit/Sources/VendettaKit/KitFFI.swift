@@ -21674,6 +21674,93 @@ public func FfiConverterTypeSpanShapes_lower(_ value: SpanShapes) -> RustBuffer 
 
 
 /**
+ * A chat the owner chose to delete that was not, or may not have been.
+ */
+public struct StayedChat {
+    public var title: String
+    public var why: String
+    /**
+     * Whether it was deleted is not known, as `why` says.
+     */
+    public var uncertain: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, why: String, 
+        /**
+         * Whether it was deleted is not known, as `why` says.
+         */uncertain: Bool) {
+        self.title = title
+        self.why = why
+        self.uncertain = uncertain
+    }
+}
+
+#if compiler(>=6)
+extension StayedChat: Sendable {}
+#endif
+
+
+extension StayedChat: Equatable, Hashable {
+    public static func ==(lhs: StayedChat, rhs: StayedChat) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.why != rhs.why {
+            return false
+        }
+        if lhs.uncertain != rhs.uncertain {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(why)
+        hasher.combine(uncertain)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStayedChat: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StayedChat {
+        return
+            try StayedChat(
+                title: FfiConverterString.read(from: &buf), 
+                why: FfiConverterString.read(from: &buf), 
+                uncertain: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StayedChat, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.why, into: &buf)
+        FfiConverterBool.write(value.uncertain, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStayedChat_lift(_ buf: RustBuffer) throws -> StayedChat {
+    return try FfiConverterTypeStayedChat.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStayedChat_lower(_ value: StayedChat) -> RustBuffer {
+    return FfiConverterTypeStayedChat.lower(value)
+}
+
+
+/**
  * One entry of the search popup's list (`switcher::Choice`): a chat, or a project.
  */
 public struct SwitcherChoice {
@@ -29339,6 +29426,31 @@ fileprivate struct FfiConverterSequenceTypeSpanShape: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeStayedChat: FfiConverterRustBuffer {
+    typealias SwiftType = [StayedChat]
+
+    public static func write(_ value: [StayedChat], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeStayedChat.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StayedChat] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [StayedChat]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeStayedChat.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSwitcherChoice: FfiConverterRustBuffer {
     typealias SwiftType = [SwitcherChoice]
 
@@ -30115,12 +30227,11 @@ public func launchDefaultLabel(fallback: String?) -> String  {
     )
 })
 }
-public func launchDeletionOutcome(deleted: [DeletedChat], total: UInt32, error: String?) -> AgentToast  {
+public func launchDeletionOutcome(deleted: [DeletedChat], stayed: [StayedChat]) -> AgentToast  {
     return try!  FfiConverterTypeAgentToast_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_launch_deletion_outcome(
         FfiConverterSequenceTypeDeletedChat.lower(deleted),
-        FfiConverterUInt32.lower(total),
-        FfiConverterOptionString.lower(error),$0
+        FfiConverterSequenceTypeStayedChat.lower(stayed),$0
     )
 })
 }
@@ -32774,7 +32885,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_launch_default_label() != 17944) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_launch_deletion_outcome() != 27625) {
+    if (uniffi_vendetta_kit_checksum_func_launch_deletion_outcome() != 6981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_launch_deletion_words() != 62620) {

@@ -2234,6 +2234,11 @@ export interface LogComputer {
 	as_of?: number;
 	/** Its log can't be read now; the others can. */
 	failed?: boolean;
+	/**
+	 * How many logs it lost are read here with it: with another number than before its chats are
+	 * listed again.
+	 */
+	earlier?: number;
 }
 
 /** `computers`' answer. */
