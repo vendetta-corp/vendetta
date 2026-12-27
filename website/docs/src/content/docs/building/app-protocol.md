@@ -924,7 +924,7 @@ accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
 A reply to an open question card or prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
-quoted context. A live message's ID is its own server's, so `reply_entry` names the transcript
+quoted context. A live message's ID is its own server's, so for an agent's final reply (`anchor`) `reply_entry` names the transcript
 entry it stands for as well, and the server looks for that when it holds no `reply_to`. A send that was lost in a restart and
 went again is found under its earlier IDs too. One it holds neither of fails the send, except with [marks](#marks). Any other message sent while the agent waits on a question or an approval
 is held with `receipt: waiting` and goes, in order, once the question is answered or

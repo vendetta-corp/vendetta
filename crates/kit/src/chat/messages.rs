@@ -104,11 +104,11 @@ impl Chat {
     }
 
     /// The transcript entry message `id` of a chat stands for, which every server names alike: a
-    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. None for a
-    /// running turn, which stands for several.
+    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. Only for an
+    /// agent's final reply: a notice sent with it has the same entry.
     pub fn reply_entry(&self, topic: Option<&str>, id: &str) -> Option<&str> {
         let message = self.find(topic, id)?;
-        if message.history || message.format == wire::TextFormat::Progress {
+        if message.history || message.from != Sender::Agent || message.anchor.is_none() {
             return None;
         }
         let entry = message.copy_of.as_deref();

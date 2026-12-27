@@ -647,6 +647,29 @@ fn a_send_lost_in_a_restart_before_the_router_took_it_runs_again() {
     assert_eq!(delivered[0].message_id.as_deref(), Some(again.as_str()));
 }
 
+/// What a lost send became is known for as long as the chat holds that message.
+#[test]
+fn what_a_lost_send_became_is_let_go_with_its_message() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread;
+    let message = |id: String| {
+        let (kind, from) = (Kind::Text, Sender::Owner);
+        wire::Message::new(id, topic.clone(), from, 1, kind, "words".into())
+    };
+    let mut state = hub.lock();
+    state.push_message(message("2".into()));
+    state.note_again("1".into(), "2");
+    for id in 3..=MAX_TOPIC_MESSAGES + 1 {
+        state.push_message(message(id.to_string()));
+    }
+    assert_eq!(state.reply_target(&topic, "1".into(), None), "2");
+    state.push_message(message("9000000".into()));
+    assert!(state.went_again.is_empty(), "past what the chat keeps");
+    state.note_again("1".into(), "9000000");
+    state.drop_messages(topic.as_deref().unwrap());
+    assert!(state.went_again.is_empty(), "with the chat");
+}
+
 #[test]
 fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
     let (directory, hub, mut app) = hub();

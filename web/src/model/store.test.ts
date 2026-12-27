@@ -1236,7 +1236,7 @@ describe("the owner's sends", () => {
   it("as a reply with a file name the entry the message stands for, when its chat is back under another ID", async () => {
     const { store, checked } = sending("written");
     const { leaves, back } = chatAway(store);
-    receive(store, { type: "message", seq: 2, message: { id: "700", topic: "t1", from: "agent", ts: 5, kind: "text", text: "Done", format: "markdown", copy_of: "5500", blobs: [] } });
+    receive(store, { type: "message", seq: 2, message: { id: "700", topic: "t1", from: "agent", ts: 5, kind: "text", text: "Done", format: "markdown", copy_of: "5500", anchor: "a1", blobs: [] } });
     let uploaded = () => {};
     vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
     store.send("Hi", "t1", "700", [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }]);

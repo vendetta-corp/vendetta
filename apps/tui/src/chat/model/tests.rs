@@ -487,6 +487,7 @@ fn a_reply_names_the_entry_its_message_stands_for() {
                                  "format": "markdown", "text": id});
         if let Some(entry) = entry {
             message["copy_of"] = json!(entry);
+            message["anchor"] = json!("a1");
         }
         Incoming::Frame(json!({"type": "message", "seq": 40, "message": message}))
     };
@@ -508,6 +509,14 @@ fn a_reply_names_the_entry_its_message_stands_for() {
         assert_eq!(send["reply_to"], "700");
         assert_eq!(send["reply_entry"], "5500");
     }
+    // A notice sent with a reply has its entry, and is not it.
+    let notice = json!({"id": "701", "topic": "t1", "from": "agent", "ts": 6, "kind": "text",
+                            "format": "plain", "text": "Converting", "copy_of": "5500"});
+    model.apply(Incoming::Frame(
+        json!({"type": "message", "seq": 41, "message": notice}),
+    ));
+    model.send("t1", "why", Some("701"), &[], &[]).unwrap();
+    assert!(sent(&mut model)[0].get("reply_entry").is_none());
     // One of no known entry goes by its ID alone.
     model.send("t1", "and", Some("102"), &[], &[]).unwrap();
     assert!(sent(&mut model)[0].get("reply_entry").is_none());

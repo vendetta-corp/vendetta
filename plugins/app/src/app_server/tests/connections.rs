@@ -311,22 +311,43 @@ fn a_reply_finds_the_message_by_its_entry_when_another_server_numbered_it() {
         entry.history = true;
         let mut live = message("300", "live here");
         live.copy_of = Some("200500".into());
-        state.push_message(entry);
-        state.push_message(live);
+        let mut notice = message("301", "Video is being converted");
+        notice.copy_of = live.copy_of.clone();
+        // After a restart a reply and its file are one entry.
+        let mut filed = message("400500", "with a file");
+        filed.history = true;
+        filed.blobs = vec![wire::BlobRef {
+            id: "b1x0".into(),
+            mime: "text/plain".into(),
+            size: 1,
+            width: None,
+            height: None,
+            file_name: None,
+            duration: None,
+            subtitles: Vec::new(),
+            duration_ms: None,
+            frame_rate: None,
+        }];
+        for message in [entry, live, notice, filed] {
+            state.push_message(message);
+        }
     }
     let reply = |id: &str, to: &str| json!({"type": "send", "client_id": id, "topic": null, "text": "why?", "reply_to": to});
     let quoted = [
-        ("one", "7", "100500", "100500"),
-        ("two", "7", "200500", "300"),
-        ("three", "300", "100500", "300"),
+        ("one", "7", "100500", "100500", "recorded"),
+        ("two", "7", "200500", "300", "live here"),
+        ("three", "300", "100500", "300", "live here"),
+        ("file", "7", "400500", "400500", "with a file"),
     ];
-    for (id, to, entry, target) in quoted {
+    for (id, to, entry, target, text) in quoted {
         let mut send = reply(id, to);
         send["reply_entry"] = json!(entry);
         let own = sent_as(&mut socket, send);
         let state = fixture.hub.lock();
         let own = state.message(&None, &own).unwrap();
         assert_eq!(own.reply_to.as_deref(), Some(target));
+        let quote = state.incoming.back().unwrap().reply_text.as_ref();
+        assert_eq!(quote.unwrap().text, text);
     }
     write(&mut socket, reply("four", "7"));
     assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "four");

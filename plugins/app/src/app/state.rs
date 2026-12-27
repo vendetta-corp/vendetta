@@ -688,12 +688,11 @@ impl State {
         if let Some(last) = self.went_again.get(&id) {
             return last.clone();
         }
-        let messages = self.messages.get(topic).into_iter().flatten();
+        let mut messages = self.messages.get(topic).into_iter().flatten();
+        // The first of several is the reply's own words; a notice sent with it comes after.
         entry
             .and_then(|entry| {
-                messages
-                    .rev()
-                    .find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
+                messages.find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
             })
             .map_or(id, |message| message.id.clone())
     }

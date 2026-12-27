@@ -527,10 +527,7 @@ impl Hub {
                 });
             } else if question {
                 reply_to = Some(target.clone());
-            } else if message.kind == Kind::Text
-                && message.blobs.is_empty()
-                && !message.text.trim().is_empty()
-            {
+            } else if message.kind == Kind::Text && !message.text.trim().is_empty() {
                 reply_text = Some(crate::ReplyText {
                     text: message.text.clone(),
                     owner: message.from == Sender::Owner,
