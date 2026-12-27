@@ -185,7 +185,11 @@ fn what_ran_out_while_its_worker_was_off_is_alerted_once_somebody_listens() {
     pair.a.0.seen_told(&pair.member);
     let mut a = pair.a;
     a.0.stop_now().unwrap();
-    a.0.instance.set_var("VENDETTA_TEST_RELAY_KEEP_MS", "0");
+    // A day passes.
+    let mut waits: Value = serde_json::from_str(&kept(&a)).unwrap();
+    let kept_ms = &mut waits[0]["events"][0]["kept_ms"];
+    *kept_ms = json!(kept_ms.as_i64().unwrap() - 24 * 60 * 60 * 1000);
+    std::fs::write(a.state().join("updates.json"), waits.to_string()).unwrap();
     let owed = |worker: &Worker| kept(worker).contains("\"manager\":\"\"");
     for _ in 0..2 {
         a = a.restart();
