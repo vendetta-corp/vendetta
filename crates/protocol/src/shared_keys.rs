@@ -29,6 +29,8 @@ pub const SHARED: &[&str] = &[
     "harnesses.default",
     "harnesses.restart_stale_when_idle",
     "harnesses.resume_after_limit",
+    "harnesses.*.args",
+    "harnesses.*.env",
     "harnesses.*.models",
     "harnesses.*.login",
     "harnesses.*.logins",
@@ -422,7 +424,20 @@ impl Registry {
             }
             Sharing::Shared => {}
         }
-        if secret(&parts)
+        // A launch passes both as written: a reference would reach the harness
+        // as its text, so a credential there is refused, not referenced.
+        if let ["harnesses", _, launch @ ("args" | "env"), ..] = parts.as_slice() {
+            let named = match launch {
+                &"env" => variable_credential(parts.last().copied().unwrap_or_default(), value),
+                _ => argument_credential(value),
+            };
+            if let Some(named) = named {
+                return Some(format!(
+                    "{key} holds a credential ({named}), and a launch passes it as written: \
+                     set it in each worker's own config.toml"
+                ));
+            }
+        } else if secret(&parts)
             && !value
                 .as_str()
                 .is_some_and(|text| text.starts_with("pass://"))
@@ -577,6 +592,66 @@ pub fn secret(path: &[&str]) -> bool {
         .filter(|part| !NOT_SECRET.contains(part))
         .flat_map(|part| words(part))
         .any(|word| SECRET_WORDS.contains(&word))
+}
+
+/// Whether `text` at a key named `name` is how many tokens a model may use:
+/// `max_tokens = 4096`.
+pub fn counts_tokens(name: &str, text: &str) -> bool {
+    name.to_lowercase().ends_with("tokens")
+        && !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'_')
+}
+
+/// Whether `text`, given to a flag, variable, or header named `name`, is a
+/// credential by that name: not a switch, a count of tokens, or the name of
+/// the variable that holds one (`env_key`).
+fn names_credential(name: &str, text: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut parts = name.split(['-', '_', '.']);
+    name.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        && !parts.clone().any(|part| part == "env")
+        && parts.any(|part| part == "authorization" || secret(&[part]))
+        && !matches!(text, "" | "0" | "1" | "true" | "false")
+        && !counts_tokens(&name, text)
+}
+
+/// The name in `text` that is given a credential, as `NAME=VALUE` or a
+/// header's `NAME: VALUE`, one a line.
+fn assigned_credential(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| {
+        let (name, value) = line.split_once(['=', ':'])?;
+        names_credential(name.trim(), value.trim()).then_some(name.trim())
+    })
+}
+
+/// What names a credential in the variable `name` set to `value`.
+fn variable_credential<'a>(name: &'a str, value: &'a toml::Value) -> Option<&'a str> {
+    let text = value.as_str()?;
+    if names_credential(name, text) {
+        return Some(name);
+    }
+    assigned_credential(text)
+}
+
+/// The argument in the list `value` that gives a credential: `--api-key=VALUE`,
+/// or `--api-key` with the value after it.
+fn argument_credential(value: &toml::Value) -> Option<&str> {
+    let arguments: Vec<&str> = value
+        .as_array()?
+        .iter()
+        .filter_map(|a| a.as_str())
+        .collect();
+    arguments.iter().enumerate().find_map(|(at, argument)| {
+        assigned_credential(argument).or_else(|| {
+            let given = arguments
+                .get(at + 1)
+                .filter(|next| !next.starts_with('-'))?;
+            (argument.starts_with('-') && names_credential(argument, given)).then_some(*argument)
+        })
+    })
 }
 
 /// Where the user info ends in `after`, what follows a URL's `://`: at its `@`.
@@ -967,6 +1042,46 @@ mod tests {
             "secret_approvals",
         ] {
             assert!(!secret(&[key]), "{key}");
+        }
+    }
+
+    /// A harness's launch settings are shared as they are written, but never
+    /// one that gives a credential, a reference included: nothing resolves it.
+    #[test]
+    fn launch_settings_are_shared_without_credentials() {
+        let read = |text: &str| -> toml::Table { text.parse().unwrap() };
+        for registry in [Registry::coordinator(), Registry::worker_in("")] {
+            let kept = |text: &str| registry.keep_shareable(&read(text));
+            for good in [
+                "args = ['--dangerously-skip-permissions']",
+                "args = []",
+                "args = ['--max-tokens', '4096', '--no-auth', '--model=opus']",
+                "args = ['-c', 'model_providers.x.env_key=\"X_KEY\"']",
+                "env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = '1'",
+                "env.OPENCODE_PERMISSION = '\"allow\"'",
+                "env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = '32000'",
+                "env.CLAUDE_CODE_SKIP_BEDROCK_AUTH = '1'",
+                "env.NODE_OPTIONS = '--max-old-space-size=4096'",
+            ] {
+                let text = format!("[harnesses.claude]\n{good}\n");
+                assert_eq!(kept(&text), (read(&text), Vec::new()), "{good}");
+            }
+            for bad in [
+                "args = ['--api-key', 'invented-1']",
+                "args = ['--api-key=invented-1']",
+                "args = ['-c', 'x.http_headers.Authorization=invented-1']",
+                "args = ['--proxy', 'https://me:invented-1@h.dev']",
+                "env.ANTHROPIC_API_KEY = 'invented-1'",
+                "env.ANTHROPIC_AUTH_TOKEN = 'pass://Agents/invented-1'",
+                "env.ANTHROPIC_CUSTOM_HEADERS = \"X-Team: a\\nAuthorization: Bearer invented-1\"",
+                "env.HTTPS_PROXY = 'https://me:invented-1@h.dev'",
+                "command = ['invented-1']",
+            ] {
+                let (kept, ignored) = kept(&format!("[harnesses.claude]\n{bad}\n"));
+                assert!(kept.is_empty(), "{bad}: {kept}");
+                assert_eq!(ignored.len(), 1, "{bad}");
+                assert!(!ignored[0].contains("invented-1"), "{ignored:?}");
+            }
         }
     }
 
