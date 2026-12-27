@@ -451,10 +451,11 @@ pub(super) fn delivery(previous: &Message, incoming: &Message) -> Option<Deliver
     later(previous.delivery, incoming.delivery)
 }
 
-/// Why a refused owner message was refused, as a new copy of it arrives.
+/// Why an owner message was refused, or what it waits for, as a new copy of it arrives.
 pub(super) fn reason(previous: &Message, incoming: &Message) -> Option<String> {
     if incoming.delivery != Some(Delivery::Rejected) {
-        return None;
+        let waits = incoming.receipt == Some(wire::Receipt::Waiting);
+        return incoming.reason.clone().filter(|_| waits);
     }
     incoming.reason.clone().or_else(|| previous.reason.clone())
 }

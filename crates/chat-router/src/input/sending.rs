@@ -1,7 +1,7 @@
 //! Off-thread `send_message` dispatch, per-chat hold queue, and receipt settlement.
 
 use super::super::*;
-use super::InFlightSend;
+use super::{InFlightSend, Sent};
 use vendetta_protocol::rpc::conversation::GivenRow;
 
 pub(super) struct SendTarget<'a> {
@@ -88,14 +88,19 @@ impl Router {
         'sends: while index < self.sending.len() {
             let outcome = match self.sending[index].receiver.as_mut() {
                 Some(rx) => match rx.try_recv() {
-                    Ok(reply) => Some(Self::map_control_result(reply)),
+                    Ok(sent) => Some((Self::map_control_result(sent.result), sent.standing)),
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        Some(Self::map_control_result(Err(anyhow::anyhow!(
+                        let ended = Self::map_control_result(Err(anyhow::anyhow!(
                             "Background send_message thread ended without a reply"
-                        ))))
+                        )));
+                        Some((ended, None))
                     }
                 },
+                None => None,
+            };
+            let outcome = match outcome {
+                Some((outcome, standing)) => self.answer_of(index, outcome, standing)?,
                 None => None,
             };
             if let Some(receipt) = outcome {
@@ -162,6 +167,99 @@ impl Router {
         result
     }
 
+    /// What came of the send at `index`, tried in vain: of one its worker saves, how it stands
+    /// there, or none while it is sent again under the same request.
+    fn answer_of(
+        &mut self,
+        index: usize,
+        outcome: Result<Value>,
+        standing: Option<Option<Value>>,
+    ) -> Result<Option<Result<Value>>> {
+        let send = &self.sending[index];
+        let (Err(error), Some(text), Some(request)) =
+            (&outcome, send.again.clone(), send.update.request.clone())
+        else {
+            return Ok(Some(outcome));
+        };
+        let (key, agent) = (send.key.clone(), send.agent.clone());
+        let over = send.dropped
+            || sandboxes::refused(error).is_some()
+            // Its computer was removed.
+            || self.chats.deleted.contains(&key)
+            || self
+                .state
+                .topics
+                .iter()
+                .any(|topic| topic.conversation_key == key && topic.deleted);
+        match standing {
+            Some(Some(listed)) => {
+                return Ok(Some(Ok(json!({
+                    "id": agent.id, "submitted": true, "prompt": listed["prompt"],
+                    "delivery": listed["delivery"], "reason": listed["why"],
+                    "row": GivenRow { source: request, ts_ms: 0 },
+                }))));
+            }
+            // Its worker answers, and did not take it at two tries.
+            Some(None) if self.sending[index].missed > 0 => return Ok(Some(outcome)),
+            Some(None) => self.sending[index].missed += 1,
+            None => {}
+        }
+        if over || self.stopped(&agent.process_key) {
+            return Ok(Some(outcome));
+        }
+        let rx = self.spawn_send(&agent, &text, Some(&request), true)?;
+        let send = &mut self.sending[index];
+        send.receiver = Some(rx);
+        // Those behind it wait for the same.
+        let waits: Vec<_> = std::iter::once(&send.update)
+            .chain(&send.held)
+            .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+            .collect();
+        for (destination, message) in waits {
+            self.show_away(&destination, &message)?;
+        }
+        Ok(None)
+    }
+
+    /// Sends `text` to the worker of `agent` off this thread, `tried` if it went
+    /// before, and asks how it stands there if nothing came of it.
+    fn spawn_send(
+        &mut self,
+        agent: &Agent,
+        text: &str,
+        request: Option<&str>,
+        tried: bool,
+    ) -> Result<std::sync::mpsc::Receiver<Sent>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let control = self.control.clone();
+        let inbox = self.observed.inbox().cloned();
+        let (agent, text) = (agent.clone(), text.to_owned());
+        let request = request.map(str::to_owned);
+        let send_timeout = self.send_timeout;
+        vendetta_instance::Builder::new()
+            .name("send-message".into())
+            .spawn(move || {
+                let result = control.send_message(
+                    &agent.id,
+                    &agent.conversation_key,
+                    &agent.process_key,
+                    (&text, request.as_deref()),
+                    (send_timeout, tried),
+                );
+                let standing = match (&result, &request) {
+                    (Err(_), Some(request)) => control
+                        .prompts_of(&agent.conversation_key)
+                        .map(|listed| owed::listed(listed, request)),
+                    _ => None,
+                };
+                let _ = tx.send(Sent { result, standing });
+                if let Some(inbox) = inbox {
+                    inbox.notify();
+                }
+            })?;
+        Ok(rx)
+    }
+
     fn send_wait(&mut self, agent: &Agent) -> Duration {
         #[cfg(not(any(test, feature = "testing")))]
         if self.has(agent.provider.as_str(), Capability::ScreenPrompts) {
@@ -180,16 +278,44 @@ impl Router {
         )
     }
 
+    /// The id `update` is saved under where the worker of `agent` does that;
+    /// none for one that is sent as any other.
+    pub(super) fn request_of<'a>(update: &'a Incoming, agent: &Agent) -> Option<&'a str> {
+        let request = update.request.as_deref()?;
+        (agent.saves_messages && agent.sandbox.is_none()).then_some(request)
+    }
+
+    /// Whether `update` goes to the worker of `agent` whatever that agent does,
+    /// and waits there, saved: a message of words and files that nothing sent
+    /// before it waits here ahead of.
+    pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        Self::request_of(update, agent).is_some()
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && update.photo.is_none()
+            && update.reply_photo.is_none()
+            && update.voice.is_none()
+            && update.reply_voice.is_none()
+            && update.marks.is_none()
+            && update.media_group_id.is_none()
+            && !waiting::stopping(agent)
+            && !self.held_prompts.contains_key(key)
+            && !self.held_stops.contains_key(key)
+    }
+
+    /// `own` when the message's device sent it under the id it is saved under.
     pub(super) fn dispatch_send_message(
         &mut self,
-        update: &Incoming,
+        (update, own): (&Incoming, bool),
         key: &str,
         current: &Agent,
         prompt: &str,
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
-        if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
+        let own = own.then(|| update.request.clone()).flatten();
+        if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
             let receipt = self.call(
                 "send_message",
                 json!({"id": current.id, "text": prompt, "request": update.request}),
@@ -210,31 +336,20 @@ impl Router {
         }
         self.active()?;
         self.commit_durable()?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        let control = self.control.clone();
-        let inbox = self.observed.inbox().cloned();
-        let expected_id = current.id.clone();
-        let conversation_key = current.conversation_key.clone();
-        let process_key = current.process_key.clone();
-        let prompt_text = prompt.to_owned();
-        let send_timeout = self.send_timeout;
-        vendetta_instance::Builder::new()
-            .name("send-message".into())
-            .spawn(move || {
-                let result = control.send_message(
-                    &expected_id,
-                    &conversation_key,
-                    &process_key,
-                    &prompt_text,
-                    send_timeout,
-                );
-                let _ = tx.send(result);
-                if let Some(inbox) = inbox {
-                    inbox.notify();
-                }
-            })?;
+        let rx = self.spawn_send(current, prompt, own.as_deref(), false)?;
         let wait = self.send_wait(current);
-        match rx.recv_timeout(wait) {
+        let again = own.is_some().then(|| prompt.to_owned());
+        let answered = match rx.recv_timeout(wait) {
+            // Its worker says how it stands (`answer_of`).
+            Ok(sent) if sent.result.is_err() && again.is_some() => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(sent);
+                Err((std::sync::mpsc::RecvTimeoutError::Timeout, rx))
+            }
+            Ok(sent) => Ok(sent.result),
+            Err(error) => Err((error, rx)),
+        };
+        match answered {
             Ok(result) => self.finish_send_message(
                 SendTarget {
                     update,
@@ -248,7 +363,7 @@ impl Router {
                 },
                 Self::map_control_result(result),
             ),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err((std::sync::mpsc::RecvTimeoutError::Timeout, rx)) => {
                 self.sending.push(InFlightSend {
                     update: update.clone(),
                     key: key.to_owned(),
@@ -258,10 +373,13 @@ impl Router {
                     cut,
                     receiver: Some(rx),
                     held: std::collections::VecDeque::new(),
+                    again,
+                    missed: 0,
+                    dropped: false,
                 });
                 Ok(())
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => self.finish_send_message(
+            Err((std::sync::mpsc::RecvTimeoutError::Disconnected, _)) => self.finish_send_message(
                 SendTarget {
                     update,
                     key,
@@ -280,13 +398,17 @@ impl Router {
     }
 
     /// Says which row of the message log the owner's message becomes, before its agent gets it. Only
-    /// a Mod tells the log of it then; a command is no message there.
-    pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str) {
+    /// a Mod tells the log of it then; a command is no message there, unless it is `saved`.
+    pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str, saved: bool) {
         if let Some(request) = &update.request
             && self.has(agent.provider.as_str(), Capability::ModBridge)
-            && !prompt.trim_start().starts_with('/')
+            && (saved || !prompt.trim_start().starts_with('/'))
         {
-            let source = vendetta_protocol::given_source(request);
+            let source = if saved {
+                request.clone()
+            } else {
+                vendetta_protocol::given_source(request)
+            };
             self.show_row(update, Some(&GivenRow { source, ts_ms: 0 }));
         }
     }
@@ -487,6 +609,8 @@ impl Router {
         if let Some(message) = update.message_id.as_deref() {
             if images_empty {
                 self.follow_prompt(&update.destination, message, &receipt);
+                let why = serde_json::from_value(receipt["reason"].clone()).ok();
+                self.saved_waits(key, current, update, why)?;
             } else {
                 // A photo's batch has no read to follow.
                 self.end_held(&update.destination, message, None);

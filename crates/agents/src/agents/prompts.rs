@@ -10,6 +10,7 @@
 //! login to send it again once.
 
 use crate::agents::discovery::Agent;
+use crate::agents::message_log::inbox::{self, Message, State};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -208,6 +209,11 @@ struct Prompt {
     /// Its text while it waits, or was dropped with a stopped turn, and once
     /// read from a bridge while it is its process's newest read; never saved.
     held: Option<String>,
+    /// A message of the inbox (`message_log::inbox`), whose row says what
+    /// becomes of it; with no watch it waits there.
+    kept: bool,
+    /// Why it waits there.
+    why: Option<vendetta_protocol::InputBlockReason>,
 }
 
 impl Prompt {
@@ -217,7 +223,7 @@ impl Prompt {
 
     /// Still waiting where its harness's bridge holds it, so it can be withdrawn.
     fn cancellable(&self) -> bool {
-        self.waiting() && matches!(self.watch, Some(Watch::Bridge { .. }))
+        self.waiting() && (self.kept || matches!(self.watch, Some(Watch::Bridge { .. })))
     }
 }
 
@@ -228,6 +234,8 @@ pub struct Held {
     pub command: String,
     pub text: String,
     pub origin: Origin,
+    /// Its row in the inbox has it sent again, not the restart.
+    pub kept: bool,
 }
 
 /// Why a prompt cannot be withdrawn now.
@@ -278,8 +286,8 @@ pub struct Prompts {
     directory: Option<PathBuf>,
     /// They changed since they were last saved.
     unsaved: bool,
-    /// How many the owner withdrew.
-    cancelled: u64,
+    /// How many the owner withdrew, and messages of the inbox that changed.
+    changes: u64,
 }
 
 impl Prompts {
@@ -309,6 +317,8 @@ impl Prompts {
             origin,
             text_hash: vendetta_protocol::reference::prompt_hash(text),
             held,
+            kept: false,
+            why: None,
         });
         self.keep_newest_read();
         self.trim();
@@ -334,15 +344,113 @@ impl Prompts {
             origin,
             text_hash,
             held: None,
+            kept: false,
+            why: None,
         });
         self.trim();
         id
     }
 
+    /// Shows a message of the inbox as its row has it, under its request. What its bridge already said of it since
+    /// stays; one that may have arrived is forgotten, as nothing follows it any
+    /// more. Whether this changed what is shown.
+    pub fn keep(&mut self, message: &Message, now: i64) -> bool {
+        let id = &message.request;
+        let at = self.prompts.iter().position(|p| p.id == *id);
+        let delivery = match message.state {
+            State::Waiting | State::Given => Delivery::Waiting,
+            State::Read => Delivery::Read,
+            State::Cancelled => Delivery::Cancelled,
+            State::Refused => Delivery::Dropped,
+            State::MayHaveArrived => {
+                let shown = at.and_then(|at| self.prompts.remove(at)).is_some();
+                self.changes += u64::from(shown);
+                return shown;
+            }
+        };
+        let given = message.state == State::Given;
+        let target = message.target();
+        let watch = message
+            .attempt
+            .clone()
+            .filter(|_| given && target.is_some())
+            .map(|command| Watch::Bridge { command });
+        let why = (message.state == State::Waiting)
+            .then(|| message.reason())
+            .flatten();
+        let held =
+            matches!(delivery, Delivery::Waiting | Delivery::Read).then(|| message.text.clone());
+        let text_hash = vendetta_protocol::reference::prompt_hash(&message.text);
+        let Some(shown) = at.and_then(|at| self.prompts.get_mut(at)) else {
+            self.changes += 1;
+            self.prompts.push_back(Prompt {
+                id: id.clone(),
+                conversation_key: message.conversation_key(),
+                target,
+                delivery: Some(delivery),
+                changed_ms: now,
+                watch,
+                origin: message.kept.origin.clone(),
+                text_hash,
+                held,
+                kept: true,
+                why,
+            });
+            self.keep_newest_read();
+            self.trim();
+            return true;
+        };
+        if !shown.waiting() {
+            // Its bridge was first to say so.
+            return false;
+        }
+        let changed = (shown.delivery, shown.why, &shown.text_hash, &shown.watch)
+            != (Some(delivery), why, &text_hash, &watch);
+        if changed {
+            shown.delivery = Some(delivery);
+            shown.why = why;
+            shown.text_hash = text_hash;
+            shown.changed_ms = now;
+            shown.watch = watch;
+            shown.held = held;
+            shown.target = target.or(shown.target.take());
+            self.changes += 1;
+            self.keep_newest_read();
+            self.trim();
+        }
+        changed
+    }
+
+    /// Whether the message sent under `request` still waits to be read, as far
+    /// as its bridge said; none for one not shown here.
+    pub fn still_waits(&self, request: &str) -> Option<bool> {
+        let shown = self.prompts.iter().find(|p| p.id == request)?;
+        Some(shown.waiting())
+    }
+
+    /// Whether it is a message of the inbox.
+    pub fn is_kept(&self, id: &str) -> bool {
+        self.prompts.iter().any(|p| p.kept && p.id == id)
+    }
+
+    /// Its harness said at once that its agent has it.
+    pub fn was_read(&mut self, request: &str, now: i64) {
+        let learned = Learned {
+            id: request.to_owned(),
+            delivery: Some(Delivery::Read),
+            offset: None,
+            stopped: false,
+            ended: false,
+        };
+        if self.apply(vec![learned], now) {
+            self.changes += 1;
+        }
+    }
+
     /// What changes when a prompt is added or the owner withdraws one; a
     /// pass's own changes are said by [`refresh`].
     pub fn revision(&self) -> u64 {
-        self.next + self.cancelled
+        self.next + self.changes
     }
 
     fn add(&mut self, mut prompt: Prompt) -> String {
@@ -469,6 +577,7 @@ impl Prompts {
                 changed_ms: kept.changed_ms,
                 origin: kept.origin.clone(),
                 text_hash: kept.text_hash.clone(),
+                why: None,
             });
         }
         listed.sort_by_key(|prompt| std::cmp::Reverse(prompt.changed_ms));
@@ -509,6 +618,7 @@ impl Prompts {
                 changed_ms: p.changed_ms,
                 origin: p.origin.clone(),
                 text_hash: p.text_hash.clone(),
+                why: p.why.filter(|_| p.waiting()),
             })
             .collect()
     }
@@ -545,7 +655,7 @@ impl Prompts {
         prompt.changed_ms = now;
         prompt.watch = None;
         prompt.held = None;
-        self.cancelled += 1;
+        self.changes += 1;
         self.trim();
         true
     }
@@ -562,6 +672,7 @@ impl Prompts {
                     command: command.clone(),
                     text: text.clone(),
                     origin: p.origin.clone(),
+                    kept: p.kept,
                 }),
                 _ => None,
             })
@@ -612,10 +723,16 @@ impl Prompts {
             .any(|p| typed(p) && p.target.as_ref().is_some_and(|t| t.pid == pid))
     }
 
+    /// The messages of the inbox still waiting, by their requests.
+    fn waiting_kept(&self) -> Vec<String> {
+        let kept = self.prompts.iter().filter(|p| p.waiting() && p.kept);
+        kept.map(|p| p.id.clone()).collect()
+    }
+
     fn waiting(&self) -> Vec<(String, Target, Option<Watch>)> {
         self.prompts
             .iter()
-            .filter(|p| p.waiting())
+            .filter(|p| p.waiting() && (!p.kept || p.watch.is_some()))
             .filter_map(|p| Some((p.id.clone(), p.target.clone()?, p.watch.clone())))
             .collect()
     }
@@ -713,6 +830,7 @@ impl Prompts {
                     command: String::new(),
                     text: p.held.clone()?,
                     origin: p.origin.clone(),
+                    kept: p.kept,
                 })
             })
     }
@@ -723,6 +841,14 @@ impl Prompts {
             prompt.held = None;
         }
     }
+}
+
+/// A message of the inbox as its row alone tells it, for one [`Prompts`] no
+/// longer shows; none once nothing follows it any more.
+pub fn of_row(message: &Message) -> Option<PromptState> {
+    let mut alone = Prompts::default();
+    alone.keep(message, message.at_ms);
+    alone.list().pop()
 }
 
 struct Learned {
@@ -739,15 +865,35 @@ struct Learned {
 /// One pass over the waiting prompts, reading outside the lock; true when a
 /// delivery changed, for a `prompts` event.
 pub fn refresh(prompts: &std::sync::Mutex<Prompts>) -> bool {
-    let waiting = prompts.lock().unwrap().waiting();
-    if waiting.is_empty() {
+    let (waiting, kept) = {
+        let prompts = prompts.lock().unwrap();
+        (prompts.waiting(), prompts.waiting_kept())
+    };
+    if waiting.is_empty() && kept.is_empty() {
         return false;
     }
-    let learned = observe(&waiting);
-    prompts
-        .lock()
-        .unwrap()
-        .apply(learned, chrono::Utc::now().timestamp_millis())
+    let mut learned = observe(&waiting);
+    // Any other end of a message of the inbox is its row's to say.
+    learned
+        .retain(|learned| !kept.contains(&learned.id) || learned.delivery == Some(Delivery::Read));
+    let rows: Vec<_> = kept.iter().map(|id| inbox::peek(id)).collect();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut prompts = prompts.lock().unwrap();
+    let mut changed = prompts.apply(learned, now);
+    for row in rows {
+        // Only an end: the one who gives it shows the rest.
+        if let Ok(Some(row)) = row
+            && !matches!(row.state, State::Waiting | State::Given)
+        {
+            changed |= prompts.keep(&row, now);
+        }
+    }
+    drop(prompts);
+    if changed && !kept.is_empty() {
+        // The next one may go.
+        inbox::changed();
+    }
+    changed
 }
 
 fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {

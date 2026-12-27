@@ -313,6 +313,9 @@ pub struct MessageReceipt {
     /// As the message's own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancellable: bool,
+    /// What a waiting one waits for, as the message's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The reply to `get_message`, to that connection alone and without `seq`:

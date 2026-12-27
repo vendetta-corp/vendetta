@@ -688,7 +688,7 @@ pub(super) fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
             .join("\n"),
         _ => return None,
     };
-    let text = text.trim();
+    let text = crate::native::unmarked(text.trim());
     let context = text.starts_with('<') && !provider.is_given(value);
     (!text.is_empty() && !context).then(|| text.to_owned())
 }
