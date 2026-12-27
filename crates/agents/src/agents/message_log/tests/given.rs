@@ -1224,7 +1224,7 @@ fn a_message_taken_back_waits_unless_its_owner_cancelled_it() {
             send.give(&agent, &start, "").map(Option::unwrap)
         };
         let ids = ["restarted", "cancelled"].map(|request| {
-            inbox::accept(&agent, request, request, &kept(false)).unwrap();
+            inbox::accept(&session_key(&agent), request, request, &kept(false)).unwrap();
             give(request).unwrap()
         });
         let [restarted, cancelled] =
