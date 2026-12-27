@@ -842,6 +842,16 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// What such a call asks, in Markdown, as the owner reads it.
+    fn asked(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
+    }
+
+    /// How the permission of call `id` was decided, in the record of its result.
+    fn decided(&self, _value: &Value, _id: &str) -> Option<crate::wire::Decided> {
+        None
+    }
+
     /// What was answered to call `id`, in the record of its result, when the call
     /// [asked](Self::asks) the owner.
     fn answer(&self, _value: &Value, _id: &str) -> Option<String> {

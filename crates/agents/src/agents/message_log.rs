@@ -338,6 +338,8 @@ struct Keeper {
     /// Messages given and not read yet, and how a harness's bridge is asked for them.
     given: BTreeMap<Key, given::Messages>,
     asks: fn(&Agent, &str) -> Option<Told>,
+    /// Those being read whose bridge did not answer: not asked again until they are read to the end.
+    silent: HashSet<Key>,
     /// Until every transcript was read to its end once; whether one could not be, and how much was.
     reading: bool,
     failed: bool,
@@ -378,6 +380,7 @@ impl Keeper {
             without: HashSet::new(),
             given: BTreeMap::new(),
             asks: |agent, start| interactive::told(agent, start).ok(),
+            silent: HashSet::new(),
             reading: true,
             failed: false,
             bytes: 0,
@@ -440,7 +443,7 @@ impl Keeper {
                 }
             };
             if !more {
-                self.queue.pop_front();
+                self.leave_first();
             }
         } else if let Some(key) = self.due_check(now) {
             match harness_link::link(&key.0) {
@@ -460,6 +463,13 @@ impl Keeper {
             return Ok(self.next_look.min(self.next_list).duration_since(now));
         }
         Ok((now.elapsed() * REST).min(LONGEST_REST))
+    }
+
+    /// The first of the queue is read as far as it goes for now.
+    fn leave_first(&mut self) {
+        if let Some(key) = self.queue.pop_front() {
+            self.silent.remove(&key);
+        }
     }
 
     /// Every transcript was read to its end once since the start.
@@ -682,6 +692,15 @@ impl Keeper {
             mark: part.mark.cast_signed(),
         };
         let records = std::mem::take(&mut part.records);
+        let conversation = vendetta_protocol::conversation_key("", &key.0, 0, "", &key.1);
+        let told = part::Told {
+            tied: &tied,
+            dialog_ends: match records.is_empty() {
+                true => Vec::new(),
+                false => self.dialog_ends(key),
+            },
+            senders: &|text, at_ms| crate::agents::prompts::senders_of(&conversation, text, at_ms),
+        };
         if restarted || again.is_some() {
             let mut order = again.map(|again| again.order).unwrap_or_default();
             if part.from == 0 {
@@ -691,7 +710,7 @@ impl Keeper {
                 id: record.source.clone(),
                 part: record.part.into(),
             }));
-            part::keep(&mut self.log(), &chat, records, &tied, None)?;
+            part::keep(&mut self.log(), &chat, records, &told, None)?;
             if more {
                 let again = Again {
                     path: path.clone(),
@@ -705,7 +724,7 @@ impl Keeper {
             }
         } else {
             let read_to = (&*path.to_string_lossy(), read_to);
-            part::keep(&mut self.log(), &chat, records, &tied, Some(read_to))?;
+            part::keep(&mut self.log(), &chat, records, &told, Some(read_to))?;
         }
         self.given_read(key, &tied);
         if there.is_none()

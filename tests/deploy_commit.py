@@ -46,7 +46,7 @@ case "$1" in
     list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
     is-enabled) [ -e "$2" ];;
     show) cut -d' ' -f1 "$2";;
-    stop) rm "$2";;
+    stop) [ -e "$T/stays up" ] || rm "$2";;
     disable) rm "$3";;
     restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
         rm -f "$2"; [ ! -e "$T/dead" ] || exit 1; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
@@ -105,7 +105,7 @@ VENDETTA = """#!/bin/bash
 [ ! -e "$T/stuck" ] || exec sleep 60  # sleep-ok: a worker that answers nothing
 [ "$*" != "coordinator workers --json" ] || [ ! -e "$T/odd" ] || { cat "$T/odd"; exit; }
 case "$*" in
-    "coordinator status --json") [ ! -e "$T/alone" ] || { echo '{"state": "off"}'; exit; }; printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
+    "coordinator status --json") ! { [ -e "$T/no link" ] && [ "${HOME##*/}" = lap ]; } || exit 1; [ ! -e "$T/alone" ] || { echo '{"state": "off"}'; exit; }; printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
     "coordinator workers --json")
         ! { [ -e "$T/mute" ] && grep -q "built from $(cat "$T/mute")" "$0"; } || exit 1
         printf '['; for h in desk lap air me; do
@@ -134,7 +134,8 @@ fi
 # Refuses to run beside a service that could still write.
 REPAIR = """#!/bin/bash
 if [ "$1" = --try ]; then [ ! -e "$T/fails to try" ]; exit; fi
-[ ! -e "$T/fails" ] && [ -z "$(ls "$HOME/units")" ] || exit 1
+[ ! -e "$T/fails" ] || { echo "NOT REPAIRED: chats: disk full"; exit 1; }
+[ -z "$(ls "$HOME/units")" ] || exit 1
 [ ! -e "$T/dies" ] || { rm "$T/dies"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
 touch "$T/repairing"; [ ! -e "$T/slow repair" ] || sleep 3  # sleep-ok: one that takes its time
 printf 'read by the old one' > "$HOME/.local/state/vendetta/notifications/messaging-1.json"
@@ -501,6 +502,12 @@ def main() -> None:
         write(top / "odd", json.dumps([*listed, away]))
         out = deploy(*awake, ok=False)
         assert f"old one runs {OLD[:9]} and is not in this run: update it with the others, or remove it" in out, out
+        # One of this run whose worker does not answer is named as that, not as missing.
+        write(top / "odd", json.dumps(listed))
+        (top / "no link").touch()
+        out = deploy(*awake, ok=False)
+        assert "the worker of lap does not answer" in out and "not in this run" not in out, out
+        (top / "no link").unlink()
         write(top / "odd", json.dumps([*listed, {**away, "revision": NEW}]))
         assert f"{NEW[:9]}: me + desk + lap + air, then edge\n" in deploy(*awake, "--dry-run")
         write(top / "odd", "7")
@@ -620,8 +627,19 @@ def main() -> None:
         deploy("--host", "me")
         assert "which goes back first, is not among the rest" in deploy("--back", NEW, "--host", "me", "--host", "asleep", ok=False)
         deploy("--back", NEW, "--host", "me")
-        # Nothing that --back could be asked beside.
-        assert "--back has no --dry-run" in deploy("--back", NEW, "--dry-run", "--host", "lap", ok=False)
+        # Whether that is free is only looked at.
+        assert "going back is free" in deploy("--back", NEW, "--dry-run", "--host", "me", "--host", "desk")
+        write(edge / ".config/vendetta/coordinator.toml", "[[shared]]\n[shared.settings.harnesses.codex]\nargs = ['x']\n")
+        out = deploy("--back", NEW, "--dry-run", "--host", "edge", ok=False)
+        assert "harnesses.codex.args" in out and "failed on edge" in out, out
+        (edge / ".config/vendetta/coordinator.toml").unlink()
+        all_run(OLD)
+        # Going back takes out what the old version can't read, with no word of anyone's.
+        deploy(NEW, "--host", "lap")
+        chat = lap / ".local/state/vendetta/notifications/messaging-app-native-owner.json"
+        write(chat, '{"topics":[],"owed":[{"request":"r","sequence":1,"destination":{},"message":"m"}],"generation":1}')
+        assert "takes out 1 messages" in deploy("--back", NEW, "--host", "lap")
+        assert chat.read_text() == '{"topics":[],"generation":1}' and len(list(chat.parent.glob(chat.name + ".before-back-*"))) == 1
         # One that is asleep was not put back.
         assert "NOT PUT BACK" in deploy("--back", NEW, "--host", "asleep", ok=False)
 
@@ -636,12 +654,22 @@ def main() -> None:
                 assert "the repair for going back does not run here" in out and running(lap) == OLD, out
             (top / step).unlink()
         assert running(lap) == NEW and chats.read_text() == "chats"
-        # One that fails leaves the services up and going back open, and the machine tries again.
-        (top / "fails").touch()
-        assert "the repair for the version before failed" in deploy("--back", NEW, "--host", "lap", ok=False)
-        assert set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE}
-        (top / "fails").unlink()
-        wait(lambda: "open=''" in state(lap))
+        # One that fails, takes too long or would run beside a service leaves the services up and going back open.
+        # The machine tries once more, says why, and it can be done again.
+        os.environ |= {"VENDETTA_TEST_DEPLOY_REPAIR_MS": "1000", "VENDETTA_TEST_DEPLOY_STOP_MS": "1000"}
+        for how, why in (("fails", "chats: disk full"), ("slow repair", "it did not end"), ("stays up", "a service did not stop in 1 s")):
+            # Anew: a watch of a round before may wake and finish that one's way back.
+            deploy(NEW, "--host", "lap", "--repair", str(repair))
+            chats.write_text("chats")
+            (top / how).touch()
+            assert why in deploy("--back", NEW, "--host", "lap", ok=False)
+            wait(lambda: set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE})
+            said = deploy("--look", "--host", "lap")
+            assert "FAILED: " in said and why in said and "goes back by itself" not in said, said
+            (top / how).unlink()
+        del os.environ["VENDETTA_TEST_DEPLOY_REPAIR_MS"], os.environ["VENDETTA_TEST_DEPLOY_STOP_MS"]
+        deploy("--back", NEW, "--host", "lap")
+        assert "no deploy is open" in deploy("--look", "--host", "lap") and "failed=''" in state(lap)
         assert running(lap) == OLD and chats.read_text() == "read by the old one", chats.read_text()
         chats.write_text("chats")
 
