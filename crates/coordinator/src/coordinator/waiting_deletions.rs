@@ -103,6 +103,7 @@ impl Deletion {
         DeletionAsked {
             asked_ms: self.asked_ms,
             state: self.state,
+            computer: None,
             reason: self.reason.clone(),
         }
     }
@@ -195,8 +196,9 @@ impl WaitingDeletions {
         self.lock().saved.version
     }
 
-    /// The version, and each deletion as the owner's apps show it.
-    pub fn shown(&self) -> (u64, Vec<WaitingDeletion>) {
+    /// The version, and each deletion as the owner's apps show it, but for the
+    /// workers' names.
+    fn shown(&self) -> (u64, Vec<WaitingDeletion>) {
         let state = self.lock();
         let shown = |one: &Deletion| WaitingDeletion {
             conversation_key: one.agent.clone(),
@@ -445,16 +447,37 @@ pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<Dele
     logged_identity(agent).context("It names no agent's conversation")?;
     let enrolled = || coordinator.registry.is_owner_worker(worker);
     let now = super::now_ms();
-    (coordinator.deletions).ask(&asked.agent, asked.exited, now, enrolled)
+    let kept = (coordinator.deletions).ask(&asked.agent, asked.exited, now, enrolled)?;
+    Ok(DeletionAsked {
+        computer: coordinator.registry.name(worker),
+        ..kept
+    })
+}
+
+/// The version, and what each of the owner's workers is told of the deletions.
+pub(super) fn told(coordinator: &Coordinator) -> (u64, Vec<WaitingDeletion>) {
+    let (version, mut told) = coordinator.deletions.shown();
+    for one in &mut told {
+        let worker = worker_identity(&one.conversation_key);
+        one.deletion.computer = worker.and_then(|(id, _)| coordinator.registry.name(id));
+    }
+    (version, told)
 }
 
 /// `fleet_take_back_deletion {agent}`: the owner wants it kept after all.
 pub(super) fn take_back(coordinator: &Coordinator, params: Value) -> Result<Value> {
     let back: TakeBackDeletion = serde_json::from_value(params)?;
-    let taken_back = coordinator.deletions.take_back(&back.agent)?;
+    // It may have been carried out a moment ago: nobody says then that the chat stays.
+    let why = if coordinator.deletions.of(&back.agent).is_none() {
+        Some("No deletion of it waits any more")
+    } else if !coordinator.deletions.take_back(&back.agent)? {
+        Some("Its computer is deleting it now")
+    } else {
+        None
+    };
     Ok(serde_json::to_value(DeletionTakenBack {
-        taken_back,
-        reason: (!taken_back).then(|| "Its computer is deleting it now".to_owned()),
+        taken_back: why.is_none(),
+        reason: why.map(str::to_owned),
     })?)
 }
 

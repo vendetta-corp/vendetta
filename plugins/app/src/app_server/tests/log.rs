@@ -210,7 +210,11 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
     is_off.store(true, Ordering::Relaxed);
     let ask = json!({"worker": WORKER, "chat": "c"});
     let waits = log(&mut socket, "delete", ask);
-    assert_eq!(waits["message"], "Its computer is off.", "{waits}");
+    assert_eq!(
+        waits["value"],
+        json!({"deleted": false, "waits": true}),
+        "{waits}"
+    );
     is_off.store(false, Ordering::Relaxed);
     // Deleted by its conversation, though no agent lists it.
     let deleted = log(

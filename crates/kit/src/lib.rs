@@ -23,6 +23,7 @@ pub mod commands;
 pub mod connect;
 pub mod constants;
 pub mod declared;
+pub mod deletion;
 pub mod diffs;
 pub mod files;
 pub mod fold;

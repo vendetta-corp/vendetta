@@ -38,7 +38,9 @@ pub fn secret_plain(text: &str) -> String {
 }
 
 use crate::agent_toasts::{self, AgentToast, ToastSubject};
-use crate::launch::{self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat};
+use crate::launch::{
+    self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat, WaitingChat,
+};
 
 /// A project as the new chat and its pickers show it: its folder as people
 /// read it, each of its places, and whether starting there asks where,
@@ -152,8 +154,12 @@ pub fn launch_deletion_words(titles: Vec<String>) -> DeletionWords {
 }
 
 #[uniffi::export]
-pub fn launch_deletion_outcome(deleted: Vec<DeletedChat>, stayed: Vec<StayedChat>) -> AgentToast {
-    launch::deletion_outcome(&deleted, &stayed)
+pub fn launch_deletion_outcome(
+    deleted: Vec<DeletedChat>,
+    waiting: Vec<WaitingChat>,
+    stayed: Vec<StayedChat>,
+) -> AgentToast {
+    launch::deletion_outcome(&deleted, &waiting, &stayed)
 }
 
 /// The toast after an `agents` action; `outcome` is `done`, `failed`,

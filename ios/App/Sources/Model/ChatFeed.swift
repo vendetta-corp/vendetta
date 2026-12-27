@@ -416,6 +416,8 @@ struct RowMenu: Equatable {
         /// Mark as read has something to mark, its team's chats included.
         var marked: Bool
         var away: Bool
+        /// Its computer is what is out of reach.
+        var hostAway: Bool
         var pinned: Bool
         var voice: Bool
         var voiceMode: Bool
@@ -425,7 +427,7 @@ struct RowMenu: Equatable {
 
         var ask: KitRowMenuAsk {
             KitRowMenuAsk(
-                topic: topic.id, unread: unread, marked: marked, away: away, pinned: pinned, voice: voice, voiceMode: voiceMode,
+                topic: topic.id, unread: unread, marked: marked, away: away, hostAway: hostAway, pinned: pinned, voice: voice, voiceMode: voiceMode,
                 names: names, pending: pending.map(\.rawValue))
         }
     }

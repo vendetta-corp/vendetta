@@ -218,7 +218,7 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
   await waitFor(() => expect(document.querySelector(".toast--error")).toHaveTextContent(/^This conversation or its chats changed; review the deletion again$/));
   await waitFor(() => expect(within(entry()!).getAllByRole("button", { name: "Delete Old pricing experiment" })).toHaveLength(1));
   // Without a chat, by its conversation key.
-  expect([...deletes]).toEqual([{ conversation_key: "k-old" }]);
+  expect([...deletes]).toEqual([{ conversation_key: "k-old", waits: true }]);
 });
 
 test("shows a rename as pending until Vendetta answers", async () => {

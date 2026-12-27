@@ -203,6 +203,9 @@ pub struct Topic {
     /// Its agent runs an older build of its harness: Restart moves it.
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
+    /// The owner deleted it while its computer was off ([`Topic::deletion_note`]).
+    #[serde(default)]
+    pub deletion: Option<wire::TopicDeletion>,
     /// Its history could not be read (`failed`: "Couldn't load this chat's
     /// history" with Retry), or is not read yet.
     #[serde(default)]
@@ -249,6 +252,12 @@ pub struct Topic {
 }
 
 impl Topic {
+    /// What it says of its deletion that waits.
+    pub fn deletion_note(&self) -> Option<crate::deletion::Note> {
+        let deletion = self.deletion.as_ref()?;
+        Some(crate::deletion::note(deletion, self.kept))
+    }
+
     pub fn from_wire(topic: wire::Topic) -> Topic {
         let state = AgentState::from(topic.state);
         let picture = topic
@@ -299,6 +308,7 @@ impl Topic {
             choice_ms: topic.choice_ms,
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
+            deletion: topic.deletion,
             history: topic.history,
             ended: topic.ended.filter(|_| state == AgentState::Exited),
             deletes_ms: topic

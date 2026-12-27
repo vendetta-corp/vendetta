@@ -1543,6 +1543,16 @@
           "settle"
         ]
       ]
-    }
+    },
+    {"name": "its computer away: Delete, which waits for it", "chat": {}, "context": {"unreachable": true, "hostAway": true}, "sections": [["mute", "snooze", "settle", "delete"]]},
+    {"name": "its deletion waits: taken back instead", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [["mute", "snooze", "settle", "takeBack"]], "items": {"takeBack": {"title": "Take back deletion", "destructive": false, "enabled": true}}},
+    {"name": "on its way, it isn't taken back again", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true, "pending": ["takeBack"]}, "sections": [["mute", "snooze", "settle", "takeBack"]], "items": {"takeBack": {"enabled": false}}},
+    {"name": "its computer is deleting it: neither", "chat": {"deleteSent": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [["mute", "snooze", "settle"]]},
+    {"name": "another person's chat on a computer away is not theirs to delete", "chat": {"shared": false}, "context": {"unreachable": true, "hostAway": true}, "sections": [["mute", "snooze", "settle"]]},
+    {"name": "the Master is not deleted, away either", "chat": {"master": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [["mute"]]},
+    {"name": "bar: its computer away", "menu": "bar", "chat": {}, "context": {"unreachable": true, "hostAway": true}, "sections": [["photos", "refresh", "search", "usage"], ["snooze", "settle", "mute"], ["delete"]]},
+    {"name": "bar: its deletion waits", "menu": "bar", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [["photos", "refresh", "search", "usage"], ["snooze", "settle", "mute"], ["takeBack"]]},
+    {"name": "swipes: its computer away", "menu": "swipes", "chat": {}, "context": {"unreachable": true, "hostAway": true}, "sections": [[], ["delete", "snooze", "settle"]]},
+    {"name": "swipes: its deletion waits", "menu": "swipes", "chat": {"deleteWaits": true}, "context": {"unreachable": true, "hostAway": true}, "sections": [[], ["takeBack", "snooze", "settle"]], "items": {"takeBack": {"title": "Take back", "destructive": false}}}
   ]
 }

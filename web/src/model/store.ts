@@ -228,6 +228,8 @@ export class AppStore {
   managerUpdates?: boolean;
   /** Chats, or history entries without one by conversation key, being kept or no longer, until Vendetta answers. */
   keeping: ReadonlySet<string> = new Set();
+  /** Chats whose waiting deletion is being taken back. */
+  takingBack: ReadonlySet<string> = new Set();
   /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
   deleting: ReadonlySet<string> = new Set();
   pairingError?: string;
