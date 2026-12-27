@@ -62,8 +62,9 @@ invite them to your tailnet or share this one machine with their Tailscale accou
 They install Tailscale on the phone and sign in.
 
 A friend who reaches the host through a share, and is not a member of your
-tailnet, connects at the port address, such as
-`https://workstation.example.ts.net:8744/`.
+tailnet, may not reach the name the Tailscale plugin gives their server. In the iPhone
+app they open **Server** and type the port address, such as
+`workstation.example.ts.net:8744`. A browser opens the web app by the link you send.
 
 :::caution
 This is the slowest part of the setup: each friend needs a Tailscale account and the
@@ -94,7 +95,9 @@ It prints each step. The first sandbox gets its image, which can take a few minu
 
 The agents work on a private clone inside the sandbox, never your checkout. Bring
 their branches into your repository with `vendetta sandbox fetch trail-maps`.
-Sandbox projects run Claude Code and omp only.
+Sandbox projects run Claude Code, omp, Codex, and Antigravity CLI. Codex and Antigravity
+use your login once you share it with the project
+(`vendetta share trail-maps --codex --agy`), else one signed in inside the sandbox.
 
 ### Share it
 

@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - website/**
+      - web/src/styles/tokens.css
       - docs/*.md
       - docs/images/**
       - docs/schema/**
@@ -20,6 +21,7 @@ on:
   pull_request:
     paths:
       - website/**
+      - web/src/styles/tokens.css
       - docs/*.md
       - docs/images/**
       - docs/schema/**

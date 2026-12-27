@@ -6,10 +6,17 @@ import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
 import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
+import { ShieldCheck } from "@lucide/astro";
 import AgentsStrip from "../components/AgentsStrip.astro";
+import { getMedia } from "../lib/media";
 import { TESTFLIGHT_URL, SOURCE_URL, DOCS_URL, docs } from "../lib/site";
 
-
+// The two terminals side by side, each as wide as its shape asks, so both are as tall.
+const terminals = ["still-agent-terminal", "chooser-jump"];
+const ratio = (slug: string) => {
+  const m = getMedia(slug, Astro.url.pathname);
+  return m ? (m.width / m.height).toFixed(3) : 1;
+};
 
 // From the security page's outbound connections.
 const outbound = [
@@ -26,208 +33,254 @@ const outbound = [
   description="See every Claude Code, Codex, omp, OpenCode, and Antigravity CLI agent running on your computer, and answer the one that needs you from your phone. Free, open source, self-hosted."
 >
   <section class="hero">
-    <div class="col">
-      <h1 class="rise" style="--i:1">Remote control for the agents on your computer</h1>
+    <div class="wrap">
+      <h1 class="rise" style="--i:1"><span>Remote control for </span><span>the agents on your computer</span></h1>
       <div class="actions rise" style="--i:2">
         <a class="btn" href="/install">Install Vendetta</a>
         <a class="more" href={DOCS_URL}>Read the docs<Arrow /></a>
       </div>
-      <p class="small muted hero-note rise" style="--i:3">
+      <p class="small hero-note rise" style="--i:3">
         <a class="link" href={SOURCE_URL}>Free and open source</a>. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
       </p>
+      <div class="map rise" style="--i:3"><HeroMap /></div>
     </div>
-    <div class="col wide hero-film rise" style="--i:3">
-      <HeroMap />
-    </div>
-    <div class="col wide hero-caps rise" id="features" style="--i:3">
-      <p class="small muted caps-lede">What it does, and on which app</p>
+  </section>
+
+  <section class="part" id="features">
+    <div class="wrap">
+      <h2><span>What it does, </span><span>and on which app</span></h2>
       <CapsApps />
     </div>
-    <div class="col wide works">
-      <p class="small muted" id="works">Works with the agents you already run</p>
+  </section>
+
+  <section class="part" id="works" data-tone="think">
+    <div class="wrap">
+      <h2><span>Works with </span><span>the agents you already run</span></h2>
       <AgentsStrip />
     </div>
   </section>
 
-  <section class="sec setup">
-    <div class="col">
-      <h2>Your agents stay where you started them.</h2>
-      <div class="sec-text">
-        <p>Vendetta finds your agents in the process list and runs none of them for you. Install adds a status hook to each provider, keeps your settings, and backs up any file it replaces.</p>
+  <section class="part setup" data-tone="live">
+    <div class="wrap">
+      <div class="split">
+        <h2><span>Your agents </span><span>stay where you started them.</span></h2>
+        <div>
+          <p class="say">Vendetta finds your agents in the process list and runs none of them for you. Install adds a status hook to each provider, keeps your settings, and backs up any file it replaces.</p>
+          <p class="sec-more"><a class="more" href={docs("running/requirements") + "#providers"}>What each provider reports<Arrow /></a></p>
+        </div>
       </div>
-    </div>
-    <div class="col wide">
-      <div class="ba">
+      <div class="stage ba" style={terminals.map((slug, i) => `--ar-${i}:${ratio(slug)}fr`).join(";")}>
         <figure>
-          <Media slug="still-agent-terminal" sizes="(max-width: 899px) 100vw, 560px" />
+          <Media slug={terminals[0]!} sizes="(max-width: 899px) 100vw, 560px" />
           <figcaption>Your terminal, as you left it</figcaption>
         </figure>
-        <span class="ba-line" aria-hidden="true"><i></i></span>
+        <span class="ba-line" aria-hidden="true"></span>
         <figure>
-          <Media slug="chooser-jump" sizes="(max-width: 899px) 100vw, 560px" />
+          <Media slug={terminals[1]!} sizes="(max-width: 899px) 100vw, 560px" />
           <figcaption>One key opens the chooser over it and jumps to the agent that asks</figcaption>
         </figure>
       </div>
     </div>
-    <div class="col">
-      <p class="sec-more"><a class="more" href={docs("running/requirements") + "#providers"}>What each provider reports<Arrow /></a></p>
-    </div>
   </section>
+
   <Sharing />
-  <section class="sec leaves">
-    <div class="col">
-      <h2>What leaves your computer</h2>
-      <div class="sec-text">
-        <p>A new install connects to nothing, and nothing listens on the network. Each of these stays off until you turn it on:</p>
+
+  <section class="part" data-tone="web">
+    <div class="wrap">
+      <div class="split leaves">
+        <div>
+          <span class="ic"><ShieldCheck aria-hidden="true" /></span>
+          <h2><span>What leaves </span><span>your computer</span></h2>
+          <p class="say">A new install connects to nothing, and nothing listens on the network. Each of these stays off until you turn it on:</p>
+          <p class="small muted out-note">Your agents talk to their own providers as they always do, with their own logins.</p>
+          <p class="sec-more"><a class="more" href="/security">Every connection, and what it sends<Arrow /></a></p>
+        </div>
+        <dl class="out">
+          {outbound.map(([to, what]) => <div><dt><i class="off" aria-hidden="true"></i>{to}</dt><dd>{what}</dd></div>)}
+        </dl>
       </div>
-      <dl class="out">
-        {outbound.map(([to, what]) => <div><dt>{to}</dt><dd>{what}</dd></div>)}
-      </dl>
-      <p class="small muted out-note">Your agents talk to their own providers as they always do, with their own logins.</p>
-      <p class="sec-more"><a class="more" href="/security">Every connection, and what it sends<Arrow /></a></p>
     </div>
   </section>
+
   <Close
-    title="Start agents at your desk.<br />Answer them from your phone."
+    title="<span>Start agents at your desk.</span><br /><span>Answer them from your phone.</span>"
     text={`Linux on x86_64 or arm64, or a Mac with Apple silicon. Everything goes in <code>~/.local/bin</code> and <code>~/.config/vendetta</code>.`}
   />
 </Base>
 
 <style>
+  /* The page opens in the light of the app's state colours, up behind the nav. */
   .hero {
-    padding-top: 64px;
+    margin-top: calc(-1 * var(--s-nav));
+    padding-top: calc(var(--s-nav) + clamp(44px, 5.4vw, 84px));
+    text-align: center;
+    background:
+      radial-gradient(48% 62% at 8% 4%, color-mix(in oklab, var(--tone-live) 24%, transparent), transparent 72%),
+      radial-gradient(56% 70% at 94% 0%, color-mix(in oklab, var(--tone-ready) 32%, transparent), transparent 72%),
+      radial-gradient(60% 46% at 52% 78%, color-mix(in oklab, var(--tone-ask) 22%, transparent), transparent 76%);
   }
   h1 {
-    margin-top: 0;
-    max-width: 13em;
+    font-size: var(--s-h1);
+    line-height: 1.02;
+    letter-spacing: -0.038em;
+  }
+  h1 span {
+    display: block;
   }
   .hero .actions {
-    margin-top: 28px;
-  }
-  .hero-note {
-    margin-top: 16px;
-  }
-  .hero-caps {
-    position: relative;
-    z-index: 30;
-    margin-top: 28px;
-    text-align: center;
-  }
-  .caps-lede {
-    margin: 0 0 12px;
-  }
-  .hero-caps :global(.caps-drop) {
-    text-align: left;
-  }
-  .hero-film {
+    justify-content: center;
     margin-top: 32px;
   }
-  .works {
-    margin-top: 40px;
+  .hero-note {
+    margin-top: 18px;
+    color: var(--ink-2);
+  }
+  .map {
+    margin-top: clamp(32px, 4vw, 56px);
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: var(--lift);
+    text-align: left;
+    overflow: hidden;
+  }
+  :global(html:not(.js)) .map {
+    display: none;
+  }
+  .part h2 {
+    margin-bottom: 24px;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 16px 64px;
+  }
+  .split h2 {
+    margin: 0;
+  }
+  .say {
+    color: var(--ink-2);
+    font-size: var(--s-lead);
+    line-height: 1.5;
+    letter-spacing: -0.012em;
   }
   /* Before → after: the terminal as you left it, a line, the chooser over it. */
   .ba {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--ar-0)) 56px minmax(0, var(--ar-1));
     align-items: start;
-    margin-top: var(--s-block);
-  }
-  .ba figure {
-    margin: 0;
+    margin-top: 32px;
   }
   .ba figcaption {
-    margin-top: 10px;
-    font-size: var(--s-small);
-    color: var(--color-muted);
+    margin-top: 14px;
+    font-size: var(--s-ui);
+    font-weight: 500;
   }
   .ba-line {
     position: relative;
     align-self: center;
-    height: 1px;
-    margin: 0 8px;
-    background: var(--color-rule-2);
+    height: 2px;
+    margin: 0 10px;
+    background: var(--tone);
   }
-  .ba-line::before,
-  .ba-line i {
+  .ba-line::after {
     content: "";
     position: absolute;
-    top: -3px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--color-rule-2);
-  }
-  .ba-line::before {
-    left: -3px;
-  }
-  .ba-line i {
-    right: -3px;
-    background: var(--tone-ready);
+    right: 0;
+    top: -4px;
+    width: 9px;
+    height: 9px;
+    border: solid var(--tone);
+    border-width: 2px 2px 0 0;
+    rotate: 45deg;
   }
   /* What can connect, each off until turned on. */
-  .out {
-    margin: 16px 0 0;
-    border-top: 1px solid var(--color-rule);
+  .leaves {
+    align-items: start;
   }
-  .out div {
-    display: grid;
-    grid-template-columns: 12rem minmax(0, 1fr);
-    gap: 16px;
-    padding: 9px 0;
-    border-bottom: 1px solid var(--color-rule);
-    font-size: var(--s-ui);
-  }
-  .out dt {
-    font-weight: 500;
-  }
-  .out dd {
-    margin: 0;
-    color: var(--color-ink-2);
+  .leaves h2 {
+    margin: 18px 0 12px;
   }
   .out-note {
-    margin-top: 12px;
+    margin-top: 14px;
+  }
+  .out {
+    padding: 6px 24px;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: var(--lift);
+  }
+  .out div {
+    padding: 15px 0;
+  }
+  .out div + div {
+    border-top: 1px solid var(--line);
+  }
+  .out dt {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 600;
+  }
+  .out dd {
+    margin: 2px 0 0 44px;
+    color: var(--ink-2);
+    font-size: var(--s-ui);
+    line-height: 1.5;
+  }
+  .off {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: var(--fill);
+    box-shadow: inset 0 0 0 1px var(--line-2);
+  }
+  .off::before {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--ink-3);
   }
   @media (max-width: 899px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .ba {
       grid-template-columns: minmax(0, 1fr);
-      row-gap: 0;
     }
     .ba-line {
       justify-self: center;
-      width: 1px;
+      width: 2px;
       height: 40px;
-      margin: 12px 0;
+      margin: 14px 0;
     }
-    .ba-line::before {
-      left: -3px;
-      top: -3px;
-    }
-    .ba-line i {
-      left: -3px;
-      right: auto;
+    .ba-line::after {
+      right: -3.5px;
       top: auto;
-      bottom: -3px;
-    }
-  }
-  @media (max-width: 520px) {
-    .out div {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 2px;
+      bottom: 1px;
+      rotate: 135deg;
     }
   }
   @media (max-width: 760px) {
+    /* A narrow screen shows two of the colours, wide enough to stay a wash. */
     .hero {
-      padding-top: 36px;
-    }
-    h1 {
-      margin-top: 0;
+      background:
+        var(--top-fade),
+        radial-gradient(120% 42% at 0% 6%, color-mix(in oklab, var(--tone-live) 30%, transparent), transparent 76%),
+        radial-gradient(120% 46% at 100% 8%, color-mix(in oklab, var(--tone-ready) 38%, transparent), transparent 76%);
     }
     .hero .actions {
-      margin-top: 20px;
+      margin-top: 24px;
     }
-    .hero-film,
-    .works {
-      margin-top: 28px;
+    .out {
+      padding: 2px 16px;
     }
   }
 </style>
