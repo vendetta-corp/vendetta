@@ -42,7 +42,6 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `deleted` | The chat was deleted. |
-| `notice_pending` | An earlier notice to this chat is still uncertain. |
 | `mixed_voice` | Voice with text, photos, or a question answer. |
 | `mixed_command` | A slash command with media or a reply. |
 | `invalid_command` | — |

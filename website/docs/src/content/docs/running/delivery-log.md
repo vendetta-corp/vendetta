@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -49,7 +49,6 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `deleted` | The chat was deleted. |
-| `notice_pending` | An earlier notice to this chat is still uncertain. |
 | `mixed_voice` | Voice with text, photos, or a question answer. |
 | `mixed_command` | A slash command with media or a reply. |
 | `invalid_command` | — |
