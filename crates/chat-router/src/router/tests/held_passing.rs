@@ -203,27 +203,58 @@ fn a_wait_that_does_not_pass_by_itself_says_what_is_in_the_way() {
 
 /// What cannot wait was not sent, and is not told that it waits.
 #[test]
-fn input_that_cannot_wait_for_an_unknown_state_is_told_it_was_not_sent() {
-    for root in [false, true] {
+fn an_answer_to_an_agent_of_unknown_state_is_told_it_was_not_sent() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    set_state(&harness, "unknown");
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut answer = rich_update(1, destination);
+    answer.text = Some("an answer".into());
+    answer.reply_to = Some("a-question".into());
+    harness.lock().rich_updates.push(answer);
+    ticks(&mut router, 2);
+    let told = "Nothing was sent; send it again shortly.";
+    assert_eq!(said(&harness, told), 1, "{:?}", sent_texts(&harness));
+    assert_eq!(said(&harness, "wait until it is"), 0);
+    assert!(router.held_prompts.is_empty());
+}
+
+/// The main chat is the Master's as much as its own: what is written in either
+/// waits for its state, or its permission dialog, and goes once, in order.
+#[test]
+fn what_the_main_chat_sends_the_master_waits_too() {
+    for state in ["unknown", "approval"] {
         let (_directory, harness, mut router) = fixture("running");
+        configure_master(&harness, &mut router);
         router.tick().unwrap();
-        set_state(&harness, "unknown");
-        if root {
-            router.has_master = true;
-            make_master(&mut harness.lock().agents[0]);
-            update(&mut router, &harness, 1, "to the Master", true);
-        } else {
-            let destination = router.state.topics[0].destination.clone().unwrap();
-            let mut answer = rich_update(1, destination);
-            answer.text = Some("an answer".into());
-            answer.reply_to = Some("a-question".into());
-            harness.lock().rich_updates.push(answer);
+        assert_ne!(
+            router.state.topics[0].destination,
+            Some(destination(None)),
+            "{state}"
+        );
+        set_state(&harness, state);
+        for (sequence, text, main) in [
+            (1, "one sentinel", true),
+            (2, "two sentinel", false),
+            (3, "three sentinel", true),
+        ] {
+            update(&mut router, &harness, sequence, text, main);
+            router.tick().unwrap();
         }
-        ticks(&mut router, 2);
-        let told = "Nothing was sent; send it again shortly.";
-        assert_eq!(said(&harness, told), 1, "{root} {:?}", sent_texts(&harness));
-        assert_eq!(said(&harness, "wait until it is"), 0);
-        assert!(router.held_prompts.is_empty());
+        ticks(&mut router, 3);
+        assert!(mutations(&harness).is_empty(), "{state}");
+        assert_eq!(router.held_prompts["conversation-a"].len(), 3, "{state}");
+        set_state(&harness, "idle");
+        // One that comes as the state is known overtakes none.
+        update(&mut router, &harness, 4, "four sentinel", true);
+        ticks(&mut router, 6);
+        let sent = sent_prompts(&harness);
+        assert_eq!(sent.len(), 4, "{state} {sent:?}");
+        for (sent, text) in sent.iter().zip(["one", "two", "three", "four"]) {
+            assert!(sent.contains(&format!("{text} sentinel")), "{state} {sent}");
+        }
+        assert!(router.held_prompts.is_empty(), "{state}");
+        assert_eq!(said(&harness, "Nothing was sent"), 0, "{state}");
     }
 }
 

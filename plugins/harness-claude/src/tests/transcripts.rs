@@ -2037,8 +2037,8 @@ both! {
 }
 
 both! {
-    fn the_log_takes_the_words_of_every_form_and_notes_one_it_does_not_know() {
-        use vendetta_harness::wire::{LogRead, LogSaid, Noted, SessionRef};
+    fn every_form_has_its_words_in_the_log_and_the_owners_in_history_too() {
+        use vendetta_harness::wire::{HistoryRead, LogRead, LogSaid, Noted, SessionRef};
         let steered = |text: &str| json!([
             {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
             {"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")},
@@ -2053,14 +2053,15 @@ both! {
         let picture = json!({"type": "image", "source":
             {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
         let human = json!({"kind": "human"});
-        // P: a prompt, with how many pictures, S: one history shows, G: given by the Mod; T: told; ?: an unknown form; -: nothing.
+        // P: a prompt, with how many pictures, p: one history leaves out, G: given by the Mod;
+        // T: told; ?: an unknown form; -: nothing.
         let cases = [
             ("typed while it worked", queued(json!("words"), human.clone()), "P0 words"),
             ("with a picture", queued(json!([{"type": "text", "text": "words"}, picture]), human.clone()), "P1 words"),
             ("another session's, then", queued(json!("words"), json!({"kind": "peer"})), "T words"),
             ("the owner's through Vendetta, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta", "asUser": true})), "GP0 words"),
-            ("the owner's through Vendetta with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}})), "GS0 <div>words"),
-            ("the owner's through Vendetta in a turn", user(steered("<div>words\n")), "GS0 <div>words"),
+            ("the owner's through Vendetta with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}})), "GP0 <div>words"),
+            ("the owner's through Vendetta in a turn", user(steered("<div>words\n")), "GP0 <div>words"),
             ("Vendetta's own, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta"})), "T words"),
             ("Vendetta's own with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta"}})), "T <div>words"),
             ("nobody named, then", queued(json!("words"), json!(null)), "P0 words"),
@@ -2076,10 +2077,25 @@ both! {
             ("pasted", user(json!("<pasted_content id=\"1\">words")), "P0 <pasted_content id=\"1\">words"),
             ("pasted, with a reminder", user(json!([{"type": "text", "text": "<pasted_content>words\n<system-reminder>x</system-reminder>"},
                 {"type": "text", "text": "<system-reminder>x</system-reminder>"}])), "P0 <pasted_content>words"),
-            ("any other tag", user(json!([{"type": "text", "text": "<div> words"}])), "P0 <div> words"),
+            ("any other tag", user(json!([{"type": "text", "text": "<div> words"}])), "p0 <div> words"),
+            ("any other tag of the owner's", with(user(json!("<div>words")), json!({"origin": human})), "P0 <div>words"),
+            ("another tag, then", queued(json!("<div>words"), json!(null)), "p0 <div>words"),
+            ("pasted, then", queued(json!("<pasted_content>words"), json!(null)), "P0 <pasted_content>words"),
+            ("another session's, plain", with(user(json!("words")), json!({"origin": {"kind": "peer"}})), "T words"),
             ("pasted in a turn", user(steered("<pasted_content>words")), "P0 <pasted_content>words"),
-            ("another tag in a turn", user(steered("<div>words")), "P0 <div>words"),
+            ("another tag in a turn", user(steered("<div>words")), "p0 <div>words"),
             ("another session's in a turn", user(steered("<agent-message from=\"a\">words")), "T <agent-message from=\"a\">words"),
+            ("pasted, with two reminders, in a turn", user(steered("<pasted_content>words\n<system-reminder>x</system-reminder>\n<system-reminder>y</system-reminder>")), "P0 <pasted_content>words"),
+            ("another session's beside pasted", user(json!([
+                {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
+                {"type": "text", "text": "The user sent a new message while you were working:\n<agent-message>theirs"},
+                {"type": "text", "text": "The user sent a new message while you were working:\n<pasted_content>words"}])), "T <agent-message>theirs + P0 <pasted_content>words"),
+            ("given with a tag beside pasted and another tag", user(json!([
+                {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
+                {"type": "text", "text": "The user sent a new message while you were working:\n<div>given\n"},
+                {"type": "text", "text": "The user sent a new message while you were working:\n<div>unknown"},
+                {"type": "text", "text": "The user sent a new message while you were working:\n<pasted_content>words"}])),
+                "GP0 <div>given + P0 <pasted_content>words + p0 <div>unknown"),
             ("a task's end in a turn", user(steered("<task-notification>words")), "-"),
             ("Claude's own", user(json!("<local-command-stdout>words")), "-"),
             ("a new kind of block", user(json!([{"type": "voice", "words": "words"}])), "?"),
@@ -2100,6 +2116,12 @@ both! {
             record.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             writeln!(file, "{record}").unwrap();
             let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(path) };
+            let read = HistoryRead { session: session.clone(), limit: 60, content: Default::default(), started_ms: None, before_ms: None };
+            let history = harness().history(&read).unwrap().unwrap();
+            let prompts: Vec<_> = history.iter().filter(|entry| entry.owner).map(|entry| entry.text.as_str()).collect();
+            let shown = expected.split(" + ").filter_map(|one| one.trim_start_matches('G').strip_prefix('P'));
+            let shown = shown.map(|one| &one[2..]).filter(|text| !text.is_empty());
+            assert_eq!(prompts[1..], Vec::from_iter(shown), "{what}, in history");
             let part = harness().log_part(&LogRead { session, offset: 0, mark: 0 }).unwrap().unwrap();
             assert_eq!((part.from, part.to > offset), (0, true));
             let said = part.records.iter().filter(|record| record.source == "said");
@@ -2107,7 +2129,7 @@ both! {
                 LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
                     "{}{}{} {text}",
                     if *given { "G" } else { "" },
-                    if *unshown { "P" } else { "S" },
+                    if *unshown { "p" } else { "P" },
                     images.len()
                 )),
                 LogSaid::Notice { what: Noted::Told, text } => Some(format!("T {text}")),
@@ -2115,8 +2137,7 @@ both! {
                 LogSaid::Result { .. } => None,
                 _ => Some("another".into()),
             }).collect();
-            let expected = if expected == "-" { vec![] } else { vec![expected] };
-            assert_eq!(said, expected, "{what}");
+            assert_eq!(said.join(" + "), expected.trim_start_matches('-'), "{what}");
         }
     }
 }

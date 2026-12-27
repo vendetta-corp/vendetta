@@ -394,12 +394,22 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
     let result = desk.record("split-result", "user", "", result);
     desk.write(&[call]);
     desk.write(&desk.turn("one"));
-    desk.write(&[typed, long, result]);
+    // Another agent's words and the owner's in one record, which it kept as one row.
+    let steered = |text: &str| {
+        json!({"type": "text", "text":
+        format!("The user sent a new message while you were working:\n{text}")})
+    };
+    let theirs = format!("<agent-message>{MARK}");
+    let pasted = format!("<pasted_content>{MARK}");
+    let both = json!([{"type": "tool_result", "tool_use_id": "none", "content": "ok"},
+        steered(&theirs), steered(&pasted)]);
+    let both = desk.record("both", "user", "", both);
+    desk.write(&[typed, both, long, result]);
     desk.write(&desk.turn("two"));
     let mut keeper = desk.keeper();
     desk.read(&mut keeper);
     let expected = rows(&keeper);
-    assert_eq!(expected.len(), 11);
+    assert_eq!(expected.len(), 13);
 
     // As the earlier reader left it: the prompt a notice with no words, or not there at all.
     let path = desk.transcript();
@@ -433,9 +443,15 @@ fn a_chat_read_by_an_earlier_reader_gets_its_missing_words_in_their_place() {
                 entry.content.text.clear();
                 entry.content.data = Some(json!({"what": "told"}).to_string());
             }
+            if entry.source.id == "both" {
+                entry.kind = Kind::Message;
+                entry.content.text = format!("{theirs}\n{pasted}");
+                entry.content.data = Some(json!({"unshown": true}).to_string());
+            }
             entry
         };
         let mut entries: Vec<_> = expected.iter().map(old).collect();
+        entries.retain(|entry| entry.source.id != "both" || entry.source.part == 0);
         entries.retain(|entry| there || entry.source.id != "typed");
         let whole = LogRead {
             session: session(&key(), Some(&desk.transcript())),
