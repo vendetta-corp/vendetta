@@ -20,7 +20,7 @@ use std::{
 const FILE: &str = "requests.json";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REQUESTS: usize = 1024;
-const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the same command asked again waits for its first ask to end.
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
@@ -28,6 +28,9 @@ const WAIT: Duration = Duration::from_secs(30);
 /// Its answer is saved too, as it is only what became of the deletion: the
 /// coordinator that keeps one for an agent here may ask again after a restart.
 const DELETE_AGENT: &str = "delete_agent";
+/// So is why a manager did not take an update: the worker that keeps one for a
+/// manager here may ask again likewise.
+const TEAM_UPDATE: &str = "team_update";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
 
@@ -60,13 +63,14 @@ enum Outcome {
 
 impl Request {
     /// As the file has it: the answer of a method not in
-    /// [`vendetta_protocol_rt::RETRIED`], [`DELETE_AGENT`] aside, may hold what
-    /// is never saved, and so may any error, so after a restart that command is
-    /// one whose outcome is unknown.
+    /// [`vendetta_protocol_rt::RETRIED`], [`DELETE_AGENT`] and [`TEAM_UPDATE`]
+    /// aside, may hold what is never saved, and so may any error, so after a
+    /// restart that command is one whose outcome is unknown.
     fn saved(&self) -> Self {
         let mut saved = self.clone();
-        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
-            || self.method == DELETE_AGENT;
+        let method = self.method.as_str();
+        let retried = vendetta_protocol_rt::RETRIED.contains(&method)
+            || [DELETE_AGENT, TEAM_UPDATE].contains(&method);
         match self.outcome {
             Outcome::Done { .. } if !retried => saved.outcome = Outcome::Running,
             Outcome::Failed { .. } => saved.outcome = Outcome::Running,
@@ -160,10 +164,13 @@ pub(crate) fn begin(
 
 use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms, rpc::coordinator::STILL_RUNS};
 
-/// An error that leaves the outcome unknown: a lost link's, or one that says so.
+/// An error that leaves the outcome unknown: a lost link's, one that says so, or
+/// that of a service call whose caller went, as the service may have begun.
 fn uncertain(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}").to_lowercase();
     vendetta_protocol_rt::uncertain(error)
-        || format!("{error:#}").to_lowercase().contains("uncertain")
+        || said.contains("uncertain")
+        || said.contains("service_cancelled")
 }
 
 fn bounded(mut text: String) -> String {
@@ -407,6 +414,41 @@ mod tests {
             panic!("it ran twice");
         };
         assert_eq!(again.unwrap(), answer);
+    }
+
+    /// Its sender may ask again after a restart, and no manager is told twice.
+    #[test]
+    fn a_team_updates_answer_is_known_after_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin(TEAM_UPDATE, "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.finish(&Ok(json!({"refused": null})));
+        let Begin::Answer(again) = ledger(&directory).begin(TEAM_UPDATE, "a").unwrap() else {
+            panic!("told twice");
+        };
+        assert_eq!(again.unwrap(), json!({"refused": null}));
+    }
+
+    /// The link went, not who asked, and the service may have begun: asked again,
+    /// it is not told that nothing happened.
+    #[test]
+    fn a_service_call_cut_off_is_uncertain() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let Begin::Run(mut ticket) = ledger.begin("service_call", "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.whole = true;
+        ticket.finish(&Err(anyhow!(
+            "service_cancelled: the caller went; nothing was resent"
+        )));
+        let Begin::Answer(again) = ledger.begin("service_call", "a").unwrap() else {
+            panic!("ran again");
+        };
+        let again = again.unwrap_err().to_string();
+        assert!(again.contains("service_call is uncertain"), "{again}");
     }
 
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {

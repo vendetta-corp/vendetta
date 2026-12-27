@@ -1342,7 +1342,13 @@ pub(super) mod tests {
     /// A client of the socket at `path` that sent `text`.
     pub(super) fn client(path: &Path, text: &[u8]) -> UnixStream {
         let mut client = UnixStream::connect(path).unwrap();
-        client.set_read_timeout(Some(WAIT)).unwrap();
+        if let Err(error) = client.set_read_timeout(Some(WAIT)) {
+            // macOS sets none on a connection that ended already; reading it waits for nothing.
+            assert!(
+                cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput,
+                "{error}"
+            );
+        }
         client.write_all(text).unwrap();
         client
     }

@@ -237,6 +237,46 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
 }
 
+/// A row is there soon after a client read its words, in a chat just begun too, and no look was due:
+/// on a Mac 4 to 36 ms after its record was written, and 42 to 175 ms at the coordinator.
+#[test]
+fn what_a_client_reads_is_a_row_at_once_here_and_at_the_coordinator() {
+    timers(&[
+        ("MESSAGE_LOG_LOOK", "300000"),
+        ("MESSAGE_LOG_UNLISTED", "100"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "");
+    let id = a.join(&coordinator, "a");
+    let (one, _) = agent(&a, "one", "said-0");
+    let listed = a.call("list_agents", json!({}));
+    let mut agents = listed["agents"].as_array().unwrap().iter();
+    let handle = agents.find(|agent| agent["pid"] == one.pid).unwrap()["id"].clone();
+    let mut cursor = Value::Null;
+    let mut read = || {
+        let asked = json!({"id": handle, "cursor": cursor});
+        cursor = a.call("read_agent_progress", asked)["cursor"].clone();
+    };
+    read();
+    let log = a.state().join("log");
+    wait(
+        || "the first is a row".into(),
+        || holds(&log, "said-0").then_some(()),
+    );
+    copies.same(&a, &id, &["said-0"]);
+    for time in 1..=3 {
+        let text = format!("said-{time}-now");
+        a.0.reply(&one, &text);
+        read();
+        wait(|| "a row here".into(), || holds(&log, &text).then_some(()));
+        wait(
+            || "a row there".into(),
+            || copies.holds(&text).then_some(()),
+        );
+    }
+}
+
 /// Each reads its own folders, though one process runs both here.
 #[test]
 fn two_workers_each_keep_and_copy_their_own_agents_words() {

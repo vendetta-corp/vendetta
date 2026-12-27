@@ -120,6 +120,15 @@ impl agents::Handle for Control {
     fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
         Control::tell_team_update(self, manager, text)
     }
+
+    fn tell_elsewhere(
+        &mut self,
+        manager: &str,
+        text: &str,
+        id: &str,
+    ) -> vendetta_agents::agents::relay::Told {
+        crate::worker::fleet::tell_manager(manager, text, id)
+    }
 }
 
 impl people::Handle for Control {

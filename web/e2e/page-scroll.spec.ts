@@ -216,12 +216,13 @@ test("the app's own glide arrives though a page jumps in the middle of it", asyn
 });
 
 test("the owner drags the chat's scrollbar past a page that keeps asking to move it", async ({ page, playwright, launchOptions, contextOptions, baseURL, viewport, storageState }) => {
-  // Its own browser: by default a test's hides scrollbars.
+  // Its own browser: by default a test's hides scrollbars. A Mac's lie over the page: a styled one has its width everywhere.
   const browser = await playwright.chromium.launch({ ...launchOptions, ignoreDefaultArgs: ["--hide-scrollbars"] });
   try {
     await page.close();
     const own = await (await browser.newContext({ ...contextOptions, baseURL, viewport, storageState })).newPage();
     const { inside, box, place, rest, drawn } = await scrollTest(own);
+    await own.addStyleTag({ content: ".chat__scroll { scrollbar-width: auto; scrollbar-color: auto } .chat__scroll::-webkit-scrollbar { width: 12px } .chat__scroll::-webkit-scrollbar-thumb { background: gray }" });
     const stood = await rest();
     await busy(inside);
     await drawn();

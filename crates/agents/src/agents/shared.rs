@@ -473,6 +473,12 @@ fn heard(store: &'static str) -> Option<(u64, Value)> {
     HEARD.lock().unwrap().get(store).cloned()
 }
 
+/// Whether this worker's `store` is the coordinator's as it stands, not as an
+/// earlier link left it; always without a coordinator.
+pub fn is_current(store: &'static str) -> bool {
+    vendetta_base::enrollment::worker_id().is_none() || heard(store).is_some()
+}
+
 /// Changes `store` (`name` on the link): this worker's own file, or the
 /// coordinator's copy while it has joined one. `change` may run again, on a
 /// newer copy, when another worker's change came first. A made host's worker

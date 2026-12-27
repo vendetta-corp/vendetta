@@ -72,6 +72,15 @@ impl Paths {
         )
     }
 
+    /// Saves the worker's `status.json`, with as many of its plugins' reasons as fit.
+    pub fn save_status(&self, state: &WorkerState) -> Result<()> {
+        let mut state = state.clone();
+        while serde_json::to_vec(&state)?.len() > MAX_STATE_BYTES as usize
+            && state.reasons.pop_last().is_some()
+        {}
+        self.save("status.json", &state)
+    }
+
     pub fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         let raw = vendetta_protocol_rt::read_state(
             &self.dir,
@@ -84,7 +93,7 @@ impl Paths {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct WorkerState {
     pub id: String,
     pub pid: u32,
@@ -92,6 +101,9 @@ pub struct WorkerState {
     pub ready: bool,
     #[serde(default)]
     pub plugins: BTreeMap<String, String>,
+    /// Why a plugin that ended by itself, or did not start, is down.
+    #[serde(default)]
+    pub reasons: BTreeMap<String, String>,
 }
 
 pub fn stop(paths: &Paths) -> Result<()> {
@@ -136,6 +148,8 @@ pub struct RunningWorker {
     pub ready: bool,
     /// Each plugin's state.
     pub plugins: BTreeMap<String, String>,
+    /// Why one that ended by itself, or did not start, is down.
+    pub reasons: BTreeMap<String, String>,
 }
 
 /// The running worker; `None` while it is stopped.
@@ -150,10 +164,35 @@ pub fn running() -> Result<Option<RunningWorker>> {
             pid: state.pid,
             ready: state.ready,
             plugins: state.plugins,
+            reasons: state.reasons,
         }))
 }
 
 /// Stops the running worker, as `vendetta notify stop` does.
 pub fn stop_running() -> Result<()> {
     stop(&Paths::new()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_is_saved_however_much_its_plugins_say() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::at(directory.path().join("notifications")).unwrap();
+        let named = |said: String| (0..15).map(move |n| (format!("plugin-{n:02}"), said.clone()));
+        let state = WorkerState {
+            id: "a".into(),
+            pid: 7,
+            started_ms: 1,
+            ready: true,
+            plugins: named("unavailable".into()).collect(),
+            reasons: named("ж".repeat(301)).collect(),
+        };
+        paths.save_status(&state).unwrap();
+        let saved = paths.load::<WorkerState>("status.json").unwrap().unwrap();
+        assert_eq!(saved.plugins, state.plugins);
+        assert!(!saved.reasons.is_empty() && saved.reasons.len() < 15);
+    }
 }

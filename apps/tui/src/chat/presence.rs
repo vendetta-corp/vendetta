@@ -56,12 +56,16 @@ impl ChatView {
     /// The next frame draws no transcript, until it does.
     pub(crate) fn off_screen(&mut self) {
         self.transcript_area = ratatui::prelude::Rect::default();
+        self.model.log.seen = false;
     }
 
     /// Whether the owner sees the open chat: drawn in the last frame, and
     /// they are there.
     pub(super) fn looking(&self) -> bool {
-        self.here && self.model.open.is_some() && !self.transcript_area.is_empty()
+        self.here
+            && !self.model.log.shown
+            && self.model.open.is_some()
+            && !self.transcript_area.is_empty()
     }
 
     /// Marks the open chat read once the owner sees it: as it opens, and at

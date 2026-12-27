@@ -55,6 +55,18 @@ pub struct Asking {
     pub whole: bool,
 }
 
+/// The message `id` names among those `find` knows, as a chat shows it (`Chat::shown`).
+pub fn named<'a>(id: &str, find: impl Fn(&str) -> Option<&'a Message>) -> Option<Message> {
+    if let Some(message) = find(id) {
+        return Some(message.clone());
+    }
+    let (held, index) = id.rsplit_once('~')?;
+    let index: usize = index.parse().ok()?;
+    let message = find(held)?;
+    let count = message.responses.as_ref().map_or(0, Vec::len);
+    (index < count).then(|| message.displayed().swap_remove(index))
+}
+
 impl Chat {
     // MARK: Messages
 
@@ -252,14 +264,7 @@ impl Chat {
     /// A message as the chat shows it: a held one, or by `id~index` one of
     /// a running turn's responses (`Message::displayed`).
     pub fn shown(&self, topic: Option<&str>, id: &str) -> Option<Message> {
-        if let Some(message) = self.find(topic, id) {
-            return Some(message.clone());
-        }
-        let (held, index) = id.rsplit_once('~')?;
-        let index: usize = index.parse().ok()?;
-        let message = self.find(topic, held)?;
-        let count = message.responses.as_ref().map_or(0, Vec::len);
-        (index < count).then(|| message.displayed().swap_remove(index))
+        named(id, |id| self.find(topic, id))
     }
 
     /// The prose a shown message reads aloud; with `tool_calls` hidden, a

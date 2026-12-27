@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
-use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link, settled};
 use vendetta_people::people::remote::{
     SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
@@ -2005,6 +2005,48 @@ pub fn take_back_deletion(key: &str) -> Result<DeletionTakenBack> {
     let back = json!({"agent": vendetta_agents::agents::shared::up(&id, key)});
     let answer = ask(&link, "fleet_take_back_deletion", back, LISTING_TIME)?;
     Ok(serde_json::from_value(answer)?)
+}
+
+/// How long another worker has to tell its manager an update before it is asked
+/// again, under the same request ID: the relay's other notices wait meanwhile.
+const TELL_TIME: Duration = Duration::from_secs(5);
+
+// Asked again for as long as an update is kept, that worker still knows its ID.
+const _: () = assert!(
+    vendetta_agents::agents::relay::KEEP.as_millis()
+        < crate::control::requests::KEPT_MS.unsigned_abs() as u128
+);
+
+/// Asks `manager`'s worker once to tell it the team update `text`, under `id`.
+pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::agents::relay::Told {
+    use vendetta_agents::agents::relay::Told;
+    let Some(link) = link() else {
+        // One that left its coordinator reaches no other worker's manager again.
+        return match vendetta_base::enrollment::worker_id() {
+            Some(_) => Told::Away {
+                why: UNLINKED.into(),
+                may_have_run: false,
+            },
+            None => Told::Refused(UNLINKED.into()),
+        };
+    };
+    let params = json!({"manager": manager, "text": text, "update": true,
+        "name": vendetta_protocol::prompt_lines::Own::TeamUpdate.name()});
+    let call = FleetCall {
+        request_id: Some(id.to_owned()),
+        ..on_agent(manager, "team_update", params)
+    };
+    match one_call::send_once(&link, &call, TELL_TIME) {
+        Ok(answer) => match answer["refused"].as_str() {
+            Some(why) => Told::Refused(why.to_owned()),
+            None => Told::Taken,
+        },
+        Err(error) if settled::settles(&error) => Told::Refused(format!("{error:#}")),
+        Err(error) => Told::Away {
+            may_have_run: settled::cut_off(&error) || settled::still_runs(&error),
+            why: format!("{error:#}"),
+        },
+    }
 }
 
 /// Another worker deleted one of its agents at this worker's call: the
