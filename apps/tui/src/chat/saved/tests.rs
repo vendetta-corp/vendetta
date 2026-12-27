@@ -404,8 +404,10 @@ fn tool_calls_show_as_one_quiet_line_between_the_messages() {
 #[test]
 fn enter_goes_to_the_live_chat_while_there_is_one() {
     let mut server = server();
-    server.desk[0]["topic"] = json!("t1");
+    server.desk[0]["fleet_key"] = json!("conversation");
     let mut view = all(&mut server);
+    let topics = &mut view.model.chat.state.topics;
+    topics.get_mut("t1").unwrap().fleet_key = Some("conversation".into());
     press(&mut view, KeyCode::Char('1'));
     server.serve(&mut view);
     assert!(screen(&mut view, 120, 30).contains("Enter opens the chat, to write"));

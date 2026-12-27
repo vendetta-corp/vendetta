@@ -44,8 +44,13 @@ impl Desk {
         bytes
     }
 
-    fn reopen(&mut self, room: Room) {
+    /// Lets the copy go, with another in its place.
+    fn shut(&mut self) {
         self.copy = Copied::open(&self.folder.path().join("aside"), SMALL).unwrap();
+    }
+
+    fn reopen(&mut self, room: Room) {
+        self.shut();
         self.copy = Copied::open(&self.folder.path().join("copy"), room).unwrap();
     }
 
@@ -164,6 +169,41 @@ fn a_chat_s_files_go_with_it_from_every_copy_and_on_a_full_disk() {
     fs::write(&left, b"left").unwrap();
     desk.reopen(SMALL);
     assert!(!left.exists());
+}
+
+/// A coordinator set back to a version without session files deletes a chat and leaves its files.
+#[test]
+fn what_an_earlier_version_left_in_an_earlier_copy_goes_at_the_next_opening() {
+    let mut desk = desk();
+    desk.put("a", 0, b"goes", Some(1)).unwrap();
+    desk.put("b", 0, b"stays", Some(1)).unwrap();
+    desk.copy.begin_anew().unwrap();
+    desk.shut();
+    let lost = desk.folder.path().join("copy/1");
+    let earlier = || Log::open(&lost, SMALL).unwrap();
+    earlier().delete_chat("a").unwrap();
+    assert_eq!(desk.stored("1").len(), 2);
+    desk.copy = Copied::open(&desk.folder.path().join("copy"), SMALL).unwrap();
+    assert_eq!(desk.stored("1").len(), 1);
+}
+
+/// Reading writes nothing in a copy made before session files, as on a full disk; deleting does.
+#[test]
+fn an_earlier_copy_gets_its_tables_when_a_chat_is_deleted() {
+    let mut desk = desk();
+    desk.copy.begin_anew().unwrap();
+    desk.shut();
+    let lost = desk.folder.path().join("copy/1");
+    let drop = "DROP TABLE session; DROP TABLE session_piece";
+    let earlier = || Log::open(&lost, SMALL).unwrap();
+    earlier().db.execute_batch(drop).unwrap();
+    desk.copy = Copied::open(&desk.folder.path().join("copy"), SMALL).unwrap();
+    assert_eq!(desk.copy.kept().unwrap().len(), 2);
+    desk.shut();
+    assert!(earlier().db.prepare("SELECT 1 FROM session").is_err());
+    desk.copy = Copied::open(&desk.folder.path().join("copy"), SMALL).unwrap();
+    desk.copy.delete_conversation("echo", "one").unwrap();
+    assert_eq!(desk.copy.kept().unwrap().len(), 1);
 }
 
 #[test]

@@ -22,9 +22,9 @@ pub struct Listed {
     /// Its computer can't be reached: the chat is as it was then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of: Option<i64>,
-    /// The app chat of its conversation, when there is one.
+    /// Its conversation's name, which its app chat has too while there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
+    pub fleet_key: Option<String>,
 }
 
 impl From<Kept> for Listed {
@@ -42,7 +42,7 @@ impl From<Kept> for Listed {
             harness: kept.chat.harness,
             ts: kept.chat.ts,
             as_of: kept.as_of,
-            topic: kept.chat.topic,
+            fleet_key: kept.chat.fleet_key,
         }
     }
 }

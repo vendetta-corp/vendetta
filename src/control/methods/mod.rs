@@ -125,6 +125,8 @@ pub(crate) struct Control {
     /// Whether the message of the inbox this control gives was written by the
     /// owner themselves, as was decided when it was taken.
     saved_owners: Option<bool>,
+    /// The schedule that sent it.
+    saved_schedule: Option<String>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// The listed agent a create or delete no agent runs is made for, as its
@@ -205,6 +207,7 @@ impl Control {
             as_written: false,
             past_inbox: false,
             saved_owners: None,
+            saved_schedule: None,
             creating_for: None,
             named_caller: None,
             naming: None,

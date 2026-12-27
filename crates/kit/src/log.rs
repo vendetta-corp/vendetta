@@ -83,11 +83,9 @@ struct Computer {
     /// The listing under way: the chats it has named, and the last one.
     #[serde(skip)]
     listing: Option<Listing>,
-    /// How many of its lost logs its chats were listed with, and how many are read here.
+    /// How many of its lost logs its chats were listed with.
     #[serde(default)]
     earlier: u32,
-    #[serde(skip)]
-    earlier_here: u32,
     /// There may be changes after `at`.
     #[serde(skip)]
     news: bool,
@@ -147,8 +145,13 @@ impl Computer {
         !held.gone
     }
 
-    /// Lists a chat; one that is open and was let go is read again.
+    /// Lists a chat; one that is open and was let go is read again. The one its conversation had here
+    /// before is of a log that was lost: its rows stay until the listing is through.
     fn list(&mut self, chat: LogChat) {
+        if chat.fleet_key.is_some() {
+            let same = |known: &LogChat| known.fleet_key == chat.fleet_key && known.id != chat.id;
+            self.chats.retain(|_, known| !same(known));
+        }
         if let Some(held) = self.held.get_mut(&chat.id) {
             held.gone = false;
         }
@@ -823,10 +826,6 @@ impl LogBook {
             computer.failed = listed.failed;
             // The changes say when it can be read again.
             computer.news |= listed.failed && computer.at.is_some();
-            if !listed.failed {
-                computer.earlier_here = listed.earlier;
-                computer.news |= computer.earlier != listed.earlier;
-            }
             if (&computer.name, computer.as_of) != (&listed.name, listed.as_of) {
                 (computer.name, computer.as_of) = (listed.name, listed.as_of);
                 changed.list = true;
@@ -839,7 +838,7 @@ impl LogBook {
             if let (None, Some(at)) = (&computer.at, listed.at) {
                 computer.at = Some(at);
                 computer.listing = Some(Listing::default());
-                computer.earlier = computer.earlier_here;
+                computer.earlier = listed.earlier;
                 if computer.is_partly() {
                     let held = computer.held.keys();
                     let held = held.map(|chat| (listed.worker.clone(), chat.clone()));
@@ -956,17 +955,20 @@ impl LogBook {
         }
         computer.at = Some(at);
         computer.news |= answer.more;
-        // Changes say nothing of what only a lost log had. Not before: the log may have been behind.
-        if computer.listing.is_none() && computer.earlier != computer.earlier_here {
-            computer.earlier = computer.earlier_here;
-            computer.listing = Some(Listing::default());
-        }
         if !answer.more && computer.listing.as_ref().is_some_and(|of| of.asked) {
             changed.list = true;
             let (shown, gone) = computer.end_listing();
             let of = |id| (worker.to_owned(), id);
             changed.chats.extend(shown.into_iter().map(of));
             changed.gone.extend(gone.into_iter().map(of));
+        }
+        // Changes name no chat that only a lost log had.
+        if computer.listing.is_none()
+            && let Some(earlier) = answer.earlier
+            && computer.earlier != earlier
+        {
+            computer.earlier = earlier;
+            computer.listing = Some(Listing::default());
         }
         changed
     }

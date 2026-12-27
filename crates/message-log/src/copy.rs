@@ -81,10 +81,27 @@ impl Copied {
     /// the next begun.
     pub fn open(folder: &Path, room: Room) -> Result<Self> {
         let no = numbers(folder)?.last().copied().unwrap_or(1);
-        match Self::open_no(folder, no, room) {
+        let copied = match Self::open_no(folder, no, room) {
             Err(Error::Damaged) => Self::open_no(folder, no + 1, room),
             opened => opened,
+        }?;
+        match copied.sweep_earlier() {
+            // The next opening does it, and this one is still read and deleted from.
+            Err(error) if error.may_be_full() => {}
+            swept => swept?,
         }
+        Ok(copied)
+    }
+
+    /// An earlier version that deleted a chat from the copies before this one left its session files.
+    fn sweep_earlier(&self) -> Result<()> {
+        for mut log in self.earlier()? {
+            let named = "SELECT 1 FROM sqlite_master WHERE name = 'session'";
+            if log.db.prepare(named)?.exists([])? {
+                log.with_room(|log| sessions::sweep(log))?;
+            }
+        }
+        Ok(())
     }
 
     fn open_no(folder: &Path, no: u32, room: Room) -> Result<Self> {
@@ -370,6 +387,8 @@ impl Copied {
             return Ok(());
         }
         for mut log in self.earlier()? {
+            // One made before session files has no tables of them, and deleting looks there.
+            log.with_room(|log| Ok(log.db.execute_batch(sessions::TABLES)?))?;
             drop_all(&mut log, gone, true)?;
         }
         Ok(())
@@ -395,8 +414,6 @@ impl Copied {
             }
             match Log::open(&self.folder.join(no.to_string()), room) {
                 Ok(log) => {
-                    // One made before session files has no tables of them, and deleting looks there.
-                    log.db.execute_batch(sessions::TABLES)?;
                     log.db.execute_batch(SMALL)?;
                     earlier.push(log);
                 }

@@ -49,6 +49,14 @@ impl Source<'_> {
         Ok(at.map(place))
     }
 
+    /// How many logs its computer lost are read here with it.
+    pub fn earlier(&self) -> vendetta_message_log::Result<u32> {
+        match self {
+            Self::Own(_) => Ok(0),
+            Self::Copy(copy) => copy.lost(),
+        }
+    }
+
     fn kept(&self) -> vendetta_message_log::Result<Vec<Kept>> {
         of!(self, log => log.kept())
     }
@@ -120,6 +128,7 @@ pub fn answer(source: &Source, method: &str, params: Value) -> Result<Value> {
                     gone: news.gone,
                     at: Some(place(news.at)),
                     more: news.more,
+                    earlier: Some(source.earlier()?),
                     ..Default::default()
                 },
             })
@@ -150,7 +159,7 @@ pub fn own(method: &str, params: Value) -> Result<Value> {
                 at: source.place()?,
                 as_of_ms: None,
                 failed: false,
-                earlier: 0,
+                earlier: source.earlier()?,
             }],
         })?);
     }

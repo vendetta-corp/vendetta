@@ -25,8 +25,8 @@ export interface LoggedChat {
   ts: number;
   /** Its computer can't be reached: the chat is as it was then. */
   as_of?: number;
-  /** The app chat of its conversation, when there is one. */
-  topic?: string;
+  /** Its conversation's name, which its app chat has too while there is one. */
+  fleet_key?: string;
 }
 
 /** Something said to the reader (`log_says::LogNotice`). */
