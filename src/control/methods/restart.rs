@@ -94,20 +94,8 @@ impl Control {
                 &format!("{BY_HAND} Someone started it in a terminal; nothing was restarted."),
             ));
         }
-        // Unknown to its bridge, what else tells that nothing is open.
-        let unknown = !force && agent.state == State::Unknown;
-        if unknown {
-            if !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
-                return Ok(refused(id, MAYBE_BUSY));
-            }
-        } else if !force {
-            let (state, question, _) = idle_state(&agent, &identity.start);
-            if !matches!(state, State::Idle | State::Input | State::Limited)
-                || question
-                || self.shutdown_target(id, true).is_err()
-            {
-                return Ok(refused(id, BUSY));
-            }
+        if !force && let Some(why) = self.at_work(id, pane.as_ref(), &agent, &identity.start) {
+            return Ok(refused(id, why));
         }
         // What its resume reads: the exact conversation, durably recorded.
         let panes: Vec<Pane> = pane.iter().cloned().collect();
@@ -181,22 +169,33 @@ impl Control {
             Ok(process) => process,
             Err(_) => return Ok(refused(id, GONE)),
         };
-        // The pidfd pins a process: check it is still the one listed.
+        let (conversation, process_key) = self.identity_keys(id)?;
+        let _claim = inbox::Claim::of_restart(&conversation);
+        // The pidfd pins a process: check it is still the one listed, and that no message
+        // given until the claim began a turn.
         let Ok((pane, agent)) = self.controllable(id) else {
             return Ok(refused(id, GONE));
         };
-        if unknown && !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
-            return Ok(refused(id, MAYBE_BUSY));
+        if !force && let Some(why) = self.at_work(id, pane.as_ref(), &agent, &identity.start) {
+            return Ok(refused(id, why));
         }
-        let (conversation, process_key) = self.identity_keys(id)?;
         if !owners
             && (stopping::since(&process_key).is_some()
                 || stopping::ended(&process_key) == Some(EndedBy::Stopped))
         {
             return Ok(stopped_first());
         }
-        let _claim = inbox::Claim::of_restart(&conversation);
-        let (resend, waiting) = self.withdraw_for_restart(id, failed_since)?;
+        let (resend, waiting) = match self.withdraw_for_restart(id, failed_since) {
+            Ok(withdrawn) => withdrawn,
+            Err(error) => {
+                return Ok(refused(
+                    id,
+                    &format!(
+                        "unsupported: A message it holds can't be saved, so nothing was restarted: {error:#}"
+                    ),
+                ));
+            }
+        };
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
@@ -268,6 +267,25 @@ impl Control {
             continues: continues.map(str::to_owned),
             ..Restarted::default()
         })
+    }
+
+    /// Why agent `id` is not restarted unless forced: it is, or may be, in a turn.
+    fn at_work(
+        &mut self,
+        id: &str,
+        pane: Option<&Pane>,
+        agent: &Agent,
+        start: &str,
+    ) -> Option<&'static str> {
+        // Unknown to its bridge, what else tells that nothing is open.
+        if agent.state == State::Unknown {
+            return (!self.settled_unseen(pane, agent, start)).then_some(MAYBE_BUSY);
+        }
+        let (state, question, _) = idle_state(agent, start);
+        let rests = matches!(state, State::Idle | State::Input | State::Limited)
+            && !question
+            && self.shutdown_target(id, true).is_ok();
+        (!rests).then_some(BUSY)
     }
 
     /// Whether an agent whose bridge no longer says what it does has nothing
@@ -447,5 +465,63 @@ impl Control {
         self.as_written = false;
         self.sending_as = None;
         sent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{wait, worker::Worker};
+
+    /// A message is given as the restart, which saw its agent idle, waits for that: the turn it
+    /// began is not ended.
+    #[test]
+    fn a_turn_that_began_as_the_restart_waited_is_not_ended() {
+        let worker = Worker::start("restart-waits-turn", "");
+        // The wait ends when the test says so.
+        worker
+            .instance
+            .set_var("VENDETTA_TEST_INBOX_GIVES_MS", "60000");
+        // A program to resume on.
+        let command = worker.launcher(false);
+        worker
+            .configure(&format!("[harnesses.fixture]\ncommand = [{command:?}]\n"))
+            .unwrap();
+        let agent = worker.start_agent(&worker.dir, "given");
+        worker.reply(&agent, "Done");
+        worker.status(&agent, json!({"state": "idle"}));
+        let mut listed = Value::Null;
+        wait("the agent listed idle", || {
+            let agents = worker.call("list_agents", json!({})).unwrap()["agents"].take();
+            let found = agents.as_array().unwrap().iter();
+            let found = found.clone().find(|listed| listed["pid"] == agent.pid);
+            listed = found.cloned().unwrap_or_default();
+            listed["state"] == "idle"
+        });
+        let key = listed["conversation_key"].as_str().unwrap();
+        let giving = worker.run(|| inbox::Claim::of_restart(key).unwrap());
+        // Written once the agent was seen idle, right before the wait.
+        let checkpoint = worker.run(history::directory).join(format!(
+            "idle-{}-{}-{}.json",
+            listed["provider"].as_str().unwrap(),
+            agent.pid,
+            agent.start
+        ));
+        let restarted = std::thread::scope(|scope| {
+            let restart = scope.spawn(|| {
+                let ask = json!({"id": listed["id"], "force": false});
+                worker.call("restart_agent", ask).unwrap()
+            });
+            wait("the restart waits", || {
+                checkpoint.exists() || restart.is_finished()
+            });
+            worker.status(&agent, json!({"state": "running"}));
+            worker.run(|| drop(giving));
+            restart.join().unwrap()
+        });
+        assert_eq!(restarted["restarted"], false, "{restarted}");
+        assert_eq!(restarted["reason"], BUSY);
+        assert!(checkpoint.exists(), "it was seen idle before");
+        assert!(!worker.run(|| history::process_exited(agent.pid, &agent.start)));
     }
 }
