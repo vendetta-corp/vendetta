@@ -609,6 +609,138 @@ fn a_deletion_ends_though_its_chat_runs_again_before_the_answer() {
     shows(&a, &[(&there, "waits")]);
 }
 
+/// Another Delete of the chat has its turn there for longer than one waits: it is asked for
+/// again, not said to be refused, and goes once.
+#[test]
+fn a_deletion_waits_for_another_that_goes_on_there() {
+    use vendetta_agents::agents::deletion::Deleting;
+    timers(&[("DELETE_TURN", "100")]);
+    let pair = Pair::start();
+    let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
+    pair.copied(&["words-that-go"]);
+    let there = pair.there(&goes);
+    pair.cut();
+    pair.delete(&there);
+    let request = || {
+        let state = vendetta_coordinator::coordinator::state_directory;
+        let kept = pair.coordinator.world.run(state);
+        let kept = std::fs::read(kept.join("waiting-deletions.json")).unwrap();
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        kept["value"][0]["id"].clone()
+    };
+    let first = request();
+    let turn = pair.b.0.run(|| Deleting::now(&goes)).unwrap();
+    pair.coordinator.restore();
+    wait(
+        || "it is asked for anew".into(),
+        || (request() != first).then_some(()),
+    );
+    shows(&pair.a, &[(&there, "sent")]);
+    pair.b.0.run(|| drop(turn));
+    shows(&pair.a, &[]);
+    let copies = Copies(&pair.coordinator);
+    gone("its copy", || copies.holds("words-that-go"));
+    assert!(row(&pair.b, &goes).is_none());
+    assert_eq!(alerts(&pair.b).len(), 0);
+}
+
+/// The owner deleted it on its computer too, while that was off: it is gone, and stays so.
+#[test]
+fn a_chat_deleted_there_meanwhile_is_gone_on_both() {
+    let pair = Pair::start();
+    let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
+    pair.copied(&["words-that-go"]);
+    let there = pair.there(&goes);
+    pair.cut();
+    pair.delete(&there);
+    let answer = pair.b.owner("delete_agent", json!({"agent": goes}));
+    assert_eq!(answer["deleted"], true, "{answer}");
+    assert!(Copies(&pair.coordinator).holds("words-that-go"));
+    pair.coordinator.restore();
+    shows(&pair.a, &[]);
+    let copies = Copies(&pair.coordinator);
+    gone("its copy", || copies.holds("words-that-go"));
+    let again = pair.a.owner("delete_agent", json!({"agent": there}));
+    assert_eq!(again["deleted"], true, "{again}");
+    assert_eq!(waiting(&pair.a), []);
+    assert_eq!(alerts(&pair.b).len(), 0);
+}
+
+/// A chat of a sandbox there waits as any other. Its sandbox stopped, it stays, and the owner
+/// reads what to do; its computer has it no more, the copy here goes.
+#[test]
+fn a_sandboxs_chat_waits_for_its_computer_too() {
+    use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Source};
+    timers(&[("DELETION_ALERT", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let inner = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let key = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+    let there = worker_key(&b.id, &key).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut log = Log::open(folder.path(), super::message_logs::ROOM).unwrap();
+    log.put_chat(&Chat {
+        id: "chat".into(),
+        home: b.id.clone(),
+        term: 1,
+        harness: "fixture".into(),
+        conversation: Some(key),
+        project: None,
+        title: None,
+        created_ms: 1,
+        read_n: 0,
+        muted: false,
+        moved_from: None,
+    })
+    .unwrap();
+    let said = Entry {
+        source: Source {
+            id: "said".into(),
+            part: 0,
+        },
+        kind: Kind::Reply,
+        request: None,
+        content: Content {
+            text: "words-of-a-sandbox".into(),
+            ..Default::default()
+        },
+    };
+    log.append("chat", &[said], None).unwrap();
+    let changes = log.changes(None, 99, usize::MAX).unwrap();
+    let answers = |refusal: &'static str| -> Answer {
+        Arc::new(move |method, _| match method {
+            "delete_agent" => bail!("{refusal}"),
+            "alert" => Ok(json!({})),
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    };
+    let stopped = "sandbox_stopped: demo is stopped, so its chat stays";
+    let link = b.link(&coordinator, answers(stopped));
+    link.call("log_copy", json!({"changes": changes})).unwrap();
+    drop(link);
+    off(&coordinator, "b");
+    let delete = || {
+        let answer = a.owner("delete_agent", json!({"agent": there}));
+        assert_eq!(answer["deletion"]["state"], "waits", "{answer}");
+    };
+    delete();
+    let link = b.link(&coordinator, answers(stopped));
+    shows(&a, &[(&there, "refused")]);
+    let why = waiting(&a)[0].2.clone();
+    assert_eq!(why.as_deref(), Some("demo is stopped, so its chat stays"));
+    let copies = Copies(&coordinator);
+    assert!(copies.holds("words-of-a-sandbox"));
+    drop(link);
+    off(&coordinator, "b");
+
+    delete();
+    let _link = b.link(&coordinator, answers("unknown_agent: Unknown agent"));
+    shows(&a, &[]);
+    gone("its copy", || copies.holds("words-of-a-sandbox"));
+}
+
 /// Cut off while it deletes one, a worker is asked for it again under the same
 /// ID; one whose restart left it unknown is asked anew, and says it is gone.
 #[test]

@@ -137,6 +137,7 @@ impl Session {
                     if matches!(event, Event::ProxyTargets | Event::Sandboxes) {
                         coordinator.proxy_targets.changed();
                     }
+                    coordinator.joined.changed(&id, Some(&event));
                     coordinator.router.event(&id, event);
                 }
             })
@@ -167,6 +168,7 @@ impl Session {
             .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
         coordinator.deletions.linked(id);
+        coordinator.joined.changed(id, None);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -376,7 +378,10 @@ impl At {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
             }
-            Own::Agents(told) => coordinator.router.told(id, name, link, told),
+            Own::Agents(told) => {
+                coordinator.router.told(id, name, link, told);
+                coordinator.joined.changed(id, Some(&Event::Agents));
+            }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {

@@ -187,6 +187,10 @@ impl LogBook {
             let text = "So much is new here that the chat moved to its newest messages.";
             above.push(LogNotice::new(text));
         }
+        if self.lacks(worker, chat) {
+            let text = "Some messages are missing here: the saved history doesn't have them.";
+            above.push(LogNotice::new(text));
+        }
         let instead = if stand.gone {
             Some(LogNotice::new("This chat was deleted").hint("Pick another from the list."))
         } else if stand.read {

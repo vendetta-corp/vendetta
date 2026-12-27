@@ -6,6 +6,8 @@ use host_calls::Sent;
 use std::{collections::HashSet, io::Write, os::unix::net::UnixStream};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
+mod chats;
+
 type Answer = std::result::Result<Value, String>;
 
 /// An answer that waits for [`Sandboxed::release`].
@@ -166,6 +168,7 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
             move |event| published.lock().unwrap().push(event.clone())
         }),
         config: None,
+        chats: Default::default(),
     });
     let link = Arc::new(Link::new(sandbox));
     let (near, far) = UnixStream::pair().unwrap();
@@ -776,6 +779,7 @@ fn only_a_stopped_or_removed_sandboxs_prompts_are_gone_and_a_hung_one_hides_no_o
         Arc::new(link)
     };
     let links = || Links {
+        chats: Default::default(),
         links: Mutex::new(HashMap::from([
             ("hung".to_owned(), hung.link.clone()),
             ("refusing".to_owned(), refusing.link.clone()),

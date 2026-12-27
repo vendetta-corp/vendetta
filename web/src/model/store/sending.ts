@@ -57,6 +57,10 @@ export class SendingSlice {
         if (shown) frame.topic = shown.topic ?? null;
         else if (chat.asideSending(this.state, clientId) !== undefined) return this.failLocal(clientId, CHAT_AWAY);
       }
+      if (typeof replyTo === "string") {
+        const entry = chat.replyEntry(this.state, (frame.topic as string | null) ?? undefined, replyTo);
+        if (entry) frame.reply_entry = entry;
+      }
       await this.sendOwned(frame, clientId);
     })();
     this.scheduleSave();

@@ -6,7 +6,7 @@ docs/install.md, "Releases", and docs/coordinator.md, "Update every host". Code:
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - A worker installs only a release signed by a key the owner approved, with every digest
   matching, and runs none of its code before those checks.

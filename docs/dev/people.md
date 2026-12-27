@@ -1,6 +1,6 @@
 # People, sharing, sandboxes, and providers
 
-Rules for people under the admin's account (`people::person`, `people::members`), shares (`people::peers`), what the admin gives (`people::sharing`, `people::shared_services`), sandboxes (`people::sandboxes`: [sandboxes.md](sandboxes.md)), and providers (`people::connections`, `plugins/github`). Tests: [people-tests.md](people-tests.md). Passwords for people and sandboxes: docs/dev/plans/secrets.md.
+People under the admin's account (`people::person`, `people::members`), shares (`people::peers`), what the admin gives (`people::sharing`, `people::shared_services`), sandboxes (`people::sandboxes`: [sandboxes.md](sandboxes.md)), and providers (`people::connections`, `plugins/github`). Tests: [people-tests.md](people-tests.md). Passwords for people and sandboxes: docs/dev/plans/secrets.md.
 
 ## Where things live
 
@@ -11,7 +11,7 @@ Rules for people under the admin's account (`people::person`, `people::members`)
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+The owner's rules: change only when asked; add new ones here.
 
 ### People
 

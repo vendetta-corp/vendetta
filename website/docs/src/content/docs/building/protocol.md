@@ -798,7 +798,8 @@ the list without reordering it, as [Chat list](/building/app-protocol/#chat-list
 
 ## Message log
 
-Every chat kept, whatever its age, also one left by `/clear` or `/resume`. A worker answers from
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`, and those of its
+[sandboxes](#a-sandboxs-transcripts), by their wrapped keys. A worker answers from
 its own log; the coordinator answers its own app, on a connection whose hello names the plugin
 `message-log`, from the copies of every computer's, whether or not one is linked. For the owner
 and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
@@ -822,6 +823,15 @@ call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`)
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it. While its computer is off
 the deletion [waits](#deletions-that-wait), as any.
+
+### A sandbox's transcripts
+
+A sandbox keeps no log: the worker that made it copies its transcripts out over their link and keeps
+the log of them itself. `transcript_part {conversation_key, from?}`, in the sandbox and for its host's
+link alone, answers the bytes after `from`, base64: `{size, created_ms?, head, before, data}`, `data`
+256 KiB at most, `head` the transcript's first 1 KiB and `before` as much before `from`. By those the host sees one
+written anew, whose copy it ends, and begins another; rows already in the log never change by it. `size` 0:
+there is none yet.
 
 ## Command mode
 
@@ -1162,10 +1172,10 @@ neither list nor touch.
 
 | Method | Notes |
 |---|---|
-| `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. `{continues?}`, as `close_agent`'s. |
+| `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed, but for conversations another Delete took first; the chooser and its ancestors are never closed. `{continues?}`, as `close_agent`'s. |
 | `plan_history_deletion {id, unless_kept?}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `plan_selection {targets, entries, scopes}` | The owner's: the deletion plan for what they selected, `{plan, places}`, built from the worker's own state as `delete_selection` rebuilds it: `targets` the terminals to close as `[kind, location]`, `entries` the `list_history` entries to delete, each with the topics and chats bound to it and where they live, and `scopes` the selection's projects, windows, and panes, whose members it lists; `places` is `[topic, {platform, name}]` for each topic and chat, for showing. The chooser shows it and hands `plan` back unchanged. |
-| `delete_history {plan, unless_kept?}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions; `unless_kept` says to refuse it, as a host asks a sandbox for one of those. |
+| `delete_history {plan, unless_kept?}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged; one another Delete took first is answered as deleted. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions; `unless_kept` says to refuse it, as a host asks a sandbox for one of those. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `preview_schedule {cron? \| at?, timezone?}` | A draft's timing before it is saved: `{description, next_run}`, the cron in words and its next run; an invalid cron, instant, or zone is an error. The app's schedule editor uses it. |
 | `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files, replaced_binary?}`; `replaced_binary`, the admin's worker only, is its binary's path when an install has since replaced it (it runs the build before until restarted). Agents are `{id, title, provider, project, state, detail, updated_ms, last_reply_ms?, pane, pid, process_key, conversation_key, manager, managers, muted, kept, shared?}`, `shared` a received one's `{by, person, key, state}` as `list_agents` has it, `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle` (also a turn that ended in `input` with no question, as omp's do), `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention`, `running`, `ready`, and `ended` sorted newest last reply / finished turn first (ties broken by `updated_ms` desc). `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, name?, next_ms}], problems:[{…, status, at_ms}]}`, `name` a `vendetta.toml` schedule's id in its file, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
@@ -2540,6 +2550,7 @@ and its own methods below, and refuses the rest.
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
+| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. Refused `busy:` while the coordinator is loaded or another runs. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
 wrapped as that worker's, as a host wraps a sandbox's:

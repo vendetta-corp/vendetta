@@ -627,7 +627,8 @@ impl Router {
             .replace(Pending::Terminate {
                 sequence,
                 delete: !stop,
-                kept: agent.kept,
+                // Only a deletion asks, and an older version can't read it.
+                kept: !stop && agent.kept,
             });
         self.save()?;
         // Told already, from elsewhere: `settle_exits` finishes it.
@@ -926,6 +927,11 @@ impl Router {
                 break entry["id"].as_str().map(str::to_owned);
             }
             if Instant::now() >= deadline {
+                // Its exit is not known, but whether it is kept by now is.
+                if unless_kept && entries.iter().filter(ours).any(|its| its["kept"] == true) {
+                    let why = "It is kept; stop keeping it first";
+                    return Ok(Conversation::Refused(why.to_owned()));
+                }
                 break None;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -941,6 +947,12 @@ impl Router {
                 Ok(planned) => planned,
                 Err(_) if self.resumed_meanwhile(&key, &process_key)? => {
                     return Ok(Conversation::Runs);
+                }
+                // Another Delete took it first, and its request takes this chat.
+                Err(_) if self.deleted_meanwhile(&key).unwrap_or(false) => {
+                    self.state.topics[index].pending = None;
+                    self.save()?;
+                    return Ok(Conversation::Deleted);
                 }
                 // Whether it is kept by now is looked at only as it is deleted.
                 Err(error) if unless_kept => return Ok(Conversation::Refused(error.to_string())),
@@ -994,6 +1006,15 @@ impl Router {
                 None => Err(error.context(UNCERTAIN)),
             },
         }
+    }
+
+    /// Whether a deletion of the conversation is on its way or done, and its history went.
+    fn deleted_meanwhile(&mut self, key: &str) -> Result<bool> {
+        let requests = self.deletions()?;
+        let its = requests.iter().find(|request| {
+            request.conversation_key == key && request.state != DeletionState::Blocked
+        });
+        its.map_or(Ok(false), |request| self.deleted_from_history(request))
     }
 
     fn resumed_meanwhile(&mut self, key: &str, process_key: &str) -> Result<bool> {

@@ -1,13 +1,12 @@
 # Coordinator: apps, relay, and pushes
 
-The coordinator's own app and ntfy plugins, relayed through a linked worker, the devices and
-pushes they share with workers, and the apps' fallback when the coordinator is down. Read
+Also the devices workers share with it, and the apps' fallback when it is down. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
 "Workers"; the apps' side is `apps.md`.
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token (the
   `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.

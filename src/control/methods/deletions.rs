@@ -1,7 +1,8 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
-use super::deletion_ops::{Deleting, Told};
+use super::deletion_ops::Told;
 use super::*;
+use vendetta_agents::agents::deletion::{self, Deleting};
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
     AutoDeletePlan, BoundChatsDeleted, DeleteBoundChats, DeleteHistory, DeleteSelection,
@@ -245,14 +246,19 @@ fn deletions_recover_prepared(
 
 /// A deletion the owner confirmed in the chooser: rebuilt from the
 /// current state and carried out only if unchanged. The chooser
-/// and its ancestors are never closed.
+/// and its ancestors are never closed. What another Delete took before this
+/// one's turn is left out.
 fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: DeleteSelection<vendetta_agents::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
-    control.require_kept_deletion(name, &args.plan, false)?;
+    let _turn = Deleting::all_of(&args.plan)?;
+    let Some(plan) = deletion::left_of(args.plan, &control.terminals)? else {
+        return Ok(serde_json::to_value(SelectionDeleted::default())?);
+    };
+    control.require_kept_deletion(name, &plan, false)?;
     let continues = vendetta_agents::agents::deletion::carry_out(
-        &args.plan,
+        &plan,
         &control.terminals,
         control.caller(),
         !control.decides_for_owner(),
@@ -321,7 +327,8 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
 }
 
 /// A confirmed history deletion: carried out only while the entry is
-/// still exited and its plan, topics and chats included, is unchanged.
+/// still exited and its plan, topics and chats included, is unchanged. One
+/// that another Delete took before this one's turn is gone, as asked.
 fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: DeleteHistory<vendetta_agents::agents::deletion::Deletion> =
@@ -331,8 +338,16 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         "A history deletion deletes one exited conversation"
     );
     let listed = &args.plan.entries[0].0;
-    let _turn = Deleting::begin(&vendetta_agents::agents::lifecycle::conversation(listed));
-    let entry = control.exited_history(listed)?;
+    let conversation = vendetta_agents::agents::lifecycle::conversation(listed);
+    let _turn = Deleting::begin(&conversation)?;
+    let entry = match control.exited_history(listed) {
+        Err(_) if deletion::gone(&conversation).unwrap_or(false) => {
+            return Ok(serde_json::to_value(
+                vendetta_protocol::rpc::deletions::HistoryDeleted {},
+            )?);
+        }
+        entry => entry?,
+    };
     let fresh = vendetta_agents::agents::deletion::exited(&control.terminals.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,

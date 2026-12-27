@@ -96,6 +96,9 @@ pub enum WaitingState {
     Refused,
 }
 
+/// How a Delete is refused that waited too long for another of the same conversation.
+pub const DELETE_GOES_ON: &str = "Another Delete of this conversation is still going on";
+
 /// The deletion of a conversation whose worker was off when the owner asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DeletionAsked {

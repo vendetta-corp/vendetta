@@ -159,6 +159,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::agents::RenameAgent>(),
         typed::<rpc::agents::RestartAgent>(),
         typed::<rpc::launch::ResumeAgent>(),
+        typed::<rpc::coordinator::CoordinatorCompare>(),
         typed::<rpc::coordinator::RolloutStart>(),
         typed::<rpc::coordinator::RolloutStatus>(),
         typed::<rpc::schedules::RunSchedule>(),

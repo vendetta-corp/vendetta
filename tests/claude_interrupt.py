@@ -378,13 +378,17 @@ def main():
                 wait(lambda: '❯ /compact' in screen(), lambda: f'/compact did not show:\n{screen()}')
                 tmux('send-keys', '-t', 'interrupt', 'Enter')
             else:
-                receipt = call('send_message', {'id': agent['id'], 'text': '/compact'})
-                assert receipt.get('submitted') is True, receipt
+                held = call('send_message', {'id': agent['id'], 'text': '/compact'})
+                assert held.get('submitted') is True, held
             assert compacting.wait(60), f'/compact did not run:\n{screen()}\n{kinds}'
             wait(lambda: 'Compacting' in screen(), lambda: f'Claude does not show it compacts:\n{screen()}')
             tmux('send-keys', '-t', 'interrupt', 'Escape')
             wait(lambda: 'Compacting' not in screen(), lambda: f'Escape did not stop /compact:\n{screen()}')
             agent = wait(lambda: claude('idle'), lambda: f'After Escape the session never read idle:\n{screen()}')
+            if not typed_there:
+                # What comes after a command waits until Vendetta asks again whether that one still runs.
+                wait(lambda: delivery() != 'waiting',
+                     lambda: f'The stopped /compact still holds what comes: {call("prompts")}\n{screen()}', timeout=30)
             later = kinds.count('later')
             assert_stopped(others(LATER))
             assert kinds.count('later') == later, kinds

@@ -227,6 +227,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -445,6 +446,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_upsert",
             "set_declared",
             "team_update",
+            "transcript_part",
         ],
     ),
     // docs/dev/coordinator.md, "Behavior to preserve".
@@ -641,6 +643,7 @@ mod tests {
             "record_prompt",
             "report_shown",
             "team_update",
+            "transcript_part",
         ],
         // An agent's, which its handler sends on or the coordinator records.
         &[

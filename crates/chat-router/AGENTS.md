@@ -1,6 +1,6 @@
 # Chat router
 
-Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it; these rules hold on every platform.
+Routing agents to one chat platform, its checkpoints, and the `Transport` trait. Telegram, Discord, and the app plugin each run it.
 
 ## Files
 

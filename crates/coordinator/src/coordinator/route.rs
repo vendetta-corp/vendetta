@@ -508,7 +508,7 @@ impl Router {
 /// file only its agents' conversations are keys (a `manager` there is an id in
 /// the file), and one placed on another worker is that worker's already. A
 /// made host (none of the `owners`) runs no project file, so it lists none.
-fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
+pub(super) fn listed(id: &str, owners: bool, method: &str, mut listing: Value) -> Value {
     if method != "project_files" {
         WRAPPING.wrap_answer(id, method, &mut listing);
         return listing;

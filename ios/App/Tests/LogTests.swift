@@ -77,7 +77,12 @@ final class LogTests: XCTestCase {
         let view = model.log.show(parity, options)
         await wait("read") { self.shown(view) == self.paritySays }
         XCTAssertEqual(view.drawn?.says.title, "Web client parity")
-        XCTAssertEqual(view.drawn?.says.chat?.topic, "t-running")
+        let chat = try XCTUnwrap(view.drawn?.says.chat)
+        XCTAssertNil(model.liveChat(chat), "no live chat has its conversation")
+        guard case .object(var live) = MockSocket.topic("t-parity", "Web client parity", "idle", group: "g-mux") else { return XCTFail("a topic") }
+        live["fleet_key"] = "fleet-t-running"
+        try XCTUnwrap(MockSocket.live).event(["type": "topic", "topic": .object(live)])
+        await wait("its live chat opens from it") { model.liveChat(chat) == "t-parity" }
         // Nothing offers to be listened to: that reads a chat the app follows.
         let rows = LogItems.of(view.drawn, olderLoading: false, olderRefused: false).compactMap { item -> [Message]? in
             guard case .row(let look) = item.look else { return nil }

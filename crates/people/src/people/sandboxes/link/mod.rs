@@ -583,6 +583,18 @@ impl Link {
         })
     }
 
+    /// Which of its links is up, by a number no two that are up share; none when it does not run.
+    pub(super) fn linked(&self) -> Option<usize> {
+        let conn = self.conn.lock().unwrap().clone()?;
+        (self.live() && !self.known().paused()).then(|| Arc::as_ptr(&conn).addr())
+    }
+
+    /// Reads its history as last listed.
+    pub(super) fn with_history<T: Default>(&self, read: impl FnOnce(&[Value]) -> T) -> T {
+        let snapshot = self.snapshot.lock().unwrap();
+        snapshot.history.as_deref().map(read).unwrap_or_default()
+    }
+
     /// While its container is made again (`cli::updating`), it reads
     /// updating, whatever the runtime says meanwhile, and its link is let go.
     fn mark_updating(&self, links: &Links) -> bool {
