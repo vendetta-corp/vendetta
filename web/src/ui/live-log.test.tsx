@@ -118,6 +118,17 @@ test("reads up to the newest row, in the chat and from the list", async () => {
   await waitFor(() => expect(reads().at(-1)).toMatchObject({ reads: [{ topic: "t1", n: 7, log_chat: CHAT }] }));
 });
 
+test("a row that comes later than its count is read too, once it is drawn", async () => {
+  await open();
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  onTestFinished(() => mock("/delay?request=log.changes&ms=0").then(() => {}));
+  await mock("/delay?request=log.changes&ms=300");
+  await row({ kind: "reply", text: "Unread.", source: "a/3" });
+  await mock("/log/line?topic=t1&unread=1");
+  await waitFor(() => expect(shown()).toContain("Unread."));
+  await waitFor(() => expect(reads().at(-1)).toMatchObject({ topic: "t1", n: 6, log_chat: CHAT }));
+});
+
 test("a reply names the row it replies to", async () => {
   const { user } = await open();
   await waitFor(() => expect(shown()).toHaveLength(3));
