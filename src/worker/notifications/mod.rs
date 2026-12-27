@@ -187,8 +187,9 @@ pub(crate) fn run(
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
         plugins: BTreeMap::new(),
+        reasons: BTreeMap::new(),
     };
-    paths.save("status.json", &state)?;
+    paths.save_status(&state)?;
     let supervision = crate::plugins::supervision()
         .with_health_changed(std::sync::Arc::new(move || nudge.wake()));
     crate::tools::pipe::install(supervision.clone());
@@ -540,14 +541,15 @@ pub(crate) fn run(
                 control.push(id, message.push(deadline));
             }
         }
-        let plugins = supervisor
+        let (plugins, reasons) = supervisor
             .as_ref()
-            .map(Supervisor::states)
+            .map(|supervisor| (supervisor.states(), supervisor.reasons()))
             .unwrap_or_default();
-        if !state.ready || state.plugins != plugins {
+        if !state.ready || state.plugins != plugins || state.reasons != reasons {
             state.plugins = plugins;
+            state.reasons = reasons;
             state.ready = true;
-            paths.save("status.json", &state)?;
+            paths.save_status(&state)?;
             drop(launch.take());
         }
         let poll = if awaiting.held.is_empty() {

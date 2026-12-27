@@ -358,7 +358,7 @@ pub fn table(text: &str) -> anyhow::Result<toml::Table> {
 /// Why `text` was not read: the line, its key, and what is wrong there. TOML's own error
 /// quotes the line, which may hold a password, to whoever reads the worker's log or a check.
 pub fn unread(error: &toml::de::Error, text: &str) -> anyhow::Error {
-    let why = without_strings(error.message());
+    let why = without_values(error.message());
     match error.span() {
         Some(span) => {
             let before = text.bytes().take(span.start);
@@ -387,7 +387,7 @@ pub fn misread(
         return unread(error, raw).context(parse(path));
     }
     let key = key_in(error, within);
-    let why = without_strings(error.message());
+    let why = without_values(error.message());
     let shared_path = shared_path(path);
     let shared = (raw != read)
         .then(|| std::fs::read_to_string(&shared_path).ok())
@@ -476,10 +476,27 @@ fn key_of(line: &str) -> Option<&str> {
     (sure && !value.starts_with(['=', ',', ']', '#'])).then_some(key)
 }
 
-/// `message` with each string value it quotes, as in `invalid type: string "x"`, left out.
-fn without_strings(message: &str) -> String {
+/// `message` without the value it quotes, as in `invalid type: string "x"` or
+/// ``unknown variant `x` ``. What it doesn't know the end of goes whole.
+fn without_values(message: &str) -> String {
+    let mut said = message.to_owned();
+    for kind in [
+        "unknown variant",
+        "integer",
+        "floating point",
+        "boolean",
+        "character",
+    ] {
+        if let Some((before, value)) = said.split_once(&format!("{kind} `")) {
+            // The last one: the value may hold a backquote itself.
+            let after = value
+                .rfind("`, expected ")
+                .map_or("", |at| &value[at + 1..]);
+            said = format!("{before}{kind}{after}");
+        }
+    }
+    let mut rest = said.as_str();
     let mut said = String::new();
-    let mut rest = message;
     while let Some((before, quoted)) = rest.split_once("string \"") {
         said.push_str(before);
         said.push_str("a string");
@@ -534,14 +551,56 @@ mod layer_tests {
         #[derive(Debug, serde::Deserialize)]
         #[allow(dead_code)]
         struct Typed {
-            on: bool,
+            on: Option<bool>,
+            said: Option<String>,
+            by: Option<By>,
         }
-        let text = "on = \"hunter2\\\" more\"\n";
-        let error = unread(&toml::from_str::<Typed>(text).unwrap_err(), text).to_string();
-        assert!(error.starts_with("line 1, on: ") && error.contains("a string"));
-        assert!(
-            !error.contains("hunter2") && !error.contains("more"),
-            "{error}"
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum By {
+            Speech,
+            Text,
+        }
+        for (text, why) in [
+            (
+                "on = \"hunter2\\\" more\"",
+                "line 1, on: invalid type: a string, expected a boolean",
+            ),
+            (
+                "on = 'an integer `hunter2` more'",
+                "line 1, on: invalid type: a string",
+            ),
+            (
+                "said = 777123456",
+                "line 1, said: invalid type: integer, expected a string",
+            ),
+            (
+                "said = -777123456.5",
+                "line 1, said: invalid type: floating point, expected a string",
+            ),
+            (
+                "said = true",
+                "line 1, said: invalid type: boolean, expected a string",
+            ),
+            (
+                "by = 'hunter2'",
+                "line 1, by: unknown variant, expected `speech` or `text`",
+            ),
+            (
+                "by = 'a`, expected hunter2` more'",
+                "line 1, by: unknown variant, expected `speech` or `text`",
+            ),
+        ] {
+            let error = unread(&toml::from_str::<Typed>(text).unwrap_err(), text).to_string();
+            assert!(error.starts_with(why), "{error}");
+            for held in ["hunter2", "more", "777123456", "true"] {
+                assert!(!error.contains(held), "{error}");
+            }
+        }
+        // TOML has no single characters; a reader that asks for one may still name it.
+        assert_eq!(
+            without_values("invalid value: character `7`, expected a letter"),
+            "invalid value: character, expected a letter"
         );
     }
 

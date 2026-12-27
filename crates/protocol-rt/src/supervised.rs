@@ -120,42 +120,61 @@ pub fn control_socket() -> Result<PathBuf> {
         .with_context(|| format!("{SOCKET_ENV} is not set; this plugin is started by the worker"))
 }
 
-/// The file a plugin leaves its last error in; see [`last_error`].
+/// The file a plugin leaves the error it ends on in; see [`take_last_error`].
 pub const LAST_ERROR_ENV: &str = "VENDETTA_LAST_ERROR";
 /// More of an error than this is cut: it goes into one line for the owner.
 const LAST_ERROR_CHARS: usize = 300;
+/// How much of the file is read: a plugin may write anything there.
+const LAST_ERROR_BYTES: u64 = 4096;
 
-/// Where the supervisor on the control socket `control` keeps why its plugin `name` last ended
-/// by itself: the process it was, then the reason.
+/// Where plugin `name` of the supervisor on the control socket `control` leaves its error:
+/// its process ID, a new line and the reason.
 pub fn last_error_file(control: &Path, name: &str) -> PathBuf {
     control.with_extension("errors").join(name)
 }
 
-/// Why process `pid`, or whichever ran last without one, ended by itself, on one line.
-pub fn last_error(file: &Path, pid: Option<u32>) -> Option<String> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let (by, why) = text.split_once('\n')?;
-    (pid.is_none_or(|pid| by == pid.to_string()) && !why.is_empty()).then(|| why.to_owned())
+/// The error process `pid` left in `file` as it ended, which goes. A program the plugin ran
+/// has the same file: what another process wrote counts for nothing.
+pub fn take_last_error(file: &Path, pid: u32) -> Option<String> {
+    let left = read_last_error(file);
+    let _ = std::fs::remove_file(file);
+    let (by, why) = left.as_deref()?.split_once('\n')?;
+    (by == pid.to_string())
+        .then(|| error_line(why))
+        .filter(|why| !why.is_empty())
 }
 
-/// Keeps why process `pid` ended, or did not start.
-pub fn keep_last_error(file: &Path, pid: u32, why: &str) {
-    let mut words = why.split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some((cut, _)) = words.char_indices().nth(LAST_ERROR_CHARS) {
-        words.truncate(cut);
-        words.push('…');
-    }
-    if let Some(folder) = file.parent() {
-        let _ = crate::private_state_directory(folder);
-    }
-    let _ = std::fs::write(file, format!("{pid}\n{words}"));
+/// The start of `file`, if it is a file: a pipe there would hold whoever opens it.
+fn read_last_error(file: &Path) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+        .ok()?;
+    let mut text = Vec::new();
+    file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    file.take(LAST_ERROR_BYTES).read_to_end(&mut text).ok()?;
+    Some(String::from_utf8_lossy(&text).into_owned())
 }
 
-/// Leaves the error this plugin ends on for its supervisor. A program a plugin runs has the
-/// same file and may write it too: the supervisor takes only its plugin's own.
+/// `why` on one short line, without control characters.
+pub fn error_line(why: &str) -> String {
+    let words = why.split(|letter: char| letter.is_whitespace() || letter.is_control());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let mut line = words.join(" ");
+    if let Some((cut, _)) = line.char_indices().nth(LAST_ERROR_CHARS) {
+        line.truncate(cut);
+        line.push('…');
+    }
+    line
+}
+
+/// Leaves the error this plugin ends on for its supervisor.
 pub fn leave_error(error: &anyhow::Error) {
     if let Some(file) = vendetta_instance::var_os(LAST_ERROR_ENV) {
-        keep_last_error(Path::new(&file), std::process::id(), &format!("{error:#}"));
+        let why = error_line(&format!("{error:#}"));
+        let _ = std::fs::write(file, format!("{}\n{why}", std::process::id()));
     }
 }
 
@@ -193,21 +212,41 @@ mod tests {
     use std::{os::unix::net::UnixListener, time::Instant};
 
     #[test]
-    fn a_last_error_is_one_short_line_and_its_own_processs() {
+    fn a_last_error_is_one_short_line_of_its_own_process_and_read_once() {
         let directory = tempfile::tempdir().unwrap();
-        let file = last_error_file(&directory.path().join("notify.sock"), "app");
-        assert_eq!(last_error(&file, None), None);
-        keep_last_error(
-            &file,
-            7,
-            "Parse config.toml:\n  line 3, unknown field `web`",
+        let file = directory.path().join("app");
+        let left = |text: &[u8]| {
+            std::fs::write(&file, text).unwrap();
+            let taken = take_last_error(&file, 7);
+            assert!(!file.exists());
+            taken
+        };
+        assert_eq!(take_last_error(&file, 7), None);
+        assert_eq!(
+            left(b"7\nParse config.toml:\n  line 3, \x1b[31munknown\x07 field `web`\n").as_deref(),
+            Some("Parse config.toml: line 3, [31munknown field `web`")
         );
-        let said = "Parse config.toml: line 3, unknown field `web`".to_owned();
-        assert_eq!(last_error(&file, None), Some(said.clone()));
-        assert_eq!(last_error(&file, Some(7)), Some(said));
-        assert_eq!(last_error(&file, Some(8)), None);
-        keep_last_error(&file, 7, &"ж".repeat(1000));
-        assert_eq!(last_error(&file, None).unwrap().chars().count(), 301);
+        for nothing in [&b"8\nanother's"[..], b"7\n\x1b\n", b"7", b"", b"\xff\xff"] {
+            assert_eq!(left(nothing), None);
+        }
+        let long = format!("7\n{}", "ж\n".repeat(10_000_000));
+        assert_eq!(left(long.as_bytes()).unwrap().chars().count(), 301);
+    }
+
+    #[test]
+    fn what_is_no_file_holds_nobody_and_goes() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("app");
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        // SAFETY: a path that lives across the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        assert_eq!(take_last_error(&file, 7), None);
+        assert!(!file.exists());
+        let other = directory.path().join("other");
+        std::fs::write(&other, "7\nelsewhere").unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        assert_eq!(take_last_error(&file, 7), None);
+        assert!(!file.exists() && other.exists());
     }
 
     #[test]
