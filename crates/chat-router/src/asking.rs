@@ -140,11 +140,11 @@ impl Router {
         if !self.has(agent.provider.as_str(), Capability::NativeInteraction)
             && (agent.question_pending || self.screen_held.contains(&agent.conversation_key))
         {
-            let (question, unread) = self.dialog_question(agent)?;
+            let (question, call, unread) = self.dialog_question(agent)?;
             return Ok(QuestionState {
                 id: agent.id.clone(),
                 question,
-                call: None,
+                call,
                 images_supported: false,
                 unread,
             });
@@ -177,7 +177,7 @@ impl Router {
             question.validate()?;
             self.dialogs.remove(&agent.conversation_key);
         } else {
-            (state.question, state.unread) = self.dialog_question(agent)?;
+            (state.question, state.call, state.unread) = self.dialog_question(agent)?;
         }
         Ok(state)
     }
@@ -186,12 +186,13 @@ impl Router {
     /// (its harness's own confirmation, an MCP server's form, a panel or
     /// dialog someone opened there), as the question the owner answers here,
     /// in every chat: only one its terminal takes an answer to, and none the
-    /// owner chose to leave open. And whether the terminal could not be read:
+    /// owner chose to leave open. With it the key of the call that asks it, where
+    /// that is known. And whether the terminal could not be read:
     /// the question is then the one it last showed, which may still be open.
     fn dialog_question(
         &mut self,
         agent: &Agent,
-    ) -> Result<(Option<vendetta_protocol::Question>, bool)> {
+    ) -> Result<(Option<vendetta_protocol::Question>, Option<String>, bool)> {
         let key = &agent.conversation_key;
         let screen = self.screen_held.contains(key);
         // A question its bridge asks is the bridge's to show.
@@ -200,7 +201,7 @@ impl Router {
         if (agent.state != AgentState::Input && !screen) || native {
             self.dialogs.remove(key);
             self.uncarded.remove(key);
-            return Ok((None, false));
+            return Ok((None, None, false));
         }
         self.terminal_read
             .insert(key.clone(), std::time::Instant::now());
@@ -211,7 +212,7 @@ impl Router {
         ensure!(read["id"] == agent.id, "Dialog target changed");
         if read["unread"] == true {
             let last = self.dialogs.get(key).map(asked_as).transpose()?;
-            return Ok((last, true));
+            return Ok((last, None, true));
         }
         let dialog =
             serde_json::from_value::<Option<vendetta_protocol::Dialog>>(read["dialog"].clone())
@@ -238,11 +239,12 @@ impl Router {
             .filter(|dialog| self.left_dialogs.get(key) != Some(&dialog.id) && !dialog.is_panel())
         else {
             self.dialogs.remove(key);
-            return Ok((None, false));
+            return Ok((None, None, false));
         };
         let question = asked_as(&dialog)?;
         self.dialogs.insert(key.clone(), dialog);
-        Ok((Some(question), false))
+        let call = read["call"].as_str().map(str::to_owned);
+        Ok((Some(question), call, false))
     }
 
     pub(super) fn clear_question_menus(&mut self, index: usize) -> Result<bool> {

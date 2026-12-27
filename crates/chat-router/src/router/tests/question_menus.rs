@@ -1837,10 +1837,18 @@ fn a_question_codex_asks_in_its_terminal_is_a_card_and_messages_wait_for_its_ans
     }
     router.tick().unwrap();
     assert!(cards(&harness).is_empty() && !bridgeless(&harness));
-    harness.lock().dialog = Some(screen_dialog(&"e".repeat(32)));
+    {
+        let mut h = harness.lock();
+        h.dialog = Some(screen_dialog(&"e".repeat(32)));
+        h.question_call = Some("kcall".into());
+    }
     router.tick().unwrap();
     router.tick().unwrap();
     assert_eq!(cards(&harness).len(), 1);
+    // By it the apps know the card's row in the message log.
+    let sent = harness.lock().sent.clone();
+    let card = sent.iter().find(|sent| sent.get("question").is_some());
+    assert_eq!(card.unwrap()["call"], "kcall");
     let mut message = rich_update(1, destination.clone());
     message.text = Some("sent while it asks".into());
     harness.lock().rich_updates.push(message);

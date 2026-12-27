@@ -1358,3 +1358,126 @@ fn no_saved_message_is_a_difference_while_it_waits_or_after() {
     assert_eq!(desk.apps().len(), 4);
     same(&mut keeper, "they were read");
 }
+
+/// Codex, whose own record keeps the name a message was given under.
+struct Named {
+    desk: Desk,
+    codex: Served,
+    key: Key,
+}
+
+impl Named {
+    fn new(name: &str) -> Self {
+        Self {
+            desk: Desk::new(name),
+            codex: Served::unguarded(&vendetta_harness_codex::Codex),
+            key: ("codex".into(), SESSION.into()),
+        }
+    }
+
+    fn keeper(&self) -> Keeper {
+        let mut keeper = self.desk.giving();
+        let target = keeper.targets.pop_first().unwrap().1;
+        keeper.targets.insert(self.key.clone(), target);
+        keeper.asks = |_, _| None;
+        keeper
+    }
+
+    fn agent(runs: bool) -> (Agent, String) {
+        let (agent, start) = agent(runs);
+        let agent = crate::agents::prompts::session_agent("codex", agent.pid, SESSION).unwrap();
+        (agent, start)
+    }
+
+    fn header(&self) -> Value {
+        json!({"type": "session_meta", "payload": {
+            "id": SESSION, "cwd": self.desk.folder.path(), "source": "cli"}})
+    }
+
+    fn prompt(text: &str, name: Option<&str>) -> Value {
+        let mut item = json!({"type": "UserMessage", "content": [{"type": "text", "text": text}]});
+        if let Some(name) = name {
+            item["client_id"] = name.into();
+        }
+        json!({"type": "event_msg", "timestamp": chrono::Utc::now().to_rfc3339(),
+            "payload": {"type": "item_completed", "item": item}})
+    }
+
+    fn read(&self, keeper: &mut Keeper) {
+        while keeper.read_on(&self.codex, &self.key).unwrap() {}
+    }
+
+    /// Each message's name and state, in order.
+    fn messages(&self, keeper: &Keeper) -> Vec<(Option<String>, State)> {
+        let page = keeper.log().page(&keeper.chats[&self.key].id, None, 1000);
+        let page = page.unwrap();
+        let rows = page.rows.into_iter().chain(page.waiting);
+        let rows = rows.filter(|row| row.kind == Kind::Message);
+        rows.map(|row| (row.request, row.state.unwrap())).collect()
+    }
+}
+
+#[test]
+fn equal_messages_are_the_ones_their_records_name_also_for_the_worker_after() {
+    let named = Named::new("log-named");
+    let _entered = named.desk.instance.enter();
+    let mut keeper = named.keeper();
+    let (codex, start) = Named::agent(true);
+    let ids: Vec<String> = (0..3)
+        .map(|_| {
+            let mut send = Sending::default();
+            let name = send.name(&codex, "same").unwrap();
+            send.note(&codex, &start, "same", name).unwrap()
+        })
+        .collect();
+    // The second was taken first, beside one typed there in the same words.
+    named.desk.write(&[
+        named.header(),
+        Named::prompt("same", Some(&ids[1])),
+        Named::prompt("same", Some(&ids[0])),
+    ]);
+    named.read(&mut keeper);
+    let read = |id: &str| (Some(id.to_owned()), State::Read);
+    let given = (Some(ids[2].clone()), State::Given);
+    let all = named.messages(&keeper);
+    assert_eq!(all, [read(&ids[1]), read(&ids[0]), given]);
+    drop(keeper);
+    let mut keeper = named.keeper();
+    named.desk.write(&[
+        Named::prompt("same", Some(&ids[2])),
+        Named::prompt("same", Some("another client's")),
+    ]);
+    named.read(&mut keeper);
+    let all = named.messages(&keeper);
+    let another = (None, State::Read);
+    assert_eq!(all, [read(&ids[1]), read(&ids[0]), read(&ids[2]), another]);
+}
+
+/// Read before it is noted, a record would become a row beside the message's own.
+#[test]
+fn a_record_waits_while_its_message_is_still_on_its_way() {
+    let named = Named::new("log-named-going");
+    let _entered = named.desk.instance.enter();
+    let mut keeper = named.keeper();
+    let (codex, start) = Named::agent(true);
+    let mut send = Sending::default();
+    let name = send.name(&codex, "words").unwrap();
+    let id = name.id.clone();
+    named
+        .desk
+        .write(&[named.header(), Named::prompt("words", Some(&id))]);
+    named.read(&mut keeper);
+    assert!(!keeper.chats.contains_key(&named.key));
+    send.note(&codex, &start, "words", name).unwrap();
+    named.read(&mut keeper);
+    let read = (Some(id), State::Read);
+    assert_eq!(named.messages(&keeper), [read.clone()]);
+    // One its harness left to be typed was never noted: its record's row is all there is of it.
+    let mut typed = Sending::default();
+    drop(typed.name(&codex, "typed").unwrap());
+    drop(typed);
+    named.desk.write(&[Named::prompt("typed", None)]);
+    named.read(&mut keeper);
+    let typed = (None, State::Read);
+    assert_eq!(named.messages(&keeper), [read, typed]);
+}

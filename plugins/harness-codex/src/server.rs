@@ -196,6 +196,7 @@ pub(crate) fn prompt(prompt: &SharedPrompt) -> Result<Took> {
         params: json!({"input": [{"type": "text", "text": prompt.text}]}),
         between_turns: false,
     });
+    let is_message = its.method == "turn/start";
     // It would end the one that runs, which its terminal never does.
     if its.between_turns {
         match asked.runs(&prompt.session_id) {
@@ -209,6 +210,9 @@ pub(crate) fn prompt(prompt: &SharedPrompt) -> Result<Took> {
     }
     let mut params = its.params;
     params["threadId"] = json!(prompt.session_id);
+    if let Some(name) = prompt.name.as_ref().filter(|_| is_message) {
+        params["clientUserMessageId"] = json!(name);
+    }
     // Lost once it is written, the server may have taken it.
     let answer = asked
         .answer(its.method, params)

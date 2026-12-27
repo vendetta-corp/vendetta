@@ -804,6 +804,248 @@ both! {
     assert_eq!((named.collect::<Vec<_>>(), rows.len()), (rows, 3));
 }
 
+    // A made-up chat with every form a rollout of Codex 0.180 says something in.
+    fn the_log_has_each_thing_said_once_and_in_order() {
+        use vendetta_harness::{testing::log_of, wire::{Asks, DecidedBy, LogSaid, Noted}};
+        let dir = tempdir();
+        let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(codex, "{}", codex_header("codex-log", dir.path())).unwrap();
+        let picture = "data:image/png;base64,cGljdHVyZQ==";
+        let event = |payload: Value| json!({"type":"event_msg","payload":payload});
+        let item = |payload: Value| json!({"type":"response_item","payload":payload});
+        let user = |content: Value| item(json!({"type":"message","role":"user","content":content}));
+        let input = |text: &str| json!({"type":"input_text","text":text});
+        let prompt = |name: Option<&str>, content: Value| {
+            let mut said = json!({"type":"UserMessage","id":"item","content":content});
+            if let Some(name) = name {
+                said["client_id"] = name.into();
+            }
+            event(json!({"type":"item_completed","item":said}))
+        };
+        let text = |text: &str| json!([{"type":"text","text":text,"text_elements":[]}]);
+        let reply = |id: &str, text: &str| {
+            let content = json!([{"type":"output_text","text":text}]);
+            [
+                event(json!({"type":"item_completed","item":{"type":"AgentMessage","id":id,"content":content}})),
+                item(json!({"type":"message","id":id,"role":"assistant","phase":"final_answer","content":content})),
+            ]
+        };
+        let call = |id: &str, name: &str, arguments: Value| {
+            item(json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments.to_string()}))
+        };
+        let output = |id: &str, output: Value| {
+            item(json!({"type":"function_call_output","call_id":id,"output":output}))
+        };
+        let question = json!({"questions":[{"id":"way","header":"Way","question":"Which way?","options":[
+            {"label":"Left","description":"by the river"},{"label":"Right","description":""}]}]});
+        let refused = "exec_command failed: CreateProcess { message: \"Rejected(\\\"rejected by user\\\")\" }";
+        let rejected_words = "Chunk ID: 1\nOutput:\nRejected(\"rejected by user\")";
+        let mut records = vec![
+            user(json!([input("<environment_context>\n</environment_context>")])),
+            event(json!({"type":"task_started","turn_id":"one"})),
+            user(json!([input("same")])),
+            prompt(Some("first"), text("same")),
+        ];
+        records.extend(reply("msg-1", "Done"));
+        records.extend([
+            user(json!([input("same")])),
+            prompt(Some("second"), text("same")),
+            user(json!([input("same")])),
+            prompt(None, text("same")),
+            // One given as it is, and one of the owner's computer, which its event names by a path.
+            user(json!([input("look"), {"type":"input_image","image_url":picture},
+                {"type":"input_image","image_url":picture}])),
+            prompt(None, json!([{"type":"text","text":"look"}, {"type":"image","image_url":picture},
+                {"type":"local_image","path":"/etc/hosts"}])),
+            user(json!([{"type":"input_image","image_url":picture}])),
+            event(json!({"type":"user_message","message":"","images":[picture],"local_images":[]})),
+            // The record before is not its own: no picture is better than another's.
+            event(json!({"type":"user_message","message":"lost","images":[],"local_images":["/a.png"]})),
+            call("ask", "request_user_input", question),
+            output("ask", json!("{\"answers\":{\"way\":{\"answers\":[\"Left\"]}}}")),
+            call("unanswered", "request_user_input", json!({"questions":[]})),
+            output("unanswered", json!("cancelled")),
+            call("no", "exec_command", json!({"cmd":"touch made"})),
+            output("no", json!([{"type":"input_text","text":refused}])),
+            call("yes", "exec_command", json!({"cmd":"cat log"})),
+            output("yes", json!(rejected_words)),
+            user(json!([input("<user_shell_command>\n<command>\necho hi\n</command>\n<result>\nhi\n</result>\n</user_shell_command>")])),
+            json!({"type":"compacted","payload":{"message":"what was said"}}),
+            event(json!({"type":"context_compacted"})),
+            event(json!({"type":"turn_aborted","reason":"interrupted"})),
+        ]);
+        records.extend(reply("msg-2", "After"));
+        for record in &records {
+            writeln!(codex, "{record}").unwrap();
+        }
+        let log = log_of(&crate::Codex, "codex-log", codex.path()).unwrap();
+        let said = log.records.iter().map(|record| match &record.said {
+            LogSaid::Prompt { text, images, command, name, .. } => format!(
+                "{} {text} {}{}",
+                if *command { "command" } else { "prompt" },
+                images.len(),
+                name.as_ref().map(|name| format!(" {name}")).unwrap_or_default(),
+            ),
+            LogSaid::Reply { text, .. } => format!("reply {} {text}", record.source),
+            LogSaid::Call { asks: Some(Asks::Question), asked, .. } => {
+                format!("question {} {}", record.source, asked.as_deref().unwrap_or("-"))
+            }
+            LogSaid::Call { .. } => format!("call {}", record.source),
+            LogSaid::Result { call, failed, answer, decided } => format!(
+                "end {call} {failed} {} {}",
+                answer.as_deref().unwrap_or("-"),
+                match decided {
+                    Some(decided) => {
+                        assert_eq!((decided.allowed, decided.by), (false, DecidedBy::Owner));
+                        "declined"
+                    }
+                    None => "-",
+                }
+            ),
+            LogSaid::Notice { what, .. } => match what {
+                Noted::Woken => "woken".into(),
+                Noted::Interrupted => "interrupted".into(),
+                what => panic!("{what:?}"),
+            },
+            LogSaid::Thinking { .. } => "thinking".into(),
+        });
+        assert_eq!(said.collect::<Vec<_>>(), [
+            "woken",
+            "prompt same 0 first",
+            "reply msg-1 Done",
+            "prompt same 0 second",
+            "prompt same 0",
+            "prompt look 2",
+            "prompt  1",
+            "prompt lost 0",
+            "question ask **Which way?**\n\n- Left: by the river\n- Right",
+            "end ask false Left -",
+            "question unanswered -",
+            "end unanswered false - -",
+            "call no",
+            "end no true - declined",
+            "call yes",
+            "end yes false - -",
+            "command !echo hi 0",
+            "interrupted",
+            "reply msg-2 After",
+        ]);
+        let sources: Vec<_> = log.records.iter()
+            .filter(|record| !matches!(record.said, LogSaid::Result { .. }))
+            .map(|record| (&record.source, record.part))
+            .collect();
+        let once: std::collections::HashSet<_> = sources.iter().collect();
+        assert_eq!(once.len(), sources.len(), "{sources:?}");
+    }
+
+    fn the_pictures_of_a_prompt_are_found_however_long_the_record_before_it_is() {
+        use vendetta_harness::{testing::log_of, wire::LogSaid};
+        let dir = tempdir();
+        for length in [60_000, 65_536, 700_000] {
+            let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            write!(codex, "{}", codex_header("codex-picture", dir.path())).unwrap();
+            let data = "QUJD".repeat(length / 4);
+            let sent = json!([{"type":"input_image","image_url":format!("data:image/png;base64,{data}")}]);
+            let message = json!({"type":"message","role":"user","content":sent});
+            writeln!(codex, "{}", json!({"type":"response_item","payload":message})).unwrap();
+            let said = json!({"type":"user_message","message":"look","local_images":["/a.png"]});
+            writeln!(codex, "{}", json!({"type":"event_msg","payload":said})).unwrap();
+            let log = log_of(&crate::Codex, "codex-picture", codex.path()).unwrap();
+            let [record] = &log.records[..] else { panic!("{:?}", log.records.len()) };
+            let LogSaid::Prompt { images, .. } = &record.said else { panic!() };
+            assert!(images.len() == 1 && images[0].data == data, "{length}");
+        }
+    }
+
+    fn the_files_of_a_conversation_are_its_rollout_and_its_sub_agents() {
+        use vendetta_harness::wire::SessionRef;
+        let dir = tempdir();
+        let ids: Vec<String> = (0..6).map(|n| format!("01a2b9be-d18d-71a1-bf96-00000000000{n}")).collect();
+        let write = |day: &str, id: &str, parent: Option<&str>| {
+            let folder = dir.path().join("sessions").join(day);
+            fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(format!("rollout-{}T03-40-01-{id}.jsonl", day.replace('/', "-")));
+            let source = match parent {
+                Some(parent) => json!({"subagent":{"thread_spawn":{"parent_thread_id":parent}}}),
+                None => json!("cli"),
+            };
+            let header = json!({"type":"session_meta","payload":{"id":id,"cwd":dir.path(),"source":source}});
+            fs::write(&path, format!("{header}\n")).unwrap();
+            path
+        };
+        let own = write("2026/10/13", &ids[0], None);
+        write("2026/10/13", &ids[1], Some(&ids[0]));
+        write("2026/11/01", &ids[2], Some(&ids[1]));
+        write("2026/11/01", &ids[3], None);
+        write("2026/11/01", &ids[4], Some(&ids[3]));
+        // Begun before it: no sub-agent of its.
+        write("2026/09/30", &ids[5], Some(&ids[0]));
+        let session = SessionRef { session_id: ids[0].clone(), hint: Some(own) };
+        let found = harness().session_files(&session).unwrap().unwrap();
+        let names: Vec<_> = found.files.iter().map(|file| file.name.as_str()).collect();
+        let name = |day: &str, id: &str| {
+            format!("sessions/{day}/rollout-{}T03-40-01-{id}.jsonl", day.replace('/', "-"))
+        };
+        assert_eq!(names, [
+            name("2026/10/13", &ids[0]),
+            name("2026/10/13", &ids[1]),
+            name("2026/11/01", &ids[2]),
+        ]);
+    }
+
+    fn only_what_is_known_to_be_nobodys_words_leaves_a_chat_deleted() {
+        use vendetta_harness::wire::SaidSince;
+        let dir = tempdir();
+        let event = |payload: Value| json!({"type":"event_msg","payload":payload});
+        let item = |payload: Value| json!({"type":"response_item","payload":payload});
+        let user = |text: &str| {
+            item(json!({"type":"message","role":"user","content":[{"type":"input_text","text":text}]}))
+        };
+        let output = |output: Value| {
+            item(json!({"type":"function_call_output","call_id":"c","output":output}))
+        };
+        let told = |record: Value| {
+            let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            write!(codex, "{}", codex_header("codex-quiet", dir.path())).unwrap();
+            let mut record = record;
+            record["timestamp"] = "2026-10-13T17:31:26.830Z".into();
+            writeln!(codex, "{record}").unwrap();
+            let since = SaidSince {
+                session_id: "codex-quiet".into(),
+                path: codex.path().to_owned(),
+                at_ms: 1,
+            };
+            harness().said_since(&since).ok()
+        };
+        for quiet in [
+            event(json!({"type":"token_count"})),
+            event(json!({"type":"task_complete"})),
+            json!({"type":"compacted","payload":{}}),
+            user("<environment_context>\n</environment_context>"),
+            user("# AGENTS.md instructions for /project"),
+            output(json!("Process exited with code 0")),
+            output(json!([{"type":"input_text","text":"text"}])),
+            item(json!({"type":"message","role":"assistant","phase":"final_answer","content":[]})),
+        ] {
+            assert_eq!(told(quiet.clone()), Some(false), "{quiet}");
+        }
+        for said in [
+            event(json!({"type":"user_message","message":"Go on"})),
+            output(json!("{\"answers\":{\"way\":{\"answers\":[\"Left\"]}}}")),
+            user("<user_shell_command>\n<command>\nls\n</command>\n</user_shell_command>"),
+        ] {
+            assert_eq!(told(said.clone()), Some(true), "{said}");
+        }
+        for unknown in [
+            user("Go on"),
+            event(json!({"type":"something_new"})),
+            item(json!({"type":"agent_message","content":[]})),
+            output(json!("{\"answers\":{}}")),
+        ] {
+            assert_eq!(told(unknown.clone()), None, "{unknown}");
+        }
+    }
+
     fn history_carries_readable_thinking_only_when_asked() {
     let dir = tempdir();
     let shown = |entries: &[HistoryEntry]| {

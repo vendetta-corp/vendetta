@@ -107,8 +107,12 @@ pub(super) fn read_agent_dialog(
     } else {
         Open::default()
     };
+    let call = dialog
+        .as_ref()
+        .and_then(|_| control.monitor.asking(agent.pid));
     Ok(serde_json::to_value(AgentDialog {
         id: args.id,
+        call: call.map(str::to_owned),
         dialog,
         unread,
         held,

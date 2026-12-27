@@ -842,9 +842,20 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// The pictures of a prompt's record.
-    fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
+    /// The pictures of a prompt's record. `before` reads the record written right before it, for
+    /// a harness that has them there.
+    fn prompt_images(
+        &self,
+        _value: &Value,
+        _before: &dyn Fn() -> Option<Value>,
+    ) -> Vec<vendetta_protocol::MessageImage> {
         Vec::new()
+    }
+
+    /// The id a prompt's sender gave it under ([`crate::wire::SharedPrompt::name`]), where its
+    /// record keeps that.
+    fn given_name(&self, _value: &Value) -> Option<String> {
+        None
     }
 
     /// What its tool `name` asks the owner, when it does nothing else.

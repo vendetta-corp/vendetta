@@ -489,6 +489,7 @@ impl Host {
             choice_ms: self.choice_ms,
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
+            question_call: None,
             model_moved: None,
             approval_ms,
         };

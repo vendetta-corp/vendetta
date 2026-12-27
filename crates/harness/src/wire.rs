@@ -265,6 +265,9 @@ pub enum LogSaid {
         /// Vendetta's Mod gave it, by the record's mark.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         given: bool,
+        /// The id its sender gave it under, where the harness's record keeps that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Reply {
         text: String,
@@ -562,6 +565,9 @@ pub struct SharedPrompt {
     pub server: Process,
     pub session_id: String,
     pub text: String,
+    /// The id a message goes under, for a harness whose records keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// What became of a [`SharedPrompt`].

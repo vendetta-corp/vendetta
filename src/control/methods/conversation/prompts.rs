@@ -322,7 +322,26 @@ fn send_once(
     let took = match &runs {
         discovery::Runs::Itself => Took::Typed { switches: false },
         discovery::Runs::Shared { server, session_id } => {
-            discovery::prompt(agent.provider.as_str(), server, session_id, &args.text)?
+            // A command or `!` line is no message.
+            let is_message = !args.text.trim_start().starts_with(['/', '!']);
+            let names = vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
+                .names_messages;
+            let name = (is_message && names)
+                .then(|| message.name(&agent, &args.text))
+                .flatten();
+            let id = name.as_ref().map(|name| &*name.id);
+            let took =
+                discovery::prompt(agent.provider.as_str(), server, session_id, &args.text, id);
+            // Noted only once it has it, or may: what is typed instead is stored with no name.
+            let has_it = match &took {
+                Ok(took) => *took == Took::Taken,
+                Err(error) => vendetta_protocol_rt::uncertain(error),
+            };
+            if let Some(name) = name.filter(|_| has_it) {
+                let start = control.agents.get(&args.id).map(|known| &*known.start);
+                message.note(&agent, start.unwrap_or_default(), &args.text, name);
+            }
+            took?
         }
     };
     let switches = match took {

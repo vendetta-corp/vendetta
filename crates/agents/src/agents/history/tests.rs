@@ -1630,6 +1630,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         choice_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };
@@ -1690,6 +1691,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         choice_ms: None,
         turn: None,
         unseen: None,
+        question_call: None,
         model_moved: None,
         approval_ms: None,
     };

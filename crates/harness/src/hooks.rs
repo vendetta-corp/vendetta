@@ -88,6 +88,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         state: status.state,
         activity: Some(status.activity),
         question_pending: Some(status.activity == Activity::Input),
+        question_call: None,
         detail: status.detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
         cwd,
