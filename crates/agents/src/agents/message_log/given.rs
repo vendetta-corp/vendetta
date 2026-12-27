@@ -332,7 +332,7 @@ impl Sending {
     }
 
     /// The harness surely never got what was last given.
-    pub(crate) fn refused(&mut self) {
+    pub fn refused(&mut self) {
         self.refused = true;
     }
 }
@@ -952,9 +952,9 @@ impl Keeper {
                 command: true,
                 ..
             } = &record.said
-                && let Some(at) = commands
-                    .iter()
-                    .position(|open| open.at_ms <= record.ts_ms + clocks && open.text.trim() == text.trim())
+                && let Some(at) = commands.iter().position(|open| {
+                    open.at_ms <= record.ts_ms + clocks && open.text.trim() == text.trim()
+                })
             {
                 tied.push(StoredRow {
                     id: commands.remove(at).name.clone(),

@@ -113,7 +113,9 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     if LINKS.set(links.clone()).is_err() {
         return LINKS.get().cloned().unwrap();
     }
-    vendetta_agents::agents::message_log::sandboxes::ends_by(crate::people::sandboxes::route::saved::has_ended);
+    vendetta_agents::agents::message_log::sandboxes::ends_by(
+        crate::people::sandboxes::route::saved::has_ended,
+    );
     // Linked before plugins start, so a call to every sandbox finds each.
     if let Ok(settings) = links.settings() {
         links.table(&settings);

@@ -55,8 +55,11 @@ pub trait Handle: crate::people::handle::Handle {
     fn sandbox_handles(&self) -> &Handles;
     /// `send_message` for a sandbox's chat whose messages this host saves; none for one that goes
     /// as it always did, unless it was saved before.
-    fn save_for_sandbox(&mut self, chat: Option<saved::Chat>, args: &Value)
-    -> Result<Option<Value>>;
+    fn save_for_sandbox(
+        &mut self,
+        chat: Option<saved::Chat>,
+        args: &Value,
+    ) -> Result<Option<Value>>;
     /// A stop of the chat's agent begins, or, not `begins`, did not end it.
     fn stops_in_sandbox(&mut self, chat: &saved::Chat, begins: bool);
     /// Saves the first message of the conversation a create begins: whether it is saved.

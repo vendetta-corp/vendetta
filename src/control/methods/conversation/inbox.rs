@@ -14,6 +14,7 @@ use vendetta_agents::agents::{
     },
     prompts::{Delivery, withdraw},
 };
+use vendetta_people::people::sandboxes::route::saved as sandboxes;
 use vendetta_protocol::rpc::conversation::{
     Cancelled, EditPrompt, Edited, GivenRow, OriginKind, SendMessage, SendRefusal, Sent,
 };
@@ -179,7 +180,7 @@ fn stands(control: &mut Control, id: &str, message: &Message) -> Sent {
         reason: (message.state == State::Waiting)
             .then(|| {
                 let known = message.reason().or_else(|| holds_up(message));
-                known.or_else(|| asks(control, id))
+                known.or_else(|| asks(control, id, message))
             })
             .flatten()
             .map(SendRefusal::Blocked),
@@ -204,9 +205,14 @@ fn holds_up(message: &Message) -> Option<InputBlockReason> {
 
 /// The approval the agent `id` waits for. It holds up a message behind one not read yet too, though
 /// no try has said so.
-fn asks(control: &mut Control, id: &str) -> Option<InputBlockReason> {
-    let (_, agent) = control.resolve_recent(id).ok()?;
-    (agent.state == super::super::State::Approval).then_some(InputBlockReason::Approval)
+fn asks(control: &mut Control, id: &str, message: &Message) -> Option<InputBlockReason> {
+    let asks = if message.in_sandbox() {
+        matches!(sandboxes::runs(&message.session), sandboxes::Runs::Yes(agent) if agent.asks)
+    } else {
+        let (_, agent) = control.resolve_recent(id).ok()?;
+        agent.state == super::super::State::Approval
+    };
+    asks.then_some(InputBlockReason::Approval)
 }
 
 /// `sent` with the row of `message`, which is saved.
@@ -232,6 +238,94 @@ fn refused(id: &str, reason: InputBlockReason) -> Sent {
 /// which it is asked for again when no answer says whether it went. None for one that is sent
 /// directly, whose fate the log has no part in.
 pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Result<Option<Sent>> {
+    let past = control.archives.get(&args.id).cloned();
+    let saves = match (control.agents.get(&args.id), &past) {
+        (Some(identity), _) => {
+            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+        }
+        (None, Some(entry)) => !entry.session_id.is_empty() && inbox::saves(&entry.provider),
+        (None, None) => false,
+    };
+    let whom = |control: &mut Control, kept: &Kept| match &past {
+        // Only its owner starts an agent by writing to it.
+        Some(_) if !kept.owners => Ok(None),
+        Some(entry) => Ok(Some(Whom {
+            key: (entry.provider.clone(), entry.session_id.clone()),
+            conversation: vendetta_agents::agents::lifecycle::conversation(entry),
+            process: process_key(
+                &entry.boot,
+                &entry.provider,
+                entry.pid,
+                &entry.process_start,
+            ),
+            ended: true,
+        })),
+        None => {
+            let held = control.agents.get(&args.id);
+            let held = held.map(|held| (held.provider.to_string(), held.session_id.clone()));
+            let key = match (control.resolve(&args.id), held) {
+                (Ok((_, agent)), _) => (agent.provider.to_string(), agent.session_id),
+                // It ended since it was listed: to its owner that is a past one.
+                (Err(_), Some(held)) if kept.owners && control.agent_ended(&args.id) => held,
+                (Err(error), _) => return Err(InputBlockReason::from_error(error).into()),
+            };
+            let (conversation, process) = control.identity_keys(&args.id)?;
+            Ok(Some(Whom {
+                key,
+                conversation,
+                process,
+                ended: control.agent_ended(&args.id),
+            }))
+        }
+    };
+    save(control, name, args, (saves, false), whom)
+}
+
+/// [`take`] for an agent in a sandbox of this host's: `chat`, when messages to it are saved here.
+pub(in crate::control::methods) fn take_for_sandbox(
+    control: &mut Control,
+    chat: Option<sandboxes::Chat>,
+    args: &SendMessage,
+) -> Result<Option<Sent>> {
+    let saves = chat.is_some() && args.files.is_empty();
+    let whom = |_: &mut Control, kept: &Kept| {
+        let Some(chat) = chat else {
+            return Ok(None);
+        };
+        let ended =
+            chat.ended || matches!(sandboxes::runs(&chat.conversation), sandboxes::Runs::Ended);
+        if ended && !kept.owners {
+            ensure!(chat.ended, InputBlockReason::Ended);
+            return Ok(None);
+        }
+        Ok(Some(Whom {
+            key: (chat.provider, chat.conversation.clone()),
+            conversation: chat.conversation,
+            process: chat.process,
+            ended,
+        }))
+    };
+    save(control, "send_message", args, (saves, true), whom)
+}
+
+/// Whose message it is to be: the conversation as the log files it and by its key, and the agent
+/// that runs it, or last did.
+struct Whom {
+    key: (String, String),
+    conversation: String,
+    process: String,
+    ended: bool,
+}
+
+/// Saves a message for `whom`, where `saves` says that this is done, and gives it when nothing is
+/// before it. An error that is an [`InputBlockReason`] refuses it.
+fn save(
+    control: &mut Control,
+    name: &str,
+    args: &SendMessage,
+    (saves, in_sandbox): (bool, bool),
+    whom: impl FnOnce(&mut Control, &Kept) -> Result<Option<Whom>>,
+) -> Result<Option<Sent>> {
     ensure!(
         args.request.as_deref().is_none_or(SendMessage::is_request),
         "A request is 1 to 64 letters, digits, \"-\" or \"_\""
@@ -248,16 +342,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     {
         return cancelled(request);
     }
-    let past = control.archives.get(&args.id).cloned();
-    let saves = match (control.agents.get(&args.id), &past) {
-        (Some(identity), _) => {
-            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
-        }
-        (None, Some(entry)) => !entry.session_id.is_empty() && inbox::saves(&entry.provider),
-        // It may be saved from before, under an ID its agent no longer has.
-        (None, None) => args.request.is_some(),
-    };
-    if args.require_idle || control.past_inbox || !saves {
+    // It may be saved from before, under an ID its agent no longer has.
+    if args.require_idle || control.past_inbox || !saves && args.request.is_none() {
         return Ok(None);
     }
     let request = &match &args.request {
@@ -266,6 +352,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     };
     match inbox::find(request) {
         Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
+        Ok(None) if !saves && in_sandbox => return Ok(None),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
         Err(_) if inbox::never_opens() => return Ok(None),
@@ -275,45 +362,26 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         // An earlier try may have saved it, also where the full disk keeps the log closed.
         Err(error) => return Err(error.into()),
     }
-    let (text, mut kept) = match written(control, name, args)? {
+    let (text, mut kept) = match written(control, name, args, in_sandbox)? {
         Ok(written) => written,
         Err(reason) => return Ok(Some(refused(&args.id, reason))),
     };
-    let (key, conversation, process) = match &past {
-        // Only its owner starts an agent by writing to it.
-        Some(_) if !kept.owners => return Ok(None),
-        Some(entry) => {
-            let key = (entry.provider.clone(), entry.session_id.clone());
-            let process = process_key(
-                &entry.boot,
-                &entry.provider,
-                entry.pid,
-                &entry.process_start,
-            );
-            let conversation = vendetta_agents::agents::lifecycle::conversation(entry);
-            (key, conversation, process)
-        }
-        None => {
-            let held = control.agents.get(&args.id);
-            let held = held.map(|held| (held.provider.to_string(), held.session_id.clone()));
-            let (key, (conversation, process)) = match (control.resolve(&args.id), held) {
-                (Ok((_, agent)), _) => {
-                    let key = (agent.provider.to_string(), agent.session_id);
-                    (key, control.identity_keys(&args.id)?)
-                }
-                // It ended since it was listed: to its owner that is a past one.
-                (Err(_), Some(held)) if kept.owners && control.agent_ended(&args.id) => {
-                    (held, control.identity_keys(&args.id)?)
-                }
-                (Err(error), _) => {
-                    return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
-                }
-            };
-            (key, conversation, process)
+    let Whom {
+        key,
+        conversation,
+        process,
+        ended,
+    } = match whom(control, &kept) {
+        Ok(Some(whom)) => whom,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            let reason = error.downcast::<InputBlockReason>()?;
+            return Ok(Some(refused(&args.id, reason)));
         }
     };
     // Sent after its agent ended, or a stop of it began.
-    let ended = control.agent_ended(&args.id) || is_stopping(&process);
+    let ended = ended || is_stopping(&process);
+    let after = process.clone();
     kept.starts = (ended && kept.owners).then_some(Starts {
         after: process,
         times: 0,
@@ -330,7 +398,6 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
     let first = claim.is_some()
-        && past.is_none()
         && !ended
         && message.state == inbox::State::Waiting
         && inbox::unsettled().is_ok_and(|messages| {
@@ -341,10 +408,22 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 .all(|other| other.conversation_key() != conversation || !unread(control, other))
         });
     if first {
-        return Ok(Some(named(
-            give(control, &args.id, &message, false),
-            &message,
-        )));
+        let sent = give(control, &args.id, &message, false);
+        // Its sandbox was first to know that it ends.
+        if in_sandbox
+            && kept.owners
+            && matches!(
+                sent.reason,
+                Some(SendRefusal::Blocked(InputBlockReason::Ended))
+            )
+        {
+            let _ = message.starts(Starts {
+                after,
+                times: 0,
+                at_ms: 0,
+            });
+        }
+        return Ok(Some(named(sent, &message)));
     }
     if ended {
         // Those before it are looked at again, as this one may start their agent.
@@ -359,13 +438,21 @@ fn written(
     control: &mut Control,
     name: &str,
     args: &SendMessage,
+    in_sandbox: bool,
 ) -> Result<std::result::Result<(String, Kept), InputBlockReason>> {
     if let Some(origin) = &args.origin
         && !control.relays_decided_origins()
     {
         claimed_origin(origin)?;
     }
-    let origin = control.prompt_origin(args.origin.clone())?;
+    let origin = match in_sandbox {
+        // Whether it is the owner's own is decided here.
+        true => {
+            let claimed = args.origin.as_ref().map(serde_json::to_value).transpose()?;
+            serde_json::from_value(control.origin_for_sandbox(claimed)?)?
+        }
+        false => control.prompt_origin(args.origin.clone())?,
+    };
     let text = if control.already_written() {
         args.text.clone()
     } else {
@@ -423,13 +510,13 @@ pub(in crate::control::methods) fn refuse_used(
     Ok(())
 }
 
-/// Saves the first message of the conversation `chat` that `provider` is about to begin, under that
-/// id as its request, once: whether it is saved. False where no message to its agents is. `waits`
+/// Saves the first message of the conversation `chat` that `provider` is about to begin, filed as
+/// `session`, under that id as its request, once: whether it is saved. False where no message to its agents is. `waits`
 /// for a chat that starts its agent later; else this call does.
 pub(in crate::control::methods) fn save_first(
     control: &mut Control,
     provider: &str,
-    chat: &str,
+    (chat, session): (&str, &str),
     (text, images, files): (&str, &[vendetta_media::Image], &[String]),
     waits: bool,
 ) -> Result<bool> {
@@ -444,7 +531,7 @@ pub(in crate::control::methods) fn save_first(
     };
     match inbox::find(chat) {
         Ok(Some(message)) => {
-            ensure!(message.session == chat, IN_USE);
+            ensure!(message.session == session, IN_USE);
             return Ok(true);
         }
         // Told of one saved before, whose row is gone.
@@ -467,10 +554,11 @@ pub(in crate::control::methods) fn save_first(
         files,
         ..SendMessage::default()
     };
-    let (text, mut kept) = written(control, "create_agent", &args)??;
+    let in_sandbox = session != chat;
+    let (text, mut kept) = written(control, "create_agent", &args, in_sandbox)??;
     let waits = if waits { STARTS } else { Duration::ZERO };
     kept.starts_by = Some(chrono::Utc::now().timestamp_millis() + waits.as_millis() as i64);
-    let key = (provider.to_owned(), chat.to_owned());
+    let key = (provider.to_owned(), session.to_owned());
     let message = inbox::accept(&key, chat, &text, &kept).map_err(failed)?;
     show(control, &message);
     Ok(true)
@@ -589,6 +677,112 @@ fn for_good(reason: InputBlockReason) -> bool {
     )
 }
 
+/// `deliver_first` of a message saved for a sandbox's agent: how it stands, once that says more than
+/// that it waits, or after `wait`. None for any other.
+pub(in crate::control::methods) fn first_for_sandbox(
+    args: &vendetta_protocol::rpc::launch::DeliverFirst,
+) -> Option<vendetta_protocol::rpc::launch::Delivered> {
+    use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
+    let chat = args.request.as_deref()?;
+    let message = inbox::find(chat).ok().flatten()?;
+    if !message.in_sandbox() {
+        return None;
+    }
+    let end = Instant::now() + Duration::from_millis(args.wait_ms.clamp(1, 15_000));
+    let told = |outcome, reason: Option<&str>, row| Delivered {
+        outcome,
+        reason: reason.map(str::to_owned),
+        conversation_key: Some(message.session.clone()),
+        row,
+    };
+    soon(&message.session);
+    loop {
+        match first(chat) {
+            First::Unknown => {
+                let gone = "It was deleted before it went";
+                return Some(told(FirstOutcome::Refused, Some(gone), None));
+            }
+            First::Not(why) => return Some(told(FirstOutcome::Refused, Some(&why), None)),
+            First::Went(row) => return Some(told(FirstOutcome::Sent, None, Some(row))),
+            First::Given(row) if Instant::now() >= end => {
+                return Some(told(FirstOutcome::Sent, None, Some(row)));
+            }
+            First::Waits if sandboxes::is_gone(&args.agent) => {
+                let gone = "The agent exited before it took input";
+                return Some(told(FirstOutcome::Gone, Some(gone), None));
+            }
+            First::Waits if Instant::now() >= end => {
+                let starts = "The agent has not started yet";
+                return Some(told(FirstOutcome::Waiting, Some(starts), None));
+            }
+            First::Waits | First::Given(_) => {}
+        }
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+    }
+}
+
+/// A try at `message`, whose agent is in a sandbox: what came of it, and whether it was only asked
+/// how one given before stands.
+fn give_to_sandbox(message: &Message, again: bool) -> (Result<Sent>, Went, bool) {
+    let no = |reason: InputBlockReason| (Err(reason.into()), Went::No, again);
+    let line = match sandboxes::runs(&message.session) {
+        sandboxes::Runs::Ended => return no(InputBlockReason::Ended),
+        _ => sandboxes::reach(&message.session),
+    };
+    let Some(line) = line else {
+        return no(InputBlockReason::Unavailable);
+    };
+    let (provider, session) = (&message.harness, &message.session);
+    let Some(agent) =
+        vendetta_agents::agents::prompts::session_agent(provider, line.process.pid, session)
+    else {
+        return no(InputBlockReason::Unavailable);
+    };
+    // One that knows no ids is not asked again: it would run it twice.
+    if again && !line.process.takes_given {
+        let asked = ASKED.lock().unwrap();
+        let lost = matches!(
+            asked.get(&message.request),
+            Some(Asked {
+                now: Now::Unsure(_),
+                ..
+            })
+        );
+        return match lost {
+            true => (Err(anyhow::anyhow!("Nobody can say")), Went::Yes, true),
+            false => (Ok(Sent::submitted("")), Went::Yes, true),
+        };
+    }
+    let mut sending = Sending::kept(message.clone(), again);
+    let id = match sending.give(&agent, &line.process.start, &message.text) {
+        Ok(id) => id,
+        Err(error) => return (Err(error), sending.went(), again),
+    };
+    let mut arguments = json!({
+        "text": message.text,
+        "origin": message.kept.origin,
+        "require_idle": false,
+    });
+    if line.process.takes_given {
+        arguments["given"] = json!(id);
+        arguments["owner_waits"] = json!(owner_waits_behind(message));
+    }
+    let answer = line
+        .send(arguments)
+        .and_then(|sent| Ok(serde_json::from_value::<Sent>(sent)?));
+    match answer {
+        Ok(sent) if sent.rejected => {
+            // Of one it may have from before, only its Mod's own word says that it does not.
+            if again && !sent.asked {
+                return (Ok(sent), Went::No, true);
+            }
+            sending.refused();
+            (Ok(sent), Went::Refused, false)
+        }
+        answer => (answer, Went::Yes, again),
+    }
+}
+
 /// Gives `message` to the agent `id` through the same checks and ways as any message, `again` under
 /// the id it was last given under, and notes what came of it.
 fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent {
@@ -600,6 +794,35 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
         }
         return refused(id, gone);
     }
+    let (sent, went, again) = match message.in_sandbox() {
+        true => give_to_sandbox(message, again),
+        false => give_here(control, id, message, again),
+    };
+    let now = match inbox::find(&message.request) {
+        Ok(Some(now)) => now,
+        // Its row has it as given: asked for again once it can be read.
+        _ => message.clone(),
+    };
+    let sent = sent.map(|sent| Sent {
+        id: id.to_owned(),
+        ..sent
+    });
+    let noted = came_of(control, &now, sent, (went, again));
+    if let Ok(Some(now)) = inbox::find(&message.request) {
+        attached::follow(now.state, &now.kept.files);
+        show(control, &now);
+        return noted.unwrap_or_else(|| stands(control, id, &now));
+    }
+    noted.unwrap_or_else(|| stands(control, id, &now))
+}
+
+/// A try at `message`, whose agent `id` runs here.
+fn give_here(
+    control: &mut Control,
+    id: &str,
+    message: &Message,
+    again: bool,
+) -> (Result<Sent>, Went, bool) {
     let mut sending = Sending::kept(message.clone(), again);
     let arguments = json!({"id": id, "text": message.text, "require_idle": false});
     let before = (
@@ -630,18 +853,7 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     if holds && owner_waits_behind(message) {
         close_shown(control, id);
     }
-    let now = match inbox::find(&message.request) {
-        Ok(Some(now)) => now,
-        // Its row has it as given: asked for again once it can be read.
-        _ => message.clone(),
-    };
-    let noted = came_of(control, &now, sent, (went, again));
-    if let Ok(Some(now)) = inbox::find(&message.request) {
-        attached::follow(now.state, &now.kept.files);
-        show(control, &now);
-        return noted.unwrap_or_else(|| stands(control, id, &now));
-    }
-    noted.unwrap_or_else(|| stands(control, id, &now))
+    (sent, went, again)
 }
 
 /// Why a try did not go, where it says.
@@ -842,15 +1054,24 @@ fn pass(
         {
             continue;
         }
+        let gone = message.state == inbox::State::Given && !message.its_process_runs();
+        // Only a sandbox that runs sends the transcript that tells: the next may start it.
+        if gone && message.in_sandbox() {
+            continue;
+        }
         seen.insert(conversation.clone());
         // What became of it with its process is read from its transcript.
-        if message.state == inbox::State::Given && !message.its_process_runs() {
+        if gone {
             continue;
         }
         let due = ASKED
             .lock()
             .unwrap()
             .get(&message.request)
+            // Its harness gave it back.
+            .filter(|asked| {
+                message.state != inbox::State::Waiting || !matches!(asked.now, Now::Has | Now::Runs)
+            })
             .map_or(Duration::ZERO, Asked::rests);
         if !due.is_zero() {
             rests = rests.min(due);
@@ -896,22 +1117,18 @@ fn later(
     let mut control = Control::opened(
         terminals,
         vendetta_agents::agents::handle::Open {
-            local_only: true,
+            // An agent in a sandbox is this worker's too, never another computer's or a person's.
+            local_only: !message.in_sandbox(),
+            without_peers: true,
             scans,
             ..Default::default()
         },
     );
-    let live = match control.live_agent(&claim.0) {
-        // It takes nothing more: what waits is for the next one.
-        Ok(Some((id, _)))
-            if (control.identity_keys(&id)).is_ok_and(|(_, process)| is_stopping(&process)) =>
-        {
-            Ok(None)
-        }
-        live => live,
-    };
+    // One being stopped takes nothing more: what waits is for the next one.
+    let live =
+        running(&mut control, &claim.0).map(|live| live.filter(|live| !is_stopping(&live.process)));
     let id = match live {
-        Ok(Some((id, _))) => id,
+        Ok(Some(live)) => live.id,
         Ok(None) => {
             asked(request, Now::Ended);
             let ends = !again && nothing_starts(&message);
@@ -949,6 +1166,42 @@ fn later(
             &claim.0,
             &format!("A message that waited was not sent: {why}"),
         );
+    }
+}
+
+/// The agent that runs a conversation now, here or in a sandbox.
+struct Live {
+    id: String,
+    pid: u32,
+    /// Its process, by its key.
+    process: String,
+}
+
+/// The agent that runs `conversation`; an error where that is not known.
+fn running(control: &mut Control, conversation: &str) -> Result<Option<Live>> {
+    let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(conversation) else {
+        let Some((id, pid)) = control.live_agent(conversation)? else {
+            return Ok(None);
+        };
+        let process = control.identity_keys(&id).map(|(_, process)| process);
+        return Ok(Some(Live {
+            id,
+            pid,
+            process: process.unwrap_or_default(),
+        }));
+    };
+    match sandboxes::runs(conversation) {
+        sandboxes::Runs::Yes(agent) => Ok(Some(Live {
+            process: vendetta_protocol::sandbox_key(sandbox, &agent.key).unwrap_or_default(),
+            pid: agent.pid,
+            id: control.sandbox_handle(vendetta_people::people::sandboxes::route::Target {
+                sandbox: sandbox.to_owned(),
+                key: agent.key,
+                history: false,
+            }),
+        })),
+        sandboxes::Runs::Ended => Ok(None),
+        sandboxes::Runs::Unknown => anyhow::bail!("Whether its agent runs is not known"),
     }
 }
 
@@ -1016,8 +1269,34 @@ const PAUSE: Duration = Duration::from_secs(3);
 /// How long a Stop holds back what comes after it: a process that outlives that runs on.
 const STOPPING: Duration = Duration::from_secs(15 * 60);
 
+vendetta_instance::instance_local! {
+    /// The processes in sandboxes a Stop was sent to, and when.
+    static STOPS: Mutex<HashMap<String, Instant>> = Mutex::new(HashMap::new());
+}
+
+/// A Stop of the agent of `chat`, in a sandbox, begins, or, not `begins`, did not end it. It takes
+/// back what still waits, as here.
+pub(in crate::control::methods) fn stops_in_sandbox(
+    control: &Control,
+    chat: &sandboxes::Chat,
+    begins: bool,
+) {
+    let mut stops = STOPS.lock().unwrap();
+    if !begins {
+        stops.remove(&chat.process);
+        return;
+    }
+    stops.retain(|_, since| since.elapsed() < STOPPING);
+    stops.insert(chat.process.clone(), Instant::now());
+    drop(stops);
+    stopped(control, &chat.conversation);
+}
+
 /// Whether a Stop of `process` is under way.
 pub(super) fn is_stopping(process: &str) -> bool {
+    if (STOPS.lock().unwrap().get(process)).is_some_and(|since| since.elapsed() < STOPPING) {
+        return true;
+    }
     let since = vendetta_agents::agents::stopping::since(process);
     since.is_some_and(|since| {
         vendetta_protocol::now_ms_i64().saturating_sub(since) < STOPPING.as_millis() as i64
@@ -1077,7 +1356,9 @@ fn start_again(control: &mut Control, conversation: &str) {
     else {
         return;
     };
-    let Ok(listed) = control.call("list_history", json!({"conversation_key": conversation})) else {
+    // Not over other computers: the agent is this worker's own, or its sandbox's.
+    let Ok(listed) = control.call_inner("list_history", json!({"conversation_key": conversation}))
+    else {
         return;
     };
     let entries = listed["entries"].as_array().into_iter().flatten();
@@ -1106,14 +1387,17 @@ fn start_again(control: &mut Control, conversation: &str) {
         Some(entry) => {
             // As its owner, who sent the message.
             let before = control.saved_owners.replace(true);
-            let resumed = control.call("resume_agent", json!({"id": entry["id"]}));
+            let resumed = control.call_inner("resume_agent", json!({"id": entry["id"]}));
             control.saved_owners = before;
-            resumed.map(drop)
+            resumed
         }
         None => Err(anyhow::anyhow!("Its conversation is no longer saved")),
     };
     match resumed {
-        Ok(()) => started_for(control, conversation, last),
+        Ok(receipt) => {
+            let began = receipt["process_key"].as_str().unwrap_or_default();
+            started_for(control, conversation, last, began);
+        }
         Err(error) if last_try => worker_note(
             conversation,
             &format!("The agent could not be started for a message: {error:#}"),
@@ -1124,15 +1408,16 @@ fn start_again(control: &mut Control, conversation: &str) {
 
 /// Follows the start just made for `message` until its agent is listed. A start that surely ended is
 /// over at once. Whose chat was deleted while nothing could be stopped yet is ended and deleted
-/// again, when it is the very process this started.
-fn started_for(control: &mut Control, conversation: &str, message: &Message) {
+/// again, when it is the very process this started: in a sandbox the one its receipt names as
+/// `began`.
+fn started_for(control: &mut Control, conversation: &str, message: &Message, began: &str) {
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
     let since = Instant::now();
     let pause = vendetta_protocol::scaled(Duration::from_millis(300));
     let mut listed = false;
     while since.elapsed() < limit && !crate::control::server::stopping() {
         let last = last_start(&message.harness, &message.session);
-        let (id, pid) = match control.live_agent(conversation) {
+        let live = match running(control, conversation) {
             Ok(Some(live)) => live,
             Ok(None) if listed => return,
             Ok(None) if last.as_ref().is_some_and(|last| last.exited()) => {
@@ -1156,11 +1441,23 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message) {
             return soon(conversation);
         }
         // One started by hand stays.
-        if !last.is_some_and(|last| last.is_process(pid)) {
+        let own = match message.in_sandbox() {
+            true => live.process == began,
+            false => last.is_some_and(|last| last.is_process(live.pid)),
+        };
+        if !own {
             return;
         }
         // Once it takes input: refused before.
-        let closed = control.close_agent(&id, true, Some(conversation));
+        if message.in_sandbox() {
+            let delete = json!({"agent": conversation});
+            match control.call_inner("delete_agent", delete) {
+                Ok(deleted) if deleted["deleted"] == true => return,
+                _ => std::thread::sleep(pause),
+            }
+            continue;
+        }
+        let closed = control.close_agent(&live.id, true, Some(conversation));
         if !closed.is_ok_and(|closed| closed.terminated) {
             std::thread::sleep(pause);
             continue;
@@ -1201,6 +1498,34 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
         };
         let taken_back = match message.state {
             State::Waiting => message.settle(State::Cancelled, None)?,
+            State::Given if message.in_sandbox() => {
+                let Some(given) = &message.attempt else {
+                    return answer(Some("uncertain"));
+                };
+                if !unread(control, &message) {
+                    return answer(Some("read"));
+                }
+                if !message.its_process_runs() {
+                    return answer(Some("gone"));
+                }
+                if !message.cancels()? {
+                    continue;
+                }
+                let asked = sandboxes::cancel(&message.session, given)
+                    .context("Whether the message was withdrawn is unknown")?;
+                match asked.reason.as_deref() {
+                    _ if asked.cancelled => message.settle(State::Cancelled, None)?,
+                    // It took this one back already.
+                    Some("cancelled") => message.settle(State::Cancelled, None)?,
+                    Some("read") => return answer(Some("read")),
+                    // Its worker restarted since: what its Mod says of it is asked for at once.
+                    Some("never" | "dropped") => {
+                        soon(&message.session);
+                        return answer(Some("uncertain"));
+                    }
+                    _ => return answer(Some("delivered")),
+                }
+            }
             State::Given => {
                 let (Some(target), Some(command)) = (message.target(), &message.attempt) else {
                     return answer(Some("uncertain"));
@@ -1364,7 +1689,7 @@ mod tests {
     }
 
     fn save(control: &mut Control, provider: &str, waits: bool) -> Result<bool> {
-        save_first(control, provider, CHAT, ("words", &[], &[]), waits)
+        save_first(control, provider, (CHAT, CHAT), ("words", &[], &[]), waits)
     }
 
     fn stands(request: &str) -> (inbox::State, Option<InputBlockReason>) {
@@ -1413,14 +1738,14 @@ mod tests {
         refuse_used(&mut owner, BRIDGED, CHAT).unwrap();
         agent.sending_as.as_mut().unwrap().conversation_key = Some("agent-1".into());
         let own = "9b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c44";
-        assert!(save_first(&mut agent, BRIDGED, own, ("its own", &[], &[]), true).unwrap());
+        assert!(save_first(&mut agent, BRIDGED, (own, own), ("its own", &[], &[]), true).unwrap());
         refuse_used(&mut agent, BRIDGED, own).unwrap();
         refuse_used(&mut owner, BRIDGED, used).unwrap();
         // Nor is another message's name a chat's id.
         let name = "8b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c33";
         inbox::accept(&key, name, "after", &kept).unwrap();
         let first = ("words", &[][..], &[][..]);
-        assert!(save_first(&mut owner, BRIDGED, name, first, true).is_err());
+        assert!(save_first(&mut owner, BRIDGED, (name, name), first, true).is_err());
     }
 
     #[test]

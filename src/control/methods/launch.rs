@@ -789,7 +789,7 @@ fn save_first(
     let files = args.save_first.as_ref().map(|first| first.files.as_slice());
     let first = (words, images, files.unwrap_or_default());
     let waits = args.check_only || args.defer_prompt;
-    super::conversation::inbox::save_first(control, provider, chat, first, waits)
+    super::conversation::inbox::save_first(control, provider, (chat, chat), first, waits)
 }
 
 /// [`save_first`] for a checked launch whose checkout is still to be cloned here: the key of the

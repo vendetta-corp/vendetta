@@ -221,6 +221,12 @@ pub(in crate::people::sandboxes) fn has_ended(key: &str, pid: u32, start: &str) 
     }
 }
 
+/// Whether the agent `key` names by its process, this host's key of a sandbox's, surely ended.
+pub fn is_gone(key: &str) -> bool {
+    let process = sandbox_identity(key).and_then(|(_, inner)| process_identity(inner));
+    process.is_some_and(|(_, _, pid, start)| has_ended(key, pid, start))
+}
+
 /// A connection to the agent of a conversation, with its handle there.
 pub struct Line {
     lease: Lease,
@@ -259,7 +265,8 @@ impl Line {
 /// Asks the sandbox of the conversation `key` to take back the message given under `given`.
 pub fn cancel(key: &str, given: &str) -> Result<Cancelled> {
     let (name, _) = sandbox_identity(key).context("Not a sandbox's conversation")?;
-    let link = super::link(&links().context("No sandbox is linked")?, name)?;
+    let links = links().context("No sandbox is linked")?;
+    let link = super::link(&links, name)?;
     let answer = link.call("cancel_prompt", json!({"prompt": given}), CALL)?;
     Ok(serde_json::from_value(answer)?)
 }
