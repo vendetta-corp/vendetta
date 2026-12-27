@@ -12,7 +12,8 @@ use std::{
 /// How much room the log leaves, in bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Room {
-    /// With less than this free, no new message is accepted.
+    /// With less than this free, no new message is accepted; with less than twice this, no harness's
+    /// own file, so that the last room is the messages'.
     pub accept: u64,
     /// Set aside in a file of its own, and given up when a delete or an open finds the disk full.
     pub delete: u64,
@@ -48,6 +49,14 @@ impl Disk {
     /// Whether a new message may still come in.
     pub fn accepts(&self) -> Result<()> {
         if self.free()? < self.room.accept {
+            return Err(Error::DiskFull);
+        }
+        Ok(())
+    }
+
+    /// Whether a harness's own files may still come in.
+    pub fn accepts_files(&self) -> Result<()> {
+        if self.free()? < self.room.accept.saturating_mul(2) {
             return Err(Error::DiskFull);
         }
         Ok(())
@@ -177,10 +186,11 @@ impl Watch {
     }
 }
 
-/// Low is under 20 GB or a tenth of the disk, whichever is less; it is over once a quarter more
+/// Low is under 20 GB or a tenth of the disk, whichever is less, but not less than where session
+/// files are turned away; it is over once a quarter more
 /// than that is free, so that a disk at the edge is not told of again and again.
 fn fill(free: u64, all: u64, full: u64, known: Fill) -> Fill {
-    let low = (all / 10).min(20_000_000_000);
+    let low = (all / 10).min(20_000_000_000).max(full.saturating_mul(2));
     let past = |edge: u64, fill: Fill| {
         free < if known >= fill {
             edge.saturating_add(edge / 4)
@@ -222,4 +232,5 @@ fn a_disk_is_told_of_once_at_each_step() {
     assert_eq!(after(3, Fill::Full), Fill::Low);
     // A small disk is low later.
     assert_eq!(fill(5 * GB, 40 * GB, 2 * GB, Fill::Fine), Fill::Fine);
+    assert_eq!(fill(4 * GB - 1, 20 * GB, 2 * GB, Fill::Fine), Fill::Low);
 }
