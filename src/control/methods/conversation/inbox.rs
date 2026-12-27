@@ -158,10 +158,24 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
         prompt: Some(message.request.clone()),
         delivery,
         reason: (message.state == State::Waiting)
-            .then(|| message.reason().map(SendRefusal::Blocked))
-            .flatten(),
+            .then(|| message.reason().or_else(|| holds_up(message)))
+            .flatten()
+            .map(SendRefusal::Blocked),
         ..Sent::submitted(id)
     }
+}
+
+/// Why the message waits that `message`, not tried yet, is behind.
+fn holds_up(message: &Message) -> Option<InputBlockReason> {
+    let messages = inbox::unsettled().ok()?;
+    messages
+        .iter()
+        .take_while(|other| other.request != message.request)
+        .find(|other| {
+            other.state == inbox::State::Waiting
+                && other.conversation_key() == message.conversation_key()
+        })?
+        .reason()
 }
 
 /// `sent` with the row of `message`, which is saved.
@@ -229,8 +243,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     if let Some(quit) = declared_quit(control, &args.id, &text)? {
         return Ok(Some(quit));
     }
-    // A Mod refuses these whatever its agent does: kept, one would hold up all behind it.
-    if matches!(text.split_whitespace().next(), Some("/new" | "/clear")) {
+    if never_taken(&text) {
         return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
     }
     if !vendetta_protocol::text_ok(&text, 64 * 1024) {
@@ -278,6 +291,12 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     Ok(Some(named(stands(control, &args.id, &message), &message)))
 }
 
+/// Whether `text` is a command a Mod refuses whatever its agent does: kept, it would hold up all
+/// behind it.
+fn never_taken(text: &str) -> bool {
+    matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
+}
+
 /// Whether no later try can go another way.
 fn for_good(reason: InputBlockReason) -> bool {
     use InputBlockReason::*;
@@ -316,8 +335,14 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     ) = before;
     let went = sending.went();
     drop(sending);
-    // Its panel in the terminal would hold the owner's next message until someone closed it there.
-    if again && message.kept.command && unread(control, message) && owner_waits_behind(message) {
+    // A panel in the terminal, its own or one another's message may not close, would hold the
+    // owner's next message until someone closed it there.
+    let holds = if again {
+        message.kept.command && unread(control, message)
+    } else {
+        !message.kept.owners && why_not(&sent) == Some(InputBlockReason::TerminalPrompt)
+    };
+    if holds && owner_waits_behind(message) {
         close_shown(control, id);
     }
     let now = match inbox::find(&message.request) {
@@ -333,11 +358,23 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     noted.unwrap_or_else(|| stands(control, id, &now))
 }
 
+/// Why a try did not go, where it says.
+fn why_not(sent: &Result<Sent>) -> Option<InputBlockReason> {
+    match sent {
+        Ok(sent) => match &sent.reason {
+            Some(SendRefusal::Blocked(reason)) => Some(*reason),
+            _ => None,
+        },
+        Err(error) => error.downcast_ref().copied(),
+    }
+}
+
 /// Whether another message of the owner's waits for the conversation of `message`.
 fn owner_waits_behind(message: &Message) -> bool {
     inbox::unsettled().is_ok_and(|messages| {
         messages.iter().any(|other| {
             other.request != message.request
+                && other.state == inbox::State::Waiting
                 && other.kept.owners
                 && other.conversation_key() == message.conversation_key()
         })
@@ -364,6 +401,7 @@ fn came_of(
     } else {
         Now::Has
     };
+    let reason = why_not(&sent);
     let error = match sent {
         Ok(sent) if sent.submitted => {
             asked(request, has);
@@ -388,13 +426,6 @@ fn came_of(
         }
         Ok(sent) => Ok(sent),
         Err(error) => Err(error),
-    };
-    let reason = match &error {
-        Ok(sent) => match &sent.reason {
-            Some(SendRefusal::Blocked(reason)) => Some(*reason),
-            _ => None,
-        },
-        Err(error) => error.downcast_ref().copied(),
     };
     let told = reason.unwrap_or(InputBlockReason::NativeInspection);
     let surely_not = match went {
@@ -687,6 +718,7 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
         text.trim_start().starts_with('/') == message.kept.command,
         "A message can't become a command, nor a command a message; cancel it and send another"
     );
+    ensure!(!never_taken(&text), InputBlockReason::NativeInspection);
     match inbox::edit(&args.prompt, &text)? {
         Some(edited) => {
             show(control, &edited);

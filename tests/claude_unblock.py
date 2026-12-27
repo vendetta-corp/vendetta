@@ -4,10 +4,14 @@
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. Each screen is opened by
 typing into Claude's terminal, as a person would, then the owner's message
-arrives through the worker:
+arrives through the worker. A waiting command is not edited into /clear, which
+is refused itself:
 
 - /mcp's panel, which only shows: send_message closes it with Esc, sends the
   message, and names the panel in its receipt (`closed_panel`).
+- /mcp's panel again, found by a schedule's message, which may not close it: it
+  waits, and so does the owner's behind it, whose receipt says why. The owner's
+  has the panel closed, and both go, the schedule's first.
 - /model's picker, a dialog of numbered options: the message is refused
   `terminal_prompt`; read_agent_dialog mirrors its real options, then Cancel
   (Esc) and Leave it; Leave it types nothing; the owner's pick, by its digit,
@@ -196,6 +200,22 @@ def main():
             reached('SENT OVER THE MCP PANEL')
             print('panel: /mcp closed, the message sent')
 
+            # Another sender's message may not close it, but does not hold the owner's behind it.
+            open_screen('/mcp', 'MCP servers')
+            held = control.call('send_message', {'id': claude()['id'], 'text': 'A SCHEDULE AT THE PANEL',
+                                                 'origin': {'kind': 'schedule', 'name': 'owned'}})
+            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
+            assert 'MCP servers' in screen(), f'A schedule closed the panel:\n{screen()}'
+            behind = send('THE OWNER BEHIND THE SCHEDULE')
+            assert behind.get('delivery') == 'waiting' and behind.get('reason') == 'terminal_prompt', behind
+            reached('A SCHEDULE AT THE PANEL')
+            reached('THE OWNER BEHIND THE SCHEDULE')
+            first = next(r for r in requests if 'A SCHEDULE AT THE PANEL' in r)
+            last = next(r for r in requests if 'THE OWNER BEHIND THE SCHEDULE' in r)
+            assert requests.index(first) <= requests.index(last), 'The owner\'s overtook the schedule\'s'
+            assert 'MCP servers' not in screen(), screen()
+            print('behind another: /mcp closed for the owner\'s message behind a schedule\'s, both sent in order')
+
             # A dialog of numbered options: mirrored, the message held for its answer.
             open_screen('/model', 'Select model')
             held = send('SENT AFTER THE PICK')
@@ -226,6 +246,18 @@ def main():
             open_screen('/resume', 'Resume session')
             held = send('SENT AFTER THE DISMISS')
             assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
+            command = send('/compact')
+            assert command.get('delivery') == 'waiting', command
+            cleared = send('/clear')
+            assert cleared.get('rejected') is True and cleared.get('reason') == 'native_inspection', cleared
+            try:
+                edited = control.call('edit_prompt', {'prompt': command['prompt'], 'text': '/clear'})
+            except Exception as error:
+                assert 'native_inspection' in str(error) or 'could not take it' in str(error), error
+            else:
+                raise AssertionError(f'/compact became /clear: {edited}')
+            taken = control.call('cancel_prompt', {'prompt': command['prompt']})
+            assert taken.get('cancelled') is True, taken
             shown = wait(dialog, lambda: f'No dialog read:\n{screen()}')
             assert [o['label'] for o in shown['options']] == ['Dismiss (Esc)', 'Leave it'], shown
             assert 'Resume session' in shown['question'], shown
