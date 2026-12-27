@@ -8,10 +8,12 @@
 //! from one place on. A chat's rows are as of a place of their own (`at`): a chat opened late, or
 //! left out of the changes while it was closed, is read again rather than patched.
 
+use crate::live_log::{self, Composed, Memory, Source};
+use crate::models::Message;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vendetta_app_wire::{
-    LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
+    ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
 };
 
 /// The most chats whose rows one `changes` brings.
@@ -89,6 +91,9 @@ struct Computer {
     /// There may be changes after `at`.
     #[serde(skip)]
     news: bool,
+    /// They were read since the connection opened.
+    #[serde(skip)]
+    answered: bool,
     /// The log asked has not come as far as this.
     #[serde(skip)]
     behind: bool,
@@ -249,6 +254,11 @@ struct Held {
     /// It is not in the log, or was deleted.
     #[serde(skip)]
     gone: bool,
+    #[serde(skip)]
+    live: Memory,
+    /// Another one each time the rows that are shown change; 0 for none yet.
+    #[serde(skip)]
+    stamp: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -270,6 +280,7 @@ fn oldest(rows: &BTreeMap<u64, LogRow>) -> Option<u64> {
 impl Held {
     /// Lets go of all but the newest rows, which can be read again.
     fn trim(&mut self) {
+        self.stamp = live_log::stamp();
         let shown = self.before.as_mut();
         let shown = shown.map(|before| (&mut before.rows, &mut before.more));
         for (rows, more) in shown.into_iter().chain([(&mut self.rows, &mut self.more)]) {
@@ -285,6 +296,11 @@ impl Held {
 
     fn oldest(&self) -> Option<u64> {
         oldest(&self.rows)
+    }
+
+    /// The rows that are shown.
+    fn shown(&self) -> &BTreeMap<u64, LogRow> {
+        self.before.as_ref().map_or(&self.rows, |of| &of.rows)
     }
 
     /// The places here that do not follow each other: a log has no holes.
@@ -312,6 +328,7 @@ impl Held {
 
     /// Shows the rows read again once they reach as far up as those before did, all at once.
     fn swap(&mut self) {
+        self.stamp = live_log::stamp();
         let newest = |rows: &BTreeMap<_, LogRow>| rows.values().filter_map(|row| row.n).max();
         let was = self.before.as_ref().and_then(|before| newest(&before.rows));
         let missed = newest(&self.rows)
@@ -332,6 +349,7 @@ impl Held {
         if known.is_some_and(|known| known.rev > row.rev) {
             return;
         }
+        self.stamp = live_log::stamp();
         // One of a page not read yet comes with that.
         if self.more && row.n.is_some_and(|n| from.is_none_or(|from| n < from)) {
             self.rows.remove(&row.key);
@@ -475,6 +493,7 @@ impl LogBook {
             computer.unlisted();
             computer.news = true;
             computer.more = false;
+            computer.answered = false;
             // This server may have what the one before lacked.
             for held in computer
                 .held
@@ -1010,6 +1029,11 @@ impl LogBook {
             self.listed = false;
             return changed;
         }
+        if !std::mem::replace(&mut computer.answered, true) {
+            // What waits in them for its row is given its time from here on, also with nothing new.
+            let open = computer.held.iter().filter(|(_, held)| held.open);
+            (changed.chats).extend(open.map(|(chat, _)| (worker.into(), chat.clone())));
+        }
         let Some(at) = answer.at else {
             return changed;
         };
@@ -1132,6 +1156,8 @@ impl LogBook {
                 jumped: held.jumped,
                 jumps: held.jumps,
                 before: before.or_else(|| (!here.rows.is_empty()).then_some(here)),
+                live: std::mem::take(&mut held.live),
+                stamp: live_log::stamp(),
                 ..Default::default()
             };
         }
@@ -1201,10 +1227,48 @@ impl LogBook {
     pub fn rows(&self, worker: &str, chat: &str) -> Vec<&LogRow> {
         let held = self.computers.get(worker);
         let held = held.and_then(|computer| computer.held.get(chat));
-        let rows = held.map(|held| held.before.as_ref().map_or(&held.rows, |of| &of.rows));
+        let rows = held.map(Held::shown);
         let mut rows: Vec<_> = rows.into_iter().flat_map(BTreeMap::values).collect();
         rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         rows
+    }
+
+    /// Draws an app's chat `topic`, which the log has as `log`: its rows, and of its `live` messages
+    /// what is no row yet. `drawn` is what this made of the chat the last time.
+    pub fn live(
+        &mut self,
+        log: &ChatInLog,
+        topic: &str,
+        live: &[Message],
+        running: bool,
+        now_ms: i64,
+        drawn: &mut Composed,
+    ) {
+        let held = self.held_mut(&log.worker, &log.chat);
+        let mut memory = held
+            .map(|held| std::mem::take(&mut held.live))
+            .unwrap_or_default();
+        let computer = self.computers.get(&log.worker);
+        let held = computer.and_then(|computer| computer.held.get(&log.chat));
+        let none = BTreeMap::new();
+        live_log::compose(
+            &mut memory,
+            drawn,
+            &Source {
+                log,
+                topic,
+                rows: held.map_or(&none, Held::shown),
+                stamp: held.map_or(0, |held| held.stamp),
+                stand: &self.stand(&log.worker, &log.chat),
+                answered: computer.is_some_and(|computer| computer.answered),
+                live,
+                running,
+                now_ms,
+            },
+        );
+        if let Some(held) = self.held_mut(&log.worker, &log.chat) {
+            held.live = memory;
+        }
     }
 
     /// When a chat's oldest and newest rows here were said.

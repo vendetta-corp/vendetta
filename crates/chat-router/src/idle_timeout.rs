@@ -738,6 +738,7 @@ impl Router {
             self.held_prompts.remove(&key);
         }
         self.release_held_input(&key, sequence);
+        self.disown(sequence);
         self.save()?;
         Ok(true)
     }
@@ -758,6 +759,7 @@ impl Router {
             self.state.spoken.retain(|receipt| {
                 receipt.destination != *destination || receipt.sequence != sequence
             });
+            self.disown(sequence);
             self.save()?;
             return Ok(true);
         }
@@ -779,6 +781,7 @@ impl Router {
             return Ok(false);
         };
         self.release_held_input(&key, sequence);
+        self.disown(sequence);
         self.save()?;
         Ok(true)
     }

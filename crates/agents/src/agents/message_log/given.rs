@@ -6,7 +6,7 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, copier, inbox, session_key, stamp};
+use super::{HashMap, Instant, Keeper, Key, Target, attached, copier, inbox, session_key, stamp};
 use crate::agents::{
     discovery::Agent,
     history,
@@ -568,7 +568,12 @@ impl Keeper {
                 _ => to,
             };
             match log.settle(&chat.id, open.row, to, why) {
-                Ok(_) | Err(Error::Settled(_)) => {}
+                Ok(row) => {
+                    if let Some(kept) = inbox::kept_in(row.data.as_deref()) {
+                        attached::follow(to, &kept.files);
+                    }
+                }
+                Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
         }

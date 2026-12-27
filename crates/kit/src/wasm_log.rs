@@ -9,7 +9,7 @@ fn json<T: serde::Serialize>(value: &T) -> String {
 /// The chats read from the message log (`log::LogBook`).
 #[wasm_bindgen]
 #[derive(Default)]
-pub struct KitLogBook(LogBook);
+pub struct KitLogBook(pub(crate) LogBook);
 
 #[wasm_bindgen]
 impl KitLogBook {
@@ -126,7 +126,7 @@ impl KitLogBook {
         let (list, drawn, lines) = log_view::draw(worker, &rows, &options);
         let lines = json(&lines);
         let starts: Vec<i64> = day_starts.into_iter().map(|start| start as i64).collect();
-        let drawn = rows_json(&list, &starts, &drawn);
+        let drawn = rows_json(&list, &starts, &drawn, &[]);
         format!(r#"{{"drawn":{drawn},"lines":{lines}}}"#)
     }
 
