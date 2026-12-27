@@ -51,13 +51,9 @@ fn joins<'a, 'b>(
         let mut rest = text;
         for (count, (_, send)) in sends[start..].iter().enumerate() {
             if count > 0 {
-                let Some(next) = rest
+                rest = rest
                     .strip_prefix("\n\n")
-                    .or_else(|| rest.strip_prefix('\n'))
-                else {
-                    return None;
-                };
-                rest = next;
+                    .or_else(|| rest.strip_prefix('\n'))?;
             }
             rest = rest.strip_prefix(send)?;
             if rest.is_empty() {
