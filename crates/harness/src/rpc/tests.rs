@@ -140,6 +140,7 @@ impl Harness for Echo {
                     name: "Ask".into(),
                     asks: Some(Asks::Question),
                     input: serde_json::json!({"a": 1}),
+                    line: "⏺ Ask".into(),
                 }),
                 record(LogSaid::Result {
                     call: "c".into(),

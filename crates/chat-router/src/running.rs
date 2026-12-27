@@ -61,7 +61,9 @@ impl Router {
             self.state.topics[index].running = full;
             return Err(error);
         }
-        live.text = live.text[live.shown..].trim_start_matches('\n').to_owned();
+        let rest = live.text[live.shown..].trim_start_matches('\n');
+        let marks = vendetta_protocol::marks_at(&live.text, live.text.len() - rest.len());
+        live.text = format!("{marks}{rest}");
         live.shown = 0;
         live.sent = None;
         live.next_edit = None;

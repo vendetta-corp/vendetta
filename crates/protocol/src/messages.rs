@@ -119,12 +119,29 @@ pub const SOURCE_MARK: char = '\u{FDD2}';
 /// Bytes of a [`Piece::source`] at most.
 pub const MAX_SOURCE_BYTES: usize = 256;
 
+pub fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// What the message log calls the row of a message its sender names `request`, from before it is
+/// given to its agent.
+pub fn given_source(request: &str) -> String {
+    let high = hash_bytes(request.as_bytes());
+    let low = hash_bytes(format!("message {request}").as_bytes()) >> 8;
+    format!("{high:016x}{low:014x}00")
+}
+
 /// Which record of its transcript a response of separated progress text is from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Piece {
     /// Where its words begin in the text, in bytes.
     pub at: usize,
-    /// What the message log calls the row the record becomes.
+    /// What the message log calls the row the record becomes; empty where only the time is known.
     pub source: String,
     /// The record's own time; 0 where it has none.
     #[serde(default)]
@@ -133,14 +150,14 @@ pub struct Piece {
 
 impl Piece {
     fn valid(&self) -> bool {
-        !self.source.is_empty()
+        (!self.source.is_empty() || self.ts_ms > 0)
             && self.source.len() <= MAX_SOURCE_BYTES
             && !self.source.contains(|c: char| {
                 c.is_control() || matches!(c, '\u{2029}' | '\u{FDD0}'..='\u{FDEF}')
             })
     }
 
-    /// The marks that name it, before its words; none for a source that can't be one.
+    /// The marks that name it, before its words; none where it says nothing, or no source.
     pub fn mark(&self) -> String {
         match self.valid() {
             true => format!("{SOURCE_MARK}{}:{}{SOURCE_MARK}", self.ts_ms, self.source),
@@ -207,6 +224,26 @@ pub fn put_pieces(text: &mut String, pieces: &[Piece]) {
             before = piece.at;
         }
     }
+}
+
+/// What stands before the words of `text` from `at` on, where that is within a response: its marks,
+/// else when the last before it was said.
+pub fn marks_at(text: &str, at: usize) -> String {
+    if text[at..].starts_with('\u{2029}') {
+        return String::new();
+    }
+    if let Some(marks) = response_marks(text, at) {
+        return text[marks].to_owned();
+    }
+    let known = text[..at].rsplit('\u{2029}').find_map(|response| {
+        let (_, piece, _) = response_of(response);
+        piece.map(|piece| piece.ts_ms).filter(|ts_ms| *ts_ms > 0)
+    });
+    let time = Piece {
+        ts_ms: known.unwrap_or_default(),
+        ..Piece::default()
+    };
+    time.mark()
 }
 
 /// The marks before the words of the response a cut at `at` falls into: whether it is thinking and
@@ -662,12 +699,24 @@ mod tests {
                 }
             }
         }
-        for bad in [
-            "",
-            "two\nlines",
-            "\u{FDD2}",
-            &"x".repeat(MAX_SOURCE_BYTES + 1),
-        ] {
+        let time = piece("", 5);
+        let marked = format!("{}word", time.mark());
+        assert_eq!(response_of(&marked), (false, Some(time.clone()), "word"));
+        assert_eq!(piece("", 0).mark(), "");
+        // What goes on in another message says what it is part of, or when at the earliest.
+        let text = format!(
+            "\u{2029}{THINKING}{}Thought\u{2029}\n\n⏺ Bash(ls)",
+            first.mark()
+        );
+        let within = text.find("ought").unwrap();
+        assert_eq!(
+            marks_at(&text, within),
+            format!("{THINKING}{}", first.mark())
+        );
+        assert_eq!(marks_at(&text, text.find("Bash").unwrap()), time.mark());
+        assert_eq!(marks_at(&text, 0), "");
+        assert_eq!(marks_at("no marks", 3), "");
+        for bad in ["two\nlines", "\u{FDD2}", &"x".repeat(MAX_SOURCE_BYTES + 1)] {
             assert_eq!(piece(bad, 1).mark(), "");
         }
     }

@@ -11,6 +11,7 @@ use std::{
 
 use super::super::Kit;
 use super::history::{history_prompt, history_response, history_thinking};
+use super::progress::agent_text;
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
@@ -366,12 +367,15 @@ fn said(
         .into_iter()
         .zip(provider.full_calls(value))
     {
+        let input = provider.call_input(input);
+        let line = crate::tool_line(name, &input);
         said.push((
             id,
             LogSaid::Call {
                 name: name.to_owned(),
                 asks: provider.asks(name),
-                input: kept_input(&provider.call_input(input)),
+                input: kept_input(&input),
+                line: agent_text(&line).into_owned(),
             },
         ));
     }

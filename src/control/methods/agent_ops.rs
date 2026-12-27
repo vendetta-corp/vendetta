@@ -814,12 +814,13 @@ impl Control {
     }
 
     /// Sends `images` with the words `text`, as `prompt_lines` writes them
-    /// unless they are already (`as_written`).
+    /// unless they are already (`as_written`). `request` is the message's own id.
     pub(crate) fn send_image(
         &mut self,
         id: &str,
         images: &[vendetta_media::Image],
         text: &str,
+        request: Option<&str>,
     ) -> Result<Value> {
         let receipt = |submitted: bool| {
             serde_json::to_value(vendetta_protocol::rpc::plugins::Receipt {
@@ -850,7 +851,10 @@ impl Control {
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
             let before = std::mem::replace(&mut self.as_written, true);
-            let sent = self.call("send_message", json!({"id": id, "text": prompt}));
+            let sent = self.call(
+                "send_message",
+                json!({"id": id, "text": prompt, "request": request}),
+            );
             self.as_written = before;
             return sent;
         }

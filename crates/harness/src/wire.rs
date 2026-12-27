@@ -263,6 +263,8 @@ pub enum LogSaid {
         asks: Option<Asks>,
         /// A string holds the beginning of one too long to keep.
         input: serde_json::Value,
+        /// The whole line of it a running turn shows, without its key.
+        line: String,
     },
     /// The call named `call` ended.
     Result {

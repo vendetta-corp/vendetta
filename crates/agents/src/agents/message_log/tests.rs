@@ -195,6 +195,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
     assert_eq!(first[2].text, "Bash");
     assert_eq!(tool["failed"], true);
     assert_eq!(tool["input"]["command"], format!("echo {MARK} one"));
+    assert_eq!(tool["line"], format!("⏺ Bash(echo {MARK} one)"));
     let chat = keeper.chats[&key()].clone();
     assert_eq!(chat.title.as_deref(), Some("Title"));
     let read_to = |keeper: &Keeper| {

@@ -113,7 +113,7 @@ fn only_vendettas_prompts_open_with_its_lines_whoever_sends_and_however() {
             ];
         let mut owner = Control::new(world.terminals.clone()).owner(Owner::Always);
         let taker = id_in(&mut owner, &agent);
-        owner.send_image(&taker, &images, &text).unwrap();
+        owner.send_image(&taker, &images, &text, None).unwrap();
         assert_eq!(last(), quoted(&text));
     }
     for text in others() {

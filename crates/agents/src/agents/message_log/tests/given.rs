@@ -290,6 +290,16 @@ fn a_message_tried_again_and_again_is_one_row() {
         assert_eq!(all.len(), 1, "{all:?}");
         assert_eq!(all[0].2, State::Waiting);
     }
+    // Its sender can name the row before any of them, and is told it as it is given.
+    let mut send = sending();
+    assert!(send.row().is_none());
+    give_in(&mut send, &mut keeper, &agent, "words");
+    let row = send.row().unwrap();
+    assert_eq!(row.source, vendetta_protocol::given_source("held-1"));
+    assert_eq!(messages(&keeper)[0].1.as_ref(), Some(&row.source));
+    send.refused();
+    send.waits();
+    drop(send);
     tries.dedup();
     assert_eq!(tries.len(), 20, "each attempt has a fate of its own");
     // Typed there by the owner meanwhile: no try of ours.

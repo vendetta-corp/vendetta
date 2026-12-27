@@ -573,5 +573,10 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     {
         return control.call("send_image", serde_json::to_value(&request)?);
     }
-    control.send_image(&request.id, &images, &request.text)
+    control.send_image(
+        &request.id,
+        &images,
+        &request.text,
+        request.request.as_deref(),
+    )
 }

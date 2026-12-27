@@ -2,6 +2,7 @@
 //! delivering, and editing messages, and polling owner input.
 use super::*;
 use vendetta_chat_router::Capabilities;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 impl App {
     pub(crate) fn connect(
@@ -1227,6 +1228,20 @@ impl Transport for App {
         delivery: Option<wire::Receipt>,
     ) -> Result<bool> {
         self.input_delivery(destination, message_id, delivery)
+    }
+
+    fn input_row(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        row: Option<&GivenRow>,
+    ) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        state.input_row(&topic, message_id, row);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
     }
 
     fn input_cancellable(&mut self, destination: &Destination, message_id: &str) -> Result<bool> {

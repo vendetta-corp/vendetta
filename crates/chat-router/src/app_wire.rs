@@ -366,9 +366,14 @@ pub fn responses(text: &str) -> Responses {
         out.responses.push(part.to_owned());
         let piece = piece.unwrap_or_default();
         out.sources.push(piece.source);
-        out.said.push(piece.ts_ms);
+        // Tool lines alone say no time: at the earliest that of the one before.
+        let before = out.said.last().copied().unwrap_or_default();
+        out.said.push(match piece.ts_ms {
+            0 => before,
+            ts_ms => ts_ms,
+        });
     }
-    if out.sources.iter().all(String::is_empty) {
+    if out.said.iter().all(|said| *said == 0) && out.sources.iter().all(String::is_empty) {
         out.sources.clear();
         out.said.clear();
     }

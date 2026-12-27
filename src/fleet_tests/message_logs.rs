@@ -184,7 +184,8 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
 }
 
-/// A row is there soon after a client read its words, in a chat just begun too, and no look was due.
+/// A row is there soon after a client read its words, in a chat just begun too, and no look was due:
+/// on a Mac 4 to 36 ms after its record was written, and 42 to 175 ms at the coordinator.
 #[test]
 fn what_a_client_reads_is_a_row_at_once_here_and_at_the_coordinator() {
     timers(&[
@@ -211,18 +212,15 @@ fn what_a_client_reads_is_a_row_at_once_here_and_at_the_coordinator() {
         || holds(&log, "said-0").then_some(()),
     );
     copies.same(&a, &id, &["said-0"]);
-    for time in 1..=20 {
+    for time in 1..=3 {
         let text = format!("said-{time}-now");
         a.0.reply(&one, &text);
-        let began = std::time::Instant::now();
         read();
         wait(|| "a row here".into(), || holds(&log, &text).then_some(()));
-        let here = began.elapsed();
         wait(
             || "a row there".into(),
             || copies.holds(&text).then_some(()),
         );
-        eprintln!("MEASURED {here:?} {:?}", began.elapsed());
     }
 }
 

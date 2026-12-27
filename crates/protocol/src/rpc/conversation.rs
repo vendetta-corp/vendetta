@@ -301,6 +301,18 @@ pub struct Sent {
     /// title such as `Settings`), closed with Esc so this could go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_panel: Option<String>,
+    /// Its row in the message log, where that took it before the agent got it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<GivenRow>,
+}
+
+/// The message log's row of a message sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GivenRow {
+    /// The row's `source`: with the send's `request`, `given_source` of that.
+    pub source: String,
+    /// The row's `at_ms`; 0 while not known.
+    pub ts_ms: i64,
 }
 
 /// A running agent's new model, effort, or both, by its handle or

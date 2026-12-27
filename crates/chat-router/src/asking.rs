@@ -1641,6 +1641,7 @@ impl Router {
     ) -> Result<()> {
         let draft = self.questions.get(key);
         let answered = draft.map(|draft| draft.answered(cancel));
+        let call = draft.and_then(|draft| draft.call.clone());
         let summary = if cancel {
             "Question cancelled.".to_owned()
         } else {
@@ -1672,6 +1673,7 @@ impl Router {
             && let (Some(answered), Some(last)) = (answered, parts.last_mut())
         {
             last.payload["answered"] = serde_json::to_value(answered)?;
+            last.payload["call"] = json!(call);
         }
         self.notice_parts(&update.destination, &parts)
     }

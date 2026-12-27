@@ -27,7 +27,7 @@ pub fn open_with(
     let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
         let mut noted = args.clone();
-        if name == "send_message" {
+        if matches!(name, "send_message" | "send_image") {
             let request = noted.as_object_mut().unwrap().remove("request");
             let request = request.map(|request| request.as_str().unwrap().to_owned());
             harness.sent_as.extend(request);

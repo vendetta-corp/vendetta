@@ -15,11 +15,11 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
-    hash_bytes,
     native::StoredRow,
     wire::{LogPart, LogRecord, LogSaid},
 };
 use vendetta_message_log::{Content, Error, Message, Source, State};
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 /// How long a message waits to be on the disk before it goes all the same: the transcript has it.
 const WRITTEN: Duration = Duration::from_millis(250);
@@ -37,7 +37,7 @@ enum Word {
         text: String,
         at_ms: i64,
         send: Weak<()>,
-        written: mpsc::SyncSender<()>,
+        written: mpsc::SyncSender<i64>,
     },
     /// Its harness surely never got it; `waits` when its sender tries again.
     Refused { key: Key, id: String, waits: bool },
@@ -100,9 +100,8 @@ fn next_attempt(id: &str) -> Option<String> {
 /// The first id of the message its sender names `request`: after another worker's tries it is
 /// another attempt of the same.
 fn first_of(request: &str) -> String {
-    let high = hash_bytes(request.as_bytes());
-    let low = hash_bytes(format!("message {request}").as_bytes()) >> 8;
-    format!("{high:016x}{low:014x}{:02x}", std::process::id() as u8)
+    let row = vendetta_protocol::given_source(request);
+    format!("{}{:02x}", &row[..row.len() - 2], std::process::id() as u8)
 }
 
 /// The id a row was last given under, when that is not its first.
@@ -129,6 +128,8 @@ pub struct Sending {
     request: Option<String>,
     /// Its sender tries again.
     waits: bool,
+    /// Its row, where the log took it.
+    row: Option<GivenRow>,
     /// Kept by nobody else: the log sees by it that the send goes on.
     going: Arc<()>,
 }
@@ -144,6 +145,11 @@ impl Sending {
     /// Refused for now: its sender tries it again.
     pub fn waits(&mut self) {
         self.waits = self.request.is_some();
+    }
+
+    /// Its row in the log, once it was given and the log took it.
+    pub fn row(&self) -> Option<&GivenRow> {
+        self.row.as_ref()
     }
 
     /// Notes the message as about to be given to `agent`: the id to give it under, or none where no
@@ -186,7 +192,16 @@ impl Sending {
         }
         self.given = Some((key, id.clone()));
         self.refused = false;
-        let _ = waits.recv_timeout(WRITTEN);
+        let ts_ms = match waits.recv_timeout(WRITTEN) {
+            Ok(at_ms) => Some(at_ms),
+            Err(mpsc::RecvTimeoutError::Timeout) => Some(0),
+            // The log did not take it.
+            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        };
+        self.row = ts_ms.map(|ts_ms| GivenRow {
+            source: message_of(&id),
+            ts_ms,
+        });
         Some(id)
     }
 
@@ -354,7 +369,7 @@ impl Keeper {
                         send,
                         waits: false,
                     });
-                    let _ = written.try_send(());
+                    let _ = written.try_send(row.at_ms);
                 }
                 Word::Refused {
                     key,

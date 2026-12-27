@@ -90,6 +90,56 @@ fn app_owner_text_reaches_the_exact_agent_and_is_acknowledged() {
     assert!(hub.lock().incoming.is_empty());
 }
 
+/// The owner's message names its row in the message log before its agent has it, where the log is
+/// told then, and says no more than the send's answer.
+#[test]
+fn the_owners_message_names_its_row_before_it_is_sent() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().agents[0]["provider"] = json!("claude");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let told = |id: &str| -> Vec<Value> {
+        let state = hub.lock();
+        let events = state.events_after(&state.epoch.clone(), 0).unwrap();
+        events
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "edit" && event["message"]["id"] == id)
+            .map(|event| json!([event["message"]["sources"], event["message"]["said"]]))
+            .collect()
+    };
+    let named = |harness: &Arc<Mutex<Harness>>| {
+        let request = harness.lock().sent_as.last().unwrap().clone();
+        vendetta_protocol::given_source(&request)
+    };
+    // The answer's name need not be guessed from the test's: only its time is new.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true,
+        "row":{"source":"taken","ts_ms":42}}));
+    let taken = app_text(&hub, &topic, "the log has this");
+    router.tick().unwrap();
+    let source = named(&harness);
+    let told_of_it = told(&taken);
+    assert_eq!(told_of_it[0], json!([[source], [0]]), "{told_of_it:?}");
+    assert_eq!(told_of_it.last().unwrap(), &json!([["taken"], [42]]));
+
+    // Its log took nothing: no row will come.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let bare = app_text(&hub, &topic, "the log has not");
+    router.tick().unwrap();
+    let source = named(&harness);
+    assert_eq!(told(&bare)[0], json!([[source], [0]]));
+    assert_eq!(told(&bare).last().unwrap(), &json!([null, null]));
+
+    // A command is no message there, and no other harness tells the log beforehand.
+    let command = app_text(&hub, &topic, "/compact");
+    router.tick().unwrap();
+    assert!(
+        told(&command)
+            .iter()
+            .all(|edit| edit == &json!([null, null]))
+    );
+}
+
 #[test]
 fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
@@ -1556,7 +1606,8 @@ fn what_runs_and_the_reply_name_their_rows_in_the_log() {
     assert_eq!(shown["responses"], json!(words));
     assert_eq!(shown["thinking"], json!([0]));
     assert_eq!(shown["sources"], json!(["a/0", "a/1", "b/0", ""]));
-    assert_eq!(shown["said"], json!([5, 5, 7, 0]));
+    // One of no record was said after the one before it, at the earliest.
+    assert_eq!(shown["said"], json!([5, 5, 7, 7]));
 
     // One too long for a message is cut, and keeps its name.
     let long = format!("\n\n\u{2029}{}", "many words ".repeat(900));
