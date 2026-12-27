@@ -1348,15 +1348,21 @@ fn background(value: &Value) -> Vec<Background<'_>> {
 }
 
 /// What a result says in words alone: a long call to an MCP server that Claude moved to the
-/// background, or refused to make again while it runs there. A command's output or a file's text
-/// may say the same, so results with those don't count.
+/// background, or refused to make again while it runs there, or those its script tool left there.
+/// Claude's own words begin the result, or in a script's a line: elsewhere they are quoted. What a
+/// command printed, a file has or a subagent reports may be the same, and doesn't count.
 fn moved_call(value: &Value) -> Option<Background<'_>> {
-    const SAID: [&str; 2] = [
-        "to the background as task",
-        "running in the background as task",
+    const SAID: [(&str, &str); 2] = [
+        ("MCP tool \"", "to the background as task"),
+        (
+            "This call did not run.",
+            "running in the background as task",
+        ),
     ];
+    const SCRIPT: &str = "MCP calls that moved to the background and keep running:";
     let result = &value["toolUseResult"];
-    if ["stdout", "file", "filenames"]
+    // Every command's has `isImage`.
+    if ["isImage", "file", "filenames", "agentId"]
         .iter()
         .any(|field| !result[*field].is_null())
     {
@@ -1364,24 +1370,32 @@ fn moved_call(value: &Value) -> Option<Background<'_>> {
     }
     let blocks = value["message"]["content"].as_array()?;
     let results = blocks.iter().filter(|block| block["type"] == "tool_result");
-    let texts = results.flat_map(|block| {
+    let mut texts = results.flat_map(|block| {
         let inner = block["content"].as_array().into_iter().flatten();
         inner
             .map(|inner| &inner["text"])
             .chain([&block["content"]])
             .filter_map(Value::as_str)
     });
-    let after = |text: &'_ str| {
-        SAID.iter()
-            .find_map(|said| Some(text.find(said)? + said.len()))
-    };
-    let (text, at) = texts.filter_map(|text| Some((text, after(text)?))).next()?;
-    let id = text[at..].trim_start_matches([' ', '"', '\'', '`']);
-    let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
-    let id = &id[..end.unwrap_or(id.len())];
-    Some(match id {
-        "" => Background::Unknown,
-        id => Background::Started(id),
+    texts.find_map(|text| {
+        let after = SAID.iter().find_map(|(begins, said)| {
+            let (_, after) = text.strip_prefix(begins)?.split_once(said)?;
+            Some(after)
+        });
+        if let Some(after) = after {
+            let id = after.trim_start_matches([' ', '"', '\'', '`']);
+            let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+            return Some(match &id[..end.unwrap_or(id.len())] {
+                "" => Background::Unknown,
+                id => Background::Started(id),
+            });
+        }
+        let left = text.lines().any(|line| {
+            let line = line.strip_prefix("<log>").unwrap_or(line);
+            let line = line.strip_prefix("[stderr] ").unwrap_or(line);
+            line.starts_with(SCRIPT)
+        });
+        left.then_some(Background::Unknown)
     })
 }
 

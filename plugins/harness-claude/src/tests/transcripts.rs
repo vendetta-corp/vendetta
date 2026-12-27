@@ -1894,7 +1894,8 @@ both! {
         };
         let blocks = json!([{"type": "text", "text": "PRIVATE"}]);
         for text in [
-            "PRIVATE after 120s. It was moved to the background as task sub. Reply to that message now",
+            "MCP tool \"PRIVATE\" was moved to the background as task sub. You can keep working",
+            "MCP tool \"PRIVATE\" has run for 120s. It was moved to the background as task sub. Reply to that message now",
             "This call did not run. The same call is still running in the background as task sub.",
         ] {
             for shape in [blocks.clone(), json!("PRIVATE"), json!({"content": blocks})] {
@@ -1904,12 +1905,31 @@ both! {
                 assert!(over(&ended).is_some(), "{text}");
             }
         }
-        let unread = said("It was moved to the background as task . Reply", blocks);
+        let unread = said("MCP tool \"PRIVATE\" was moved to the background as task . Reply", blocks.clone());
         let ended = |cwd: &Path| vec![call(cwd), unread(cwd), done(cwd), ends(cwd), done(cwd)];
         assert_eq!(over(&ended), None);
-        // A command that prints the same words moved nothing.
-        let printed = said("It was moved to the background as task sub.", json!({"stdout": "PRIVATE"}));
-        assert!(over(&|cwd| vec![call(cwd), printed(cwd), done(cwd)]).is_some());
+        // Those a script left there: which, nothing here follows.
+        let left = "MCP calls that moved to the background and keep running: PRIVATE (task_id \"sub\")";
+        for text in [left.to_owned(), format!("PRIVATE\n<log>[stderr] {left}")] {
+            let scripts = said(&text, json!({"stdout": "PRIVATE"}));
+            let ended = |cwd: &Path| vec![call(cwd), scripts(cwd), done(cwd), ends(cwd), done(cwd)];
+            assert_eq!(over(&ended), None, "{text}");
+        }
+        // The same words quoted, printed by a command or reported by a subagent moved nothing.
+        let moved = "MCP tool \"PRIVATE\" was moved to the background as task sub.";
+        let quoted = format!("The log says: {moved} And: {left}");
+        let printed = json!({"stdout": "PRIVATE", "isImage": false});
+        let reported = json!({"status": "completed", "agentId": "own", "content": blocks});
+        for (text, shape) in [
+            (quoted.as_str(), blocks.clone()),
+            (quoted.as_str(), reported.clone()),
+            (left, reported),
+            (moved, printed.clone()),
+            (left, printed),
+        ] {
+            let nothing = said(text, shape);
+            assert!(over(&|cwd| vec![call(cwd), nothing(cwd), done(cwd)]).is_some(), "{text}");
+        }
         // Its todo list counts tasks too.
         let todo = |cwd: &Path| {
             vec![call(cwd), result(cwd, json!({"taskId": "1", "updatedFields": []})), done(cwd)]
