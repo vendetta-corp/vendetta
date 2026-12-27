@@ -115,6 +115,13 @@ impl Telling {
         if told {
             let looks = telling.lists.insert(Arc::default()).clone();
             let (link, mut list) = (link.clone(), asker(hooks, true));
+            let mut list = move |method: &str, params| {
+                // Asked before it looks, as `list_agents` does.
+                match crate::control::server::listing_partial() {
+                    true => Ok(json!({"partial": true})),
+                    false => list(method, params),
+                }
+            };
             vendetta_instance::Builder::new()
                 .name("fleet lists".into())
                 .spawn(move || tell_lists(&link, &looks, &mut list))?;
@@ -351,11 +358,14 @@ pub(crate) fn tell_lists(
         }
         let began = Instant::now();
         let answer = ask(list.method, list.arguments());
-        looks.looked(at, began.elapsed(), answer.is_err());
+        // Just started, it may not know all its agents yet, as in `tell`.
+        let partial = matches!(&answer, Ok(answer) if answer["partial"] == true);
+        looks.looked(at, began.elapsed(), partial || answer.is_err());
         if link.closed() {
             return;
         }
         let answer = match answer {
+            Ok(_) if partial => continue,
             Ok(answer) => answer,
             Err(error) => {
                 if !std::mem::replace(failing, true) {
