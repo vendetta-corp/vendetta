@@ -688,7 +688,7 @@ fn deliver(
     if let Some(request) = &request {
         let source = vendetta_protocol::given_source(request);
         let row = GivenRow { source, ts_ms: 0 };
-        shared.hub.lock().first_row(topic, Some(&row));
+        shared.hub.lock().first_row(&shared.hub, topic, Some(&row));
         shared.hub.changed.notify_all();
     }
     let mut current = StartPhase::Waiting;
@@ -773,7 +773,8 @@ fn deliver(
         };
         match delivered.outcome {
             FirstOutcome::Sent => {
-                shared.hub.lock().first_row(topic, delivered.row.as_ref());
+                let row = delivered.row.as_ref();
+                shared.hub.lock().first_row(&shared.hub, topic, row);
                 ready(Some((true, None)));
                 return Ok(());
             }

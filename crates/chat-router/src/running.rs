@@ -470,10 +470,8 @@ impl Router {
         {
             topic.running = None;
             if let Some(live) = self.live_text.get_mut(&topic.conversation_key) {
-                live.text.clear();
-                live.shown = 0;
-                live.sent = None;
-                live.next_edit = None;
+                live.shown = live.text.len();
+                live.go_on_below();
             }
         }
     }

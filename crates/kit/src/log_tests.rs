@@ -1178,12 +1178,39 @@ fn a_place_in_a_later_epoch_is_not_further_on_by_that_alone() {
     assert!(earlier(&first, &log.place(13)));
 }
 
+/// Rows moved up by one, the changes that say so end just at the oldest here, and the page asked for
+/// before ends where that was: the row that came between is in neither.
+#[test]
+fn earlier_rows_asked_for_before_rows_moved_leave_no_hole() {
+    let mut log = Log::new(60);
+    let mut app = App::open(&mut log);
+    app.book.older(HERE, CHAT);
+    let page = app.book.asks().remove(0);
+    assert_eq!((page.action, page.args.before), ("page", Some(11)));
+    // The rows 6 to 30 move, of which 6 to 11 are told of first.
+    log.put(5, 30);
+    log.most = 6;
+    app.book.told(Some(HERE));
+    let changes = app.book.asks().remove(0);
+    app.answer(&mut log, &changes);
+    let changes = app.book.asks().remove(0);
+    app.answer(&mut log, &changes);
+    app.answer(&mut log, &page);
+    app.settle(&mut log);
+    app.shows(&log, 60);
+}
+
 /// A computer's log and its copy, and an app that goes between them: whatever comes when, and
 /// whatever is refused, in the end the chat is as the log has it.
 #[test]
 fn whatever_happens_the_chat_is_the_logs_in_the_end() {
+    // One that left a hole where earlier rows were read while rows moved.
+    walk_from(12_222_709_478_204_505_553, 1);
     let walks = std::env::var("VENDETTA_TEST_LOG_WALKS").map_or(1_000, |n| n.parse().unwrap());
-    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    walk_from(0x9E37_79B9_7F4A_7C15, walks);
+}
+
+fn walk_from(mut seed: u64, walks: usize) {
     let mut next = move |below: usize| {
         seed ^= seed << 13;
         seed ^= seed >> 7;

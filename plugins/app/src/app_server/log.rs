@@ -31,6 +31,8 @@ pub(super) struct Log {
     client: Mutex<Option<Arc<Client>>>,
     followers: Mutex<Followers>,
     compared: Mutex<HashMap<String, (Instant, Parted)>>,
+    /// Chats' conversations, by computer and the log's own ID: a row names its chat alone.
+    conversations: Mutex<HashMap<(String, String), Option<String>>>,
 }
 
 /// Connections that asked for the log, each with the computers it was told have something new and
@@ -87,7 +89,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
             };
             let listed: rpc::LogChats = call(shared, &asked)?;
             serde_json::to_value(wire::LogChats {
-                chats: chats(&worker, listed.chats),
+                chats: chats(shared, &worker, listed.chats),
                 more: listed.more,
             })
         }
@@ -100,7 +102,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
             };
             let page: rpc::LogPage = call(shared, &asked)?;
             serde_json::to_value(wire::LogPage {
-                rows: rows(shared, page.rows),
+                rows: rows(shared, &worker, page.rows),
                 more: page.more,
                 at: place(page.at),
             })
@@ -115,8 +117,8 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
             serde_json::to_value(wire::LogChanges {
                 behind: changes.behind,
                 anew: changes.anew,
-                rows: rows(shared, changes.rows),
-                chats: chats(&worker, changes.chats),
+                rows: rows(shared, &worker, changes.rows),
+                chats: chats(shared, &worker, changes.chats),
                 gone: changes.gone,
                 at: changes.at.map(place),
                 more: changes.more,
@@ -202,7 +204,13 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
     })
 }
 
-fn chats(worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
+fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
+    let mut known = lock(&shared.log.conversations);
+    for chat in &chats {
+        let named = (worker.to_owned(), chat.id.clone());
+        known.insert(named, chat.conversation.clone());
+    }
+    drop(known);
     let own = (!worker.is_empty()).then_some(worker);
     let chats = chats.into_iter().map(|chat| wire::LogChat {
         fleet_key: (chat.conversation.as_ref())
@@ -219,22 +227,49 @@ fn chats(worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
     chats.collect()
 }
 
-fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+/// The conversation of the chat a row names. One no list has said yet is looked up once.
+fn conversation(shared: &Shared, worker: &str, chat: &str) -> Option<String> {
+    let named = (worker.to_owned(), chat.to_owned());
+    if let Some(known) = lock(&shared.log.conversations).get(&named) {
+        return known.clone();
+    }
+    let found = kept(shared, worker, |kept| kept.id == chat).ok()?;
+    let conversation = found.and_then(|found| found.conversation);
+    lock(&shared.log.conversations).insert(named, conversation.clone());
+    conversation
+}
+
+fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+    let mut topics: HashMap<String, Option<String>> = HashMap::new();
+    for row in &rows {
+        if !topics.contains_key(&row.chat) {
+            let topic = conversation(shared, worker, &row.chat)
+                .and_then(|key| shared.hub.lock().log_topic(worker, &key));
+            topics.insert(row.chat.clone(), topic);
+        }
+    }
     let drawn = rows.into_iter().map(|row| {
-        // Its views know the chat a message is in by the row's.
-        let topic = Some(row.chat.clone());
         // Let go between rows: a page of long ones takes a while to draw.
-        let message = (shared.hub).log_message(&shared.hub.lock(), &topic, &row);
+        let message = (shared.hub).log_message(&shared.hub.lock(), &topics[&row.chat], &row);
         let data = |name: &str| row.data.as_ref().map(|data| data[name].clone());
+        let text = |name: &str| data(name).and_then(|text| text.as_str().map(str::to_owned));
         let name = match row.kind.as_str() {
             "tool" | "question" | "approval" => Some(row.text.clone()),
-            "notice" => data("what").and_then(|what| what.as_str().map(str::to_owned)),
+            // The call's own row names the tool.
+            "decision" => row.about.is_none().then(|| row.text.clone()),
+            "notice" => text("what"),
             _ => None,
         };
         wire::LogRow {
             source: row.source,
-            decision: None,
-            line: data("line").and_then(|line| line.as_str().map(str::to_owned)),
+            decision: (data("allowed").and_then(|allowed| allowed.as_bool()))
+                .filter(|_| row.kind == "decision")
+                .map(|allowed| wire::LogDecision {
+                    call: text("call"),
+                    allowed,
+                    by: text("by").unwrap_or_default(),
+                }),
+            line: text("line"),
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),
