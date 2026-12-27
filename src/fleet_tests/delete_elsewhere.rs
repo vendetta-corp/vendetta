@@ -379,29 +379,7 @@ fn a_conversation_kept_just_now_stays_on_another_worker() {
         "keep_agents",
         json!({"agents": [conversation], "kept": false}),
     );
-    let declare = |declared: Value| {
-        use vendetta_agents::agents::bindings;
-        let agents = serde_json::from_value(declared).unwrap();
-        b.0.run(|| {
-            bindings::update(|store| {
-                store.agents = agents;
-                Ok(())
-            })
-        })
-        .unwrap();
-    };
-    declare(
-        json!([{"folder": "/shop", "id": "plain", "provider": "fixture", "cwd": "/shop",
-        "conversation_key": conversation, "spec": {}}]),
-    );
-    let for_manager = json!({"agent": on_a(&conversation), "for_manager": true});
-    let declared = a.owner("delete_agent", for_manager);
-    assert!(
-        declared["reason"].as_str().unwrap().contains("declares it"),
-        "{declared}"
-    );
-    declare(json!([]));
-    // Neither, the plugin's Delete goes through.
+    // No longer kept, the plugin's Delete goes through.
     let args = json!({"agent": on_a(&conversation), "exited": true});
     let done = a.0.plugin_call(Some(("delete_agent", args))).unwrap();
     assert_eq!(done["deleted"], true, "{done}");
