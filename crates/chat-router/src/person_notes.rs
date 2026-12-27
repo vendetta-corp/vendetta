@@ -6,14 +6,14 @@
 //! plugin started is live (posted, and pushed to whom it mentions); older ones
 //! are read back for the app only.
 
-use super::Router;
+use super::{Router, delivery_diagnostics};
 use crate::PersonNote;
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-use vendetta_protocol::worker_identity;
+use vendetta_protocol::{peer_identity, worker_identity};
 
 /// The most chats read in one tick; the rest stay due.
 const READS_PER_TICK: usize = 6;
@@ -70,6 +70,13 @@ impl PersonNotes {
     }
 }
 
+/// Who keeps a chat's notes, of what a coordinator's plugin is given: a worker, or the person
+/// whose chat that worker relays.
+fn keeper(key: &str) -> Option<(&str, Option<&str>)> {
+    let (worker, own) = worker_identity(key)?;
+    Some((worker, peer_identity(own).map(|(person, _)| person)))
+}
+
 impl Router {
     /// The live chat bound to a conversation.
     fn note_destination(&self, conversation_key: &str) -> Option<crate::Destination> {
@@ -116,7 +123,7 @@ impl Router {
             .collect();
         state.due.extend(wanted.iter().map(|key| (*key).clone()));
         for key in wanted.into_iter().take(READS_PER_TICK) {
-            // Its worker did not answer for a chat before it.
+            // Who keeps its notes did not answer for a chat before it.
             if self.person_notes.failed.contains_key(key) {
                 continue;
             }
@@ -127,16 +134,18 @@ impl Router {
                         value["notes"].clone(),
                     )?)
                 });
-            if let Ok(notes) = read {
-                self.person_notes.due.remove(key);
-                self.hand_on_notes(key, notes);
-                continue;
-            }
-            let worker = |key: &str| worker_identity(key).map(|(worker, _)| worker.to_owned());
-            let silent = worker(key);
+            let unanswered = match read {
+                Ok(notes) => {
+                    self.person_notes.due.remove(key);
+                    self.hand_on_notes(key, notes);
+                    continue;
+                }
+                Err(error) => delivery_diagnostics::unanswered(&error),
+            };
+            let silent = keeper(key).filter(|_| unanswered);
             let state = &mut self.person_notes;
             for other in &shared {
-                if other == key || silent.is_some() && worker(other) == silent {
+                if other == key || silent.is_some() && keeper(other) == silent {
                     state.failed.insert(other.clone(), Instant::now());
                 }
             }

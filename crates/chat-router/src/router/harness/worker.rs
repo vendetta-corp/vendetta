@@ -262,11 +262,13 @@ pub fn open_with(
             "live" => Ok(json!({"activities": []})),
             "agent_notes" => Ok(json!({"notes":harness.notes})),
             "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
-            "person_notes" if harness.fail_person_notes.is_some() => {
-                bail!("{}", harness.fail_person_notes.unwrap())
-            }
-            "person_notes" if args["conversation_key"] == "conversation-a" => {
-                Ok(json!({"notes":harness.person_notes}))
+            "person_notes" => {
+                let key = args["conversation_key"].as_str().unwrap();
+                match harness.fail_person_notes {
+                    Some(why) if key.contains(harness.fail_person_notes_of) => bail!("{why}"),
+                    _ if key == "conversation-a" => Ok(json!({"notes":harness.person_notes})),
+                    _ => Ok(json!({"notes":[]})),
+                }
             }
             "prompts" => Ok(json!({"prompts":harness.prompts, "unanswered":harness.unanswered})),
             "secret_requests" => {
