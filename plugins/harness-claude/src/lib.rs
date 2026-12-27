@@ -690,12 +690,19 @@ impl Plugin for Claude {
         let asked = questions.into_iter().flatten();
         let asked = asked.filter_map(|question| question["question"].as_str());
         let given: Vec<_> = asked
-            .filter_map(|asked| Some((asked, answers.get(asked)?.as_str()?)))
+            .filter_map(|asked| {
+                let mut answer = answers.get(asked)?.as_str()?.to_owned();
+                let note = &value["toolUseResult"]["annotations"][asked]["notes"];
+                if let Some(note) = note.as_str().filter(|note| !note.trim().is_empty()) {
+                    answer = format!("{answer}\n{note}");
+                }
+                Some((asked, answer))
+            })
             .collect();
-        match given[..] {
+        match &given[..] {
             // Not all is known here: as Claude words it.
             _ if given.is_empty() || given.len() < answers.len() => self.result_text(value, id),
-            [(_, answer)] => Some(answer.to_owned()),
+            [(_, answer)] => Some(answer.clone()),
             _ => {
                 let lines = given
                     .iter()
