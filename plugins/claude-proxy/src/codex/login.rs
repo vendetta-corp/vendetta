@@ -18,7 +18,7 @@ use std::{
 };
 use vendetta_protocol_rt::child::LastingChild;
 
-pub use crate::token::{Refresh, now_ms};
+pub use crate::token::{Kept, Refresh, now_ms};
 
 /// Refreshed once within this much of the expiry.
 pub const WINDOW_MS: u64 = 60 * 60 * 1000;
@@ -66,7 +66,7 @@ fn claims(jwt: &str) -> Option<Value> {
 /// The login in an `auth.json`'s bytes: the ChatGPT access token, its
 /// expiry, and its account, user, and plan from the token's own claims.
 /// Codex's refresh token and id token are never read into a value.
-pub fn parse(bytes: &[u8]) -> Option<Token> {
+pub fn parse(bytes: &[u8]) -> Kept<Token> {
     #[derive(serde::Deserialize)]
     struct File {
         tokens: Option<Tokens>,
@@ -76,14 +76,27 @@ pub fn parse(bytes: &[u8]) -> Option<Token> {
         access_token: Option<String>,
         account_id: Option<String>,
     }
-    let tokens = serde_json::from_slice::<File>(bytes).ok()?.tokens?;
-    let access = tokens
-        .access_token
-        .filter(|access| one_word(access, 16384))?;
+    let Ok(file) = serde_json::from_slice::<File>(bytes) else {
+        return Kept::Unread;
+    };
+    let Some((access, account_id)) = file
+        .tokens
+        .and_then(|tokens| Some((tokens.access_token?, tokens.account_id)))
+        .filter(|(access, _)| !access.is_empty())
+    else {
+        return Kept::None;
+    };
+    token(access, account_id).map_or(Kept::Unread, Kept::Login)
+}
+
+/// The login of an access token, read from its claims.
+fn token(access: String, account_id: Option<String>) -> Option<Token> {
+    if !one_word(&access, 16384) {
+        return None;
+    }
     let claims = claims(&access)?;
     let auth = &claims[AUTH_CLAIM];
-    let account = tokens
-        .account_id
+    let account = account_id
         .or_else(|| auth["chatgpt_account_id"].as_str().map(str::to_owned))
         .filter(|account| one_word(account, 256))?;
     let text = |key: &str| {
@@ -105,7 +118,7 @@ pub fn parse(bytes: &[u8]) -> Option<Token> {
 #[derive(Default)]
 struct Read {
     key: Option<(u64, i64, i64, u64)>,
-    token: Option<Token>,
+    token: Kept<Token>,
 }
 
 #[derive(Default)]
@@ -149,7 +162,7 @@ impl Login {
     pub fn current(&self) -> Option<Token> {
         let mut state = self.state.lock().unwrap();
         Self::reread(&self.path, &mut state.read);
-        state.read.token.clone()
+        state.read.token.login().cloned()
     }
 
     fn reread(path: &Path, read: &mut Read) {
@@ -160,15 +173,18 @@ impl Login {
             return;
         }
         read.key = key;
-        read.token = key
-            .and_then(|_| std::fs::read(path).ok())
-            .and_then(|bytes| parse(&bytes));
+        read.token = Kept::in_file(path, parse);
     }
 
     pub fn status(&self) -> (Option<Token>, Option<Refresh>, Option<u64>) {
         let token = self.current();
         let state = self.state.lock().unwrap();
         (token, state.refresh, state.refreshed_ms)
+    }
+
+    /// Whether, when last read, there was surely no login.
+    pub fn signed_out(&self) -> bool {
+        self.state.lock().unwrap().read.token.is_none()
     }
 
     fn due(token: &Token, now: u64) -> bool {
@@ -197,7 +213,7 @@ impl Login {
             state = self.done.wait_timeout(state, left).unwrap().0;
         }
         Self::reread(&self.path, &mut state.read);
-        let token = state.read.token.clone()?;
+        let token = state.read.token.login().cloned()?;
         let expired = token.expires_ms.is_some_and(|expires| expires <= now_ms());
         (!expired).then_some(token)
     }
@@ -220,7 +236,7 @@ impl Login {
         {
             let mut state = self.state.lock().unwrap();
             Self::reread(&self.path, &mut state.read);
-            let Some(token) = state.read.token.clone() else {
+            let Some(token) = state.read.token.login().cloned() else {
                 return;
             };
             if state.refresh == Some(Refresh::Running) || state.tried_for == Some(token.expires_ms)
@@ -240,7 +256,7 @@ impl Login {
                 let fresh = state
                     .read
                     .token
-                    .as_ref()
+                    .login()
                     .is_some_and(|token| !Self::due(token, now_ms()));
                 state.refresh = Some(if ok && fresh {
                     Refresh::Ok
@@ -346,7 +362,8 @@ mod tests {
             "chatgpt_plan_type": "pro"}}));
         let file = serde_json::json!({"auth_mode": "chatgpt", "tokens": {"access_token": access,
             "refresh_token": "never-read", "id_token": "never-read", "account_id": "acct-1"}});
-        let token = parse(file.to_string().as_bytes()).unwrap();
+        let token = parse(file.to_string().as_bytes());
+        let token = token.login().unwrap();
         assert_eq!(
             (
                 token.expires_ms,
@@ -358,6 +375,12 @@ mod tests {
         );
         assert!(!format!("{token:?}").contains(&access));
         assert!(parse(br#"{"OPENAI_API_KEY":"sk-x","tokens":null}"#).is_none());
-        assert!(parse(br#"{"tokens":{"access_token":"not a jwt","account_id":"a"}}"#).is_none());
+        // Not a token, and a file caught half written: not known.
+        for odd in [
+            &br#"{"tokens":{"access_token":"not a jwt","account_id":"a"}}"#[..],
+            br#"{"tokens":{"acc"#,
+        ] {
+            assert!(matches!(parse(odd), Kept::Unread));
+        }
     }
 }
