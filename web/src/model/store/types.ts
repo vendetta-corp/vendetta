@@ -11,7 +11,7 @@ import { uploads as uploaded } from "../upload";
 
 export const FETCH_PREFIX = "fetch:";
 /** What a request without a reply says, and how long a fetch waits (the kit's `requests`). */
-export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; againTwice: string; fetchTimeoutMs: number };
+export const REQUESTS = JSON.parse(kit.requestWords()) as { offline: string; timedOut: string; dropped: string; againOnce: string; fetchTimeoutMs: number };
 
 /** How long, in seconds, what stops or starts an agent is waited for: past what the server gives
  *  it, as a sandbox that starts for one takes minutes. */

@@ -105,6 +105,9 @@ pub struct State {
     /// names no chat by that key: the first chat it names by it takes them.
     #[serde(skip)]
     pub unclaimed: HashMap<String, Vec<Message>>,
+    /// `Topic::unnamed` of those chats that had one.
+    #[serde(skip)]
+    pub unclaimed_unnamed: HashMap<String, u64>,
     /// The chat list in the server's order (docs/app-protocol.md, Chat list),
     /// from the snapshot, `welcome`, and the `list` event.
     #[serde(default)]

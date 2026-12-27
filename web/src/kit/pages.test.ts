@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALERT_SOUNDS, alertNotes, soundFor } from "./alerts";
 import * as chat from "./chatState";
 import { type Message, fromWire } from "./models";
-import { PAGE_STATE_LIMIT, exchange, linkedPageName, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem, withoutPageLink } from "./pages";
+import { PAGE_STATE_LIMIT, exchange, newestFirst, pageDocument, pageLinkTarget, pageName, pageTitle, parseOpened, pinOf, stateProblem } from "./pages";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
@@ -176,12 +176,6 @@ describe("a page's document", () => {
 
 describe("page links", () => {
   it("reads the page a link names, as agents link pages", () => {
-    expect(linkedPageName("?page=2026-10-29-arms-delts-core")).toBe("2026-10-29-arms-delts-core");
-    expect(linkedPageName("?pair=x&page=caf%C3%A9")).toBe("café");
-    expect(linkedPageName("?page=")).toBeUndefined();
-    expect(linkedPageName("")).toBeUndefined();
-    expect(withoutPageLink("https://a.ts.net:8743/?page=log&pair=x#/topic/t1")).toBe("/?pair=x#/topic/t1");
-    expect(withoutPageLink("https://a.ts.net:8743/?page=log#/")).toBe("/#/");
     expect(pageLinkTarget("https://arch.ts.net:8743/?page=2026-10-31-log")).toEqual({ name: "2026-10-31-log", web: true, origin: "https://arch.ts.net:8743" });
     expect(pageLinkTarget("file:///home/me/.local/state/vendetta/pages/2026-10-31-log.html")).toEqual({ name: "2026-10-31-log", web: false });
     expect(pageLinkTarget("file:///home/me/notes.txt")).toBeUndefined();

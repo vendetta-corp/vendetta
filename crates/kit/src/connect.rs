@@ -587,14 +587,8 @@ mod web {
     #[wasm_bindgen(js_class = Endpoints)]
     impl WebEndpoints {
         #[wasm_bindgen(constructor)]
-        pub fn new(coordinator: &str, fallback_ms: f64, retry_ms: f64) -> WebEndpoints {
-            WebEndpoints(Endpoints::new(
-                coordinator,
-                Timers {
-                    fallback_ms: fallback_ms as i64,
-                    retry_ms: retry_ms as i64,
-                },
-            ))
+        pub fn new(coordinator: &str) -> WebEndpoints {
+            WebEndpoints(Endpoints::new(coordinator, Timers::default()))
         }
 
         /// `workers` as `welcome` and `snapshot` carry it, in JSON.
