@@ -112,7 +112,11 @@ impl Control {
             load::count(load::Count::Answered(load::method(name)));
         }
         // Asked before it is routed: the agent's worker takes it as the owner's.
-        if self.depth == 0 && OWNER_DECIDES.contains(&name) {
+        if self.depth == 0
+            && (OWNER_DECIDES.contains(&name)
+                || vendetta_protocol::reach::OF_THE_OWNER.contains(&name)
+                    && self.supervised_caller())
+        {
             self.require_owner_decision(name)?;
         }
         // Only a caller's own call: one the worker makes while serving another stays here.
