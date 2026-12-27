@@ -6,6 +6,8 @@ use host_calls::Sent;
 use std::{collections::HashSet, io::Write, os::unix::net::UnixStream};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
+mod chats;
+
 type Answer = std::result::Result<Value, String>;
 
 /// An answer that waits for [`Sandboxed::release`].

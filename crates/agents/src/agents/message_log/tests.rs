@@ -1,6 +1,7 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
 mod given;
+mod sandboxes;
 
 use super::*;
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let instance = Instance::new(name);
         instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
         Self {
             folder,
             instance,

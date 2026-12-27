@@ -101,7 +101,7 @@ fn is_file_name(session: &str) -> bool {
 }
 
 vendetta_instance::instance_local! {
-    static KEEPS_LOG: Mutex<HashMap<String, bool>> = Mutex::new(HashMap::new());
+    pub(super) static KEEPS_LOG: Mutex<HashMap<String, bool>> = Mutex::new(HashMap::new());
 }
 
 /// Whether `harness` can read a log's rows out of a transcript; not yet, while its plugin starts.
@@ -640,7 +640,7 @@ pub fn part(asked: &TranscriptPart) -> Result<TranscriptBytes> {
     read(&File::open(&found.path)?, asked.from)
 }
 
-fn read(file: &File, from: u64) -> Result<TranscriptBytes> {
+pub(super) fn read(file: &File, from: u64) -> Result<TranscriptBytes> {
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "Its transcript is no file");
     let size = metadata.len();
