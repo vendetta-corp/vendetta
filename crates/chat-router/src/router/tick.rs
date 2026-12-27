@@ -375,7 +375,8 @@ impl Router {
         // snapshot and durable authority write. A topic cannot appear in that
         // gap, nor can an exiting agent's topic be archived as an ordinary
         // exit. Routers share the lock; the deletion takes it alone.
-        let _creation_lock = if self.bindings_due(agents) {
+        let missed = self.find_missed();
+        let _creation_lock = if self.bindings_due(agents) || self.opens_missed() {
             let directory = self
                 .store
                 .path
@@ -436,6 +437,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.open_missed(missed)?;
         self.regroup_chats(agents)?;
         self.arrange_places(agents)?;
         self.offer_initial_sessions(agents)?;

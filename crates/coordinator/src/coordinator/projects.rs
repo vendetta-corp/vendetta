@@ -212,7 +212,13 @@ impl Projects {
                     .collect();
                 if contained {
                     reply.trust.clear();
-                    reply.bindings.clear();
+                    // Of its own agents alone.
+                    reply.bindings.retain(|_, agents| {
+                        if let Value::Array(agents) = agents {
+                            agents.retain(|agent| runs_on(agent, caller));
+                        }
+                        agents.as_array().is_some_and(|agents| !agents.is_empty())
+                    });
                 }
                 serde_json::to_value(reply)?
             }
@@ -334,6 +340,16 @@ impl Projects {
         }
         Ok(())
     }
+}
+
+/// Whether a kept binding's agent runs on `worker`.
+fn runs_on(agent: &Value, worker: &str) -> bool {
+    ["conversation_key", "process_key"].iter().any(|field| {
+        agent[*field]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+            .is_some_and(|(id, _)| id == worker)
+    })
 }
 
 /// Keeps a contained worker's place by a name a place has, with the system
@@ -591,6 +607,42 @@ mod tests {
         }
         // A real change is still one.
         assert!(sync_from("aaaa", "/a/moved"));
+    }
+
+    #[test]
+    fn a_contained_worker_is_told_the_bindings_of_its_own_agents_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let [alpha, lab] = ["00112233aabbccdd", "ffeeddccbbaa0011"];
+        let workers = [worker(alpha, "alpha"), worker(lab, "lab")];
+        let serve = |caller: &str, method: &str, params: Value| {
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    caller,
+                    &[lab.to_owned()],
+                    method,
+                    params,
+                )
+                .unwrap()
+                .0
+        };
+        serve(alpha, "projects_sync", sync("/a/api"));
+        let agent = |id: &str, worker: &str| {
+            let own = vendetta_protocol::process_key("b", "claude", 7, "9");
+            json!({"id": id, "process_key": vendetta_protocol::worker_key(worker, &own)})
+        };
+        let id = "git:git.example.dev/o/api";
+        serve(
+            alpha,
+            "projects_bindings",
+            json!({"id": id, "agents": [agent("writer", lab), agent("lead", alpha)]}),
+        );
+        let told = serve(lab, "projects_sync", sync("/l/api"));
+        assert_eq!(told["bindings"], json!({id: [agent("writer", lab)]}));
+        let told = serve(alpha, "projects_sync", sync("/a/api"));
+        assert_eq!(told["bindings"][id].as_array().map(Vec::len), Some(2));
     }
 
     #[test]

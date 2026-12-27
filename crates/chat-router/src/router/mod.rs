@@ -107,6 +107,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../missed.rs"]
+mod missed;
 #[path = "../names.rs"]
 pub mod names;
 #[path = "../owed.rs"]
@@ -272,6 +274,7 @@ pub struct Router {
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
+    missed: missed::Missed,
     unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
@@ -489,6 +492,7 @@ impl Router {
         let media_path = vendetta_protocol::media_folder(&path);
         let (store, loaded) = StateFile::open(path)?;
         let media = Cache::new(media_path)?;
+        let missed = missed::Missed::of(&store, loaded.is_some());
         let state = loaded.unwrap_or_else(|| State {
             version: 1,
             platform: transport.platform().into(),
@@ -585,6 +589,7 @@ impl Router {
             recovered: Vec::new(),
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
+            missed,
             unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,
@@ -965,7 +970,12 @@ impl Router {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
             Err(error) => Err(match sandboxes::SandboxRefused::from_error(&error) {
-                Some(refused) => refused.into(),
+                Some(refused) => {
+                    if let Some(line) = refused.log_line(self.transport.platform(), name) {
+                        eprintln!("{line}");
+                    }
+                    refused.into()
+                }
                 None => delivery_diagnostics::ControlFailure::new(&error).into(),
             }),
         }

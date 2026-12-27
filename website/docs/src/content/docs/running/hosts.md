@@ -93,7 +93,8 @@ over 120 times at once waits for the rest, two a second.
 Manage the fleet from one of your own workers.
 
 A made host is told every project's name, git address, checkout paths, default place, and workflow
-names, and your other workers' names, ids, systems, and tags. It is also told the fleet's teams,
+names, and your other workers' names, ids, systems, and tags. It is also told which of its own
+agents a project file declares, the fleet's teams,
 mutes, order, and pins with their chats' ids, the shared settings that apply to it, placement
 rules, and plugins, and which workers run the Master and the
 [jobs that run once](/running/coordinator/#jobs-that-run-once).

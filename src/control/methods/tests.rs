@@ -456,6 +456,115 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// The methods whose own handler asks for the owner, as [`reach::OF_THE_OWNER`]'s are asked for
+/// before they are routed: a plugin that does not speak for them is refused.
+const ASK_THEMSELVES: &str = "
+    chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page chat_log_row
+    mcp_add mcp_login_begin mcp_login_finish mcp_remove owner_agents_confirm skill_install
+    skill_remove skill_update skip_set workflow_install workflow_remove workflow_set
+    workflow_update";
+
+/// The owner's at their terminal alone: no plugin's, whatever it relays.
+const AT_THE_TERMINAL: &str = "mcp_import skill_import tools_harness_import";
+
+/// What a supervised plugin may call though it does not speak for the owner, as far as each
+/// method's own rules (its role, whose agent it is, secrets' policy) let it.
+const ANY_PLUGIN: &str = "
+    acknowledge_members actions activity add_person_note agent_commands agent_in_window
+    agent_info agent_instructions agent_key agent_known agent_location agent_note
+    agent_notes agent_order agent_place agent_plan alert alerts annotate_agents
+    answer_agent_question app_address assign_agents auto_delete_plan bind_session_profile
+    caller_identity cancel_alert cancel_prompt canvas_color chat_people check_links
+    check_project_file chooser_focus_master chooser_shown claude_login claude_push
+    claude_sync close_agent close_idle_agent command_feed_take command_mode config_reload
+    confirm_master_start conversation_unsaved coordinator_compare coordinator_status
+    create_agent create_schedule credential_list delete_bound_chats delete_schedule
+    deletions_list deletions_recover_prepared deletions_transition deliver_first
+    deliver_notifications dictation_state disable_schedule edit_prompt enable_schedule
+    expose_public expose_report expose_sync expose_targets fleet_resources focus_agent
+    focus_sandbox_agent focus_window git_login git_report git_targets harness_call
+    harness_logo harnesses hello hold_alerts host_calls host_list host_options host_reply
+    host_take idle_agent_status interrupt_agent jobs kill_agent launch_options lease_fence
+    leave_share list_agents list_history list_order list_projects list_releases
+    list_sandboxes list_schedules list_tmux_sessions list_workers live live_end live_set
+    master_feed master_location mcp_list mute_agents notification_delivered notifications
+    notify_reply open_project overview owner_agents page_state people people_overview
+    people_remove_plan person_notes picture_read picture_report picture_targets pins
+    plan_history_deletion plan_selection plugin_call plugin_install_confirm
+    plugin_install_retry plugin_installs plugin_prompt plugin_secret_read
+    plugin_secret_references plugin_secret_save plugin_secret_update prepare_agent_messages
+    preview_schedule previous_agent process_gone process_replaced project_colors
+    project_files prompts provider_inherits provider_targets proxy_report proxy_sync
+    proxy_target proxy_targets public_address quiet_schedule raise_event read_agent
+    read_agent_approval read_agent_dialog read_agent_file read_agent_file_image
+    read_agent_history read_agent_messages read_agent_page read_agent_progress
+    read_agent_question read_agent_todos read_agent_tool read_final read_page record_prompt
+    release_agents remote_service_call rename_agent report_dictation report_health
+    report_shown resources_snapshot restart_agent resume_agent rollout_status run_schedule
+    sandbox_fetch sandbox_project_create sandbox_project_finish sandbox_project_remove_plan
+    sandbox_projects sandbox_runtimes sandbox_start sandbox_stats sandbox_stop
+    sandbox_update sandboxes_update_all save_page_state schedule_history schedule_remove
+    schedule_snapshot schedule_sync schedule_upsert scheduler_status screen secret_ask
+    secret_audit secret_caller secret_config secret_confirm secret_confirmed secret_decide
+    secret_fill secret_grants secret_policy secret_policy_confirm secret_policy_set
+    secret_request secret_requests secret_reveal secret_revoke secret_run secret_save
+    secret_save_check secret_search secret_status send_image send_message service_call
+    service_reply service_take services set_actions set_agent_choice set_agent_order
+    set_agent_plan set_command_mode set_declared set_harness set_managers set_pin
+    set_providers set_services set_team_choice set_team_updates share_items_report shares
+    sharing_sources skill_list skill_review stage_agent_file start_master start_scheduler
+    stop_scheduler subscribe tailnet team team_update teams test_notification tools_caller
+    tools_report tools_status tools_targets transcript_part trigger_schedule ui_call
+    ui_contributions ui_page ui_page_keys ui_remove_page ui_reply ui_set_contributions
+    ui_set_page ui_take update_schedule wait_for_agent window_viewports worker_memory
+    worker_status workflow_effective workflow_review workflows";
+
+/// Every method of the socket is on one list of who may call it, and the lists hold.
+#[test]
+fn a_plugin_that_does_not_speak_for_the_owner_is_refused_what_is_the_owners() {
+    use vendetta_protocol::reach::OF_THE_OWNER;
+    vendetta_layers_testing::serve();
+    let words = |list: &'static str| list.split_whitespace();
+    let mut listed = std::collections::BTreeSet::new();
+    let lists = [ASK_THEMSELVES, AT_THE_TERMINAL, ANY_PLUGIN];
+    for method in (OF_THE_OWNER.iter().copied()).chain(lists.into_iter().flat_map(words)) {
+        assert!(listed.insert(method), "{method} is on two lists");
+    }
+    let methods: std::collections::BTreeSet<_> =
+        vendetta_protocol::schema::methods().into_iter().collect();
+    let missing: Vec<_> = methods.difference(&listed).collect();
+    assert!(
+        missing.is_empty(),
+        "say who may call these: the owner's go in reach::OF_THE_OWNER: {missing:?}"
+    );
+    let stale: Vec<_> = listed.difference(&methods).collect();
+    assert!(stale.is_empty(), "no method of the socket: {stale:?}");
+
+    let (_dir, mut plugin) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut app = control.relays_owner(|| true);
+    let (_dir, control) = plugin_control(false);
+    let mut owner = control.owner(vendetta_agents::agents::owner::Owner::Always);
+    let owners = OF_THE_OWNER.iter().copied().chain(words(ASK_THEMSELVES));
+    for method in owners.chain(words(AT_THE_TERMINAL)) {
+        // No method takes a text for its arguments: whoever may call it is told so, and nothing
+        // is done. Another worker's is refused here too, before it goes there.
+        let elsewhere =
+            json!({"at": "elsewhere", "agent": "worker:w:claude:x", "id": "worker:w:x"});
+        for arguments in [json!("none"), elsewhere] {
+            let refused = plugin.call(method, arguments).unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only:"), "{method}: {refused}");
+        }
+        let may = |control: &mut Control| {
+            let error = format!("{:#}", control.call(method, json!("none")).unwrap_err());
+            !error.starts_with("owner_only:")
+        };
+        assert!(may(&mut owner), "{method} by the owner");
+        let terminal = words(AT_THE_TERMINAL).any(|alone| alone == method);
+        assert_eq!(may(&mut app), !terminal, "{method} by the app");
+    }
+}
+
 /// A permission dialog, a plan among them, is the owner's to answer: no agent's
 /// (a manager is one), no schedule's, and no ask of theirs puts it on a card.
 #[test]
@@ -768,7 +877,8 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
         let error = stranger.call(name, arguments).unwrap_err().to_string();
         assert!(error.contains("owner_only"), "{name}: {error}");
     }
-    let (_dir, mut control) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
     let error = control
         .call("plan_history_deletion", json!({"id":"history-1"}))
         .unwrap_err()
@@ -1388,7 +1498,8 @@ fn each_method_has_one_handler() {
 #[test]
 fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
     vendetta_layers_testing::serve();
-    let (_dir, mut control) = plugin_control(true);
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
     // Off, holding nothing; which worker runs the Master is the enrollment's,
     // which a host that joined a coordinator keeps whatever its link says.
     let status = control.call("coordinator_status", json!({})).unwrap();
