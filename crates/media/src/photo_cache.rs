@@ -276,7 +276,12 @@ impl Cache {
                 "Photo cache directory contains an unexpected entry"
             );
             let path = directory.anchored.join(entry.file_name());
-            let metadata = fs::symlink_metadata(&path).context("Cannot inspect cached image")?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                // Its message was cancelled meanwhile.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error).context("Cannot inspect cached image"),
+            };
             validate_file(&metadata, self.owner)?;
             let expired = now
                 .duration_since(

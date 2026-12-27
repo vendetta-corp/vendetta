@@ -127,6 +127,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_conversation_unknown` | The agent's terminal may show another conversation than the one listed. |
 | `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
 | `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
+| `worker_files_gone` | A file the message names is no longer there. |
 
 ## Causes
 

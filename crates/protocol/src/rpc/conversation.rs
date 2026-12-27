@@ -261,6 +261,12 @@ pub struct SendMessage {
     /// again sends nothing and answers how it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The files the text names, by their paths on the agent's computer, each
+    /// written for this message alone in a messaging or `stage_agent_file`
+    /// folder: they stay until a saved message was given, and go with one that
+    /// never is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl SendMessage {

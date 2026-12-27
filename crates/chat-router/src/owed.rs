@@ -60,6 +60,13 @@ impl State {
             held.sequences.retain(|sequence| !is_owed(*sequence));
         }
         self.held_inputs.retain(|held| !held.sequences.is_empty());
+        for album in &mut self.albums {
+            album.collecting &= !is_owed(album.sequence);
+            let behind = owed.iter().filter(|owed| {
+                owed.destination == album.destination && owed.sequence > album.sequence
+            });
+            album.deferred_count = album.deferred_count.saturating_sub(behind.count());
+        }
         for owed in &mut owed {
             owed.ask = true;
         }
@@ -111,19 +118,26 @@ impl Router {
             .retain(|owed| owed.ask || owed.sequence != sequence);
     }
 
+    /// The messages only this process has: being sent, collected, or behind one of those, a
+    /// question, an approval or a voice note.
+    fn on_their_way(&self) -> HashSet<i64> {
+        let sending = self.sending.iter();
+        let sending = sending.flat_map(|send| std::iter::once(&send.update).chain(&send.held));
+        let spoken = self.spoken.iter().flat_map(|send| &send.held);
+        let held = self.held_prompts.values().flat_map(|held| &held.updates);
+        let all = sending.chain(spoken).chain(held).chain(self.collected());
+        all.map(|update| update.sequence).collect()
+    }
+
     /// Forgets what is no longer on its way, and settles what the process before left: followed
     /// where its worker has it, else sent again by its device.
     pub(super) fn settle_owed(&mut self) -> Result<()> {
         let before = self.state.owed.len();
-        let mut owed = std::mem::take(&mut self.state.owed);
-        owed.retain(|owed| {
-            owed.ask
-                || self.sending.iter().any(|send| {
-                    send.update.sequence == owed.sequence
-                        || send.held.iter().any(|held| held.sequence == owed.sequence)
-                })
-        });
-        self.state.owed = owed;
+        if before > 0 {
+            let going = self.on_their_way();
+            let owed = &mut self.state.owed;
+            owed.retain(|owed| owed.ask || going.contains(&owed.sequence));
+        }
         let mut settled = Vec::new();
         let mut unsure = Vec::new();
         for owed in self.state.owed.iter().filter(|owed| owed.ask) {

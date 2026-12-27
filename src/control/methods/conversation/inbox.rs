@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use vendetta_agents::agents::{
     annotations::worker_note,
     message_log::{
-        Sending, Went,
+        Sending, Went, attached,
         inbox::{self, Error, Kept, Message},
     },
     prompts::{Delivery, withdraw},
@@ -31,6 +31,8 @@ const UNSURE_TRIES: u32 = 10;
 const UNSURE: Duration = Duration::from_secs(60);
 /// How many conversations are given to at once.
 const GIVERS: usize = 8;
+/// How often the files of what waits are dated on.
+const FILES: Duration = Duration::from_secs(60 * 60);
 
 /// When this worker last tried a message, and what it found.
 struct Asked {
@@ -237,6 +239,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
+        Err(_) if inbox::never_opens() => return Ok(None),
         Err(Error::DiskFull) if args.request.is_none() => {
             return Ok(Some(refused(&args.id, InputBlockReason::DiskFull)));
         }
@@ -260,6 +263,9 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     if !vendetta_protocol::text_ok(&text, 64 * 1024) {
         return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
     }
+    if !attached::are_kept(&args.files) {
+        return Ok(Some(refused(&args.id, InputBlockReason::FilesGone)));
+    }
     let agent = match control.resolve(&args.id) {
         Ok((_, agent)) => agent,
         Err(error) => {
@@ -274,6 +280,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         naming: control.naming.clone(),
         to: None,
         given_ms: None,
+        files: args.files.clone(),
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);
@@ -323,12 +330,21 @@ fn for_good(reason: InputBlockReason) -> bool {
             | OwnTerminal
             | NotForeground
             | NoTerminal
+            | FilesGone
     )
 }
 
 /// Gives `message` to the agent `id` through the same checks and ways as any message, `again` under
 /// the id it was last given under, and notes what came of it.
 fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent {
+    if !again && !attached::are_kept(&message.kept.files) {
+        let gone = InputBlockReason::FilesGone;
+        let _ = message.settle(inbox::State::Refused, Some(&inbox::code(gone)));
+        if let Ok(Some(now)) = inbox::find(&message.request) {
+            show(control, &now);
+        }
+        return refused(id, gone);
+    }
     let mut sending = Sending::kept(message.clone(), again);
     let arguments = json!({"id": id, "text": message.text, "require_idle": false});
     let before = (
@@ -366,6 +382,7 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     };
     let noted = came_of(control, &now, sent, (went, again));
     if let Ok(Some(now)) = inbox::find(&message.request) {
+        attached::follow(now.state, &now.kept.files);
         show(control, &now);
         return noted.unwrap_or_else(|| stands(control, id, &now));
     }
@@ -512,8 +529,17 @@ pub(crate) fn start(
             let heartbeat =
                 vendetta_protocol_rt::Heartbeat::new("Waiting messages", Duration::from_secs(120));
             let mut shown = false;
+            let mut dated: Option<Instant> = None;
             loop {
                 heartbeat.beat();
+                if dated.is_none_or(|at| at.elapsed() >= FILES)
+                    && let Ok(messages) = inbox::unsettled()
+                {
+                    for message in messages {
+                        attached::follow(message.state, &message.kept.files);
+                    }
+                    dated = Some(Instant::now());
+                }
                 let rests = pass(&tmux_socket, scans.as_ref(), &mut shown);
                 inbox::rest(rests.max(Duration::from_millis(20)));
             }
@@ -737,6 +763,10 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
         "A message can't become a command, nor a command a message; cancel it and send another"
     );
     ensure!(!never_taken(&text), InputBlockReason::NativeInspection);
+    ensure!(
+        message.kept.files.is_empty(),
+        "A message with files can't be changed; cancel it and send another"
+    );
     match inbox::edit(&args.prompt, &text)? {
         Some(edited) => {
             show(control, &edited);
