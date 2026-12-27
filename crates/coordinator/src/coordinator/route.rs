@@ -147,7 +147,7 @@ impl Router {
 
     /// Drops `link` as worker `id`'s, unless a newer one replaced it.
     pub fn remove(&self, id: &str, link: &Arc<Link>) {
-        self.agents.left(id, link);
+        self.agents.left(id, link, self.registry.name(id).is_some());
         let mut sessions = self.sessions.lock().unwrap();
         if sessions
             .get(id)
@@ -192,6 +192,17 @@ impl Router {
         if self.agents.told(id, name, link, told) {
             self.event(id, Event::Agents);
         }
+    }
+
+    /// Worker `id`'s agents as it last told them, its link up or not, by its
+    /// own keys.
+    pub fn last_agents(&self, id: &str) -> Option<super::agents::Last> {
+        self.agents.last(id)
+    }
+
+    /// Worker `id` is no longer enrolled.
+    pub(super) fn forget(&self, id: &str) {
+        self.agents.forget(id);
     }
 
     /// Worker `from`'s event, told to the others `policy::event` names: a

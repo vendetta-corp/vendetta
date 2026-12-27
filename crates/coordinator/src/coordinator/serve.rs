@@ -1311,6 +1311,7 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
+    coordinator.router.forget(id);
     drop_shared(coordinator, id, made)
 }
 

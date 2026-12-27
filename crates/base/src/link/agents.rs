@@ -176,6 +176,18 @@ impl Copy {
         self.seq.map(|_| self.entries.values())
     }
 
+    /// What it last had, told by a link that ended or by this one.
+    pub fn last(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.values()
+    }
+
+    /// Its worker linked anew: what it had stays [`Self::last`]'s until the
+    /// whole list comes.
+    pub fn linked_again(&mut self) {
+        self.seq = None;
+        self.asked = false;
+    }
+
     /// Takes the next line. A copy found wrong keeps what it has until the
     /// whole list comes.
     pub fn take(&mut self, line: Told) -> Took {

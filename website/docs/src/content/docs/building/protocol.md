@@ -2491,7 +2491,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
+Every link speaks link protocol 6 to 8 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 8);
 anything outside that range is refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -2558,10 +2558,22 @@ asked for by id being `unanswered` instead; one that reached the other worker, w
 not come, fails `worker_uncertain`: it may have run. A call that is only for a worker's own agents, such as
 `focus_agent`, is refused `worker_unsupported` with why.
 
+#### A worker's agents
+
+A worker tells the coordinator its live agents, only those that changed (from link protocol 8;
+one that speaks less is named with an `error` that it needs the update): `{"agents": {seq,
+whole?, changed?: [[number, agent]], gone?: [number], sum?}}`. The first line on a link is `whole`;
+each later one has the `seq` after the last, and `sum`, of the whole list, comes once a minute.
+`agent` is as `list_agents` gives it without its `id`, and `number` names it on this link. A change
+goes at once, those within 500 ms of it together. The coordinator answers a missed line or another
+sum `{"agents_again": {}}`: the next line is whole. It sends the other workers an `agents` event
+only when a list changed.
+
 On the link, channels either end opens carry control frames. The coordinator opens
 channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
-linked worker whose call failed as `{id, name, error}`),
+linked worker whose call failed as `{id, name, error}`; `list_agents` from what each
+worker [told](#a-workers-agents), its agents' `id`s empty),
 `fleet_call {key, history, method, params}`, or `{worker, method, params}` for what that worker
 gave an id, `fleet_create {worker, params}`,
 `fleet_host {worker, method, params}` (a method that takes `at`, such as a [host](#hosts)'s,
