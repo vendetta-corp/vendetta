@@ -101,6 +101,7 @@ impl Composer {
         let chips = self.chip_lines(area.width, images);
         let head = 1 + chips.len() + usize::from(self.reply_to.is_some());
         // More rows than show: how many lines the text holds, on the rule.
+        self.rule_words.set(0);
         let rule = if rows.len() > usize::from(area.height).saturating_sub(head) {
             let count = self.text.split('\n').count();
             let mut words = format!(
@@ -116,6 +117,7 @@ impl Composer {
             if words.width() + "· Alt+Shift+E editor ".width() < width {
                 words.push_str("· Alt+Shift+E editor ");
             }
+            self.rule_words.set(words.width());
             let rest = width.saturating_sub(words.width());
             clip(&format!("{words}{}", "─".repeat(rest)), width)
         } else {

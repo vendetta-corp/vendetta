@@ -107,6 +107,7 @@ pub fn serve() {
             &Keyed,
             &Shared,
             &SelfShown,
+            &Routed,
         ])
     });
 }
@@ -490,6 +491,28 @@ impl Plugin for SelfShown {
     fn clients(&self, _query: &ClientsQuery) -> anyhow::Result<Clients> {
         SELF_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Clients::default())
+    }
+}
+
+/// Uses Codex's and Google's logins; launches where a test's config gives it a command.
+pub const ROUTED: &str = "routed";
+
+struct Routed;
+
+impl Plugin for Routed {
+    fn id(&self) -> &'static str {
+        ROUTED
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": ROUTED,
+            "name": "Routed",
+            "icon": {"glyph": "R", "fallback": "Routed", "color": "#89abcd"},
+            "capabilities": ["launch", "sandboxes"],
+            "detect": {"names": ["routed-agent"]},
+            "logins": ["codex", "google"],
+        }))
+        .unwrap()
     }
 }
 

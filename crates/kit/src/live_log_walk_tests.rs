@@ -296,6 +296,14 @@ fn message(r: &mut Rng, log: &Log, id: u64) -> Value {
             if r.chance(40) {
                 m["receipt"] = json!(if r.chance(50) { "waiting" } else { "read" });
             }
+            // Sent by an app, and maybe not named yet.
+            if r.chance(50) {
+                m["client_id"] = json!(format!("p{o}"));
+                if r.chance(50) {
+                    m.as_object_mut().unwrap().remove("sources");
+                    m.as_object_mut().unwrap().remove("log_chat");
+                }
+            }
         }
         8 => {
             m["call"] = json!(format!("k{o}"));

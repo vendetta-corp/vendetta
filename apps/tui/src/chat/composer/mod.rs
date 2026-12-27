@@ -63,6 +63,8 @@ pub(crate) struct Composer {
     /// The text's width when last drawn, which Up and Down move by; none
     /// before the first draw, when they move by lines.
     drawn_width: Cell<Option<usize>>,
+    /// The cells its own words took on its rule when last drawn, from the left.
+    pub(crate) rule_words: Cell<usize>,
     /// The box has the keys, as the caller says before drawing it.
     pub(crate) focused: Cell<bool>,
     /// The sent message recalled, newest first, and its text as recalled.

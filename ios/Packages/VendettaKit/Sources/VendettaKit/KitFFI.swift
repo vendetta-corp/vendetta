@@ -30880,11 +30880,21 @@ public func contextAccentRgb(index: UInt32, dark: Bool) -> UInt32  {
 })
 }
 /**
- * How full an agent's context window is, in words (`live::context_words`).
+ * How full an agent's context window is, beside its model (`live::context_figure`).
  */
-public func contextWords(percent: UInt32) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_context_words(
+public func contextFigure(percent: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_context_figure(
+        FfiConverterUInt32.lower(percent),$0
+    )
+})
+}
+/**
+ * The same for a screen reader (`live::context_label`).
+ */
+public func contextLabel(percent: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_context_label(
         FfiConverterUInt32.lower(percent),$0
     )
 })
@@ -33724,7 +33734,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_context_accent_rgb() != 34596) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_context_words() != 20534) {
+    if (uniffi_vendetta_kit_checksum_func_context_figure() != 16026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_context_label() != 45002) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_conversation_hash() != 24460) {
