@@ -121,7 +121,14 @@ pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
 impl Taps {
     /// A tap's pane ID and pipe.
     fn accept(&self, stream: &UnixStream) -> Result<()> {
-        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        match stream.set_read_timeout(Some(Duration::from_secs(2))) {
+            // macOS refuses it once the tap has left: all it sent is here, and
+            // the read never waits.
+            Err(error) if error.kind() != std::io::ErrorKind::InvalidInput => {
+                return Err(error.into());
+            }
+            _ => {}
+        }
         let (pane, pipe) = receive(stream)?;
         ensure!(
             pane.strip_prefix('%')
@@ -592,6 +599,17 @@ mod tests {
         let mut got = [0_u8; 2];
         std::io::Read::read_exact(&mut std::fs::File::from(fd), &mut got).unwrap();
         assert_eq!(&got, b"hi");
+    }
+
+    #[test]
+    fn a_tap_that_left_before_it_was_read_still_hands_over_its_pipe() {
+        let (left, right) = UnixStream::pair().unwrap();
+        let (reader, _writer) = std::io::pipe().unwrap();
+        send(&left, b"%7", reader.as_raw_fd()).unwrap();
+        drop(left);
+        let taps = Taps::default();
+        taps.accept(&right).unwrap();
+        assert!(taps.taps.lock().unwrap().contains_key("%7"));
     }
 
     #[test]
