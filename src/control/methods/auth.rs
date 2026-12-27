@@ -326,6 +326,11 @@ impl Control {
         let Some((target, origin)) = sent else {
             return;
         };
+        // One of the inbox is followed there, under its request.
+        if self.saved_owners.is_some() {
+            receipt.delivery = Some(delivery);
+            return;
+        }
         let Some(prompts) = &self.prompts else {
             if origin.kind != vendetta_agents::agents::prompts::OriginKind::Owner {
                 vendetta_agents::agents::prompts::record_elsewhere(

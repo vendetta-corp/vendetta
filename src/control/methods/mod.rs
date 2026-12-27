@@ -40,6 +40,7 @@ pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
+pub(crate) use conversation::inbox::start as start_inbox;
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };
@@ -118,6 +119,12 @@ pub(crate) struct Control {
     /// The text this control sends is as the agent gets it already
     /// (`prompt_lines::written`).
     pub(in crate::control) as_written: bool,
+    /// What this control sends goes to its agent now or not at all, whatever its request: its sender
+    /// tries it again itself.
+    pub(in crate::control) past_inbox: bool,
+    /// Whether the message of the inbox this control gives was written by the
+    /// owner themselves, as was decided when it was taken.
+    saved_owners: Option<bool>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// The listed agent a create or delete no agent runs is made for, as its
@@ -199,6 +206,8 @@ impl Control {
             prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             as_written: false,
+            past_inbox: false,
+            saved_owners: None,
             creating_for: None,
             named_caller: None,
             naming: None,

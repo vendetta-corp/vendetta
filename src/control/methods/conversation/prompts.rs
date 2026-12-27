@@ -3,6 +3,7 @@
 use super::super::*;
 use std::cell::Cell;
 use vendetta_agents::agents::message_log::Sending;
+use vendetta_agents::agents::prompts::NotWithdrawn;
 use vendetta_harness::wire::Took;
 use vendetta_protocol::rpc::control::{
     AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
@@ -17,15 +18,15 @@ use vendetta_protocol::rpc::conversation::{
 /// closed with Esc and the message sent then, its receipt naming the panel;
 /// and to an agent stopped with Escape there, it is entered at its prompt,
 /// which only the owner's input goes on from.
+/// One sent under a `request` is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let args: SendMessage = serde_json::from_value(arguments.clone())?;
+    if let Some(sent) = super::inbox::take(control, name, &args)? {
+        return Ok(serde_json::to_value(sent)?);
+    }
     // However often it is given here, or tried again under its sender's id, it is one message.
-    let request = arguments["request"].as_str().map(str::to_owned);
-    ensure!(
-        request.as_deref().is_none_or(SendMessage::is_request),
-        "request is 1 to 64 letters, digits, - or _"
-    );
-    let mut message = Sending::of(request);
-    let mut sent = send_or_enter(control, name, arguments, &mut message)?;
+    let mut message = Sending::of(args.request);
+    let mut sent = deliver(control, name, arguments, &mut message)?;
     if let Some(row) = message.row() {
         sent["row"] = serde_json::to_value(row)?;
     }
@@ -36,7 +37,8 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     Ok(sent)
 }
 
-fn send_or_enter(
+/// Gives a message to its agent, now or not at all.
+pub(super) fn deliver(
     control: &mut Control,
     name: &str,
     arguments: Value,
@@ -47,8 +49,10 @@ fn send_or_enter(
     let refused =
         |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
     if refused(&sent, InputBlockReason::TerminalPrompt)
-        && control.is_owner()?
-        && control.require_owner_decision(name).is_ok()
+        && match control.saved_owners {
+            Some(owners) => owners,
+            None => control.is_owner()? && control.require_owner_decision(name).is_ok(),
+        }
         && let Some((pane, agent, start)) = typed_target(control, &arguments)
         && let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
             &agent,
@@ -58,6 +62,11 @@ fn send_or_enter(
             Some(&mut typing_lock),
         )?
     {
+        // The panel of the command itself: it ran, and does not run again.
+        if message.opened_dialog() {
+            let id = arguments["id"].as_str().unwrap_or_default();
+            return Ok(serde_json::to_value(Sent::submitted(id))?);
+        }
         sent = send_once(control, name, arguments.clone(), &mut typing_lock, message)?;
         sent["closed_panel"] = serde_json::json!(panel);
     }
@@ -68,6 +77,23 @@ fn send_or_enter(
         }
     }
     Ok(sent)
+}
+
+/// Closes the panel that only shows, if one holds the terminal of the agent `id`.
+pub(super) fn close_shown(control: &mut Control, id: &str) {
+    let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": id})) else {
+        return;
+    };
+    let closed = vendetta_agents::agents::dialogs::close_panel(
+        &agent,
+        &start,
+        pane.as_ref(),
+        &*control.terminals,
+        Some(&mut None),
+    );
+    if let Err(error) = closed {
+        eprintln!("Waiting messages: a panel in the terminal was not closed: {error}");
+    }
 }
 
 /// The agent a call names, its pane and process start, when it can be typed to.
@@ -86,6 +112,9 @@ pub(in crate::control::methods) fn owners_own(
     name: &str,
     claimed: Option<&vendetta_agents::agents::prompts::Origin>,
 ) -> Result<bool> {
+    if let Some(owners) = control.saved_owners {
+        return Ok(owners);
+    }
     Ok(!control.worker_caller()
         && (claimed.is_some() || !control.relays_decided_origins())
         && (!control.is_coordinator_link() || control.is_linked_owner())
@@ -149,6 +178,28 @@ fn enter_stopped(
     Ok(Some(serde_json::to_value(receipt)?))
 }
 
+/// An agent quitting a declared agent would only have it resumed, and five
+/// quits read as a crash loop: only the owner stops one. The refusal, from
+/// every source but the owner's own clients, schedules included.
+pub(super) fn declared_quit(control: &Control, id: &str, text: &str) -> Result<Option<Sent>> {
+    let declared = quits(text)
+        && !match control.saved_owners {
+            Some(owners) => owners,
+            None => control.is_owner()?,
+        }
+        && control
+            .identity_keys(id)
+            .is_ok_and(|(conversation, process)| {
+                vendetta_agents::agents::bindings::is_declared(&conversation, &process)
+            });
+    Ok(declared.then(|| Sent {
+        reason: Some(SendRefusal::Other(
+            vendetta_agents::agents::bindings::OWNER_STOPS.into(),
+        )),
+        ..Sent::refused(id)
+    }))
+}
+
 fn send_once(
     control: &mut Control,
     _name: &str,
@@ -167,20 +218,8 @@ fn send_once(
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
     message.from(&origin);
-    // An agent quitting a declared agent would only have it resumed,
-    // and five quits read as a crash loop: only the owner stops one.
-    // From every source but the owner's own clients, schedules included.
-    if quits(&args.text)
-        && !control.is_owner()?
-        && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && vendetta_agents::agents::bindings::is_declared(&conversation, &process)
-    {
-        return Ok(serde_json::to_value(Sent {
-            reason: Some(SendRefusal::Other(
-                vendetta_agents::agents::bindings::OWNER_STOPS.into(),
-            )),
-            ..Sent::refused(&args.id)
-        })?);
+    if let Some(quit) = declared_quit(control, &args.id, &args.text)? {
+        return Ok(serde_json::to_value(quit)?);
     }
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
@@ -1216,6 +1255,11 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
         })?)
     };
     let withdrawable = prompts.lock().unwrap().withdrawable(&args.prompt);
+    if (withdrawable == Err(NotWithdrawn::Unknown) || prompts.lock().unwrap().is_kept(&args.prompt))
+        && let Some(cancelled) = super::inbox::cancel(control, &args.prompt)?
+    {
+        return Ok(serde_json::to_value(cancelled)?);
+    }
     let (target, command) = match withdrawable {
         Ok(held) => held,
         Err(why) => return refused(why.reason()),

@@ -93,7 +93,11 @@ pub(super) fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
             .cloned()
     };
     wait(
-        || format!("the declared agent {state}: {:?}", listed()),
+        || {
+            let [files, projects] =
+                ["project_files", "list_projects"].map(|of| worker.call(of, json!({})));
+            format!("the declared agent {state} in {folder}: {files}, of {projects}")
+        },
         || listed().filter(|agent| agent["state"] == state),
     )
 }

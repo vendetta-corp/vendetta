@@ -35,6 +35,7 @@ impl Router {
         // and what waited for it would hold up every chat.
         let listed = self.call("list_agents", json!({}));
         let result = listed.map_err(|error| error.context(unlisted::Unlisted))?;
+        self.partial_listing = result["partial"] == true;
         // Asked only where a key of another place (a worker, a sandbox, a person)
         // is in play, listed or held.
         let wrapped = |key: &str| {
@@ -119,11 +120,30 @@ impl Router {
             ensure!(known, "Invalid agent identity");
             agents.push(agent);
         }
+        self.drop_replaced(&mut agents);
         self.personal_master = self
             .master(&agents)
             .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
         self.observe_agents(&agents);
         Ok(agents)
+    }
+
+    /// Drops from a listing a process that has exited while another runs its conversation: right
+    /// after it was replaced, both are listed.
+    fn drop_replaced(&self, agents: &mut Vec<Agent>) {
+        let shared = |agent: &Agent| {
+            let mut others = agents.iter();
+            others.any(|other| {
+                other.conversation_key == agent.conversation_key
+                    && other.process_key != agent.process_key
+            })
+        };
+        let gone: Vec<String> = agents
+            .iter()
+            .filter(|agent| shared(agent) && self.control.process_gone(&agent.process_key).gone)
+            .map(|agent| agent.process_key.clone())
+            .collect();
+        agents.retain(|agent| !gone.contains(&agent.process_key));
     }
 
     /// Whether the worker marks `agent` the Master, while the owner has one.
@@ -323,6 +343,9 @@ impl Router {
     pub(super) fn target_in(&mut self, agents: &[Agent], key: &str, root: bool) -> Result<Agent> {
         let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) else {
             // Out of reach is not gone.
+            if self.partial_listing {
+                return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
+            }
             if let Some((why, once)) = self.worker_away(key) {
                 let sentence = format!("{why}. Try again once {once}");
                 return Err(sandboxes::SandboxRefused::new(&sentence).into());
@@ -494,6 +517,9 @@ impl Router {
                 return Err(sandboxes::SandboxRefused::gone(sentence).into());
             }
             return Err(sandboxes::SandboxRefused::new(&self.unnamed_sentence()).into());
+        }
+        if !live && self.partial_listing {
+            return Err(anyhow::anyhow!("The worker just started").context(unlisted::Unlisted));
         }
         // History has it running, but this discovery did not name it: a scan
         // that briefly lost the agent's session. The running agent gets the

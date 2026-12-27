@@ -110,6 +110,24 @@ impl Log {
         Ok(row)
     }
 
+    /// Changes the words of a message that still waits.
+    pub fn edit(&mut self, chat: &str, key: i64, text: &str) -> Result<Row> {
+        self.disk.accepts()?;
+        let no = chat_no(&self.db, chat)?;
+        let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
+        if now != State::Waiting {
+            return Err(Error::Settled(now));
+        }
+        let writing = self.begin()?;
+        let rev = next_rev(&writing)?;
+        writing
+            .prepare_cached("UPDATE row SET text = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
+            .execute(params![no, key, text, rev])?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
     /// Writes what a session says, in its order, and with it how far its file (`read_to`, by
     /// path) was read: all of it or nothing. An entry whose source is here already changes that
     /// row when it says something else, and keeps its place.
