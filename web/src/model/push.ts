@@ -1,6 +1,7 @@
 // Web Push: the service worker that shows the server's pushes, and this
 // browser's subscription with the server's key.
 import * as kit from "../kit/rust";
+import { WORKER } from "./apart";
 
 /** Why this browser cannot take pushes, in the sentence Settings shows; undefined when it can. */
 export function unsupported(): string | undefined {
@@ -14,8 +15,8 @@ export function unsupported(): string | undefined {
 /** The service worker, registered once; it lives beside the page as `sw.js`. */
 export async function registration(): Promise<ServiceWorkerRegistration> {
   const existing = await navigator.serviceWorker.getRegistration("./");
-  if (existing?.active?.scriptURL.endsWith("/sw.js")) return existing;
-  await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+  if (existing?.active?.scriptURL === new URL(WORKER, location.href).href) return existing;
+  await navigator.serviceWorker.register(WORKER, { scope: "./" });
   return navigator.serviceWorker.ready;
 }
 

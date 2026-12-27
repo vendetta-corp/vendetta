@@ -1,0 +1,18 @@
+[package]
+name = "vendetta-web"
+version = "0.3.0"
+edition = "2024"
+description = "The web app, served at an address of its own"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-web"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

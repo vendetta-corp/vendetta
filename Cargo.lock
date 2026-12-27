@@ -5890,6 +5890,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "vendetta-plugin-rt",
  "vendetta-protocol",
  "vendetta-protocol-rt",
@@ -6198,6 +6199,16 @@ dependencies = [
  "vendetta-plugin-rt",
  "vendetta-protocol",
  "vendetta-protocol-rt",
+]
+
+[[package]]
+name = "vendetta-web"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "tempfile",
 ]
 
 [[package]]
