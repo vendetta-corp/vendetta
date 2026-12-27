@@ -132,6 +132,25 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   await expect(page.locator(".message--owner", { hasText: "1. Squat 8 × 80 kg" }).locator(".from-page")).toHaveText("from Training log");
 });
 
+test("a press right as a page shows is the page's, every time", async ({ page }) => {
+  await open(page, "#/topic/t7");
+  for (let n = 1; n <= 8; n++) {
+    await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
+    const viewer = page.getByRole("dialog", { name: "Training log" });
+    const frame = viewer.frameLocator("iframe");
+    // What was logged is there again, so nothing moves under the pointer.
+    await expect(frame.getByRole("listitem")).toHaveCount(Math.max(1, n - 1));
+    const at = (await frame.getByRole("button", { name: "Log set" }).boundingBox())!;
+    await pageShown(viewer);
+    // At once and wherever it lands: Playwright's own click waits for more than a hand does.
+    await page.mouse.click(at.x + 20, at.y + 20);
+    await expect(frame.getByRole("status")).toHaveText("Saved");
+    await expect(frame.getByRole("listitem")).toHaveCount(n);
+    await viewer.getByRole("button", { name: "Close" }).click();
+    await expect(viewer).toHaveCount(0);
+  }
+});
+
 test("a page's saved state comes back when it is opened again, here and after a reload", async ({ page }) => {
   await open(page, "#/topic/t7");
   const openLog = async () => {

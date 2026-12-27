@@ -140,7 +140,8 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * page's height once the frame has a width: a frame not yet laid out is 0 px
  * wide, and the page would measure every word on a line of its own. It
  * says when the page's code may have scrolled the chat around it without the owner's
- * press (`PAGE_SCROLL`), so the host can put it back.
+ * press (`PAGE_SCROLL`), so the host can put it back. It says once it is drawn (`shown`), and
+ * clicks what the owner pressed when the host got that press instead of it (`press`).
  */
 export function pageScript(token: string): string {
   return `(function(){
@@ -149,7 +150,8 @@ var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me)
 parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
 function note(e){if(e.isTrusted)touched=Date.now()}
 addEventListener("click",note,true);addEventListener("keydown",note,true);${PAGE_SCROLL}var listeners=[];
-port.onmessage=function(e){var d=e.data||{};if(d.method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
+port.onmessage=function(e){var d=e.data||{};if(d.method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}if(d.method==="press"){press(d.x,d.y);return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
+function press(x,y){var at=document.elementFromPoint(x,y);touched=Date.now();if(!at)return;var f=at.closest("a[href],button,input,select,textarea,[tabindex],[contenteditable]");if(f)f.focus({preventScroll:true});if(at.click)at.click();else at.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,clientX:x,clientY:y}))}
 function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
 function send(text){
 if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("vendetta.send needs text"));
@@ -168,6 +170,8 @@ function size(){if(!innerWidth)return;port.postMessage({method:"height",height:M
 document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(/^(https?|mailto|tel):/i.test(h)){a.target="_blank";a.rel="noopener noreferrer";return}e.preventDefault();if(h.charAt(0)==="#"){var t=target(h);if(t===document.documentElement)scrollTo(0,0);else if(t)t.scrollIntoView()}},true);
 document.addEventListener("submit",function(e){var b=e.submitter,m=b&&b.getAttribute("formmethod")||Element.prototype.getAttribute.call(e.target,"method")||"";if(m.toLowerCase()!=="dialog")e.preventDefault()},true);
 addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)});
+function shown(){port.postMessage({method:"shown"})}
+try{new PerformanceObserver(function(l,o){o.disconnect();shown()}).observe({type:"paint",buffered:true})}catch(e){addEventListener("load",shown)}
 })();`;
 }
 
