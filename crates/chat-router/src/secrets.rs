@@ -21,6 +21,7 @@
 //! - Messaging calls only `secret_requests`, `secret_decide`, and
 //!   `secret_grants`.
 
+use super::notices::{AGAIN, Ask, OLDER};
 use super::*;
 use crate::app_wire as wire;
 use crate::{Rendered, StyledText};
@@ -53,12 +54,17 @@ pub(super) struct Secrets {
     /// Each open request as last read, by ID: what its card shows.
     open: HashMap<String, SecretRequest>,
     retry_at: Option<Instant>,
-    /// A worker asked did not answer the last read: read again then, though nothing
-    /// is reported. A change meanwhile is read at once, as is a worker linked again.
+    /// A worker asked did not answer the last read, or a card may not have arrived:
+    /// read again then, though nothing is reported. A change meanwhile is read at once, as is a worker linked again.
     again_at: Option<Instant>,
 }
 
 impl Secrets {
+    #[cfg(test)]
+    pub(super) fn again_now(&mut self) {
+        self.again_at = Some(Instant::now());
+    }
+
     pub(super) fn changed(&mut self, changed: &[Changed]) {
         // A decision ends a request, and grants and the policy say how.
         self.due |= changed.iter().any(|changed| {
@@ -232,6 +238,9 @@ impl Router {
                 .iter()
                 .map(|request| (request.id.clone(), request.clone())),
         );
+        self.secrets_open(|id| {
+            requests.iter().any(|request| request.id == id) || answer.silent(id).is_some()
+        });
         let _ = self.save();
         for request in requests {
             if self
@@ -243,12 +252,15 @@ impl Router {
                 continue;
             }
             if self.show_secret(request).is_err() {
-                // Tried again at the next change; an uncertain send stays pending.
+                // Tried again at the next change.
                 self.secrets.due = true;
                 self.secrets.retry_at = Some(Instant::now() + retry());
                 break;
             }
         }
+        // One whose card may not have arrived is shown again.
+        let again = self.next_again(Ask::Secret);
+        self.secrets.again_at = self.secrets.again_at.into_iter().chain(again).min();
     }
 
     /// How a request this card showed ended elsewhere: allowed as a grant
@@ -289,7 +301,7 @@ impl Router {
             return;
         };
         let part = self
-            .secret_parts(request, &token, None)
+            .secret_parts(request, &token, None, false)
             .ok()
             .filter(|parts| parts.len() == 1)
             .and_then(|mut parts| parts.pop());
@@ -329,52 +341,31 @@ impl Router {
         let Some(destination) = destination else {
             return Ok(());
         };
-        ensure!(
-            !self.notice_pending(&destination),
-            "An earlier notice for this destination has an uncertain outcome"
-        );
+        if self.waits_again(Ask::Secret, &destination, &request.id)
+            && !self.due_again(Ask::Secret, &destination, &request.id)
+        {
+            return Ok(());
+        }
+        let again = self.asking(Ask::Secret, &destination, &request.id)?;
         let token = token()?;
-        let parts = self.secret_parts(request, &token, None)?;
-        let count = parts.len();
+        let parts = self.secret_parts(request, &token, None, again)?;
         // Only the owner answers it: it sounds even in a muted chat.
         self.transport.unrecorded().set_alerting(true);
-        let sent = (|| -> Result<()> {
-            for (chunk, part) in parts.iter().enumerate() {
-                self.active()?;
-                self.state.notices.push(NoticeIntent {
-                    destination: destination.clone(),
-                    chunk,
-                });
-                self.save()?;
-                self.active()?;
-                if chunk + 1 == count {
-                    let message = self
-                        .delivery()?
-                        .send_tracked(&destination, part)
-                        .map_err(|_| anyhow::anyhow!("Secret card send outcome is uncertain"))?;
-                    ensure!(bounded(&message, 256), "Invalid secret card receipt");
-                    self.state.secret_cards.push(SecretMenu {
-                        request: request.id.clone(),
-                        also: ids(request).skip(1).cloned().collect(),
-                        destination: destination.clone(),
-                        message,
-                        token: token.clone(),
-                        expires_ms: request.expires_ms,
-                    });
-                } else {
-                    self.delivery()?.send(&destination, part).map_err(|_| {
-                        anyhow::anyhow!(
-                            "Messaging notice outcome is uncertain; it will not be replayed"
-                        )
-                    })?;
-                }
-                self.state.notices.pop();
-                self.save()?;
-            }
-            Ok(())
-        })();
+        let sent = self.say_card(&destination, &parts);
         self.transport.unrecorded().set_alerting(false);
-        sent
+        let Some(message) = sent? else {
+            return Ok(());
+        };
+        self.state.secret_cards.push(SecretMenu {
+            request: request.id.clone(),
+            also: ids(request).skip(1).cloned().collect(),
+            destination: destination.clone(),
+            message,
+            token,
+            expires_ms: request.expires_ms,
+        });
+        self.seen(Ask::Secret, &destination, &request.id)?;
+        self.save()
     }
 
     /// The card as this transport shows it: open with its buttons, or
@@ -384,9 +375,14 @@ impl Router {
         request: &SecretRequest,
         token: &str,
         decision: Option<&wire::SecretDecision>,
+        again: bool,
     ) -> Result<Vec<Rendered>> {
         let minutes = contract::DEFAULT_PROJECT_MINUTES;
-        let text = card_text(request, decision, now_ms());
+        let mut text = StyledText::default();
+        if again {
+            text.push(AGAIN);
+        }
+        push_card_text(&mut text, request, decision, now_ms());
         let card = wire_card(request, token, minutes, decision.cloned())
             .context("A secret request names nobody")?;
         let mut parts = self.transport.render_styled(&text)?;
@@ -423,7 +419,7 @@ impl Router {
             .get(&card.request)
             .filter(|_| !lost)
             .and_then(|request| {
-                self.secret_parts(request, &card.token, Some(&decision))
+                self.secret_parts(request, &card.token, Some(&decision), false)
                     .ok()
             })
             .filter(|parts| parts.len() == 1)
@@ -471,7 +467,10 @@ impl Router {
             })
             .cloned()
         else {
-            self.callback_refusal(update, GONE);
+            let shown =
+                (self.state.secret_cards.iter()).any(|card| card.destination == update.destination);
+            let again = self.any_unseen(Ask::Secret, &update.destination);
+            self.callback_refusal(update, if shown || again { OLDER } else { GONE });
             return Ok(());
         };
         // One for several workers is asked of each.
@@ -842,9 +841,19 @@ fn card_text(
     now: u64,
 ) -> StyledText {
     let mut text = StyledText::default();
+    push_card_text(&mut text, request, decision, now);
+    text
+}
+
+fn push_card_text(
+    text: &mut StyledText,
+    request: &SecretRequest,
+    decision: Option<&wire::SecretDecision>,
+    now: u64,
+) {
     let raised = matches!(request.requester, Actor::Worker { .. });
     match &request.requester {
-        Actor::Agent(agent) => who(agent, &mut text),
+        Actor::Agent(agent) => who(agent, text),
         Actor::Worker { .. } => {
             text.push(&vendetta_kit::secret_card::computers(&computers(request)));
         }
@@ -883,7 +892,7 @@ fn card_text(
         (_, _, Some(save)) => {
             text.push(" asks to save a secret\n");
             parts(
-                &mut text,
+                text,
                 &[
                     ("", &save.title),
                     ("", &save.fields.join(", ")),
@@ -897,7 +906,7 @@ fn card_text(
             for item in &request.items {
                 text.push("\n");
                 parts(
-                    &mut text,
+                    text,
                     &[
                         ("", &item.title),
                         ("", &item.field),
@@ -929,7 +938,7 @@ fn card_text(
     }
     text.push("\n");
     match decision {
-        Some(decision) => outcome(decision, request.access, is_command(request), &mut text),
+        Some(decision) => outcome(decision, request.access, is_command(request), text),
         None if request.expires_ms >= contract::UNTIL_DECIDED_MS => {
             text.push("It waits until you decide.");
         }
@@ -945,7 +954,6 @@ fn card_text(
             ));
         }
     }
-    text
 }
 
 /// Whether the request asks the owner to run a command.
@@ -1093,4 +1101,4 @@ fn wire_card(
 
 #[cfg(test)]
 #[path = "secrets/tests.rs"]
-mod tests;
+pub(super) mod tests;

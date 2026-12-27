@@ -205,7 +205,7 @@ impl Router {
             self.settle_held(&key, &update);
             self.state.update = None;
             self.save()?;
-            if result.is_err() && !self.notice_pending(&update.destination) {
+            if result.is_err() {
                 self.notice(&update.destination, "The /stop could not be completed and will not be repeated by itself. Check the agent before you send it again.")?;
             }
         }

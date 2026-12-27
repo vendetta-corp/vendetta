@@ -215,9 +215,7 @@ impl Router {
                     InputOutcome::Rejected,
                 );
             }
-            if !self.notice_pending(&owed.destination) {
-                let _ = self.notice(&owed.destination, input::UNCONFIRMED);
-            }
+            let _ = self.notice(&owed.destination, input::UNCONFIRMED);
         }
         for (owed, standing) in settled {
             self.state
@@ -234,7 +232,7 @@ impl Router {
                 .effect()?
                 .input_lost(&owed.destination, &owed.message, &owed.request)
                 .unwrap_or(false);
-            if !again && !self.notice_pending(&owed.destination) {
+            if !again {
                 let _ = self.notice(&owed.destination, "A message here was cut short by a restart of Vendetta and did not reach the agent. Send it again.");
             }
         }

@@ -127,7 +127,6 @@ fn a_stop_archives_its_topic_though_what_it_dropped_cannot_be_said() {
     let _ = router.tick();
     assert_eq!(harness.lock().lifecycle, ["terminated"]);
     assert!(router.held_prompts.is_empty());
-    assert_eq!(router.state.notices.len(), 1, "the notice is uncertain");
     assert!(router.state.topics[0].closed);
 }
 

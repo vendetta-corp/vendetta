@@ -182,17 +182,16 @@ impl Router {
             } else {
                 Image::read(&path)?
             };
-            self.state.notices.push(NoticeIntent {
-                destination: update.destination.clone(),
-                chunk: 0,
+            let sent = self.say(&update.destination, |transport| {
+                transport.send_image(&update.destination, &image, None)
+            })?;
+            return done(match sent {
+                Some(_) => Ok(()),
+                None => self.notice(
+                    &update.destination,
+                    "The photo may not have arrived. Send /photo again if you don't see it.",
+                ),
             });
-            self.save()?;
-            self.active()?;
-            self.delivery()?
-                .send_image(&update.destination, &image, None)
-                .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
-            self.state.notices.pop();
-            return done(self.save());
         }
         // A Stop or restart from elsewhere is ending it: nothing reaches it now.
         if waiting::stopping(&current) && initial.is_none() {
