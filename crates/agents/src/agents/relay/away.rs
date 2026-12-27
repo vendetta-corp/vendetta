@@ -19,6 +19,8 @@ const LIMIT: usize = 1024;
 /// How long an update waits for its manager's worker before the owner is
 /// alerted instead: less than that worker remembers a request ID.
 pub const KEEP: Duration = Duration::from_secs(20 * 60 * 60);
+/// How long a question or an error waits so: its agent stands still for it.
+const STANDS: Duration = Duration::from_secs(60 * 60);
 /// How soon one is asked again, twice as long each time up to [`SLOWEST`].
 const FIRST: Duration = Duration::from_secs(2);
 const SLOWEST: Duration = Duration::from_secs(60);
@@ -176,14 +178,35 @@ impl Updates {
         over
     }
 
-    /// The updates that waited too long, taken.
-    pub(super) fn expired(&mut self, now_ms: i64) -> Vec<Update> {
+    /// The events that waited too long, taken: all of an update kept for
+    /// [`KEEP`], and each question or error of a manager out of reach that its
+    /// member has stood still for since [`STANDS`].
+    pub(super) fn expired(&mut self, now_ms: i64) -> Vec<Share> {
+        let since = |at_ms: i64| u128::from(now_ms.saturating_sub(at_ms).unsigned_abs());
         let keep = vendetta_protocol::deadline("RELAY_KEEP", KEEP).as_millis();
-        let old = |update: &Update| {
-            u128::from(now_ms.saturating_sub(update.kept_ms).unsigned_abs()) >= keep
-        };
-        let (gone, list) = std::mem::take(&mut self.list).into_iter().partition(old);
-        self.list = list;
+        let stands = vendetta_protocol::deadline("RELAY_STANDS", STANDS).as_millis();
+        // When each member last did anything a manager waits to hear.
+        let mut last: HashMap<String, i64> = HashMap::new();
+        for Share { event, .. } in self.list.iter().flat_map(|update| &update.events) {
+            let at_ms = last.entry(event.process.clone()).or_default();
+            *at_ms = event.at_ms.max(*at_ms);
+        }
+        let mut gone = Vec::new();
+        for update in &mut self.list {
+            let old = since(update.kept_ms) >= keep;
+            let away = self.paces.contains_key(&update.manager);
+            let (over, left) = std::mem::take(&mut update.events).into_iter().partition(
+                |Share { event, .. }| {
+                    old || away
+                        && matches!(event.kind, Kind::Question | Kind::Error)
+                        && last.get(&event.process) == Some(&event.at_ms)
+                        && since(event.at_ms) >= stands
+                },
+            );
+            update.events = left;
+            gone.extend::<Vec<Share>>(over);
+        }
+        self.list.retain(|update| !update.events.is_empty());
         gone
     }
 
@@ -411,6 +434,35 @@ mod tests {
         assert_eq!(updates.due(Instant::now()).unwrap().manager, "other");
         updates.reached("m");
         assert_eq!(updates.due(Instant::now()).unwrap().events.len(), 2);
+    }
+
+    #[test]
+    fn a_question_its_agent_stands_still_for_waits_an_hour() {
+        let asked = |id, member: &str, kind, at_ms| {
+            let mut share = share(id, member, at_ms);
+            share.event.kind = kind;
+            share.event.process = member.into();
+            share
+        };
+        let mut updates = Updates::default();
+        let events = vec![
+            asked(1, "asks", Kind::Question, 0),
+            asked(2, "failed", Kind::Error, 10),
+            asked(3, "done", Kind::Finished, 0),
+            asked(4, "answered", Kind::Question, 0),
+            asked(5, "answered", Kind::Finished, 5),
+        ];
+        updates.keep("m".into(), events, 0);
+        let hour = i64::try_from(STANDS.as_millis()).unwrap();
+        let ids = |gone: Vec<Share>| gone.iter().map(|share| share.id).collect::<Vec<_>>();
+        assert!(updates.expired(hour).is_empty(), "not asked for yet");
+        let update = updates.due(Instant::now()).unwrap();
+        updates.back(update);
+        assert!(updates.expired(hour - 1).is_empty());
+        assert_eq!(ids(updates.expired(hour)), [1]);
+        assert_eq!(ids(updates.expired(hour + 10)), [2]);
+        let keep = i64::try_from(KEEP.as_millis()).unwrap();
+        assert_eq!(ids(updates.expired(keep)), [3, 4, 5]);
     }
 
     #[test]

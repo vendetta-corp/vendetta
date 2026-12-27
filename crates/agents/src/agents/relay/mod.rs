@@ -556,12 +556,13 @@ fn tell_away(
     away: &mut Updates,
 ) -> Vec<(Vec<u64>, Vec<u64>)> {
     let mut done = Vec::new();
-    for update in away.expired(chrono::Utc::now().timestamp_millis()) {
+    let expired = away.expired(chrono::Utc::now().timestamp_millis());
+    if !expired.is_empty() {
         eprintln!(
             "Manager relay: {} events waited too long for a manager's worker",
-            update.events.len()
+            expired.len()
         );
-        done.push((ids(&update.events), Vec::new()));
+        done.push((ids(&expired), Vec::new()));
     }
     let Some(mut update) = away.due(Instant::now()) else {
         return done;
