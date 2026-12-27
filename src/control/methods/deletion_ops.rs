@@ -67,6 +67,12 @@ pub(super) enum Told {
     NotYet,
 }
 
+vendetta_instance::instance_local! {
+    /// Held from seeing which chats are being deleted until those that are not
+    /// are.
+    static DELETING: std::sync::Mutex<()> = const { std::sync::Mutex::new(()) };
+}
+
 const KEPT: &str = "It is kept; stop keeping it first";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
@@ -170,10 +176,16 @@ impl Control {
             .context("The agent's worker did not say which conversation it deleted")?;
             // Its chats on this worker's own plugins are this worker's to
             // delete once that worker deleted it.
-            if deleted.deleted
-                && let Some(topics) = self.delete_orphaned_chats(&deleted.agent, Told::NotYet)?
-            {
-                deleted.topics = Some(deleted.topics.unwrap_or(0) + topics);
+            if deleted.deleted {
+                let topics = match self.delete_orphaned_chats(&deleted.agent, Told::NotYet)? {
+                    Some(topics) => topics,
+                    // The coordinator may have had them deleted meanwhile.
+                    None => vendetta_agents::agents::lifecycle::on_their_way(Some(&deleted.agent))?
+                        .len(),
+                };
+                if topics > 0 {
+                    deleted.topics = Some(deleted.topics.unwrap_or(0) + topics);
+                }
             }
             return Ok(deleted);
         }
@@ -402,8 +414,10 @@ impl Control {
             orphaned,
         )?;
         // Deleted here already, as when its agent was deleted through this
-        // worker: its plugin's router has them still to take.
-        let going = vendetta_agents::agents::lifecycle::on_their_way()?;
+        // worker: its plugin's router has them still to take. The coordinator
+        // asks for the same as that delete goes on, so one at a time.
+        let _one = DELETING.lock().unwrap_or_else(|poison| poison.into_inner());
+        let going = vendetta_agents::agents::lifecycle::on_their_way(None)?;
         plan.entries
             .retain(|(_, bound)| bound.iter().any(|topic| !going.contains(topic)));
         if plan.entries.is_empty() {

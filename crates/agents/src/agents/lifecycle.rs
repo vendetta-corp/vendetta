@@ -572,10 +572,11 @@ pub fn binds_chats(plugin: &str) -> bool {
     binders().iter().any(|(_, binder)| binder == plugin)
 }
 
-/// The topics a deletion already on its way deletes.
-pub fn on_their_way() -> Result<Vec<TopicRef>> {
+/// The topics a deletion already on its way deletes, of conversation `of` alone when it is named.
+pub fn on_their_way(of: Option<&str>) -> Result<Vec<TopicRef>> {
     Ok(list(&directory())?
         .iter()
+        .filter(|request| of.is_none_or(|of| conversation(&request.entry) == of))
         .filter(|request| {
             matches!(
                 request.state,
