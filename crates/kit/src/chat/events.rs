@@ -21,6 +21,17 @@ fn settles(m: &Message, early: Option<&(u64, bool)>) -> bool {
     sent(m) && !early && m.history
 }
 
+/// A secret request's card that ended without a word on how.
+fn close_secret(message: &mut Message) {
+    if let Some(secret) = message.secret.as_mut() {
+        secret.decision.get_or_insert(wire::SecretDecision {
+            state: wire::SecretState::Closed,
+            scope: None,
+            vault: None,
+        });
+    }
+}
+
 impl Chat {
     pub(super) fn apply_snapshot(&mut self, frame: &Value) -> Vec<Effect> {
         let (Some(epoch), Some(seq)) = (text(frame, "epoch"), seq_of(frame)) else {
@@ -210,8 +221,21 @@ impl Chat {
             cancellable: m.cancellable,
         }));
         self.came_early(&messages);
+        let carried: BTreeSet<String> = messages.iter().map(|m| m.id.clone()).collect();
         // Read whole, revisions included.
         self.upsert_all(messages);
+        // A snapshot carries every card that waits in the root chat: one it lacks has ended.
+        let ended: Vec<String> = crate::secret_card::waiting(self.list(ROOT))
+            .into_iter()
+            .filter(|m| !carried.contains(&m.id))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in ended {
+            self.update(None, &id, |m| {
+                m.buttons.clear();
+                close_secret(m);
+            });
+        }
         let mut noted = BTreeSet::new();
         for (k, at, id) in oldest {
             self.reach(&k, at, id.clone());
@@ -835,13 +859,7 @@ impl Chat {
                             }
                         }
                         // And a secret request's card: it ended.
-                        if let Some(secret) = m.secret.as_mut() {
-                            secret.decision.get_or_insert(wire::SecretDecision {
-                                state: wire::SecretState::Closed,
-                                scope: None,
-                                vault: None,
-                            });
-                        }
+                        close_secret(m);
                     });
                 }
             }

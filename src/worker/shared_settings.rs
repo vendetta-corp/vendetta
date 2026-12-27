@@ -39,6 +39,8 @@ pub(crate) fn told(name: &str, entries: &[Entry], placement: &[Rule]) {
     let told = (name.to_owned(), entries.to_vec(), placement.to_vec());
     let failed = !apply(&told);
     *PENDING.lock().unwrap() = failed.then(|| (told, Instant::now()));
+    // Its card shows at once what waits now.
+    vendetta_people::secrets::worker().check_owner_agents();
 }
 
 /// Retries a layer that failed to apply, at most every `SHARED_RETRY`; called
@@ -79,6 +81,8 @@ fn apply((name, entries, placement): &Told) -> bool {
             return true;
         }
     };
+    // In force beside the config, and not among the confirmed.
+    let lost = held.lost || (held.confirmed.is_empty() && in_force(&config));
     match put(&config, &text) {
         Ok(true) => {
             eprintln!("Coordinator: shared settings updated");
@@ -90,27 +94,30 @@ fn apply((name, entries, placement): &Told) -> bool {
             return false;
         }
     }
-    if held.told == launch {
+    let lost = lost && !launch.is_empty();
+    if held.told == launch && held.lost == lost {
         return true;
     }
-    held.told = launch;
+    (held.told, held.lost) = (launch, lost);
     if let Err(error) = held.write() {
         eprintln!("Coordinator: shared launch settings not kept, tried again: {error:#}");
         return false;
     }
     if held.waiting().is_some() {
         eprintln!(
-            "Coordinator: changed launch settings wait for `vendetta owner confirm`: {}",
+            "Coordinator: changed launch settings wait for the owner: {}",
             held.names()
-        );
-        vendetta_people::secrets::worker().alert(
-            "Vendetta",
-            &format!(
-                "Shared launch settings wait for you on {name}: have an agent there run `vendetta owner confirm`, and confirm on its card"
-            ),
         );
     }
     true
+}
+
+/// Whether the layer beside `config` holds launch settings.
+fn in_force(config: &Path) -> bool {
+    std::fs::read_to_string(vendetta_protocol::config::shared_path(config))
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .is_some_and(|mut layer| !shared_launch::split(&mut layer).is_empty())
 }
 
 /// The shared launch settings that wait for the owner; `None` when none do.
@@ -128,6 +135,7 @@ pub(crate) fn confirm_launch(hash: &str) -> Result<()> {
         "The shared launch settings changed since they were shown: look again and confirm those"
     );
     held.confirmed = held.told.clone();
+    held.lost = false;
     let config = config();
     let path = vendetta_protocol::config::shared_path(&config);
     let mut layer: toml::Table = match std::fs::read_to_string(&path) {
@@ -494,15 +502,18 @@ mod tests {
         // Taken back before the owner looked: nothing waits any more.
         tell("text", one);
         assert!(launch_waiting().is_none());
-        // Removed: it waits too, here for the card in an agent's chat.
+        // Removed: it waits too, here for the card.
         tell("text", "");
         assert_eq!(taken(), (Icons::Text, confirmed));
         use vendetta_secrets::OwnerAgents;
         let card = crate::control::delegated::Card;
-        let (hash, lines) = card.waiting().unwrap().unwrap();
+        let lines = card.waiting().unwrap();
         assert_eq!(lines.len(), 4, "{lines:?}");
-        card.confirm(&hash).unwrap();
-        assert!(card.waiting().unwrap().is_none());
+        assert!(crate::control::delegated::worded(&lines));
+        assert!(card.confirm("another").is_err());
+        card.confirm(&vendetta_protocol::secrets::changes_hash(&lines))
+            .unwrap();
+        assert!(card.waiting().unwrap().is_empty());
         assert_eq!(taken(), (Icons::Text, None));
         // The owner's files alone; left, what was confirmed is forgotten.
         tell("text", one);
@@ -512,6 +523,21 @@ mod tests {
         for path in [&layer, &state] {
             let mode = std::fs::metadata(path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+        }
+        // What was confirmed can't be read: none in force, and the card says why.
+        for broken in [Some("{"), None] {
+            match broken {
+                Some(text) => std::fs::write(&state, text).unwrap(),
+                None => std::fs::remove_file(&state).unwrap(),
+            }
+            tell("text", one);
+            assert_eq!(taken(), (Icons::Text, None));
+            assert!(rows()[0].contains("can no longer be read"), "{:?}", rows());
+            tell("text", one);
+            assert!(rows()[0].contains("can no longer be read"), "{:?}", rows());
+            assert!(crate::control::delegated::worded(&card.waiting().unwrap()));
+            confirm_launch(&launch_waiting().unwrap().hash).unwrap();
+            assert!(launch_waiting().is_none());
         }
         forget(&config).unwrap();
         assert!(!layer.exists() && !state.exists());

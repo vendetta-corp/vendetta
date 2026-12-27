@@ -1,9 +1,10 @@
 import { CircleCheck, CircleMinus, CircleX, Clock, KeyRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as chat from "../kit/chatState";
 import type { Choice, Message } from "../kit/models";
 import { isolated, type SecretCardWords, secretWords, timeLeft } from "../kit/secrets";
 import type * as Wire from "../kit/wire";
-import { store } from "../model/store";
+import { store, useApp } from "../model/store";
 import { CodeLines } from "./ApprovalCall";
 import { ApprovalHead } from "./ApprovalCard";
 import { useAnswerGuard } from "./answerGuard";
@@ -58,6 +59,7 @@ export function SecretCard({ card, message, readOnly = false }: { card: Wire.Sec
   const words = secretWords(card);
   const name = words.agent;
   const what = words.what;
+  const lead = words.lead ? `${words.lead} ` : "";
   /** Always makes an allow entry for the item and the project: it asks first, as the chooser does. */
   const choose = (choice: Choice, scope: Wire.SecretScope) => {
     if (card.ask) return typed ? press(choice, undefined, typed) : undefined;
@@ -70,13 +72,13 @@ export function SecretCard({ card, message, readOnly = false }: { card: Wire.Sec
     <section
       className={cx("approval-card secret-card", open ? "chat-card" : "is-settled", (open || opened) && "is-full", answerable && "is-asking tone-alarm")}
       data-testid={open ? "secret-card" : "secret-settled"}
-      aria-label={open ? `Agent ${name} ${words.verb} ${what}` : `${outcome}: agent ${name}, ${what}`}
+      aria-label={open ? `${lead}${name} ${words.verb} ${what}` : `${outcome}: ${lead.toLowerCase()}${name}, ${what}`}
     >
       {open ? (
         <ApprovalHead>
           <KeyRound size={13} aria-hidden />
           {words.provider}
-          <TimeLeft until={card.expires_ms} />
+          {card.expires_ms !== undefined && <TimeLeft until={card.expires_ms} />}
         </ApprovalHead>
       ) : (
         <QuietLine className="approval-card__line" mark={<Outcome state={card.decision!.state} />} lead={outcome} open={opened} onToggle={() => setOpened((o) => !o)}>
@@ -94,7 +96,7 @@ export function SecretCard({ card, message, readOnly = false }: { card: Wire.Sec
       {(open || opened) && (
         <div className={cx("approval-card__body", !open && "chat-card")}>
           <p className="secret-card__headline" data-testid="secret-title">
-            <span className="secret-card__muted">Agent </span>
+            {lead && <span className="secret-card__muted">{lead}</span>}
             <strong>
               <bdi className="agent-text">{name}</bdi>
             </strong>{" "}
@@ -132,6 +134,14 @@ export function SecretCard({ card, message, readOnly = false }: { card: Wire.Sec
     </section>
   );
 }
+
+/** The open cards the owner's computers raised themselves, each answered in Needs you. */
+export function useWaitingCards(): Message[] {
+  const state = useApp((s) => s.state);
+  return useMemo(() => chat.waitingCards(state), [state]);
+}
+
+export const WaitingCards = ({ cards }: { cards: Message[] }) => cards.map((message) => message.secret && <SecretCard key={message.id} card={message.secret} message={message} />);
 
 /** How long the owner has to answer. */
 function TimeLeft({ until }: { until: number }) {

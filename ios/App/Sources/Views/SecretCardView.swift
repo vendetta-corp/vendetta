@@ -29,7 +29,7 @@ struct SecretCardView: View {
     /// Asked of the kit as the card changed (`Message.secretWords`); none for a message read back without them.
     private var words: SecretCardWords { message.secretWords.words ?? Self.unread }
     private static let unread = SecretCardWords(
-        agent: "An agent", verb: "asks for", what: "a secret", provider: "Secret", requester: "", items: [], save: nil,
+        lead: "", agent: "An agent", verb: "asks for", what: "a secret", provider: "Secret", requester: "", items: [], save: nil,
         vaults: [], decidedVault: nil, origin: nil, askLabel: nil, wordsLabel: nil, reason: nil, command: nil, changes: [],
         alwaysTitle: "", alwaysMessage: "", outcome: nil)
     /// A button the message still holds, by its data: only those can be pressed.
@@ -98,9 +98,12 @@ struct SecretCardView: View {
         }
     }
 
+    /// "Agent " before an agent's title, nothing before a computer's name.
+    private var lead: String { words.lead.isEmpty ? "" : words.lead + " " }
+
     /// "Agent “Release” asks for GitHub PAT": the agent's title quoted as its own.
     private var headline: some View {
-        (Text("Agent ").foregroundColor(Quiet.ink2) + Text(words.agent).fontWeight(.semibold)
+        (Text(lead).foregroundColor(Quiet.ink2) + Text(words.agent).fontWeight(.semibold)
             + Text(" \(words.verb) ") + Text(words.what).fontWeight(.semibold))
             .font(.callout)
             .foregroundStyle(Quiet.ink)
@@ -313,7 +316,7 @@ struct SecretCardView: View {
                 symbol: Self.symbol(card.decision?.state), tone: Self.tone(card.decision?.state), lead: outcome,
                 what: opened ? said.provider : "\(said.agent) · \(said.what)", open: opened
             ) { opened.toggle() }
-            .accessibilityLabel(Text(verbatim: "\(outcome): agent \(said.agent), \(said.what)"))
+            .accessibilityLabel(Text(verbatim: "\(outcome): \(lead.lowercased())\(said.agent), \(said.what)"))
             .accessibilityHint(opened ? "Folds the request" : "Shows the request")
             if opened {
                 request

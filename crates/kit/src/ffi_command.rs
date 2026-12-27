@@ -39,6 +39,15 @@ impl ChatEngine {
         self.with(|chat| command::priority_cards(&chat.state.topics, &chat.state.messages, &away))
     }
 
+    /// The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+    pub fn waiting_cards(&self) -> Vec<String> {
+        self.with(|chat| {
+            let root = chat.state.messages.get("");
+            let waiting = crate::secret_card::waiting(root.map_or(&[], Vec::as_slice));
+            waiting.iter().map(|message| message.id.clone()).collect()
+        })
+    }
+
     /// A message's agent lines, as its Markdown writes them.
     pub fn command_agent_lines(&self, topic: Option<String>, id: String) -> Vec<AgentLine> {
         self.with(|chat| {

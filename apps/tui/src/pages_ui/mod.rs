@@ -419,7 +419,7 @@ pub(crate) struct Screen {
     /// A request waiting for the owner to confirm Always.
     always: Option<String>,
     /// A confirmation being read whole before the yes: its request.
-    confirming: Option<(String, Reading)>,
+    confirming: Option<(SecretRequest, Reading)>,
     /// An ask being answered: its request, and what was typed, shown masked.
     typing_answer: Option<(String, zeroize::Zeroizing<String>)>,
     chat_items: Vec<ChatItem>,

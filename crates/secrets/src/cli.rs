@@ -56,6 +56,10 @@ pub enum Command {
         /// A project grant's minutes (480 by default, at most 7 days).
         #[arg(long)]
         minutes: Option<u32>,
+        /// Another computer's request the same card stands for, as `vendetta secret
+        /// requests` prints it; can be repeated.
+        #[arg(long, value_name = "ID")]
+        also: Vec<String>,
     },
     /// Grants in force.
     Grants {
@@ -221,6 +225,46 @@ fn print_json(value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What a decision at the terminal came to.
+pub struct Said {
+    pub outcome: String,
+    pub missed: Vec<wire::Missed>,
+}
+
+/// `vendetta secret decide`: `args` through `call`, an ask's value from `read`, by its label.
+pub fn decide(
+    call: &dyn Fn(&str, Value) -> Result<Value>,
+    mut args: wire::DecideArgs,
+    read: impl FnOnce(&str) -> Result<vendetta_secret_exec::Secret>,
+) -> Result<Said> {
+    let listed: RequestsAnswer = serde_json::from_value(call(
+        wire::SECRET_REQUESTS,
+        json!({"request": args.request}),
+    )?)?;
+    let open = listed.requests.first();
+    let access = open.map(|found| found.access);
+    if args.allow && access == Some(wire::Access::Ask) {
+        let ask = open.and_then(|found| found.ask.as_ref());
+        let value = read(ask.map_or("", |ask| ask.label.as_str()))?;
+        let text = std::str::from_utf8(value.expose())
+            .map_err(|_| anyhow::anyhow!("The value is not UTF-8 text"))?;
+        args.value = Some(wire::SecretValue::new(text.to_owned()));
+    }
+    let answer = call(wire::SECRET_DECIDE, serde_json::to_value(&args)?).map_err(undecided)?;
+    let answer: wire::DecideAnswer = serde_json::from_value(answer)?;
+    let outcome = match (args.allow, access, answer.grant) {
+        (false, ..) => "Denied.".to_owned(),
+        (true, Some(wire::Access::Ask), _) => "Sent.".to_owned(),
+        (true, Some(wire::Access::Confirm), _) => "Confirmed.".to_owned(),
+        (true, _, Some(grant)) => format!("Allowed: grant {grant}."),
+        (true, _, None) => "Allowed always: added to the allow list.".to_owned(),
+    };
+    Ok(Said {
+        outcome,
+        missed: answer.missed,
+    })
+}
+
 pub fn command(command: Command) -> Result<()> {
     // These two keep no connection open while a command runs.
     let command = match command {
@@ -293,37 +337,25 @@ pub fn command(command: Command) -> Result<()> {
             deny: _,
             scope,
             minutes,
+            also,
         } => {
-            let listed: RequestsAnswer = serde_json::from_value(
-                client.call(wire::SECRET_REQUESTS, json!({"request": request}))?,
-            )?;
-            let open = listed.requests.first();
-            let access = open.map(|found| found.access);
-            let mut params =
-                json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes});
-            if allow && access == Some(wire::Access::Ask) {
-                let label = open
-                    .and_then(|found| found.ask.as_ref())
-                    .map(|ask| ask.label.clone())
-                    .unwrap_or_default();
-                let value = super::ask_cli::read_answer(&label)?;
-                let text = std::str::from_utf8(value.expose())
-                    .map_err(|_| anyhow::anyhow!("The value is not UTF-8 text"))?;
-                params["value"] = json!(text);
-                client
-                    .call(wire::SECRET_DECIDE, params)
-                    .map_err(undecided)?;
-                println!("Sent.");
-                return Ok(());
-            }
-            let answer = client
-                .call(wire::SECRET_DECIDE, params)
-                .map_err(undecided)?;
-            match (allow, answer["grant"].as_str()) {
-                (false, _) => println!("Denied."),
-                (true, _) if access == Some(wire::Access::Confirm) => println!("Confirmed."),
-                (true, Some(grant)) => println!("Allowed: grant {grant}."),
-                (true, None) => println!("Allowed always: added to the allow list."),
+            let call = |method: &str, params: Value| client.call(method, params);
+            let args = wire::DecideArgs {
+                request,
+                allow,
+                scope: serde_json::from_value(json!(scope))?,
+                minutes,
+                vault: None,
+                value: None,
+                also,
+            };
+            let said = decide(&call, args, super::ask_cli::read_answer)?;
+            println!("{}", said.outcome);
+            for missed in &said.missed {
+                eprintln!(
+                    "{} did not take it, and still waits: {}",
+                    missed.request, missed.why
+                );
             }
         }
         Command::Grants { json } => {
@@ -673,6 +705,15 @@ fn undecided(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// The other workers' requests a worker's own card stands for.
+fn also(request: &SecretRequest) -> impl Iterator<Item = &str> {
+    let also = match &request.requester {
+        Actor::Worker { also, .. } => also.as_slice(),
+        _ => &[],
+    };
+    also.iter().map(|other| other.request.as_str())
+}
+
 fn request_text(request: &SecretRequest) -> String {
     let who = actor_text(&request.requester);
     if let Some(ask) = &request.ask {
@@ -694,14 +735,21 @@ fn request_text(request: &SecretRequest) -> String {
     }
     if let Some(confirm) = &request.confirm {
         let mut out = format!(
-            "{}  {who} asks you to confirm {}:\n",
-            request.id, confirm.title
+            "{}  {who} {} you to confirm {}:\n",
+            request.id,
+            if also(request).next().is_none() {
+                "asks"
+            } else {
+                "ask"
+            },
+            confirm.title
         );
         for change in &confirm.changes {
             out.push_str(&format!("    {}: {}\n", change.title, change.detail));
         }
+        let others: String = also(request).map(|id| format!(" --also {id}")).collect();
         out.push_str(&format!(
-            "    vendetta secret decide {} --allow | --deny\n",
+            "    vendetta secret decide {}{others} --allow | --deny\n",
             request.id
         ));
         return out;
@@ -754,6 +802,10 @@ fn granted_word(granted: &GrantedBy) -> &'static str {
 fn actor_text(actor: &Actor) -> String {
     match actor {
         Actor::Owner => "owner".into(),
+        Actor::Worker { .. } => match actor.computers() {
+            names if names.is_empty() => "Vendetta".into(),
+            names => names.join(", "),
+        },
         Actor::Plugin { name, path } if path.is_empty() => format!("plugin {name}"),
         Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
         Actor::Agent(agent) => {

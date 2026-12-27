@@ -10,7 +10,7 @@ mod log;
 mod messages;
 mod state;
 
-pub use messages::{Asking, last_active};
+pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
     Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, PAIRED,

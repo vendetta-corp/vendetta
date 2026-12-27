@@ -614,7 +614,35 @@ const JOINED_SECRETS: &[&str] = &[
 /// What a word that names one is about, when this follows: `--token-budget`.
 const NOT_ITSELF: &[&str] = &[
     "budget", "limit", "limits", "count", "window", "binding", "bindings", "map", "through",
+    "sock", "socket",
 ];
+
+/// How the keys of known services begin.
+const KEY_STARTS: &[&str] = &[
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "xoxa-",
+    "xoxb-",
+    "xoxp-",
+    "xoxr-",
+    "xoxs-",
+    "AKIA",
+    "AIza",
+];
+
+/// Whether a word of `text` begins as a known service's key does and is as
+/// long as one, whatever it is given to.
+fn known_key(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+        .filter_map(|word| KEY_STARTS.iter().find_map(|start| word.strip_prefix(start)))
+        .any(|rest| rest.len() >= 16 && rest.bytes().any(|byte| byte.is_ascii_digit()))
+}
 
 /// Whether a flag, variable, or header named `name` holds a credential.
 fn credential_name(name: &str) -> bool {
@@ -703,6 +731,7 @@ fn gives_credential(text: &str, argument: bool) -> bool {
 /// or in its text, a command line's included.
 fn variable_credential(name: &str, text: &str) -> bool {
     names_credential(name, text)
+        || known_key(text)
         || gives_credential(text, false)
         || flag_credential(&text.split_whitespace().collect::<Vec<_>>()).is_some()
 }
@@ -712,7 +741,7 @@ fn variable_credential(name: &str, text: &str) -> bool {
 fn argument_credential(arguments: &[&str]) -> Option<usize> {
     arguments
         .iter()
-        .position(|argument| gives_credential(argument, true))
+        .position(|argument| known_key(argument) || gives_credential(argument, true))
         .or_else(|| flag_credential(arguments))
 }
 
@@ -1167,6 +1196,8 @@ mod tests {
                 "env.NODE_OPTIONS = '--max-old-space-size=4096'",
                 "args = ['-c', 'x.bearer_token_env_var=X_TOKEN', '--api-key-env', 'X_KEY']",
                 "args = ['--token-budget', '5k', '--key-bindings=vim', '--pass-through=all']",
+                "args = ['--model=sk-learn-forest-of-many-trees', 'task-1234567890123456789']",
+                "env.SSH_AUTH_SOCK = '/run/user/1000/agent.sock'",
                 "args = ['--auth', '--model', 'vendor/key:free', '--no-auth', '-c', 'a=b']",
                 "env.MAX_TOKENS = '32k'",
                 "env.PATH = '/opt/token:/opt/key:/usr/bin'",
@@ -1205,6 +1236,9 @@ mod tests {
                 "env.XPASSWORD = 'invented-1'",
                 "env.X_PASS = 'invented-1'",
                 "env.X_PWD = 'invented-1'",
+                "env.X_MODE = 'sk-ant-api03-invented-1-invented-1'",
+                "args = ['--mode', 'ghp_invented-1invented-1']",
+                "args = ['--mode=glpat-invented-1-invented-1']",
                 "env.X_TOKEN = 8315",
                 "env.X.TOKEN = 'invented-1'",
                 "command = ['invented-1']",
