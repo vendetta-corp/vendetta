@@ -1382,7 +1382,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 181);
+    assert_eq!(seen.len(), 182);
 }
 
 #[test]
@@ -1796,7 +1796,7 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         text: "t".into(),
         require_idle: false,
         origin: Some(Origin::of(OriginKind::Schedule, Some("nightly".into()))),
-        request: None,
+        ..Default::default()
     };
     assert_eq!(
         background.schedule_sent(&sent),

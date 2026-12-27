@@ -261,6 +261,12 @@ pub struct SendMessage {
     /// again sends nothing and answers how it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The files the text names, by their paths on the agent's computer, each
+    /// written for this message alone in a messaging or `stage_agent_file`
+    /// folder: they stay until a saved message was given, and go with one that
+    /// never is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl SendMessage {
@@ -763,6 +769,9 @@ pub struct HistoryMessage {
     /// images alone, without text, shows only with `hidden`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// What the message log calls the row of a prompt, as `chat_log_page` has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A prompt given while the agent was not done with what it was given before, asked with `hidden`:
     /// the next reply may answer both.
     #[serde(default, skip_serializing_if = "off")]

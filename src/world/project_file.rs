@@ -535,7 +535,12 @@ fn trusting_starts_the_declared_team_whose_schedules_follow_the_file() {
         )
         .unwrap();
     assert_eq!(quit["submitted"], true, "{quit}");
-    let quits = || shop.typed(&lead["pid"]).matches("/exit").count();
+    // A command is typed in its terminal, never given to its bridge.
+    let pane = lead["pane"].as_str().unwrap();
+    let quits = || {
+        let shown = shop.world.tmux_command(&["capture-pane", "-p", "-t", pane]);
+        shown.unwrap().matches("/exit").count()
+    };
     wait("an agent's quit", || quits() == 1);
     shop.world
         .call(

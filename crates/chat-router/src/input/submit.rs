@@ -32,6 +32,10 @@ impl Router {
         let mut reply_transcript = None;
         let mut album_reply_transcripts = Vec::new();
         let mut cut = Vec::new();
+        // Its worker keeps it with its files, whatever its agent does now.
+        let goes_saved = initial.is_none() && self.goes_saved(update, &current);
+        // What the text names on the agent's computer.
+        let mut files = Vec::new();
         if let Some(heard) = &update.heard_voice {
             if current.id != heard.agent.0
                 || current.process_key != heard.agent.1
@@ -187,6 +191,7 @@ impl Router {
                 if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                     return Ok(());
                 }
+                files.push(path.to_string_lossy().into_owned());
                 documents.push(vendetta_media::document_entry(
                     if document.video {
                         "Current video"
@@ -249,6 +254,7 @@ impl Router {
             if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                 return Ok(());
             }
+            files.push(path.to_string_lossy().into_owned());
             documents.push(vendetta_media::document_entry(
                 label,
                 document.file_name.as_deref(),
@@ -301,6 +307,13 @@ impl Router {
             if image_bytes > 16 * 1024 * 1024 {
                 return self.rejected_input(update, Refusal::TooLarge, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
             }
+            if goes_saved {
+                let path = self.photo_file(&current, &image);
+                let path = self.input_preflight(update, path)?;
+                files.push(path.to_string_lossy().into_owned());
+                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+                continue;
+            }
             let fresh = self.target(&key, root && initial.is_none());
             let fresh = match fresh {
                 Ok(fresh) => fresh,
@@ -334,7 +347,10 @@ impl Router {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
             let native = self.has(current.provider.as_str(), Capability::NativeImages);
-            if current.sandbox.is_some() || (!native && self.files_unreachable(&current)) {
+            // A message that is saved names a file that lasts as long as it waits.
+            let saves = current.saves_messages && current.sandbox.is_none();
+            let away = !native && !saves && self.files_unreachable(&current);
+            if current.sandbox.is_some() || away {
                 // A sandbox agent's photos, or another machine's agent's, go as
                 // bytes; its worker writes them where it reads them when its
                 // provider takes no native images. Nothing is written here for
@@ -364,8 +380,9 @@ impl Router {
                 }
                 images.push(image);
             } else {
-                let path = self.media.put(&image);
+                let path = self.photo_file(&current, &image);
                 let path = self.input_preflight(update, path)?;
+                files.push(path.to_string_lossy().into_owned());
                 prompt = vendetta_protocol::with_photo_file(&prompt, &path);
             }
         }
@@ -488,7 +505,7 @@ impl Router {
                 (update, saved),
                 &key,
                 &current,
-                &prompt,
+                (prompt, files),
                 voice_transcript,
                 cut,
             )

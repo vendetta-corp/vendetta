@@ -2603,7 +2603,8 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 /// that of every chat: it says a running turn's newest words and an open card in place of `preview`.
 public struct WireChatLine: Codable, Equatable, Sendable {
 	public let topic: String
-	/// The newest message outside a folded routine run, in one line; absent while there is none.
+	/// The newest message outside a folded routine run, or at all in a chat of those alone, in one
+	/// line; absent while there is none.
 	public let preview: String?
 	/// When that was said, else when the chat was made.
 	public let active_ms: Int64

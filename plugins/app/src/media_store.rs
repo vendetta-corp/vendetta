@@ -90,6 +90,42 @@ struct Sent {
     spoken: Vec<(Option<u32>, Export)>,
 }
 
+impl Sent {
+    /// Adds what the row is `known` to have carried, as other messages did that became it too.
+    fn beside(&mut self, known: &Self) {
+        let lacks = |one: &Self, other: &Self| {
+            other.files.iter().any(|file| !one.files.contains(file))
+                || other
+                    .spoken
+                    .iter()
+                    .any(|spoken| !one.spoken.contains(spoken))
+        };
+        if !lacks(self, known) {
+            return;
+        }
+        let more = lacks(known, self);
+        let new = std::mem::replace(self, known.clone());
+        for file in new.files {
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        for spoken in new.spoken {
+            if !self.spoken.contains(&spoken) {
+                self.spoken.push(spoken);
+            }
+        }
+        if more {
+            // An album has no player.
+            let recorded = |file: &Export| file.path == Path::new(CLIP_PREFIX);
+            self.kind = match self.files.iter().any(recorded) {
+                true => wire::Kind::Text,
+                false => wire::Kind::Album,
+            };
+        }
+    }
+}
+
 /// What a row of the owner's draws of what it carried.
 pub(crate) struct Carried {
     pub kind: wire::Kind,
@@ -194,7 +230,27 @@ impl Drop for Staged {
 pub(crate) struct Store {
     directory: PathBuf,
     index: Index,
+    /// The messages whose files were noted last, oldest first, each by its count.
+    noted: VecDeque<(u64, Noted)>,
 }
+
+/// A message whose files are known since: its row of the message log may have gone out without them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Noted {
+    pub topic: String,
+    pub of: FilesOf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FilesOf {
+    /// The final reply of this anchor.
+    Reply(String),
+    /// The owner's message that became the row of this request.
+    Sent(String),
+}
+
+/// How many messages with files just noted are remembered.
+const MAX_NOTED: usize = 32;
 
 fn topic_key(topic: Option<&str>) -> String {
     topic.unwrap_or_default().to_owned()
@@ -256,7 +312,11 @@ impl Store {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
             .unwrap_or_default();
-        let mut store = Self { directory, index };
+        let mut store = Self {
+            directory,
+            index,
+            noted: VecDeque::new(),
+        };
         store.sweep();
         Ok(store)
     }
@@ -963,8 +1023,13 @@ impl Store {
     }
 
     /// Notes what the owner's `message` carried under the row `source` it became, as far as it is
-    /// kept here.
-    pub(crate) fn record_sent(&mut self, source: &str, message: &wire::Message) -> Result<()> {
+    /// kept here, beside what others carried that became it too. The row shows as a `kind`.
+    pub(crate) fn record_sent(
+        &mut self,
+        source: &str,
+        message: &wire::Message,
+        kind: wire::Kind,
+    ) -> Result<()> {
         let topic = message.topic.as_deref();
         let copy = |blob: &wire::BlobRef| {
             let copy = self.copy(topic, source, Path::new(""), &blob.id).ok()?;
@@ -973,16 +1038,23 @@ impl Store {
             Some(Export { path, ..copy })
         };
         let spoken = message.spoken.iter();
-        let sent = Sent {
+        let mut sent = Sent {
             source: source.to_owned(),
-            kind: message.kind,
+            kind,
             files: message.blobs.iter().filter_map(copy).collect(),
             spoken: spoken
                 .filter_map(|spoken| Some((spoken.mark, copy(spoken.blob.as_ref()?)?)))
                 .collect(),
         };
-        if sent.files.is_empty() && sent.spoken.is_empty() || self.index.sent.contains(&sent) {
+        if sent.files.is_empty() && sent.spoken.is_empty() {
             return Ok(());
+        }
+        let known = self.index.sent.iter().find(|known| known.source == source);
+        if let Some(known) = known {
+            sent.beside(known);
+            if *known == sent {
+                return Ok(());
+            }
         }
         self.apply("", |index| {
             index.sent.retain(|known| known.source != sent.source);
@@ -991,7 +1063,9 @@ impl Store {
                 index.sent.pop_front();
             }
             Ok(())
-        })
+        })?;
+        self.note(topic, FilesOf::Sent(source.to_owned()));
+        Ok(())
     }
 
     /// What the owner's message carried that became the row `source`: a removed copy has `size: 0`.
@@ -1197,7 +1271,30 @@ impl Store {
                 index.exports.pop_front();
             }
             Ok(())
-        })
+        })?;
+        self.note(topic, FilesOf::Reply(anchor.to_owned()));
+        Ok(())
+    }
+
+    fn note(&mut self, topic: Option<&str>, of: FilesOf) {
+        let Some(topic) = topic else {
+            return;
+        };
+        let count = self.noted.back().map_or(0, |(count, _)| *count) + 1;
+        let noted = Noted {
+            topic: topic.to_owned(),
+            of,
+        };
+        self.noted.retain(|(_, known)| *known != noted);
+        self.noted.push_back((count, noted));
+        if self.noted.len() > MAX_NOTED {
+            self.noted.pop_front();
+        }
+    }
+
+    /// The messages whose files were noted last, each by a count that only grows.
+    pub(crate) fn noted(&self) -> Vec<(u64, Noted)> {
+        self.noted.iter().cloned().collect()
     }
 
     /// What to list of a kept copy, also once it is gone.

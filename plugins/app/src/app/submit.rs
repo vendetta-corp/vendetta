@@ -390,7 +390,16 @@ impl Hub {
 
     /// Record owner input as a message and queue its router updates. Returns
     /// the owner message ID shown to every device.
-    pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
+    pub(crate) fn submit(&self, input: OwnerInput) -> Result<String> {
+        self.submit_reply(input, None)
+    }
+
+    /// As [`Self::submit`], for a reply to a `row` of the message log, which `reply_to` names.
+    pub(crate) fn submit_reply(
+        &self,
+        mut input: OwnerInput,
+        row: Option<wire::Message>,
+    ) -> Result<String> {
         let mut state = self.lock();
         let destination = state
             .destination(input.topic.as_deref())
@@ -505,7 +514,10 @@ impl Hub {
                 Some((id, index)) => (id, Some(index.parse::<usize>().ok().context(GONE)?)),
                 None => (target.as_str(), None),
             };
-            let message = state.message(&input.topic, id).context(GONE)?.clone();
+            let message = match row {
+                Some(row) => row,
+                None => state.message(&input.topic, id).context(GONE)?.clone(),
+            };
             let question = message.from == Sender::Agent
                 && (message.reply_prompt
                     || message.format == TextFormat::Question
@@ -682,9 +694,8 @@ impl Hub {
         // One that long is no other device's too.
         let own =
             id.len() >= 32 && vendetta_protocol::rpc::conversation::SendMessage::is_request(id);
-        let alone = updates.len() == 1;
         let first = &mut updates[0];
-        first.request = (own && alone).then(|| id.clone());
+        first.request = own.then(|| id.clone());
         first.text = match (&page, &input.text, &input.page_marks) {
             (_, text, Some(marked)) => {
                 Some(crate::page_marks::prompt(text.as_deref(), &marked.block))
