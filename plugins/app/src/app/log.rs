@@ -18,6 +18,12 @@ pub(crate) fn log_anchor(row: &LogRow) -> Option<String> {
         .then(|| vendetta_protocol::reference::reply_anchor(&row.text))
 }
 
+/// What the owner's message that became `row` was noted by: its request, or where its harness took
+/// it without one, the name its record gave the row.
+pub(crate) fn sent_as(row: &LogRow) -> Option<&String> {
+    row.request.as_ref().or(row.source.as_ref())
+}
+
 /// Gives the owner's `message` what it carried. Pictures its harness `stored` are the row's files.
 fn carry(message: &mut wire::Message, carried: Carried, stored: bool) {
     let blobs = carried.blobs.into_iter();
@@ -44,16 +50,24 @@ impl Hub {
     /// Notes what the owner's message `id` carried, once it names the row it became: the row then
     /// shows it.
     pub(crate) fn note_sent(&self, state: &State, topic: &Option<String>, id: &str) {
-        let messages = state.messages.get(topic).into_iter().flatten();
-        let Some(message) = messages.rev().find(|message| message.id == id) else {
+        let messages = || state.messages.get(topic).into_iter().flatten();
+        let Some(message) = messages().rev().find(|message| message.id == id) else {
             return;
         };
         let carries = !message.blobs.is_empty() || !message.spoken.is_empty();
         if let [source] = message.sources.as_slice()
             && message.from == wire::Sender::Owner
             && carries
-            && let Err(error) = self.media().record_sent(source, message)
         {
+            // Not all of the row's words are the recording's where it is several messages.
+            let mut same = messages().filter(|other| other.sources == message.sources);
+            let kind = match message.kind {
+                wire::Kind::Voice if same.nth(1).is_some() => wire::Kind::Text,
+                kind => kind,
+            };
+            let Err(error) = self.media().record_sent(source, message, kind) else {
+                return;
+            };
             eprintln!("What a message carried was not noted for its row: {error:#}");
         }
     }
@@ -88,8 +102,7 @@ impl Hub {
         let files = (entry.anchor.as_ref().zip(topic.as_deref()))
             .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
             .unwrap_or_default();
-        let carried = (row.request.as_ref().filter(|_| owner))
-            .and_then(|request| self.media().carried(request));
+        let carried = (sent_as(row).filter(|_| owner)).and_then(|name| self.media().carried(name));
         let said = !row.text.trim().is_empty();
         let message = said.then(|| entry_message(self, state, topic, &entry, files));
         // Files alone.

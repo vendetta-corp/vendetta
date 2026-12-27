@@ -147,7 +147,7 @@ impl Follower {
     }
 
     fn changes(&mut self, shared: &Shared, worker: &str) -> Result<()> {
-        while let Some((at, _)) = self.stands.get_mut(worker) {
+        while let Some((at, earlier)) = self.stands.get_mut(worker) {
             let asked = rpc::ChatLogChanges {
                 worker: worker.to_owned(),
                 after: at.clone(),
@@ -158,7 +158,8 @@ impl Follower {
             if changes.behind {
                 break;
             }
-            if changes.anew {
+            // Nor do they name a chat that only a lost log had.
+            if changes.anew || changes.earlier.is_some_and(|now| now != *earlier) {
                 self.stands.remove(worker);
                 self.all = true;
                 break;

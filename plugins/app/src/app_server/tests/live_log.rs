@@ -333,6 +333,75 @@ fn a_row_goes_out_again_once_its_file_is_noted() {
     assert!(ask(&mut socket, 2).is_empty());
     // Another device may have got it before the file too.
     assert_eq!(ask(&mut pair(&desk.fixture).0, 2).len(), 1);
+
+    // What the owner's message carried, of a row that has its harness's name alone.
+    desk.add(row(3, "message", 3_000, "Look"));
+    next_of(&mut socket, "log");
+    assert_eq!(ask(&mut socket, 2).len(), 1);
+    let (owner, kind) = (wire::Sender::Owner, wire::Kind::Image);
+    let topic = Some(desk.topic.clone());
+    let mut message = wire::Message::new("9".into(), topic, owner, 3_000, kind, "Look".into());
+    (message.sources, message.said) = (vec!["s3".into()], vec![3_000]);
+    message.blobs = vec![desk.hub().media().blob_ref(&blob).unwrap()];
+    let mut state = desk.hub().lock();
+    let topic = message.topic.clone();
+    state.push_message(message);
+    desk.hub().note_sent(&state, &topic, "9");
+    drop(state);
+    desk.hub().changed.notify_all();
+    next_of(&mut socket, "log");
+    let rows = ask(&mut socket, 3);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["message"]["blobs"][0]["id"], blob);
+}
+
+/// An app that gets the row of a message before the message names it shows both.
+#[test]
+fn a_message_names_its_row_before_the_row_is_told_of() {
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe { std::env::set_var("VENDETTA_TEST_ROW_NAMED_MS", "30000") };
+    let desk = Desk::new(true, vec![row(1, "reply", 1_000, "Before")]);
+    let mut socket = desk.named();
+    let ask = |action: &str, args: Value| json!({"type": "log", "request": action, "action": action, "args": args});
+    write(&mut socket, ask("computers", json!({})));
+    next_of(&mut socket, "log");
+    let args = json!({"worker": "", "at": at(1), "open": ["c"]});
+    write(&mut socket, ask("changes", args));
+    next_of(&mut socket, "log_result");
+
+    let now = vendetta_protocol::now_ms().cast_signed();
+    let topic = Some(desk.topic.clone());
+    let (owner, kind) = (wire::Sender::Owner, wire::Kind::Text);
+    let mut state = desk.hub().lock();
+    let id = state.next_id().to_string();
+    let message = wire::Message::new(id.clone(), topic.clone(), owner, now, kind, "Go".into());
+    state.push_message(message);
+    drop(state);
+    desk.hub().changed.notify_all();
+    desk.add(row(2, "message", now, "Go"));
+    // The server itself has the row by now, and the apps hear nothing of it.
+    loop {
+        let frame = next(&mut socket);
+        assert_ne!(frame["type"], "log");
+        if frame["type"] == "chat_line" && frame["newest_n"] == 2 {
+            break;
+        }
+    }
+    let given = vendetta_protocol::rpc::conversation::GivenRow {
+        source: "s2".into(),
+        ts_ms: now,
+    };
+    desk.hub().lock().input_row(&topic, &id, Some(&given));
+    desk.hub().changed.notify_all();
+    let edit = loop {
+        let frame = next(&mut socket);
+        assert_ne!(frame["type"], "log");
+        if frame["type"] == "edit" {
+            break frame;
+        }
+    };
+    assert_eq!(edit["message"]["sources"], json!(["s2"]));
+    next_of(&mut socket, "log");
 }
 
 /// What a list has of the chats `names`, each of the conversation and log of that name.
@@ -426,6 +495,32 @@ fn a_failed_lookup_keeps_the_read_places_still_to_be_found() {
         let last = read.last().copied()?;
         (read.len() == 4 && read[..3].iter().all(|n| *n == Some(4)) && last == Some(0))
             .then_some(())
+    });
+}
+
+/// Changes name no chat that only a replaced log had: how many there are says to list them again.
+#[test]
+fn a_replaced_log_has_its_chats_listed_again() {
+    let replaced = Arc::new(AtomicBool::new(false));
+    let now = replaced.clone();
+    let rows = vec![row(1, "reply", 1_000, "Before")];
+    let desk = Desk::with(true, rows, move |method, _| {
+        let replaced = now.load(Ordering::Acquire);
+        Some(Reply::Ok(match method {
+            "chat_log" => json!({"computers": [{"worker": "", "at": at(1), "failed": false,
+                "earlier": u32::from(replaced)}]}),
+            "chat_log_changes" => json!({"rows": [], "chats": [], "gone": [], "at": at(1),
+                "more": false, "earlier": u32::from(replaced)}),
+            "chat_log_chats" if replaced => listed(&[]),
+            _ => return None,
+        }))
+    });
+    let drawn = |snapshot: &Value| snapshot["topics"][0]["log"].is_object();
+    desk.joined("no log", |snapshot| drawn(snapshot).then_some(()));
+    replaced.store(true, Ordering::Release);
+    desk.tell();
+    desk.joined("its chats were not listed again", |snapshot| {
+        (!drawn(snapshot)).then_some(())
     });
 }
 

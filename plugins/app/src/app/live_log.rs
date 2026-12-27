@@ -12,6 +12,9 @@ const LANDS_MS: i64 = 5_000;
 /// How far apart the clocks of a transcript's record and its row may be.
 const SAME_MS: i64 = 1_000;
 
+/// How long after it was sent a message may still get the name of its row.
+const NAMED_MS: i64 = 10_000;
+
 #[derive(Default)]
 pub(crate) struct LiveLogs {
     /// The kept chats, by conversation as this endpoint names it.
@@ -482,6 +485,31 @@ impl State {
             .copied()
             .filter(|said| *said > 0)?;
         Some((self.kept_of(&noted.topic)?.log.clone(), said_ms))
+    }
+
+    /// Whether a message just sent in a chat of the log of `worker` has no name for its row yet: an
+    /// app that gets the row first shows both.
+    pub(crate) fn awaits_a_row(&self, worker: &str, now_ms: i64) -> bool {
+        let mut named = self.logs.named.iter();
+        named.any(|(topic, log)| {
+            let messages = self
+                .messages
+                .get(&Some(topic.clone()))
+                .into_iter()
+                .flatten();
+            let mut new = messages
+                .rev()
+                .take_while(|message| message.ts > now_ms - NAMED_MS);
+            log.worker == worker
+                && new.any(|message| {
+                    message.from == Sender::Owner
+                        && !message.history
+                        && message.origin.is_none()
+                        && message.sources.is_empty()
+                        && message.receipt != Some(wire::Receipt::Waiting)
+                        && super::histories::in_a_turn(message)
+                })
+        })
     }
 
     /// The kept chat of the conversation a link's `hash` names.

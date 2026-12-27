@@ -90,6 +90,42 @@ struct Sent {
     spoken: Vec<(Option<u32>, Export)>,
 }
 
+impl Sent {
+    /// Adds what the row is `known` to have carried, as other messages did that became it too.
+    fn beside(&mut self, known: &Self) {
+        let lacks = |one: &Self, other: &Self| {
+            other.files.iter().any(|file| !one.files.contains(file))
+                || other
+                    .spoken
+                    .iter()
+                    .any(|spoken| !one.spoken.contains(spoken))
+        };
+        if !lacks(self, known) {
+            return;
+        }
+        let more = lacks(known, self);
+        let new = std::mem::replace(self, known.clone());
+        for file in new.files {
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        for spoken in new.spoken {
+            if !self.spoken.contains(&spoken) {
+                self.spoken.push(spoken);
+            }
+        }
+        if more {
+            // An album has no player.
+            let recorded = |file: &Export| file.path == Path::new(CLIP_PREFIX);
+            self.kind = match self.files.iter().any(recorded) {
+                true => wire::Kind::Text,
+                false => wire::Kind::Album,
+            };
+        }
+    }
+}
+
 /// What a row of the owner's draws of what it carried.
 pub(crate) struct Carried {
     pub kind: wire::Kind,
@@ -987,8 +1023,13 @@ impl Store {
     }
 
     /// Notes what the owner's `message` carried under the row `source` it became, as far as it is
-    /// kept here.
-    pub(crate) fn record_sent(&mut self, source: &str, message: &wire::Message) -> Result<()> {
+    /// kept here, beside what others carried that became it too. The row shows as a `kind`.
+    pub(crate) fn record_sent(
+        &mut self,
+        source: &str,
+        message: &wire::Message,
+        kind: wire::Kind,
+    ) -> Result<()> {
         let topic = message.topic.as_deref();
         let copy = |blob: &wire::BlobRef| {
             let copy = self.copy(topic, source, Path::new(""), &blob.id).ok()?;
@@ -997,16 +1038,23 @@ impl Store {
             Some(Export { path, ..copy })
         };
         let spoken = message.spoken.iter();
-        let sent = Sent {
+        let mut sent = Sent {
             source: source.to_owned(),
-            kind: message.kind,
+            kind,
             files: message.blobs.iter().filter_map(copy).collect(),
             spoken: spoken
                 .filter_map(|spoken| Some((spoken.mark, copy(spoken.blob.as_ref()?)?)))
                 .collect(),
         };
-        if sent.files.is_empty() && sent.spoken.is_empty() || self.index.sent.contains(&sent) {
+        if sent.files.is_empty() && sent.spoken.is_empty() {
             return Ok(());
+        }
+        let known = self.index.sent.iter().find(|known| known.source == source);
+        if let Some(known) = known {
+            sent.beside(known);
+            if *known == sent {
+                return Ok(());
+            }
         }
         self.apply("", |index| {
             index.sent.retain(|known| known.source != sent.source);

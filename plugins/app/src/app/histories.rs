@@ -623,34 +623,44 @@ impl State {
     }
 
     /// The owner's messages of a chat name the rows of the entries they stand for, `rows`: what is
-    /// sent where no bridge tells the log of it has no other name for its row.
+    /// sent where no bridge tells the log of it has no other name for its row. Those named so now.
     pub(super) fn name_rows_of_entries(
         &mut self,
         topic: &Option<String>,
         rows: &HashMap<String, GivenRow>,
-    ) {
+    ) -> Vec<String> {
         let messages = self.messages.get(topic).into_iter().flatten();
         let own = messages.filter(|m| m.from == Sender::Owner && !m.history);
         let named: Vec<(String, GivenRow)> = own
             .filter_map(|message| {
                 let mut entries = self.copies.get(&message.id)?.ids();
                 let row = entries.find_map(|entry| rows.get(entry))?;
-                Some((message.id.clone(), row.clone()))
+                may_be(message, row).then(|| (message.id.clone(), row.clone()))
             })
             .collect();
-        for (id, row) in named {
-            self.name_row_of_entry(topic, &id, &row);
-        }
+        let named = named.into_iter();
+        named
+            .filter(|(id, row)| self.name_row_of_entry(topic, id, row))
+            .map(|(id, _)| id)
+            .collect()
     }
 
-    /// The same of one message; a name its send got stays.
-    pub(super) fn name_row_of_entry(&mut self, topic: &Option<String>, id: &str, row: &GivenRow) {
+    /// The same of one message; a name its send got stays. Whether it has another now.
+    pub(super) fn name_row_of_entry(
+        &mut self,
+        topic: &Option<String>,
+        id: &str,
+        row: &GivenRow,
+    ) -> bool {
         let by_entry = self.histories.rows_by_entry.contains(id);
-        let message = self.message_mut(topic, id);
-        if message.is_some_and(|message| message.sources.is_empty() || by_entry) {
+        let named = self.message_mut(topic, id).is_some_and(|message| {
+            (message.sources.is_empty() || by_entry) && !message.sources.contains(&row.source)
+        });
+        if named {
             self.histories.rows_by_entry.insert(id.to_owned());
             self.input_row(topic, id, Some(row));
         }
+        named
     }
 
     /// An agent's live message takes the place of the transcript entries it stands for. The
@@ -833,6 +843,12 @@ pub(super) fn note_copies(frame: &mut Value, copies: BTreeMap<String, String>) {
     if !copies.is_empty() {
         frame["copies"] = json!(copies);
     }
+}
+
+/// Whether the owner's `message` may be what became `row`: not while it waits and the row was there
+/// before it, as the same words typed in the terminal.
+pub(super) fn may_be(message: &wire::Message, row: &GivenRow) -> bool {
+    message.receipt != Some(wire::Receipt::Waiting) || row.ts_ms >= message.ts
 }
 
 /// Whether a message may be in its agent's transcript: not one of the owner's that was

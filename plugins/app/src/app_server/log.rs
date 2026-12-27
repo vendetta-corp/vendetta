@@ -4,7 +4,7 @@
 //! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
-use crate::app::log_anchor;
+use crate::app::{log_anchor, sent_as};
 use crate::app_wire as wire;
 use crate::media_store::FilesOf;
 use anyhow::{Context, Result, bail};
@@ -22,6 +22,9 @@ use vendetta_protocol_rt::{Client, deadline};
 const NAME: &str = "message-log";
 /// How often one chat is compared, at most.
 const COMPARE: Duration = Duration::from_secs(60);
+/// How long the news of a row waits for the message it is to name it, and how often that is looked at.
+const NAMING: Duration = Duration::from_millis(250);
+const STEP: Duration = Duration::from_millis(50);
 /// The newest replies compared, and how old one is that both have had time for.
 const COMPARED: u32 = 200;
 const SETTLED: Duration = Duration::from_secs(30);
@@ -372,7 +375,7 @@ fn noted_row(
     )?;
     let is_it = |row: &rpc::LogRow| match of {
         FilesOf::Reply(anchor) => log_anchor(row).as_ref() == Some(anchor),
-        FilesOf::Sent(request) => row.request.as_ref() == Some(request),
+        FilesOf::Sent(name) => sent_as(row) == Some(name),
     };
     Ok(page.rows.into_iter().rev().find(is_it))
 }
@@ -489,11 +492,29 @@ fn listen(shared: &Shared) {
             }
         };
         match client.next_event(Duration::from_secs(1)) {
-            Ok(Some(Event::ChatLog { worker })) => tell(shared, &worker),
+            Ok(Some(Event::ChatLog { worker })) => {
+                rows_named(shared, &worker);
+                tell(shared, &worker);
+            }
             Ok(Some(_)) => tell(shared, ""),
             Ok(None) => {}
             Err(_) => events = None,
         }
+    }
+}
+
+/// Waits a moment for the messages just sent to have the names of their rows, so an app hears those
+/// before it asks for the rows.
+fn rows_named(shared: &Shared, worker: &str) {
+    let until = Instant::now() + vendetta_protocol::timer("ROW_NAMED", NAMING);
+    let mut state = shared.hub.lock();
+    while state.awaits_a_row(worker, vendetta_protocol::now_ms().cast_signed()) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || shared.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let waited = shared.hub.changed.wait_timeout(state, left.min(STEP));
+        state = waited.unwrap_or_else(|poison| poison.into_inner()).0;
     }
 }
 

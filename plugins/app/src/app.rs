@@ -918,7 +918,7 @@ mod live_diffs;
 pub(crate) mod live_log;
 mod log;
 pub(crate) use live_diffs::without_edits;
-pub(crate) use log::log_anchor;
+pub(crate) use log::{log_anchor, sent_as};
 pub(crate) mod ledger;
 pub(crate) mod lifecycle;
 pub(crate) mod list;

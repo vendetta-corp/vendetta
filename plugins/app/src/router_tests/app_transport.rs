@@ -1444,6 +1444,139 @@ fn app_names_the_row_of_what_was_sent_once_the_transcript_has_it() {
     }
 }
 
+/// The sources of the owner's messages, oldest first.
+fn app_rows(hub: &crate::app::Hub) -> Vec<Value> {
+    let messages = app_messages(hub).into_iter();
+    let own = messages.filter(|message| message["from"] == "owner");
+    own.map(|message| message["sources"][0].clone()).collect()
+}
+
+/// The same two sent and joined twice are two rows, of two messages each.
+#[test]
+fn app_messages_joined_as_others_were_before_name_their_own_row() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let sent = ["Go on", "And test it"];
+    let mut entries = Vec::new();
+    let read = |router: &mut Router, entries: &[Value], turn: &str| {
+        harness.lock().transcript_history = entries.to_vec();
+        commentary(&harness, turn, "On it");
+        router.tick().unwrap();
+    };
+    for round in 1..=2 {
+        for text in sent {
+            app_text(&hub, &topic, text);
+            router.tick().unwrap();
+        }
+        entries.push(
+            json!({"owner":true,"text":sent.join("\n"),"ts_ms":now_ms(),"key":round,
+            "source":format!("record/{round}")}),
+        );
+        read(&mut router, &entries, &format!("turn-{round}"));
+    }
+    let rows = ["record/1", "record/1", "record/2", "record/2"];
+    assert_eq!(app_rows(&hub), rows);
+    assert_eq!(app_owner_texts(&hub).len(), 4);
+    // Read again, nothing is new.
+    let before = hub.lock().recorded().len();
+    read(&mut router, &entries, "turn-3");
+    assert_eq!(app_rows(&hub), rows);
+    let told = hub.lock().recorded().split_off(before);
+    let edits = told.iter().filter(|(_, event)| {
+        let event: Value = serde_json::from_str(event).unwrap();
+        event["type"] == "edit" && event["message"]["from"] == "owner"
+    });
+    assert_eq!(edits.count(), 0);
+}
+
+/// A chat drawn from the log shows the file of a send no bridge named, too.
+#[test]
+fn app_file_is_noted_for_the_row_the_transcript_names() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().native_images.insert("live-a".into());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    hub.submit(crate::app::OwnerInput {
+        page_marks: None,
+        preamble: None,
+        postscript: None,
+        client_id: "client-photo".into(),
+        device: None,
+        topic: Some(topic),
+        text: Some("Look here".into()),
+        reply_to: None,
+        progress_item: None,
+        page: None,
+        attachments: vec![crate::app::Attachment {
+            kind: crate::app::AttachmentKind::Photo,
+            mime: "image/png".into(),
+            bytes: tiny_png(7),
+            file_name: None,
+            duration: None,
+            marks: Vec::new(),
+            video: None,
+        }],
+        marks: Vec::new(),
+    })
+    .unwrap();
+    // Its picture is sent a tick later.
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    assert!(hub.media().carried("record/0").is_none());
+    harness.lock().transcript_history = vec![json!({"owner":true,"text":"Look here",
+        "ts_ms":now_ms(),"key":7,"source":"record/0"})];
+    commentary(&harness, "turn-1", "On it");
+    router.tick().unwrap();
+    assert_eq!(app_rows(&hub), ["record/0"]);
+    assert_eq!(hub.media().carried("record/0").unwrap().blobs.len(), 1);
+}
+
+/// What still waits is not what the terminal had before it was sent, though it says the same.
+#[test]
+fn app_message_that_waits_does_not_name_an_older_row() {
+    for (text, before) in [("Go on", vec![]), ("And test it", vec!["Go on"])] {
+        let (_directory, harness, hub, mut router) = app_fixture("running");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        let mut sent = before.clone();
+        sent.push(text);
+        for prompt in &sent {
+            let listed = json!({"prompt":prompt,"delivery":"waiting"});
+            harness.lock().input_receipt =
+                Some(json!({"id":"live-a","submitted":true,"prompt":prompt,"delivery":"waiting"}));
+            harness.lock().prompts.push(listed);
+            app_text(&hub, &topic, prompt);
+            router.tick().unwrap();
+        }
+        let waits = |hub: &crate::app::Hub| {
+            let messages = app_messages(hub).into_iter();
+            let own =
+                messages.filter(|message| message["from"] == "owner" && message["history"] != true);
+            own.map(|message| (message["receipt"].clone(), message["sources"][0].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            waits(&hub),
+            vec![(json!("waiting"), Value::Null); sent.len()]
+        );
+        let entry = |ts_ms: i64, key: u64| {
+            json!({"owner":true,"text":sent.join("\n"),"ts_ms":ts_ms,"key":key,
+                "source":format!("record/{key}")})
+        };
+        let old = entry(now_ms() - 60_000, 1);
+        harness.lock().transcript_history = vec![old.clone()];
+        commentary(&harness, "turn-1", "On it");
+        router.tick().unwrap();
+        assert_eq!(
+            waits(&hub),
+            vec![(json!("waiting"), Value::Null); sent.len()],
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn app_history_shows_each_prompt_a_turn_joined_with_its_sender() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
