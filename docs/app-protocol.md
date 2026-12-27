@@ -1547,7 +1547,8 @@ than the topic's now is not drawn, but an open card.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
   log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
   it is read. Elsewhere its row comes from the transcript, and an `edit` names it then: the `log` event of
-  that row waits up to 250 ms for it. Several messages the harness took as one prompt name one row, whose
+  that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
+  just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
   held, is drawn in its place, with Cancel and Send now. A slash command that
   is saved as a row names it like any message; one that is not names none.
