@@ -734,7 +734,7 @@ while True:
                 sent = call('send_message', {'id': discovered['id'], 'text': text})
                 if provider == 'claude':
                     # Claude input uses only its native Mod API; this fixture has no helper.
-                    assert not sent['submitted'] and sent['rejected'], sent
+                    assert sent.get('rejected') or sent.get('delivery') == 'waiting', sent
                     time.sleep(.5)  # sleep-ok: a window in which no fallback may reach the terminal.
                     assert Path(launch['received']).read_bytes() == b'', 'Claude input fell back to the terminal'
                     call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,

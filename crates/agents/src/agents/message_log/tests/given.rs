@@ -323,6 +323,89 @@ fn a_message_tried_again_and_again_is_one_row() {
     assert!(keeper.given.is_empty());
 }
 
+/// The next try goes before the log hears that the last one waits.
+#[test]
+fn a_late_word_of_the_last_try_leaves_the_new_one_given() {
+    let desk = Desk::new("log-given-late");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let mut first = Sending::of(Some("held-1".into()));
+    first.give(&agent, &start, "words").unwrap().unwrap();
+    first.refused();
+    first.waits();
+    let mut next = Sending::of(Some("held-1".into()));
+    next.give(&agent, &start, "words").unwrap().unwrap();
+    drop(first);
+    keeper.take_given().unwrap();
+    assert_eq!(messages(&keeper).len(), 1);
+    assert_eq!(messages(&keeper)[0].2, State::Given);
+}
+
+/// A worker that just started: a photo or first message waits for the log to open.
+#[test]
+fn a_message_past_the_inbox_waits_for_the_log_to_open() {
+    let desk = Desk::new("log-given-early");
+    let _entered = desk.instance.enter();
+    let agent = agent(true);
+    // Where no log is kept, nothing waits for one.
+    let mut send = Sending::of(Some("early".into()));
+    assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
+    inbox::expected();
+    let mut keeper = None;
+    let given = std::thread::scope(|scope| {
+        let given =
+            vendetta_instance::scoped(scope, || send.give(&agent.0, &agent.1, "words").unwrap());
+        // Opened after it is asked for, or before: it is noted either way.
+        keeper = Some(desk.giving());
+        given.join().unwrap()
+    });
+    let keeper = keeper.as_mut().unwrap();
+    keeper.take_given().unwrap();
+    assert_eq!(messages(keeper).len(), 1);
+    assert!(given.is_some());
+}
+
+/// Its folder can't be opened, as with wrong permissions or a failing disk: that it can't be told
+/// what the log holds ends, however often it is tried, and nothing waits for it any more.
+#[test]
+fn a_log_that_never_opens_is_waited_for_only_so_long() {
+    let desk = Desk::new("log-given-never");
+    let _entered = desk.instance.enter();
+    let agent = agent(true);
+    let limit = Duration::from_millis(300);
+    let limits = [("GIVEN_UP", limit), ("OPEN", Duration::from_secs(60))];
+    for (name, limit) in limits {
+        let name = format!("VENDETTA_TEST_MESSAGE_LOG_{name}_MS");
+        desk.instance.set_var(&name, limit.as_millis().to_string());
+    }
+    fs::create_dir_all(directory().parent().unwrap()).unwrap();
+    fs::write(directory(), "no folder").unwrap();
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    inbox::expected();
+    let started = Instant::now();
+    assert!(inbox::hidden());
+    while inbox::hidden() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        inbox::closed(&Log::open(&directory(), room).err().unwrap());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= limit);
+    // It would wait a minute for a log that may still open.
+    let mut send = Sending::of(Some("photo".into()));
+    assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    // Open after all, it is as any other, also when it closes again.
+    fs::remove_file(directory()).unwrap();
+    drop(desk.giving());
+    assert!(inbox::hidden());
+    inbox::closed(&Error::InUse);
+    assert!(inbox::hidden());
+}
+
 /// A new agent's first message is tried once; one the harness may have got is not refused by that.
 #[test]
 fn a_message_given_up_is_refused_when_it_waits_and_only_then() {
@@ -535,6 +618,8 @@ fn kept(command: bool) -> inbox::Kept {
         origin: crate::agents::prompts::Origin::owner(),
         owners: true,
         command,
+        schedule: None,
+        naming: None,
         to: None,
     }
 }
