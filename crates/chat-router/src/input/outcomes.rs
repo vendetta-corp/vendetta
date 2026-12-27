@@ -82,8 +82,30 @@ impl Router {
         self.input_outcome(update, InputOutcome::Rejected)
     }
 
+    /// A notice of ours no one confirmed holds up nothing of the owner's: their
+    /// input, and what is said of it, goes on as if that notice had arrived. An
+    /// open question without its card is shown: input may wait for its answer.
+    pub(in super::super) fn let_through(&mut self, destination: &Destination) -> Result<()> {
+        if !self.notice_pending(destination) {
+            return Ok(());
+        }
+        self.state
+            .notices
+            .retain(|notice| notice.destination != *destination);
+        let cardless = self.state.topics.iter().find(|topic| {
+            topic.destination.as_ref() == Some(destination)
+                && topic.question_pending
+                && topic.question_menus.is_empty()
+        });
+        if let Some(topic) = cardless {
+            self.unannounced.insert(topic.conversation_key.clone());
+        }
+        self.save()
+    }
+
     fn input_outcome(&mut self, update: &Incoming, outcome: InputOutcome) -> Result<()> {
         self.refused = None;
+        self.let_through(&update.destination)?;
         if outcome == InputOutcome::Accepted {
             // Retire interruption metadata in the same durable commit as the new
             // owner's accepted retry, never on rejection or uncertain submission.
@@ -188,7 +210,7 @@ impl Router {
     ) -> Result<()> {
         delivery_event(DeliveryEvent::Unconfirmed, update, Some(error));
         self.input_outcome(update, InputOutcome::Rejected)?;
-        if deleted || self.notice_pending(&update.destination) {
+        if deleted {
             return Ok(());
         }
         self.notice(&update.destination, UNCONFIRMED)
