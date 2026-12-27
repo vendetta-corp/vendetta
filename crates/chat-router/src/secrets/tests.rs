@@ -177,6 +177,21 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
             .ends_with("\nConfirmed.")
     );
 
+    // A row as long as `worker::shared_launch` makes them reaches the app whole.
+    let mut launch = confirm.clone();
+    let detail = format!("\"{}\"", "\\u{200b}".repeat(18));
+    let changes = vec![
+        contract::ConfigChange {
+            title: "opencode env now, removed once confirmed, continued".into(),
+            detail: detail.clone(),
+        };
+        200
+    ];
+    launch.confirm.as_mut().unwrap().changes = changes;
+    let changes = wire_card(&launch, "t", 480, None).unwrap().confirm.unwrap();
+    assert_eq!(changes.changes.len(), 200);
+    assert!(changes.changes.iter().all(|change| change.detail == detail));
+
     // A command an agent asked to run is a command: Allow, and Allowed.
     let mut command = confirm.clone();
     command.confirm.as_mut().unwrap().subject = contract::ConfirmSubject::Command;

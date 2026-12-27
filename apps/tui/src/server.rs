@@ -31,9 +31,14 @@ impl Server {
     }
 
     /// Call a core method. A lost connection after the request was written is
-    /// uncertain and is never retried here.
+    /// uncertain and is never retried here. Its error is as the owner reads it.
     pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
-        self.0.call(method, params)
+        let answer = self.0.call(method, params);
+        // The Secrets page words that one itself, by its code.
+        if method == "secret_decide" {
+            return answer;
+        }
+        answer.map_err(in_words)
     }
 
     /// Call a typed core method ([`vendetta_protocol::rpc`]), never retried here.
@@ -41,7 +46,7 @@ impl Server {
         &self,
         request: &R,
     ) -> Result<R::Reply> {
-        self.0.request(request)
+        self.0.request(request).map_err(in_words)
     }
 
     pub(crate) fn closed(&self) -> bool {
@@ -54,6 +59,17 @@ impl Server {
         timeout: std::time::Duration,
     ) -> Result<Option<vendetta_protocol::Event>> {
         self.0.next_event(timeout)
+    }
+}
+
+/// `error` without the code of another worker's cut link.
+fn in_words(error: anyhow::Error) -> anyhow::Error {
+    let text = format!("{error:#}");
+    let words = vendetta_kit::agent_toasts::without_cut_code(&text);
+    if words == text {
+        error
+    } else {
+        anyhow::anyhow!(words)
     }
 }
 
@@ -91,6 +107,20 @@ pub(crate) fn shared(tmux_socket: &Path) -> Result<Arc<Server>> {
     let server = Arc::new(Server::connect(tmux_socket)?);
     *shared = Some(server.clone());
     Ok(server)
+}
+
+#[test]
+fn a_cut_links_code_reaches_only_the_secrets_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let worker = fake::Worker::serve(folder.path());
+    let cut = "worker_uncertain: desk's link ended; it may have run";
+    for method in ["service_call", "secret_decide"] {
+        worker.answer(method, move |_| Err(cut.to_owned()));
+    }
+    let server = shared(folder.path()).unwrap();
+    let said = |method| format!("{:#}", server.call(method, Value::Null).unwrap_err());
+    assert_eq!(said("service_call"), "desk's link ended; it may have run");
+    assert_eq!(said("secret_decide"), cut);
 }
 
 /// A scripted worker for the chooser's tests: [`fake::Worker::serve`] makes

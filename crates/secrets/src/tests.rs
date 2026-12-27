@@ -2010,7 +2010,7 @@ fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
     let card = setup.secrets.requests(&Who::Owner)[0].clone();
     let confirm = card.confirm.unwrap();
     assert_eq!(confirm.subject, ConfirmSubject::OwnerAgents);
-    assert_eq!(confirm.title, "what agents may do in your place");
+    assert_eq!(confirm.title, "what agents may do");
     assert_eq!(confirm.changes[0].detail, "agents can trust_project");
     // Neither a chat that only relays nor a denial confirms it.
     assert!(answer(&setup, &TELEGRAM(), &id, None).is_err());
