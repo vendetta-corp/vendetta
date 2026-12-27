@@ -37,9 +37,11 @@ mod project_files;
 mod proxies;
 mod reach;
 mod receipts;
+mod reopen_elsewhere;
 mod runs;
 mod schedules;
 mod tool_detail;
+mod waiting_updates;
 mod workers;
 
 use crate::worker::fleet_agents::{Wake, tell};

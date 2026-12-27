@@ -49,6 +49,7 @@ fn host() -> Host {
         },
         seq: 0,
         snapshot: Some(Snapshot {
+            question_call: None,
             v: 1,
             seq: 1,
             session_id: "session".into(),
@@ -85,6 +86,7 @@ fn host() -> Host {
         commands: None,
         deliveries: VecDeque::new(),
         rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
@@ -641,7 +643,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     // The main loop's and a subagent's, each answered on its own.
     let subagents = "e".repeat(32);
     let open = json!([
-        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,"call":"toolu_1"},
         {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
     ]);
     host.control("/state", &state(2, open)).unwrap();
@@ -657,6 +659,10 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
+    // The key its tool line and its row in the message log have.
+    let key = vendetta_harness::edits::key_of("toolu_1");
+    assert_eq!(inspected["approvals"][0]["call"], key);
+    assert!(inspected["approvals"][1].get("call").is_none());
     let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
@@ -1615,6 +1621,44 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
     }
     assert_eq!(rows(&host).as_array().unwrap().len(), MAX_FATES);
     assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
+}
+#[test]
+fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
+    let mut host = host();
+    let ended = |call: &str, session: &str| {
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false, "owner": true})
+            .to_string()
+    };
+    for refused in [
+        ended("a", "other"),
+        ended("", "session"),
+        ended(&"a".repeat(129), "session"),
+    ] {
+        assert!(host.control("/decision", refused.as_bytes()).is_err());
+    }
+    for _ in 0..2 {
+        host.control("/decision", ended("a", "session").as_bytes())
+            .unwrap();
+    }
+    let told = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["dialog_ends"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (1, &json!("a"))
+    );
+    for n in 0..MAX_FATES {
+        host.control("/decision", ended(&n.to_string(), "session").as_bytes())
+            .unwrap();
+    }
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (MAX_FATES, &json!("0"))
+    );
 }
 #[test]
 fn expired_dispatch_cannot_be_accepted() {

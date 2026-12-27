@@ -18,7 +18,7 @@ export ISIM_MEMORY_MAX=${ISIM_MEMORY_MAX:-6G}
 . "$(dirname "$0")/isim-scenario.sh"
 scenario secrets "${1:-}"
 
-# A case's MUX_SECRETS is 1 for every card, or settled, read, save, ask, sent, confirm, owner, command, commandallowed; its dumps land in $out/NAME*.txt.
+# A case's MUX_SECRETS is 1 for every card, or settled, read, save, ask, sent, confirm, owner, computers, command, commandallowed; its dumps land in $out/NAME*.txt.
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
@@ -35,6 +35,7 @@ want confirm && run confirm "wait 8; openurl $chat; wait 10; dump views $out/con
 want command && run command "wait 8; openurl $chat; wait 10; dump views $out/command.txt; shot $out/command.png; quit" MUX_SECRETS=command
 want commandallowed && run commandallowed "wait 8; openurl $chat; wait 10; dump views $out/commandallowed.txt; shot $out/commandallowed.png; quit" MUX_SECRETS=commandallowed
 want owner && run owner "wait 8; openurl $chat; wait 10; dump views $out/owner.txt; shot $out/owner.png; quit" MUX_SECRETS=owner
+want computers && run computers "wait 14; dump views $out/computers.txt; shot $out/computers.png; quit" MUX_SECRETS=computers
 [ -n "${CASES:-}" ] && { cases_done; exit 0; }
 run read "wait 8; openurl $chat; wait 10; dump views $out/read.txt; shot $out/read.png; tapid secret-choice-always; wait 4; dump views $out/always-ask.txt; shot $out/always-ask.png; quit" MUX_SECRETS=read
 run save "wait 8; openurl $chat; wait 10; dump views $out/save.txt; shot $out/save.png; tapid secret-vault-v-work; wait 6; dump views $out/save-work.txt; shot $out/save-work.png; quit" MUX_SECRETS=save
@@ -70,6 +71,10 @@ check says confirm "asks you to confirm"
 check says confirm "Proton Pass: see Agents"
 check says confirm "Allow shop to read GitHub PAT"
 check says confirm "Confirm"
+# What waits in the computers' own settings tops the Inbox, with no chat opened.
+check says computers "ask you to confirm"
+check says computers "claude args once confirmed"
+check has computers secret-deny
 check says command "asks you to confirm"
 check says command "running workflow_remove"
 check says command "Command"

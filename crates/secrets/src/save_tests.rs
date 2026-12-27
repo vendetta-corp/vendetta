@@ -479,6 +479,7 @@ fn the_owner_decides_before_the_value_is_made() {
         minutes: None,
         vault: Some("v-a".into()),
         value: None,
+        also: Vec::new(),
     };
     setup.secrets.decide(&Who::Owner, &picked).unwrap();
     // The value is for what the owner was asked, nothing else.

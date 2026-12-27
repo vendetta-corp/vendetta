@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::{FirstMessage, LaunchRecord, Prepared, StartRecord};
 use vendetta_app_wire::StartPhase;
+use vendetta_protocol::rpc::conversation::GivenRow;
 use vendetta_protocol::rpc::projects::CHATS_ID;
 
 /// How long one `deliver_first` waits in the worker.
@@ -679,6 +680,17 @@ fn deliver(
             ))
         })?;
     phase(shared, topic, StartPhase::Waiting, None);
+    // A manager's goes in its brief, and a command is no message of the log.
+    let is_command = |text: &str| text.trim_start().starts_with('/');
+    let request = (!manager && !first.prompt.as_deref().is_some_and(is_command))
+        .then(|| vendetta_protocol_rt::process::uuid().ok())
+        .flatten();
+    if let Some(request) = &request {
+        let source = vendetta_protocol::given_source(request);
+        let row = GivenRow { source, ts_ms: 0 };
+        shared.hub.lock().first_row(&shared.hub, topic, Some(&row));
+        shared.hub.changed.notify_all();
+    }
     let mut current = StartPhase::Waiting;
     let mut since = Instant::now();
     loop {
@@ -698,6 +710,9 @@ fn deliver(
             }
             if !first.images.is_empty() {
                 arguments["images"] = json!(first.images);
+            }
+            if let Some(request) = &request {
+                arguments["request"] = json!(request);
             }
             if manager {
                 arguments["brief"] = json!(true);
@@ -758,6 +773,8 @@ fn deliver(
         };
         match delivered.outcome {
             FirstOutcome::Sent => {
+                let row = delivered.row.as_ref();
+                shared.hub.lock().first_row(&shared.hub, topic, row);
                 ready(Some((true, None)));
                 return Ok(());
             }

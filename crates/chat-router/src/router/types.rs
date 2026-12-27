@@ -135,6 +135,9 @@ pub struct Message {
 pub(super) struct QuestionState {
     pub(super) id: String,
     pub(super) question: Option<vendetta_protocol::Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default)]
+    pub(super) call: Option<String>,
     pub(super) images_supported: bool,
     /// The agent's terminal could not be read: `question` is what it last
     /// showed, and none is not known to be none.
@@ -261,6 +264,8 @@ pub(super) struct LiveText {
     pub(super) cursor: Option<String>,
     pub(super) turn_id: Option<String>,
     pub(super) text: String,
+    /// The marks of what was cut off whole: a tool line after it says no time of its own.
+    pub(super) below: String,
     pub(super) sent: Option<String>,
     pub(super) next_edit: Option<Instant>,
     /// A failed progress send or edit waits until then before trying again.
@@ -273,6 +278,46 @@ pub(super) struct LiveText {
     pub(super) shown: usize,
     /// The turn's code changes by key, in memory only, for the transports that draw them.
     pub(super) edits: Vec<crate::app_wire::LiveEdit>,
+}
+
+impl LiveText {
+    /// The running message is done: the next starts with what it never showed, under the marks of
+    /// the response that was cut there.
+    pub(super) fn go_on_below(&mut self) {
+        if !self.text.is_empty() {
+            let rest = self.text.get(self.shown..).unwrap_or_default();
+            let rest = rest.trim_start_matches('\n').to_owned();
+            self.below = vendetta_protocol::marks_at(&self.text, self.text.len() - rest.len());
+            self.text.clear();
+            self.push(&rest);
+        }
+        self.shown = 0;
+        self.sent = None;
+        self.next_edit = None;
+    }
+
+    pub(super) fn push(&mut self, text: &str) {
+        if text.is_empty() || !self.text.is_empty() {
+            self.text.push_str(text);
+            return;
+        }
+        let text = text.trim_start_matches('\n');
+        let marks = std::mem::take(&mut self.below);
+        if !text.starts_with('\u{2029}') {
+            self.text.push_str(&marks);
+        }
+        self.text.push_str(text);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.text.clear();
+        self.below.clear();
+        self.edits.clear();
+        self.shown = 0;
+        self.sent = None;
+        self.next_edit = None;
+        self.schedule_run = None;
+    }
 }
 
 #[derive(Deserialize)]
@@ -291,6 +336,8 @@ pub(super) struct Commentary {
     pub(super) subagents: Vec<crate::app_wire::Subagent>,
     #[serde(default)]
     pub(super) edits: Vec<crate::app_wire::LiveEdit>,
+    #[serde(default)]
+    pub(super) pieces: Vec<vendetta_protocol::Piece>,
 }
 
 #[derive(Deserialize)]

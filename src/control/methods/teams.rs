@@ -49,7 +49,7 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         let host = told.host.context("team_update names the host it is from")?;
         let text = vendetta_agents::agents::relay::from_host(&host, &told.manager, &told.text);
         let refused = control.tell_team_update(&told.manager, &text);
-        return Ok(serde_json::to_value(Told { refused })?);
+        return answered(refused, true);
     }
     let own = Own::named(&told.name)
         .with_context(|| format!("Not a prompt of the worker's: {}", told.name))?;
@@ -60,6 +60,19 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         own,
         told.request.as_deref(),
         &[],
+    );
+    answered(refused, told.update)
+}
+
+/// What a manager's telling came to. One not running on a worker just started
+/// may still come up, so the asker of an update keeps it and asks again.
+fn answered(refused: Option<String>, update: bool) -> Result<Value> {
+    ensure!(
+        !update
+            || refused.as_deref() != Some(super::handoff::MANAGER_NOT_RUNNING)
+            || !crate::control::server::agents_may_start(),
+        "{}: the manager is not running yet",
+        vendetta_protocol::WORKER_STARTING
     );
     Ok(serde_json::to_value(Told { refused })?)
 }

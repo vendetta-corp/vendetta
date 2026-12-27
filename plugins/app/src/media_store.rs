@@ -79,6 +79,24 @@ struct Export {
     tracks: Vec<Track>,
 }
 
+/// What one of the owner's messages carried, by the row of the message log it became.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Sent {
+    source: String,
+    kind: wire::Kind,
+    files: Vec<Export>,
+    /// The recordings of a marked send, by their mark; none for the message's own text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spoken: Vec<(Option<u32>, Export)>,
+}
+
+/// What a row of the owner's draws of what it carried.
+pub(crate) struct Carried {
+    pub kind: wire::Kind,
+    pub blobs: Vec<wire::BlobRef>,
+    pub spoken: Vec<(Option<u32>, wire::BlobRef)>,
+}
+
 /// A subtitle track a video's export carries: what the app lists, and where
 /// the agent sent it from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +126,8 @@ struct Index {
     blobs: BTreeMap<String, Meta>,
     #[serde(default)]
     exports: VecDeque<Export>,
+    #[serde(default)]
+    sent: VecDeque<Sent>,
     /// Files a history backfill could not keep, as they were then: not
     /// tried again while unchanged.
     #[serde(default)]
@@ -922,18 +942,79 @@ impl Store {
         })?;
         Some(match self.index.blobs.get(&export.sha) {
             Some(_) => Exported::Kept(blob_id(&export.sha)),
-            None => Exported::Gone(wire::BlobRef {
-                id: blob_id(&export.sha),
-                mime: export.mime.clone(),
-                size: 0,
-                width: visual(&export.mime).then_some(export.width),
-                height: visual(&export.mime).then_some(export.height),
-                file_name: export.name.clone(),
-                duration: None,
-                subtitles: Vec::new(),
-                duration_ms: export.duration_ms,
-                frame_rate: export.frame_rate,
-            }),
+            None => Exported::Gone(gone(export)),
+        })
+    }
+
+    /// All a reply's files that were kept, as [`Self::export_ref`] shows each, in their order.
+    pub(crate) fn reply_files(&self, topic: Option<&str>, anchor: &str) -> Vec<wire::BlobRef> {
+        let key = topic_key(topic);
+        let exports = self.index.exports.iter();
+        let mut paths: Vec<&Path> = Vec::new();
+        for export in exports.filter(|export| export.topic == key && export.anchor == anchor) {
+            if !paths.contains(&&*export.path) {
+                paths.push(&export.path);
+            }
+        }
+        let files = paths.into_iter();
+        files
+            .filter_map(|path| self.export_ref(topic, anchor, path))
+            .collect()
+    }
+
+    /// Notes what the owner's `message` carried under the row `source` it became, as far as it is
+    /// kept here.
+    pub(crate) fn record_sent(&mut self, source: &str, message: &wire::Message) -> Result<()> {
+        let topic = message.topic.as_deref();
+        let copy = |blob: &wire::BlobRef| {
+            let copy = self.copy(topic, source, Path::new(""), &blob.id).ok()?;
+            // A recording is told from a file by the name it is asked by.
+            let path = PathBuf::from(if is_clip(&blob.id) { CLIP_PREFIX } else { "" });
+            Some(Export { path, ..copy })
+        };
+        let spoken = message.spoken.iter();
+        let sent = Sent {
+            source: source.to_owned(),
+            kind: message.kind,
+            files: message.blobs.iter().filter_map(copy).collect(),
+            spoken: spoken
+                .filter_map(|spoken| Some((spoken.mark, copy(spoken.blob.as_ref()?)?)))
+                .collect(),
+        };
+        if sent.files.is_empty() && sent.spoken.is_empty() || self.index.sent.contains(&sent) {
+            return Ok(());
+        }
+        self.apply("", |index| {
+            index.sent.retain(|known| known.source != sent.source);
+            index.sent.push_back(sent);
+            while index.sent.len() > MAX_EXPORTS {
+                index.sent.pop_front();
+            }
+            Ok(())
+        })
+    }
+
+    /// What the owner's message carried that became the row `source`: a removed copy has `size: 0`.
+    pub(crate) fn carried(&self, source: &str) -> Option<Carried> {
+        let sent = self.index.sent.iter().rev();
+        let sent = sent.into_iter().find(|sent| sent.source == source)?;
+        let shown = |copy: &Export| {
+            let clip = copy.path == Path::new(CLIP_PREFIX);
+            let id = if clip { clip_id } else { blob_id }(&copy.sha);
+            let mut reference = self.blob_ref(&id).unwrap_or_else(|| gone(copy));
+            reference.id = id;
+            if clip {
+                // Its seconds, as the live message has them.
+                let length = reference.duration_ms.take();
+                reference.duration = length.map(|ms| ms.div_ceil(1000));
+            }
+            reference
+        };
+        let spoken = sent.spoken.iter();
+        Some(Carried {
+            kind: sent.kind,
+            blobs: sent.files.iter().map(shown).collect(),
+            spoken: spoken.map(|(mark, copy)| (*mark, shown(copy))).collect(),
         })
     }
 
@@ -947,6 +1028,16 @@ impl Store {
                     .exports
                     .iter()
                     .any(|export| blob_id(&export.sha) == id))
+            || self.find(id).is_none() && {
+                let sent = self.index.sent.iter();
+                let copies = sent.flat_map(|sent| {
+                    let spoken = sent.spoken.iter().map(|(_, copy)| copy);
+                    sent.files.iter().chain(spoken)
+                });
+                copies
+                    .map(|copy| &copy.sha)
+                    .any(|sha| blob_id(sha) == id || clip_id(sha) == id)
+            }
     }
 
     /// Why a reply's linked video was not kept, when it was decided so.
@@ -1089,8 +1180,30 @@ impl Store {
         path: &Path,
         id: &str,
     ) -> Result<()> {
+        let export = self.copy(topic, anchor, path, id)?;
+        let same = |known: &Export| {
+            Export {
+                tracks: Vec::new(),
+                ..known.clone()
+            } == export
+        };
+        if self.index.exports.iter().any(same) {
+            return Ok(());
+        }
+        let sha = export.sha.clone();
+        self.apply(&sha, |index| {
+            index.exports.push_back(export);
+            while index.exports.len() > MAX_EXPORTS {
+                index.exports.pop_front();
+            }
+            Ok(())
+        })
+    }
+
+    /// What to list of a kept copy, also once it is gone.
+    fn copy(&self, topic: Option<&str>, anchor: &str, path: &Path, id: &str) -> Result<Export> {
         let (sha, meta) = self.find(id).context("Unknown media copy")?;
-        let export = Export {
+        Ok(Export {
             topic: topic_key(topic),
             anchor: anchor.to_owned(),
             path: path.to_owned(),
@@ -1103,24 +1216,23 @@ impl Store {
             name: meta.name.clone(),
             size: meta.size,
             tracks: Vec::new(),
-        };
-        let same = |known: &Export| {
-            Export {
-                tracks: Vec::new(),
-                ..known.clone()
-            } == export
-        };
-        if self.index.exports.iter().any(same) {
-            return Ok(());
-        }
-        let sha = sha.clone();
-        self.apply(&sha, |index| {
-            index.exports.push_back(export);
-            while index.exports.len() > MAX_EXPORTS {
-                index.exports.pop_front();
-            }
-            Ok(())
         })
+    }
+}
+
+/// A removed copy, as lists still name it.
+fn gone(export: &Export) -> wire::BlobRef {
+    wire::BlobRef {
+        id: blob_id(&export.sha),
+        mime: export.mime.clone(),
+        size: 0,
+        width: visual(&export.mime).then_some(export.width),
+        height: visual(&export.mime).then_some(export.height),
+        file_name: export.name.clone(),
+        duration: None,
+        subtitles: Vec::new(),
+        duration_ms: export.duration_ms,
+        frame_rate: export.frame_rate,
     }
 }
 

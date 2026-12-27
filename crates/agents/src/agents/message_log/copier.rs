@@ -21,8 +21,9 @@ use std::{
 use vendetta_base::link::{Link, ask, link};
 use vendetta_message_log::{Error, Gone, Log, Stands, Want};
 
-/// What comes shortly after a change goes with it.
+/// What comes shortly after a change goes with it: a big read's, and what is being said now.
 const GATHER: Duration = Duration::from_secs(2);
+const GATHER_SAID: Duration = Duration::from_millis(200);
 /// After a failure, doubled up to the longest; a new link is tried at once.
 const AGAIN: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(10 * 60);
@@ -42,6 +43,8 @@ const LONGEST_REST: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct Wake {
     changed: bool,
+    /// By what is said now, not by reading transcripts in.
+    said: bool,
     linked: bool,
     files: bool,
 }
@@ -64,9 +67,12 @@ pub fn linked() {
     wake(|wake| wake.linked = true);
 }
 
-/// There is something to copy, or to hear from the coordinator.
-pub fn changed() {
-    wake(|wake| wake.changed = true);
+/// There is something to copy, or to hear from the coordinator; `said` just now, it goes sooner.
+pub fn changed(said: bool) {
+    wake(|wake| {
+        wake.changed = true;
+        wake.said |= said;
+    });
 }
 
 pub(super) fn files_changed() {
@@ -77,7 +83,7 @@ pub(super) fn files_changed() {
 pub(super) fn opened(log: &Arc<Mutex<Log>>) {
     *OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
     OPEN.1.notify_all();
-    changed();
+    changed(false);
 }
 
 /// The log, waited for while a worker just started has yet to open it; none where none was ever
@@ -165,7 +171,10 @@ fn run() {
     let mut told_gone = 0;
     while !vendetta_instance::ended() {
         let woken = rest(&log, &own);
-        std::thread::sleep(gather);
+        std::thread::sleep(match woken.said && log.again.is_none() {
+            true => gather.min(GATHER_SAID),
+            false => gather,
+        });
         if woken.linked {
             files.ask_again();
             told_gone = 0;
@@ -495,7 +504,7 @@ mod tests {
         assert_eq!(own.again.unwrap().1, AGAIN * 2);
         assert!(!own.due());
         // A new message goes at once, and the files still wait.
-        changed();
+        changed(false);
         assert!(rest(&log, &own).changed);
         assert!(!own.due());
         // More files wake nothing before their time.
@@ -508,7 +517,7 @@ mod tests {
         // After the log failed, only its own time or a new link.
         log.went(failed(), false, "");
         soon(&mut log);
-        changed();
+        changed(false);
         assert!(rest(&log, &own).changed && log.due());
         log.went(Err(Stop::Refused), false, "");
         linked();

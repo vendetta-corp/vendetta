@@ -802,6 +802,7 @@ export class NativeBridge {
       const approval = ask.plan?.shown ? { id: ask.id, tool: ask.tool, input: {}, full: {}, whole: false, plan: ask.plan.shown, reason: null } : { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, whole: ask.whole, reason: ask.reason,
         ...(ask.agent === null ? {} : { agent: this.maker(ask.agent) }),
         ...(ask.remote && this.askedCall(toolUseId)?.interrupt ? {} : { terminal: true }) };
+      approval.call = toolUseId;
       left -= JSON.stringify(approval).length;
       if (told.length && left < 0) break;
       told.push(approval);
@@ -880,10 +881,28 @@ export class NativeBridge {
   }
   // A call that runs was allowed in the terminal: an answer from Vendetta now
   // would end it midway. True when its dialog was shown.
-  askRuns(id) {
-    const shown = this.asks.get(id)?.shown === true;
+  askRuns(api, id) {
+    const ask = this.asks.get(id);
     this.asks.delete(id);
-    return shown;
+    if (ask?.shown) void this.tellDecision(api, id, ask, true);
+    return ask?.shown === true;
+  }
+  // A subagent's call ended with its dialog open: how the owner answered, where
+  // that is known. The main loop's transcript says how its own did.
+  async askEnds(api, id, entry, result) {
+    const ask = this.asks.get(id);
+    if (!ask?.shown) return;
+    if (entry.approval) await this.tellDecision(api, id, ask, entry.approval.command.allow, true);
+    else if (result?.isError === true) await this.tellDecision(api, id, ask, false);
+  }
+  // For the message log: Claude's transcript has no word of a call allowed, nor
+  // of a subagent's. Never what the call was given. With dialogs known by
+  // Claude's state alone, auto mode may have decided this one beside another's.
+  async tellDecision(api, call, ask, allowed, owner = !this.dialogsByState) {
+    const { socket, session } = this;
+    try {
+      if (socket) await this.post(api, socket, 'decision', { v: 1, session_id: session, call, tool: ask.tool, allowed, subagent: ask.agent !== null, owner });
+    } catch { /* Said nowhere, the log has no row of it. */ }
   }
   // A subagent's call ending closes its ask; true when what is shown changed.
   callEnded(id) {
@@ -1113,8 +1132,12 @@ export class NativeBridge {
     return [...this.asks.values()].some(ask => ask.shown);
   }
   question() {
-    const entries = [...this.tools.values()].filter(t => t.wire && t.visible && t.race.winner === null);
-    return entries.length === 1 ? entries[0].wire : null;
+    return this.asked()?.[1].wire ?? null;
+  }
+  // The one question shown, with its call's id.
+  asked() {
+    const entries = [...this.tools].filter(([, t]) => t.wire && t.visible && t.race.winner === null);
+    return entries.length === 1 ? entries[0] : null;
   }
   snapshot() {
     const question = this.question();
@@ -1122,7 +1145,7 @@ export class NativeBridge {
     // A root question open too shows first: the helper takes an approval only as one.
     const approvals = state === 'approval' ? this.approvals() : [];
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state,
-      can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
+      can_submit: this.canSubmit(), question, ...(question ? { question_call: this.asked()[0] } : {}), todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || !(this.state === 'running' || (this.state === 'idle' && this.working.size)) ? [] : this.subagentTools(), 
       subagents: this.suspended ? [] : this.subagents(), usage: this.usage,
       ...(this.effort ? { effort: this.effort } : {}),

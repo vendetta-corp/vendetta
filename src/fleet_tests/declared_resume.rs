@@ -143,6 +143,12 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         },
     );
     let inner = agent["conversation_key"].as_str().unwrap().to_owned();
+    // Only A knows that its file declares it: nobody but the owner resumes it.
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    let refused =
+        a.0.as_agent(&caller, "resume_agent", json!({"id": bound}))
+            .unwrap_err();
+    assert!(refused.to_string().starts_with("declared: "), "{refused:#}");
     // B's other agent, the one that filed the project, with its own record.
     let other = wait(
         || format!("B's other agent recorded: {:?}", agents(&b)),

@@ -87,6 +87,7 @@ impl Harness for Echo {
     }
     fn progress(&self, read: &ProgressRead) -> Result<Progress> {
         Ok(Progress {
+            pieces: Vec::new(),
             cursor: cursor(&read.read),
             text: format!("tools: {}", read.content.tool_calls),
             tools: vec![ToolCall {
@@ -147,11 +148,17 @@ impl Harness for Echo {
                     given: false,
                 }),
                 record(LogSaid::Call {
+                    asked: Some("Which?".into()),
                     name: "Ask".into(),
                     asks: Some(Asks::Question),
                     input: serde_json::json!({"a": 1}),
+                    line: "⏺ Ask".into(),
                 }),
                 record(LogSaid::Result {
+                    decided: Some(Decided {
+                        allowed: false,
+                        by: DecidedBy::Rule,
+                    }),
                     call: "c".into(),
                     failed: true,
                     answer: Some("yes".into()),

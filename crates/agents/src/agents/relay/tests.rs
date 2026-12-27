@@ -893,3 +893,30 @@ fn what_a_restart_leaves_untold_is_counted_once_and_holds_no_text() {
     assert_eq!(owed["a"].before(20_040), 2);
     assert_eq!(owed["a"].before(60_000), 3);
 }
+
+#[test]
+fn a_member_stands_at_its_question_until_it_is_answered() {
+    let asked = |kind| Event {
+        member: "c".into(),
+        process: "p".into(),
+        ..event(kind, "asks", "")
+    };
+    let stands = |kind, agent: serde_json::Value| {
+        let mut agent = agent;
+        agent["process_key"] = "p".into();
+        stands_still(&asked(kind), &[agent])
+    };
+    use serde_json::json;
+    assert!(stands_still(&asked(Kind::Question), &[]), "not listed");
+    assert!(stands(Kind::Question, json!({"state": "input"})));
+    assert!(stands(
+        Kind::Question,
+        json!({"state": "running", "question_pending": true})
+    ));
+    assert!(!stands(Kind::Question, json!({"state": "running"})));
+    assert!(!stands(Kind::Question, json!({"state": "idle"})));
+    assert!(stands(Kind::Error, json!({"state": "idle"})));
+    assert!(!stands(Kind::Error, json!({"state": "running"})));
+    let left = json!({"state": "running", "background": {"jobs": 1, "since_ms": 1}});
+    assert!(stands(Kind::Error, left));
+}

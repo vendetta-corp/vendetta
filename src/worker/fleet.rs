@@ -176,7 +176,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         _ => match reach(name) {
             Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
                 may_ask(control, name, asker)?;
-                if names.contains(&"id") {
+                if name == "resume_agent" {
+                    resume(control, &link, name, args)
+                } else if names.contains(&"id") {
                     by_id(control, &link, name, args)
                 } else {
                     by_keys(control, &link, name, args, names)
@@ -1898,6 +1900,30 @@ fn by_id(
     Ok(Some(result))
 }
 
+/// `resume_agent` on the worker that has the conversation, which hears the
+/// owner whoever asks here, so it is told when that is not the owner. An agent
+/// this worker's own project file placed there is declared here alone.
+fn resume(
+    control: &mut Control,
+    link: &Arc<Link>,
+    name: &str,
+    args: &Value,
+) -> Result<Option<Value>> {
+    use vendetta_agents::agents::bindings;
+    if control.worker_caller() || control.is_owner()? {
+        return by_id(control, link, name, args);
+    }
+    let target = args["id"].as_str().and_then(|id| control.fleet_target(id));
+    ensure!(
+        !target.is_some_and(|target| bindings::is_declared(&target.key, "")),
+        "{}",
+        bindings::OWNER_RESUMES
+    );
+    let mut args = args.clone();
+    args["for_agent"] = json!(true);
+    by_id(control, link, name, &args)
+}
+
 /// A call naming agents by key in the arguments `names`, on the worker that
 /// runs them. One naming a list of agents is asked of each worker that runs
 /// some, this one too, and the answers are one, or the error says what each
@@ -1982,6 +2008,48 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
         )
     })?;
     send(&link, on_agent(key, method, params))
+}
+
+/// How long another worker has to tell its manager an update before it is asked
+/// again, under the same request ID: the relay's other notices wait meanwhile.
+const TELL_TIME: Duration = Duration::from_secs(5);
+
+// Asked again for as long as an update is kept, that worker still knows its ID.
+const _: () = assert!(
+    vendetta_agents::agents::relay::KEEP.as_millis()
+        < crate::control::requests::KEPT_MS.unsigned_abs() as u128
+);
+
+/// Asks `manager`'s worker once to tell it the team update `text`, under `id`.
+pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::agents::relay::Told {
+    use vendetta_agents::agents::relay::Told;
+    let Some(link) = link() else {
+        // One that left its coordinator reaches no other worker's manager again.
+        return match vendetta_base::enrollment::worker_id() {
+            Some(_) => Told::Away {
+                why: UNLINKED.into(),
+                may_have_run: false,
+            },
+            None => Told::Refused(UNLINKED.into()),
+        };
+    };
+    let params = json!({"manager": manager, "text": text, "update": true,
+        "name": vendetta_protocol::prompt_lines::Own::TeamUpdate.name()});
+    let call = FleetCall {
+        request_id: Some(id.to_owned()),
+        ..on_agent(manager, "team_update", params)
+    };
+    match one_call::send_once(&link, &call, TELL_TIME) {
+        Ok(answer) => match answer["refused"].as_str() {
+            Some(why) => Told::Refused(why.to_owned()),
+            None => Told::Taken,
+        },
+        Err(error) if one_call::settles(&error) => Told::Refused(format!("{error:#}")),
+        Err(error) => Told::Away {
+            may_have_run: one_call::cut_off(&error) || one_call::still_runs(&error),
+            why: format!("{error:#}"),
+        },
+    }
 }
 
 /// Another worker deleted one of its agents at this worker's call: the

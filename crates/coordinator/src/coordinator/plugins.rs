@@ -228,7 +228,8 @@ fn app(words: &[&str]) -> Result<()> {
 
 /// The linked worker a plugin's connection goes to: the Master's, as the
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
-/// order they enrolled. One that hangs comes last.
+/// order they enrolled. One that needs its update comes after those, as it
+/// reaches none of the others for the plugin, and one that hangs comes last.
 fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
     let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
@@ -247,7 +248,7 @@ fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
             workers.push((id, link));
         }
     }
-    workers.sort_by_key(|(_, link)| link.hangs());
+    workers.sort_by_key(|(id, link)| (link.hangs(), coordinator.registry.current(id).is_err()));
     workers
 }
 

@@ -434,7 +434,7 @@ public struct WireSecretConfirm: Codable, Equatable, Sendable {
 	}
 }
 
-/// The agent that asks.
+/// The agent that asks, or the computers that raised the card themselves.
 public struct WireSecretRequester: Codable, Equatable, Sendable {
 	/// The agent's title.
 	public let name: String
@@ -446,14 +446,18 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let worker: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
+	/// No agent asks: the computers whose own settings wait for the owner, one
+	/// card for all with the same change; empty for one that has no name.
+	public let computers: [String]?
 
-	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?, computers: [String]?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.sandbox = sandbox
 		self.worker = worker
 		self.person = person
+		self.computers = computers
 	}
 }
 
@@ -592,8 +596,8 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// The command it will run, cut to 200 characters; the agent's words too.
 	/// Only while open: the settling edit drops it.
 	public let command: String?
-	/// When it expires undecided.
-	public let expires_ms: Int64
+	/// When it expires undecided; absent for one that waits until it is decided.
+	public let expires_ms: Int64?
 	/// The ways to allow, the first the default.
 	public let choices: [WireSecretChoice]
 	/// Deny's button.
@@ -601,7 +605,7 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// Absent while open.
 	public let decision: WireSecretDecision?
 
-	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
+	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64?, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
 		self.request = request
 		self.access = access
 		self.requester = requester
@@ -987,7 +991,7 @@ public struct WireOrigin: Codable, Equatable, Sendable {
 public struct WireSpoken: Codable, Equatable, Sendable {
 	/// The mark it is the note of; absent for the message's own text.
 	public let mark: UInt32?
-	/// The recording, live only: `fetch` serves it until the plugin restarts.
+	/// The recording, while the server keeps it.
 	public let blob: WireBlobRef?
 	/// What it said, once transcribed and sent.
 	public let transcript: String?
@@ -1049,7 +1053,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
 	public let said: [Int64]?
 	/// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
-	/// another, and what was said before that is not in it.
+	/// another, and what was said before that is not in it. It comes with the first of them, in a
+	/// whole `edit` where they come later than the message: a `progress` event never changes it.
 	public let log_chat: String?
 	/// The code changes a running turn's tool calls make, live and in
 	/// memory only: each `key` is the one the tool line of a `responses`
@@ -2604,15 +2609,19 @@ public struct WireChatLine: Codable, Equatable, Sendable {
 	public let unread: UInt32
 	/// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
 	public let read_n: UInt64
+	/// The place of the chat's newest row in `log_chat`, 0 while it has none: what "Mark as read"
+	/// from a list sends as `n`, also for a chat never opened on the device.
+	public let newest_n: UInt64
 	/// The chat in the log all this is of, its `LogChat::id`.
 	public let log_chat: String
 
-	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, log_chat: String) {
+	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, newest_n: UInt64, log_chat: String) {
 		self.topic = topic
 		self.preview = preview
 		self.active_ms = active_ms
 		self.unread = unread
 		self.read_n = read_n
+		self.newest_n = newest_n
 		self.log_chat = log_chat
 	}
 }

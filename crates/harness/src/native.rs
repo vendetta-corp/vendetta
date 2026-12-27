@@ -73,6 +73,22 @@ pub struct StoredRow {
     pub part: u32,
 }
 
+/// A permission dialog as its bridge saw it end by the owner's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DialogEnd {
+    /// The call that asked, by the harness's own id.
+    pub call: String,
+    pub tool: String,
+    pub allowed: bool,
+    pub at_ms: i64,
+    /// A subagent's call, which the session's transcript does not have.
+    #[serde(default)]
+    pub subagent: bool,
+    /// Whether it is known that the owner answered, not a rule beside another dialog.
+    #[serde(default)]
+    pub owner: bool,
+}
+
 /// The newest model switch a bridge ran for Vendetta, by the command id it was
 /// sent under.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -607,6 +623,7 @@ mod tests {
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            call: None,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {

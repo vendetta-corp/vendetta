@@ -26,6 +26,7 @@ import deploy
 from deploy import Failed, api, gh, say
 
 SCRIPTS = deploy.ROOT / "ios" / "scripts"
+WORKFLOW = deploy.ROOT / ".github" / "workflows" / "ios-app.yml"  # says which Xcode builds the app
 WAIT = 3 * 3600  # a Mac of GitHub's may be long in coming, and builds for up to an hour
 POLL = float(os.environ.get("VENDETTA_TEST_IPHONE_POLL_MS") or 30_000) / 1000
 LIMIT = int(os.environ.get("VENDETTA_TEST_IPHONE_UPLOAD_MS") or 3_600_000) / 1000
@@ -54,6 +55,12 @@ def kept(commit, run):
     return any(not artifact["expired"] for artifact in api(f"actions/runs/{run['id']}/artifacts?name=ios-{commit}")["artifacts"])
 
 
+def unserved(run):
+    """Whether RUN ended because GitHub gave its job no machine."""
+    return any("not acquired by Runner" in told["message"] for job in api(f"actions/runs/{run['id']}/jobs")["jobs"]
+               if not job["steps"] for told in api(f"check-runs/{job['id']}/annotations"))
+
+
 def built(commit):
     """The run that holds COMMIT's app: one that is there or under way, else a new one."""
     run = run_of(commit)
@@ -74,6 +81,8 @@ def built(commit):
         time.sleep(POLL)
         run = api(f"actions/runs/{run['id']}")
     if run["conclusion"] != "success":
+        if unserved(run):
+            raise Failed(f"GitHub had no Mac free and gave up, nothing was built: run this again later ({run['html_url']})")
         raise Failed(f"the build is {run['conclusion']}: {run['html_url']}")
     return run["id"]
 
@@ -92,10 +101,18 @@ def numbered(ipa, version, number):
     return out.getvalue()
 
 
-def bundle_of(ipa):
+def info_of(ipa):
     with zipfile.ZipFile(ipa) as old:
         name = next(name for name in old.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name))
-        return plistlib.loads(old.read(name))["CFBundleIdentifier"]
+        return plistlib.loads(old.read(name))
+
+
+def other_xcode(info):
+    """What is wrong with the Xcode that built the app of INFO; nothing for the one the workflow names. An app built
+    before the workflow took that one may still be there."""
+    wanted = re.search(r"^ +XCODE: '([\d.]+)'$", WORKFLOW.read_text(), re.M)[1]
+    code = "".join([*wanted.split("."), "0"][:3])  # 27.3 is 2730
+    return "" if info.get("DTXcode") == code else f"built with Xcode {info.get('DTXcode', 'unknown')}, not {code} ({wanted})"
 
 
 def upload(args):
@@ -146,7 +163,10 @@ def upload(args):
         if bad := deploy.damaged(Path(folder)):
             raise Failed(f"{bad} does not match SHA256SUMS")
         ipa = Path(folder) / "Vendetta.ipa"
-        number, _ = there(300, "next", bundle_of(ipa))
+        info = info_of(ipa)
+        if wrong := other_xcode(info):
+            raise Failed(f"the app GitHub keeps was {wrong}: nothing is signed. Delete its run (gh run delete {run}), then run this again")
+        number, _ = there(300, "next", info["CFBundleIdentifier"])
         if not number.isdigit():
             raise Failed(f"no build number: {number[-300:]}")
         say("signing", f"{commit[:9]} as {version}.{number}")

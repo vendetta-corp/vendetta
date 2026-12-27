@@ -89,6 +89,26 @@ extension AppModelTests {
         XCTAssertEqual(now.secretWords.words?.outcome, "Allowed · once")
     }
 
+    /// What waits in the computers' own settings has no chat: its card tops the Inbox, whose
+    /// number counts it, and goes once answered.
+    func testTheComputersOwnCardWaitsInTheInbox() async throws {
+        let model = await secretsModel()
+        let own = try XCTUnwrap(model.ownCards.first)
+        XCTAssertEqual(model.ownCards.count, 1)
+        XCTAssertNil(own.topic)
+        let words = try XCTUnwrap(own.secretWords.words)
+        XCTAssertEqual(words.lead, "")
+        XCTAssertEqual(words.agent, "\u{2068}mac\u{2069} and \u{2068}box\u{2069}")
+        XCTAssertEqual(words.verb, "ask you to confirm")
+        XCTAssertEqual(own.secret?.left(now: .now), "")
+        let asking = model.needsYou
+        let yes = try XCTUnwrap(own.buttons.flatMap { $0 }.first { $0.data == own.secret?.choices.first?.data })
+        model.press(yes, on: own)
+        let gone = await wait { model.ownCards.isEmpty }
+        XCTAssertTrue(gone)
+        XCTAssertEqual(model.needsYou, asking - 1)
+    }
+
     /// A save's vault is picked on the device and goes with the choice
     /// pressed; the card then says where it went.
     func testASavesChoiceCarriesThePickedVault() async throws {

@@ -17,8 +17,8 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
+use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
@@ -37,6 +37,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
     pub question: Option<Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_call: Option<String>,
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
@@ -89,6 +92,8 @@ struct Response {
     error: Option<String>,
     #[serde(default)]
     question: Option<Question>,
+    #[serde(default)]
+    question_call: Option<String>,
     images_supported: bool,
     #[serde(default)]
     text_supported: bool,
@@ -141,6 +146,9 @@ struct Response {
     /// The rows it saw them stored as.
     #[serde(default)]
     rows: Vec<StoredRow>,
+    /// The permission dialogs it saw the owner answer.
+    #[serde(default)]
+    dialog_ends: Vec<DialogEnd>,
 }
 
 #[derive(Deserialize)]
@@ -594,6 +602,7 @@ pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<b
 pub(super) struct Told {
     pub(super) fates: Vec<(String, Delivery)>,
     pub(super) rows: Vec<StoredRow>,
+    pub(super) dialog_ends: Vec<DialogEnd>,
 }
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
@@ -609,6 +618,7 @@ pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     Ok(Told {
         fates: fates.map(|fate| (fate.id, fate.state)).collect(),
         rows: response.rows,
+        dialog_ends: response.dialog_ends,
     })
 }
 
@@ -818,6 +828,7 @@ impl Client {
         );
         Ok(Some(Inspection {
             question: response.question,
+            question_call: response.question_call,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,

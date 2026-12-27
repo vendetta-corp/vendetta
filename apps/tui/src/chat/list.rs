@@ -464,7 +464,7 @@ fn clip(text: &str, width: usize) -> String {
 }
 
 /// A chat's row: its line, then its age at the right edge, and its last words, beneath it in `two` lines, else after it where there is room.
-fn chat_item(
+pub(crate) fn chat_item(
     mut line: Line<'static>,
     flexible: Option<usize>,
     words: Option<String>,

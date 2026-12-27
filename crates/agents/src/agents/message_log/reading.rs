@@ -1,7 +1,7 @@
 //! The `chat_log*` methods' answers, from a computer's log or its copy. Limits keep each answer
 //! small enough for a phone; what is left out is asked for next.
 
-use super::copier;
+use super::{copier, part::DECISION};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Copied, Kept, Log, News, Page, Position, Row};
+use vendetta_message_log::{Copied, Kept, Kind, Log, News, Page, Position, Row};
 use vendetta_protocol::rpc::chat_log::{
     ChatLog, ChatLogChanges, ChatLogChats, ChatLogFile, ChatLogPage, ChatLogs, LogChanges, LogChat,
     LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
@@ -221,12 +221,31 @@ fn chat(kept: Kept) -> LogChat {
 }
 
 fn row(row: Row) -> LogRow {
+    let data = row.data.and_then(|data| serde_json::from_str(&data).ok());
+    let data: Option<Value> = data;
+    let decides = (data.as_ref())
+        .filter(|data| row.kind == Kind::Notice && data["what"] == DECISION)
+        .map(|data| data["call"].as_str().unwrap_or_default().to_owned());
     LogRow {
         chat: row.chat,
         key: row.key,
         n: row.n,
         rev: row.rev,
-        kind: row.kind.as_str().into(),
+        // One given to its agent is called by that from its start, whatever its record is.
+        source: (decides.as_ref().map(|call| format!("{call}:{DECISION}")))
+            .or_else(|| row.request.clone())
+            .or_else(|| {
+                row.source.map(|source| match row.kind {
+                    Kind::Tool | Kind::Question | Kind::Approval => {
+                        vendetta_harness::edits::key_of(&source.id)
+                    }
+                    _ => vendetta_harness::wire::row_source(&source.id, source.part),
+                })
+            }),
+        kind: match decides {
+            Some(_) => DECISION.into(),
+            None => row.kind.as_str().into(),
+        },
         state: row.state.map(|state| state.as_str().into()),
         why: row.why,
         at_ms: row.at_ms,
@@ -234,7 +253,7 @@ fn row(row: Row) -> LogRow {
         request: row.request,
         erased: row.erased,
         text: row.text,
-        data: row.data.and_then(|data| serde_json::from_str(&data).ok()),
+        data,
         files: (row.files.into_iter())
             .map(|file| LogFile {
                 hash: file.hash,

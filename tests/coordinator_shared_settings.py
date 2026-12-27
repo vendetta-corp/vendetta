@@ -172,6 +172,13 @@ def main():
                          'b has no launch settings that wait', 30)
             changes = b['control'].call('owner_agents')['launch']['changes']
             assert all(any(text in change['detail'] for change in changes) for text in shows), changes
+            # B raised the card itself, with those rows; another worker of the owner's shows it too.
+            for worker in (a, b):
+                waiting.wait(lambda: [request for request in worker['control'].call('secret_requests')['requests']
+                                      if request['requester']['kind'] == 'worker'
+                                      and request['requester'].get('name') == 'b'
+                                      and changes[0] in request['confirm']['changes']],
+                             lambda: worker['control'].call('secret_requests'), 30)
             state = b['control'].call('owner_agents_confirm', {
                 'agents_may': [], 'launch': b['control'].call('owner_agents')['launch']['hash']})
             assert 'launch' not in state, state

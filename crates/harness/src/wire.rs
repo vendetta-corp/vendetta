@@ -126,6 +126,9 @@ pub struct Progress {
     /// (no `files`), when asked for (`ProgressContent::edits`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the responses of `text` are from, asked for with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<vendetta_protocol::Piece>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +245,11 @@ pub struct LogRecord {
     pub said: LogSaid,
 }
 
+/// The name of what a record says in one of its parts, as a live message and its row share it.
+pub fn row_source(source: &str, part: impl std::fmt::Display) -> String {
+    format!("{source}/{part}")
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LogSaid {
@@ -277,6 +285,11 @@ pub enum LogSaid {
         asks: Option<Asks>,
         /// A string holds the beginning of one too long to keep.
         input: serde_json::Value,
+        /// The whole line of it a running turn shows, without its key.
+        line: String,
+        /// What it asks the owner, in Markdown, when it asks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked: Option<String>,
     },
     /// The call named `call` ended.
     Result {
@@ -285,6 +298,9 @@ pub enum LogSaid {
         /// What was answered, when the call asked the owner.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<String>,
+        /// How its permission was decided, where the record says so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decided: Option<Decided>,
     },
     Notice {
         what: Noted,
@@ -300,6 +316,23 @@ pub enum LogSaid {
 pub enum Asks {
     Question,
     Approval,
+}
+
+/// How a call's permission was decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    pub allowed: bool,
+    pub by: DecidedBy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    Owner,
+    /// One the owner or the harness set, with nobody asked.
+    Rule,
+    /// Either of them: which is not known.
+    Unknown,
 }
 
 impl LogSaid {

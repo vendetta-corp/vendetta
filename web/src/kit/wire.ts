@@ -260,7 +260,7 @@ export interface SecretConfirm {
 	command?: boolean;
 }
 
-/** The agent that asks. */
+/** The agent that asks, or the computers that raised the card themselves. */
 export interface SecretRequester {
 	/** The agent's title. */
 	name: string;
@@ -272,6 +272,11 @@ export interface SecretRequester {
 	worker?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
+	/**
+	 * No agent asks: the computers whose own settings wait for the owner, one
+	 * card for all with the same change; empty for one that has no name.
+	 */
+	computers?: string[];
 }
 
 /** An item a read asks for, as its password manager describes it. */
@@ -359,8 +364,8 @@ export interface SecretCard {
 	 * Only while open: the settling edit drops it.
 	 */
 	command?: string;
-	/** When it expires undecided. */
-	expires_ms: number;
+	/** When it expires undecided; absent for one that waits until it is decided. */
+	expires_ms?: number;
 	/** The ways to allow, the first the default. */
 	choices: SecretChoice[];
 	/** Deny's button. */
@@ -558,7 +563,7 @@ export interface Origin {
 export interface Spoken {
 	/** The mark it is the note of; absent for the message's own text. */
 	mark?: number;
-	/** The recording, live only: `fetch` serves it until the plugin restarts. */
+	/** The recording, while the server keeps it. */
 	blob?: BlobRef;
 	/** What it said, once transcribed and sent. */
 	transcript?: string;
@@ -610,7 +615,8 @@ export interface Message {
 	said?: number[];
 	/**
 	 * The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
-	 * another, and what was said before that is not in it.
+	 * another, and what was said before that is not in it. It comes with the first of them, in a
+	 * whole `edit` where they come later than the message: a `progress` event never changes it.
 	 */
 	log_chat?: string;
 	/**
@@ -1706,6 +1712,11 @@ export interface ChatLine {
 	unread: number;
 	/** Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row. */
 	read_n: number;
+	/**
+	 * The place of the chat's newest row in `log_chat`, 0 while it has none: what "Mark as read"
+	 * from a list sends as `n`, also for a chat never opened on the device.
+	 */
+	newest_n: number;
 	/** The chat in the log all this is of, its `LogChat::id`. */
 	log_chat: string;
 }

@@ -1,7 +1,7 @@
 //! Tests for messages given to an agent: which row each is, and what becomes of one with none.
 
 use super::*;
-use crate::agents::message_log::{Sending, given};
+use crate::agents::message_log::{Sending, give_up, given};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -19,6 +19,7 @@ fn told(_: &Agent, _: &str) -> Option<Told> {
             .map(|id| (id, crate::agents::prompts::Delivery::Dropped))
             .collect(),
         rows,
+        dialog_ends: Vec::new(),
     })
 }
 
@@ -290,6 +291,16 @@ fn a_message_tried_again_and_again_is_one_row() {
         assert_eq!(all.len(), 1, "{all:?}");
         assert_eq!(all[0].2, State::Waiting);
     }
+    // Its sender can name the row before any of them, and is told it as it is given.
+    let mut send = sending();
+    assert!(send.row().is_none());
+    give_in(&mut send, &mut keeper, &agent, "words");
+    let row = send.row().unwrap();
+    assert_eq!(row.source, vendetta_protocol::given_source("held-1"));
+    assert_eq!(messages(&keeper)[0].1.as_ref(), Some(&row.source));
+    send.refused();
+    send.waits();
+    drop(send);
     tries.dedup();
     assert_eq!(tries.len(), 20, "each attempt has a fate of its own");
     // Typed there by the owner meanwhile: no try of ours.
@@ -304,6 +315,30 @@ fn a_message_tried_again_and_again_is_one_row() {
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!(all[1], read("row", 0, all[1].1.as_ref().unwrap()));
     assert!(keeper.given.is_empty());
+}
+
+/// A new agent's first message is tried once; one the harness may have got is not refused by that.
+#[test]
+fn a_message_given_up_is_refused_when_it_waits_and_only_then() {
+    let desk = Desk::new("log-given-up");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let mut send = Sending::of(Some("first".into()));
+    give_in(&mut send, &mut keeper, &agent, "words");
+    send.refused();
+    send.waits();
+    drop(send);
+    let mut sent = Sending::of(Some("gone".into()));
+    give_in(&mut sent, &mut keeper, &agent, "others");
+    drop(sent);
+    keeper.take_given().unwrap();
+    let states = |keeper: &Keeper| messages(keeper).iter().map(|row| row.2).collect::<Vec<_>>();
+    assert_eq!(states(&keeper), [State::Waiting, State::Given]);
+    give_up("first");
+    give_up("gone");
+    keeper.take_given().unwrap();
+    assert_eq!(states(&keeper), [State::Refused, State::Given]);
 }
 
 #[test]
@@ -435,4 +470,31 @@ fn a_new_conversation_is_looked_for_and_its_rows_stay_known_until_it_is_read() {
         desk.read(&mut keeper);
         assert_eq!(messages(&keeper), [read("row", 0, &id)], "{runs}");
     }
+}
+
+#[test]
+fn a_message_given_for_somebody_else_names_them_and_the_owner_s_nobody() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-given-senders");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    for origin in [
+        Origin::owner(),
+        Origin::of(OriginKind::Schedule, Some("daily".into())),
+    ] {
+        let mut send = Sending::default();
+        send.from(&origin);
+        give_in(&mut send, &mut keeper, &agent, "words");
+    }
+    let page = keeper
+        .log()
+        .page(&keeper.chats[&key()].id, None, 0)
+        .unwrap();
+    let senders: Vec<_> = page
+        .waiting
+        .iter()
+        .map(|row| row.sender.as_deref())
+        .collect();
+    assert_eq!(senders, [None, Some("schedule")]);
 }

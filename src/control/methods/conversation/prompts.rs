@@ -25,7 +25,10 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
         "request is 1 to 64 letters, digits, - or _"
     );
     let mut message = Sending::of(request);
-    let sent = send_or_enter(control, name, arguments, &mut message)?;
+    let mut sent = send_or_enter(control, name, arguments, &mut message)?;
+    if let Some(row) = message.row() {
+        sent["row"] = serde_json::to_value(row)?;
+    }
     let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
     if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
         message.waits();
@@ -109,6 +112,7 @@ fn enter_stopped(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
+    message.from(&origin);
     let Some((pane, agent, start)) = typed_target(control, &serde_json::json!({"id": args.id}))
     else {
         return Ok(None);
@@ -162,6 +166,7 @@ fn send_once(
     if !control.already_written() {
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
+    message.from(&origin);
     // An agent quitting a declared agent would only have it resumed,
     // and five quits read as a crash loop: only the owner stops one.
     // From every source but the owner's own clients, schedules included.

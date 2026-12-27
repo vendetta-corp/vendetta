@@ -183,6 +183,9 @@ pub struct ChatLine {
     pub unread: u32,
     /// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
     pub read_n: Rev,
+    /// The place of the chat's newest row in `log_chat`, 0 while it has none: what "Mark as read"
+    /// from a list sends as `n`, also for a chat never opened on the device.
+    pub newest_n: Rev,
     /// The chat in the log all this is of, its `LogChat::id`.
     pub log_chat: String,
 }

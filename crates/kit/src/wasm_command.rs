@@ -102,6 +102,14 @@ impl WebChatEngine {
         ))
     }
 
+    /// The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+    #[wasm_bindgen(js_name = waitingCards)]
+    pub fn waiting_cards(&self) -> Vec<String> {
+        let root = self.chat.state.messages.get("");
+        let waiting = crate::secret_card::waiting(root.map_or(&[], Vec::as_slice));
+        waiting.iter().map(|message| message.id.clone()).collect()
+    }
+
     /// A message's Markdown: its text, or a running turn's responses.
     #[wasm_bindgen(js_name = commandMarkdown)]
     pub fn command_markdown(&self, topic: Option<String>, id: &str) -> String {

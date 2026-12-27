@@ -826,6 +826,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func upsert(messages: [KitMessage])  -> KitReport
     
     /**
+     * The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+     */
+    func waitingCards()  -> [String]
+    
+    /**
      * Whether a send went to another server than `server` (`Message::went_elsewhere`).
      */
     func wentElsewhere(clientId: String, server: String?)  -> Bool
@@ -1409,6 +1414,16 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * The root chat's messages, by id, whose card a computer raised itself and waits for the owner.
+     */
+open func waitingCards() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_waiting_cards(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -21273,8 +21288,12 @@ public func FfiConverterTypeRunKind_lower(_ value: RunKind) -> RustBuffer {
  */
 public struct SecretCardWords {
     /**
+     * What `agent` is, before it: "Agent", or nothing for a computer's own card.
+     */
+    public var lead: String
+    /**
      * The agent's title quoted as its own words, so one titled "You"
-     * never reads as the owner.
+     * never reads as the owner; the computers that raised the card themselves.
      */
     public var agent: String
     /**
@@ -21333,8 +21352,11 @@ public struct SecretCardWords {
     // declare one manually.
     public init(
         /**
+         * What `agent` is, before it: "Agent", or nothing for a computer's own card.
+         */lead: String, 
+        /**
          * The agent's title quoted as its own words, so one titled "You"
-         * never reads as the owner.
+         * never reads as the owner; the computers that raised the card themselves.
          */agent: String, 
         /**
          * Between who asks and what.
@@ -21370,6 +21392,7 @@ public struct SecretCardWords {
         /**
          * How it ended, as the folded line says; none while open.
          */outcome: String?) {
+        self.lead = lead
         self.agent = agent
         self.verb = verb
         self.what = what
@@ -21398,6 +21421,9 @@ extension SecretCardWords: Sendable {}
 
 extension SecretCardWords: Equatable, Hashable {
     public static func ==(lhs: SecretCardWords, rhs: SecretCardWords) -> Bool {
+        if lhs.lead != rhs.lead {
+            return false
+        }
         if lhs.agent != rhs.agent {
             return false
         }
@@ -21456,6 +21482,7 @@ extension SecretCardWords: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(lead)
         hasher.combine(agent)
         hasher.combine(verb)
         hasher.combine(what)
@@ -21486,6 +21513,7 @@ public struct FfiConverterTypeSecretCardWords: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretCardWords {
         return
             try SecretCardWords(
+                lead: FfiConverterString.read(from: &buf), 
                 agent: FfiConverterString.read(from: &buf), 
                 verb: FfiConverterString.read(from: &buf), 
                 what: FfiConverterString.read(from: &buf), 
@@ -21508,6 +21536,7 @@ public struct FfiConverterTypeSecretCardWords: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: SecretCardWords, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.lead, into: &buf)
         FfiConverterString.write(value.agent, into: &buf)
         FfiConverterString.write(value.verb, into: &buf)
         FfiConverterString.write(value.what, into: &buf)
@@ -32108,10 +32137,10 @@ public func secretQuoted(text: String) -> String  {
     )
 })
 }
-public func secretTimeLeft(expiresMs: Int64, nowMs: Int64) -> String  {
+public func secretTimeLeft(expiresMs: Int64?, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_secret_time_left(
-        FfiConverterInt64.lower(expiresMs),
+        FfiConverterOptionInt64.lower(expiresMs),
         FfiConverterInt64.lower(nowMs),$0
     )
 })
@@ -33766,7 +33795,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_secret_quoted() != 2158) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_secret_time_left() != 7140) {
+    if (uniffi_vendetta_kit_checksum_func_secret_time_left() != 6230) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sharing_accessibility() != 37079) {
@@ -34211,6 +34240,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_waiting_cards() != 52943) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 61079) {
