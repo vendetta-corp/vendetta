@@ -109,7 +109,7 @@ impl agents::Handle for Control {
         running: &[Value],
         settled: bool,
     ) -> Result<std::result::Result<usize, &'static str>> {
-        let deleted = Control::stop_and_delete(self, conversation, running, settled)?;
+        let deleted = Control::stop_and_delete(self, conversation, running, settled, true)?;
         Ok(deleted.map(|(topics, _)| topics))
     }
 

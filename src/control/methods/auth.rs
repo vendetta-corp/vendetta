@@ -558,13 +558,15 @@ impl Control {
         plan: &vendetta_agents::agents::deletion::Deletion,
         unless_kept: bool,
     ) -> Result<()> {
-        ensure!(
-            !unless_kept && self.decides_for_owner()
-                || !vendetta_agents::agents::deletion::holds_kept(plan)?,
+        let owner = self.decides_for_owner();
+        if owner && !unless_kept || !vendetta_agents::agents::deletion::holds_kept(plan)? {
+            return Ok(());
+        }
+        ensure!(!owner, vendetta_agents::agents::deletion::NowKept);
+        bail!(
             "owner_only: {name}: the owner keeps this conversation; only they delete it, \
              from the chooser or the Vendetta app, Telegram, or Discord"
         );
-        Ok(())
     }
 
     pub(super) fn require_supervised(&self, name: &str) -> Result<()> {

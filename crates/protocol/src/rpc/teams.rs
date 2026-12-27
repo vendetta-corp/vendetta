@@ -403,6 +403,9 @@ pub struct DeleteAgent {
 
 request!(DeleteAgent = "delete_agent" => AgentDeleted);
 
+/// Why a manager is refused a declared agent.
+pub const DECLARED: &str = "Its project's vendetta.toml declares it; only the owner deletes it";
+
 /// What `delete_agent` did: deleted, or left alone and why.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentDeleted {
