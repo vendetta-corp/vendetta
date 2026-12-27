@@ -62,14 +62,20 @@ fn stage_agent_file(control: &mut Control, _name: &str, arguments: Value) -> Res
         control.require_owner("stage_agent_file")?;
     }
     let args: StageAgentFile = serde_json::from_value(arguments)?;
-    let (_, agent) = control.resolve_recent(&args.id)?;
-    control.still(&args.id)?;
-    let start = &control
-        .agents
-        .get(&args.id)
-        .context("Agent identity unavailable")?
-        .start;
-    let process = format!("{}:{start}", agent.pid);
+    let process = match control.archives.get(&args.id) {
+        // For a message that starts it again.
+        Some(entry) => format!("{}:{}", entry.pid, entry.process_start),
+        None => {
+            let (_, agent) = control.resolve_recent(&args.id)?;
+            control.still(&args.id)?;
+            let start = &control
+                .agents
+                .get(&args.id)
+                .context("Agent identity unavailable")?
+                .start;
+            format!("{}:{start}", agent.pid)
+        }
+    };
     let piece = STANDARD
         .decode(&args.data)
         .context("A piece that is not base64")?;

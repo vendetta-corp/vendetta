@@ -1519,6 +1519,12 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         control.require_owner_or_worker("create_agent")?;
     }
     let mut forwarded = args.clone();
+    if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
+        // It may be in use there: that computer makes one.
+        forwarded
+            .as_object_mut()
+            .map(|fields| fields.remove("chat"));
+    }
     // A manager's agent runs with its team's model and effort, as one it
     // starts here does: decided here, where the team is, and named there.
     if let Some(manager) = &manager {

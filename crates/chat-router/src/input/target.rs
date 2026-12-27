@@ -215,10 +215,21 @@ impl Router {
                 .marks
                 .as_ref()
                 .is_some_and(|pending| pending.heard.is_some());
+        let ended = initial.is_none()
+            && ordinary_prompt
+            && matches!(
+                self.state.topics[index].pending,
+                Some(Pending::Terminate { sequence, delete: false, .. }) if sequence < update.sequence
+            )
+            && {
+                let ended = self.ended_target(index, update);
+                self.input_preflight(update, ended)?.is_some()
+            };
         if matches!(
             self.state.topics[index].pending,
             Some(Pending::Terminate { sequence, .. }) if sequence != update.sequence
         ) && initial.is_none()
+            && !ended
         {
             // Held, a reset would go as a prompt.
             let ordinary = ordinary_prompt && !commands::new_command(text);
@@ -270,6 +281,7 @@ impl Router {
         // The owner's new /stop supersedes an uncertain interrupt, or interrupts
         // past a confirming off-thread send: both leave no prompt replayed.
         if (self.state.topics[index].pending.is_some()
+            && !ended
             && !(ordinary_prompt
                 && matches!(
                     self.state.topics[index].pending,

@@ -59,6 +59,13 @@ pub(super) struct InFlightSend {
     pub(super) dropped: bool,
 }
 
+impl InFlightSend {
+    /// Whether it was sent once its agent had ended or was being stopped: that drops nothing of it.
+    pub(super) fn after_stop(&self) -> bool {
+        self.again.as_ref().is_some_and(|prompt| prompt.ended)
+    }
+}
+
 /// The conversation an input goes to.
 pub(super) struct Target {
     root: bool,
