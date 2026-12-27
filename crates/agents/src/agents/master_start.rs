@@ -235,7 +235,12 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    pub(super) fn exited(&self) -> bool {
+    /// Whether `pid` is the very process that was started.
+    pub fn is_process(&self, pid: u32) -> bool {
+        self.pane_pid == pid && !self.exited()
+    }
+
+    pub fn exited(&self) -> bool {
         let Some((_, _, _, Some(boot))) = crate::agents::history::server_parts(&self.server) else {
             return false;
         };
