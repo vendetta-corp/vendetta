@@ -550,7 +550,7 @@ impl ChatView {
         let applied = self.model.apply(incoming);
         // Only what the chat on screen shows is built again.
         if if self.model.log.shown {
-            applied.log
+            applied.log_open
         } else {
             applied.open
         } {
@@ -560,6 +560,7 @@ impl ChatView {
         changed.open |= applied.open;
         changed.link |= applied.link;
         changed.log |= applied.log;
+        changed.log_open |= applied.log_open;
     }
 
     /// Sends what the model asked to and keeps the list and read markers up

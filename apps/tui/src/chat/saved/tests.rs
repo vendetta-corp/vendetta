@@ -16,6 +16,8 @@ struct Server {
     attic: Vec<Value>,
     /// The rows of `desk`'s chat `long`.
     rows: Vec<Value>,
+    /// The chats of `desk` told of as described anew.
+    changed: Vec<Value>,
     /// Every ask is refused with this.
     refuses: Option<&'static str>,
     asked: Vec<String>,
@@ -69,7 +71,8 @@ impl Server {
                     .iter()
                     .filter(|row| open && row["rev"].as_u64() > Some(since));
                 let new: Vec<_> = new.collect();
-                json!({"rows": new, "at": at(self.rows.len().max(1) as u64)})
+                let rev = self.rows.len().max(1) + self.changed.len();
+                json!({"rows": new, "chats": self.changed, "at": at(rev as u64)})
             }
             other => panic!("asked for {other}"),
         }
@@ -178,7 +181,8 @@ fn one_key_lists_every_chat_and_the_same_goes_back() {
         place("Fix the till") < place("Roof repair") && place("Roof repair") < place("Old plans")
     );
     // The kit's own words, and when an unreachable computer's chats are from.
-    place("attic offline · shop · as of");
+    place("as of yesterday");
+    place("attic offlin");
     press(&mut view, KeyCode::Char('A'));
     assert_eq!(screen(&mut view, 120, 30), before);
     // Nobody looks at it: what is new is not asked for.
@@ -255,8 +259,14 @@ fn new_messages_below_move_nothing_that_is_read() {
     server.serve(&mut view);
     let after = screen(&mut view, 120, 30);
     assert_eq!(read(&before), read(&after));
+    // The owner's own is not counted as new.
+    assert!(before.contains("↓ Newest") && after.contains("↓ Newest"));
+    server.rows.push(said(122, "words 122."));
+    told(&mut view);
+    server.serve(&mut view);
+    assert!(screen(&mut view, 120, 30).contains("↓ 1 new"));
     press(&mut view, KeyCode::End);
-    assert!(screen(&mut view, 120, 30).contains("words 121."));
+    assert!(screen(&mut view, 120, 30).contains("words 122."));
 }
 
 #[test]
@@ -270,6 +280,42 @@ fn the_chat_offline_says_as_of_when_it_is() {
         shown.contains("attic can't be reached. This is the chat as of yesterday"),
         "{shown}"
     );
+    // Where that takes two lines, and in the list, the time still shows.
+    let shown = screen(&mut view, 90, 30);
+    let now = vendetta_protocol::now_ms_i64();
+    // Answered this minute or the last.
+    let times = [0, 60_000].map(|ago| super::moment(now - DAY - ago, now));
+    let times = times.map(|moment| moment.rsplit(' ').next().unwrap().to_owned());
+    let told = |time: &String| shown.matches(time).count() >= 2;
+    assert!(times.iter().any(told), "{shown}");
+}
+
+#[test]
+fn a_change_in_another_chat_builds_nothing_of_the_open_one_again() {
+    let mut server = server();
+    let mut view = all(&mut server);
+    press(&mut view, KeyCode::Enter);
+    server.serve(&mut view);
+    // Followed from before the page: what that has already is told once more.
+    told(&mut view);
+    server.serve(&mut view);
+    screen(&mut view, 120, 30);
+    let built = view.generation;
+    server.desk[1]["title"] = json!("Newer plans");
+    server.desk[1]["ts"] = json!(9000);
+    server.changed = vec![server.desk[1].clone()];
+    told(&mut view);
+    server.serve(&mut view);
+    assert!(screen(&mut view, 120, 30).contains("Newer plans"));
+    assert_eq!(view.generation, built);
+}
+
+#[test]
+fn a_chat_opened_from_elsewhere_before_it_is_listed_does_not_wait_behind_all_chats() {
+    let mut server = server();
+    let mut view = all(&mut server);
+    assert!(!view.open_conversation("not listed yet"));
+    assert!(!view.model.log.shown && view.model.wanted.is_some());
 }
 
 #[test]

@@ -362,6 +362,8 @@ impl ChatView {
                 true
             }
             None => {
+                // It opens where chats do, once it is listed.
+                self.leave_saved();
                 self.model.want(self.names(key));
                 false
             }

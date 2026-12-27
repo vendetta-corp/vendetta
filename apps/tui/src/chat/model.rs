@@ -46,13 +46,15 @@ pub(crate) struct Changed {
     pub open: bool,
     /// The link's state or endpoint.
     pub link: bool,
-    /// All chats: its list, or what the chat open there shows.
+    /// All chats: its list.
     pub log: bool,
+    /// What the chat open there shows.
+    pub log_open: bool,
 }
 
 impl Changed {
     pub(crate) fn any(self) -> bool {
-        self.list || self.open || self.link || self.log
+        self.list || self.open || self.link || self.log || self.log_open
     }
 
     fn merge(&mut self, other: Changed) {
@@ -60,6 +62,7 @@ impl Changed {
         self.open |= other.open;
         self.link |= other.link;
         self.log |= other.log;
+        self.log_open |= other.log_open;
     }
 }
 

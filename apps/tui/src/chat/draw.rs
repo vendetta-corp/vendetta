@@ -772,9 +772,12 @@ impl ChatView {
         // Which transcript line each shown one is: none for a note.
         let mut origin: Vec<Option<usize>> = (start..end).map(Some).collect();
         let mut note_above = |shown: &mut Vec<Line>, line: Line<'static>| {
-            if shown.len() >= height && !shown.is_empty() {
-                shown.remove(0);
-                origin.remove(0);
+            // The transcript makes room, never another note.
+            if shown.len() >= height
+                && let Some(at) = origin.iter().position(Option::is_some)
+            {
+                shown.remove(at);
+                origin.remove(at);
             }
             shown.insert(0, line);
             origin.insert(0, None);

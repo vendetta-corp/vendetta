@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use vendetta_kit::log::LogBook;
 use vendetta_kit::log_says::List;
-use vendetta_kit::models::Message;
+use vendetta_kit::models::{Message, Sender};
 
 /// A chat of the log: its computer's worker, and its ID there.
 pub(crate) type Name = (String, String);
@@ -31,6 +31,8 @@ pub(crate) struct Log {
     pub open: Option<Name>,
     /// What the open chat draws, as last drawn.
     pub messages: Vec<Message>,
+    /// The newest message of the open chat when its end last showed.
+    pub end: Option<String>,
     /// Older messages of the open chat were asked for.
     pub older: bool,
     /// When what was refused is asked for again.
@@ -44,6 +46,20 @@ impl Log {
     pub(crate) fn key(&self) -> Option<String> {
         let (worker, chat) = self.open.as_ref()?;
         Some(format!("log:{worker}/{chat}"))
+    }
+
+    /// The open chat's title.
+    fn title(&self) -> Option<String> {
+        let (worker, chat) = self.open.as_ref()?;
+        self.book.chat(worker, chat)?.chat.title
+    }
+
+    /// The open chat's messages after its end last showed, but the owner's own.
+    pub(crate) fn unread(&self) -> usize {
+        let end = self.end.as_ref();
+        let read = end.and_then(|end| self.messages.iter().rposition(|m| m.id == *end));
+        let new = read.map_or(&[][..], |read| &self.messages[read + 1..]);
+        new.iter().filter(|m| m.from != Sender::Owner).count()
     }
 }
 
@@ -124,6 +140,7 @@ impl Model {
         if !self.log.book.waits_for(request) {
             return None;
         }
+        let title = self.log.title();
         let changed = match answer {
             Ok(value) => self.log.book.answered(request, &value.to_string()),
             Err(why) => self.log.book.failed(request, Some(why)),
@@ -143,7 +160,9 @@ impl Model {
             self.log_relist();
         }
         Some(Changed {
-            log: open || changed.list,
+            log: changed.list,
+            // It names its messages by its title.
+            log_open: open || self.log.title() != title,
             ..Changed::default()
         })
     }

@@ -105,6 +105,7 @@ impl ChatView {
             self.model.log.book.close(&worker, &chat);
         }
         self.model.log.messages.clear();
+        self.model.log.end = None;
         self.model.log.older = false;
         self.reset_reading();
     }
@@ -292,21 +293,20 @@ impl ChatView {
         self.flush();
     }
 
-    /// A notice's words, with the key that tries again.
-    fn notice(&self, notice: &LogNotice) -> Line<'static> {
+    /// A notice's words, with the key that tries again, in lines of `width`.
+    fn notice(&self, notice: &LogNotice, width: u16) -> Vec<Line<'static>> {
         let mut words = notice.untapped().to_owned();
         if notice.loading {
             words.push('…');
         }
-        if !notice.again {
-            return muted(words);
-        }
+        let color = if notice.again { YELLOW } else { MUTED };
+        let mut spans = vec![Span::styled(words, Style::default().fg(color))];
         let retry = self.keys.label(ChatAction::RetryHistory);
-        let retry = retry.map_or(String::new(), |key| format!("  {key} Retry"));
-        Line::from(vec![
-            Span::styled(words, Style::default().fg(YELLOW)),
-            Span::styled(retry, Style::default().fg(MUTED)),
-        ])
+        if let Some(key) = retry.filter(|_| notice.again) {
+            let retry = format!("  {key} Retry");
+            spans.push(Span::styled(retry, Style::default().fg(MUTED)));
+        }
+        super::markdown::wrap(&spans, width.into(), Vec::new(), Vec::new())
     }
 
     pub(super) fn draw_saved_list(
@@ -320,17 +320,17 @@ impl ChatView {
         let (above, instead) = (list.above.clone(), list.instead.clone());
         if let Some(instead) = instead {
             let hint = muted(instead.hint.clone().unwrap_or_default());
-            let lines = vec![self.notice(&instead), hint];
+            let mut lines = self.notice(&instead, area.width);
+            lines.push(hint);
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
             return;
         }
-        let above = above.map(|notice| self.notice(&notice));
-        let [said, area] = Layout::vertical([
-            Constraint::Length(above.iter().len() as u16),
-            Constraint::Min(1),
-        ])
-        .areas(area);
-        frame.render_widget(Paragraph::new(above.unwrap_or_default()), said);
+        let above = above.map(|notice| self.notice(&notice, area.width));
+        let above = above.unwrap_or_default();
+        let [said, area] =
+            Layout::vertical([Constraint::Length(above.len() as u16), Constraint::Min(1)])
+                .areas(area);
+        frame.render_widget(Paragraph::new(above), said);
         // Only what shows is laid out: there can be thousands.
         let log = &mut self.model.log;
         let rows = (usize::from(area.height) / LINES).max(1);
@@ -396,7 +396,8 @@ impl ChatView {
             ));
         }
         frame.render_widget(Paragraph::new(Line::from(title)), header);
-        let above = says.above.iter().map(|notice| self.notice(notice));
+        let above = says.above.iter();
+        let above = above.flat_map(|notice| self.notice(notice, body.width));
         let above = above.collect();
         let instead = says.instead.map(|notice| {
             let retry = notice.again.then(|| self.retry_label());
@@ -410,7 +411,12 @@ impl ChatView {
             true => "Loading earlier messages…",
             false => "PgUp for earlier messages",
         });
-        self.paint(frame, body, &key, instead, older, above, 0);
+        if self.model.ui(&key).view.scroll == 0 {
+            let end = self.model.log.messages.last().map(|m| m.id.clone());
+            self.model.log.end = end;
+        }
+        let new = self.model.log.unread();
+        self.paint(frame, body, &key, instead, older, above, new);
         self.draw_find_and_menu(frame, body);
         if let Some(opens) = live {
             let enter = self.keys.label(ChatAction::FocusComposer);
@@ -511,7 +517,8 @@ fn row(
     }
     let mut words = place(chat);
     if let Some(ts) = chat.as_of {
-        words = format!("{words} · as of {}", moment(ts, now));
+        // First, as a long name is cut at its end.
+        words = format!("as of {} · {words}", moment(ts, now));
     }
     let age = vendetta_kit::words::ago(chat.ts, now);
     list::chat_item(line, Some(2), Some(words), age, 0, width, true)
