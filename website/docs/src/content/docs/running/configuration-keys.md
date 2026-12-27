@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-26
 lead: false
 ---
 
