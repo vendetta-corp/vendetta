@@ -87,7 +87,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
             };
             let listed: rpc::LogChats = call(shared, &asked)?;
             serde_json::to_value(wire::LogChats {
-                chats: chats(shared, &worker, listed.chats),
+                chats: chats(&worker, listed.chats),
                 more: listed.more,
             })
         }
@@ -116,7 +116,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
                 behind: changes.behind,
                 anew: changes.anew,
                 rows: rows(shared, changes.rows),
-                chats: chats(shared, &worker, changes.chats),
+                chats: chats(&worker, changes.chats),
                 gone: changes.gone,
                 at: changes.at.map(place),
                 more: changes.more,
@@ -195,10 +195,11 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
     })
 }
 
-fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
-    let state = shared.hub.lock();
+fn chats(worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
+    let own = (!worker.is_empty()).then_some(worker);
     let chats = chats.into_iter().map(|chat| wire::LogChat {
-        topic: (chat.conversation.as_ref()).and_then(|key| state.log_topic(worker, key)),
+        fleet_key: (chat.conversation.as_ref())
+            .map(|key| vendetta_protocol::reference::place_hash(key, own)),
         id: chat.id,
         harness: chat.harness,
         project: chat.project,

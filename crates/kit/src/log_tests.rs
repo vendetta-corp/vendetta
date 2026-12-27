@@ -139,6 +139,8 @@ impl Log {
             id: id.into(),
             n: rows.filter_map(|row| row.n).max().unwrap_or(0),
             ts: self.chats[id].1,
+            // An ID here is its conversation's name and, in a log made anew, which log's it is.
+            fleet_key: id.split('#').next().map(str::to_owned),
             ..LogChat::default()
         }
     }
@@ -424,6 +426,56 @@ fn a_log_not_as_far_keeps_what_is_here_and_another_log_is_read_anew() {
     assert_eq!(app.book.rows(HERE, CHAT).len(), 4);
     app.settle(&mut other);
     app.shows(&other, 1);
+}
+
+/// The new log has a chat only once its transcript was read, under another ID.
+#[test]
+fn a_log_made_anew_lists_no_chat_twice() {
+    let names = [CHAT, "old", "older"];
+    // How many chats the new log has when the app hears of it, and one answer brings.
+    for (there, most) in [(0, 1000), (1, 1000), (1, 1), (2, 1), (3, 1), (3, 1000)] {
+        let mut log = Log::new(1);
+        log.say("old");
+        log.say("older");
+        let mut app = App::open(&mut log);
+        let mut new = Log::new(0);
+        (new.epoch, new.most) = ("new".into(), most);
+        let unread = names.map(|name| format!("{name}#new"));
+        unread[..there].iter().for_each(|id| new.say(id));
+        let mut unread = unread[there..].iter();
+        app.book.told(Some(HERE));
+        for _ in 0..30 {
+            for ask in app.book.asks() {
+                app.answer(&mut new, &ask);
+                let kept = app.book.kept().into_iter();
+                let kept: Vec<_> = kept.map(|kept| kept.chat.fleet_key).collect();
+                let named: BTreeSet<_> = kept.iter().collect();
+                assert_eq!(kept.len(), named.len(), "{there} {most}: {kept:?}");
+                if let Some(id) = unread.next() {
+                    new.say(id);
+                    app.book.told(Some(HERE));
+                }
+            }
+        }
+        assert!(app.settle(&mut new).is_empty());
+        let kept: BTreeSet<_> = app.kept().into_iter().collect();
+        assert_eq!(kept, new.chats.keys().cloned().collect());
+        assert!(app.book.rows(HERE, CHAT).is_empty());
+    }
+}
+
+/// A log restored from a copy made earlier has the same IDs, and fewer rows.
+#[test]
+fn a_log_set_back_shows_its_chats_as_they_are_there() {
+    let mut log = Log::new(1);
+    let mut back = log.clone();
+    log.say(CHAT);
+    let mut app = App::open(&mut log);
+    assert_eq!(app.book.kept()[0].chat.n, 2);
+    back.epoch = "back".into();
+    app.told(&mut back);
+    assert_eq!(app.book.kept()[0].chat.n, 1);
+    app.shows(&back, 1);
 }
 
 #[test]

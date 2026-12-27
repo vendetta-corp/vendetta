@@ -94,6 +94,16 @@ impl Computer {
         }
     }
 
+    /// Lists a chat. The one its conversation had here before is of a log that was lost: its rows
+    /// stay until the listing is through.
+    fn list(&mut self, chat: LogChat) {
+        if chat.fleet_key.is_some() {
+            let same = |known: &LogChat| known.fleet_key == chat.fleet_key && known.id != chat.id;
+            self.chats.retain(|_, known| !same(known));
+        }
+        self.chats.insert(chat.id.clone(), chat);
+    }
+
     /// A chat was deleted: whether it was listed here, and whether its rows were held.
     fn remove(&mut self, chat: &str) -> (bool, bool) {
         if let Some(listing) = &mut self.listing {
@@ -575,11 +585,11 @@ impl LogBook {
             if listing.gone.contains(&chat.id) {
                 continue;
             }
-            listing.named.insert(chat.id.clone());
-            // Changes may have told more of it already.
-            let known = computer.chats.get(&chat.id);
+            // Changes may have told more of it already; what was known before says nothing.
+            let told = !listing.named.insert(chat.id.clone());
+            let known = computer.chats.get(&chat.id).filter(|_| told);
             if known.is_none_or(|known| known.n <= chat.n) {
-                computer.chats.insert(chat.id.clone(), chat);
+                computer.list(chat);
             }
         }
         if !answer.more || listing.after.is_none() {
@@ -660,7 +670,7 @@ impl LogBook {
                 listing.gone.remove(&chat.id);
                 listing.named.insert(chat.id.clone());
             }
-            computer.chats.insert(chat.id.clone(), chat);
+            computer.list(chat);
         }
         for id in answer.gone {
             if computer.remove(&id).1 {
