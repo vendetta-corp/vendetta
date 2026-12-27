@@ -636,6 +636,10 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
             };
             entry["id"] = json!(alert_id(&id, own));
             entry["worker"] = json!(id);
+            // Set there for an agent of this worker's.
+            if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
+                entry["conversation_key"] = json!(own);
+            }
             added.push(entry);
         }
     }

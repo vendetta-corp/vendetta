@@ -7,13 +7,15 @@ use super::*;
 use crate::world::Agent;
 use vendetta_protocol::reach::of_agents;
 
-/// How a call says that its caller may not make it.
+/// How a call says that its caller may not make it, or that it did nothing: a
+/// running agent is not resumed, declared or not.
 const REFUSALS: &[&str] = &[
     "owner_only",
     "declared: ",
     "named_in_file",
     "is only available to",
     "for a sandbox",
+    "already running",
 ];
 /// What ends the agent it names, or starts another in its place.
 const ENDS: &[&str] = &["close_agent", "restart_agent", "kill_agent"];
@@ -282,7 +284,7 @@ fn an_agent_let_trust_a_project_does_so_where_both_workers_let_it() {
     ] {
         forge.git(&shop, args);
     }
-    b.0.start_agent(&shop, "agent");
+    let _agent = b.0.start_agent(&shop, "agent");
     let caller = a.0.start_agent(&a.0.dir, "caller");
     a.join(&coordinator, "a");
     b.join(&coordinator, "b");
