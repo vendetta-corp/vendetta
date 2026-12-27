@@ -1280,14 +1280,15 @@ fn a_contained_worker_hears_of_the_fleet_that_projects_changed_alone() {
                 (events.contains(&Event::Projects)).then_some(events)
             },
         )
+        .into_iter()
+        // The coordinator's own word that its registry changed comes any time.
+        .filter(|event| *event != Event::Workers)
+        .collect::<Vec<_>>()
     };
     let wrapped = vendetta_protocol::worker_key(&other.id, &inner).unwrap();
     let owners = heard(&link_a);
     assert!(owners.ends_with(&told(&wrapped)), "{owners:?}");
-    // The coordinator's own word that its registry changed aside.
-    let mut contained = heard(&link);
-    contained.retain(|event| *event != Event::Workers);
-    assert_eq!(contained, [Event::Projects]);
+    assert_eq!(heard(&link), [Event::Projects]);
 }
 
 /// Whatever a made host lists of project files, no other worker is offered
