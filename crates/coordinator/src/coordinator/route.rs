@@ -106,9 +106,12 @@ pub struct Router {
     registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
     /// When each contained worker told each manager last: `(worker, manager)`.
-    /// One asked again after a cut, under its request id, is told once.
-    updates: Mutex<HashMap<(String, String), VecDeque<(Instant, Option<String>)>>>,
+    updates: Mutex<HashMap<(String, String), VecDeque<Told>>>,
 }
+
+/// When a team update went, and its request id: asked again after a cut, it
+/// counts once.
+type Told = (Instant, Option<String>);
 
 /// The team updates one contained worker sends one manager in a minute. Its
 /// relay sends three at most, and idle notices and reminders beside them.
