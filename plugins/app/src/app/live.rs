@@ -739,7 +739,15 @@ mod tests {
                 "a call not all known",
                 wire::Approval {
                     partial: true,
-                    plan: false,
+                    ..call.clone()
+                },
+                0,
+            ),
+            (
+                "a plan",
+                wire::Approval {
+                    code: text("Ship"),
+                    plan: true,
                     ..call.clone()
                 },
                 0,

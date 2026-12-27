@@ -96,17 +96,18 @@ The owner's rules: change them only when asked; add new ones here.
 ## Questions, approvals, dialogs
 
 Only the owner answers. Agents, the Master, schedules, Telegram, and Discord never answer a
-permission dialog or other dialog, or close a panel.
+plan or other dialog, or close a panel.
 
 - AskUserQuestion: a note goes in `annotations[question].notes`, a multi-select's words after
   its picks; an answer it cannot take settles `invalid`, the question open. Cancelling needs a
-  confirmed native abort and tool settlement.
+  confirmed abort and tool settlement.
 - Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
   its id (`answer_agent_approval`, supervised plugins and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, within
-  2 minutes of its next whole response (an hour in all), in that turn or Vendetta's continuation
-  (`approvals.js`). Person-only and capped dialogs are the terminal's: told (`terminal`), never
-  answered. A second one moves the record (`approval_ms`), so it is read and alerts.
+  2 minutes of its next whole response (an hour in all), in that turn or its continuation
+  (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.
+- A plan (`plans.js`) is answered in its hook; a changed one has a new id; the mode is Claude's.
+  Person-only and capped dialogs are only told (`terminal`).
 - Never answer trust dialogs. Managed launches pre-accept trust for the git root (or
   directory) via `hasTrustDialogAccepted` under Claude's config lock and set
   `hasCompletedOnboarding` only where absent; on failure Claude asks. Installing never
@@ -114,8 +115,8 @@ permission dialog or other dialog, or close a panel.
 - A command unsettled while a dialog holds Claude's keys, or sent during one, settles
   `terminal` (`terminal_prompt`), never queued.
 - Dialogs the Mod did not raise (Claude's confirmations, MCP elicitations) are published as
-  `dialog`, reading `input`. The owner alone answers from a chat (`answer_agent_dialog`,
-  supervised plugins and the chooser) by keys: a digit, a one-field MCP form, else off the
+  `dialog`, reading `input`. The owner alone answers from a chat (`answer_agent_dialog`)
+  by keys: a digit, a one-field MCP form, else off the
   screen (`blocker.rs`). The worker types through its pinned-pane guard, only once the dialog
   has shown 150 ms; one still open after is the terminal's, never typed again. Esc only on
   the owner's tap, or unasked on a show-only view (`/mcp`, settings) when the owner's message

@@ -12,12 +12,14 @@ server, answers it:
 - Approved, Claude goes on by itself, in the mode it had before planning: a command still asks.
 - Answered in the terminal, the plan is told no more, and a late answer does nothing.
 
-A client the worker does not supervise, as an agent's `vendetta agent`, is refused.
+Another Claude agent of the worker's that answers the plan from its shell is refused, as is a
+process the worker does not supervise; the plan stays open.
 """
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -36,6 +38,7 @@ BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC PLAN PROMPT'
 TERMINAL_PROMPT = 'SYNTHETIC TERMINAL PROMPT'
+OTHER_PROMPT = 'SYNTHETIC OTHER AGENT PROMPT'
 DONE = 'SYNTHETIC PLAN DONE'
 WORDS = 'Make it smaller, please'
 FIRST = '# First plan\n\n1. One\n2. Two\n'
@@ -76,8 +79,8 @@ while True:
         continue
     asked = json.loads(request.read_text())
     request.unlink()
-    agent = next(a for a in call("list_agents")["result"]["agents"] if a["provider"] == "claude")
-    answer = call("answer_agent_approval", {"id": agent["id"], **asked})
+    agent = next(a for a in call("list_agents")["result"]["agents"] if a["process_key"] == asked["process_key"])
+    answer = call("answer_agent_approval", {**asked["answer"], "id": agent["id"]})
     (directory / "response.tmp").write_text(json.dumps(answer))
     (directory / "response.tmp").replace(directory / "response.json")
 '''
@@ -99,6 +102,8 @@ def reply(text, request):
         # Its path is told once planning began.
         return step(id, 'Write', {'file_path': plan_file(text), 'content': plan}) if f'toolu_owned_{id}' not in text else None
 
+    if OTHER_PROMPT in text:
+        return step('other', 'Bash', {'command': 'sh other.sh', 'description': 'Owned fixture script'}) or DONE
     if TERMINAL_PROMPT in text:
         return (step('enter_third', 'EnterPlanMode', {}) or write('write_third', THIRD)
                 or step('exit_third', 'ExitPlanMode', {}) or DONE)
@@ -156,12 +161,13 @@ def main():
              'claude', '--permission-mode', 'default')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'plan')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
+        keys = {}
         rpc = tmux_control.Worker(socket, env, config=worker_config)
         wait(lambda: (approver / 'ready').exists(), 'The supervised approver did not start')
 
-        def claude():
+        def claude(session='plan'):
             return next((agent for agent in rpc.call('list_agents')['agents']
-                         if agent['provider'] == 'claude'), None)
+                         if agent['provider'] == 'claude' and agent['process_key'] != keys.get('other' if session == 'plan' else 'plan')), None)
 
         def state(expected):
             agent = claude()
@@ -173,7 +179,7 @@ def main():
 
         def answer(id, allow, words=None):
             asked = {'approval_id': id, 'allow': allow, **({'words': words} if words else {})}
-            (approver / 'request.tmp').write_text(json.dumps(asked))
+            (approver / 'request.tmp').write_text(json.dumps({'process_key': keys['plan'], 'answer': asked}))
             (approver / 'request.tmp').replace(approver / 'request.json')
             response = wait(lambda: (approver / 'response.json').exists()
                             and json.loads((approver / 'response.json').read_text()),
@@ -195,12 +201,31 @@ def main():
             agent = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)
             assert rpc.call('send_message', {'id': agent['id'], 'text': prompt}).get('submitted') is True
 
+        keys['plan'] = wait(lambda: state('idle'), lambda: f'Claude is not idle: {claude()}\n{screen()}', timeout=60)['process_key']
         send(PROMPT)
         first = plan(FIRST)
         refused = owned_worker.call_without_terminal(
             env, 'answer_agent_approval', {'approval_id': first, 'allow': True},
             process_key=claude()['process_key']).get('error') or ''
         assert 'owner_only' in refused, refused
+        # Another agent of the worker's, whose shell needs no approval.
+        tmux('new-session', '-d', '-s', 'other', '-x', '160', '-y', '45', '-c', str(project),
+             'claude', '--permission-mode', 'default', '--allowedTools', 'Bash')
+        other = wait(lambda: (agent := claude('other')) and agent['state'] == 'idle' and agent,
+                     lambda: f"The other agent is not idle:\n{tmux('capture-pane', '-p', '-t', 'other')}", timeout=60)
+        keys['other'] = other['process_key']
+        tried = root / 'other.json'
+        asked = json.dumps({'approval_id': first, 'allow': True})
+        script = shlex.join([sys.executable, '-c', owned_worker._NO_TERMINAL, str(Path(owned_worker.__file__).parent),
+                             json.dumps(env), 'answer_agent_approval', asked, keys['plan']])
+        (project / 'other.sh').write_text(f'{script} > {shlex.quote(str(tried))}.tmp; mv {shlex.quote(str(tried))}.tmp {shlex.quote(str(tried))}\n')
+        assert rpc.call('send_message', {'id': other['id'], 'text': OTHER_PROMPT}).get('submitted') is True
+        wait(tried.exists, lambda: f"The other agent did not try:\n{tmux('capture-pane', '-p', '-t', 'other')}", timeout=60)
+        refused = json.loads(tried.read_text())
+        assert 'result' not in refused and 'owner_only' in refused['error'], refused
+        assert plan(FIRST) == first, 'Another agent touched the plan'
+        print('PASS another agent that answers the plan is refused')
+
         time.sleep(HOLD)
         assert plan(FIRST) == first, 'The same plan, held, got another id'
         assert answer(first, False, WORDS).get('answered') is True
