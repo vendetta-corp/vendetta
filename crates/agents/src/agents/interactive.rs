@@ -361,6 +361,14 @@ fn refusal(message: &'static str, why: Refusal) -> anyhow::Error {
     anyhow::Error::new(Rejected(message, why))
 }
 
+/// A bridge that has no handler for what it was asked.
+const UNSUPPORTED: &str = "Native interaction does not support this";
+
+fn refused_as_unsupported(error: &anyhow::Error) -> bool {
+    let rejected = error.downcast_ref::<Rejected>();
+    rejected.is_some_and(|rejected| rejected.0 == UNSUPPORTED)
+}
+
 /// Why a [`rejected`] error sent nothing.
 pub fn refusal_of(error: &anyhow::Error) -> Option<Refusal> {
     error.downcast_ref::<Rejected>().map(|rejected| rejected.1)
@@ -808,18 +816,17 @@ pub fn interrupt(agent: &Agent, start: &str, send_now: SendNow) -> Result<()> {
 }
 
 /// Ends what conversation `session_id` runs on its harness's shared server,
-/// asked of `client`, an agent of harness `provider` that shows it. One that
-/// has no such work, or no bridge, takes nothing.
+/// asked of `client`, an agent of harness `provider` that shows it: Ok once its
+/// bridge has, or says it has no such work.
 pub(super) fn end(provider: &str, client: &Process, session_id: &str) -> Result<()> {
-    let ended = directory()
-        .and_then(|directory| {
-            Client::of(provider, client.pid, &client.start, session_id, directory)
-        })
-        .map(|client| client.exchange(Operation::End));
-    match ended {
-        Ok(Err(error)) if !rejected(&error) => Err(error),
-        _ => Ok(()),
-    }
+    Client::of(
+        provider,
+        client.pid,
+        &client.start,
+        session_id,
+        directory()?,
+    )?
+    .end()
 }
 
 struct Client {
@@ -1005,6 +1012,18 @@ impl Client {
         ensure!(
             response.submitted == Some(true),
             "Native interrupt was not acknowledged"
+        );
+        Ok(())
+    }
+
+    fn end(&self) -> Result<()> {
+        let response = match self.exchange(Operation::End) {
+            Err(error) if refused_as_unsupported(&error) => return Ok(()),
+            response => response?.context("Native interaction cannot be reached")?,
+        };
+        ensure!(
+            response.submitted == Some(true),
+            "Native end was not acknowledged"
         );
         Ok(())
     }
@@ -1235,10 +1254,11 @@ impl Client {
             if response.rejected == Some(true)
                 && let Some(why) = why
             {
-                return Err(refusal(
-                    "Native interaction was rejected before submission",
-                    why,
-                ));
+                let message = match response.error.as_deref() {
+                    Some("unsupported") => UNSUPPORTED,
+                    _ => "Native interaction was rejected before submission",
+                };
+                return Err(refusal(message, why));
             }
             // Escape in its terminal: the harness takes nothing until someone types there.
             if response.rejected == Some(true) && response.error.as_deref() == Some("stopped") {

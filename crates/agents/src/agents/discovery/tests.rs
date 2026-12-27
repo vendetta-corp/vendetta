@@ -1444,9 +1444,10 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
     vendetta_layers_testing::serve();
     vendetta_base::serving();
     let dir = vendetta_layers_testing::tempdir().unwrap();
-    let mut agents =
-        [true, false, false, false].map(|server| shared_agent(dir.path(), "self-agent", server));
-    let [server, one, two, none] = agents.each_ref().map(std::process::Child::id);
+    let mut agents: Vec<_> = [true, false, false, false]
+        .map(|server| shared_agent(dir.path(), "self-agent", server))
+        .into();
+    let [server, one, two, none] = [0, 1, 2, 3].map(|at: usize| agents[at].id());
     let state = crate::agents::hooks::directory();
     fs::create_dir_all(&state).unwrap();
     let record = |pid: u32, session: &str, start: &str, updated_ms: i64| {
@@ -1458,8 +1459,10 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
         fs::write(&path, value.to_string()).unwrap();
         path
     };
-    let records = [
+    let mut records = vec![
         record(one, "ses_shown", &process_start(one), 1),
+        // The one it showed before, not removed yet.
+        record(two, "ses_left", &process_start(two), 1),
         record(two, "ses_shown", &process_start(two), 2),
         // A process gone whose pid is another's now.
         record(none, "ses_shown", "1", 3),
@@ -1486,6 +1489,7 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
         .map(|client| client.pid)
         .collect();
     assert_eq!(showing, [two, one], "the newest first");
+    assert_eq!(shared::showing(SELF_SHOWN, "ses_left"), []);
     assert!(!conversation_unknown(SELF_SHOWN, one));
     let mut tool = idler(dir.path(), None)
         .env(vendetta_layers_testing::SHARED_SESSION, "ses_shown")
@@ -1494,6 +1498,16 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
     environment(&tool);
     let above = above_server(server, "self-agent", &[tool.id()]);
     assert_eq!(above, Some(two));
+    tool.kill().unwrap();
+    tool.wait().unwrap();
+    // An empty name is no conversation's, not that of one that shows none.
+    records.push(record(none, "", &process_start(none), 4));
+    let mut tool = idler(dir.path(), None)
+        .env(vendetta_layers_testing::SHARED_SESSION, "")
+        .spawn()
+        .unwrap();
+    environment(&tool);
+    assert_eq!(above_server(server, "self-agent", &[tool.id()]), Some(1));
     tool.kill().unwrap();
     tool.wait().unwrap();
     let runs = still_shows(SELF_SHOWN, one, &Screens, "ses_shown");
@@ -1506,9 +1520,17 @@ fn terminals_that_record_what_they_show_are_never_asked_about() {
     let (first, second, third) = (process(one), process(two), process(none));
     let ended = stopping::begin("one", SELF_SHOWN, &first, &Screens);
     assert_eq!(ended, Some(Ended::ShownElsewhere));
+    // One just opened has yet to say what it shows: it may be this.
+    agents.push(shared_agent(dir.path(), "self-agent", false));
+    let fresh = process(agents[4].id());
+    let ended = stopping::begin("two", SELF_SHOWN, &second, &Screens);
+    assert_eq!(ended, Some(Ended::ShownElsewhere));
+    let ended = stopping::begin("fresh", SELF_SHOWN, &fresh, &Screens);
+    assert_eq!(ended, Some(Ended::Unknown), "it never said what it shows");
+    // The last one, with no bridge to ask: what it ran may go on.
     let left = [("two", SELF_SHOWN, &second), ("none", SELF_SHOWN, &third)];
     let ended = stopping::begin_all(&left, &Screens);
-    assert_eq!(ended, [Some(Ended::Yes), None]);
+    assert_eq!(ended, [Some(Ended::Refused), None]);
     assert_eq!(SELF_ASKED.load(Ordering::SeqCst), 0);
     for path in records {
         fs::remove_file(path).unwrap();

@@ -248,9 +248,9 @@ pub(super) fn sessions_of(
         .collect()
 }
 
-/// The conversation that running agent `client` last recorded it shows; none
-/// while it shows none.
-pub(super) fn shown_by(client: &Process) -> Option<String> {
+/// The conversation that running agent `client` of harness `provider` last
+/// recorded it shows, empty while it shows none; None with no record yet.
+pub(super) fn shown_by(provider: &str, client: &Process) -> Option<String> {
     let own = format!("{}-", client.pid);
     let named = |path: &std::path::Path| {
         path.file_name()
@@ -260,10 +260,14 @@ pub(super) fn shown_by(client: &Process) -> Option<String> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(path, _)| parsed(&path))
-        .filter(|hook| hook.pid == client.pid && hook.process_start == client.start)
+        .filter(|hook| {
+            !hook.shared
+                && hook.provider == provider
+                && hook.pid == client.pid
+                && hook.process_start == client.start
+        })
         .max_by_key(|hook| hook.updated_ms)
         .map(|hook| hook.session_id)
-        .filter(|session| !session.is_empty())
 }
 
 /// The record at `path`, parsed again only once the file is rewritten: by

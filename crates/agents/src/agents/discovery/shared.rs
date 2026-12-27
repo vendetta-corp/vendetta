@@ -352,6 +352,8 @@ pub fn above_server(pid: u32, name: &str, below: &[u32]) -> Option<u32> {
             .and_then(|id| std::str::from_utf8(id).ok())
             .map(str::to_owned)
     });
+    // An empty one names no conversation.
+    let session = session.filter(|session| !session.is_empty());
     let client = session.and_then(|session| {
         let showing = showing(harness.id().as_str(), &session);
         showing.first().map(|client| client.pid)
@@ -362,7 +364,8 @@ pub fn above_server(pid: u32, name: &str, below: &[u32]) -> Option<u32> {
 /// The live clients that show conversation `session_id` of harness `id`,
 /// listed or not (one in another tmux server is not): those its harness last
 /// named, then those not asked about yet whose own hooks recorded it, the
-/// newest first.
+/// newest first. One that records what it shows shows its newest record's
+/// alone, whatever it left of the one before.
 pub(super) fn showing(id: &str, session_id: &str) -> Vec<Process> {
     let shows = |(_, shown): &(Title, Option<Shown>)| {
         shown
@@ -378,6 +381,7 @@ pub(super) fn showing(id: &str, session_id: &str) -> Vec<Process> {
             .collect()
     });
     showing.sort();
+    let recorded = recorded(id);
     let mut records = hooks::of_conversation(session_id);
     records.sort_by_key(|hook| std::cmp::Reverse(hook.updated_ms));
     for hook in records {
@@ -385,7 +389,11 @@ pub(super) fn showing(id: &str, session_id: &str) -> Vec<Process> {
             pid: hook.pid,
             start: hook.process_start.clone(),
         };
-        if hook.provider == id && !showing.contains(&client) && tie(id, &client) == Tie::Unasked {
+        if hook.provider == id
+            && !showing.contains(&client)
+            && tie(id, &client) == Tie::Unasked
+            && (!recorded || hooks::shown_by(id, &client).as_deref() == Some(session_id))
+        {
             showing.push(client);
         }
     }
@@ -562,11 +570,47 @@ impl Ended {
     }
 }
 
+/// The terminals of harness `id` that started too lately to have recorded what
+/// they show, and whether a server of it runs.
+fn unrecorded(id: &str) -> (Vec<Process>, bool) {
+    let (mut starting, mut servers) = (Vec::new(), Vec::new());
+    for (pid, (_, name)) in vendetta_protocol_rt::process::table() {
+        if detect::named(&name).is_none_or(|harness| harness.id().as_str() != id) {
+            continue;
+        }
+        let Some(command_line) = vendetta_protocol_rt::process::command_line(pid) else {
+            continue;
+        };
+        if detect::shared_server(&name, &command_line).is_some() {
+            servers.push(pid);
+        } else if detect::harness(&name, &command_line).is_some() {
+            let one = running(pid);
+            if young(&one) && hooks::shown_by(id, &one).is_none() {
+                starting.push(one);
+            }
+        }
+    }
+    // What a server runs is no terminal.
+    starting.retain(|one| {
+        let above = super::lineage(one.pid);
+        !servers.iter().any(|server| above.contains(server))
+    });
+    (starting, !servers.is_empty())
+}
+
 /// Ends what the conversation that `client` records it shows runs in its
 /// harness's shared server, asked of its own bridge; None with no conversation.
+/// A terminal that has yet to say what it shows may show the same.
 fn end_recorded(id: &str, client: &Process) -> Option<Ended> {
-    let session_id = hooks::shown_by(client)?;
-    if stopping::goes_on(client, &showing(id, &session_id)) {
+    let (starting, served) = unrecorded(id);
+    let Some(session_id) = hooks::shown_by(id, client) else {
+        return served.then_some(Ended::Unknown);
+    };
+    if session_id.is_empty() {
+        return None;
+    }
+    let others = [showing(id, &session_id), starting].concat();
+    if stopping::goes_on(client, &others) {
         return Some(Ended::ShownElsewhere);
     }
     Some(match interactive::end(id, client, &session_id) {
@@ -586,13 +630,34 @@ pub(crate) fn end_conversations(
     closing: &[(&str, &Process)],
     looks: &(impl Looks + Sync + ?Sized),
 ) -> Vec<Option<Ended>> {
+    std::thread::scope(|scope| {
+        let own: Vec<_> = closing
+            .iter()
+            .map(|&(id, client)| {
+                let end = move || end_recorded(id, client);
+                recorded(id).then(|| vendetta_instance::scoped(scope, end))
+            })
+            .collect();
+        let asked = end_asked(closing, looks);
+        own.into_iter()
+            .zip(asked)
+            .map(|(own, asked)| match own {
+                Some(end) => end.join().unwrap_or(Some(Ended::Refused)),
+                None => asked,
+            })
+            .collect()
+    })
+}
+
+/// [`end_conversations`] of the agents whose harness says what each shows;
+/// None for every other.
+fn end_asked(
+    closing: &[(&str, &Process)],
+    looks: &(impl Looks + Sync + ?Sized),
+) -> Vec<Option<Ended>> {
     let mut servers: BTreeMap<(&str, Process), Vec<usize>> = BTreeMap::new();
     let mut ended: Vec<Option<Ended>> = Vec::new();
     for (at, (id, client)) in closing.iter().enumerate() {
-        if recorded(id) {
-            ended.push(end_recorded(id, client));
-            continue;
-        }
         ended.push(match shares(id).then(|| tie(id, client)) {
             None | Some(Tie::Own) => None,
             Some(Tie::Unasked) => known(|known| known.of(id).next().map(|_| Ended::Unknown)),

@@ -1076,3 +1076,33 @@ fn an_agent_that_shows_no_conversation_is_asked_only_when_it_says_so() {
     assert_eq!(client("plugin").unwrap().identity.session_id, "");
     assert!(client("process").is_err());
 }
+
+/// What an agent runs has ended only once its bridge says so, or that it has
+/// none: one that shows another conversation by now, cannot be asked, or fails
+/// has ended nothing.
+#[test]
+fn work_has_ended_only_once_the_bridge_says_so() {
+    vendetta_layers_testing::serve();
+    let answered = |submitted: Option<bool>, error: Option<&str>| {
+        let fixture = Fixture::new();
+        let mut response = fixture.response(None, submitted);
+        if let Some(error) = error {
+            response["ok"] = json!(false);
+            response["error"] = json!(error);
+            response["rejected"] = json!(error != "internal");
+        }
+        let server = fixture.serve(vec![response]);
+        let ended = fixture.client.end().is_ok();
+        assert_eq!(server.join().unwrap()[0]["op"], "end");
+        ended
+    };
+    assert!(answered(Some(true), None));
+    assert!(answered(None, Some("unsupported")));
+    assert!(!answered(None, None));
+    for error in ["stale_identity", "unavailable", "busy", "internal"] {
+        assert!(!answered(None, Some(error)), "{error}");
+    }
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.client.socket_path()).unwrap();
+    assert!(fixture.client.end().is_err(), "no bridge");
+}

@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -504,7 +504,9 @@ is answered with `look` and asked about again with its `screen`: its cells and, 
 shows, its cursor. One not known
 for certain is answered with none, shown with none, and typed nothing. With
 `recorded` in `shared_server` the worker never asks: each terminal's own integration records
-the conversation it shows, with an empty `session_id` for none, and answers its bridge's
+the conversation it shows, with an empty `session_id` for none, and removes its record of
+the one before (until then the newest counts). It writes no journal: the worker keeps that
+from the records. It also answers its bridge's
 `end`, sent before the last terminal that shows a conversation is stopped, by ending what
 that conversation runs on the server. An agent that
 started too lately to tell whether it is a client goes in `starting`: until it tells, a
