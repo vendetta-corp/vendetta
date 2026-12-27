@@ -621,6 +621,7 @@ fn kept(command: bool) -> inbox::Kept {
         schedule: None,
         naming: None,
         to: None,
+        given_ms: None,
     }
 }
 
@@ -961,4 +962,176 @@ fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
     keeper.follow_given().unwrap();
     assert_eq!(state("lost").0, State::MayHaveArrived);
     assert_eq!(state("waits").0, State::Waiting);
+}
+
+/// Going back and forward, and just after an update, Claude still runs the older Mod.
+#[test]
+fn a_saved_message_goes_to_no_bridge_that_would_run_it_twice() {
+    use crate::agents::interactive::{Inspection, runs_once};
+    let desk = Desk::new("log-inbox-older-mod");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let taken = inbox::accept(&agent, "one", "words", &kept(false)).unwrap();
+    let mut bridge = json!({"question": null, "images_supported": false});
+    let older: Inspection = serde_json::from_value(bridge.clone()).unwrap();
+    bridge["keeps_ids"] = json!(true);
+    let now: Inspection = serde_json::from_value(bridge).unwrap();
+    for again in [false, true] {
+        let saved = Sending::kept(taken.clone(), again);
+        assert!(!runs_once(&saved, &older));
+        assert!(runs_once(&saved, &now));
+    }
+    // Any other is given once, whoever takes it.
+    assert!(runs_once(&Sending::of(Some("two".into())), &older));
+}
+
+/// An older worker knows no inbox: what the agent then reads it writes as a row of its own.
+#[test]
+fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have_arrived() {
+    let desk = Desk::new("log-inbox-back");
+    let _entered = desk.instance.enter();
+    for runs in [true, false] {
+        let name = |request: &str| format!("{request}-{runs}");
+        let mut keeper = desk.giving();
+        let (agent, start) = agent(runs);
+        for request in ["read", "unseen"] {
+            let words = name(request);
+            let taken = inbox::accept(&agent, &words, &words, &kept(false)).unwrap();
+            Sending::kept(taken, false)
+                .give(&agent, &start, "")
+                .unwrap();
+        }
+        keeper.take_given().unwrap();
+        // The older one reads without a tie.
+        keeper.given.clear();
+        let row = format!("row-{runs}");
+        desk.write(&[desk.prompt(&row, &name("read"), false)]);
+        desk.read(&mut keeper);
+        let own = (Some((row.clone(), 0)), None, State::Read);
+        assert!(messages(&keeper).contains(&own));
+        assert_eq!(state(&name("read")).0, State::Given);
+        drop(keeper);
+
+        let mut keeper = desk.giving();
+        if runs {
+            // Its Mod can't say what became of either.
+            let was_read = |request: &str| {
+                let message = inbox::find(&name(request)).unwrap().unwrap();
+                message.was_read().unwrap()
+            };
+            assert!(was_read("read"));
+            assert!(!was_read("read"));
+            assert!(!was_read("unseen"));
+            assert_eq!(state(&name("unseen")).0, State::Given);
+        } else {
+            keeper.targets = desk.targets_of(false);
+            desk.read(&mut keeper);
+            keeper.follow_given().unwrap();
+            assert_eq!(state(&name("unseen")).0, State::MayHaveArrived);
+        }
+        assert_eq!(state(&name("read")).0, State::Read);
+        assert!(messages(&keeper).contains(&read(&row, 0, &name("read"))));
+        keeper.given.clear();
+    }
+}
+
+/// The bridge names the record, whatever its words: also of several that went as one.
+#[test]
+fn what_an_older_worker_wrote_is_the_message_its_bridge_names() {
+    let desk = Desk::new("log-inbox-named");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let ids = ["alone", "first", "second"].map(|request| {
+        let taken = inbox::accept(&agent, request, request, &kept(false)).unwrap();
+        let mut send = Sending::kept(taken, false);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    });
+    keeper.take_given().unwrap();
+    // The older one reads without a tie. The same words were typed too.
+    keeper.given.clear();
+    desk.write(&[
+        desk.prompt("typed", "alone", false),
+        desk.prompt("row", "alone", true),
+        desk.prompt("both", "first\n\nsecond", true),
+    ]);
+    desk.read(&mut keeper);
+    drop(keeper);
+
+    let mut keeper = desk.giving();
+    let [alone, first, second] = &ids;
+    tell(
+        &[(alone, "row", 0), (first, "both", 0), (second, "both", 1)],
+        &[],
+    );
+    keeper.follow_given().unwrap();
+    let all = messages(&keeper);
+    assert!(all.contains(&(Some(("typed".into(), 0)), None, State::Read)));
+    assert!(all.contains(&read("row", 0, "alone")));
+    assert!(all.contains(&read("both", 0, "first")));
+    assert!(all.contains(&read("both", 1, "second")));
+    assert_eq!(inbox::find("first").unwrap().unwrap().text, "first");
+    assert!(keeper.given.is_empty());
+}
+
+/// Returns once the clock says a later millisecond.
+fn next_ms() {
+    let now = || chrono::Utc::now().timestamp_millis();
+    let last = now();
+    while now() <= last {
+        std::hint::spin_loop();
+    }
+}
+
+/// The owner typed the words of a message that still waited: that is no word of the message.
+#[test]
+fn words_typed_before_a_saved_message_was_given_are_not_it() {
+    let desk = Desk::new("log-inbox-typed");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let given_ms = |request: &str| inbox::find(request).unwrap().unwrap().kept.given_ms;
+    let give = |request: &str, runs: bool, again: bool| {
+        let message = inbox::find(request).unwrap().unwrap();
+        let (agent, start) = agent(runs);
+        let mut send = Sending::kept(message, again);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    };
+    let sent = [("runs", true), ("ended", false)];
+    for (request, runs) in sent {
+        inbox::accept(&agent(runs).0, request, request, &kept(false)).unwrap();
+        assert!(inbox::waits(request));
+        // A record is of a later moment than the message, and of an earlier one than its give.
+        next_ms();
+        desk.write(&[desk.prompt(&format!("typed-{request}"), request, false)]);
+        next_ms();
+    }
+    desk.read(&mut keeper);
+    for (request, runs) in sent {
+        let id = give(request, runs, false);
+        assert!(!inbox::waits(request));
+        let first = given_ms(request).unwrap();
+        next_ms();
+        // Asked for again it is the same give; given anew it is another.
+        assert_eq!(give(request, runs, true), id);
+        assert_eq!(given_ms(request), Some(first));
+        let message = inbox::find(request).unwrap().unwrap();
+        assert!(!message.was_read().unwrap());
+        assert_eq!(state(request).0, State::Given);
+    }
+    drop(keeper);
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    desk.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert_eq!(state("ended").0, State::MayHaveArrived);
+    for (request, _) in sent {
+        let typed = (Some((format!("typed-{request}"), 0)), None, State::Read);
+        assert!(messages(&keeper).contains(&typed));
+    }
+    let first = given_ms("runs").unwrap();
+    let message = inbox::find("runs").unwrap().unwrap();
+    assert!(message.wait(InputBlockReason::Busy).unwrap());
+    give("runs", true, false);
+    assert!(given_ms("runs").unwrap() > first);
 }

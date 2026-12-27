@@ -56,6 +56,7 @@ fn host() -> Host {
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            keeps_ids: false,
             question: None,
             todos: None,
             todos_supported: false,
@@ -492,6 +493,23 @@ fn unknown_state_and_idle_guard_fail_closed() {
     };
     assert!(host.operation(request, &mut host.response()).is_err());
     assert!(host.pending.is_none());
+}
+#[test]
+fn only_a_mod_that_says_so_keeps_the_ids_it_was_given() {
+    let mut host = host();
+    let mut seq = 1;
+    for (said, keeps) in [("", false), (r#","keeps_ids":true"#, true), ("", false)] {
+        seq += 1;
+        let state = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true{said}}}"#
+        );
+        host.control("/state", state.as_bytes()).unwrap();
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        assert_eq!(response["keeps_ids"], keeps);
+    }
 }
 #[test]
 fn a_message_is_typed_only_into_an_idle_session() {

@@ -454,6 +454,7 @@ test('root API-error completion restores idle and permits the next remote prompt
     assert.equal(await harness.invoke('turn.complete', { turnId: 'failed-turn', reason: 'error', isAborted: false }, async () => completed), completed);
     assert.equal(harness.states.at(-1).state, 'idle');
     assert.equal(harness.states.at(-1).can_submit, true);
+    assert.equal(harness.states.at(-1).keeps_ids, true);
     let received;
     harness.$.prompt.submit = async args => { received = args; return { text: args.text }; };
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'try again', require_idle: true });
