@@ -71,7 +71,7 @@ pub(super) enum Told {
 
 const KEPT: &str = "It is kept; stop keeping it first";
 const LEADS: &str = "It manages a team that still has members; delete or release them first";
-const UNLISTED: &str = "It still runs, though Vendetta can't see it now; try again in a moment";
+const UNLISTED: &str = "It still runs where Vendetta can't see it; end it there, then delete it";
 const KEPT_MEANWHILE: &str = "It was stopped, but its chat stays: it was kept meanwhile";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
