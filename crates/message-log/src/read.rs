@@ -5,7 +5,6 @@ use rusqlite::{Connection, OptionalExtension, Params};
 use std::{
     fs,
     io::{self, Read as _, Seek as _, SeekFrom},
-    ops::RangeInclusive,
 };
 
 const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title, created_ms, \
@@ -142,14 +141,17 @@ impl Log {
         )
     }
 
-    /// The messages of `chat` said within `at_ms`.
-    pub fn messages(&self, chat: &str, at_ms: RangeInclusive<i64>) -> Result<Vec<Row>> {
-        rows(
+    /// The messages of `chat` with the words `text`, whatever space is around them, said by
+    /// `until_ms`.
+    pub fn messages(&self, chat: &str, text: &str, until_ms: i64) -> Result<Vec<Row>> {
+        let mut found = rows(
             &self.db,
-            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms BETWEEN ?2 AND ?3
-                 ORDER BY row.key",
-            (chat_no(&self.db, chat)?, at_ms.start(), at_ms.end()),
-        )
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms <= ?2
+                 AND instr(row.text, ?3) > 0 ORDER BY row.key",
+            (chat_no(&self.db, chat)?, until_ms, text.trim()),
+        )?;
+        found.retain(|row| row.text.trim() == text.trim());
+        Ok(found)
     }
 
     /// How many rows of `chat` should have words and have none: messages and answers with neither
