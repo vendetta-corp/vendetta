@@ -17,6 +17,10 @@ makes it, and the worker or the app plugin is killed meanwhile. The app goes on 
 answered, and each of their messages goes once. One a killed call left goes once too, or ends as
 not sent. None waits for ever, and none that is told as not sent reached a Claude.
 
+Then some of those chats are closed, and a message goes to each, from the app or by a call, while its
+Claude stops or after, the worker or the app plugin killed again. Each starts its Claude, which reads
+it once. A chat whose message was sent before it was closed stays closed.
+
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
 import collections
@@ -49,6 +53,7 @@ BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
 DAY = 24 * 60 * 60
 CHATS = 12
+CLOSED = 6
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
@@ -448,6 +453,31 @@ def main():
             except (OSError, sqlite3.DatabaseError):
                 return None
 
+        def connected():
+            with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
+                client = Client(port)
+                client.send({'type': 'hello', 'token': token})
+                return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+
+        def kill_one(app):
+            if app:
+                for pid in app_plugins():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            else:
+                workers[-1][1].send_signal(signal.SIGKILL)
+                workers[-1][1].wait()
+                start_worker()
+
+        def read_by_claude():
+            taken = collections.Counter()
+            for file in transcripts():
+                for line in file.read_text().splitlines():
+                    record = json.loads(line)
+                    if record.get('type') == 'user':
+                        taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
+            return taken
+
         def new_chats():
             made, chats, unmade, ends = {}, set(), set(), collections.Counter()
             base = {'provider': 'claude', 'cwd': str(project), 'project': 'new'}
@@ -456,12 +486,6 @@ def main():
                 with contextlib.suppress(Exception):
                     control = owned_worker.Control(env, 'claude-saved-create')
                     control.call('create_agent', {**base, 'prompt': f'SAVEDMSG {number}'}, timeout=60)
-
-            def connected():
-                with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
-                    client = Client(port)
-                    client.send({'type': 'hello', 'token': token})
-                    return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
 
             def create(number):
                 # As a phone: the same request again after a lost link, which makes no second chat.
@@ -488,14 +512,7 @@ def main():
                     threading.Thread(target=call, args=(number,), daemon=True).start()
                 made[number] = by_app
                 time.sleep(chance.uniform(0, 2.5))  # sleep-ok: anywhere from the row to the message taken
-                if by_app and chance.random() < .5:
-                    for pid in app_plugins():
-                        with contextlib.suppress(ProcessLookupError):
-                            os.kill(pid, signal.SIGKILL)
-                else:
-                    workers[-1][1].send_signal(signal.SIGKILL)
-                    workers[-1][1].wait()
-                    start_worker()
+                kill_one(by_app and chance.random() < .5)
 
             def over():
                 rows = firsts()
@@ -506,12 +523,7 @@ def main():
                     return None
                 return rows if all(number in stand for number in made if made[number] and number not in unmade) else None
             rows = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
-            taken = collections.Counter()
-            for file in transcripts():
-                for line in file.read_text().splitlines():
-                    record = json.loads(line)
-                    if record.get('type') == 'user':
-                        taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
+            taken = read_by_claude()
             assert len({number for number, _, _ in rows}) == len(rows), rows
             for number, state, why in rows:
                 if number in unmade:
@@ -525,6 +537,82 @@ def main():
             assert not missing, (missing, rows)
             assert len(unmade) <= len(made) / 4, (unmade, made)
             print(f'PASS {len(made) - len(unmade)} new chats: first messages {dict(ends)}, none twice, none left waiting')
+
+        def stopped_chats():
+            def claudes():
+                with contextlib.suppress(Exception):
+                    control = owned_worker.Control(env, 'claude-saved-stopped')
+                    with contextlib.closing(control.socket):
+                        return {agent['conversation_key']: agent for agent in control.call('list_agents')['agents']
+                                if agent['provider'] == 'claude' and agent.get('saves_messages')}
+
+            def ask(key, method, args):
+                """Asks the worker about the chat `key`, by its agent's handle or that of the past one."""
+                control = owned_worker.Control(env, 'claude-saved-stopped')
+                with contextlib.closing(control.socket):
+                    listed = [*control.call('list_agents')['agents'],
+                              *control.call('list_history', {'conversation_key': key})['entries']]
+                    entry = next(entry for entry in listed if entry['conversation_key'] == key)
+                    return control.call(method, {'id': entry['id'], **args}, timeout=60)
+
+            def say(key, request, text):
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    with contextlib.suppress(Exception):
+                        if ask(key, 'send_message', {'text': text, 'request': request}).get('submitted'):
+                            return
+                    time.sleep(.3)
+
+            def close(key):
+                with contextlib.suppress(Exception):
+                    ask(key, 'close_agent', {})
+
+            chosen = sorted(wait(lambda: len(claudes() or ()) >= CLOSED and claudes(), lambda: f'{claudes()}'))[:CLOSED]
+            _, snapshot = wait(connected, lambda: 'The app did not come back')
+            topics = {topic['conversation']: topic['id'] for topic in snapshot['topics'] if topic.get('conversation')}
+            sent, devices, shut = {}, [], []
+            try:
+                for number, key in enumerate(chosen, 9500):
+                    text, request = f'SAVEDMSG {number}', str(uuid.uuid4())
+                    sent[request] = number
+                    if number % 3 == 2:
+                        say(key, request, text)
+                        assert ask(key, 'close_agent', {})['terminated'], key
+                        shut.append(key)
+                    else:
+                        threading.Thread(target=close, args=(key,), daemon=True).start()
+                        time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the stop to a chat long closed
+                        if number % 3:
+                            threading.Thread(target=say, args=(key, request, text), daemon=True).start()
+                        else:
+                            topic = topics[hashlib.sha256(key.encode()).hexdigest()[:32]]
+                            devices.append(Device(port, token, topic, sent))
+                            devices[-1].send(request, text)
+                    time.sleep(chance.uniform(0, 3))  # sleep-ok: anywhere from the row to the message taken
+                    kill_one(number % 3 == 0 and chance.random() < .5)
+                before = {9500 + chosen.index(key) for key in shut}
+
+                def over():
+                    rows = firsts()
+                    ends = collections.defaultdict(set)
+                    for number, state, _ in rows or ():
+                        if number >= 9500:
+                            ends[number].add(state)
+                    asked = set(sent.values()) - before
+                    return ends if not any(device.unsent for device in devices) and asked <= ends.keys() and \
+                        not any(ends[number] & {'waiting', 'given'} for number in asked) else None
+                ends = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
+            finally:
+                for device in devices:
+                    device.over = True
+            taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
+            assert not set(shut) & running.keys(), (shut, running)
+            for number, states in ends.items():
+                assert taken[number] == 1 if 'read' in states else taken[number] <= ('may_have_arrived' in states), \
+                    (number, states, taken[number])
+            started = [number for number in ends if number not in before and 'read' in ends[number]]
+            assert len(started) >= len(set(sent.values()) - before) - 1, (ends, before)
+            print(f'PASS {len(started)} closed chats went on with a message each, {len(shut)} stayed closed')
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
@@ -614,6 +702,7 @@ def main():
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
         device.over = True
         new_chats()
+        stopped_chats()
     finally:
         if device:
             device.over = True
