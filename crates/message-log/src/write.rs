@@ -35,27 +35,6 @@ impl Log {
         Ok(writing.commit()?)
     }
 
-    /// Has every follower get the chats of this conversation again, whole: for one that dropped its
-    /// copy of them.
-    pub fn resend(&mut self, harness: &str, conversation: &str) -> Result<()> {
-        let chats = self.chats_of(harness, conversation)?;
-        let writing = self.begin()?;
-        for chat in chats {
-            let no = chat_no(&writing, &chat)?;
-            // Keys tell a chat's rows apart, so past the newest number they do as change numbers.
-            let (past, last): (i64, i64) = writing.query_row(
-                "SELECT rev, (SELECT coalesce(max(key), 0) FROM row WHERE chat = ?1) FROM log",
-                [no],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            let chat_rev = past + last + 1;
-            writing.execute("UPDATE row SET rev = ?2 + key WHERE chat = ?1", (no, past))?;
-            writing.execute("UPDATE chat SET rev = ?2 WHERE no = ?1", (no, chat_rev))?;
-            writing.execute("UPDATE log SET rev = ?1", [chat_rev])?;
-        }
-        Ok(writing.commit()?)
-    }
-
     /// Accepts a message for the agent: it waits, and once this returns it is on the disk. One
     /// already accepted is answered as it is now. With too little room it is turned away.
     pub fn accept(&mut self, chat: &str, message: &Message) -> Result<Row> {
