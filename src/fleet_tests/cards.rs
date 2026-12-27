@@ -258,7 +258,7 @@ fn one_yes_confirms_the_same_change_on_every_worker() {
         || format!("two cards, one of three workers: {:?}", cards(a)),
         || {
             let (mut cards, _) = cards(a);
-            cards.sort_by_key(|card| raised_by(card));
+            cards.sort_by_key(raised_by);
             let names: Vec<_> = cards.iter().map(raised_by).collect();
             (names == [vec!["a", "b", "c"], vec!["d"]]).then_some(cards)
         },

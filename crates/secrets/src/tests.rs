@@ -2032,7 +2032,11 @@ fn the_worker_raises_its_own_card_until_it_is_decided_or_taken_back() {
     let much_later = now_ms() + 30 * 24 * 60 * 60 * 1000;
     setup.secrets.upkeep(much_later);
     setup.secrets.check_pending();
-    assert_eq!(cards(), [first.clone()], "it stays, and stays one");
+    assert_eq!(
+        cards(),
+        std::slice::from_ref(&first),
+        "it stays, and stays one"
+    );
     assert!(setup.secrets.requests(&TELEGRAM()).is_empty());
 
     // Changed again: one card, of the newest, and the older yes counts for nothing.
