@@ -676,16 +676,22 @@ fn a_lost_connection_reads_no_history_again() {
     let fleet = Fleet::new(chats(6, 2, 4));
     let app = restarted(&fleet, &[], active(&[4]));
     let mut socket = app.resume(Vec::new());
-    next(&mut socket);
+    let snapshot = next(&mut socket);
     wait_for("the chats are read", || {
         [4, 6, 7]
             .iter()
             .all(|chat| app.history(*chat).is_null())
             .then_some(())
     });
+    // A pong may overtake them: only their arrival says that they were sent.
     let mut seen = Vec::new();
-    write(&mut socket, json!({"type": "ping"}));
-    socket.until(&mut seen, "pong", |frame| frame["type"] == "pong");
+    for chat in [4, 6, 7] {
+        let newest = fleet.lock().unwrap().chats[chat].newest();
+        let there = |frame: &Value| texts(frame).iter().any(|text| text.starts_with(&newest));
+        if !there(&snapshot) {
+            socket.until(&mut seen, "its messages", there);
+        }
+    }
     let read = app.read();
     for _ in 0..2 {
         app.worker.cut();

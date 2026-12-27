@@ -166,9 +166,11 @@ def main():
             assert not deleted(chat)
             print('PASS a chat whose agent exited and whose history entry is gone reads exited')
             delete(chat)
-            # Nothing is left to delete: the next Delete names no agent.
+            # Nothing is left to delete: the next Delete says that it is gone. One nobody ever had is unknown.
             again = agents('delete', {'conversation_key': conversation})
-            assert not again['ok'] and 'Unknown agent' in again.get('message', ''), again
+            assert again['ok'] and again['value'] == {'conversation_key': conversation}, again
+            never = agents('delete', {'conversation_key': conversation.replace('app-delete-', 'app-nobody-')})
+            assert not never['ok'] and 'Unknown agent' in never['message'], never
             print('PASS the app deletes a chat no live agent or history entry knows')
             client.close()
         except BaseException:

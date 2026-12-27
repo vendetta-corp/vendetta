@@ -9,6 +9,7 @@ pub(super) const METHODS: &[Method] = &[
     ("chat_log_chats", read),
     ("chat_log_file", read),
     ("chat_log_page", read),
+    ("chat_log_row", read),
 ];
 
 fn read(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

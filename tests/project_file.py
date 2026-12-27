@@ -3,7 +3,8 @@
 nothing runs until the owner trusts the folder, and an agent cannot trust it;
 declared agents start with their briefs, names, and team; a killed one is
 resumed in its own conversation; quick exits back off and a crash loop fails
-it, with the owner told; closing pauses it, and starting it resumes it;
+it, with the owner told; any agent may quit, close, and resume one: it is
+resumed after a quit, and paused by a close until someone resumes it;
 deleting its conversation pauses it and its next start is fresh; an invalid
 file changes nothing; file schedules follow the file, refuse edits, and
 still pause and run now; `project check` names a written file's error. Every agent is a harmless fixture `omp` that logs
@@ -27,8 +28,8 @@ BINARY = build.BIN / 'vendetta'
 
 # A fake omp: a new conversation, or the one `--resume FILE` names, kept as
 # an omp session file; reports itself idle, logs its input, runs the argv a
-# trigger file names as an agent's command, and with `crash` present exits
-# once the worker has recorded its resume.
+# trigger file names as an agent's command, quits on `/exit`, and with `crash`
+# present exits once the worker has recorded its resume.
 FAKE = '''#!{python}
 import ctypes, json, os, pathlib, subprocess, sys, threading, time, tty, uuid
 temp = pathlib.Path({temp!r})
@@ -78,11 +79,17 @@ def commands():
 threading.Thread(target=commands, daemon=True).start()
 with log:
     os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HFIXTURE READY")
+    line = b""
     while True:
         data = os.read(0, 4096)
         if not data:
             break
         log.write(data)
+        line += data
+        if b"\\r" in data:
+            if line.replace(b"\\x1b[200~", b"").startswith(b"/exit"):
+                break
+            line = b""
 '''
 
 # A control client run in a window detached from any agent's ancestry.
@@ -289,6 +296,20 @@ def run(temp, env, shop, sessions, socket, config, log):
         return {record['schedule']['source']['id']: record for record in records
                 if record['schedule'].get('source')}
 
+    def as_agent(pid, method, params):
+        """What the worker answers agent `pid`, which makes the call by itself."""
+        answer, trigger = temp / 'answer.json', temp / f'run-{pid}'
+        for old in (answer, temp / f'ran-{pid}'):
+            old.unlink(missing_ok=True)
+        call = [sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(answer),
+                method, json.dumps(params)]
+        trigger.with_suffix('.tmp').write_text(json.dumps(call))
+        trigger.with_suffix('.tmp').replace(trigger)
+        ran = json.loads(wait_for(lambda: (temp / f'ran-{pid}').exists() and (temp / f'ran-{pid}').read_text(),
+                                  f'The agent did not call {method}', timeout=90))
+        assert ran['code'] == 0, ran
+        return json.loads(answer.read_text())
+
     def passes(backoff=0):
         later_passes(owned_worker.Committed(shop), lambda: ours()['hash'], backoff)
 
@@ -385,29 +406,42 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert teams[helper['conversation_key']] == [deep['conversation_key']], teams
     print('PASS trusting starts declared agents with names, briefs, and teams three levels deep, muted')
 
-    # An agent may not quit a declared agent.
-    (temp / 'quit.json').unlink(missing_ok=True)
-    (temp / f'ran-{by}').unlink(missing_ok=True)
-    (temp / f'run-{by}').write_text(json.dumps([
-        sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'quit.json'),
-        'send_message', json.dumps({'conversation_key': lead['conversation_key'], 'text': '/exit'})]))
-    quit = json.loads(wait_for(lambda: (temp / 'quit.json').exists() and (temp / 'quit.json').read_text(),
-                               'The bystander did not try to quit the declared agent'))
-    assert quit['result']['rejected'] is True and 'declared' in quit['result']['reason'], quit
-    time.sleep(1)  # sleep-ok: a window in which the declared agent must not quit
-    assert '/exit' not in typed(lead['session_id']) and declared('lead')['pid'] == lead['pid']
-    print('PASS an agent cannot quit a declared agent')
+    # What stays refused: a new name, a stop for being idle, its manager's delete.
+    key = helper['conversation_key']
+    renamed = as_agent(by, 'rename_agent', {'conversation_key': key, 'name': 'Other'})
+    assert 'named_in_file' in (renamed.get('error') or ''), renamed
+    activity = owner.call('idle_agent_status', {'id': helper['id']})['activity_key']
+    idle = as_agent(by, 'close_idle_agent', {'conversation_key': key, 'activity_key': activity})
+    assert idle['result']['rejected'] is True and idle['result']['terminated'] is False, idle
+    deleted = as_agent(lead['pid'], 'delete_agent', {'agent': key})
+    assert deleted['result']['rejected'] is True and 'declares it' in deleted['result']['reason'], deleted
+    kept = declared('helper')
+    assert kept['pid'] == helper['pid'] and kept['title'] == 'Helper', kept
+    print('PASS an agent cannot rename a declared agent or stop it as idle, nor its manager delete it')
 
-    # Nor can a schedule, though the scheduler's control has no agent behind it.
-    quitter = owner.call('create_schedule', {
+    # Any agent may quit one, and so may a schedule; its file resumes it.
+    def resumed_after_quit(before, who):
+        after = wait_for(lambda: named('lead', lambda a: a['pid'] != before['pid']),
+                         lambda: f'It was not resumed after {who} quit it: {agent_states()}')
+        assert after['conversation_key'] == before['conversation_key'], (before, after)
+        assert after['declared']['paused'] is False, after
+        started = next(s for s in starts() if s['pid'] == after['pid'])
+        assert '--resume' in started['args'], started
+        wait_for(lambda: agent_states()['lead']['state'] == 'running',
+                 lambda: f'Its file does not show it running: {agent_states()}')
+        return after
+
+    quit = as_agent(by, 'send_message', {'conversation_key': lead['conversation_key'], 'text': '/exit'})
+    assert quit['result']['submitted'] is True, quit
+    lead = resumed_after_quit(lead, 'an agent')
+    print('PASS an agent quits a declared agent, which its file resumes in its own conversation')
+    owner.call('create_schedule', {
         'id': 'quitter', 'on_demand': True, 'provider': 'omp', 'session_id': lead['session_id'],
         'cwd': folder, 'tmux_session': 'shop', 'prompt': '/exit'})
-    assert quitter, quitter
     owner.call('run_schedule', {'id': 'quitter'}, timeout=90)
-    time.sleep(2)  # sleep-ok: a window in which the schedule must not quit the declared agent
-    assert declared('lead')['pid'] == lead['pid'] and '/exit' not in typed(lead['session_id']), 'A schedule quit it'
+    lead = resumed_after_quit(lead, 'a schedule')
     owner.call('delete_schedule', {'id': 'quitter'})
-    print('PASS a schedule cannot quit a declared agent')
+    print('PASS a schedule quits a declared agent, which its file resumes too')
 
     schedules = wait_for(lambda: (lambda s: len(s) == 2 and s)(file_schedules()), 'File schedules did not sync')
     ping = schedules['ping']['schedule']
@@ -571,36 +605,37 @@ brief = "NEWBIE BRIEF"
     assert starts()[count:] == [], starts()[count:]
     print('PASS an id leaving the file is superseded, and back it takes its own conversation')
 
-    # Close pauses it; start resumes it.
+    # A close pauses it, whoever closes it; a resume, whoever asks, ends that.
     current = wait_for(lambda: named('helper'), 'The helper named no session')
-    closed = owner.call('close_agent', {'id': current['id']}, timeout=60)
-    assert closed.get('terminated') is True, closed
-    wait_for(lambda: agent_states()['helper']['state'] == 'paused', 'Closing did not pause it')
-    passes(backoff=2.5)
-    assert declared('helper') is None, 'A paused agent was restarted'
+    key = current['conversation_key']
+
+    def stays_paused(closed):
+        assert closed.get('terminated') is True, closed
+        wait_for(lambda: agent_states()['helper']['state'] == 'paused', 'Closing did not pause it')
+        passes(backoff=2.5)
+        assert declared('helper') is None, 'A paused agent was restarted'
+        return wait_for(lambda: next((e for e in owner.call('list_history')['entries']
+                                      if e['exited'] and e['conversation_key'] == key), None),
+                        'The paused conversation is not in the history')
+
+    def runs_again(who):
+        again = wait_for(lambda: named('helper'), f'{who} resume did not resume it')
+        wait_for(lambda: agent_states()['helper']['state'] == 'running',
+                 lambda: f'{who} resume left it {agent_states()["helper"]}', timeout=15)
+        assert again['conversation_key'] == key, again
+        return again
+
+    stays_paused(owner.call('close_agent', {'id': current['id']}, timeout=60))
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent helper (Helper): paused' in status.stdout, status.stdout
-    # Resuming it by hand is the owner's alone.
-    entry = wait_for(lambda: next((e for e in owner.call('list_history')['entries']
-                                   if e['exited'] and e['conversation_key'] == current['conversation_key']), None),
-                     'The paused conversation is not in the history')
-    (temp / 'resume.json').unlink(missing_ok=True)
-    (temp / f'ran-{by}').unlink(missing_ok=True)
-    (temp / f'run-{by}').write_text(json.dumps([
-        sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'resume.json'),
-        'resume_by_key', json.dumps({'conversation_key': current['conversation_key']})]))
-    resume = json.loads(wait_for(lambda: (temp / 'resume.json').exists() and (temp / 'resume.json').read_text(),
-                                 'The bystander did not try to resume the declared agent'))
-    assert 'declared' in (resume.get('error') or ''), resume
-    time.sleep(2)  # sleep-ok: a window in which the paused agent must not resume
-    assert declared('helper') is None, 'An agent resumed a paused declared agent'
-    print('PASS an agent cannot resume a paused declared agent')
+    resume = as_agent(by, 'resume_by_key', {'conversation_key': key})
+    assert resume.get('error') is None, resume
+    runs_again('An agent\'s')
+    print('PASS closing pauses a declared agent, and an agent resumes it')
+    entry = stays_paused(as_agent(by, 'close_agent', {'conversation_key': key})['result'])
     owner.call('resume_agent', {'id': entry['id']}, timeout=90)
-    again = wait_for(lambda: named('helper'), 'The owner\'s resume did not resume it')
-    wait_for(lambda: agent_states()['helper']['state'] == 'running',
-             lambda: f'The owner\'s resume left it {agent_states()["helper"]}', timeout=15)
-    assert again['conversation_key'] == current['conversation_key']
-    print('PASS closing pauses a declared agent, and starting it resumes it')
+    again = runs_again('The owner\'s')
+    print('PASS an agent\'s close pauses it too, and the owner\'s resume ends that')
 
     # Quick exits back off, then fail it, and the owner is told.
     # Workers keep notifications only while a connection subscribes to them.
