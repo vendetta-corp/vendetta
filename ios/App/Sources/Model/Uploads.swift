@@ -445,6 +445,17 @@ extension AppModel {
         return true
     }
 
+    /// The copy a restart lost no longer stands for a message Vendetta has: it shows as on its way, as it goes again.
+    private func showSendingAgain(_ client: String, in topic: String?) {
+        guard let lost = shownTaken(client, in: topic) else { return }
+        forget(client)
+        change {
+            $0.addOutgoing(
+                clientId: client, topic: topic, text: lost.text, kind: lost.kind, blobs: lost.blobs, replyTo: lost.replyTo,
+                progressItem: lost.progressItem, page: lost.page)
+        }
+    }
+
     /// Forgets those the chat itself shows Vendetta has, once none is on its way.
     func settleAttempts() {
         for (client, first) in attempts where unanswered[client] == nil && uploadTasks[client] == nil {
@@ -543,15 +554,18 @@ extension AppModel {
         saveUploadSends()
         uploadProgress[clientId] = 0
         let known = knownAgain(clientId)
+        uploadTasks[clientId]?.cancel()
         uploadTasks[clientId] = Task { [weak self] in
             guard let self else { return }
             let failure = await self.upload(files) { [weak self] fraction in
-                guard self?.uploadTasks[clientId] != nil else { return }
+                guard !Task.isCancelled else { return }
                 self?.uploadProgress[clientId] = fraction
             }
-            // Cancelled by the owner: already failed.
-            guard self.uploadTasks.removeValue(forKey: clientId) != nil else { return }
+            // Stopped: already failed, and the entry may be a later upload's, as the owner sent it again at once.
+            guard !Task.isCancelled else { return }
+            self.uploadTasks[clientId] = nil
             self.uploadProgress[clientId] = nil
+            let lost = self.lostUploading.contains(clientId)
             if self.takenMeanwhile(clientId, in: topic) { return }
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
@@ -559,6 +573,7 @@ extension AppModel {
             } else if known, !self.knownAgain(clientId) {
                 self.failLocal(clientId: clientId, message: ChatState.unconfirmed)
             } else {
+                if lost { self.showSendingAgain(clientId, in: topic) }
                 self.sendOwned(frame, clientId: clientId, files: files)
             }
         }
