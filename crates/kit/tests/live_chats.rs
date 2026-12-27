@@ -475,36 +475,131 @@ fn what_an_older_version_saved_shows_once_beside_its_rows() {
     assert_eq!(drawn(&chat), replies(30));
 }
 
+/// Message `id` of before, or of now, with `more` of its own.
+fn one(id: u64, from: &str, text: &str, more: Value) -> Value {
+    let mut message = json!({"id": id.to_string(), "topic": "t1", "from": from, "ts": id * 1000,
+        "kind": "text", "text": text, "format": "plain"});
+    let more = more.as_object().unwrap().clone();
+    message.as_object_mut().unwrap().extend(more);
+    message
+}
+
+/// The `topic` event of the chat, with a `log` or none.
+fn named(seq: u64, log: Option<&str>) -> Value {
+    let mut topic = snapshot(log, json!([]), json!([]))["topics"][0].clone();
+    topic["state"] = "idle".into();
+    event(seq, "topic", json!({"topic": topic}))
+}
+
 #[test]
-fn what_came_since_or_waits_shows_beside_what_an_older_version_saved() {
-    let mut chat = Chat::new();
+fn what_never_gets_a_row_shows_beside_what_an_older_version_saved() {
+    let question = json!({"format": "question", "buttons": [[{"text": "A", "data": "a"}]],
+        "question": {"review": false, "prompt": "Which?", "multi": false, "freeform": false,
+            "options": [], "actions": [], "extras": [], "submits_on_pick": true}});
     let mut before = plain(1, 3, false);
     before.as_array_mut().unwrap().extend([
-        json!({"id": "4", "topic": "t1", "from": "owner", "ts": 4000, "kind": "text", "text": "Waits",
-            "format": "plain", "receipt": "waiting"}),
-        json!({"id": "5", "topic": "t1", "from": "agent", "ts": 5000, "kind": "text", "text": "Which?",
-            "format": "plain", "question": {"index": 0, "total": 1, "options": []}}),
+        one(
+            4,
+            "owner",
+            "Read",
+            json!({"receipt": "read", "outcome": "accepted"}),
+        ),
+        one(5, "agent", "Alert", json!({"alert": "bell"})),
+        one(
+            6,
+            "agent",
+            "Alert in Markdown",
+            json!({"alert": "bell", "format": "markdown"}),
+        ),
+        one(
+            7,
+            "agent",
+            "Timer",
+            json!({"timer": {"id": "x", "ends_ms": 99, "state": "done"}}),
+        ),
+        one(8, "agent", "Notice", json!({})),
+        one(
+            9,
+            "owner",
+            "Dropped",
+            json!({"receipt": "dropped", "reason": "It ended"}),
+        ),
+        one(10, "owner", "Cancelled", json!({"receipt": "cancelled"})),
+        one(
+            11,
+            "owner",
+            "Rejected",
+            json!({"outcome": "rejected", "reason": "No"}),
+        ),
+        one(12, "owner", "Waits", json!({"receipt": "waiting"})),
+        one(13, "agent", "Which?", question),
     ]);
+    let held = before.as_array().unwrap().len();
+    let mut old = Chat::new();
+    old.apply(&snapshot(None, json!([]), before));
+    assert_eq!(old.list("t1").len(), held);
+    let kept = [
+        "Alert",
+        "Alert in Markdown",
+        "Timer",
+        "Notice",
+        "Dropped",
+        "Cancelled",
+        "Rejected",
+        "Waits",
+        "Which?",
+    ];
+    let shows = |chat: &Chat, also: &[&str]| {
+        let mut shown = drawn(chat);
+        shown.sort_unstable();
+        let mut all: Vec<&str> = [&["Reply 1", "Reply 2", "Reply 3"], &kept[..], also].concat();
+        all.sort_unstable();
+        assert_eq!(shown, all);
+    };
+    let mut snapshot = updated(plain(1, 3, true));
+    snapshot["waiting"] = json!([{"topic": "t1", "id": "12", "receipt": "waiting"}]);
+    // The app first or both at once; and the server first, which only names the log.
+    for update in [snapshot, named(2, Some("c"))] {
+        let mut chat = restarted(&old);
+        chat.apply(&update);
+        let mut book = logged(3);
+        chat.draw_logged("t1", &mut book, 1);
+        shows(&chat, &[]);
+        // What waited over the update and never came to its agent says so.
+        for (seq, receipt) in [(3, "dropped"), (4, "cancelled")] {
+            let ended = json!({"topic": "t1", "id": "12", "receipt": receipt});
+            chat.apply(&event(seq, "receipt", ended));
+            chat.draw_logged("t1", &mut book, 2);
+            shows(&chat, &[]);
+        }
+        let since = one(14, "agent", "Since", json!({"format": "markdown"}));
+        chat.apply(&event(5, "message", json!({"message": since})));
+        chat.draw_logged("t1", &mut book, 3);
+        shows(&chat, &["Since"]);
+        // Its `log` goes and comes back, over a start.
+        chat.apply(&named(6, None));
+        let mut chat = restarted(&chat);
+        chat.apply(&named(7, Some("c")));
+        chat.draw_logged("t1", &mut book, 4);
+        shows(&chat, &["Since"]);
+    }
+}
+
+#[test]
+fn a_message_that_waited_over_the_update_and_was_read_is_its_row() {
+    let mut before = plain(1, 3, false);
+    let waits = one(4, "owner", "Waits", json!({"receipt": "waiting"}));
+    before.as_array_mut().unwrap().push(waits);
+    let mut chat = Chat::new();
     chat.apply(&snapshot(None, json!([]), before));
-    let topic = updated(json!([]))["topics"][0].clone();
-    chat.apply(&event(2, "topic", json!({"topic": topic})));
-    let alert = json!({"id": "6", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text",
-        "text": "An alert", "format": "markdown"});
-    chat.apply(&event(3, "message", json!({"message": alert})));
+    chat.apply(&named(2, Some("c")));
     let mut book = logged(3);
     chat.draw_logged("t1", &mut book, 1);
-    let shown = drawn(&chat);
-    let count = |text: &str| shown.iter().filter(|t| **t == text).count();
-    for text in ["Reply 1", "Reply 3", "Waits", "An alert"] {
-        assert_eq!(count(text), 1, "{text} in {shown:?}");
-    }
-    // Its `log` goes and comes back: what has no row still shows.
-    let mut plain = topic.clone();
-    plain.as_object_mut().unwrap().remove("log");
-    chat.apply(&event(4, "topic", json!({"topic": plain})));
-    chat.apply(&event(5, "topic", json!({"topic": topic})));
+    assert_eq!(drawn(&chat).last(), Some(&"Waits"));
+    let read = json!({"topic": "t1", "id": "4", "receipt": "read"});
+    chat.apply(&event(3, "receipt", read));
     chat.draw_logged("t1", &mut book, 2);
-    assert!(drawn(&chat).contains(&"An alert"));
+    assert_eq!(drawn(&chat), replies(3));
 }
 
 #[test]

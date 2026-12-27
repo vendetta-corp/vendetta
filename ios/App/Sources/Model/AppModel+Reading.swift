@@ -232,6 +232,8 @@ extension AppModel {
         presenceRenewal?.cancel()
         presenceRenewal = nil
         if value {
+            // What came to the open chat while away is seen now.
+            if case .topic(let open)? = current, isViewing(open) { markRead(open) }
             startPresenceRenewal()
             // Away long enough to be suspended, the link is likely dead without
             // knowing it: replace it at once instead of waiting for it to fail.

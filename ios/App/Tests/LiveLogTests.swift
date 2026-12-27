@@ -289,6 +289,20 @@ final class LiveLogTests: XCTestCase {
         await wait("read") { !model.feed(self.topic).markable }
     }
 
+    func testWhatCameToTheOpenChatWhileAwayIsReadAsTheAppComesBack() async throws {
+        let model = await opened()
+        model.path = [.topic(topic)]
+        model.setForeground(false)
+        log.row(chat, "reply", "While away.", ["source": "a/3"])
+        await wait("drawn") { self.shown(model).last == "While away." }
+        log.say(of: topic, unread: 1, preview: "While away.")
+        await wait("counted") { model.feed(self.topic).unread == 1 && model.feed(self.topic).lines.said == "While away." }
+        XCTAssertNil(MockSocket.reads.last?["n"].int)
+        model.setForeground(true)
+        XCTAssertEqual(model.feed(topic).unread, 0)
+        await wait("told") { MockSocket.reads.last?["n"].int == 6 }
+    }
+
     func testAReplyNamesTheRowAndASendShowsOnce() async throws {
         let model = await opened()
         let message = try XCTUnwrap(drawn(model).shown.last)

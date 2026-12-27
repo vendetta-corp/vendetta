@@ -93,6 +93,8 @@ struct Drawing {
     now_ms: i64,
     /// A row that changes keeps its `rev`, as one the server adds a file to.
     keeps_revs: bool,
+    /// Up to which message none names a row it has.
+    unnamed: u64,
 }
 
 impl Drawing {
@@ -110,6 +112,7 @@ impl Drawing {
             running: true,
             now_ms: 1_000_000,
             keeps_revs: false,
+            unnamed: 0,
         }
     }
 
@@ -147,7 +150,7 @@ impl Drawing {
             stand: &self.stand,
             answered: self.answered,
             live,
-            unnamed: 0,
+            unnamed: self.unnamed,
             running: self.running,
             now_ms: self.now_ms,
         };
@@ -697,7 +700,7 @@ fn a_row_takes_from_the_live_message_what_the_log_lacks() {
 fn a_replys_picture_is_drawn_once_wherever_it_is_known_first() {
     let picture = |key: &str| {
         live(
-            json!({"id": "42", "kind": "image", "ts": 3000, "same": [key],
+            json!({"id": "42", "kind": "image", "format": "plain", "ts": 3000, "same": [key],
             "blobs": [{"id": "b1", "mime": "image/png", "size": 5}]}),
         )
     };
@@ -736,6 +739,13 @@ fn a_replys_picture_is_drawn_once_wherever_it_is_known_first() {
     // The same picture sent again is not of that reply.
     let again = is(&[("c.1", &[]), ("c.2", &["b1"]), ("42", &["b1"])]);
     assert_eq!(shown(&mut chat, &rows, &[picture("r2")]), again);
+    // One from before rows were named may be of a reply further up: not until all are here.
+    let mut before = Drawing::new();
+    (before.unnamed, before.stand.more) = (42, true);
+    assert_eq!(shown(&mut before, &rows, &[picture("r2")]), once);
+    before.stand.more = false;
+    assert_eq!(shown(&mut before, &rows, &[picture("r2")]), again);
+    assert_eq!(shown(&mut before, &rows, &live), once);
 }
 
 #[test]

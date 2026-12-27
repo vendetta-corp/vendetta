@@ -207,14 +207,28 @@ fn is_card(message: &Message) -> bool {
     message.question.is_some() || message.approval.is_some() || message.answered.is_some()
 }
 
-/// The owner's message its agent did not get: it has no row yet, or never will.
-fn waits_here(message: &Message) -> bool {
-    message.from == Sender::Owner
-        && (message.receipt == Some(wire::Receipt::Waiting)
+/// Whether a message that names no row, as none did then, is of a kind that gets one: what the agent
+/// said or asked, and what the owner sent it, unless that waits or never came to it.
+fn is_of_a_row(message: &Message) -> bool {
+    if message.from == Sender::Owner {
+        use wire::Receipt::{Cancelled, Dropped, Waiting};
+        let is_kept = matches!(message.receipt, Some(Waiting | Dropped | Cancelled))
             || matches!(
                 message.delivery,
                 Some(Delivery::Rejected | Delivery::Failed)
-            ))
+            );
+        return message.note.is_none() && !is_kept;
+    }
+    let is_said = matches!(message.format, Format::Markdown | Format::Progress);
+    is_card(message) || is_said && message.alert.is_none() && message.timer.is_none()
+}
+
+/// The agent's file that is on a reply's row too, once the log has it there.
+fn is_replys_file(message: &Message) -> bool {
+    let same = message.same.as_deref().unwrap_or_default();
+    message.from == Sender::Agent
+        && !message.blobs.is_empty()
+        && kept::file_keys(same).next().is_some()
 }
 
 /// This device's own message, which the server has yet to take.
@@ -472,18 +486,18 @@ impl<'a> Composer<'a> {
                 continue;
             }
             let is_before = (1..=of.unnamed).contains(&message.numeric_id());
-            if is_before && !message.names_row() && !waits_here(message) {
-                continue;
+            if is_before && !message.names_row() {
+                // Whose reply a file is of is not told: it may be further up.
+                if is_of_a_row(message) || stand.more && is_replys_file(message) {
+                    continue;
+                }
             }
             let is_step = message.format == Format::Progress;
             if one.pieces.iter().all(|piece| piece.source.is_none()) && !is_step {
-                // It never has a row. A reply's file is on the reply's, once the log has it there.
-                let mut files =
-                    kept::file_keys(message.same.as_deref().unwrap_or_default()).peekable();
-                if message.from == Sender::Agent
-                    && !message.blobs.is_empty()
-                    && files.peek().is_some()
-                    && files.all(|file| places.by_file.contains_key(file))
+                // It never has a row.
+                let same = message.same.as_deref().unwrap_or_default();
+                if is_replys_file(message)
+                    && kept::file_keys(same).all(|file| places.by_file.contains_key(file))
                 {
                     continue;
                 }
