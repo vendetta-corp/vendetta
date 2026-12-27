@@ -1,10 +1,8 @@
 # Kitty HUD
 
-Rules for `plugins/hud-kitty`.
-
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - A non-focusable Kitty layer panel in the active local terminal's top-right corner on
   Hyprland. Never change tmux status options, pane layout, or zoom.

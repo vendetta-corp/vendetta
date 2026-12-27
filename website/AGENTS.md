@@ -41,6 +41,6 @@ From `website/`, after `bun install --frozen-lockfile` in `site/` and `docs/`, t
 
 ## Deploy
 
-Merging to main publishes: GitHub CI deploys both sites on every push to main that changes
+GitHub CI deploys both sites on every push to main that changes
 them (`.github/workflows/website.yml`). By hand: `README.md`, "Deploying". Try a change on a
 preview first: `--branch NAME` gives `NAME.vendetta-site.pages.dev`.

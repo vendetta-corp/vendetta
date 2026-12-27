@@ -1,6 +1,6 @@
 # Coordinator
 
-Rules for the coordinator and a worker's side of it. Wire types:
+Wire types:
 `crates/protocol/src/rpc/coordinator.rs`; what a worker answers:
 `src/control/methods/coordinator.rs`; the contract: docs/protocol.md, "Coordinator". Read with
 `worker.md`, `agents.md`, `projects.md`, and, for sandboxes and people, `people.md`. The rest:
@@ -12,7 +12,7 @@ Rules for the coordinator and a worker's side of it. Wire types:
 
 ## Behavior to preserve
 
-These rules are the owner's: change them only when asked.
+The owner's rules: change only when asked.
 
 - A worker with no `[coordinator]` table has no link, lease, or merged view.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
@@ -71,7 +71,7 @@ These rules are the owner's: change them only when asked.
 ## Stopping
 
 SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its
-loop waits in short steps, so a restart never finds the old one still up.
+loop waits in short steps.
 
 ## The link's loop
 

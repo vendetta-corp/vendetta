@@ -1,13 +1,13 @@
 # Claude
 
-Rules for the Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
+The Claude Mod (`integrations/`), its helper (`src/bridge.rs`) and installer
 (`src/install.rs`), and the worker's side of native bridges (`agents::native`,
 `crates/harness/src/native.rs`). Native records live in `records_directory`
 (tmpfs); a failed write logs once to `native-failures.log` and the helper stays up. The worker
 re-reads only woken records.
 `integrations/master` is the Master's launcher (no MCP servers).
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ## Mod and helper
 

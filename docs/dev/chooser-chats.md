@@ -1,6 +1,6 @@
 # Chooser: Chats
 
-The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the app plugin's WebSocket (`crates/app-wire`), as the web and iOS apps are. Chat logic the apps share goes into the kit (`crates/kit`) with tests, never into `apps/tui`; only drawing and keys are the chooser's. Files: `apps/tui/src/chat/`, `apps/tui/src/ui/chats.rs`.
+The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the app plugin's WebSocket (`crates/app-wire`). Chat logic the apps share goes into the kit (`crates/kit`) with tests, never into `apps/tui`; only drawing and keys are the chooser's. Files: `apps/tui/src/chat/`, `apps/tui/src/ui/chats.rs`.
 
 ## Behavior to preserve
 

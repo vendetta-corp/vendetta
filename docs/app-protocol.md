@@ -2188,7 +2188,9 @@ each page this script API:
   device sees the same. A page of another worker or a sandbox has it there,
   beside the agent's own file: `save` answers once it is written there and is
   refused while that worker or sandbox is out of reach, when `load` answers with
-  the last value read from it.
+  the last value read from it. On the web a page that asked for its state stays
+  covered until it has it (at most 1.5 s), and its `save` is refused until a `load`
+  has answered, so an early press never replaces what was saved.
 - `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
   saved value each time it changes while the page is open: the agent rewrote the
   file, or another device saved. Never for this page's own `save`. It returns a
