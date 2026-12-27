@@ -92,32 +92,6 @@ while True:
 """
 
 
-class Control:
-    """A client of the owned worker's control socket."""
-
-    def __init__(self, path):
-        self.socket = unix.socket(unix.AF_UNIX)
-        self.socket.settimeout(30)
-        self.socket.connect(str(path))
-        self.stream = self.socket.makefile('rw')
-        self.calls = 0
-        self.call('hello', {'plugin': 'omp-background-test', 'protocol': 1})
-
-    def call(self, method, params=None):
-        self.calls += 1
-        self.stream.write(json.dumps({'type': 'request', 'id': self.calls, 'method': method,
-                                      'params': params or {}}) + '\n')
-        self.stream.flush()
-        while True:
-            frame = json.loads(self.stream.readline())
-            if frame.get('type') == 'response' and frame.get('id') == self.calls:
-                assert frame.get('error') is None, frame
-                return frame['result']
-
-    def close(self):
-        self.socket.close()
-
-
 def text_of(message):
     content = message.get('content')
     if isinstance(content, str):
@@ -212,7 +186,7 @@ def main():
 
         def start():
             process = workers.enter_context(owned_worker.worker(binary, tmux_socket, config, env, root / 'worker.log'))
-            return process, Control(owned_worker.control_socket(env))
+            return process, owned_worker.Control(env, 'omp-background-test')
 
         control = None
         try:
