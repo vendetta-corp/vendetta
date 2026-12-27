@@ -598,7 +598,8 @@ impl Control {
     /// A bridged agent's composer shows no unsent text, which is activity;
     /// with its bridge stale, nothing else vouches that it shows at all.
     pub(super) fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
-        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        let its = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
+        if !its.has_mod && !its.restarts_unknown {
             return Ok(());
         }
         let composer = self.terminals.screen(pane).ok().and_then(|screen| {

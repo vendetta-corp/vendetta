@@ -83,6 +83,12 @@ pub struct Capabilities {
     /// It reads off its terminal's cells what has the keys there (`holds`),
     /// which stands in for `blocker` and says where typed text goes.
     pub terminal_holds: bool,
+    /// A message goes to it under the log's id, which names its record.
+    pub names_messages: bool,
+    /// Its bridge tells what became of each message, gives it back, and runs one given again once.
+    pub saves_messages: bool,
+    /// One whose state stays unknown is restarted.
+    pub restarts_unknown: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -128,6 +134,9 @@ impl Capabilities {
             screen_prompts: has(Capability::ScreenPrompts),
             idle_until_recorded: has(Capability::IdleUntilRecorded),
             terminal_holds: has(Capability::TerminalHolds),
+            names_messages: has(Capability::NamesMessages),
+            saves_messages: has(Capability::SavesMessages),
+            restarts_unknown: has(Capability::RestartsUnknown),
         }
     }
 }

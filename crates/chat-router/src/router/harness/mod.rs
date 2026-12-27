@@ -30,6 +30,7 @@ pub(super) fn fixture_harnesses_json() -> Value {
             "reads_since_start",
             "native_interaction",
             "mod_bridge",
+            "names_messages",
             "delivers_now",
             "native_reports",
             "names_at_launch",

@@ -170,6 +170,9 @@ impl Plugin for Claude {
                 RepeatsFinals,
                 IdleBookkeeping,
                 SystemInstructions,
+                NamesMessages,
+                SavesMessages,
+                RestartsUnknown,
             ],
             detect: Detect {
                 names: owned(&["claude"]),

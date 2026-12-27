@@ -518,10 +518,11 @@ impl Router {
     }
 
     /// Says which row of the message log the owner's message becomes, before its agent gets it. Only
-    /// a Mod tells the log of it then; a command is no message there, unless it is `saved`.
+    /// one of a harness that `names_messages` is there then; a command is no message there, unless
+    /// it is `saved`.
     pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str, saved: bool) {
         if let Some(request) = &update.request
-            && self.has(agent.provider.as_str(), Capability::ModBridge)
+            && self.has(agent.provider.as_str(), Capability::NamesMessages)
             && (saved || !prompt.trim_start().starts_with('/'))
         {
             let source = if saved {
