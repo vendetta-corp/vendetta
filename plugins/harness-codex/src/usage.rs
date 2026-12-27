@@ -45,6 +45,7 @@ impl UsageRecords for Usage {
             "\"type\":\"session_meta\"",
             "\"type\":\"turn_context\"",
             "\"type\":\"token_count\"",
+            "\"type\":\"compacted\"",
         ]
     }
 
@@ -63,6 +64,8 @@ impl UsageRecords for Usage {
                 self.mode = info::label(&payload["collaboration_mode"]["mode"]);
                 self.at = info::timestamp_ms(record).or(self.at);
             }
+            // Codex counts again right after it.
+            Some("compacted") => self.context = None,
             Some("event_msg") if payload["type"] == "token_count" => {
                 let at = info::timestamp_ms(record);
                 if payload["info"].is_object() {

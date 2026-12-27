@@ -489,21 +489,39 @@ impl ChatView {
                 if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
                     frame.set_cursor_position(at);
                 }
-                if self.focus == Focus::Composer
-                    && let Some((_, typing)) = &self.panel_hint
-                {
-                    let words = format!(" {typing} ");
-                    let width = (words.chars().count() as u16).min(area.width);
+                // On its rule, from the right: the panel's keys, then what the agent runs on.
+                let mut end = area.width;
+                let mut on_rule = |frame: &mut Frame, words: Line<'static>| {
+                    let width = (words.width() as u16).min(end);
+                    end -= width;
                     let rule = Rect {
-                        x: area.x + area.width - width,
+                        x: area.x + end,
                         width,
                         height: 1,
                         ..area
                     };
-                    frame.render_widget(
-                        Paragraph::new(Line::styled(words, Style::default().fg(MUTED))),
-                        rule,
-                    );
+                    frame.render_widget(Paragraph::new(words), rule);
+                    end
+                };
+                let mut room = area.width.saturating_sub(1);
+                if self.focus == Focus::Composer
+                    && let Some((_, typing)) = &self.panel_hint
+                {
+                    let words = Line::styled(format!(" {typing} "), Style::default().fg(MUTED));
+                    room = on_rule(frame, words);
+                }
+                let room = usize::from(room).saturating_sub(self.composer.rule_words.get() + 1);
+                if let Some((info, _)) = self
+                    .model
+                    .infos
+                    .get(&topic.id)
+                    .and_then(|i| i.read.as_ref())
+                    && let Some(mut words) = super::usage::facts(info, room)
+                {
+                    if self.panel_hint.is_none() || self.focus != Focus::Composer {
+                        words.push_span(Span::styled("─", Style::default().fg(MUTED)));
+                    }
+                    on_rule(frame, words);
                 }
                 if self.focus != Focus::Composer && self.composer.text().is_empty() {
                     let line = Rect {

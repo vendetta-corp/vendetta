@@ -613,6 +613,11 @@ fn a_look_at_a_terminal_is_told_and_never_kept() {
     let mut state = hub.lock();
     let events = state.events_after(&epoch, seq).unwrap();
     assert_eq!(events.len(), 2, "every device hears both");
+    let command = events
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .find_map(|event| event["message"].get("sources").cloned());
+    assert_eq!(command, Some(json!([""])), "it says that it has no row");
     let kept: Vec<_> = state.messages[&thread].iter().map(|m| &*m.text).collect();
     assert_eq!(kept, ["Done."]);
     assert_eq!(state.unread(), unread);

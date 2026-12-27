@@ -489,6 +489,10 @@ pub struct ClaudeSources {
     pub coordinator: Option<ClaudeSource>,
 }
 
+/// What a proxy says as a login's `refresh` where it looked and there is none.
+/// Without it, a login not `present` may only not have been readable.
+pub const SIGNED_OUT: &str = "signed_out";
+
 /// A proxy's Claude login, as it reports it. Never a token.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -500,7 +504,8 @@ pub struct ClaudeSource {
     pub expires_ms: Option<u64>,
     #[serde(default)]
     pub refreshed_ms: Option<u64>,
-    /// How it refreshes the login, if it does.
+    /// How its last refresh went: `running`, `ok` or `failed`. `signed_out`:
+    /// it looked, and there is no login.
     #[serde(default)]
     pub refresh: Option<String>,
     /// The login synced through the coordinator: `off`, `holder`, or `follower`.
@@ -525,6 +530,7 @@ pub struct ProxyLogin {
     pub expires_ms: Option<u64>,
     #[serde(default)]
     pub refreshed_ms: Option<u64>,
+    /// As [`ClaudeSource::refresh`].
     #[serde(default)]
     pub refresh: Option<String>,
     /// The plan, where the login names it (ChatGPT's).

@@ -794,8 +794,8 @@ struct ChatDialogs: ViewModifier {
 }
 
 
-/// Reads the agent's model and context at each of the chat's `ChatFacts.Moment`s, and on its
-/// `Progress` while they are not known.
+/// Reads the agent's model and context at each of the chat's `ChatFacts.Moment`s, every 30 seconds
+/// while its turn runs, and on its `Progress` while they are not known.
 struct FactsReader: ViewModifier {
     @Environment(AppModel.self) private var model
     let facts: ChatFacts
@@ -807,7 +807,9 @@ struct FactsReader: ViewModifier {
         let progress = ChatFacts.Progress(topic.map { model.feed($0) })
         content
             .task(id: ChatFacts.Moment(topic: topic, info: info, running: running, online: model.isOnline)) {
-                if model.isOnline { facts.read(model, topic: topic) }
+                guard model.isOnline else { return }
+                facts.read(model, topic: topic)
+                if running { await facts.follow(model, topic: topic) }
             }
             .onChange(of: progress) { facts.progressed(model, topic: topic) }
     }
