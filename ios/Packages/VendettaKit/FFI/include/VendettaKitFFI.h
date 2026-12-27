@@ -869,6 +869,96 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitlink_trial_hello(void*_Nonnull ptr, 
 int8_t uniffi_vendetta_kit_fn_method_kitlink_welcomed(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITLOGBOOK
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITLOGBOOK
+void*_Nonnull uniffi_vendetta_kit_fn_clone_kitlogbook(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FREE_KITLOGBOOK
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FREE_KITLOGBOOK
+void uniffi_vendetta_kit_fn_free_kitlogbook(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CONSTRUCTOR_KITLOGBOOK_NEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CONSTRUCTOR_KITLOGBOOK_NEW
+void*_Nonnull uniffi_vendetta_kit_fn_constructor_kitlogbook_new(RustBuffer saved, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_AGAIN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_AGAIN
+void uniffi_vendetta_kit_fn_method_kitlogbook_again(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ANSWERED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ANSWERED
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_answered(void*_Nonnull ptr, RustBuffer id, RustBuffer value, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ASKS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ASKS
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_asks(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_CLOSE
+void uniffi_vendetta_kit_fn_method_kitlogbook_close(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_CONNECTED
+void uniffi_vendetta_kit_fn_method_kitlogbook_connected(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_DELETE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_DELETE_CHAT
+void uniffi_vendetta_kit_fn_method_kitlogbook_delete_chat(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_FAILED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_FAILED
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_failed(void*_Nonnull ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_KEPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_KEPT
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_kept(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_OLDER
+void uniffi_vendetta_kit_fn_method_kitlogbook_older(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_OPEN
+void uniffi_vendetta_kit_fn_method_kitlogbook_open(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_REFRESH
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_REFRESH
+void uniffi_vendetta_kit_fn_method_kitlogbook_refresh(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_ROWS
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_rows(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_SAVED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_SAVED
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_saved(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_STAND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_STAND
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_stand(void*_Nonnull ptr, RustBuffer worker, RustBuffer chat, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_TOLD
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_TOLD
+void uniffi_vendetta_kit_fn_method_kitlogbook_told(void*_Nonnull ptr, RustBuffer worker, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITMEDIAGRANTS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITMEDIAGRANTS
 void*_Nonnull uniffi_vendetta_kit_fn_clone_kitmediagrants(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -1675,7 +1765,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_launch_default_label(RustBuffer fallback,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
-RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, uint32_t total, RustBuffer error, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, RustBuffer stayed, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_WORDS
@@ -5575,6 +5665,96 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitlink_welcomed(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_AGAIN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_AGAIN
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_again(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ANSWERED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ANSWERED
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_answered(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ASKS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ASKS
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_asks(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_CLOSE
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_close(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_CONNECTED
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_connected(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_DELETE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_DELETE_CHAT
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_delete_chat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_FAILED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_FAILED
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_failed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_KEPT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_KEPT
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_kept(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_OLDER
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_older(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_OPEN
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_REFRESH
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_REFRESH
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_refresh(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ROWS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_ROWS
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_rows(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_SAVED
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_SAVED
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_saved(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_STAND
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_STAND
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_stand(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_TOLD
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_TOLD
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_told(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITMEDIAGRANTS_CLEAR
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITMEDIAGRANTS_CLEAR
 uint16_t uniffi_vendetta_kit_checksum_method_kitmediagrants_clear(void
@@ -6118,6 +6298,12 @@ uint16_t uniffi_vendetta_kit_checksum_constructor_kitlink_pairing(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITLINK_WITH_TOKEN
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITLINK_WITH_TOKEN
 uint16_t uniffi_vendetta_kit_checksum_constructor_kitlink_with_token(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITLOGBOOK_NEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITLOGBOOK_NEW
+uint16_t uniffi_vendetta_kit_checksum_constructor_kitlogbook_new(void
     
 );
 #endif

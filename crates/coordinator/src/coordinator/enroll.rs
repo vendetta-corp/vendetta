@@ -390,7 +390,7 @@ pub(crate) fn workers_command(json: bool) -> Result<()> {
             "{}  {}  {}  {} {}{}",
             worker.name,
             worker.id,
-            state.as_str().unwrap_or_default(),
+            state.as_str().unwrap_or_default().replace('_', " "),
             worker.build.version,
             worker.build.build.get(..12).unwrap_or(&worker.build.build),
             if worker.outdated { "  outdated" } else { "" }

@@ -12,6 +12,9 @@ mod copy_tests;
 mod delete;
 mod disk;
 mod read;
+mod reader;
+#[cfg(test)]
+mod reader_tests;
 #[cfg(test)]
 mod session_tests;
 mod sessions;

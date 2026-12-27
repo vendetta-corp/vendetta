@@ -50,7 +50,26 @@ ssh = "me@coordinator.example"
   the commit when it is clean and on no branch; else it says so. Without a checkout, add the plugin to `plugins`
   in `~/.config/vendetta/install.toml`, and the next deploy installs it.
 
-TestFlight builds and rounds built on your own machine:
+## The iPhone app
+
+```sh
+scripts/deploy/iphone.py [COMMIT]      # to TestFlight; --dry-run says which commit, and whether GitHub built its app
+```
+
+GitHub builds the app unsigned when asked, which can wait long for a Mac. The machine that holds the App Store files signs
+and uploads it; the files stay there.
+
+```toml
+[deploy.testflight]
+sign_ssh = "me@signing.example"         # none: this machine
+signing_dir = "~/appstore/signing"      # these three are paths there, described below
+asc_key_json = "~/appstore/key.json"
+asc_key_file = "~/appstore/AuthKey.p8"
+```
+
+It needs `rcodesign`, `openssl`, `zip` and `python3` there.
+
+## Rounds built on your own machine
 
 `scripts/deploy/round.sh` runs a release round from a clean worktree using `[deploy]` in `~/.config/vendetta/config.toml` (or `--config PATH`). The worker does not read `[deploy]`. Each round runs from a copy of `scripts/deploy` taken when it starts, so a checkout that moves during the round, or a detached step that runs later, keeps the scripts the round began with.
 

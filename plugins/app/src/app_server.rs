@@ -166,6 +166,7 @@ struct Shared {
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     connections: Connections,
+    log: log::Log,
     page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
@@ -332,6 +333,7 @@ pub(crate) fn start(
         refused_said: Mutex::default(),
         web,
         connections: Connections::new(options.control.clone()),
+        log: log::Log::default(),
         page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
@@ -394,6 +396,7 @@ pub(crate) mod coordinator;
 mod fleet_pages;
 mod handle;
 mod harnesses;
+mod log;
 mod notes;
 mod page_state;
 mod people;

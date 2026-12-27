@@ -11,7 +11,7 @@ const ROOM: Room = Room {
 };
 
 /// An idle agent of `worker` that said `text`, and its conversation.
-fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
+pub(super) fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
     let folder = worker.0.dir.join(name);
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let agent = worker.0.start_agent(&folder, name);
@@ -31,7 +31,12 @@ fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, Strin
 }
 
 /// `/clear` in `agent`, whose process goes on as conversation `after`, which says `text`.
-fn clear(worker: &Worker, agent: &mut crate::world::Agent, after: &str, text: &str) -> String {
+pub(super) fn clear(
+    worker: &Worker,
+    agent: &mut crate::world::Agent,
+    after: &str,
+    text: &str,
+) -> String {
     let sessions = worker.0.agents_dir().join("fixture-home/sessions/fixture");
     let folder = worker.0.dir.join(&agent.session);
     let header = json!({"type": "session", "id": after, "cwd": folder});
@@ -78,7 +83,7 @@ fn said(log: &Log) -> Option<Vec<(Option<String>, Vec<Row>)>> {
     all.collect()
 }
 
-struct Copies<'a>(&'a Coordinator);
+pub(super) struct Copies<'a>(pub(super) &'a Coordinator);
 
 impl Copies<'_> {
     fn folder(&self) -> PathBuf {
@@ -88,7 +93,7 @@ impl Copies<'_> {
 
     /// Waits until the copy of `worker`, `id` there, says what its log does, with `texts` rows
     /// each once.
-    fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
+    pub(super) fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
         wait(
             || format!("the copy has {texts:?}"),
             || {
@@ -147,7 +152,7 @@ impl Copies<'_> {
     }
 
     /// Whether any file of the copies holds `text`.
-    fn holds(&self, text: &str) -> bool {
+    pub(super) fn holds(&self, text: &str) -> bool {
         holds(&self.folder(), text)
     }
 }
@@ -175,11 +180,11 @@ fn files(folder: &Path) -> Vec<Vec<u8>> {
     files
 }
 
-fn holds(folder: &Path, text: &str) -> bool {
+pub(super) fn holds(folder: &Path, text: &str) -> bool {
     files(folder).iter().any(|bytes| has(bytes, text))
 }
 
-fn gone(what: &str, holds: impl Fn() -> bool) {
+pub(super) fn gone(what: &str, holds: impl Fn() -> bool) {
     wait(|| format!("{what} is gone"), || (!holds()).then_some(()));
 }
 
@@ -230,6 +235,32 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     let odd = json!({"changes": {"to": "words-in-a-batch"}});
     let refused = link.call("log_copy", odd).unwrap_err();
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
+}
+
+/// Each reads its own folders, though one process runs both here.
+#[test]
+fn two_workers_each_keep_and_copy_their_own_agents_words() {
+    timers(&[
+        ("MESSAGE_LOG_LIST", "100"),
+        ("MESSAGE_LOG_LOOK", "100"),
+        ("MESSAGE_LOG_COPY", "20"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let workers = ["a", "b"].map(|name| {
+        let worker = Worker::start(name, "");
+        let id = worker.join(&coordinator, name);
+        (worker, id, format!("said-on-{name}"))
+    });
+    let _agents = workers
+        .each_ref()
+        .map(|(worker, _, text)| agent(worker, "one", text));
+    for (worker, id, text) in &workers {
+        copies.same(worker, id, &[text]);
+        for (_, _, other) in workers.iter().filter(|(_, _, other)| other != text) {
+            assert!(!holds(&worker.state().join("log"), other), "{other}");
+        }
+    }
 }
 
 /// It may be at work there, which only it can say: whoever asks, and however, the chat stays whole
@@ -307,20 +338,19 @@ fn a_chat_of_a_computer_that_is_off_stays_until_it_is_back() {
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that
-/// ended; the first is the owner's to keep, and stays on the computer and in the copy.
+/// ended; the first stays on the computer and in the copy until the owner deletes it.
 #[test]
-fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
+fn auto_delete_leaves_the_chat_its_process_ran_before() {
     timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "[auto_delete]\nephemeral_after = \"1m\"\n");
     let id = a.join(&coordinator, "a");
-    let (mut one, before) = agent(&a, "before", "kept-before-clear");
-    a.owner("keep_agents", json!({"agents": [before], "kept": true}));
+    let (mut one, before) = agent(&a, "before", "stays-from-before");
 
     let after = clear(&a, &mut one, "after", "goes-after-clear");
-    copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
-    copies.transcripts(&a, &id, &["kept-before-clear", "goes-after-clear"]);
+    copies.same(&a, &id, &["stays-from-before", "goes-after-clear"]);
+    copies.transcripts(&a, &id, &["stays-from-before", "goes-after-clear"]);
     a.owner(
         "ephemeral_agents",
         json!({"agents": [after], "ephemeral": true}),
@@ -353,9 +383,16 @@ fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
     gone("the chat after /clear", || {
         holds(&log, "goes-after-clear") || copies.holds("goes-after-clear")
     });
-    copies.same(&a, &id, &["kept-before-clear"]);
-    assert!(copies.session_says(&id, "kept-before-clear"));
+    copies.same(&a, &id, &["stays-from-before"]);
+    assert!(copies.session_says(&id, "stays-from-before"));
     assert!(!copies.session_says(&id, "goes-after-clear"));
+    let deleted = a.owner("delete_agent", json!({ "agent": before }));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    gone("the chat before /clear", || {
+        holds(&log, "stays-from-before")
+            || copies.holds("stays-from-before")
+            || copies.session_says(&id, "stays-from-before")
+    });
 }
 
 #[test]
