@@ -719,6 +719,9 @@ pub struct Described {
     /// Its worker saves a message sent with a `request` before it gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// It saves such a message's voice note too, and transcribes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_voice: bool,
     /// When its conversation was created: the first time its worker saw it,
     /// its transcript's creation where it has one, else its process's start;
     /// the same across restarts and resumes. Absent when unknown.
@@ -784,6 +787,13 @@ pub struct HistoryListing {
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,
+    /// Its worker saves a message sent to it with a `request`, and starts it
+    /// again for that.
+    #[serde(default, skip_serializing_if = "off")]
+    pub saves_messages: bool,
+    /// It saves such a message's voice note too, and transcribes it.
+    #[serde(default, skip_serializing_if = "off")]
+    pub saves_voice: bool,
     /// Its title is a name the owner gave it.
     pub named: bool,
     pub conversation_key: String,

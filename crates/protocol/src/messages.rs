@@ -236,8 +236,10 @@ pub enum InputBlockReason {
     ConversationUnknown,
     /// The disk of the agent's computer has no room to save the message.
     DiskFull,
-    /// The agent isn't running; what waits for it goes once it runs again.
+    /// The agent isn't running; what waits for it starts it again.
     Ended,
+    /// The message's voice note is being transcribed.
+    Transcribing,
 }
 
 impl InputBlockReason {
@@ -302,7 +304,8 @@ impl InputBlockReason {
             Self::DiskFull => {
                 "The disk of the agent's computer is full, so the message could not be saved there. Free some room, then send it again."
             }
-            Self::Ended => "The agent isn't running; the message goes once it runs again.",
+            Self::Ended => "The agent is starting again; the message goes once it runs.",
+            Self::Transcribing => "Your voice note is being transcribed.",
             Self::Busy => {
                 "Another key sequence is being typed into the agent's pane; try again shortly."
             }

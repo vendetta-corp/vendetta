@@ -401,6 +401,10 @@ fn kept(command: bool) -> inbox::Kept {
         owners: true,
         command,
         to: None,
+        files: Vec::new(),
+        voice: None,
+        heard: None,
+        started: None,
     }
 }
 
@@ -415,11 +419,23 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let (agent, start) = agent(true);
-    let taken = inbox::accept(&agent, "device-1", "words", &kept(false)).unwrap();
+    let taken = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "device-1",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     assert_eq!(taken.state, State::Waiting);
     assert!(taken.conversation_key().ends_with(SESSION));
     // The same again is the same, whatever it says.
-    let again = inbox::accept(&agent, "device-1", "other", &kept(false)).unwrap();
+    let again = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "device-1",
+        "other",
+        &kept(false),
+    )
+    .unwrap();
     assert_eq!((again.key, &*again.text), (taken.key, "words"));
     assert!(taken.wait(InputBlockReason::Busy).unwrap());
     assert_eq!(state("device-1"), (State::Waiting, Some("busy".into())));
@@ -469,7 +485,13 @@ fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     let mut keeper = desk.giving();
     let (agent, start) = agent(true);
     let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
-    let taken = inbox::accept(&agent, "kept", "words", &kept(false)).unwrap();
+    let taken = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "kept",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     let chat = taken.chat.clone();
     Sending::kept(taken, false)
         .give(&agent, &start, "")
@@ -490,7 +512,13 @@ fn a_message_edited_since_it_was_read_goes_only_with_its_new_words() {
     let _entered = desk.instance.enter();
     let _keeper = desk.giving();
     let (agent, start) = agent(true);
-    let taken = inbox::accept(&agent, "edited", "words", &kept(false)).unwrap();
+    let taken = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "edited",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     let edited = inbox::edit("edited", "better words").unwrap().unwrap();
     let mut late = Sending::kept(taken, false);
     assert!(late.give(&agent, &start, "").is_err());
@@ -512,7 +540,13 @@ fn a_message_tried_again_and_again_is_one_row() {
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let (agent, start) = agent(true);
-    inbox::accept(&agent, "tried", "words", &kept(false)).unwrap();
+    inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "tried",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     let mut tries = std::collections::HashSet::new();
     for turn in 0..20 {
         if turn % 5 == 4 {
@@ -556,7 +590,13 @@ fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     let mut prompts = crate::agents::prompts::Prompts::default();
     // Asked for again by its sender twenty times while its agent is busy, it is one.
     for _ in 0..20 {
-        let one = inbox::accept(&agent, "shown", "words", &kept(false)).unwrap();
+        let one = inbox::accept(
+            (&agent.provider, &agent.session_id),
+            "shown",
+            "words",
+            &kept(false),
+        )
+        .unwrap();
         one.wait(InputBlockReason::Busy).unwrap();
         prompts.keep(&inbox::find("shown").unwrap().unwrap(), 1);
     }
@@ -574,7 +614,13 @@ fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     assert!(!prompts.keep(&inbox::find("shown").unwrap().unwrap(), 5));
     assert_eq!(prompts.still_waits("shown"), Some(false));
     // What may have arrived is not known any more.
-    let other = inbox::accept(&agent, "unsure", "words", &kept(false)).unwrap();
+    let other = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "unsure",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     prompts.keep(&other, 6);
     let mut send = Sending::kept(other, false);
     send.give(&agent, &start, "").unwrap();
@@ -584,6 +630,94 @@ fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
     assert_eq!(prompts.still_waits("unsure"), None);
 }
 
+/// Its process runs on in another conversation: what it was given and never wrote is settled at
+/// once, not when that process ends.
+#[test]
+fn a_message_given_before_a_clear_is_settled_at_the_clear() {
+    let desk = Desk::new("log-inbox-clear");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let conversation = (agent.provider.as_str(), agent.session_id.as_str());
+    for request in ["read", "held"] {
+        let taken = inbox::accept(conversation, request, request, &kept(false)).unwrap();
+        Sending::kept(taken, false)
+            .give(&agent, &start, "")
+            .unwrap();
+    }
+    keeper.take_given().unwrap();
+    // The bridge answers for the new conversation alone.
+    keeper.asks = |_, _| None;
+    keeper.next_list = Instant::now() + Duration::from_secs(60);
+    keeper.follow_given().unwrap();
+    assert!(keeper.next_list <= Instant::now(), "it is listed at once");
+    assert_eq!(state("held").0, State::Given);
+    desk.write(&[desk.prompt("row", "read", true)]);
+    let process = Some((agent.pid, start));
+    keeper.targets = desk.targets_of(false);
+    keeper
+        .targets
+        .get_mut(&key())
+        .unwrap()
+        .process
+        .clone_from(&process);
+    let new = Target {
+        live: true,
+        process,
+        path: None,
+        ..keeper.targets[&key()].clone()
+    };
+    keeper
+        .targets
+        .insert(("claude".into(), "after-clear".into()), new);
+    // Its transcript is read to the end first.
+    keeper.follow_given().unwrap();
+    assert_eq!(state("held").0, State::Given);
+    desk.read(&mut keeper);
+    assert_eq!(keeper.queue.pop_front(), Some(key()));
+    keeper.follow_given().unwrap();
+    assert_eq!(state("read").0, State::Read);
+    assert_eq!(state("held").0, State::MayHaveArrived);
+}
+
+/// A message's files are on the disk with it, outlast the places its text names them by, and go
+/// once it is settled.
+#[test]
+fn a_messages_files_stay_until_it_is_settled() {
+    let desk = Desk::new("log-inbox-files");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let photo = desk.folder.path().join("media/photo.png");
+    fs::create_dir_all(photo.parent().unwrap()).unwrap();
+    fs::write(&photo, "photo").unwrap();
+    let files = vec![photo.to_string_lossy().into_owned()];
+    attached::keep("files", &files, Some(b"voice")).unwrap();
+    let taken = inbox::accept(
+        ("claude", SESSION),
+        "files",
+        "words",
+        &inbox::Kept {
+            files: files.clone(),
+            ..kept(false)
+        },
+    )
+    .unwrap();
+    fs::remove_dir_all(photo.parent().unwrap()).unwrap();
+    attached::sweep(&std::collections::HashSet::new());
+    attached::put_back("files", &files).unwrap();
+    assert_eq!(fs::read(&photo).unwrap(), b"photo");
+    assert_eq!(attached::voice("files").unwrap(), b"voice");
+    assert!(taken.settle(State::Cancelled, None).unwrap());
+    assert!(attached::voice("files").is_err());
+    assert!(attached::keep("../up", &files, None).is_err());
+    assert!(attached::keep("gone", &["/no/such/file".to_owned()], None).is_err());
+    assert!(
+        !vendetta_protocol_rt::state_directory()
+            .join("inbox-files/gone")
+            .exists()
+    );
+}
+
 #[test]
 fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     let desk = Desk::new("log-inbox-command");
@@ -591,7 +725,13 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     let mut keeper = desk.giving();
     let (agent, start) = agent(true);
     for (request, text) in [("c1", "/compact now"), ("c2", "/mcp")] {
-        let taken = inbox::accept(&agent, request, text, &kept(true)).unwrap();
+        let taken = inbox::accept(
+            (&agent.provider, &agent.session_id),
+            request,
+            text,
+            &kept(true),
+        )
+        .unwrap();
         let id = Sending::kept(taken, false).give(&agent, &start, text);
         assert!(id.unwrap().is_some());
     }
@@ -615,8 +755,20 @@ fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();
     let (agent, start) = agent(false);
-    let taken = inbox::accept(&agent, "lost", "words", &kept(false)).unwrap();
-    inbox::accept(&agent, "waits", "words", &kept(false)).unwrap();
+    let taken = inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "lost",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
+    inbox::accept(
+        (&agent.provider, &agent.session_id),
+        "waits",
+        "words",
+        &kept(false),
+    )
+    .unwrap();
     Sending::kept(taken, false)
         .give(&agent, &start, "")
         .unwrap();

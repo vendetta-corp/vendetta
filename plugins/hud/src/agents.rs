@@ -226,6 +226,7 @@ mod tests {
             cwd: Default::default(),
             question_pending: false,
             saves_messages: false,
+            saves_voice: false,
             starting: false,
             bridge_stale_ms: None,
             limit_resets_ms: None,

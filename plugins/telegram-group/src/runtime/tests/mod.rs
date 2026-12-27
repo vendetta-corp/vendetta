@@ -1291,6 +1291,8 @@ fn sample_history_entry() -> Value {
         exited: true,
         starting: false,
         resumed: false,
+        saves_messages: false,
+        saves_voice: false,
         named: true,
         conversation_key: "conv-1".into(),
         process_key: "proc-1".into(),

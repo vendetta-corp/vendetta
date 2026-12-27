@@ -46,11 +46,13 @@ pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bo
 /// What a message waits for, as the agent's worker says, `name` its harness.
 pub(super) fn words(name: &str, reason: Option<vendetta_protocol::InputBlockReason>) -> String {
     use vendetta_protocol::InputBlockReason::{
-        Approval, NativeInspection, QuestionPending, Unavailable, UnknownState,
+        Approval, Ended, NativeInspection, QuestionPending, Transcribing, Unavailable, UnknownState,
     };
     match reason {
         Some(Approval) => format!("{name} asks for approval"),
         Some(QuestionPending) => format!("{name} asks a question"),
+        Some(Ended) => format!("{name} is starting again"),
+        Some(Transcribing) => "your voice note is being transcribed".to_owned(),
         None | Some(NativeInspection | UnknownState | Unavailable) => {
             format!("{name} can't take it this moment")
         }

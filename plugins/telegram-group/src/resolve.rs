@@ -478,6 +478,8 @@ mod tests {
             exited,
             starting: false,
             resumed: false,
+            saves_messages: false,
+            saves_voice: false,
             named: true,
             conversation_key: key.into(),
             process_key: format!("proc-{id}"),

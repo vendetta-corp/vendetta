@@ -133,6 +133,17 @@ fn play(script: &Mutex<Box<ControlScript>>, name: &str, args: Value) -> Result<V
     }
 }
 
+/// A message as it goes to a worker.
+#[derive(Clone, Default)]
+pub(crate) struct Prompt {
+    pub(crate) text: String,
+    /// The id it is saved under there; the rest goes only with one.
+    pub(crate) request: Option<String>,
+    /// The files its text names, by their paths there.
+    pub(crate) files: Vec<String>,
+    pub(crate) recording: Option<vendetta_protocol::rpc::conversation::Recording>,
+}
+
 impl Backend {
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn script(
@@ -298,7 +309,7 @@ impl Backend {
         expected_id: &str,
         conversation_key: &str,
         process_key: &str,
-        (text, request): (&str, Option<&str>),
+        prompt: &Prompt,
         timeout: Duration,
     ) -> Result<Value> {
         let end = Instant::now() + timeout;
@@ -307,7 +318,7 @@ impl Backend {
             let left = end.saturating_duration_since(Instant::now());
             let sent = self.send_message_once(
                 (expected_id, conversation_key, process_key),
-                (text, request),
+                prompt,
                 (left, tried),
             );
             tried = true;
@@ -315,7 +326,7 @@ impl Backend {
             // is taken once, however often it is sent.
             match sent {
                 Err(error)
-                    if request.is_some()
+                    if prompt.request.is_some()
                         && crate::router::sandboxes::SandboxRefused::from_error(&error)
                             .is_none()
                         && Instant::now() + SEND_AGAIN < end =>
@@ -330,13 +341,19 @@ impl Backend {
     fn send_message_once(
         &self,
         (expected_id, conversation_key, process_key): (&str, &str, &str),
-        (text, request): (&str, Option<&str>),
+        prompt: &Prompt,
         (timeout, tried): (Duration, bool),
     ) -> Result<Value> {
         let params = |id: &str| {
-            let mut params = json!({"id": id, "text": text});
-            if let Some(request) = request {
+            let mut params = json!({"id": id, "text": prompt.text});
+            if let Some(request) = &prompt.request {
                 params["request"] = json!(request);
+                if !prompt.files.is_empty() {
+                    params["files"] = json!(prompt.files);
+                }
+                if let Some(recording) = &prompt.recording {
+                    params["recording"] = json!(recording);
+                }
             }
             params
         };
@@ -358,6 +375,17 @@ impl Backend {
                     })
                     .and_then(|agent| agent["id"].as_str())
                     .map(str::to_owned)
+                    // One that is saved goes to the conversation, which it starts again.
+                    .or_else(|| {
+                        prompt.request.as_ref()?;
+                        let asked = json!({"conversation_key": conversation_key});
+                        let listed = fresh.call_timeout("list_history", asked, timeout).ok()?;
+                        let entry = listed["entries"].as_array()?.iter().find(|entry| {
+                            entry["conversation_key"] == conversation_key
+                                && entry["saves_messages"] == true
+                        })?;
+                        Some(entry["id"].as_str()?.to_owned())
+                    })
                     // Its agent may be gone since a try nobody answered, which
                     // the worker may have saved: it says.
                     .or_else(|| tried.then(|| expected_id.to_owned()));

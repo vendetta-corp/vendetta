@@ -221,6 +221,12 @@ impl Router {
                 "The agent bound when album collection began has changed. Nothing was submitted.",
             ));
         }
+        let ordinary = ordinary_prompt && !commands::new_command(text);
+        let saved = if ordinary {
+            self.saved_for(index, update)
+        } else {
+            None
+        };
         // A marked send's second pass was already in order when it first came.
         let second_pass = update.heard_voice.is_some()
             || update
@@ -231,9 +237,9 @@ impl Router {
             self.state.topics[index].pending,
             Some(Pending::Terminate { sequence, .. }) if sequence != update.sequence
         ) && initial.is_none()
+            && saved.is_none()
         {
             // Held, a reset would go as a prompt.
-            let ordinary = ordinary_prompt && !commands::new_command(text);
             let restores = self.restores(index, ordinary, queued && !root);
             return done(self.input_while_exiting(update, index, restores));
         }
@@ -282,6 +288,7 @@ impl Router {
         // The owner's new /stop supersedes an uncertain interrupt, or interrupts
         // past a confirming off-thread send: both leave no prompt replayed.
         if (self.state.topics[index].pending.is_some()
+            && saved.is_none()
             && !(ordinary_prompt
                 && matches!(
                     self.state.topics[index].pending,
@@ -392,6 +399,53 @@ impl Router {
             key,
             index,
             ordinary_prompt,
+            saved,
         }))
+    }
+
+    /// The conversation of topic `index` as its worker takes `update` for it,
+    /// saved, while no agent runs it or a stop or restart is ending the one
+    /// that does: the worker starts it again for that message, once. None for
+    /// what goes another way, which says why where it can't.
+    fn saved_for(&mut self, index: usize, update: &Incoming) -> Option<Agent> {
+        let topic = &self.state.topics[index];
+        let waits = match topic.pending {
+            None | Some(Pending::Input { .. }) => true,
+            // What came before the stop is dropped with it.
+            Some(Pending::Terminate { sequence, delete }) => !delete && sequence < update.sequence,
+            _ => false,
+        };
+        let key = topic.conversation_key.clone();
+        if update.request.is_none()
+            || !waits
+            || !topic.session_known
+            || topic.deleted
+            || topic.superseded
+            || self.held_prompts.contains_key(&key)
+            || self.held_stops.contains_key(&key)
+        {
+            return None;
+        }
+        let agents = self.discover().ok()?;
+        if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
+            let ending = waiting::stopping(agent) && unique(&agents, agent);
+            return (ending && Self::can_be_saved(update, agent)).then(|| agent.clone());
+        }
+        if self.unnamed(index) {
+            return None;
+        }
+        let history = self
+            .call("list_history", json!({"conversation_key": key}))
+            .ok()?;
+        let mut entries = history["entries"]
+            .as_array()?
+            .iter()
+            .filter(|entry| entry["conversation_key"] == key.as_str());
+        let entry = entries.next().filter(|_| entries.next().is_none())?;
+        // As it is listed once it runs.
+        let mut agent = entry.clone();
+        agent["state"] = json!("unknown");
+        let agent: Agent = serde_json::from_value(agent).ok()?;
+        Self::can_be_saved(update, &agent).then_some(agent)
     }
 }

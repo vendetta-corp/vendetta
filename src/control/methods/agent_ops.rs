@@ -395,6 +395,8 @@ impl Control {
         let idle = matches!(agent.state, State::Idle | State::Input | State::Limited)
             && agent.background.is_none();
         let terminals = self.terminals.clone();
+        // What is sent from here on starts it again.
+        let asked_ms = chrono::Utc::now().timestamp_millis();
         // Its conversation's work ends with it; not stopped after all, it is not stopping.
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
@@ -431,7 +433,7 @@ impl Control {
             terminate()?
         }
         .map(str::to_owned);
-        super::conversation::inbox::stopped(self, &keys.0);
+        super::conversation::inbox::stopped(self, &keys.0, asked_ms);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {

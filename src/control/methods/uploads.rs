@@ -32,7 +32,7 @@ const MAX_BYTES: u64 = 1152 * 1024 * 1024;
 const MAX_FILES: usize = 256;
 
 struct Upload {
-    /// The agent process it is for (pid and start): each piece may come
+    /// The agent process it is for (pid and start), or the conversation: each piece may come
     /// with another handle, on another connection.
     agent: String,
     path: PathBuf,
@@ -62,14 +62,19 @@ fn stage_agent_file(control: &mut Control, _name: &str, arguments: Value) -> Res
         control.require_owner("stage_agent_file")?;
     }
     let args: StageAgentFile = serde_json::from_value(arguments)?;
-    let (_, agent) = control.resolve_recent(&args.id)?;
-    control.still(&args.id)?;
-    let start = &control
-        .agents
-        .get(&args.id)
-        .context("Agent identity unavailable")?
-        .start;
-    let process = format!("{}:{start}", agent.pid);
+    // For the message that starts a conversation again, it is that conversation's.
+    let process = if control.archives.contains_key(&args.id) {
+        control.message_target(&args.id)?.2
+    } else {
+        let (_, agent) = control.resolve_recent(&args.id)?;
+        control.still(&args.id)?;
+        let start = &control
+            .agents
+            .get(&args.id)
+            .context("Agent identity unavailable")?
+            .start;
+        format!("{}:{start}", agent.pid)
+    };
     let piece = STANDARD
         .decode(&args.data)
         .context("A piece that is not base64")?;

@@ -266,6 +266,7 @@ pub fn open_with(
                 Ok(json!({"notes":harness.person_notes}))
             }
             "prompts" => Ok(json!({"prompts":harness.prompts, "unanswered":harness.unanswered})),
+            "read_transcript" => Ok(json!({"prompt":args["prompt"],"heard":harness.heard})),
             "secret_requests" => {
                 ensure!(
                     !harness.secret_approvals_off,

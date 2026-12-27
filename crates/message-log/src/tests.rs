@@ -181,7 +181,7 @@ fn a_message_is_edited_while_it_waits_and_given_until_its_fate() {
     log.put_chat(&of).unwrap();
     let key = log.accept("a", &message("r1")).unwrap().key;
     log.settle("a", key, State::Waiting, Some("busy")).unwrap();
-    let edited = log.edit("a", key, "other words").unwrap();
+    let edited = log.edit("a", key, "other words", None).unwrap();
     assert_eq!(
         (edited.state, &*edited.text),
         (Some(State::Waiting), "other words")
@@ -192,7 +192,7 @@ fn a_message_is_edited_while_it_waits_and_given_until_its_fate() {
         (Some(State::Given), "other words", None, Some("{}"))
     );
     let settled = |done| matches!(done, Err(Error::Settled(State::Given)));
-    assert!(settled(log.edit("a", key, "too late")));
+    assert!(settled(log.edit("a", key, "too late", None)));
     // Given again, another way.
     log.give("a", key, None).unwrap();
     let sent = log.sent("r1").unwrap().unwrap();

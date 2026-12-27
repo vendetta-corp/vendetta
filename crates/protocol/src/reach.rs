@@ -168,7 +168,12 @@ const TABLE: &[(Reach, &[&str])] = &[
     (Given(Anyone), &["prompts"]),
     (
         Given(OwnerOrWorker),
-        &["cancel_alert", "cancel_prompt", "edit_prompt"],
+        &[
+            "cancel_alert",
+            "cancel_prompt",
+            "edit_prompt",
+            "read_transcript",
+        ],
     ),
     (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.

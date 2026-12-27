@@ -365,6 +365,10 @@ impl Router {
                     .unwrap_or(member.sequence)
             });
             let mut update = album.members.remove(0);
+            update.request = update.request.take().or_else(|| {
+                let mut members = album.members.iter_mut();
+                members.find_map(|member| member.request.take())
+            });
             update.album = album.members;
             update.album_target = album.target.clone();
             let members = std::iter::once(&update).chain(&update.album);

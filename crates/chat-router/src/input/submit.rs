@@ -3,6 +3,8 @@
 use super::super::*;
 use super::{Command, Target};
 use crate::app_wire::quoted_json;
+use crate::backend::Prompt;
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 impl Router {
     /// The prompt built from the input and its media, and its guarded submission.
@@ -22,6 +24,37 @@ impl Router {
         let mut reply_transcript = None;
         let mut album_reply_transcripts = Vec::new();
         let mut cut = Vec::new();
+        // Its worker keeps it with its files, whatever its agent does now.
+        let saved =
+            initial.is_none() && (target.saved.is_some() || self.goes_saved(update, &current));
+        let mut files: Vec<String> = Vec::new();
+        let recording = match &update.voice {
+            Some(voice) if saved && update.heard_voice.is_none() => {
+                self.beat();
+                let audio = match self.transport.unrecorded().download_voice(voice) {
+                    Ok(audio) => audio,
+                    Err(error) => {
+                        self.active()?;
+                        eprintln!("Voice download/validation failed; nothing submitted: {error}");
+                        return self.refuse_voice(
+                            update,
+                            Refusal::VoiceFailed,
+                            &format!("Voice download or audio validation failed: {error}. Nothing was submitted."),
+                            (!crate::oversized_voice(&error)).then(|| identity(&current)),
+                        );
+                    }
+                };
+                Some(vendetta_protocol::rpc::conversation::Recording {
+                    place: format!(
+                        "[voice note {}]",
+                        update.request.as_deref().unwrap_or_default()
+                    ),
+                    audio: STANDARD.encode(audio.into_bytes()),
+                    max_seconds: self.voice_max_seconds,
+                })
+            }
+            _ => None,
+        };
         if let Some(heard) = &update.heard_voice {
             if current.id != heard.agent.0
                 || current.process_key != heard.agent.1
@@ -59,6 +92,9 @@ impl Router {
             return self.rejected_input(update, Refusal::AgentChanged, "Agent changed or started a question while transcribing. The marked message was not sent.");
         }
         let text = voice_transcript.as_deref().unwrap_or(text);
+        let text = recording
+            .as_ref()
+            .map_or(text, |recording| recording.place.as_str());
         let text = update
             .marks
             .as_ref()
@@ -177,6 +213,7 @@ impl Router {
                 if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                     return Ok(());
                 }
+                files.push(path.to_string_lossy().into_owned());
                 documents.push(vendetta_media::document_entry(
                     if document.video {
                         "Current video"
@@ -239,6 +276,7 @@ impl Router {
             if !self.attachments_go(update, &current, index, root && initial.is_none())? {
                 return Ok(());
             }
+            files.push(path.to_string_lossy().into_owned());
             documents.push(vendetta_media::document_entry(
                 label,
                 document.file_name.as_deref(),
@@ -290,6 +328,19 @@ impl Router {
             image_bytes = image_bytes.saturating_add(image.bytes().len());
             if image_bytes > 16 * 1024 * 1024 {
                 return self.rejected_input(update, Refusal::TooLarge, "Photos and references exceed the combined 16 MiB image limit. Nothing was submitted; no file fallback was used.");
+            }
+            if saved {
+                let path = if self.files_unreachable(&current) {
+                    let bytes = image.bytes();
+                    let size = bytes.len() as u64;
+                    self.stage_file(&current, &mut &*bytes, size, false, image.extension())
+                } else {
+                    self.media.put(&image)
+                };
+                let path = self.input_preflight(update, path)?;
+                files.push(path.to_string_lossy().into_owned());
+                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
+                continue;
             }
             let fresh = self.target(&key, root && initial.is_none());
             let fresh = match fresh {
@@ -430,9 +481,15 @@ impl Router {
         {
             return Ok(());
         }
-        self.state.topics[index].pending = Some(Pending::Input {
-            sequence: update.sequence,
-        });
+        // A stop under way is still to be seen to its end.
+        if !matches!(
+            self.state.topics[index].pending,
+            Some(Pending::Terminate { .. })
+        ) {
+            self.state.topics[index].pending = Some(Pending::Input {
+                sequence: update.sequence,
+            });
+        }
         self.save()?;
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);
@@ -460,7 +517,13 @@ impl Router {
                 receipt,
             )
         } else {
-            self.dispatch_send_message(update, &key, &current, &prompt, voice_transcript, cut)
+            let prompt = Prompt {
+                text: prompt,
+                request: None,
+                files,
+                recording,
+            };
+            self.dispatch_send_message(update, &key, &current, prompt, voice_transcript, cut)
         }
     }
 }

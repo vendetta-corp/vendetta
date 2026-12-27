@@ -4,14 +4,11 @@
 //! crash anywhere leaves a row that says where it was. The same request again is the same row.
 
 use super::{
+    attached,
     copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
-    session_key,
 };
-use crate::agents::{
-    discovery::Agent,
-    prompts::{Origin, Target},
-};
+use crate::agents::prompts::{Origin, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -20,7 +17,7 @@ use std::{
 };
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
 pub use vendetta_message_log::{Error, State};
-use vendetta_protocol::InputBlockReason;
+use vendetta_protocol::{InputBlockReason, rpc::conversation::Heard};
 
 /// How long a sender waits for a log that a worker just started has yet to open.
 const OPENS: Duration = Duration::from_secs(5);
@@ -120,6 +117,25 @@ pub struct Kept {
     /// The process it was last given to, by pid and start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<(u32, String)>,
+    /// The files its text names, kept for it ([`super::attached`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// Its voice note, while that is to be transcribed, and what it said then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
+    /// How often its conversation was started again for it, and when last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<(u32, i64)>,
+}
+
+/// A voice note to be transcribed.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Voice {
+    /// The words of the message that its transcript replaces.
+    pub place: String,
+    pub max_seconds: u32,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -171,16 +187,22 @@ fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
     }))
 }
 
-/// Takes a message to `agent`: once this returns it is on the disk. One taken before under the same
-/// request is answered as it is now, whatever `text` says.
-pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
+/// Takes a message to the conversation of `harness` and `session`: once this returns it is on the
+/// disk. One taken before under the same request is answered as it is now, whatever `text` says.
+pub fn accept(
+    (harness, session): (&str, &str),
+    request: &str,
+    text: &str,
+    kept: &Kept,
+) -> Result<Message, Error> {
     let log = log()?;
     let mut log = lock(&log);
     if let Some(row) = log.sent(request)? {
         return read(&log, row)?.ok_or(Error::Tied);
     }
     let at_ms = chrono::Utc::now().timestamp_millis();
-    let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
+    let key = (harness.to_owned(), session.to_owned());
+    let chat = chat_in(&mut log, &key, at_ms)?;
     let mut content = super::part::prompt(at_ms, text.to_owned());
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
     if kept.command {
@@ -191,7 +213,10 @@ pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<M
         &chat,
         &Sent {
             request: request.to_owned(),
-            why: None,
+            why: kept
+                .voice
+                .as_ref()
+                .map(|_| code(InputBlockReason::Transcribing)),
             content,
         },
     )?;
@@ -278,9 +303,33 @@ impl Message {
         if self.state != to || self.why.as_deref() != why {
             log.settle(&self.chat, self.key, to, why)?;
             drop(log);
+            if !matches!(to, State::Waiting | State::Given) {
+                attached::release(&self.request);
+            }
             changed();
         }
         Ok(true)
+    }
+
+    /// Whether its voice note is still to be transcribed.
+    pub fn unheard(&self) -> bool {
+        self.state == State::Waiting && self.kept.voice.is_some()
+    }
+
+    /// Changes what its row says of it, and its `text`, while it waits as it did when it was read;
+    /// none when it no longer does.
+    pub fn change(&self, text: &str, kept: &Kept) -> Result<Option<Message>, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(None);
+        };
+        if row.state != Some(State::Waiting) || row.text != self.text {
+            return Ok(None);
+        }
+        let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+        let row = log.edit(&self.chat, self.key, text, Some(&data))?;
+        read(&log, row)
     }
 
     /// It surely did not reach its agent, and goes once `why` is over.
@@ -291,7 +340,9 @@ impl Message {
     /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.
     pub fn ran(&self) -> Result<(), Error> {
         let log = log()?;
-        ran(&mut lock(&log), &self.chat, &self.request)
+        ran(&mut lock(&log), &self.chat, &self.request)?;
+        attached::release(&self.request);
+        Ok(())
     }
 }
 
@@ -320,7 +371,11 @@ pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
     let Some(row) = log.sent(request)? else {
         return Ok(None);
     };
-    match log.edit(&row.chat, row.key, text) {
+    // Its words are still to come.
+    if kept_in(row.data.as_deref()).is_some_and(|kept| kept.voice.is_some()) {
+        return Ok(None);
+    }
+    match log.edit(&row.chat, row.key, text, None) {
         Ok(row) => read(&log, row),
         Err(Error::Settled(_)) => Ok(None),
         Err(error) => Err(error),

@@ -20,14 +20,15 @@ impl Router {
         index: usize,
         master: bool,
     ) -> Result<bool> {
+        if self.goes_saved(update, current) {
+            self.active()?;
+            return Ok(true);
+        }
         if let Ok(fresh) = self.target(&current.conversation_key, master)
             && fresh.id == current.id
             && fresh.process_key == current.process_key
         {
             self.active()?;
-            if self.goes_saved(update, &fresh) {
-                return Ok(true);
-            }
             if self.hold_behind_state(index, update, &fresh)? {
                 return Ok(false);
             }

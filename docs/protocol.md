@@ -289,7 +289,7 @@ publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
 
-`send_message {id, text, require_idle?, origin?, request?}`'s receipt for an accepted prompt adds
+`send_message {id, text, require_idle?, origin?, request?, files?, recording?}`'s receipt for an accepted prompt adds
 `prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
 input, then `read`, or `dropped` when the agent will never read it, as when
 Claude refuses a held prompt after Escape in its terminal, Codex's turn is stopped
@@ -304,7 +304,15 @@ its Mod, on this worker), `submitted` then means the message is saved on the age
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
-passes, or `ended` while the agent isn't running. One that may have reached the agent, when nothing
+passes, `ended` while the agent isn't running, or `transcribing`. A message for a conversation that
+isn't running starts it again, at most three times; `id` may then be the handle of its
+`list_history` entry, which has `saves_messages` too. A Stop drops what was sent before it.
+`files` are the absolute paths of the files the text names on the agent's computer: they are saved
+with the message, and are where the text says until the agent has it. `recording {place, audio,
+max_seconds}`, for an agent with `saves_voice: true`, is a voice note (`audio` in base64) saved the
+same way; the worker transcribes it with its speech service and puts the words where the text has
+`place`. One that can't be transcribed is refused, and the chat says why. Files and recording go
+once the message is given or dropped. One that may have reached the agent, when nothing
 can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
 it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
 From the owner (their terminal, the app, Telegram, Discord), a Claude Code session
@@ -1064,6 +1072,7 @@ Additional methods, for any client:
 | `prompts {conversation_key?, prompts?}` | `{prompts: [{prompt, conversation_key, delivery?, why?, cancellable?, changed_ms, origin, text_hash}], unanswered?}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read`, `dropped`, or `cancelled`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`. With `prompts`, ids `send_message` or `prompts` gave, those alone, each asked of the worker or sandbox that gave it: one no longer known is left out, as is one of a sandbox that is stopped or removed or of a worker that left the fleet, and one whose worker or sandbox did not answer is in `unanswered`, to ask again on a `prompts` event or later. Another worker's are listed only by id or by their `conversation_key`. Ids, states, and origins only, no text. `cancellable: true` marks a `waiting` one its harness still holds, which `cancel_prompt` can withdraw: a saved one, and Claude's Mod's, prompts and slash commands sent mid-turn. One typed into an agent's own input (Codex, omp) waits there and is not. |
 | `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, or `{prompt, cancelled: false, reason}` changing nothing, `reason` `unknown`, `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), or `delivered` (its harness no longer held it: it is reaching the agent). An outcome the harness leaves unknown is an error and is never tried again. A sandbox's, `NAME:<id>`, is withdrawn in its sandbox, and another worker's, `WORKER/<id>`, on that worker. The owner's and supervised plugins' alone. |
 | `edit_prompt {prompt, text}` | Changes the words of a saved message (`send_message`'s `request`) its agent was not given yet: `{prompt, edited: true}`, or `edited: false`, nothing changed, once the agent has it, its fate is settled, or it was never saved. Callers and other workers' as `cancel_prompt`. |
+| `read_transcript {prompt}` | What the voice note of a saved message said (`send_message`'s `recording`): `{prompt, heard?: {text, seconds, cut}}`, `cut` when the note went on after those `seconds`; no `heard` while it isn't transcribed. Callers as `edit_prompt`'s. |
 | `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. Another worker's, by the ID `alerts` gives it here, is cancelled on that worker, for the owner and supervised plugins. `vendetta alert --cancel ID` and the app's timer cancel call it. |
 | `live_set {content}` or `{update}`, with `agent?` | Shows the caller's Live Activity on the owner's iPhone: `content` starts or replaces it, `update` changes the one showing (each field given replaces, `clear` lists fields to remove). Content is `vendetta_app_wire::live::Content` (`docs/dev/plans/live-activities.md`): `title`, `subtitle`, `status {text, tone}`, `progress {value, total}`, `timer {ends}` or `{starts}` (ms), up to three `counters [{label, value}]`, `icon` (an SF Symbol name), `tone`. The caller is found as for `alert`, `agent` naming a live agent alone (an activity ends with its agent): an agent (`agent:KEY`), a plugin (`plugin:NAME`), else any process (`root`, one shared by every such process); each has one. At most 4 show at once. Replies the activity `{id, conversation_key?, origin, content, started_ms, updated_ms, state, ended_ms?, dismiss_ms?}`, `origin` its last setter's, and publishes `live`. Kept in memory only. `vendetta live start` and `update` call it, passing `VENDETTA_AGENT` as `agent`. |
 | `live_end {dismiss_after_ms?, agent?}` | Ends the caller's Live Activity, the caller found as for `live_set`; its last content stays on the lock screen `dismiss_after_ms` (at most 4 h), else leaves at once. An agent's also ends when `list_agents` no longer lists it live, and any after 7 h 55 min. `vendetta live end` calls it. |
@@ -2554,7 +2563,7 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 `process_replaced`, `conversation_unsaved`, `agent_instructions`, and `keep_agents` and `ephemeral_agents`, which
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
-that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
+that worker: `prompts`, `cancel_prompt`, `edit_prompt`, and `read_transcript` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
 `secret_decide` for an approval card, also `WORKER/<id>`.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did

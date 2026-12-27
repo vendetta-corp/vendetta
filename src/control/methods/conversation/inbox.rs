@@ -3,16 +3,20 @@
 //! has it. What the log says is where it goes on after any crash.
 
 use super::prompts::{declared_quit, deliver, owners_own};
+use super::voice::{self, Unheard};
 use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::sync::Mutex;
 use vendetta_agents::agents::{
     annotations::worker_note,
     message_log::{
-        Sending, Went,
-        inbox::{self, Error, Kept, Message},
+        Sending, Went, attached,
+        inbox::{self, Error, Kept, Message, Voice},
     },
     prompts::{Delivery, withdraw},
+    stopping,
 };
+use vendetta_protocol::rpc::agents::EndedBy;
 use vendetta_protocol::rpc::conversation::{
     Cancelled, EditPrompt, Edited, SendMessage, SendRefusal, Sent,
 };
@@ -29,8 +33,19 @@ const LOOKS: Duration = Duration::from_secs(30);
 /// as one that may have. `VENDETTA_TEST_INBOX_UNSURE_MS` in a test.
 const UNSURE_TRIES: u32 = 10;
 const UNSURE: Duration = Duration::from_secs(60);
-/// How many conversations are given to at once.
+/// How many conversations are given to at once, and how many voice notes transcribed.
 const GIVERS: usize = 8;
+const HEARERS: usize = 2;
+/// How long a voice note waits for a speech service that isn't there.
+const UNSERVED: Duration = Duration::from_secs(10 * 60);
+/// How often a conversation is started again for one message, and how long after a start that was
+/// not seen to come to anything it is tried once more: until then it may still come.
+const STARTS: u32 = 3;
+const START_AGAIN: Duration = Duration::from_secs(60);
+/// How long a restart is left to bring its conversation back itself.
+const RESTARTS: Duration = Duration::from_secs(120);
+/// How often the files of what waits are kept from expiring where its text names them.
+const FRESH: Duration = Duration::from_secs(60 * 60);
 
 /// When this worker last tried a message, and what it found.
 struct Asked {
@@ -57,6 +72,20 @@ vendetta_instance::instance_local! {
 vendetta_instance::instance_local! {
     /// The conversations given to at this moment.
     static GIVING: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+}
+
+vendetta_instance::instance_local! {
+    /// The voice notes being transcribed.
+    static HEARING: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+}
+vendetta_instance::instance_local! {
+    /// One message is taken at a time, so two tries of one never share its files.
+    static TAKING: Mutex<()> = const { Mutex::new(()) };
+}
+
+/// Whether the messages to the conversation of `entry` are saved, and start it again.
+pub(in crate::control::methods) fn saves(entry: &history::Entry) -> bool {
+    !entry.session_id.is_empty() && inbox::saves(&entry.provider)
 }
 
 /// Gives to one conversation: nobody else does meanwhile.
@@ -179,9 +208,10 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         SendMessage::is_request(request),
         "A request is 1 to 64 letters, digits, \"-\" or \"_\""
     );
-    let saves = control.agents.get(&args.id).is_none_or(|identity| {
-        !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
-    });
+    let target = control.message_target(&args.id).ok();
+    let saves = target
+        .as_ref()
+        .is_none_or(|(provider, session, ..)| !session.is_empty() && inbox::saves(provider));
     if args.require_idle || !saves {
         return Ok(None);
     }
@@ -209,21 +239,63 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     if !vendetta_protocol::text_ok(&text, 64 * 1024) {
         return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
     }
-    let agent = match control.resolve(&args.id) {
-        Ok((_, agent)) => agent,
-        Err(error) => {
-            return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
+    // One that ended meanwhile is started again, as one of the history is.
+    let runs = match control.agents.get(&args.id) {
+        Some(identity) => {
+            let (pid, start) = (identity.pid, identity.start.clone());
+            match control.resolve(&args.id) {
+                Ok(_) => true,
+                Err(_) if history::process_exited(pid, &start) => false,
+                Err(error) => {
+                    return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
+                }
+            }
         }
+        None => false,
+    };
+    let Some((provider, session, conversation, _)) = target else {
+        return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
+    };
+    let audio = match &args.recording {
+        Some(recording) => {
+            ensure!(
+                !recording.place.is_empty() && text.contains(&recording.place),
+                "The message has no place for its recording"
+            );
+            let audio = STANDARD.decode(&recording.audio);
+            Some(audio.context("The recording is not base64")?)
+        }
+        None => None,
     };
     let kept = Kept {
         origin,
         owners: owners_own(control, name, args.origin.as_ref())?,
         command: text.trim_start().starts_with('/'),
         to: None,
+        files: args.files.clone(),
+        voice: args.recording.as_ref().map(|recording| Voice {
+            place: recording.place.clone(),
+            max_seconds: recording.max_seconds,
+        }),
+        heard: None,
+        started: None,
     };
-    let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);
-    let message = match inbox::accept(&agent, request, &text, &kept) {
+    let accepted = {
+        let _taking = TAKING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Another try of it may have been first.
+        match inbox::find(request) {
+            Ok(None) => attached::keep(request, &args.files, audio.as_deref())
+                .map_err(Error::from)
+                .and_then(|()| inbox::accept((&provider, &session), request, &text, &kept))
+                .inspect_err(|_| attached::release(request)),
+            Ok(Some(message)) => Ok(message),
+            Err(error) => Err(error),
+        }
+    };
+    let message = match accepted {
         Ok(message) => message,
         Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
         Err(error) => return Err(error.into()),
@@ -231,7 +303,9 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     show(control, &message);
     // From here on it is saved: whatever happens, that is what its sender hears.
     let first = claim.is_some()
+        && runs
         && message.state == inbox::State::Waiting
+        && !message.unheard()
         && inbox::unsettled().is_ok_and(|messages| {
             let before = |other: &&Message| other.request != message.request;
             messages
@@ -264,6 +338,11 @@ fn for_good(reason: InputBlockReason) -> bool {
 /// Gives `message` to the agent `id` through the same checks and ways as any message, `again` under
 /// the id it was last given under, and notes what came of it.
 fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent {
+    if let Err(error) = attached::put_back(&message.request, &message.kept.files) {
+        eprintln!("Waiting messages: a message's files are not in place: {error}");
+        asked(&message.request, Now::Waits);
+        return stands(control, id, message);
+    }
     let mut sending = Sending::kept(message.clone(), again);
     let arguments = json!({"id": id, "text": message.text, "require_idle": false});
     let before = (
@@ -401,17 +480,37 @@ pub(crate) fn start(
             let heartbeat =
                 vendetta_protocol_rt::Heartbeat::new("Waiting messages", Duration::from_secs(120));
             let mut shown = false;
+            let mut fresh: Option<Instant> = None;
             loop {
                 heartbeat.beat();
                 let rests = pass(&tmux_socket, scans.as_ref(), &mut shown);
+                if fresh.is_none_or(|at| at.elapsed() >= FRESH) && keep_files() {
+                    fresh = Some(Instant::now());
+                }
                 inbox::rest(rests.max(Duration::from_millis(20)));
             }
         })?;
     Ok(())
 }
 
+/// Keeps the files of what waits where its text names them, and drops those nothing waits with;
+/// whether it could look.
+fn keep_files() -> bool {
+    let Ok(messages) = inbox::unsettled() else {
+        return false;
+    };
+    for message in &messages {
+        if let Err(error) = attached::put_back(&message.request, &message.kept.files) {
+            eprintln!("Waiting messages: a message's files are not in place: {error}");
+        }
+    }
+    let open = messages.iter().map(|message| message.request.as_str());
+    attached::sweep(&open.collect());
+    true
+}
+
 /// Starts to give each conversation the first of its messages that waits, when it is time; until
-/// when there is nothing to do.
+/// when there is nothing to do. Each voice note is transcribed at once, whatever waits before it.
 fn pass(
     tmux_socket: &Path,
     scans: Option<&vendetta_agents::agents::handle::SharedScan>,
@@ -446,6 +545,11 @@ fn pass(
     let mut seen = HashSet::new();
     for message in messages {
         let conversation = message.conversation_key();
+        if message.unheard() {
+            seen.insert(conversation);
+            rests = rests.min(start_hearing(&message));
+            continue;
+        }
         if seen.contains(&conversation) || message.state == inbox::State::Given && !unread(&message)
         {
             continue;
@@ -513,11 +617,11 @@ fn later(
         Ok(Some((id, _))) => id,
         Ok(None) => {
             asked(request, Now::Ended);
-            if !again
-                && message.wait(InputBlockReason::Ended).is_ok()
-                && let Ok(Some(now)) = inbox::find(request)
-            {
-                show(&control, &now);
+            if !again && message.wait(InputBlockReason::Ended).unwrap_or(false) {
+                start_again(&mut control, &claim.0, request);
+                if let Ok(Some(now)) = inbox::find(request) {
+                    show(&control, &now);
+                }
             }
             return;
         }
@@ -540,6 +644,194 @@ fn later(
             &claim.0,
             &format!("A message that waited was not sent: {why}"),
         );
+    }
+}
+
+/// Starts the conversation of the message under `request` again, which goes there once it runs. That
+/// it is about to is in the message's row first, so a crash in between never starts it twice at
+/// once.
+fn start_again(control: &mut Control, conversation: &str, request: &str) {
+    let Ok(Some(message)) = inbox::find(request) else {
+        return;
+    };
+    let refuse = |why: &str| {
+        if message
+            .settle(inbox::State::Refused, Some("not_started"))
+            .unwrap_or(false)
+        {
+            worker_note(
+                conversation,
+                &format!("A message was not sent, as its agent could not be started again: {why}"),
+            );
+        }
+    };
+    let entries = match control.call("list_history", json!({"conversation_key": conversation})) {
+        Ok(listed) => listed["entries"].as_array().cloned().unwrap_or_default(),
+        Err(_) => return,
+    };
+    let mut entries = entries
+        .iter()
+        .filter(|entry| entry["conversation_key"] == conversation);
+    let Some(entry) = entries.next() else {
+        return refuse("its conversation is no longer in the history");
+    };
+    // Its process is still ending, or runs and the scan did not name it.
+    if entry["exited"] != true || entries.next().is_some() {
+        return;
+    }
+    let process = entry["process_key"].as_str().unwrap_or_default();
+    let ended_for = ASKED
+        .lock()
+        .unwrap()
+        .get(request)
+        .map_or(Duration::ZERO, |asked| asked.since.elapsed());
+    if stopping::ended(process) == Some(EndedBy::Restarted) && ended_for < RESTARTS {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let (times, last_ms) = message.kept.started.unwrap_or_default();
+    let again = vendetta_protocol::timer("INBOX_START_AGAIN", START_AGAIN);
+    if times > 0 && u128::try_from(now - last_ms).is_ok_and(|since| since < again.as_millis()) {
+        return;
+    }
+    if times >= STARTS {
+        return refuse("it ended each time before it took the message");
+    }
+    let noted = |started: Option<(u32, i64)>| {
+        let kept = Kept {
+            started,
+            ..message.kept.clone()
+        };
+        message.change(&message.text, &kept)
+    };
+    if !matches!(noted(Some((times + 1, now))), Ok(Some(_))) {
+        return;
+    }
+    let id = entry["id"].as_str().unwrap_or_default().to_owned();
+    let before = control.saved_owners.replace(message.kept.owners);
+    let started = control.call("resume_agent", json!({"id": id}));
+    control.saved_owners = before;
+    let Err(error) = started else {
+        return;
+    };
+    eprintln!("Waiting messages: a conversation was not started again: {error:#}");
+    // Whether it started is not known: it may still be seen to run.
+    if control.resumed.contains(&id) {
+        return;
+    }
+    if error.to_string().contains("already running") {
+        let _ = noted(message.kept.started);
+        return;
+    }
+    refuse(&format!("{error:#}"));
+}
+
+/// Starts to transcribe the voice note of `message`, when it is time; until when there is nothing to
+/// do.
+fn start_hearing(message: &Message) -> Duration {
+    let due = ASKED
+        .lock()
+        .unwrap()
+        .get(&message.request)
+        .map_or(Duration::ZERO, Asked::rests);
+    if !due.is_zero() {
+        return due;
+    }
+    {
+        let mut hearing = HEARING.lock().unwrap();
+        if hearing.len() >= HEARERS || !hearing.insert(message.request.clone()) {
+            // Who ends says so.
+            return LOOKS;
+        }
+    }
+    let message = message.clone();
+    let request = message.request.clone();
+    let spawned = vendetta_instance::Builder::new()
+        .name("inbox-hear".into())
+        .spawn(move || {
+            hear(&message);
+            HEARING.lock().unwrap().remove(&message.request);
+            inbox::changed();
+        });
+    if let Err(error) = spawned {
+        eprintln!("Waiting messages: {error}");
+        HEARING.lock().unwrap().remove(&request);
+        return AGAIN;
+    }
+    LOOKS
+}
+
+/// Puts what the voice note of `message` says in its place in the text.
+fn hear(message: &Message) {
+    let Some(voice) = &message.kept.voice else {
+        return;
+    };
+    let heard = attached::voice(&message.request)
+        .map_err(|error| Unheard::Failed(format!("the recording could not be read: {error}")))
+        .and_then(|audio| voice::transcribe(&audio, voice.max_seconds));
+    let failed = match heard {
+        Ok(heard) => {
+            let text = message.text.replace(&voice.place, &heard.text);
+            let kept = Kept {
+                voice: None,
+                heard: Some(heard),
+                ..message.kept.clone()
+            };
+            if vendetta_protocol::text_ok(&text, 64 * 1024) {
+                match message.change(&text, &kept) {
+                    Ok(Some(now)) => {
+                        let _ = now.settle(inbox::State::Waiting, None);
+                        ASKED.lock().unwrap().remove(&message.request);
+                        show_row(&message.request);
+                        return;
+                    }
+                    // Taken back meanwhile.
+                    Ok(None) => return,
+                    Err(error) => {
+                        eprintln!("Waiting messages: a transcript could not be saved: {error}");
+                        asked(&message.request, Now::Waits);
+                        return;
+                    }
+                }
+            }
+            "it is too long for one message".to_owned()
+        }
+        Err(Unheard::Later) => {
+            asked(&message.request, Now::Waits);
+            let waited = ASKED
+                .lock()
+                .unwrap()
+                .get(&message.request)
+                .map_or(Duration::ZERO, |asked| asked.since.elapsed());
+            if waited < UNSERVED {
+                return;
+            }
+            "the speech service did not answer".to_owned()
+        }
+        Err(Unheard::Failed(why)) => why,
+    };
+    if message
+        .settle(inbox::State::Refused, Some("not_transcribed"))
+        .unwrap_or(false)
+    {
+        show_row(&message.request);
+        worker_note(
+            &message.conversation_key(),
+            &format!(
+                "Transcribing your voice note failed: {failed}. Check the configured transcription service, then send the voice note again. Nothing was sent."
+            ),
+        );
+    }
+}
+
+/// Shows the message under `request` as its row has it, off any call.
+fn show_row(request: &str) {
+    if let (Some(prompts), Ok(Some(message))) = (
+        vendetta_agents::agents::prompts::installed(),
+        inbox::find(request),
+    ) {
+        let now = chrono::Utc::now().timestamp_millis();
+        prompts.lock().unwrap().keep(&message, now);
     }
 }
 
@@ -641,13 +933,17 @@ pub(in crate::control::methods) fn waits_for_restart(control: &Control, request:
     }
 }
 
-/// Drops what still waits for a conversation its owner stopped.
-pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str) {
+/// Drops what still waits for a conversation its owner stopped, sent before `asked_ms`: what came
+/// after the stop starts it again.
+pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str, asked_ms: i64) {
     let Ok(messages) = inbox::unsettled() else {
         return;
     };
     for message in messages {
-        if message.state == inbox::State::Waiting && message.conversation_key() == conversation {
+        if message.state == inbox::State::Waiting
+            && message.at_ms <= asked_ms
+            && message.conversation_key() == conversation
+        {
             let _ = message.settle(inbox::State::Cancelled, Some("stopped"));
             if let Ok(Some(now)) = inbox::find(&message.request) {
                 show(control, &now);

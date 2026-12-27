@@ -1102,6 +1102,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let (_, panes) = control.snapshot()?;
     let names = vendetta_agents::agents::names::owner();
     let mut entries = Vec::new();
+    let voice = super::conversation::voice::transcribes();
     let master = control.master_project();
     ensure!(
         args.conversation_key.is_none() || args.conversation_keys.is_empty(),
@@ -1241,6 +1242,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
+                saves_messages: super::conversation::inbox::saves(&entry),
+                saves_voice: super::conversation::inbox::saves(&entry) && voice,
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
                 process_key: process_key(
@@ -1380,6 +1383,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             exited: entry.exited,
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
+            saves_messages: super::conversation::inbox::saves(&entry),
+            saves_voice: super::conversation::inbox::saves(&entry) && voice,
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),
             conversation_key: conversation,

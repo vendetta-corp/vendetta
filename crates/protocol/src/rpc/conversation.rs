@@ -255,9 +255,64 @@ pub struct SendMessage {
     /// `_`, the same with every try. To an agent listed with
     /// `saves_messages`, the message is saved on its computer before this
     /// answers: it waits there until the agent takes it, and the same id
-    /// again sends nothing and answers how it stands.
+    /// again sends nothing and answers how it stands. `id` may then also be
+    /// a `list_history` entry's with `saves_messages`: the message starts
+    /// that conversation again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// With a `request`: the files its text names by their paths on the
+    /// agent's computer, which stay there until the agent has the message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// With a `request`, for an agent listed with `saves_voice`: a voice
+    /// note the text has a place for, transcribed on the agent's computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<Recording>,
+}
+
+/// A voice note of a message, saved with it until it is transcribed.
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Recording {
+    /// The words in the message's text that its transcript replaces.
+    pub place: String,
+    /// The audio, base64.
+    pub audio: String,
+    /// The most of it that is transcribed.
+    pub max_seconds: u32,
+}
+
+impl std::fmt::Debug for Recording {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "Recording({} bytes)", self.audio.len())
+    }
+}
+
+/// What the voice note of a saved message said, by the message's `prompt` id.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadTranscript {
+    pub prompt: String,
+}
+
+request!(ReadTranscript = "read_transcript" => Transcribed);
+
+/// The answer to [`ReadTranscript`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Transcribed {
+    pub prompt: String,
+    /// None while it is not transcribed, and of a message with no voice note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
+}
+
+/// A voice note's transcript.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Heard {
+    pub text: String,
+    /// How much of it was transcribed; `cut` when it went on.
+    pub seconds: u32,
+    pub cut: bool,
 }
 
 impl SendMessage {

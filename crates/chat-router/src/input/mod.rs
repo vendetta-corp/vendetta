@@ -46,6 +46,9 @@ pub(super) struct Target {
     key: String,
     index: usize,
     ordinary_prompt: bool,
+    /// The conversation as the worker saves a message for it, while no agent
+    /// runs it or a stop is ending the one that does.
+    saved: Option<Agent>,
 }
 
 impl Router {

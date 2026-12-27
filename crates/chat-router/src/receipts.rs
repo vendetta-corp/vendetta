@@ -60,6 +60,8 @@ struct Tracked {
     /// Since when its chat, which marks no message, was not told so; told once.
     untold: Option<Instant>,
     told: bool,
+    /// Its voice note's transcript is still to be shown.
+    voice: bool,
 }
 
 /// A waiting prompt as the state file keeps it, oldest first.
@@ -69,6 +71,8 @@ pub struct Followed {
     prompt: String,
     destination: Destination,
     message: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    voice: bool,
 }
 
 impl Followed {
@@ -100,6 +104,7 @@ impl Receipts {
                     why: None,
                     untold: None,
                     told: false,
+                    voice: kept.voice,
                 },
             );
         }
@@ -124,6 +129,7 @@ impl Receipts {
             prompt: prompt.clone(),
             destination: tracked.destination.clone(),
             message: tracked.message.clone(),
+            voice: tracked.voice,
         });
         followed.collect()
     }
@@ -681,11 +687,56 @@ impl Router {
                 why: None,
                 untold: None,
                 told: false,
+                voice: false,
             },
         );
         self.keep_followed();
         // It may have been read before this router followed it.
         self.receipts.due = true;
+    }
+
+    /// The owner's `message`, followed, has a voice note that its worker
+    /// transcribes.
+    pub(super) fn follow_voice(&mut self, destination: &Destination, message: &str) {
+        let mut tracked = self.receipts.tracked.values_mut();
+        if let Some(tracked) = tracked
+            .find(|tracked| tracked.destination == *destination && tracked.message == message)
+        {
+            tracked.voice = true;
+            self.keep_followed();
+        }
+    }
+
+    /// Shows what each voice note said that its worker has transcribed since.
+    fn show_transcripts(&mut self, listed: &[Listed]) {
+        let heard: Vec<(String, Destination, String)> = listed
+            .iter()
+            .filter(|listed| listed.why != Some(InputBlockReason::Transcribing))
+            .filter_map(|listed| {
+                let tracked = self.receipts.tracked.get(&listed.prompt)?;
+                let to = (tracked.destination.clone(), tracked.message.clone());
+                tracked.voice.then(|| (listed.prompt.clone(), to.0, to.1))
+            })
+            .collect();
+        for (prompt, destination, message) in heard {
+            let Ok(answer) = self.call("read_transcript", json!({"prompt": prompt})) else {
+                self.receipts.due = true;
+                continue;
+            };
+            if let Some(tracked) = self.receipts.tracked.get_mut(&prompt) {
+                tracked.voice = false;
+            }
+            self.keep_followed();
+            let heard: Option<vendetta_protocol::rpc::conversation::Heard> =
+                serde_json::from_value(answer["heard"].clone()).unwrap_or_default();
+            let Some(heard) = heard else {
+                continue;
+            };
+            let _ = self.show_heard(&destination, Some(&message), &heard.text);
+            if heard.cut {
+                let _ = self.tell_cut(&destination, "Your voice note", None, heard.seconds);
+            }
+        }
     }
 
     /// Rereads the prompts followed after a worker reports a change and shows
@@ -785,6 +836,7 @@ impl Router {
         for ((destination, message), why) in waits {
             self.show_saved_why(&destination, &message, why);
         }
+        self.show_transcripts(&listed);
         let mut settled: Vec<(u64, String, Option<Receipt>)> = self
             .receipts
             .tracked

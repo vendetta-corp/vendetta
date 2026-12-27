@@ -821,7 +821,13 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     // One stopped while idle starts again for anyone who prompts it.
     let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
-        match control.owner_check() {
+        // A saved message starts it as who sent that.
+        let owner = match control.saved_owners {
+            Some(true) => Ok(()),
+            Some(false) => Err(Refusal::Worker),
+            None => control.owner_check(),
+        };
+        match owner {
             Ok(()) => {
                 vendetta_agents::agents::bindings::claim_owner_resume(&[&conversation, &process])?
             }

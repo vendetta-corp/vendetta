@@ -17,6 +17,9 @@ impl Router {
         let slash = input.slash;
         let queue = input.queue;
         let photo_path = input.photo_path;
+        if let Some(saved) = &target.saved {
+            return Ok(Some(saved.clone()));
+        }
         let root = target.root;
         let key = target.key.clone();
         let index = target.index;
@@ -405,7 +408,7 @@ impl Router {
             || std::iter::once(update)
                 .chain(&update.album)
                 .any(|member| member.reply_voice.is_some());
-        if (carries_voice && update.heard_voice.is_none())
+        if (carries_voice && update.heard_voice.is_none() && !saved)
             || update
                 .marks
                 .as_ref()

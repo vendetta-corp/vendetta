@@ -1,6 +1,10 @@
 //! Messages that the agent's worker saves before it gives them.
 
-use super::{question_menus::sent_prompts, *};
+use super::{
+    albums::{photo_album_member, quiet_album},
+    question_menus::sent_prompts,
+    *,
+};
 
 /// Its worker saves messages, and answers one with `receipt`.
 fn saving(state: &str, receipt: Option<Value>) -> (TempDir, Arc<Mutex<Harness>>, Router) {
@@ -151,4 +155,116 @@ fn another_platforms_message_waits_in_the_worker_and_its_chat_is_told_once() {
     let sent = sent_text(&harness);
     let told = sent.iter().filter(|said| said.contains("goes once it can"));
     assert_eq!(told.count(), 1, "{sent:?}");
+}
+
+/// Its agent's process is gone, as the history has it.
+fn exit(harness: &Arc<Mutex<Harness>>) {
+    let mut h = harness.lock();
+    let mut entry = h.agents.remove(0);
+    entry["id"] = json!("archive-a");
+    entry["exited"] = json!(true);
+    h.history = vec![entry];
+}
+
+fn went(harness: &Harness) -> Vec<Value> {
+    let sent = harness.calls.iter();
+    sent.filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+/// The worker starts it again for what it saved: nothing waits here, and
+/// nothing is started here.
+#[test]
+fn a_message_to_an_agent_that_ended_goes_to_its_conversation() {
+    let (_directory, harness, mut router) = saving("idle", waits(Some("ended")));
+    exit(&harness);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].closed);
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "second");
+    until(&mut router, &harness, |h| h.sent_as.len() == 2);
+    let h = harness.lock();
+    assert_eq!(h.sent_as, ["request-1", "request-2"]);
+    assert!(went(&h).iter().all(|args| args["id"] == "archive-a"));
+    assert!(!h.calls.iter().any(|(name, _)| name == "resume_agent"));
+    assert!(router.held_prompts.is_empty());
+}
+
+/// What comes after a stop goes on to the worker while the agent still ends.
+#[test]
+fn a_message_sent_while_its_agent_stops_is_saved() {
+    let (_directory, harness, mut router) = saving("running", waits(Some("ended")));
+    harness.lock().agents[0]["stopping_ms"] = json!(vendetta_protocol::now_ms_i64());
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    assert!(router.held_prompts.is_empty());
+}
+
+/// Photos go by their paths, which the worker is told, in one message.
+#[test]
+fn an_album_is_one_saved_message_with_its_files() {
+    let (_directory, harness, mut router) = saving("approval", waits(Some("approval")));
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    for sequence in 1..=3 {
+        let mut bytes = image_bytes();
+        bytes.push(sequence as u8);
+        let mut h = harness.lock();
+        h.photos.insert(format!("image-{sequence}"), bytes);
+        drop(h);
+        let mut member = photo_album_member(sequence, destination.clone());
+        member.request = (sequence == 1).then(|| "request-1".into());
+        router.collect_album(&member).unwrap();
+    }
+    quiet_album(&mut router);
+    router.finish_albums().unwrap();
+    until(&mut router, &harness, |h| !h.sent_as.is_empty());
+    let h = harness.lock();
+    let [sent] = &went(&h)[..] else {
+        panic!("{:?}", h.calls)
+    };
+    let files = sent["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3);
+    for file in files {
+        let path = file.as_str().unwrap();
+        assert!(sent["text"].as_str().unwrap().contains(path));
+        assert!(Path::new(path).is_file());
+    }
+    assert!(router.held_prompts.is_empty());
+}
+
+/// A voice note goes as it is, with a place in the text for what it says; the
+/// chat shows that once the worker has heard it.
+#[test]
+fn a_voice_note_is_saved_with_its_recording_and_its_transcript_is_shown() {
+    let (_directory, harness, mut router) = voice_fixture("running", "never asked for");
+    {
+        let mut h = harness.lock();
+        h.agents[0]["saves_messages"] = json!(true);
+        h.agents[0]["saves_voice"] = json!(true);
+        h.input_receipt = waits(Some("transcribing"));
+        h.prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"transcribing"})];
+        h.heard = Some(json!({"text":"words heard","seconds":900,"cut":true}));
+    }
+    queue_voice(&router, &harness, 1);
+    harness.lock().rich_updates[0].request = Some("request-1".into());
+    until(&mut router, &harness, |h| h.sent_as.len() == 1);
+    until(&mut router, &harness, |_| true);
+    let sent = went(&harness.lock()).remove(0);
+    let place = sent["recording"]["place"].as_str().unwrap();
+    assert_eq!(sent["text"], place);
+    assert!(!sent["recording"]["audio"].as_str().unwrap().is_empty());
+    assert_eq!(harness.lock().transcriptions, 0);
+    router.receipts.due = true;
+    router.tick().unwrap();
+    let shown = |h: &Arc<Mutex<Harness>>| sent_text(h).join("\n");
+    assert!(!shown(&harness).contains("words heard"));
+    harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    for _ in 0..3 {
+        router.receipts.due = true;
+        router.tick().unwrap();
+    }
+    let shown = shown(&harness);
+    assert_eq!(shown.matches("words heard").count(), 1, "{shown}");
+    assert_eq!(shown.matches("the first 15:00 was").count(), 1, "{shown}");
 }

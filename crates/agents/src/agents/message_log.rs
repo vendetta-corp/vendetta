@@ -7,6 +7,7 @@
 //! worked. How far a transcript was read is saved with its rows, so a restart goes on from there.
 //! Transcripts are only ever read. What it prints names chats by the log's own ids, never words.
 
+pub mod attached;
 mod check;
 mod copier;
 mod given;

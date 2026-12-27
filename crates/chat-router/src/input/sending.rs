@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::InFlightSend;
+use crate::backend::Prompt;
 
 pub(super) struct SendTarget<'a> {
     pub(super) update: &'a Incoming,
@@ -186,21 +187,27 @@ impl Router {
         (agent.saves_messages && agent.sandbox.is_none()).then_some(request)
     }
 
-    /// Whether `update` goes to the worker of `agent` whatever that agent does,
-    /// and waits there, saved: a message of words and files that nothing sent
-    /// before it waits here ahead of.
-    pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
-        let key = &agent.conversation_key;
+    /// Whether the worker of `agent` saves `update` before it gives it: a
+    /// message of words, files, and a voice note where it transcribes one.
+    pub(in super::super) fn can_be_saved(update: &Incoming, agent: &Agent) -> bool {
         Self::request_of(update, agent).is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
-            && update.photo.is_none()
-            && update.reply_photo.is_none()
-            && update.voice.is_none()
-            && update.reply_voice.is_none()
-            && update.marks.is_none()
-            && update.media_group_id.is_none()
-            && !waiting::stopping(agent)
+            && (update.voice.is_none() || agent.saves_voice)
+            && update
+                .marks
+                .as_ref()
+                .is_none_or(|pending| pending.clips.is_empty())
+            && !std::iter::once(update)
+                .chain(&update.album)
+                .any(|member| member.reply_voice.is_some())
+    }
+
+    /// Whether `update` goes to the worker of `agent` whatever that agent does,
+    /// and waits there, saved: nothing sent before it waits here ahead of it.
+    pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
+        let key = &agent.conversation_key;
+        Self::can_be_saved(update, agent)
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
     }
@@ -210,7 +217,7 @@ impl Router {
         update: &Incoming,
         key: &str,
         current: &Agent,
-        prompt: &str,
+        mut prompt: Prompt,
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
@@ -224,7 +231,7 @@ impl Router {
             };
             let receipt = self.call(
                 "send_message",
-                json!({"id": current.id, "text": prompt, "request": request}),
+                json!({"id": current.id, "text": prompt.text, "request": request}),
             );
             let update = &Incoming {
                 request: Some(request),
@@ -252,7 +259,7 @@ impl Router {
         let expected_id = current.id.clone();
         let conversation_key = current.conversation_key.clone();
         let process_key = current.process_key.clone();
-        let prompt_text = prompt.to_owned();
+        prompt.request = own;
         let send_timeout = self.send_timeout;
         vendetta_instance::Builder::new()
             .name("send-message".into())
@@ -261,7 +268,7 @@ impl Router {
                     &expected_id,
                     &conversation_key,
                     &process_key,
-                    (&prompt_text, own.as_deref()),
+                    &prompt,
                     send_timeout,
                 );
                 let _ = tx.send(result);
@@ -487,6 +494,9 @@ impl Router {
         if let Some(message) = update.message_id.as_deref() {
             if images_empty {
                 self.follow_prompt(&update.destination, message, &receipt);
+                if update.voice.is_some() && voice_transcript.is_none() {
+                    self.follow_voice(&update.destination, message);
+                }
                 let why = serde_json::from_value(receipt["reason"].clone()).ok();
                 self.saved_waits(key, current, update, why)?;
             } else {
@@ -509,35 +519,61 @@ impl Router {
             );
         }
         if let Some(transcript) = voice_transcript {
-            // Native display is preferred; it is local and final, so a refusal
-            // falls back to the notice rather than replaying anything.
-            let native = update.message_id.as_deref().is_some_and(|id| {
-                self.effect_or_skip().is_some_and(|transport| {
-                    transport
-                        .show_transcription(&update.destination, id, &transcript)
-                        .unwrap_or(false)
-                })
-            });
-            if !native {
-                self.notice(
-                    &update.destination,
-                    &format!("Voice message sent to agent:\n\n{transcript}"),
-                )?;
-            }
-        }
-        for (what, ran, heard) in cut {
-            let ran = match ran.filter(|ran| *ran > heard) {
-                Some(ran) => format!("ran {}", crate::spoken::clock(ran)),
-                None => format!("ran past {}", crate::spoken::clock(heard)),
-            };
-            self.notice(
+            self.show_heard(
                 &update.destination,
-                &format!(
-                    "{what} {ran}; the first {} was transcribed and sent. The rest was not.",
-                    crate::spoken::clock(heard)
-                ),
+                update.message_id.as_deref(),
+                &transcript,
             )?;
         }
+        for (what, ran, heard) in cut {
+            self.tell_cut(&update.destination, what, ran, heard)?;
+        }
         Ok(())
+    }
+
+    /// Shows what a voice note said: on its message, else in the chat.
+    pub(in super::super) fn show_heard(
+        &mut self,
+        destination: &Destination,
+        message: Option<&str>,
+        transcript: &str,
+    ) -> Result<()> {
+        // Native display is preferred; it is local and final, so a refusal
+        // falls back to the notice rather than replaying anything.
+        let native = message.is_some_and(|id| {
+            self.effect_or_skip().is_some_and(|transport| {
+                transport
+                    .show_transcription(destination, id, transcript)
+                    .unwrap_or(false)
+            })
+        });
+        if native {
+            return Ok(());
+        }
+        self.notice(
+            destination,
+            &format!("Voice message sent to agent:\n\n{transcript}"),
+        )
+    }
+
+    /// Says that a recording, `what`, ran on past what was `heard` of it.
+    pub(in super::super) fn tell_cut(
+        &mut self,
+        destination: &Destination,
+        what: &str,
+        ran: Option<u32>,
+        heard: u32,
+    ) -> Result<()> {
+        let ran = match ran.filter(|ran| *ran > heard) {
+            Some(ran) => format!("ran {}", crate::spoken::clock(ran)),
+            None => format!("ran past {}", crate::spoken::clock(heard)),
+        };
+        self.notice(
+            destination,
+            &format!(
+                "{what} {ran}; the first {} was transcribed and sent. The rest was not.",
+                crate::spoken::clock(heard)
+            ),
+        )
     }
 }

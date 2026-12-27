@@ -513,6 +513,8 @@ impl Control {
         let carried =
             vendetta_agents::agents::session_profiles::carried(agent.pid, &identity.start)
                 .unwrap_or_default();
+        let saves = !agent.session_id.is_empty()
+            && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str());
         let mut described = vendetta_protocol::rpc::agents::Described {
             id: id.to_owned(),
             provider: agent.provider.to_string(),
@@ -558,8 +560,8 @@ impl Control {
             turn_started_ms: agent.turn_started_ms,
             permission_mode: agent.permission_mode.clone(),
             choice_ms: agent.choice_ms,
-            saves_messages: !agent.session_id.is_empty()
-                && vendetta_agents::agents::message_log::inbox::saves(agent.provider.as_str()),
+            saves_messages: saves,
+            saves_voice: saves && super::conversation::voice::transcribes(),
         };
         if let Some(pane) = pane {
             described.project = pane.project().to_owned();

@@ -6,7 +6,7 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, copier, inbox, session_key, stamp};
+use super::{HashMap, Instant, Keeper, Key, Target, attached, copier, inbox, session_key, stamp};
 use crate::agents::{
     discovery::Agent, history, interactive::Told, prompts::Delivery, prompts::session_agent,
 };
@@ -276,6 +276,8 @@ pub(super) struct Messages {
     looked: Option<Look>,
     /// Since when a row waits for the bridge's word.
     waits: Option<Instant>,
+    /// When its bridge last did not answer.
+    silent: Option<Instant>,
 }
 
 impl Keeper {
@@ -420,6 +422,9 @@ impl Keeper {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
+            if open.kept {
+                attached::release(&open.request);
+            }
         }
         if messages.open.is_empty() {
             self.given.remove(key);
@@ -427,10 +432,18 @@ impl Keeper {
         Ok(())
     }
 
-    /// Whether the agent `open` was given to is gone.
+    /// Whether the agent `open` was given to is gone, or left the conversation for another, as by
+    /// `/clear`: what it held stays behind.
     fn ended(&self, key: &Key, open: &Open) -> bool {
         match (&open.to, self.targets.get(key)) {
-            (Some((agent, start)), _) => history::process_exited(agent.pid, start),
+            (Some((agent, start)), target) => {
+                let process = (agent.pid, start.clone());
+                history::process_exited(agent.pid, start)
+                    || target.is_none_or(|target| !target.live)
+                        && self.targets.iter().any(|(other, target)| {
+                            other != key && target.live && target.process.as_ref() == Some(&process)
+                        })
+            }
             (None, Some(target)) => !target.live,
             // Not listed yet.
             (None, None) => false,
@@ -449,9 +462,19 @@ impl Keeper {
             let (pid, start) = running?;
             Some((session_agent(&key.0, pid, &key.1)?, start))
         });
-        let Some(Told { fates, rows }) =
-            agent.and_then(|(agent, start)| (self.asks)(&agent, &start))
-        else {
+        let Some((agent, start)) = agent else {
+            return Ok(());
+        };
+        let Some(Told { fates, rows }) = (self.asks)(&agent, &start) else {
+            // It may have left the conversation: the next listing says.
+            let now = Instant::now();
+            if !history::process_exited(agent.pid, &start)
+                && let Some(messages) = self.given.get_mut(key)
+                && messages.silent.is_none_or(|at| now - at >= WORD)
+            {
+                messages.silent = Some(now);
+                self.next_list = now;
+            }
             return Ok(());
         };
         // One given again since it was asked goes by its new id.
@@ -546,6 +569,7 @@ impl Keeper {
         let is_over = |open: &mut Open| open.ran.is_some_and(|ran| ran.elapsed() >= WORD);
         for open in messages.open.extract_if(.., is_over) {
             inbox::ran(&mut copier::lock(&self.log), &chat.id, &open.request)?;
+            attached::release(&open.request);
             inbox::changed();
         }
         if messages.open.is_empty() {
@@ -671,6 +695,13 @@ impl Keeper {
         let is_read = |open: &Open| read.iter().any(|row| row.id == open.request);
         if messages.open.iter().any(|open| open.kept && is_read(open)) {
             inbox::changed();
+        }
+        for open in messages
+            .open
+            .iter()
+            .filter(|open| open.kept && is_read(open))
+        {
+            attached::release(&open.request);
         }
         messages.open.retain(|open| !is_read(open));
         if messages.open.is_empty() {
