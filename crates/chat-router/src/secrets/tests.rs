@@ -15,6 +15,16 @@ pub(crate) fn request(id: &str, title: &str, reason: &str, command: &str) -> Sec
     .unwrap()
 }
 
+fn card_text(
+    request: &SecretRequest,
+    decision: Option<&wire::SecretDecision>,
+    now: u64,
+) -> StyledText {
+    let mut text = StyledText::default();
+    push_card_text(&mut text, request, decision, now);
+    text
+}
+
 fn coded(text: &StyledText) -> Vec<String> {
     let units: Vec<u16> = text.text.encode_utf16().collect();
     text.code

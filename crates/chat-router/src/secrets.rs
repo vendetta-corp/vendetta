@@ -835,16 +835,6 @@ fn who(agent: &contract::AgentRef, text: &mut StyledText) {
 
 /// The card in plain words: who asks for what, the agent's reason and
 /// command (only while open), and when it expires or how it ended.
-fn card_text(
-    request: &SecretRequest,
-    decision: Option<&wire::SecretDecision>,
-    now: u64,
-) -> StyledText {
-    let mut text = StyledText::default();
-    push_card_text(&mut text, request, decision, now);
-    text
-}
-
 fn push_card_text(
     text: &mut StyledText,
     request: &SecretRequest,
