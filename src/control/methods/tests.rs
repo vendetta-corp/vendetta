@@ -1747,6 +1747,7 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         text: "t".into(),
         require_idle: false,
         origin: Some(Origin::of(OriginKind::Schedule, Some("nightly".into()))),
+        request: None,
     };
     assert_eq!(
         background.schedule_sent(&sent),

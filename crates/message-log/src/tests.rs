@@ -154,6 +154,13 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
     );
     let lost = log.settle("a", key, MayHaveArrived, None).unwrap();
     assert_eq!(lost.n, Some(1));
+    // Written and read as the app's protocol spells it.
+    let stored = log
+        .db
+        .query_row("SELECT state FROM row WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        });
+    assert_eq!(stored.unwrap(), "may_have_arrived");
     assert_eq!(log.settle("a", key, MayHaveArrived, None).unwrap(), lost);
     let late = log.settle("a", key, Cancelled, None);
     assert!(matches!(late, Err(Error::Settled(MayHaveArrived))));

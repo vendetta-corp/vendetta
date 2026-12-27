@@ -36,10 +36,11 @@ fn outlived_stop(agent: &Agent) -> bool {
 }
 
 /// Whether a worker's refusal, nothing typed, passes by itself: the state not
-/// known this moment, the harness's bridge settling, or no reason at all.
+/// known this moment, the harness's bridge settling, someone typing in its
+/// terminal just now, or no reason at all.
 pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bool {
-    use vendetta_protocol::InputBlockReason::{NativeInspection, UnknownState};
-    matches!(reason, None | Some(NativeInspection | UnknownState))
+    use vendetta_protocol::InputBlockReason::{Busy, NativeInspection, UnknownState};
+    matches!(reason, None | Some(Busy | NativeInspection | UnknownState))
 }
 
 /// Why an agent takes no message now.

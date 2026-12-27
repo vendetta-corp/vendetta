@@ -137,10 +137,11 @@ fn locate(kit: &Kit, located: &Mutex<HashMap<String, PathBuf>>, id: &str) -> Opt
     let mut located = located
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(path) = located.get(id)
-        && kit.resolve(id, Some(path)).is_ok()
+    if let Some(path) = located.get_mut(id)
+        && let Ok(Some(found)) = kit.resolve(id, Some(path))
     {
-        return Some(path.clone());
+        path.clone_from(&found);
+        return Some(found);
     }
     located.remove(id);
     let path = kit.resolve(id, None).ok().flatten()?;

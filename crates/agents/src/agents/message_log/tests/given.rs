@@ -263,6 +263,74 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_waits_for_its_own_row(
     assert!(keeper.given.is_empty());
 }
 
+/// Twenty tries of a message while its agent can't take it, each a send of its own.
+#[test]
+fn a_message_tried_again_and_again_is_one_row() {
+    let desk = Desk::new("log-given-tries");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let sending = || Sending::of(Some("held-1".into()));
+    let refuse = |keeper: &mut Keeper| {
+        let mut send = sending();
+        let id = give_in(&mut send, keeper, &agent, "words");
+        send.refused();
+        send.waits();
+        drop(send);
+        // Its Mod took it back, and says so before the log hears that it waits.
+        tell(&[], &[&id]);
+        keeper.follow_given().unwrap();
+        id
+    };
+    let mut tries: Vec<String> = Vec::new();
+    for _ in 0..20 {
+        tries.push(refuse(&mut keeper));
+        keeper.take_given().unwrap();
+        let all = messages(&keeper);
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].2, State::Waiting);
+    }
+    tries.dedup();
+    assert_eq!(tries.len(), 20, "each attempt has a fate of its own");
+    // Typed there by the owner meanwhile: no try of ours.
+    desk.write(&[desk.prompt("typed", "words", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper).len(), 2);
+    let last = give_in(&mut sending(), &mut keeper, &agent, "words");
+    tell(&[(&last, "row", 0)], &[]);
+    desk.write(&[desk.prompt("row", "words", true)]);
+    desk.read(&mut keeper);
+    let all = messages(&keeper);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1], read("row", 0, all[1].1.as_ref().unwrap()));
+    assert!(keeper.given.is_empty());
+}
+
+#[test]
+fn a_message_that_waits_as_its_agent_ends_never_arrived_and_a_refused_one_ends_at_once() {
+    let desk = Desk::new("log-given-waited");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(false);
+    for (request, waits, state) in [("a", true, State::Waiting), ("b", false, State::Refused)] {
+        let mut send = Sending::of(Some(request.into()));
+        give_in(&mut send, &mut keeper, &agent, request);
+        send.refused();
+        if waits {
+            send.waits();
+        }
+        drop(send);
+        keeper.take_given().unwrap();
+        let all = messages(&keeper);
+        assert!(all.iter().any(|row| row.2 == state), "{request}: {all:?}");
+    }
+    desk.read(&mut keeper);
+    keeper.targets = desk.targets_of(false);
+    keeper.follow_given().unwrap();
+    let all = messages(&keeper);
+    assert!(all.iter().all(|row| row.2 == State::Refused), "{all:?}");
+}
+
 #[test]
 fn the_same_words_sent_again_are_another_message() {
     let desk = Desk::new("log-given-same-words");
