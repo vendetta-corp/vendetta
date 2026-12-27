@@ -710,9 +710,7 @@ def main():
         print(f'in the log: {dict(states)}; the device sent {device.resent} again, '
               f'and as new after {dict(device.refused)}', flush=True)
         if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
-            keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
-            shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
-            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
+            raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}')
         now = time.time()
         dates = {file.name: file.stat().st_mtime for file in media.iterdir()}
         expected = {f'{number}.txt' for number in range(COUNT)
@@ -724,6 +722,11 @@ def main():
         device.over = True
         new_chats()
         stopped_chats()
+    except BaseException:
+        keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
+        shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
+        print(f'kept in {keep}', flush=True)
+        raise
     finally:
         if device:
             device.over = True
