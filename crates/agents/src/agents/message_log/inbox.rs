@@ -15,10 +15,11 @@ use crate::agents::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
+use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
 pub use vendetta_message_log::{Error, State};
 use vendetta_protocol::InputBlockReason;
 
@@ -46,6 +47,18 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     static CHANGED: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
+}
+
+/// How many requests cancelled before their message came are remembered.
+const NEVER: usize = 1024;
+vendetta_instance::instance_local! {
+    static CANCELLED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+}
+
+/// Whether the message of `request` was cancelled before it came, and is taken no more.
+pub fn is_never_taken(request: &str) -> bool {
+    let cancelled = CANCELLED.lock().unwrap_or_else(PoisonError::into_inner);
+    cancelled.iter().any(|cancelled| cancelled == request)
 }
 
 fn is(open: Open) {
@@ -144,6 +157,10 @@ pub struct Kept {
     /// The process it was last given to, by pid and start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<(u32, String)>,
+    /// When it was given under the id it has, and not when it was asked for again: what was read
+    /// before is not it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_ms: Option<i64>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -196,12 +213,15 @@ fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
 }
 
 /// Takes a message to `agent`: once this returns it is on the disk. One taken before under the same
-/// request is answered as it is now, whatever `text` says.
+/// request is answered as it is now, whatever `text` says; one cancelled before it came is refused.
 pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
     let log = log()?;
     let mut log = lock(&log);
     if let Some(row) = log.sent(request)? {
         return read(&log, row)?.ok_or(Error::Tied);
+    }
+    if is_never_taken(request) {
+        return Err(Error::Settled(State::Cancelled));
     }
     let at_ms = chrono::Utc::now().timestamp_millis();
     let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
@@ -231,6 +251,22 @@ pub fn find(request: &str) -> Result<Option<Message>, Error> {
         Some(row) => read(&log, row),
         None => Ok(None),
     }
+}
+
+/// [`find`] for a cancel: where there is none, one that is still coming is not taken any more.
+pub fn find_or_refuse(request: &str) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    // Held until it is noted, so that none is taken in between.
+    let log = lock(&log);
+    if let Some(row) = log.sent(request)? {
+        return read(&log, row);
+    }
+    if !is_never_taken(request) {
+        let mut cancelled = CANCELLED.lock().unwrap_or_else(PoisonError::into_inner);
+        cancelled.truncate(NEVER - 1);
+        cancelled.push_front(request.to_owned());
+    }
+    Ok(None)
 }
 
 /// As [`find`], waiting for no log that is not open yet.
@@ -271,6 +307,32 @@ fn log_to_note() -> Result<Option<Arc<Mutex<Log>>>, Error> {
         Err(Error::DiskFull | Error::Damaged) => Ok(None),
         log => log.map(Some),
     }
+}
+
+/// Whether the message sent under `request` waits here, and its agent was not given it.
+pub fn waits(request: &str) -> bool {
+    peek(request).is_ok_and(|message| message.is_some_and(|sent| sent.state == State::Waiting))
+}
+
+/// Whether a row has the words of the message sent under `request` since it was given: then that is
+/// its row.
+pub(super) fn was_read(log: &mut Log, request: &str) -> Result<bool, Error> {
+    let Some(row) = log.sent(request)? else {
+        return Ok(false);
+    };
+    let Some(given_ms) = kept_in(row.data.as_deref()).and_then(|kept| kept.given_ms) else {
+        return Ok(false);
+    };
+    let joined = log.join(&row.chat, row.key, Read::Since(given_ms))?;
+    Ok(joined.is_some())
+}
+
+/// Whether a full disk is why.
+pub fn is_full() -> bool {
+    matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Full
+    )
 }
 
 /// The messages whose fate is still open, in the order they were taken.
@@ -335,6 +397,22 @@ impl Message {
         Ok(true)
     }
 
+    /// Whether its agent read it under an older worker, which wrote it as a row of its own: then
+    /// that row is it.
+    pub fn was_read(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let is_last = log.sent(&self.request)?.is_some_and(|row| {
+            row.key == self.key && attempt_of(row.data.as_deref()) == self.attempt
+        });
+        let read = is_last && was_read(&mut log, &self.request)?;
+        drop(log);
+        if read {
+            changed();
+        }
+        Ok(read)
+    }
+
     /// It surely did not reach its agent, and goes once `why` is over.
     pub fn wait(&self, why: InputBlockReason) -> Result<bool, Error> {
         self.settle(State::Waiting, Some(&code(why)))
@@ -395,8 +473,14 @@ pub(super) fn give(
     if let Some(state) = row.state.filter(|_| !same) {
         return Err(Error::Settled(state));
     }
+    let again = attempt_of(row.data.as_deref()).as_deref() == Some(attempt);
+    let before = kept_in(row.data.as_deref()).filter(|_| again);
     let kept = Kept {
         to: Some((pid, start.to_owned())),
+        given_ms: match before {
+            Some(before) => before.given_ms,
+            None => Some(chrono::Utc::now().timestamp_millis()),
+        },
         ..message.kept.clone()
     };
     let data = data_with(row.data.as_deref(), KEPT, json!(kept));

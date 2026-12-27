@@ -181,6 +181,19 @@ fn next_of(socket: &mut Client, kind: &str) -> Value {
     panic!("no {kind}");
 }
 
+/// Sends `frame` and gives the ID it got; one refused fails at once, with why.
+fn sent_as(socket: &mut Client, frame: Value) -> String {
+    write(socket, frame.clone());
+    let answer = std::iter::repeat_with(|| next(socket))
+        .find(|answer| {
+            answer["client_id"] == frame["client_id"]
+                && (answer["type"] == "sent" || answer["type"] == "send_failed")
+        })
+        .unwrap();
+    assert_eq!(answer["type"], "sent", "{answer}");
+    answer["id"].as_str().unwrap().to_owned()
+}
+
 fn pair(fixture: &Fixture) -> (Client, String, Value) {
     let code = crate::app_devices::store_for(&fixture.directory)
         .begin_pairing()

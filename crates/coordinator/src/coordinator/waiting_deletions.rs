@@ -1,10 +1,28 @@
-//! The deletions the owner asked for while the agents' workers were off
-//! (docs/dev/deletion.md): kept in `waiting-deletions.json` from the owner's
-//! word until the worker confirms it, and asked of that worker under one
-//! request ID whenever it is linked, so a cut, or a restart of either, deletes
-//! nothing twice. A worker that keeps the conversation has the owner alerted
-//! once, and the deletion stays, refused, for the owner to put away. Keys and a
-//! worker's own reasons only: never a title or a word of a conversation.
+//! The deletions the owner asked for while the agents' workers were off, or
+//! needed their update, one for each conversation, in `waiting-deletions.json`.
+//! Keys and a worker's own reasons only: never a title or a word of a
+//! conversation. An agent's own Delete never waits.
+//!
+//! - Nothing is deleted, here either, before the worker says so: only it knows
+//!   whether the agent is at work. It is asked whenever it is linked, by one
+//!   whole call under one request ID, which its ledger answers after a restart
+//!   too. The ID changes only when the first ask's end is unknown there, or
+//!   another Delete had the conversation's turn: asked anew, it is deleted, or
+//!   known to have been.
+//! - One is `sent` before it is sent, and can be taken back until then. It goes
+//!   back to `waits` only when nothing can have reached the worker, now or before.
+//! - The time the owner asked goes with it: a conversation used or started again
+//!   since is kept. So is one the owner keeps there, an exited one too: a mark
+//!   has no time, so it may be their later word.
+//! - A refused one stays, for the owner to see why, until it is deleted, asked
+//!   for again, or put away. Its alert is told once, under a request ID of its own.
+//! - `coordinator remove` confirms a worker's, `coordinator leave` does not. Then,
+//!   and on `unknown_agent`, the copy here is deleted here. Otherwise the worker's
+//!   deletion takes it (`log_delete`), and one is over once the copy went, before
+//!   the answer or after it: the answer deletes nothing itself, as it may be late
+//!   and the chat may run there again.
+//! - Every worker of the owner's keeps the list as last told
+//!   (`agents::waiting_deletions`); only the coordinator changes it.
 
 use super::serve::Coordinator;
 use anyhow::{Context, Result, ensure};
@@ -19,12 +37,12 @@ use std::{
 use vendetta_base::link::settled::{cut_off, settles, still_runs};
 use vendetta_message_log::Gone;
 use vendetta_protocol::{
-    conversation_identity,
+    logged_identity,
     rpc::{
         coordinator::{FleetCall, WORKER_REMOVED},
         deletions::{
-            DeletedConversation, DeletionAsked, DeletionTakenBack, TakeBackDeletion,
-            WaitingDeletion, WaitingState,
+            DELETE_GOES_ON, DeletedConversation, DeletionAsked, DeletionTakenBack,
+            TakeBackDeletion, WaitingDeletion, WaitingState,
         },
         teams::{AgentDeleted, DeleteAgent},
     },
@@ -120,7 +138,8 @@ enum Answer {
     /// It has no such conversation.
     Unknown,
     Refused(String),
-    /// It began, and a restart left it unknown whether it ended.
+    /// It began, and a restart left it unknown whether it ended; or another
+    /// Delete of it went on there.
     Uncertain,
     /// It did not answer; whether it may be deleting it.
     None {
@@ -424,7 +443,7 @@ impl WaitingDeletions {
 /// is off.
 pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<DeletionAsked> {
     let (worker, agent) = worker_identity(&asked.agent).context("It names no worker's agent")?;
-    conversation_identity(agent).context("It names no agent's conversation")?;
+    logged_identity(agent).context("It names no agent's conversation")?;
     let enrolled = || coordinator.registry.is_owner_worker(worker);
     let now = super::now_ms();
     let kept = (coordinator.deletions).ask(&asked.agent, asked.exited, now, enrolled)?;
@@ -598,8 +617,12 @@ fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
             if said.starts_with(WORKER_REMOVED) {
                 return Answer::None { may_run: false };
             }
-            if said.contains("is uncertain") {
+            if said.contains("is uncertain") || said.starts_with(DELETE_GOES_ON) {
                 return Answer::Uncertain;
+            }
+            // Its sandbox is stopped: what the owner can do about it.
+            if let Some(why) = said.strip_prefix("sandbox_stopped: ") {
+                return Answer::Refused(why.chars().take(REASON).collect());
             }
             // Why may name files, and stays here.
             eprintln!("Coordinator: worker {worker} could not delete an agent: {said}");
@@ -654,7 +677,7 @@ fn call(
 /// The worker, harness and session of `key`, a worker's conversation.
 fn named(key: &str) -> Result<(&str, &str, &str)> {
     let (worker, agent) = worker_identity(key).context("Not a worker's key")?;
-    let (harness, session) = conversation_identity(agent).context("Not a conversation's")?;
+    let (harness, session) = logged_identity(agent).context("Not a conversation's")?;
     Ok((worker, harness, session))
 }
 

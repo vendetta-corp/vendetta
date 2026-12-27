@@ -38,12 +38,16 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     assert!(executable.replaced());
 }
 
+/// The pid of [`host`]'s Claude, one no process has: the helper reads what runs
+/// under it, and under pid 1 on macOS run other sessions' orphaned shells.
+const CLAUDE: u32 = 999_999_999;
+
 fn host() -> Host {
     Host {
         first_session: "session".into(),
         identity: Identity {
             provider: "claude".to_string(),
-            pid: 1,
+            pid: CLAUDE,
             process_start: "1".into(),
             session_id: "session".into(),
         },
@@ -56,6 +60,7 @@ fn host() -> Host {
             cwd: "/tmp".into(),
             state: State::Idle,
             can_submit: true,
+            keeps_ids: false,
             question: None,
             todos: None,
             todos_supported: false,
@@ -425,7 +430,7 @@ fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {
 fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
     let dir = tempfile::tempdir().unwrap();
     let mut idle = host();
-    idle.hook = dir.path().join("claude-native-1-1-4000000-1.json");
+    idle.hook = dir.path().join("claude-native-999999999-1-4000000-1.json");
     idle.persist().unwrap();
     // The Mod went quiet: the helper writes unknown, keeping what it knew.
     idle.healthy = None;
@@ -438,7 +443,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Running when it went quiet: never idle.
     let mut running = host();
-    running.hook = dir.path().join("claude-native-1-1-4000001-1.json");
+    running.hook = dir.path().join("claude-native-999999999-1-4000001-1.json");
     running.snapshot.as_mut().unwrap().state = State::Running;
     running.persist().unwrap();
     running.healthy = None;
@@ -449,7 +454,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
 
     // Unknown from its start, it knew nothing.
     let mut never = host();
-    never.hook = dir.path().join("claude-native-1-1-4000002-1.json");
+    never.hook = dir.path().join("claude-native-999999999-1-4000002-1.json");
     never.healthy = None;
     never.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&never.hook).unwrap()).unwrap();
@@ -492,6 +497,23 @@ fn unknown_state_and_idle_guard_fail_closed() {
     };
     assert!(host.operation(request, &mut host.response()).is_err());
     assert!(host.pending.is_none());
+}
+#[test]
+fn only_a_mod_that_says_so_keeps_the_ids_it_was_given() {
+    let mut host = host();
+    let mut seq = 1;
+    for (said, keeps) in [("", false), (r#","keeps_ids":true"#, true), ("", false)] {
+        seq += 1;
+        let state = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true{said}}}"#
+        );
+        host.control("/state", state.as_bytes()).unwrap();
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        assert_eq!(response["keeps_ids"], keeps);
+    }
 }
 #[test]
 fn a_message_is_typed_only_into_an_idle_session() {
@@ -1203,7 +1225,7 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
     let replace = |s: &mut Switched| {
         let mut next = host();
         next.hook = s.host.hook.with_extension("next.json");
-        next.observed = carried(&[(s.host.hook.clone(), true)], 1, "1");
+        next.observed = carried(&[(s.host.hook.clone(), true)], CLAUDE, "1");
         next.choice_ms = next.observed.as_ref().and_then(|was| was.choice_ms);
         s.host = next;
         next_ms();
@@ -2304,16 +2326,16 @@ fn companion_replacement_is_preserved_with_external_provenance() {
 fn a_record_keeps_the_first_session_past_a_clear_and_the_next_helper() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    let prefix = native::record_prefix(ID, 1, "1");
+    let prefix = native::record_prefix(ID, CLAUDE, "1");
     host.hook = dir.path().join(format!("{prefix}4000001-1.json"));
     host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
     assert_eq!(host.identity.session_id, "replacement");
-    let sessions = native::sessions_of(dir.path(), ID, 1, "1");
+    let sessions = native::sessions_of(dir.path(), ID, CLAUDE, "1");
     assert_eq!(Vec::from_iter(sessions), ["replacement", "session"]);
-    assert!(native::sessions_of(dir.path(), ID, 1, "2").is_empty());
+    assert!(native::sessions_of(dir.path(), ID, CLAUDE, "2").is_empty());
     let next = dir.path().join(format!("{prefix}4000002-1.json"));
-    let prior = earlier(dir.path(), 1, "1", &next);
-    let first = first_session(&prior, 1, "1");
+    let prior = earlier(dir.path(), CLAUDE, "1", &next);
+    let first = first_session(&prior, CLAUDE, "1");
     assert_eq!(first.as_deref(), Some("session"));
 }
 #[test]
@@ -2346,7 +2368,7 @@ fn unknown_keeps_the_last_known_time_and_state() {
 fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-4000004-1.json");
+    host.hook = dir.path().join("claude-native-999999999-1-4000004-1.json");
     let read = |host: &Host| -> NativeRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
@@ -2377,9 +2399,9 @@ fn work_a_silent_mod_last_named_is_kept_for_its_session_and_by_the_next_helper()
     // The next helper, whose Mod never reports.
     let prior = [(host.hook.clone(), true)];
     let mut next = self::host();
-    next.hook = dir.path().join("claude-native-1-1-4000005-1.json");
+    next.hook = dir.path().join("claude-native-999999999-1-4000005-1.json");
     next.invalidate();
-    next.working = working(&prior, 1, "1");
+    next.working = working(&prior, CLAUDE, "1");
     next.persist().unwrap();
     assert_eq!(named(&read(&next)), ["sub"]);
 
@@ -2407,7 +2429,9 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     let own = std::process::id();
     let own_start = vendetta_protocol_rt::process::process_start(own);
     // An earlier helper of root 1 (started "1"), gone, last wrote unknown over idle.
-    let gone = dir.path().join("claude-native-1-1-999999999-5.json");
+    let gone = dir
+        .path()
+        .join("claude-native-999999999-1-999999999-5.json");
     let mut earlier = host();
     earlier.hook = gone.clone();
     earlier.persist().unwrap();
@@ -2420,16 +2444,16 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     // A live helper's record and another root's are never touched.
     let live = dir
         .path()
-        .join(format!("claude-native-1-1-{own}-{own_start}.json"));
+        .join(format!("claude-native-999999999-1-{own}-{own_start}.json"));
     fs::write(&live, b"{}").unwrap();
     let other = dir.path().join("claude-native-2-1-999999999-5.json");
     fs::write(&other, b"{}").unwrap();
 
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-1-1.json");
-    let records = earlier_records(dir.path(), ID, 1, "1", &host.hook);
+    host.hook = dir.path().join("claude-native-999999999-1-1-1.json");
+    let records = earlier_records(dir.path(), ID, CLAUDE, "1", &host.hook);
     assert_eq!(records.len(), 2);
-    host.observed = carried(&records, 1, "1");
+    host.observed = carried(&records, CLAUDE, "1");
     next_ms();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
@@ -2586,7 +2610,7 @@ fn a_command_the_mod_answered_or_refused_carries_its_output() {
 fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
-    host.hook = dir.path().join("claude-native-1-1-4000003-1.json");
+    host.hook = dir.path().join("claude-native-999999999-1-4000003-1.json");
     // This test process stands in for the note: the helper's Claude is its parent.
     host.identity.pid = parent(std::process::id()).unwrap();
     host.healthy = None;
@@ -2653,7 +2677,7 @@ fn an_unwritable_or_missing_record_folder_does_not_exit_the_helper_and_recovers(
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
     host.persist().unwrap();
     assert!(host.hook.exists());
 
@@ -2702,7 +2726,7 @@ fn a_failed_write_is_retried_within_beat_even_when_state_reverts() {
     let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
-    host.hook = records.join("claude-native-1-1-2-2.json");
+    host.hook = records.join("claude-native-999999999-1-2-2.json");
 
     host.persist().unwrap();
     assert!(!host.unwritten);

@@ -45,6 +45,9 @@ pub struct Inspection {
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
+    /// The bridge knows a message that comes again by its id, and never runs it twice.
+    #[serde(default)]
+    pub keeps_ids: bool,
     /// The bridge queues text prompts itself.
     #[serde(default)]
     pub text_supported: bool,
@@ -105,6 +108,8 @@ struct Response {
     replaced: bool,
     #[serde(default)]
     can_submit: Option<bool>,
+    #[serde(default)]
+    keeps_ids: bool,
     #[serde(default)]
     submitted: Option<bool>,
     #[serde(default)]
@@ -528,6 +533,10 @@ pub fn send_text(
                 },
             "Native text is not ready"
         );
+        ensure!(
+            runs_once(message, &inspection),
+            "A Mod from before the inbox would run it twice"
+        );
         Ok(())
     };
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
@@ -572,6 +581,12 @@ pub fn send_text(
     })
 }
 
+/// Whether the bridge runs `message` once however often it is given: a Mod from before the inbox,
+/// which Claude keeps until its turn ends, would run one asked for again as a new one.
+pub(super) fn runs_once(message: &Sending, bridge: &Inspection) -> bool {
+    bridge.keeps_ids || !message.comes_again()
+}
+
 /// Whether a message failed so that its harness surely never took it.
 fn never_went(error: &anyhow::Error) -> bool {
     rejected(error) || error.is::<InputBlockReason>() || error.is::<TerminalOnly>()
@@ -593,6 +608,10 @@ pub(super) fn type_text(
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native typing target is unavailable"))?;
+    let bridge = client.inspect().ok().flatten();
+    if !bridge.is_some_and(|now| runs_once(message, &now)) {
+        return Err(rejection("A Mod from before the inbox would run it twice"));
+    }
     let request = message
         .give(agent, start, text)
         .map_err(|_| rejection("The message could not be noted as given"))?;
@@ -874,6 +893,7 @@ impl Client {
             question_call: response.question_call,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
+            keeps_ids: response.keeps_ids,
             text_supported: response.text_supported,
             choice_supported: response.choice_supported,
             replaced: response.replaced,

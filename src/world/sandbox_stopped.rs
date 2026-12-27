@@ -201,9 +201,12 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         plan["plan"]["sandbox"] == NAME && plan["conversation_key"] == conversation,
         "{plan}"
     );
-    host.worker
-        .as_agent(&owner, "delete_history", json!({"plan": plan["plan"]}))
-        .unwrap();
+    // Asked for a second time, it is gone, as asked.
+    for _ in 0..2 {
+        host.worker
+            .as_agent(&owner, "delete_history", json!({"plan": plan["plan"]}))
+            .unwrap();
+    }
     // A running sandbox's history is its own: deleted there, it never comes
     // back in the link's rereads, three of them at least.
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);

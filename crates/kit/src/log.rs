@@ -224,6 +224,19 @@ struct Held {
     /// The place those on their way were asked for before.
     #[serde(skip)]
     below: Option<u64>,
+    /// Rows came since it was last seen whether any is missing between them. Those kept on the
+    /// device may be of a version that did not look.
+    #[serde(skip, default = "yes")]
+    unchecked: bool,
+    /// The latest place any of them was read at.
+    #[serde(skip)]
+    read_to: Option<LogPlace>,
+    /// The places that do not follow each other, as `(before, after)`.
+    #[serde(skip)]
+    gaps: Vec<(u64, u64)>,
+    /// It is read again for them: how many rows were missing.
+    #[serde(skip)]
+    missing: Option<u32>,
     /// What was here before it was read again, shown until that reaches as far up.
     #[serde(skip)]
     before: Option<Before>,
@@ -244,6 +257,10 @@ struct Before {
     more: bool,
     /// The app asked for older ones than these.
     older: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn oldest(rows: &BTreeMap<u64, LogRow>) -> Option<u64> {
@@ -268,6 +285,22 @@ impl Held {
 
     fn oldest(&self) -> Option<u64> {
         oldest(&self.rows)
+    }
+
+    /// The places here that do not follow each other: a log has no holes.
+    fn gaps(&self) -> Vec<(u64, u64)> {
+        let mut places: Vec<_> = self.rows.values().filter_map(|row| row.n).collect();
+        places.sort_unstable();
+        let mut last = (!self.more).then_some(0);
+        let mut gaps = Vec::new();
+        for n in places {
+            if let Some(last) = last.replace(n)
+                && n != last + 1
+            {
+                gaps.push((last, n));
+            }
+        }
+        gaps
     }
 
     /// How many rows are still to be read until these reach as far up as those before did.
@@ -442,6 +475,15 @@ impl LogBook {
             computer.unlisted();
             computer.news = true;
             computer.more = false;
+            // This server may have what the one before lacked.
+            for held in computer
+                .held
+                .values_mut()
+                .filter(|held| !held.gaps.is_empty())
+            {
+                held.gaps.clear();
+                held.unchecked = true;
+            }
         }
     }
 
@@ -487,12 +529,63 @@ impl LogBook {
         let computer = self.computers.entry(worker.into()).or_default();
         let held = computer.held.entry(chat.into()).or_default();
         (held.open, held.opened, held.jumped) = (true, opened, false);
+        self.mend(worker);
+    }
+
+    /// Reads those open chats of `worker` again that miss a row between others, once all that is
+    /// known of is here: which ones that changed. One whose log has the same gap is not read for it
+    /// again: [`LogBook::says`] says it.
+    fn mend(&mut self, worker: &str) -> BTreeSet<(String, String)> {
+        let mut changed = BTreeSet::new();
+        let Some(computer) = self.computers.get_mut(worker) else {
+            return changed;
+        };
+        let Some(at) = &computer.at else {
+            return changed;
+        };
+        if computer.more || computer.behind || is_partly(at) {
+            return changed;
+        }
+        for (chat, held) in &mut computer.held {
+            let stands = |read: &LogPlace| !earlier(read, at);
+            let known = |read: &LogPlace| !earlier(at, read);
+            let settled = held.before.is_none()
+                && held.at.as_ref().is_some_and(stands)
+                && held.read_to.as_ref().is_none_or(known);
+            if !held.open || !held.unchecked || !settled {
+                continue;
+            }
+            held.unchecked = false;
+            let gaps = held.gaps();
+            if gaps == held.gaps && held.missing.is_none() {
+                continue;
+            }
+            held.missing = None;
+            if gaps.iter().any(|gap| !held.gaps.contains(gap)) {
+                let missing = gaps
+                    .iter()
+                    .map(|(last, n)| n.saturating_sub(last + 1).max(1));
+                held.missing = Some(missing.sum::<u64>().try_into().unwrap_or(u32::MAX));
+                held.at = None;
+            }
+            held.gaps = gaps;
+            changed.insert((worker.to_owned(), chat.clone()));
+        }
+        changed
+    }
+
+    /// Whether the log itself lacks rows between a chat's.
+    pub(crate) fn lacks(&self, worker: &str, chat: &str) -> bool {
+        let held = self.computers.get(worker).and_then(|of| of.held.get(chat));
+        held.is_some_and(|held| !held.gaps.is_empty() && held.missing.is_none())
     }
 
     pub fn close(&mut self, worker: &str, chat: &str) {
         if let Some(held) = self.held_mut(worker, chat) {
             (held.open, held.older, held.jumped) = (false, false, false);
             held.trim();
+            // A gap may have been above the rows it keeps.
+            held.unchecked = true;
         }
         if let Some(computer) = self.computers.get_mut(worker) {
             computer.held.retain(|_, held| held.open || !held.gone);
@@ -598,6 +691,7 @@ impl LogBook {
                 if held.at.as_ref().is_none_or(missed) {
                     let asked = LogArgs {
                         limit: Some(ROWS),
+                        missing: held.missing,
                         ..of(worker, chat)
                     };
                     let about = About::Newest(worker.clone(), chat.clone());
@@ -607,6 +701,7 @@ impl LogBook {
                     let asked = LogArgs {
                         limit: Some(short.clamp(ROWS.into(), MOST_ROWS) as u32),
                         before: held.oldest(),
+                        missing: held.missing,
                         ..of(worker, chat)
                     };
                     let about = About::Older(worker.clone(), chat.clone());
@@ -797,6 +892,9 @@ impl LogBook {
                 if about.is_followed() {
                     changed.chats.append(&mut self.nowhere());
                 }
+                if let Some(worker) = about.worker() {
+                    changed.chats.append(&mut self.mend(worker));
+                }
                 changed
             }
             None => self.failed(id, Some("The answer couldn't be read")),
@@ -926,6 +1024,11 @@ impl LogBook {
                 changed.chats.insert((worker.into(), row.chat.clone()));
                 let from = from.get(&row.chat).copied().flatten();
                 held.take(row, from);
+                held.unchecked = true;
+                // Also when the chat itself stays behind them: what lies between has yet to come.
+                if (held.read_to.as_ref()).is_none_or(|read| earlier(read, &at)) {
+                    held.read_to = Some(at.clone());
+                }
             }
         }
         for id in open {
@@ -1001,6 +1104,10 @@ impl LogBook {
             if held.at.is_none() {
                 return Changed::default();
             }
+            let known = |read: &LogPlace| !earlier(read, &answer.at);
+            if !held.read_to.as_ref().is_some_and(known) {
+                held.read_to = Some(answer.at.clone());
+            }
             held.more = false;
             // Rows that moved since it was read, or yet to come from there, may be missing: all is
             // read again.
@@ -1016,6 +1123,9 @@ impl LogBook {
             };
             let before = held.before.take();
             *held = Held {
+                read_to: Some(answer.at.clone()),
+                gaps: std::mem::take(&mut held.gaps),
+                missing: held.missing,
                 at: Some(answer.at),
                 opened: held.opened,
                 open: held.open,
@@ -1029,6 +1139,7 @@ impl LogBook {
             held.take(row, None);
         }
         held.more = answer.more;
+        held.unchecked = true;
         if held.before.is_some() {
             held.swap();
         }

@@ -237,6 +237,44 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
 }
 
+/// The computer's log is lost before a deletion in it was copied, so nothing there says the copy
+/// must go: the next Delete, which finds nothing left on the computer, does.
+#[test]
+fn a_repeated_delete_takes_the_copy_of_a_chat_whose_deletion_was_lost() {
+    // What is deleted and still has its transcript is not read again.
+    timers(&[("MESSAGE_LOG_LIST", "300")]);
+    let coordinator = Coordinator::start("");
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "");
+    let id = a.join(&coordinator, "a");
+    let (one, _) = agent(&a, "one", "stays-there");
+    let (_two, second) = agent(&a, "two", "to-be-deleted");
+    copies.same(&a, &id, &["stays-there", "to-be-deleted"]);
+    coordinator.cut();
+    let delete = |a: &Worker| a.owner("delete_agent", json!({ "agent": second }));
+    let deleted = delete(&a);
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    let log = a.state().join("log");
+    gone("the deleted chat, here", || holds(&log, "to-be-deleted"));
+
+    a.0.stop_now().unwrap();
+    std::fs::remove_dir_all(&log).unwrap();
+    let a = a.restart();
+    coordinator.restore();
+    a.0.reply(&one, "after-the-loss");
+    wait(
+        || "the new log is copied".into(),
+        || copies.holds("after-the-loss").then_some(()),
+    );
+    assert!(copies.holds("to-be-deleted"), "its deletion was not lost");
+    let deleted = delete(&a);
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    gone("the deleted chat, there", || {
+        copies.holds("to-be-deleted") || copies.session_says(&id, "to-be-deleted")
+    });
+    assert!(copies.holds("after-the-loss"));
+}
+
 /// A row is there soon after a client read its words, in a chat just begun too, and no look was due:
 /// on a Mac 4 to 36 ms after its record was written, and 42 to 175 ms at the coordinator.
 #[test]

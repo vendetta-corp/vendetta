@@ -1,6 +1,6 @@
 # Terminals and keys
 
-Rules for terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`,
+Terminals (`crates/terminal`, `terminals::terminal`, `crates/tmux`,
 `plugins/terminal-tmux`, `plugins/terminal-kitty`), global keys (`plugins/shortcuts`,
 `src/chooser/shortcut.rs`), and tmux tab labels. Setups: `docs/terminals.md`; the wire
 protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
@@ -17,7 +17,7 @@ protocol, which changes with `rpc.rs`: `docs/terminal-protocol.md`.
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ### Setups and keys
 
@@ -49,7 +49,7 @@ The owner's rules: change them only when asked; add new ones here.
 ### OSC 7501 under tmux
 
 - tmux drops it, so each pane with no pipe is piped (`pipe-pane -O -o`) to
-  `vendetta-terminal-tmux tap`, which hands the descriptor to the plugin and exits. New panes
+  `vendetta-terminal-tmux tap`, which hands the descriptor to the plugin and exits once it is taken. New panes
   are piped by server hooks (`[112]`, removed as it ends); panes are listed only on a pipe
   change, a new server, or every 30 s, never polled fast.
 - The tap socket ends `.taps`: a `.sock` there would be probed as a terminal.

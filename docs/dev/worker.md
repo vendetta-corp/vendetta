@@ -36,7 +36,5 @@ day to day gets a row in `EVERYDAY`.
 
 ## Validation
 
-Tests per area are in `tests/map.toml`. Not obvious from it:
-
 - A test run with no terminal, as by an agent, gets a pty from `owned_worker`, so its own calls are the owner's. One that acts as the owner from a chooser or shell in a window attaches a client first (`owned_worker.attach`).
 - Worker or messaging performance changes compare `python3 tests/server_bench.py` before and after, under `tests/slot --integration`.

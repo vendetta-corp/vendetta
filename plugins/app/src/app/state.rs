@@ -665,6 +665,38 @@ impl State {
             .find(|message| message.id == id)
     }
 
+    /// The send that was message `lost` went again, as message `id`.
+    pub(super) fn note_again(&mut self, lost: String, id: &str) {
+        for last in self.went_again.values_mut().filter(|last| **last == lost) {
+            *last = id.to_owned();
+        }
+        self.went_again.insert(lost, id.to_owned());
+    }
+
+    /// The ID here of the message a reply names as `id`: as sent when it is held, else that of
+    /// its last try, or of the one that stands for transcript entry `entry`, which other servers
+    /// numbered otherwise.
+    pub(crate) fn reply_target(
+        &self,
+        topic: &Option<String>,
+        id: String,
+        entry: Option<&str>,
+    ) -> String {
+        if self.message(topic, &id).is_some() {
+            return id;
+        }
+        if let Some(last) = self.went_again.get(&id) {
+            return last.clone();
+        }
+        let mut messages = self.messages.get(topic).into_iter().flatten();
+        // The first of several is the reply's own words; a notice sent with it comes after.
+        entry
+            .and_then(|entry| {
+                messages.find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
+            })
+            .map_or(id, |message| message.id.clone())
+    }
+
     pub(super) fn message_mut(
         &mut self,
         topic: &Option<String>,

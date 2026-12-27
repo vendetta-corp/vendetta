@@ -3542,7 +3542,7 @@ Options:
 
 ### `vendetta sandbox remove`
 
-Remove a sandbox's container
+Remove a sandbox's container. What the history here already has of its chats stays until you delete each chat
 
 ```text
 vendetta sandbox remove [OPTIONS] <NAME>
@@ -3555,7 +3555,7 @@ Arguments:
 
 ```text
 Options:
-      --purge            Also delete its volumes (login, transcripts, history, ~/projects) and its clone
+      --purge            Also delete its volumes (login, its own transcripts and history, ~/projects) and its clone
       --force            With --purge, even when work would be lost: branches not fetched, what is not committed, not pushed or on no branch, or what could not be read
 ```
 
@@ -4087,6 +4087,19 @@ The enrolled workers, linked or not
 
 ```text
 vendetta coordinator workers [OPTIONS]
+```
+
+```text
+Options:
+      --json             Print JSON
+```
+
+### `vendetta coordinator compare`
+
+Compare the lists this coordinator joins itself with today's answers, which one worker gives for all: counts, keys, and the fields that differ
+
+```text
+vendetta coordinator compare [OPTIONS]
 ```
 
 ```text

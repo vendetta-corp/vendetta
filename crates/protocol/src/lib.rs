@@ -60,10 +60,11 @@ pub use harness::{
     TitleStep,
 };
 pub use keys::{
-    conversation_identity, conversation_key, key_provider, on_its_worker, peer_identity, peer_key,
-    process_identity, process_key, prompt_sandbox, prompt_worker, relayed_key, sandbox_identity,
-    sandbox_key, sandbox_name, sandbox_prompt, sandbox_target, serialized_key, valid_person_name,
-    valid_sandbox_name, worker_identity, worker_key, worker_prompt,
+    conversation_identity, conversation_key, key_provider, logged_identity, logged_key,
+    on_its_worker, peer_identity, peer_key, process_identity, process_key, prompt_sandbox,
+    prompt_worker, relayed_key, sandbox_identity, sandbox_key, sandbox_name, sandbox_prompt,
+    sandbox_target, serialized_key, valid_person_name, valid_sandbox_name, worker_identity,
+    worker_key, worker_prompt,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{

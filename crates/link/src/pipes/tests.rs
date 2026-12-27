@@ -330,7 +330,10 @@ fn a_resumable_pipe_survives_link_suspension_and_resumption() {
 
     // First half of the stream before suspension.
     let part1 = pattern(11, 400 * 1024);
-    (&client).write_all(&part1).unwrap();
+    // Read as it is written: macOS's sockets hold too little for it all.
+    let mut first = client.try_clone().unwrap();
+    let part1_send = part1.clone();
+    let writing = vendetta_instance::spawn(move || first.write_all(&part1_send).unwrap());
     let mut echoed1 = vec![0u8; part1.len()];
     let echo_thread = vendetta_instance::spawn(move || {
         let mut buf = [0u8; 32 * 1024];
@@ -348,6 +351,7 @@ fn a_resumable_pipe_survives_link_suspension_and_resumption() {
     });
     (&client).read_exact(&mut echoed1).unwrap();
     assert_eq!(echoed1, part1);
+    writing.join().unwrap();
 
     // Start sending part2 while suspending both ends mid-flight.
     let part2 = pattern(22, 512 * 1024);

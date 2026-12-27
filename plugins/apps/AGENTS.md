@@ -1,6 +1,6 @@
 # Apps and the marketplace
 
-Rules for `plugins/apps` (`vendetta-apps`) and `marketplace/`. Design:
+`plugins/apps` (`vendetta-apps`) and `marketplace/`. Design:
 `docs/dev/plans/marketplace.md`; its pages are plugin pages (`docs/dev/plugin-ui.md`); the
 owner's guide: `docs/marketplace.md`. `marketplace/index.json` is written by
 `vendetta apps index marketplace` (without a worker, `vendetta-apps cli index marketplace`).

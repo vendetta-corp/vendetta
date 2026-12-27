@@ -139,6 +139,9 @@ pub struct SendRequest {
     /// row as its message's ID, `CHAT.KEY`.
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// The transcript entry the message `reply_to` names stands for, if the device knows it.
+    #[serde(default)]
+    pub reply_entry: Option<String>,
     #[serde(default)]
     pub progress_item: Option<ProgressItemTarget>,
     /// The chats, tasks, and photos the text names as `@Name`.
@@ -793,6 +796,9 @@ pub struct LogArgs {
     pub before: Option<crate::Rev>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// `page`: so many rows were missing between those the app had, and it reads the chat again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<u32>,
     /// `changes`: what came after this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<crate::LogPlace>,

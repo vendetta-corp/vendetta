@@ -299,6 +299,9 @@ pub(crate) struct State {
     /// Counts the times sends were found lost in a restart, for connections
     /// to tell their device again.
     pub(crate) lost_sends: u64,
+    /// The ID a send lost in a restart had, and the one it has since it went again: a device may
+    /// still name the first in a reply.
+    went_again: HashMap<String, String>,
     /// Owner messages that wait for their agent and are not in `messages`: from
     /// before a restart, or past what a chat keeps. The router follows them.
     followed: Vec<wire::MessageReceipt>,
@@ -620,6 +623,7 @@ impl Hub {
                 sends_settled: false,
                 followed: Vec::new(),
                 lost_sends: 0,
+                went_again: HashMap::new(),
                 shown_pins: HashMap::new(),
                 pins_checked: None,
                 teams: HashMap::new(),

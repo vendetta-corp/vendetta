@@ -108,12 +108,13 @@ pub enum Command {
         #[command(flatten)]
         of: Of,
     },
-    /// Remove a sandbox's container.
+    /// Remove a sandbox's container. What the history here already has of its
+    /// chats stays until you delete each chat.
     Remove {
         /// The sandbox project's name.
         name: String,
-        /// Also delete its volumes (login, transcripts, history, ~/projects) and
-        /// its clone.
+        /// Also delete its volumes (login, its own transcripts and history,
+        /// ~/projects) and its clone.
         #[arg(long)]
         purge: bool,
         /// With --purge, even when work would be lost: branches not fetched,

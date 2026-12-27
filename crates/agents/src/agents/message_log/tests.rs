@@ -1,6 +1,7 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
 mod given;
+mod sandboxes;
 
 use super::*;
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap();
         let instance = Instance::new(name);
         instance.set_var("XDG_STATE_HOME", folder.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
         Self {
             folder,
             instance,
@@ -150,6 +152,8 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            created_ms: None,
+            later: false,
             process: None,
         };
         BTreeMap::from([(key(), target)])
@@ -633,6 +637,8 @@ fn a_chat_made_for_a_message_is_marked_once_the_keeper_finds_it() {
         title: String::new(),
         updated_ms: 100,
         live: true,
+        created_ms: None,
+        later: false,
         process: None,
     };
     assert_eq!(keeper.chat(&key, &target, None).unwrap(), made.id);

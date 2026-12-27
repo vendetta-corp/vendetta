@@ -29,9 +29,10 @@ pub(super) struct Command<'u> {
 /// What came of a send off the router's thread.
 pub(super) struct Sent {
     pub(super) result: Result<Value>,
-    /// How one that failed stands with its worker: none while that does not
-    /// answer, an inner none when it has no such message.
-    pub(super) standing: Option<Option<Value>>,
+    /// How one that failed stands with its worker.
+    pub(super) standing: crate::backend::Standing,
+    /// What came of taking it back instead, as [`crate::backend::Backend::take_back`] says.
+    pub(super) back: Option<std::result::Result<(), String>>,
 }
 
 /// A `send_message` call running off the router thread (e.g. an agy send
@@ -50,6 +51,10 @@ pub(super) struct InFlightSend {
     pub(super) again: Option<String>,
     /// How often the worker answered that it has no such message.
     pub(super) missed: u8,
+    /// Why it waits, while its worker can't say how it stands.
+    pub(super) why: &'static str,
+    /// The owner cancelled it: it is taken back where its worker may have it.
+    pub(super) cancel: bool,
     /// A stop took back what waits: it is not sent again.
     pub(super) dropped: bool,
 }

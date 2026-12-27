@@ -121,6 +121,7 @@ test("says it is catching up while the server has yet to come as far", async () 
 test("opens a chat again from this device before the server answers", async () => {
   const { store } = await openApp("#/log/w-desk/c-parity");
   await waitFor(() => expect(shown()).toHaveLength(3));
+  await chat("Web client parity");
   store.flush();
   for (const action of ["computers", "changes", "page", "chats"]) await mock(`/delay?request=log.${action}&ms=600000`);
   await reloadApp();
