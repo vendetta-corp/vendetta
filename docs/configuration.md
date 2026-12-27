@@ -158,6 +158,9 @@ vendetta owner confirm   # review agents_may as it stands, and confirm it
 An agent that changed it at your request runs `vendetta owner confirm` too: that puts the
 card in its chat, with a line per name saying what it lets agents do, the new ones marked.
 
+The same two commands show and confirm a harness's changed
+[launch settings](coordinator.md#shared-launch-arguments) from the coordinator.
+
 Calls `agents_may` does not name are still the owner's, but an agent can ask for one:
 `vendetta owner run METHOD '{"arg": 1}'` puts a card in its chat with the method and every
 argument. It runs once, as you, only when you allow it there, and what it answers goes back
@@ -171,8 +174,9 @@ chat. The config file is yours: agents run as you and can write it, which is why
 
 ### Harnesses
 
-`[harnesses]` and one `[harnesses.ID]` table per harness. Each worker reads its own, so two
-hosts may run the same harness through different programs.
+`[harnesses]` and one `[harnesses.ID]` table per harness. `command` is each worker's own, so two
+hosts may run the same harness through different programs; the rest can come from the
+coordinator ([Shared settings](coordinator.md#shared-settings)).
 
 <!-- generated: config-keys config.toml [harnesses] -->
 | Key | Type | Default | What it sets |

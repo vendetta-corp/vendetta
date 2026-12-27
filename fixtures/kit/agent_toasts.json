@@ -549,6 +549,40 @@
    "toast": null
   }
  ],
+ "cut": [
+  [
+   "worker_uncertain: the link ended; it may have run",
+   "the link ended; it may have run"
+  ],
+  [
+   "worker_uncertain: worker_unreachable: the link ended; it may have run",
+   "the link ended; it may have run"
+  ],
+  [
+   "Stop failed: worker_uncertain: desk did not answer",
+   "Stop failed: desk did not answer"
+  ],
+  [
+   "worker_uncertain: desk: no answer",
+   "desk: no answer"
+  ],
+  [
+   "worker_uncertain: my_mac: no answer",
+   "my_mac: no answer"
+  ],
+  [
+   "It said worker_uncertain: no answer",
+   "It said worker_uncertain: no answer"
+  ],
+  [
+   "worker_unreachable: desk is off",
+   "worker_unreachable: desk is off"
+  ],
+  [
+   "busy: It is in a turn",
+   "busy: It is in a turn"
+  ]
+ ],
  "refusals": [
   [
    "busy: It is in a turn",
