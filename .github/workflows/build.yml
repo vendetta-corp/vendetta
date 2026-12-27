@@ -106,8 +106,9 @@ jobs:
           done
           [ -e vendetta-web ] || exit 0
           ./vendetta-web --listen 127.0.0.1:8742 &
-          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8742/ | grep -F '<html data-apart ' > /dev/null
-          kill $!
+          trap 'kill $!' EXIT
+          curl -fsS --max-time 10 --retry 10 --retry-max-time 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8742/ \
+            | grep -F '<html data-apart ' > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: part-${{ env.NAME }}
