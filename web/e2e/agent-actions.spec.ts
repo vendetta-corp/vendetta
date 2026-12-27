@@ -120,13 +120,13 @@ test("a Stop the agent outlives reads Stopping with its time, then Force stop en
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
-test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {
+test("puts Interrupt right after Details in an agent chat's menu, usable only mid-turn", async ({ page }) => {
   const menu = page.getByRole("menu");
   for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 5120, height: 2160 }, { width: 390, height: 844 }]) {
     await open(page, "#/topic/t1");
     await page.setViewportSize(size);
     await chatTitle(page, "Web client parity").click();
-    await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+    await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Interrupt");
     await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
     await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeInViewport();
     await page.keyboard.press("Escape");
@@ -139,7 +139,7 @@ test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async
   await page.setViewportSize({ width: 1600, height: 1000 });
   await open(page, "#/topic/t2");
   await chatTitle(page, "Fix the HUD resize").click();
-  await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Interrupt");
   await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
   await page.keyboard.press("Escape");
   // Vendetta's own chat has no agent to interrupt.

@@ -33,7 +33,7 @@ final class ChatPerfUITests: XCTestCase {
         let list = app.collectionViews.firstMatch
         for _ in 0..<30 where !(row.exists && row.isHittable) { list.swipeUp(velocity: .fast) }
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 16)).tap()
-        XCTAssertTrue(app.buttons["chat-actions"].waitForExistence(timeout: 10), "\(topic) opens")
+        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 10), "\(topic) opens")
     }
 
     func back() {
