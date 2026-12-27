@@ -309,6 +309,10 @@ impl Router {
         let Err(error) = result else {
             return result;
         };
+        // It says nothing of the input, which waits.
+        if self.unlisted(&error) {
+            return Err(error.context(unlisted::Untaken));
+        }
         // A stop is no failure of the input: its claim stays, and the next run tells the owner.
         self.active()?;
         delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
