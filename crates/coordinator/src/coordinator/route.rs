@@ -106,7 +106,8 @@ pub struct Router {
     registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
     /// When each contained worker told each manager last: `(worker, manager)`.
-    updates: Mutex<HashMap<(String, String), VecDeque<Instant>>>,
+    /// One asked again after a cut, under its request id, is told once.
+    updates: Mutex<HashMap<(String, String), VecDeque<(Instant, Option<String>)>>>,
 }
 
 /// The team updates one contained worker sends one manager in a minute. Its
@@ -406,7 +407,7 @@ impl Router {
             refused("no agent of its is in that manager's team")
         );
         ensure!(
-            self.may_update(caller, &told.manager, Instant::now()),
+            self.may_update(caller, &told.manager, &call.request_id, Instant::now()),
             refused("it told that manager enough this minute")
         );
         let told = TeamUpdate {
@@ -424,11 +425,12 @@ impl Router {
     }
 
     /// Counts an update of `caller`'s to `manager` at `now`, unless that is
-    /// one more than [`UPDATES_A_MINUTE`].
-    fn may_update(&self, caller: &str, manager: &str, now: Instant) -> bool {
+    /// one more than [`UPDATES_A_MINUTE`]; one asked again under its request
+    /// `id` is counted already.
+    fn may_update(&self, caller: &str, manager: &str, id: &Option<String>, now: Instant) -> bool {
         let mut updates = self.updates.lock().unwrap();
         updates.retain(|_, sent| {
-            while sent.front().is_some_and(|at| now - *at >= MINUTE) {
+            while sent.front().is_some_and(|(at, _)| now - *at >= MINUTE) {
                 sent.pop_front();
             }
             !sent.is_empty()
@@ -436,9 +438,12 @@ impl Router {
         let sent = updates
             .entry((caller.to_owned(), manager.to_owned()))
             .or_default();
+        if id.is_some() && sent.iter().any(|(_, counted)| counted == id) {
+            return true;
+        }
         let may = sent.len() < UPDATES_A_MINUTE;
         if may {
-            sent.push_back(now);
+            sent.push_back((now, id.clone()));
         }
         may
     }
@@ -666,6 +671,27 @@ mod tests {
         );
         assert!(entry.get("image_refs").is_none());
         assert_eq!(entry["cwd"], json!("/w"));
+    }
+
+    #[test]
+    fn an_update_asked_again_under_its_id_spends_the_minutes_share_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            vendetta_protocol::BuildInfo::default(),
+            Box::new(|_| {}),
+        );
+        let router = Router::new(Arc::new(registry.unwrap()));
+        let now = Instant::now();
+        let may = |id: Option<&str>| router.may_update("made", "m", &id.map(str::to_owned), now);
+        for _ in 0..UPDATES_A_MINUTE * 2 {
+            assert!(may(Some("cut off")));
+        }
+        for _ in 1..UPDATES_A_MINUTE {
+            assert!(may(None));
+        }
+        assert!(!may(None) && !may(Some("another")));
+        assert!(may(Some("cut off")), "it may have run: asked again still");
     }
 
     #[test]

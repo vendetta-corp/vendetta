@@ -15,8 +15,8 @@ use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, FleetCall, WO
 use vendetta_protocol_rt::{deadline, uncertain};
 
 /// How long a call that was cut off is asked again for while nothing answers,
-/// within the time it has: a worker that restarts links again by then. `VENDETTA_TEST_FLEET_REASK_MS`
-/// in a test.
+/// within the time it has: a worker that restarts links again by then.
+/// `VENDETTA_TEST_FLEET_REASK_MS` in a test.
 const REASK: Duration = Duration::from_secs(10);
 /// How often it is asked while the link, or the worker's, is still down.
 const AGAIN: Duration = Duration::from_millis(200);
