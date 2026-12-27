@@ -20,7 +20,7 @@ test("the project tree follows the open chat and its chevron folds the focused p
 
 test("Alt+ArrowDown walks the visible rows of the focused project, past a stale manual fold", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await open(page, "#/topic/t4", { followProjects: "true", collapsedProjects: JSON.stringify(["g-shop"]) });
+  await open(page, "#/topic/t4", { followProjects: "true", "mock.collapsedProjects": JSON.stringify(["g-shop"]) });
   const rows = page.locator(".sidebar .row__link");
   await expect(rows.nth(1)).toBeVisible();
   const hrefs = await rows.evaluateAll((els) => els.map((el) => el.getAttribute("href")));

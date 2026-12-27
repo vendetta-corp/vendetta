@@ -956,11 +956,6 @@ while True:
     people = None
     if args.peer:
         from people import People
-        # `instance add` waits for the person's endpoint to answer, which it does
-        # once a web client is there to serve.
-        web = data / 'vendetta/web'
-        web.mkdir(parents=True)
-        (web / 'index.html').write_text('<!doctype html><title>bench</title>')
         people = People(root / 'people', binary, env, config)
     try:
         with owned_worker.worker(binary, tmux_socket, config, env, log_path) as worker:

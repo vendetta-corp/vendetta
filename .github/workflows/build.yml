@@ -1,5 +1,5 @@
 # What machines install, of one commit: for Linux x86_64 and arm64 and macOS arm64 a core archive and a
-# plugins archive (scripts/release/pack.sh), the kit install.sh runs from, with the web client, and their
+# plugins archive (scripts/release/pack.sh), the kit install.sh runs from, and their
 # SHA256SUMS, as one artifact of the run, `vendetta-COMMIT`. after-merge.yml builds main's, which
 # a deploy installs; release.yml a tag's. No secrets; actions are pinned to commits.
 name: build

@@ -195,7 +195,7 @@ test("folds a manager's team from its row, which says how the team does either w
   ({ user } = await reloadApp());
   await waitFor(() => expect(folded()).toHaveClass("is-collapsed"));
   parityGone();
-  expect(localStorage.getItem("vendetta.foldedTeams")).toBe(JSON.stringify(["t2"]));
+  expect(localStorage.getItem("vendetta.mock.foldedTeams")).toBe(JSON.stringify(["t2"]));
   // The search finds hidden members anyway, and the list keeps them hidden.
   await searchFor(user, "parity");
   await waitFor(() => expect(found("Web client parity")).toHaveLength(1));

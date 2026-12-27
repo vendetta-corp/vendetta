@@ -50,7 +50,7 @@ for (const [width, height] of sizes) {
   });
   await page.goto(base);
   if (paired) {
-    await page.evaluate((t) => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: t })), paired);
+    await page.evaluate((t) => localStorage.setItem("vendetta.servers", JSON.stringify([{ key: "mock", server: `ws://${location.host}/v1`, token: t }])), paired);
     await page.reload();
   } else if (code) {
     await page.getByLabel("Pairing code").fill(code);

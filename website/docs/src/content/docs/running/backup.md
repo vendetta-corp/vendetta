@@ -30,7 +30,6 @@ The state folder holds this worker's identity key, a GitHub token if you connect
 | Config | `~/.config/vendetta` | `XDG_CONFIG_HOME`, or `--config PATH` for the file |
 | State | `~/.local/state/vendetta` | `XDG_STATE_HOME` |
 | A coordinator's config and state | `~/.config/vendetta/coordinator.toml`, `~/.local/state/vendetta-coordinator` | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` |
-| Web client | `~/.local/share/vendetta/web` | `[plugins.app] web` |
 | Binaries | `~/.local/bin` | |
 
 ## The config folder

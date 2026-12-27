@@ -79,7 +79,7 @@ def main():
             directory = temp / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        # What install.sh puts beside the web client.
+        # What install.sh puts in the data folder.
         shutil.copytree(ROOT / 'marketplace', Path(env['XDG_DATA_HOME']) / 'vendetta/marketplace/vendetta')
         for name in ('agent', 'project', 'sessions', 'out'):
             (temp / name).mkdir()

@@ -481,15 +481,13 @@ class Model:
 
 def pack(out):
     """This commit's archives in OUT, as build.yml makes them: scripts/release/pack.sh, of the test build
-    (stripped, as a release is) and a stand-in web client."""
+    (stripped, as a release is)."""
     tree, programs = out / 'tree', out / 'programs'
     programs.mkdir(parents=True)
     for name in ('integrations', 'marketplace', 'scripts/release'):
         shutil.copytree(ROOT / name, tree / name, symlinks=True)
     for name in ('install.sh', 'config.example.toml', 'LICENSE'):
         shutil.copy2(ROOT / name, tree / name)
-    (tree / 'web/dist').mkdir(parents=True)
-    (tree / 'web/dist/index.html').write_text('<!doctype html><title>Vendetta</title>\n')
     for line in (ROOT / 'integrations/plugins.txt').read_text().splitlines():
         words = line.split()
         if words[:1] != ['bin'] or '-' in words[2:]:
@@ -610,7 +608,7 @@ def uninstall(vm, installer, script, release, exports):
     assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
     left = sh('ls -d ~/.config/systemd/user/vendetta* ~/.claude/skills/vendetta ~/.agents/skills/vendetta* '
               '~/.omp/agent/extensions/vendetta.ts ~/.config/opencode/plugins/vendetta.ts '
-              '~/.local/share/applications/vendetta-open.desktop ~/.local/share/vendetta/web '
+              '~/.local/share/applications/vendetta-open.desktop ~/.local/share/vendetta/marketplace/vendetta '
               '~/.local/share/vendetta/kit ~/.config/vendetta/install.toml 2>/dev/null; true').stdout.split()
     assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
     hooks = sh('cat ~/.codex/hooks.json').stdout

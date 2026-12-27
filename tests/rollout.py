@@ -38,19 +38,19 @@ sys.stdin.read()
 BROKEN_PROBE = '#!/bin/sh\nexit 1\n'
 
 
-def install(prefix, web, probe=PROBE):
+def install(prefix, app, probe=PROBE):
     """An install: vendetta, the probe under a binary the list names (so a release
-    carries it), and a web client."""
+    carries it), and an app."""
     (prefix / 'bin').mkdir(parents=True)
     shutil.copy2(BINARY, prefix / 'bin/vendetta')
     (prefix / 'bin/vendetta-ntfy').write_text(probe)
     (prefix / 'bin/vendetta-ntfy').chmod(0o755)
-    (prefix / 'share/vendetta/web').mkdir(parents=True)
-    (prefix / 'share/vendetta/web/index.html').write_text(web)
+    (prefix / 'share/vendetta/marketplace/vendetta/gym').mkdir(parents=True)
+    (prefix / 'share/vendetta/marketplace/vendetta/gym/app.json').write_text(app)
 
 
-def web(prefix):
-    return (prefix / 'share/vendetta/web/index.html').read_text()
+def app(prefix):
+    return (prefix / 'share/vendetta/marketplace/vendetta/gym/app.json').read_text()
 
 
 def run(env, *arguments, binary=BINARY, check=True):
@@ -165,9 +165,9 @@ def main():
             .get('plugins', {}).get('probe') == 'running'
         waiting.wait(probe_up, 'B\'s probe plugin did not come up', 30)
 
-        def publish(name, web_text, probe=PROBE):
+        def publish(name, app_text, probe=PROBE):
             prefix = temp / f'publish-{name}'
-            install(prefix, web_text, probe)
+            install(prefix, app_text, probe)
             env = {**workers['a']['env'], 'VENDETTA_INSTALL_PREFIX': str(prefix)}
             published = run(env, '--config', str(workers['a']['config']), 'release', 'publish',
                             '--revision', name)
@@ -206,7 +206,7 @@ def main():
         assert [worker['state'] for worker in done['workers']] == ['healthy', 'healthy'], done
         assert [host['name'] for host in done['left_out']] == ['lab'], done
         for prefix in (temp / 'coordinator/prefix', workers['a']['prefix'], workers['b']['prefix']):
-            assert web(prefix) == 'v2', prefix
+            assert app(prefix) == 'v2', prefix
         for name in workers:
             assert worker_pid(workers[name]['env']) not in (None, before[name]), name
         waiting.wait(lambda: all(worker['state'] == 'linked' for worker in listed().values()),
@@ -238,7 +238,7 @@ def main():
         assert states[ids['b']]['state'] == 'failed' and states[ids['b']]['error'], failed
         assert states[ids['a']]['state'] == 'rolled_back', failed
         for prefix in (temp / 'coordinator/prefix', workers['a']['prefix'], workers['b']['prefix']):
-            assert web(prefix) == 'v2', (prefix, web(prefix))
+            assert app(prefix) == 'v2', (prefix, app(prefix))
         waiting.wait(probe_up, 'B\'s probe did not come back', 30)
         for name in workers:
             assert worker_pid(workers[name]['env']), name

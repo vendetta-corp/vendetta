@@ -9,7 +9,7 @@
 #       `-p PACKAGE` for each package of every group that builds on this host, for cargo; with K/N the
 #       Kth of N parts of them. Most of a build is linking each program: parts are built side by side.
 #   scripts/release/pack.sh kit OUT
-#       vendetta-kit.tar.gz: install.sh and what it reads, and the web client built (web/dist).
+#       vendetta-kit.tar.gz: install.sh and what it reads.
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 # shellcheck source=../../install.sh
@@ -64,9 +64,8 @@ packages() {
 
 kit() {
     local out="$1"
-    [[ -f web/dist/index.html ]] || { printf 'Build the web client first: cd web && bun run build\n' >&2; return 1; }
     mkdir -p -- "$out"
-    tar -czf "$out/vendetta-kit.tar.gz" install.sh config.example.toml LICENSE integrations marketplace web/dist
+    tar -czf "$out/vendetta-kit.tar.gz" install.sh config.example.toml LICENSE integrations marketplace
     printf 'packed the kit\n'
 }
 

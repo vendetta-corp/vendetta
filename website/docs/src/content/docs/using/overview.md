@@ -12,9 +12,9 @@ lead: false
 The overview shows your agents in four lanes: **Needs you**, **Working**, **Ready**, and
 **Ended today**, ordered with the newest reply or finished turn first. An agent moves to
 its lane by itself as its state changes. It is the `dashboard` plugin's page
-(`[plugins.dashboard]`, in the example config), which the chooser, the web client, and
+(`[plugins.dashboard]`, in the example config), which the chooser, the web app, and
 the iPhone app each draw (with a **Projects** subpage to manage projects, pin them, and
-launch agents). With the plugin off, the web client opens on the chat list and
+launch agents). With the plugin off, the web app opens on the chat list and
 the chooser's overview says to turn it on.
 
 Each card shows the agent's title; its question, approval, tool call, or last reply
@@ -73,12 +73,12 @@ card to open it.
 
 ## In the apps
 
-![The overview in the web client](../../../assets/product/web-dashboard.png)
+![The overview in the web app](../../../assets/product/web-dashboard.png)
 
 ![The overview dashboard on an iPhone](../../../assets/product/ios-dashboard.png)
 
-The iPhone and iPad apps' **Overview**, in More, shows the lanes; the web client's
-Home with no chat open is described in [apps](/using/apps/#web-client), and the lanes stay at
+The iPhone and iPad apps' **Overview**, in More, shows the lanes; the web app's
+Home with no chat open is described in [apps](/using/apps/#home), and the lanes stay at
 **Overview** in its Ctrl+K actions. Answer a question or an approval on its card; one with more
 steps opens its chat. Click or tap a card to open its chat; hover, or hold on the iPhone,
 for its other actions. On an iPhone the lanes are pages: swipe between them, or tap their

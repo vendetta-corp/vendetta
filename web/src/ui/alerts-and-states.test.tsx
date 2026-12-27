@@ -377,7 +377,7 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
   for (const hidden of ["Vendetta team update", "untrusted data", "conversation", "(claude", "vendetta agent notify"]) expect(update).not.toHaveTextContent(hidden);
   expect(update.querySelector("blockquote")).toHaveTextContent("I read the protocol and the iOS sources.");
   // A member's name opens its chat; its reply link the reply.
-  expect(within(update).getByRole("link", { name: "Resumed audit" })).toHaveAttribute("href", expect.stringMatching(/\?conversation=[0-9a-f]{32}$/));
+  expect(within(update).getByRole("link", { name: "Resumed audit" })).toHaveAttribute("href", expect.stringMatching(/\/#\/at\/[^/]+\/conversation\/[0-9a-f]{32}$/));
   await user.click(within(update).getByRole("link", { name: "reply" }));
   await waitFor(() => expect(location.hash).toBe("#/topic/t1"));
   const member = await screen.findByRole("main", { name: "Web client parity" });
@@ -397,7 +397,7 @@ test("a reference in a manager's message opens the reply it names, highlighted a
   const { user } = await openApp("#/topic/t2");
   const link = await within(screen.getByRole("main", { name: "Fix the HUD resize" })).findByRole("link", { name: "Web client parity planned the client" });
   // A new tab opens the same reply in this client.
-  expect(link).toHaveAttribute("href", expect.stringMatching(/\/\?conversation=[0-9a-f]{32}&reply=[0-9a-f]{16}$/));
+  expect(link).toHaveAttribute("href", expect.stringMatching(/\/#\/at\/[^/]+\/conversation\/[0-9a-f]{32}\/reply\/[0-9a-f]{16}$/));
   await user.click(link);
   const chat = await screen.findByRole("main", { name: "Web client parity" });
   expect(location.hash).toBe("#/topic/t1");
@@ -419,22 +419,20 @@ test("a deep link opens the chat and reply it names, and a reply or chat it cann
   const toasts = recordShown(".toast");
   await openApp("#/topic/t2");
   const href = within(screen.getByRole("main", { name: "Fix the HUD resize" })).getByRole("link", { name: "Web client parity planned the client" }).getAttribute("href")!;
-  const deep = new URL(href, location.href);
-  await openApp(deep.search);
+  const deep = new URL(href, location.href).hash;
+  await openApp(deep);
   await screen.findByRole("main", { name: "Web client parity" });
   await poll(() => highlighted, (h) => expect(h).toEqual([expect.stringContaining("I read the protocol and the iOS sources.")]));
   // The address loses the link once it is open.
-  await waitFor(() => expect(location.search).toBe(""));
   await waitFor(() => expect(location.hash).toBe("#/topic/t1"));
   // A reply the chat does not have: the chat at its end, and a toast.
   highlighted.length = 0;
-  const hash = deep.searchParams.get("conversation");
-  await openApp(`?conversation=${hash}&reply=0000000000000000`);
+  await openApp(deep.replace(/[^/]+$/, "0000000000000000"));
   await poll(() => toasts, (t) => expect(t).toContain("That reply isn't in this chat; showing its end"));
   await waitFor(() => expect(location.hash).toBe("#/topic/t1"));
   expect(highlighted).toEqual([]);
   // A conversation Vendetta does not know: nothing opens.
-  await openApp(`?conversation=${"0".repeat(32)}`);
+  await openApp(`#/conversation/${"0".repeat(32)}`);
   await poll(() => toasts, (t) => expect(t).toContain("Vendetta can't find that conversation"));
 });
 

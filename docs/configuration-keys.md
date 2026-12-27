@@ -116,8 +116,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app] secret_approvals` | boolean | `true` | yes | Secret requests' approval cards show here; the apps' policy can turn them off too. |
 | `[plugins.app] settle_after` | string | `"7d"` |  | How long a chat sits idle before it settles on its own, as `7d`, `72h` or `1d12h`; `off` settles only what the owner settles or what finishes. |
 | `[plugins.app] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.app] web` | string | `"~/.local/share/vendetta/web"` |  | The built web client's folder, served on the same port. Without it, the default install location is served when it holds a built client. |
-| `[plugins.app] web_address` | string |  | yes | The `https://` address of the web app when it is served apart from this endpoint. Its page may use this endpoint, beside the endpoint's own page and its coordinator's; browsers' pages from anywhere else are refused. Links to chats, pages, and changes, and those that pair a browser, open there. |
+| `[plugins.app] web_address` | string |  | yes | The `https://` address of the web app (`vendetta-web`). Its page may use this endpoint, as may one open at `http://127.0.0.1:8742`; other addresses' pages are refused. Links to chats, pages, and changes, and those that pair a browser, open there. |
 | `[plugins.app.apns]` | table |  |  | Push notifications to the iPhone app through Apple; off unless set. |
 | `[plugins.app.apns] key_id` | string |  |  | The APNs key's ID, 10 characters. |
 | `[plugins.app.apns] preview` | boolean | `true` |  | Include a short message preview; otherwise only the chat and what happened. |

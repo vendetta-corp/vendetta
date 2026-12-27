@@ -188,6 +188,22 @@ pub(crate) fn write_person(person: &Person) -> Result<bool> {
     Ok(true)
 }
 
+/// Sets the admin's `web_address` in their config at `path` and keeps the rest: what their worker
+/// reads as it starts, before a `people update` writes the whole.
+pub(super) fn write_web_address(path: &Path, apps: &str, web_address: &str) -> Result<()> {
+    let mut config: toml::Table = toml::from_str(&fs::read_to_string(path)?)?;
+    let app = config
+        .get_mut("plugins")
+        .and_then(|plugins| plugins.get_mut(apps))
+        .and_then(toml::Value::as_table_mut)
+        .context("Their config has no table for the apps' plugin")?;
+    if app.get("web_address").and_then(toml::Value::as_str) == Some(web_address) {
+        return Ok(());
+    }
+    app.insert("web_address".into(), web_address.into());
+    write_replacing(path, &toml::to_string(&config)?, 0o600)
+}
+
 /// Whether their config is what `write_person` would write.
 pub(crate) fn person_current(person: &Person) -> bool {
     let path = crate::people::person::config_file(person.root);
@@ -321,6 +337,13 @@ mod tests {
         let web = "https://web.example";
         assert_eq!(address(Some(web)), Some(web.into()));
         assert_eq!(address(None), None);
+        // Their worker takes it as it starts, and what an update then writes is the same.
+        write_web_address(&path, "chats", web).unwrap();
+        let given = Person {
+            web_address: Some(web),
+            ..person(&root, &sandboxes, &limits, &inherited)
+        };
+        assert!(!write_person(&given).unwrap());
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
         let without = person(&root, &sandboxes, &limits, &none);

@@ -14,7 +14,7 @@ use vendetta_chat_router::{
     name = "vendetta-app",
     bin_name = "vendetta app",
     version,
-    about = "The Vendetta app and web client's endpoint; started by the notification worker"
+    about = "The Vendetta apps' endpoint; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
@@ -122,8 +122,9 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 "Scan this in the Vendetta app within {} minutes. The code works once.",
                 app_pairing::ttl_minutes()
             );
-            if let Some(web_link) = web_link {
-                println!("In a browser, open {web_link}");
+            match web_link {
+                Some(web_link) => println!("In a browser, open {web_link}"),
+                None => println!("In the web app, paste {link}"),
             }
         }
         AppCommand::Devices => {

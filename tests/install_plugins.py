@@ -118,14 +118,12 @@ def removal_and_record():
         assert sh('set -euo pipefail; present_plugins "$1" "$2"', GROUPS, bin_dir).stdout.strip() == ""
         for name in ("vendetta", "vendetta-telegram", "vendetta-discord", "vendetta-app"):
             (bin_dir / name).write_text("")
-        (data / "vendetta/web").mkdir(parents=True)
         env = {"XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(root / "config")}
         present = sh('present_plugins "$1" "$2"', GROUPS, bin_dir, env=env).stdout.strip()
         assert present == "app,telegram,discord", present
         out = sh('remove_unchosen "$1" "$2" "$3"', GROUPS, bin_dir, "telegram", env=env)
         assert "Removed app, discord" in out.stdout, out.stdout
         assert sorted(p.name for p in bin_dir.iterdir()) == ["vendetta", "vendetta-telegram"]
-        assert not (data / "vendetta/web").exists()
         record = root / "config/vendetta/install.toml"
         sh('save_record "$1" "$2" "$3" "$4"', record, "app,telegram", '/src/with "quote"', "abc123", env=env)
         assert sh('record_value "$1" plugins', record).stdout.strip() == "app,telegram"

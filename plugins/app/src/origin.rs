@@ -3,8 +3,12 @@
 //! the socket of a server its visitor reaches. The iPhone app, the chooser and
 //! other programs send none.
 
-/// The pages allowed beside the endpoint's own, as browsers write their origins.
-#[derive(Clone, Debug, Default)]
+/// The web app as `vendetta-web` serves it unless told otherwise, on the device the page is open on.
+/// No website can take either name.
+const WEB_APP_HERE: [&str; 2] = ["http://127.0.0.1:8742", "http://localhost:8742"];
+
+/// The pages allowed beside one at the endpoint's own address, as browsers write their origins.
+#[derive(Clone, Debug)]
 pub(crate) struct Pages(Vec<String>);
 
 /// What a request says of the page it comes from.
@@ -25,9 +29,15 @@ pub(crate) struct Sent<'a> {
 }
 
 impl Pages {
-    /// The pages at `urls`, the `wss://` of an endpoint or the `https://` of a page.
-    pub(crate) fn at<'a>(urls: impl IntoIterator<Item = &'a str>) -> Pages {
-        Pages(urls.into_iter().filter_map(of_url).collect())
+    /// The web app's page, at `web_address` and on the visitor's own device.
+    pub(crate) fn new(web_address: Option<&str>) -> Pages {
+        Pages(
+            web_address
+                .into_iter()
+                .chain(WEB_APP_HERE)
+                .filter_map(of_url)
+                .collect(),
+        )
     }
 
     /// Whether the page that sent a request may use this endpoint: one of
@@ -81,13 +91,48 @@ fn unnamed(authority: &str) -> bool {
 /// The origin of the page at `url`, as a browser writes it: no path, and no
 /// port that is the scheme's own.
 fn of_url(url: &str) -> Option<String> {
-    let (_, origin) = crate::app_web::worker_origins(&url.replacen("http", "ws", 1))?;
+    let origin = plain_origin(url)?;
     let port = if origin.starts_with("https:") {
         ":443"
     } else {
         ":80"
     };
     Some(origin.strip_suffix(port).unwrap_or(&origin).to_owned())
+}
+
+/// The origin of a plain `http(s)://host[:port]/…` whose host is a DNS name or an address.
+fn plain_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "https" | "http") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.starts_with('[') || host.ends_with(']') => (host, Some(port)),
+        _ => (authority.as_str(), None),
+    };
+    let address = host
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .is_some_and(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok());
+    let name = host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    if !(address || name) {
+        return None;
+    }
+    let authority = match port {
+        Some(port) => {
+            let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
+            format!("{host}:{port}")
+        }
+        None => host.to_string(),
+    };
+    Some(format!("{scheme}://{authority}"))
 }
 
 /// `[plugins.app] web_address`: an `https://` address alone, or `http://` on
@@ -125,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_page_is_taken_at_every_address_it_is_served_on() {
-        let none = Pages::default();
+        let none = Pages::new(None);
         for (origin, host, proto) in [
             // Tailscale: the port address, and a Service's name.
             (
@@ -153,35 +198,39 @@ mod tests {
                 "{origin}"
             );
         }
-        // A proxy that says neither its name nor its scheme: the configured address.
-        let public = Pages::at(["wss://Vendetta.example:443/v1"]);
+        // The web app's address, whatever the request came to.
+        let web = Pages::new(Some("https://Vendetta.example:443/"));
         assert_eq!(
-            judge(&public, &["https://vendetta.example"], "127.0.0.1:8743", ""),
+            judge(&web, &["https://vendetta.example"], "127.0.0.1:8743", ""),
             Asker::Page("https://vendetta.example".into())
         );
+        // The web app on the visitor's own device, set nowhere.
+        for origin in ["http://127.0.0.1:8742", "http://localhost:8742"] {
+            assert_eq!(
+                judge(&none, &[origin], "desk.tail1.ts.net", "https"),
+                Asker::Page(origin.into())
+            );
+        }
     }
 
     #[test]
     fn a_request_no_page_sent_passes() {
         assert_eq!(
-            judge(&Pages::default(), &[], "desk:8743", ""),
+            judge(&Pages::new(None), &[], "desk:8743", ""),
             Asker::NoPage
         );
     }
 
     #[test]
     fn any_other_page_is_refused() {
-        let pages = Pages::at([
-            "wss://desk.tail1.ts.net:8743/v1",
-            "https://web.tail1.ts.net/",
-        ]);
+        let pages = Pages::new(Some("https://web.tail1.ts.net/"));
         let host = "desk.tail1.ts.net:8743";
         for origin in [
             "https://example.com",
             "null",
             "",
             "file://",
-            // Look-alikes of the two allowed addresses.
+            // Look-alikes of the server's own address and the web app's.
             "https://desk.tail1.ts.net",
             "https://desk.tail1.ts.net:8744",
             "https://desk.tail1.ts.net:87430",
@@ -201,6 +250,8 @@ mod tests {
             "https://tail1.ts.net",
             // Another program's page on this computer.
             "http://localhost:3000",
+            "https://127.0.0.1:8742",
+            "http://192.0.2.7:8742",
         ] {
             assert_eq!(
                 judge(&pages, &[origin], host, "https"),
@@ -212,7 +263,7 @@ mod tests {
         assert_eq!(judge(&pages, &two, host, "https"), Asker::Refused);
         assert_eq!(
             judge(
-                &Pages::default(),
+                &Pages::new(None),
                 &["http://localhost:3000"],
                 "localhost:8743",
                 ""
@@ -230,7 +281,7 @@ mod tests {
     /// A website whose name now leads here sends an `Origin` equal to `Host`.
     #[test]
     fn a_name_pointed_at_this_computer_is_refused() {
-        let none = Pages::default();
+        let none = Pages::new(None);
         for (origin, host, proto) in [
             ("http://evil.example:8743", "evil.example:8743", ""),
             ("http://evil.example:8743", "evil.example:8743", "https"),

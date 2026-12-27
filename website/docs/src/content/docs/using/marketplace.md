@@ -1,7 +1,7 @@
 ---
 title: "Marketplace"
 description: "An app is a page an agent can pick up ready-made: a gym log, a tracker, a checklist, with notes that tell the agent how to fill it and what to do with what you send back."
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -44,7 +44,7 @@ These ship with Vendetta as the source `vendetta`.
 
 ## The Apps screen
 
-Apps in the menu of the web client, and a tab of the overview in `vendetta tui` (`w`, then
+Apps in the menu of the web app, and a tab of the overview in `vendetta tui` (`w`, then
 Tab). Turning the plugin off removes it. In the terminal, an app in use opens in your
 browser by its web link, and `o` opens its agent's chat.
 

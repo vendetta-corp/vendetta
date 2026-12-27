@@ -63,7 +63,7 @@ Yes, two ways. A project's [sandbox](/running/sandboxes/#on-another-host) can ru
 
 ## Is there an iPhone app?
 
-Yes, on TestFlight. [The iPhone app](/running/iphone-app/) says how to get it, how to build it yourself on a Mac, and what push notifications need. The web client works in any phone's browser and needs no install.
+Yes, on TestFlight. [The iPhone app](/running/iphone-app/) says how to get it, how to build it yourself on a Mac, and what push notifications need. The [web client](/running/publish/#the-web-app) works in any phone's browser, with nothing to install on the phone.
 
 ## Does it run on macOS?
 

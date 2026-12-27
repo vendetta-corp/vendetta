@@ -142,7 +142,11 @@ For a person's device, the code comes from their Vendetta: `vendetta people conn
 
 ### The address shows no web client
 
-`install.sh` builds the web client only when Bun and `wasm-bindgen` are installed, and says "skipping the web client" otherwise. Install them and rerun `install.sh`. The iPhone app and the bots work without it.
+The web client is a program of its own. On the host that is to serve it, run `vendetta plugin install web` and `vendetta web setup`, and open `http://127.0.0.1:8742` there. To open it from other devices, publish it and set `web_address`: see [Publish](/running/publish/#the-web-app). A host's own address then leads there.
+
+### The web client says a server refuses its address
+
+That host takes pages only from its `[plugins.app] web_address` and from `http://127.0.0.1:8742` on itself. Set `web_address` there to the address you open the web client at.
 
 ### Voice mode is missing, or voice notes are refused
 

@@ -123,8 +123,6 @@ fn a_page_of_another_address_is_refused_before_anything_is_answered() {
 #[test]
 fn allowed_pages_and_clients_that_are_no_page_connect() {
     let fixture = fixture();
-    fixture.hub.lock().coordinator_page =
-        crate::origin::Pages::at(["wss://coordinator.example.invalid:8743/v1"]);
     let port = fixture.address.port();
     let local = format!("Host: 127.0.0.1:{port}\r\n");
     let tailscale = "Host: desk.tail1.ts.net:8743\r\nX-Forwarded-Proto: https\r\n";
@@ -149,16 +147,12 @@ fn allowed_pages_and_clients_that_are_no_page_connect() {
             format!("{service}Origin: https://vendetta-desk.tail1.ts.net\r\n"),
         ),
         (
-            "public_url behind a silent proxy",
-            format!("{local}Origin: https://example.invalid\r\n"),
+            "the web app on the visitor's device",
+            format!("{tailscale}Origin: http://127.0.0.1:8742\r\n"),
         ),
         (
             "web_address",
             format!("{tailscale}Origin: https://web.example.invalid\r\n"),
-        ),
-        (
-            "the coordinator",
-            format!("{tailscale}Origin: https://coordinator.example.invalid:8743\r\n"),
         ),
     ] {
         let (_, head) = upgrade(&fixture, &headers);
@@ -167,7 +161,7 @@ fn allowed_pages_and_clients_that_are_no_page_connect() {
 }
 
 #[test]
-fn the_web_client_is_served_beside_the_endpoint() {
+fn a_browser_at_the_endpoints_address_is_led_to_the_web_app() {
     use std::io::{Read, Write};
     let fixture = fixture();
     let mut page = TcpStream::connect(fixture.address).unwrap();
@@ -176,7 +170,10 @@ fn the_web_client_is_served_beside_the_endpoint() {
     let mut response = String::new();
     page.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
-    assert!(response.ends_with("<title>Vendetta</title>"));
+    assert!(
+        response.contains(r#"data-at="https://web.example.invalid/#/at/example.invalid/""#),
+        "{response}"
+    );
     let mut state = TcpStream::connect(fixture.address).unwrap();
     state
         .write_all(b"GET /../devices.json HTTP/1.1\r\n\r\n")

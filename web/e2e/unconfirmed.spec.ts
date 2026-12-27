@@ -46,7 +46,7 @@ test("a send still waiting when the page closed reads Not confirmed after a relo
   // Past the page's save of its chats.
   const saved = () =>
     page.evaluate(async () => {
-      const open = indexedDB.open("vendetta-state");
+      const open = indexedDB.open("vendetta-state.mock");
       const db: IDBDatabase = await new Promise((resolve) => (open.onsuccess = () => resolve(open.result)));
       const read = db.transaction("kv").objectStore("kv").get("chat:t4");
       return new Promise<string>((resolve) => (read.onsuccess = () => resolve(JSON.stringify(read.result ?? null))));

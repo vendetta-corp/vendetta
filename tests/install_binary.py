@@ -177,7 +177,7 @@ def listed_binaries():
         (root / "integrations/autostart").write_text("#!/bin/sh\n")
         (root / "list.txt").write_text(
             "# a comment\n\nbin vendetta-harness-x install\nbin vendetta\nbin vendetta-gtk optional\n"
-            "bin vendetta-autostart from=integrations/autostart\ndata web\n")
+            "bin vendetta-autostart from=integrations/autostart\ndata marketplace/vendetta\n")
         (root / "bin").mkdir()
         result = subprocess.run(
             ["bash", "-c", 'source "$1"; install_binaries "$2" "$3"', "install-binaries",

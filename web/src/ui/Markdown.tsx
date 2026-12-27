@@ -10,7 +10,6 @@ import { photoLink } from "../kit/mentions";
 import { type MentionLink, type ToolKind, kindOf } from "../kit/models";
 import { parseReference, webLink } from "../kit/references";
 import { hostOf } from "../kit/serverLink";
-import { apart } from "../model/apart";
 import { appLink, store, useApp } from "../model/store";
 import { cx } from "./common";
 
@@ -97,10 +96,10 @@ export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
 function Anchor({ href, children, onLink }: { href: string; children: ReactNode; onLink?: LinkHandler }) {
   const reference = parseReference(href);
   if (reference) {
-    // Another chat, or a reply in it, opened here; a new tab opens this client's own link to it.
+    // Another chat, or a reply in it, opened here; a new tab opens the web app's own link to it.
     return (
       <a
-        href={webLink(reference, location.href, apart && store.server ? hostOf(store.server) : undefined)}
+        href={webLink(reference, location.href, hostOf(store.server ?? ""))}
         title={reference.anchor ? "Open that reply" : "Open that chat"}
         onClick={(event) => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
