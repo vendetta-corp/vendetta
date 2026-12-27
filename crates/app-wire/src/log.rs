@@ -96,18 +96,25 @@ pub struct LogRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<Rev>,
     pub rev: Rev,
-    /// `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
-    /// or `place`.
+    /// What the harness's record of it is called, the same however often it is read: a tool call's
+    /// key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
+    /// ID only compared with a live message's `sources`. A message given to the agent has its own
+    /// from the start, also while it waits. Absent on what neither says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// `message`, `reply`, `thinking`, `tool`, `question`, `approval` (a plan), `answer`, `file`,
+    /// `decision`, `notice` or `place`.
     pub kind: String,
     /// Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    /// The key of the row it replies to or answers.
+    /// The key of the row it replies to or answers, or whose call it decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Rev>,
-    /// The ID its device gave a message.
+    /// What a message was sent under: the `client_id` of one an app sent and that was saved before its
+    /// agent got it, else an ID of the log's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     pub ts: Millis,
@@ -120,11 +127,64 @@ pub struct LogRow {
     /// The tool's name, or what a notice says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+    /// key, which is the row's `source`. Absent where only the tool's name is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
     /// How a tool call ended; absent while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<bool>,
+    /// Of a `decision`: how a permission dialog ended; `ts` says when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<LogDecision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<LogFile>,
+}
+
+/// How a permission dialog ended. What the call was given is on the call's own row alone, which
+/// `about` names. A subagent's call has no row in the chat: then `about` is absent, and the row's
+/// `name` is the tool. A dialog nobody is known to have answered has no row.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LogDecision {
+    /// The call's key: its row's `source`, and the card's `call`. Absent where it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    pub allowed: bool,
+    /// `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+    /// nobody asked. Of any other, say only what was decided.
+    pub by: String,
+}
+
+/// A chat's place in the log.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ChatInLog {
+    /// Its computer, as `computers` names it; empty for one with no coordinator.
+    pub worker: String,
+    /// `LogChat::id`.
+    pub chat: String,
+}
+
+/// What a list says of a chat with a `log`, which an app may never have opened: in the snapshot's
+/// `lines` and the `chat_line` event, whole each time. What is live is not in it, as an app has
+/// that of every chat: it says a running turn's newest words and an open card in place of `preview`.
+#[typeshare]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ChatLine {
+    pub topic: String,
+    /// The newest message outside a folded routine run, in one line; absent while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// When that was said, else when the chat was made.
+    pub active_ms: Millis,
+    /// Messages past what was read that count, in a muted chat only what sounds despite that. All
+    /// of them, live ones too: an app adds none.
+    pub unread: u32,
+    /// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
+    pub read_n: Rev,
+    /// The chat in the log all this is of, its `LogChat::id`.
+    pub log_chat: String,
 }
 
 /// A stored picture or file, read with `file`.
@@ -180,4 +240,42 @@ pub struct LogFilePart {
     /// Base64, 512 KB at most; empty past its end, absent when it is not here (yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_decision_row_keeps_its_wire_shape() {
+        let row = json!({
+            "chat": "c", "key": 9, "n": 9, "rev": 30, "source": "k0123456789ab:decision",
+            "kind": "decision", "about": 7, "ts": 1000,
+            "decision": {"call": "k0123456789ab", "allowed": false, "by": "owner"}});
+        let read: LogRow = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), row);
+    }
+
+    #[test]
+    fn a_message_names_its_rows_and_its_call_only_where_it_has_them() {
+        let mut message = Message::new("1".into(), None, Sender::Agent, 1, Kind::Text, "".into());
+        let bare = serde_json::to_value(&message).unwrap();
+        assert!(bare.get("sources").is_none() && bare.get("call").is_none());
+        message.sources = vec!["a/0".into(), String::new()];
+        message.call = Some("k0123456789ab".into());
+        let named = serde_json::to_value(&message).unwrap();
+        assert_eq!(named["sources"], json!(["a/0", ""]));
+        assert_eq!(named["call"], "k0123456789ab");
+    }
+
+    /// One word an app doesn't know must not cost it the page.
+    #[test]
+    fn a_page_with_an_unknown_decision_is_read() {
+        let row = serde_json::json!({"chat": "c", "key": 1, "n": 1, "rev": 1, "kind": "decision",
+            "ts": 5, "decision": {"allowed": true, "by": "person"}});
+        let row: LogRow = serde_json::from_value(row).unwrap();
+        let decision = row.decision.unwrap();
+        assert_eq!((decision.call, decision.by.as_str()), (None, "person"));
+    }
 }
