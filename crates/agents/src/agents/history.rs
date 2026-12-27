@@ -537,6 +537,22 @@ pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
     Ok(deleted.into_keys().map(str::to_owned).collect())
 }
 
+/// Voids the receipts of the conversations that ran again without that being
+/// marked, as before there was a mark: their records say so.
+pub(super) fn void_earlier_receipts() -> Result<()> {
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    let standing: std::collections::HashSet<_> = standing
+        .map(|request| request.conversation_key.as_str())
+        .collect();
+    let (dir, now) = (directory(), chrono::Utc::now().timestamp_millis());
+    let ran = load_newest_where(&dir, now, usize::MAX, Window::Any, |entry| {
+        standing.contains(entry.conversation().as_str())
+    });
+    ran.iter().for_each(|entry| void_receipts(&dir, entry));
+    Ok(())
+}
+
 /// Voids the receipts of a deletion of the conversation `entry` that another
 /// process ran again since ([`lifecycle::ran_again`]).
 fn void_receipts(dir: &Path, entry: &Entry) {
@@ -647,15 +663,6 @@ fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Resu
         entry.provider == provider && entry.session_id == session_id && entry.updated_ms > last
     });
     Ok(later.is_empty())
-}
-
-/// Whether a deletion of the last week matches; older ones may still be on disk.
-fn deleted_lately(dir: &Path, matches: impl Fn(&Deleted) -> bool) -> Result<bool> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
-    let deleted = deleted(dir)?;
-    Ok(deleted
-        .iter()
-        .any(|removed| removed.deleted_ms >= cutoff && matches(removed)))
 }
 
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {

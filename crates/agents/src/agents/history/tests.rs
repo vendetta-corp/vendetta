@@ -1381,6 +1381,16 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
         assert!(!kept.exists());
         assert_eq!(deleted("second"), stands);
     }
+    // A worker's start marks what a later record shows, and nothing by an older one.
+    delete(10, "second");
+    for (later, stands) in [(-hour, true), (hour, false)] {
+        let mut record = ran(7, "second");
+        record.updated_ms = chrono::Utc::now().timestamp_millis() + later;
+        fs::write(&kept, serde_json::to_vec(&[record]).unwrap()).unwrap();
+        void_earlier_receipts().unwrap();
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(deleted("second"), stands);
+    }
     // What can't be read proves nothing.
     delete(8, "third");
     assert!(deleted("third"));
@@ -1477,26 +1487,16 @@ fn deleted_conversations_are_known_by_provider_and_session() {
     let deleted = |provider: &str, session: &str| {
         conversation_deleted_in(dir.path(), provider, session).unwrap()
     };
-    let process = exited.agent_key();
-    let process_deleted = |agent: &(String, String, u32, String)| {
-        deleted_lately(dir.path(), |removed| removed.agent == *agent).unwrap()
-    };
     assert!(!deleted(&exited.provider, &exited.session_id));
-    assert!(!process_deleted(&process));
     let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
     delete_from(dir.path(), &archived[0], Some(&Spared::default())).unwrap();
     assert!(deleted(&exited.provider, &exited.session_id));
-    assert!(process_deleted(&process));
-    let mut other = process.clone();
-    other.3.push('1');
-    assert!(!process_deleted(&other));
     // A week later the deletion is still on disk, and forgotten.
     let path = dir.path().join("deleted.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let long_ago = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS - 1;
     saved[0]["deleted_ms"] = long_ago.into();
     fs::write(&path, saved.to_string()).unwrap();
-    assert!(!process_deleted(&process));
     assert!(!deleted(&exited.provider, &exited.session_id));
     assert!(!deleted("other-provider", &exited.session_id));
     assert!(!deleted(&exited.provider, "another-session"));
