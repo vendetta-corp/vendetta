@@ -650,7 +650,7 @@ pub(super) fn pass(
         let result = Deleting::now(&conversation).and_then(|_turn| {
             anyhow::ensure!(!crate::agents::deletion::gone(&conversation)?, "It is gone");
             let plan = crate::agents::deletion::exited(&server, entry)?;
-            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
+            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id(), true)
         });
         match result {
             Ok(_) => {

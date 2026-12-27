@@ -384,29 +384,70 @@ impl Carry for Deletion {
     }
 }
 
+/// Refused as the owner keeps a conversation of the plan by now.
+#[derive(Debug)]
+pub struct NowKept;
+
+impl std::fmt::Display for NowKept {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("owner_only: the owner keeps this conversation")
+    }
+}
+
+impl std::error::Error for NowKept {}
+
+/// Runs `delete` of conversations `gone`, run by `processes`, and drops their
+/// kept marks. With `unless_kept` both under the marks' own lock, refused as
+/// [`NowKept`] when one is marked: a mark set meanwhile stops it, or comes
+/// after it and finds the conversation gone.
+fn unmarked<T>(
+    unless_kept: bool,
+    gone: &[String],
+    processes: &[String],
+    delete: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let its = |key: &str| gone.iter().chain(processes).any(|deleted| deleted == key);
+    if unless_kept {
+        return crate::agents::kept::update(|kept| {
+            if kept.iter().any(|key| its(key)) {
+                return Err(NowKept.into());
+            }
+            delete()
+        });
+    }
+    let deleted = delete()?;
+    let _ = crate::agents::kept::update(|kept| Ok(crate::agents::kept::forget(kept, its)));
+    Ok(deleted)
+}
+
 /// Rebuilds a confirmed plan from the current state and carries it out
-/// only if it is unchanged. Why what one of its conversations was doing goes
-/// on, when it does.
+/// only if it is unchanged, and with `unless_kept` only if none of it is kept
+/// ([`NowKept`]). Why what one of its conversations was doing goes on, when it does.
 pub fn carry_out(
     confirmed: &Deletion,
     terminals: &Terminals,
     chooser: u32,
+    unless_kept: bool,
 ) -> Result<Option<String>> {
-    let (continues, gone) = carry_out_told(confirmed, terminals, chooser)?;
+    let (continues, gone) = carry_out_told(confirmed, terminals, chooser, unless_kept)?;
     tell(&gone);
     Ok(continues)
 }
 
 /// A conversation deleted that left no entry to plan with, only what Vendetta
 /// holds of it: forgotten, and told as [`carry_out`] tells its own.
-pub fn forgotten(conversation: &str, processes: Vec<String>) {
+pub fn forgotten(conversation: &str, processes: Vec<String>, unless_kept: bool) -> Result<()> {
     let gone = [conversation.to_owned()];
-    forget(&gone, &processes);
+    unmarked(unless_kept, &gone, &processes, || {
+        forget(&gone, &processes);
+        Ok(())
+    })?;
     let [conversation] = gone;
     tell(&[DeletedConversation {
         conversation,
         processes,
     }]);
+    Ok(())
 }
 
 fn tell(gone: &[DeletedConversation]) {
@@ -421,6 +462,7 @@ pub fn carry_out_told(
     confirmed: &Deletion,
     terminals: &Terminals,
     chooser: u32,
+    unless_kept: bool,
 ) -> Result<(Option<String>, Vec<DeletedConversation>)> {
     let server = terminals.server_key()?;
     let mut panes = terminals.panes()?;
@@ -466,11 +508,6 @@ pub fn carry_out_told(
         let its = ended.and_then(|ended| ended.continues(idle));
         continues = continues.or(its.map(str::to_owned));
     }
-    fresh.execute(terminals, chooser).inspect_err(|_| {
-        for (key, ..) in &stopped {
-            stopping::forget(key);
-        }
-    })?;
     let gone: Vec<String> = fresh
         .entries
         .iter()
@@ -481,6 +518,14 @@ pub fn carry_out_told(
         .iter()
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
+    unmarked(unless_kept, &gone, &processes, || {
+        fresh.execute(terminals, chooser)
+    })
+    .inspect_err(|_| {
+        for (key, ..) in &stopped {
+            stopping::forget(key);
+        }
+    })?;
     forget(&gone, &processes);
     let gone = gone
         .into_iter()
@@ -493,8 +538,8 @@ pub fn carry_out_told(
     Ok((continues, gone))
 }
 
-/// Forgets what Vendetta holds of deleted conversations `gone`, run by
-/// `processes`: their teams, mutes, order, pins, creation times, early keys, notes, grants, keeps, declarations, messages, and pictures.
+/// Forgets what Vendetta holds, but for kept marks ([`unmarked`]), of deleted conversations `gone`, run by
+/// `processes`: their teams, mutes, order, pins, creation times, early keys, notes, grants, declarations, messages, and pictures.
 fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
     let changed = crate::agents::teams::update(|teams| {
@@ -525,14 +570,11 @@ fn forget(gone: &[String], processes: &[String]) {
         pins.forget(|key| gone.iter().chain(processes).any(|deleted| deleted == key));
         Ok(())
     });
-    for store in [&crate::agents::kept::KEPT, &crate::agents::kept::EPHEMERAL] {
-        let _ = store.update(|kept| {
-            crate::agents::kept::forget(kept, |key| {
-                gone.iter().chain(processes).any(|deleted| deleted == key)
-            });
-            Ok(())
-        });
-    }
+    let _ = crate::agents::kept::EPHEMERAL.update(|ephemeral| {
+        Ok(crate::agents::kept::forget(ephemeral, |key| {
+            gone.iter().chain(processes).any(|deleted| deleted == key)
+        }))
+    });
     // A declared agent whose conversation the owner deleted is paused, and
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
@@ -549,6 +591,40 @@ fn forget(gone: &[String], processes: &[String]) {
 mod tests {
     use super::*;
 
+    fn within(conversations: &[&str], limit: Duration) -> Result<Deleting> {
+        let conversations = conversations.iter().map(|one| (*one).to_owned());
+        Deleting::within(conversations.collect(), limit)
+    }
+
+    #[test]
+    fn a_turn_takes_all_its_conversations_or_none_and_waits_no_longer_than_its_limit() {
+        let first = within(&["a"], Duration::ZERO).unwrap();
+        let waited = Instant::now();
+        let refused = within(&["b", "a"], Duration::from_millis(50)).unwrap_err();
+        assert!(waited.elapsed() >= Duration::from_millis(50));
+        assert!(refused.to_string().contains("still going on"), "{refused}");
+        // The one it could have had was never taken.
+        drop(within(&["b"], Duration::ZERO).unwrap());
+        assert!(Deleting::now("a").is_err());
+        drop(first);
+        // One named twice, as of two processes, is one turn.
+        within(&["b", "a", "a"], Duration::ZERO).unwrap();
+        Deleting::now("a").unwrap();
+    }
+
+    #[test]
+    fn two_selections_of_the_same_conversations_never_stop_each_other() {
+        std::thread::scope(|scope| {
+            for order in [["a", "b"], ["b", "a"]] {
+                scope.spawn(move || {
+                    for _ in 0..2000 {
+                        within(&order, Duration::from_secs(20)).unwrap();
+                    }
+                });
+            }
+        });
+    }
+
     /// A conversation with no entry left to plan with is told all the same: the
     /// coordinator's app may hold a chat of it.
     #[test]
@@ -556,7 +632,7 @@ mod tests {
         crate::agents::above::stand_in();
         static TOLD: std::sync::Mutex<Vec<DeletedConversation>> = std::sync::Mutex::new(Vec::new());
         on_deleted(|gone| TOLD.lock().unwrap().extend_from_slice(gone));
-        forgotten("c", vec!["p".into(), "q".into()]);
+        forgotten("c", vec!["p".into(), "q".into()], false).unwrap();
         assert_eq!(
             *TOLD.lock().unwrap(),
             [DeletedConversation {

@@ -321,7 +321,14 @@ pub(in crate::ui) fn deletion_request(
     sandbox_plan: Option<&serde_json::Value>,
 ) -> Result<(&'static str, serde_json::Value)> {
     match sandbox_plan {
-        Some(plan) => Ok((<DeleteHistory>::METHOD, DeleteHistory { plan }.params()?)),
+        Some(plan) => Ok((
+            <DeleteHistory>::METHOD,
+            DeleteHistory {
+                plan,
+                unless_kept: false,
+            }
+            .params()?,
+        )),
         None => {
             anyhow::ensure!(
                 !deletion
