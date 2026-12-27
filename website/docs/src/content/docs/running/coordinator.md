@@ -509,6 +509,10 @@ settings.harnesses.claude.models = ["opus", "sonnet"]
 [[shared]]
 on = { os = "macos" }                         # worker, os, or tag, as placement's
 settings.launch.terminal = "kitty"
+
+[[shared]]
+settings.harnesses.claude.args = ["--dangerously-skip-permissions"]
+settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 ```
 
 Entries apply in order; a later matching entry wins per key. Each worker gets them when it
@@ -541,6 +545,30 @@ its own ([Write a plugin](/building/plugin-reference/)).
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
+
+### Shared launch arguments
+
+A harness's shared `args` and `env` are what your agents of it launch with on each selected
+worker ([Launch arguments](/using/agents/#launch-arguments)); its `command` stays each worker's own. A
+worker's own `args` replace the shared list whole, so `args = []` there drops it; `env` merges
+by variable: a worker can give a shared variable another value, but not remove it. An agent
+already running takes a change at its next restart.
+
+Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
+the last ones you confirmed there. Have an agent on that worker run `vendetta owner confirm`: a
+card in its chat, in the Vendetta app on any device or the chooser on any of your workers, shows
+every argument and variable that changes, values included, and takes your confirm for that
+worker. In a terminal there, the same command asks you directly.
+
+Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
+`--api-key`, is refused, a `pass://` reference too: set it in that worker's own `config.toml`.
+
+| Whose agents | Take them |
+|---|---|
+| Your joined workers', the Master included | once you confirm them there |
+| A [host a worker made](/running/hosts/)'s, a VM or a run | once you confirm them there: they are your agents. A later entry whose `on` names the host or its tag, with `args = []`, keeps them asking |
+| Your sandboxes' | no: they [run without asking](/running/sandboxes/) as it is |
+| [People](/running/people/)'s on your computer | no: their workers and sandboxes take no shared settings |
 
 ## Installing plugins on every worker
 

@@ -90,13 +90,13 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
       };
     case "owner":
       return {
-        text: "Deploy bot asks you to confirm what agents may do in your place",
+        text: "Deploy bot asks you to confirm what agents may do",
         secret: {
           ...base,
           access: "confirm",
           requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
           confirm: {
-            title: "what agents may do in your place",
+            title: "what agents may do",
             changes: [
               { title: "workflow_install", detail: "agents can install a workflow, whose instructions then reach your agents and teams" },
               { title: "trust_project (new)", detail: "agents can trust a project's vendetta.toml, which lets it start agents and schedules" },

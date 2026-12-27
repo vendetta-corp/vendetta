@@ -196,7 +196,7 @@ test.describe("secret request cards", () => {
     const request = await card("owner");
     const c = live(page);
     await expect(c.getByText(loose("Needs your approval"))).toBeVisible();
-    await expect(c.getByTestId("secret-title")).toHaveText(loose("Agent “Deploy bot” asks you to confirm what agents may do in your place"));
+    await expect(c.getByTestId("secret-title")).toHaveText(loose("Agent “Deploy bot” asks you to confirm what agents may do"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("trust_project (new)"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("lets it start agents and schedules"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("agents never approve permission prompts"));

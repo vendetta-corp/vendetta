@@ -21,6 +21,7 @@ pub(crate) mod one_call;
 pub(crate) mod origin;
 pub(crate) mod proxies;
 pub(crate) mod relay;
+mod shared_launch;
 pub(crate) mod shared_settings;
 pub(crate) mod status;
 
