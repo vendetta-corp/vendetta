@@ -1,6 +1,6 @@
 //! Keeps the message log (`vendetta-message-log`) of this computer's conversations: reads each
 //! transcript on from where it got to, through its harness, and deletes a conversation's rows when
-//! it is deleted. Nothing shows the log yet; [`check`] compares it with what the apps get, and
+//! it is deleted. The app reads it ([`reading`]), beside the current way; [`check`] compares it with what the apps get, and
 //! [`copier`] copies it to the coordinator.
 //!
 //! One thread does all of it, a part of one transcript at a time, resting nine times as long as it
@@ -11,6 +11,7 @@ mod check;
 mod copier;
 mod given;
 mod part;
+pub mod reading;
 #[cfg(test)]
 mod tests;
 mod used;
@@ -101,6 +102,17 @@ fn wake() {
     NOTED.1.notify_all();
 }
 
+type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+}
+
+/// Tells the worker's clients through its events when the log has something new.
+pub fn publish_with(publisher: Publisher) {
+    let _ = PUBLISH.set(publisher);
+}
+
 /// Whether the log has a chat of `conversation`.
 pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     let Some((harness, session)) = conversation_identity(conversation) else {
@@ -109,10 +121,8 @@ pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     let Some(log) = copier::await_log()? else {
         return Ok(false);
     };
-    let chats = copier::lock(&log).chats()?;
-    Ok(chats
-        .iter()
-        .any(|chat| chat.harness == harness && chat.conversation.as_deref() == Some(session)))
+    let kept = copier::lock(&log).has_conversation(harness, session)?;
+    Ok(kept)
 }
 
 /// Rests, or until a deletion is noted or a message given.
@@ -340,6 +350,11 @@ impl Keeper {
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
             copier::changed();
+            if let Some(publish) = PUBLISH.get() {
+                publish(&vendetta_protocol::Event::ChatLog {
+                    worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
+                });
+            }
         }
         Ok(rest)
     }

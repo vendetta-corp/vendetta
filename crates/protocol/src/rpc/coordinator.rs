@@ -4,19 +4,25 @@
 //! every worker together. A worker with no `[coordinator]` table answers
 //! `coordinator_status` with `off` and refuses the rest.
 
-use super::request;
+use super::{conversation::Origin, request};
 use crate::BuildInfo;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-/// The worker ↔ coordinator link's protocol. Every link speaks 6 or 7:
+/// The worker ↔ coordinator link's protocol, by what each number added.
 /// 2: the coordinator's proxies, as pipes (`connect`) and the welcome's
 /// `proxies`. 3: one proxy target per sandbox and host, each pipe naming
 /// its `target`, and `proxy_folders`. 5: a worker's `sandboxes`, and
 /// targets named `sandbox:`. 6: a worker's `plugins_state` and the
 /// coordinator's `installs`. 7: resumable pipes across worker and
-/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`).
+/// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: a
+/// call about another worker's agent is one [`FleetCall`]. 9: a worker's
+/// live agents, only those that changed (`agents`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 7;
+pub const LINK_PROTOCOL: u32 = 9;
+/// The oldest link protocol calls between workers go over: a worker that
+/// speaks an older one hears of the coordinator alone, its update first.
+pub const CALLS_PROTOCOL: u32 = 8;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
@@ -29,6 +35,38 @@ pub const LEASE_STALE: &str = "lease_stale";
 /// A release whose signature or digest does not check, or whose publisher
 /// the worker does not trust.
 pub const RELEASE_REFUSED: &str = "release_refused";
+
+/// One whole call between workers, `fleet_call`: on this one, for this agent,
+/// do this. The asking worker sends it to the coordinator, which sends it to
+/// the one it names with that worker's own keys. It names an agent or
+/// conversation by `key`, a worker by `worker`, or the Master's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetCall {
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+    /// The agent's process key, or with `history` its conversation's. A
+    /// handle (`id`) among `params` is found again by it where it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
+    /// The worker's id, or its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The worker that runs the Master, which the coordinator knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub master: bool,
+    /// Who speaks, for a call with words for an agent, as the asking worker
+    /// decided it; without one the words are nobody's known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    /// The worker that runs the call remembers its answer by this: asked
+    /// again, it gives that and runs nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+}
 
 /// A worker id: 16 lowercase hex digits, given by the coordinator at join.
 pub fn valid_worker_id(id: &str) -> bool {
@@ -44,6 +82,9 @@ pub fn valid_worker_id(id: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum WorkerState {
     Linked,
+    /// Linked, by a Vendetta older than [`CALLS_PROTOCOL`]: it hears of its
+    /// update, and no other worker reaches it.
+    NeedsUpdate,
     #[default]
     Unreachable,
 }
@@ -776,8 +817,8 @@ pub struct RolloutLeftOut {
     /// The link protocol it last linked with; for one that has not linked, the
     /// coordinator's as it was left out.
     pub link_protocol: u32,
-    /// The coordinator's release no longer speaks `link_protocol`: it links
-    /// again once updated. Known once the coordinator runs the release.
+    /// Calls no longer go over `link_protocol`: it is reached again once
+    /// updated. Known once the coordinator runs the release.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_off: bool,
 }

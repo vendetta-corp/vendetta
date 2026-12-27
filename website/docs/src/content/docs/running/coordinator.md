@@ -172,7 +172,7 @@ other the Linux one.
 ## See and remove workers
 
 ```sh
-vendetta coordinator workers           # name, id, linked or unreachable, version, build
+vendetta coordinator workers           # name, id, linked, needs update or unreachable, version, build
 vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
@@ -654,8 +654,9 @@ A rollout needs every worker of yours linked. The [hosts](/running/hosts/) worke
 part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
 under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
 updated: it ends with its agents. If the release changes the link protocol, the list says
-which of them stop linking until updated; this shows once the coordinator runs the
-release. The coordinator installs the release on itself
+which of them cannot be reached until updated; this shows once the coordinator runs the
+release. `vendetta coordinator workers` lists a computer that missed an update as
+`needs update`: its agents are reached again once it is updated. The coordinator installs the release on itself
 first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
@@ -729,7 +730,7 @@ delete the chat. While its computer is off a chat can't be deleted: delete it on
 back. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
-Other people's chats and those of hosts your workers made are not copied.
+Only your own app reads them. Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

@@ -46,15 +46,10 @@ pub const CALLS: &[(&str, For)] = &[
     ("credential_list", For::Owners),
     ("credential_put", For::Owners),
     ("credential_recipients", For::Owners),
-    ("fleet_create", For::Owners),
-    ("fleet_final", For::Owners),
-    ("fleet_host", For::Owners),
-    ("fleet_master", For::Owners),
-    ("fleet_schedule", For::Owners),
     ("lease_fence", For::Owners),
     ("lease_release", For::Owners),
     ("lease_renew", For::Owners),
-    // Its own message log's copy, which no call reads (`message_logs.rs`).
+    // Its own message log's copy, which it alone writes (`message_logs.rs`).
     ("log_anew", For::Owners),
     ("log_at", For::Owners),
     ("log_copy", For::Owners),
@@ -83,6 +78,8 @@ pub(super) fn line(own: &Own) -> Option<For> {
     match own {
         // Pipes to its own proxy targets, and for the owner's the library.
         Own::Connect { .. } | Own::ResumePipe { .. } | Own::ResumedPipe { .. } => Some(For::Every),
+        // Its own list, which the owner's workers read.
+        Own::Agents(_) => Some(For::Every),
         // The owner's devices and read markers, and what the fleet installs.
         Own::Paired { .. } | Own::Reads { .. } | Own::PluginsState(_) => Some(For::Owners),
         // A connection's first line, answered before any link.
@@ -114,7 +111,8 @@ pub(super) fn line(own: &Own) -> Option<For> {
         | Own::Shared { .. }
         | Own::Schedules { .. }
         | Own::SharedSettings { .. }
-        | Own::Installs(_) => None,
+        | Own::Installs(_)
+        | Own::AgentsAgain {} => None,
     }
 }
 

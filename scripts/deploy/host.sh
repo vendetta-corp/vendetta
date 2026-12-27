@@ -4,14 +4,15 @@
 #   facts    what runs there now, for deploy.py to compare; changes nothing
 #   look     what a deploy is at here, and the faults its services told of; changes nothing
 #   was      the facts from before COMMIT was installed
+#   boxes    the sandboxes in containers here: whose, on which image, and what its agents are at; changes nothing
 #   take     checks what was copied to ~/.cache/vendetta-deploy/COMMIT and unpacks it beside the install
 #   install  keeps what is installed in before/, installs COMMIT, restarts what ran
 #   back     puts before/ back
 #   done     the commit stays: older copies go
 #   people   brings people's workers and sandboxes to the install
 #   watch-now, overdue   the machine's own watch: an install that `done` does not end in time goes back
-# Each step but the first three holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
-#   asked    the commit, and `by` which RUN of deploy.py: another run's steps refuse (`any`: --back, by hand)
+# Each step but the first four holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
+#   asked    the commit, from its install on, and `by` which RUN of deploy.py: another run's steps refuse (`any`: --back, by hand)
 #   was      the commit that ran before
 #   ran      the services that ran before, all of which must run after
 #   reached  the last step begun or ended; `pid` runs it
@@ -133,17 +134,45 @@ facts() {
             [[ ! -e "$bin/${name##*/}" ]] || cmp -s "$name" "$bin/${name##*/}" || echo "${name##*/}"
         done
     fi
+    echo "@@link"; brief "$bin/vendetta" coordinator status --json 2>/dev/null || true; echo
     if [[ -n "$coordinator" ]]; then
         echo "@@plugins"; ps -o args= --ppid "$(systemctl --user show vendetta-coordinator.service -p MainPID --value)" 2>/dev/null \
             | sed -n 's|.*/\(vendetta-[a-z-]*\)$|\1=running|p' | sort -u || true
         echo "@@workers"; brief "$bin/vendetta" coordinator workers --json 2>/dev/null || true
     else
-        echo "@@link"; brief "$bin/vendetta" coordinator status --json 2>/dev/null || true
-        echo; echo "@@plugins"; brief "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
+        echo "@@plugins"; brief "$bin/vendetta" notify status 2>/dev/null | grep -oE '[a-z-]+=[a-z]+' | sort -u || true
         echo "@@agents"; brief "$bin/vendetta" agent list 2>/dev/null || true
         echo; echo "@@pids"; ps -axo pid= | tr -d ' '
     fi
-    echo; echo "@@end"
+    # The web app's own service, at its one port.
+    echo; echo "@@web"; ! services | grep -qE '^(web|vendetta-web.service)=' || ! curl -fs -m 5 -o /dev/null http://127.0.0.1:8742/ || echo answers
+    echo "@@end"
+}
+
+# One line for each sandbox that runs in a container (a VM's is not seen): `person` or `own`, then `new` when its image is
+# the one the install here asks for, else `old`, or `local` when it was built here, which names no source. After
+# each comes what its agents are, as JSON.
+boxes() {
+    local tool name names whose from age
+    for tool in podman docker; do
+        command -v "$tool" >/dev/null || continue
+        if ! names="$(brief "$tool" ps --filter label=dev.vendetta.machine --format '{{.Names}}' 2>/dev/null)"; then
+            # Without a daemon nothing runs in it; rootless Podman has none, and must answer.
+            [[ -n "$mac" || "$tool" == docker ]] || { echo "podman does not answer"; return 1; }
+            continue
+        fi
+        for name in $names; do
+            whose="" from=""
+            read -r whose from < <(brief "$tool" inspect --format \
+                '{{if index .Config.Labels "dev.vendetta.person"}}person{{else}}own{{end}} {{index .Config.Labels "dev.vendetta.sources"}}' "$name" 2>/dev/null) || true
+            if [[ -z "$whose" ]]; then age=old  # it is being made anew, or cannot be asked
+            elif [[ -z "$from" ]]; then age=local
+            elif grep -qaF "$from" "$bin/vendetta"; then age=new; else age=old; fi
+            echo "@@box ${whose:-unknown} $age"
+            [[ -z "$whose" ]] || brief "$tool" exec "$name" vendetta agent list 2>/dev/null | tr -d '\n' || true
+            echo
+        done
+    done
 }
 
 # Vendetta's programs, less `vendetta-`: a plugin's name in a log line is said only when it is one of these.
@@ -183,9 +212,10 @@ take() {
     fi
     [[ -z "$with_log" || -z "$(logs)" ]] || command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed: the message log cannot be kept"; exit 1; }
     cd "$here"
-    [[ -n "$open" ]] || rm -rf before
-    [[ -z "$open" ]] || limit=$(($(date +%s) + WATCH))  # it is being looked after again
-    asked="$commit" by="$run" reached=take pid=$$; save
+    rm -f taken
+    if [[ -n "$open" ]]; then  # it is being looked after again
+        limit=$(($(date +%s) + WATCH)) by="$run" reached=take pid=$$; save
+    fi
     for file in *.tar.gz; do
         grep -qE "^$(sha "$file") [ *]$file\$" SHA256SUMS || { echo "$file is damaged"; exit 1; }
     done
@@ -211,6 +241,7 @@ take() {
     [[ -n "$coordinator" ]] || programs/vendetta config check
     # Before anything changes, as the install would read it.
     [[ -n "$coordinator" ]] || (. kit/install.sh; record_value "$config/install.toml" plugins >/dev/null) || exit 1
+    echo "$run" >taken  # the state is the install's to write: until then the deploy before it can go back
 }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
@@ -411,6 +442,7 @@ case "$step" in *-now) ;; *) trap echo_end EXIT ;; esac
 case "$step" in
     facts) facts ;;
     look) look ;;
+    boxes) boxes ;;
     was) cat "$here/before/facts" 2>/dev/null || true ;;
     take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }
         # Going back was cut short: before/ has only the rest of what was there.
@@ -419,6 +451,11 @@ case "$step" in
     install)
         if ! lock 1; then mine; await install 600
         else
+            if [[ -e "$here/taken" && "$(cat "$here/taken")" == "$run" && ( -z "$open" || "$asked" == "$commit" ) ]]; then
+                [[ -n "$open" ]] || rm -rf "$here/before"
+                asked="$commit" by="$run" reached=take pid=""; save
+                rm "$here/taken"
+            fi
             mine
             case "$reached" in
                 take) apart install 600 ;;

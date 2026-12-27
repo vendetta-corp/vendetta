@@ -19,8 +19,8 @@ These rules are the owner's: change them only when asked.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
   and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
 - Of prompts, answers, and messages it stores the workers' message logs alone
-  (`message_logs.rs`), each written by its worker and read by no call. Below 2 GB free it takes
-  only deletions. A chat whose worker is off is not deleted: it may be at work there.
+  (`message_logs.rs`), each written by its worker and read by the owner's app alone. Below 2 GB free
+  it takes only deletions. A chat whose worker is off is not deleted: it may be at work there.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.
@@ -43,6 +43,9 @@ These rules are the owner's: change them only when asked.
   no fleet route and no people: a worker answers with its own entries and sandboxes only and
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
+- A worker's live agents reach the coordinator only as `base::link::agents` lines, and others only
+  from its copies (`coordinator/agents.rs`): nothing asks a worker for them. An event that the list
+  may have changed stays on its worker; only a changed copy sends `agents` on.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
   `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
   with the reason a refusal gives. What a contained worker may ask is in `coordinator::policy`
@@ -51,6 +54,13 @@ These rules are the owner's: change them only when asked.
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
   (`worker_unreachable`, `worker_unsupported`).
+- A call on another worker is one `fleet_call` (`worker/one_call.rs`): the coordinator reads which
+  worker it is for once (`Router::named`), never per method. What it may ask by a worker's name is
+  `WORKER_CALLS` and `reach`; who speaks goes in `origin`, never decided again on the way.
+- A call that changes something carries a request id, scoped to the asking worker, and is asked
+  again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
+  `secret_decide` is sent once: a second decision is the owner's.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together.
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
   `origin_for_sandbox` for prompts), since the other runs the call as its owner.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).

@@ -165,6 +165,7 @@ struct Shared {
     /// What a browser gets at this endpoint's own address.
     door: crate::door::Door,
     connections: Connections,
+    log: log::Log,
     page_saves: fleet_pages::Saves,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
@@ -325,6 +326,7 @@ pub(crate) fn start(
         refused_said: Mutex::default(),
         door: crate::door::Door::new(&settings.public_url, settings.web_address.as_deref()),
         connections: Connections::new(options.control.clone()),
+        log: log::Log::default(),
         page_saves: fleet_pages::Saves::default(),
         calls: Mutex::new(Calls::default()),
         narrations: AtomicUsize::new(0),
@@ -387,6 +389,7 @@ pub(crate) mod coordinator;
 mod fleet_pages;
 mod handle;
 mod harnesses;
+mod log;
 mod notes;
 mod page_state;
 mod people;

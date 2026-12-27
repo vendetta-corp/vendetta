@@ -44,6 +44,12 @@ pub(crate) const NEVER: &str = "approve permission prompts, secret requests and 
 /// prompt, and what confirms the owner's own lists. These stay the owner's, at
 /// the prompt or its card.
 pub(crate) const NEVER_ASKED: &[&str] = &[
+    // Every chat kept, whosever agent asks.
+    "chat_log",
+    "chat_log_changes",
+    "chat_log_chats",
+    "chat_log_file",
+    "chat_log_page",
     "answer_agent_dialog",
     "answer_agent_approval",
     "answer_agent_question",

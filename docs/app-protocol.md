@@ -397,8 +397,8 @@ The server prepares what clients show:
 - `rev` is a message's revision: 0 (absent) when sent, greater with each change,
   and greater across server restarts. A change that keeps a running turn's
   responses up to some index comes as a `progress` event instead of an `edit`: on
-  a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
-  append the event's (one key per response), take its `thinking` (all indices),
+  a held copy whose `rev` is `base`, keep `responses`, `same`, `sources` and `said` up to `from`,
+  append the event's (one each per response; `sources` and `said` may be absent on both sides), take its `thinking` (all indices),
   its `links` and `refs` (all, absent meaning none), then set `rev` and `edited`. An
   event whose `rev` the held copy already has (not above it) changes nothing. A
   client holding the message at another revision, or not at all, changes nothing,
@@ -846,6 +846,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
 | `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
+| `log {request, action, args}` | `log_result {request, ok, value?, message?}` ([The message log](#the-message-log)) |
 | `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
@@ -1477,6 +1478,99 @@ mentions this person, by someone else, pushes to their devices with the chat's t
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written
 while they run as one plain message.
+
+### The message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`: on a computer its own
+log's, on the coordinator every computer's, also while that is off. Beside the chats above, which
+the apps still draw. The kit's `LogBook` holds it all: it says which `log` requests to send, takes
+each answer and the `log` event, and gives the rows, the list and how a chat stands
+(`jumped`: over 2,000 rows were new, so it shows the newest and the reader's place is gone).
+
+`log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
+
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
+  here with it: when it differs from before, read its `chats` again.
+- `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
+  one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
+- `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
+  place `before`.
+- `changes {worker, at, open}` → `{rows, chats, gone, at, more}`: what is new after the place `at`,
+  with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
+  far. `anew`: read that computer's chats again.
+- `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
+  refused, with why in `message`, while it works or its computer is off.
+
+A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
+`rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
+`message` is what to draw, a [message](#synchronization) with the ID `CHAT.KEY`; a tool call,
+question, approval or notice has a `name` instead, and `failed` once it ended.
+
+`log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
+once, until it asks again.
+
+#### A live chat from the log
+
+The server sends none of this yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
+chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
+leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
+where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
+and on a live message beside `sources` or `call`, says which `chat` it is of. A live message of another
+than the topic's now is not drawn, but an open card.
+
+- **What is said.** A row has a `source`, which never changes. A live message names in `sources` the
+  rows it becomes: one for each of `responses` (`""` for none), one for a final reply or an owner's
+  message. Several may name one row, as the parts of a long reply or an album do. A piece goes when a
+  row with that `source` is held, never by its words.
+- **A response is several rows:** its text, by `sources`, and each tool line, whose row has the line's
+  [key](#tool-details) as its `source`. Each part goes as its own row comes, and `n` alone orders them.
+  A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
+  `tool_detail` takes the `source`.
+- **The owner's message** names its row before the agent gets it where the harness's bridge tells the
+  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
+  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then. While a row has no `n`, the live message, if
+  held, is drawn in its place, with Cancel and Send now. A slash command that
+  is saved as a row names it like any message; one that is not names none.
+- **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
+  that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, blobs and a
+  voice note's recording. "Interrupted" is a row, the notice `interrupted`: with that row held, the
+  flag on a live message draws nothing.
+- **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
+  `history` messages are never drawn: they have rows. What was sent live by a server that named no
+  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards.
+- **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
+  the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
+  are by the clock of the chat's own computer. A message's `ts` is by the server's, and is never
+  compared with a row's to leave anything out. A `said` of 0 is not known, and leaves nothing out.
+- **A row that never comes**, as of a record the harness dropped. Rows come in the order of the
+  records: a piece or tool line is passed once a row with an `n` is held of one after it. With nothing
+  after it, it is passed once the chat has not been running for a minute by the client's own clock,
+  with its rows read to the newest. Passed, a running turn's text or line goes. A final reply or the
+  owner's message stays where it was, marked "Not in the message log". A row that comes after all
+  takes its place.
+- **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
+  the harness tells it; so has the message with what was `answered`. It stands after that call's row,
+  or last while there is none, as for a subagent's, and always shows while open. Closed, it goes once
+  the call's row has `failed`, whatever it says, or a `decision` row has that `call`: the first covers
+  an answer nobody here knows of. With no row of the call held, a closed one does not show while there
+  are older rows to load, and else goes as a piece whose row never comes.
+- **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
+  `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
+  on its own row.
+- **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
+  last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
+  some rows off, no more.
+- **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n,
+  log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
+  words and open cards come live for every chat, and show in place of `preview`.
+- **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
+  newest live message that is no row. The `read` event has all three. An `n` of another `log_chat` than
+  the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
+  that was read is not unread again as a row, nor a row's live message.
+- **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
+  also where no app chat has the conversation.
 
 ### Providers
 
