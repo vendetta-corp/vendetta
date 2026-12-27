@@ -139,6 +139,14 @@ def main() -> None:
         assert "1 open cards for several computers of ann's, from" in said, said
         run()
         assert own.read_bytes() == carded(False) and ann.read_bytes() == chats()
+        # A stop or deletion under way goes on without the mark that its agent was kept.
+        ending = lambda kept: chats(marked={1: 5}).replace(b'{"kind":"input","sequence":5}', b'{"kind":"terminate","sequence":5,"delete":true' + kept + b"}")
+        write(own, ending(b',"kept":true'))
+        said = run("--look")
+        assert "going back is free" in said and "1 marks of kept agents whose stop or deletion is under way: Boat (1)" in said, said
+        run()
+        assert own.read_bytes() == ending(b"")
+        write(own, carded(False))
         # Updates for a manager elsewhere are counted, on going back too, and left there.
         updates = state / "vendetta/updates.json"
         write(updates, compact([{"manager": "m", "id": "i", "events": [{"member": WORDS}, {}]}, {"manager": "", "id": "", "events": [{}]}]))

@@ -5,11 +5,12 @@
     repair.py --try     whether it runs here; changes nothing
     repair.py --look    whether going back is free, while all runs; changes nothing
 
-It takes out three things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
-their way to their computer, and the open cards that stand for several computers, each of which raises its own again;
-and `removed` of computers the owner took from the coordinator. A chat that has no
-other trace of such a message is marked, so that the version before says there that it may not have arrived. What
-fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
+It takes out four things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
+their way to their computer, the open cards that stand for several computers, each of which raises its own again, and
+`kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
+the owner took from the coordinator. A chat that has no other trace of such a message is marked, so that the version
+before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
+goes alone or with what holds it. What fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
 written. macOS's Python 3.9 runs it."""
 
 import hashlib
@@ -89,13 +90,19 @@ def open_cards(value):
     return [card for card in objects(value.get("secret_cards")) if "also" in card]
 
 
+def kept_ends(value):
+    """The chats whose stop or deletion under way says that its agent was kept."""
+    return [topic for topic in objects(value.get("topics")) if isinstance(topic.get("pending"), dict) and "kept" in topic["pending"]]
+
+
 def taken_out(path, value):
     """What of a chats file the version before can't read: how many of each, and in which chats."""
     titles = {written(topic.get("destination")): topic.get("title") or topic.get("name") for topic in objects(value.get("topics"))}
     whose = f" of {person(path)}'s" if person(path) else ""
     owed, found = value.get("owed"), []
     for count, what, all_of in ((len(owed) if isinstance(owed, list) else "unreadable", "messages on their way", objects(owed) if "owed" in value else None),
-                                (len(open_cards(value)), "open cards for several computers", open_cards(value) or None)):
+                                (len(open_cards(value)), "open cards for several computers", open_cards(value) or None),
+                                (len(kept_ends(value)), "marks of kept agents whose stop or deletion is under way", kept_ends(value) or None)):
         if all_of is not None:
             named = counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in all_of)
             found.append(f"{count} {what}{whose}" + ("" if whose else f": {named}"))
@@ -164,6 +171,8 @@ def repair_chats(path, stamp):
     except Exception as error:  # the file opens all the same
         print(f"  not every chat says that a message may not have arrived: {why(error)}")
     value.pop("owed", None)
+    for topic in kept_ends(value):
+        del topic["pending"]["kept"]
     if cards := open_cards(value):
         value["secret_cards"] = [card for card in value["secret_cards"] if card not in cards]
         if not value["secret_cards"]:
