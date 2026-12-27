@@ -400,9 +400,7 @@ pub(super) fn known(log: &Log, gone: &[Gone]) -> vendetta_message_log::Result<Ve
             chat => chat?,
         };
         if let (Some(harness), Some(session)) = (&gone.harness, &gone.conversation) {
-            known.push(vendetta_protocol::conversation_key(
-                "", harness, 0, "", session,
-            ));
+            known.push(vendetta_protocol::logged_key(harness, session));
         }
     }
     Ok(known)

@@ -8,7 +8,7 @@
 //! there is seen, also while the file is being sent. A file its harness removed, or left empty,
 //! stays in the copy.
 
-use super::{Key, session};
+use super::{Key, is_sandboxes, sandboxes, session};
 use crate::agents::harness_link;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -148,11 +148,17 @@ impl Files {
 
     fn chat<W: Way>(&mut self, way: &mut W, key: &Key, look: &Look) -> Result<(), W::Stop> {
         // One that fails is asked again at the next look; its words may quote the files.
-        let Ok(harness) = harness_link::link(&key.0) else {
-            return Ok(());
+        let files = if is_sandboxes(key) {
+            sandboxes::session_files(key).ok()
+        } else {
+            let session = session(key, look.transcript.as_deref());
+            let harness = harness_link::link(&key.0);
+            harness
+                .and_then(|harness| harness.get().session_files(&session))
+                .ok()
+                .flatten()
         };
-        let session = session(key, look.transcript.as_deref());
-        let Ok(Some(files)) = harness.get().session_files(&session) else {
+        let Some(files) = files else {
             return Ok(());
         };
         self.why = None;

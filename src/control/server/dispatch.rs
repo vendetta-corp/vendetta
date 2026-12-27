@@ -286,6 +286,11 @@ pub(super) fn try_handle(
                 },
             )?)
         })(),
+        "transcript_part" => (|| -> Result<Value> {
+            ensure!(reporter, "{method} is only for this sandbox's host");
+            let args: vendetta_protocol::rpc::ui::TranscriptPart = serde_json::from_value(params)?;
+            answer(vendetta_agents::agents::message_log::sandboxes::part(&args))
+        })(),
         "ui_take" => (|| -> Result<Value> {
             supervised("ui_take")?;
             let args: vendetta_protocol::rpc::ui::UiTake = serde_json::from_value(params)?;

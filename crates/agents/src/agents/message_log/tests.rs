@@ -150,6 +150,8 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            created_ms: None,
+            later: false,
             process: None,
         };
         BTreeMap::from([(key(), target)])

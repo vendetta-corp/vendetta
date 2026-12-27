@@ -28,6 +28,17 @@ impl Default for Room {
     }
 }
 
+impl Room {
+    /// Whether the disk `folder` is on has room for a harness's own files.
+    pub fn takes_files(self, folder: &Path) -> io::Result<bool> {
+        match Disk::new(folder, self).accepts_files() {
+            Ok(()) => Ok(true),
+            Err(Error::DiskFull) => Ok(false),
+            Err(error) => Err(io::Error::other(error)),
+        }
+    }
+}
+
 pub(crate) struct Disk {
     folder: PathBuf,
     room: Room,

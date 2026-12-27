@@ -13,6 +13,7 @@ mod files;
 mod given;
 mod part;
 pub mod reading;
+pub mod sandboxes;
 #[cfg(test)]
 mod tests;
 mod used;
@@ -35,7 +36,7 @@ use vendetta_harness::{
 use vendetta_message_log::{
     Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, Watch,
 };
-use vendetta_protocol::conversation_identity;
+use vendetta_protocol::{conversation_identity, logged_identity, sandbox_identity};
 
 /// After the worker started, whose own start comes first.
 const FIRST: Duration = Duration::from_secs(30);
@@ -59,8 +60,13 @@ const HISTORY_GONE: &str = "history_gone";
 
 pub use given::{Sending, give_up};
 
-/// A conversation by its harness and the harness's own id.
+/// A conversation by its harness and the harness's own id; one in a sandbox by its whole key, so
+/// that no id made there is another's.
 type Key = (String, String);
+
+fn is_sandboxes(key: &Key) -> bool {
+    sandbox_identity(&key.1).is_some()
+}
 
 pub use copier::{changed, linked};
 pub use used::told_since;
@@ -97,7 +103,10 @@ pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
     for conversation in gone {
         let name = vendetta_harness::hash_bytes(conversation.as_bytes());
         let note = notes().join(format!("{name:016x}"));
-        if let Err(error) = vendetta_safe_fs::write_private(&note, conversation.as_bytes()) {
+        // The copies first: rows whose transcript stays would come back.
+        let noted = sandboxes::delete(conversation)
+            .and_then(|()| vendetta_safe_fs::write_private(&note, conversation.as_bytes()));
+        if let Err(error) = noted {
             eprintln!("Message log: a deletion could not be noted: {error}");
             done = Err(error);
         }
@@ -137,7 +146,7 @@ pub fn publish_with(publisher: Publisher) {
 
 /// Whether the log has a chat of `conversation`.
 pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
-    let Some((harness, session)) = conversation_identity(conversation) else {
+    let Some((harness, session)) = logged_identity(conversation) else {
         return Ok(false);
     };
     let Some(log) = copier::await_log()? else {
@@ -271,6 +280,10 @@ struct Target {
     live: bool,
     /// Its agent's process, by pid and start.
     process: Option<(u32, String)>,
+    /// Of a sandbox's, whose copy is no older than the last part of it.
+    created_ms: Option<i64>,
+    /// A sandbox wrote its transcript anew, and `path` is no longer the first copy of it.
+    later: bool,
 }
 
 /// A transcript's length and time.
@@ -309,6 +322,8 @@ struct Keeper {
     wordless: HashMap<Key, i64>,
     /// Those being read again from their start.
     again: HashMap<Key, Again>,
+    /// Earlier copies of sandboxes' transcripts, read as far as they can be.
+    past: HashSet<PathBuf>,
     /// Harnesses with no log yet.
     without: HashSet<String>,
     /// Messages given and not read yet, and how a harness's bridge is asked for them.
@@ -353,6 +368,7 @@ impl Keeper {
             differing: HashSet::new(),
             wordless: HashMap::new(),
             again: HashMap::new(),
+            past: HashSet::new(),
             without: HashSet::new(),
             given: BTreeMap::new(),
             asks: |agent, start| interactive::told(agent, start).ok(),
@@ -396,7 +412,7 @@ impl Keeper {
         self.idle = false;
         self.delete_noted()?;
         self.take_given()?;
-        self.look_at_said(now);
+        self.look_at_said(now)?;
         if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
@@ -509,8 +525,19 @@ impl Keeper {
                 updated_ms: entry.updated_ms,
                 project: entry.project,
                 title: entry.title,
+                created_ms: None,
+                later: false,
             };
             self.targets.insert(key, target);
+        }
+        for kept in sandboxes::kept(None)? {
+            let known = before
+                .get(&kept.key)
+                .or_else(|| self.targets.get(&kept.key));
+            if !kept.live && known.is_some_and(|known| known.live) {
+                ended.insert(kept.key.clone());
+            }
+            self.aim(kept)?;
         }
         // One missing from a listing that left some out may have been resumed.
         if whole {
@@ -527,12 +554,18 @@ impl Keeper {
 
     /// Looks at the conversations something was said in. One just begun is in no list yet: they are
     /// listed anew soon, a few times.
-    fn look_at_said(&mut self, now: Instant) {
+    fn look_at_said(&mut self, now: Instant) -> Result<(), Error> {
         let said = std::mem::take(&mut noted().said);
         if said.is_empty() {
-            return;
+            return Ok(());
         }
         for key in &said {
+            if is_sandboxes(key) {
+                for kept in sandboxes::kept(Some(key))? {
+                    self.aim(kept)?;
+                }
+                continue;
+            }
             if self.targets.contains_key(key) || self.without.contains(&key.0) {
                 self.unlisted.remove(key);
                 continue;
@@ -545,6 +578,70 @@ impl Keeper {
             }
         }
         self.look(|key, _| said.contains(key));
+        Ok(())
+    }
+
+    /// Has a sandbox's chat read from its first copy that was not read to its end.
+    fn aim(&mut self, kept: sandboxes::Kept) -> Result<(), Error> {
+        if self.without.contains(&kept.key.0) {
+            return Ok(());
+        }
+        let mut path = None;
+        let last = kept.files.len() - 1;
+        for (at, (file, len)) in kept.files.into_iter().enumerate() {
+            let read = || match self.chats.get(&kept.key) {
+                Some(chat) => {
+                    let read = self.log().read_to(&chat.id, &file.to_string_lossy())?;
+                    Ok::<_, Error>(read.offset.cast_unsigned() >= len)
+                }
+                None => Ok(false),
+            };
+            if at == last || !self.past.contains(&file) && !read()? {
+                path = Some((at, file));
+                break;
+            }
+        }
+        let (at, path) = path.expect("the last is one");
+        let known = self.targets.get(&kept.key);
+        if known.is_some_and(|known| known.path.as_ref() != Some(&path)) {
+            self.read.remove(&kept.key);
+        }
+        let target = Target {
+            path: Some(path),
+            project: kept.project,
+            title: kept.title,
+            updated_ms: kept.updated_ms,
+            live: kept.live,
+            process: None,
+            created_ms: Some(kept.created_ms.unwrap_or(kept.updated_ms)),
+            later: at > 0,
+        };
+        self.targets.insert(kept.key, target);
+        Ok(())
+    }
+
+    /// A copy of a sandbox's transcript was read as far as it goes, `len` bytes long: the one
+    /// begun after it is next.
+    fn read_copy(&mut self, key: &Key, path: &Path, len: u64) -> Result<(), Error> {
+        let Some(kept) = sandboxes::kept(Some(key))?.pop() else {
+            return Ok(());
+        };
+        let (_, earlier) = kept.files.split_last().expect("it has one");
+        if earlier.contains(&(path.to_owned(), len)) {
+            self.past.insert(path.to_owned());
+        }
+        if !earlier.is_empty() {
+            self.aim(kept)?;
+            if self
+                .targets
+                .get(key)
+                .and_then(|target| target.path.as_deref())
+                != Some(path)
+            {
+                said(&key.0, &key.1);
+            }
+        }
+        Ok(())
     }
 
     fn files_of(&self, key: &Key, target: &Target) -> Option<(Key, files::Look)> {
@@ -585,8 +682,18 @@ impl Keeper {
         let named = target.path.as_deref();
         let there = named.and_then(|path| Some((path, stamp(path)?)));
         let before = there.map(|(_, stamp)| stamp);
+        let sandboxes = is_sandboxes(key);
+        // Its copy went, with the chat.
+        if sandboxes && there.is_none() {
+            return Ok(false);
+        }
         let known = self.chats.get(key);
-        if known.is_none() && !target.live && self.log().was_deleted(&key.0, &key.1)? {
+        // A sandbox's is copied again only once it ran again.
+        if known.is_none()
+            && !sandboxes
+            && !target.live
+            && self.log().was_deleted(&key.0, &key.1)?
+        {
             // Its transcript is still there. Only one its owner resumed is kept again.
             match used::ran_again(key) {
                 Ok(true) => {}
@@ -618,10 +725,18 @@ impl Keeper {
             offset,
             mark: last.mark.cast_unsigned(),
         };
-        let mut part = match harness.log_part(&read) {
+        let read = harness.log_part(&read).map(|part| {
+            // A harness may look for one that is gone among its own transcripts, by its id.
+            part.filter(|part| !sandboxes || there.is_some_and(|(path, _)| part.path == path))
+        });
+        let mut part = match read {
             Ok(Some(part)) => part,
             Ok(None) => {
                 self.read_to_end(key, before);
+                if sandboxes && let Some((path, (len, _))) = there {
+                    self.read_copy(key, path, len)?;
+                    return Ok(false);
+                }
                 // It named a transcript once, and that is gone.
                 if target.path.is_some() && !target.live && !self.chats.contains_key(key) {
                     self.note_gone(key, &target)?;
@@ -639,6 +754,9 @@ impl Keeper {
                 if !vendetta_harness::rpc::unavailable(&error) {
                     // Not again until it changes.
                     self.read_to_end(key, before);
+                    if sandboxes && let Some((path, (len, _))) = there {
+                        self.read_copy(key, path, len)?;
+                    }
                 }
                 return Ok(false);
             }
@@ -651,7 +769,8 @@ impl Keeper {
             return Ok(false);
         };
         // From its start, whyever: what the log lacks has its place among what it has.
-        let restarted = part.from == 0 && self.chats.contains_key(key);
+        // What a sandbox wrote anew comes after it.
+        let restarted = part.from == 0 && !target.later && self.chats.contains_key(key);
         let chat = self.chat(key, &target, Some(&part.path))?;
         if !self.wordless.contains_key(key) {
             // What it lacked before this start was said then.
@@ -668,7 +787,7 @@ impl Keeper {
             mark: part.mark.cast_signed(),
         };
         let records = std::mem::take(&mut part.records);
-        let conversation = vendetta_protocol::conversation_key("", &key.0, 0, "", &key.1);
+        let conversation = vendetta_protocol::logged_key(&key.0, &key.1);
         let told = part::Told {
             tied: &tied,
             dialog_ends: match records.is_empty() {
@@ -676,6 +795,7 @@ impl Keeper {
                 false => self.dialog_ends(key),
             },
             senders: &|text, at_ms| crate::agents::prompts::senders_of(&conversation, text, at_ms),
+            once: sandboxes,
         };
         if restarted || again.is_some() {
             let mut order = again.map(|again| again.order).unwrap_or_default();
@@ -718,7 +838,13 @@ impl Keeper {
                 }
             }
         }
-        if new {
+        if !more
+            && sandboxes
+            && let Some((path, (len, _))) = there
+        {
+            self.read_copy(key, path, len)?;
+        }
+        if new && !sandboxes {
             let last = self.checked.get(key);
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
@@ -751,8 +877,8 @@ impl Keeper {
                 conversation: Some(key.1.clone()),
                 project: None,
                 title: None,
-                created_ms: path
-                    .and_then(|path| super::created::transcript_created(&path.to_string_lossy()))
+                created_ms: (target.created_ms)
+                    .or_else(|| super::created::transcript_created(&path?.to_string_lossy()))
                     .unwrap_or(target.updated_ms),
                 read_n: 0,
                 muted: false,
@@ -819,7 +945,7 @@ impl Keeper {
             }
             let path = note.path();
             let conversation = fs::read_to_string(&path)?;
-            if let Some((harness, session)) = conversation_identity(&conversation) {
+            if let Some((harness, session)) = logged_identity(&conversation) {
                 self.delete(&(harness.to_owned(), session.to_owned()))?;
             }
             fs::remove_file(&path)?;
@@ -832,7 +958,7 @@ impl Keeper {
         let missed: Vec<Key> = self
             .chats
             .keys()
-            .filter(|key| !self.targets.contains_key(key))
+            .filter(|key| !self.targets.contains_key(key) && !is_sandboxes(key))
             .filter(|(harness, session)| {
                 history::conversation_deleted(harness, session).unwrap_or(false)
             })
@@ -914,8 +1040,9 @@ fn session_key(agent: &Agent) -> Key {
 }
 
 fn session(key: &Key, hint: Option<&Path>) -> SessionRef {
+    let inner = sandbox_identity(&key.1).and_then(|(_, inner)| conversation_identity(inner));
     SessionRef {
-        session_id: key.1.clone(),
+        session_id: inner.map_or(&*key.1, |(_, session)| session).to_owned(),
         hint: hint.map(Path::to_owned),
     }
 }

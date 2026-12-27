@@ -206,7 +206,7 @@ fn chat(kept: Kept) -> LogChat {
     let chat = kept.chat;
     let conversation = chat
         .conversation
-        .map(|session| vendetta_protocol::conversation_key("", &chat.harness, 0, "", &session));
+        .map(|session| vendetta_protocol::logged_key(&chat.harness, &session));
     LogChat {
         id: chat.id,
         harness: chat.harness,

@@ -26,6 +26,9 @@ pub(super) struct Told<'a> {
     pub(super) dialog_ends: Vec<DialogEnd>,
     /// Who may have sent a prompt that does not say it, by its words and time.
     pub(super) senders: &'a Senders<'a>,
+    /// A row stays as it was first written, but for a call that gets its end: a sandbox's agents
+    /// can write an old record anew.
+    pub(super) once: bool,
 }
 
 impl Default for Told<'_> {
@@ -34,6 +37,7 @@ impl Default for Told<'_> {
             tied: &[],
             dialog_ends: Vec::new(),
             senders: &|_, _| Vec::new(),
+            once: false,
         }
     }
 }
@@ -46,6 +50,10 @@ pub(super) fn keep(
     told: &Told,
     read_to: Option<(&str, ReadTo)>,
 ) -> Result<()> {
+    let append = |log: &mut Log, entries: &[Entry], read_to| match told.once {
+        true => log.append(chat, &once(log, chat, entries)?, read_to),
+        false => log.append(chat, entries, read_to),
+    };
     let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
     for (record, request) in split(records, told.tied) {
         let source = Source {
@@ -72,7 +80,7 @@ pub(super) fn keep(
                 }
                 if let Some(answer) = answer {
                     // It names the question's row, which has its key once written.
-                    log.append(chat, &entries, None)?;
+                    append(log, &entries, None)?;
                     entries.clear();
                     let about = log.find(chat, &call)?.map(|question| question.key);
                     entries.push(Entry {
@@ -88,7 +96,7 @@ pub(super) fn keep(
                     });
                 }
                 if let Some(decided) = decided {
-                    log.append(chat, &entries, None)?;
+                    append(log, &entries, None)?;
                     entries.clear();
                     let row = log.find(chat, &call)?;
                     // A question that was turned away is no permission.
@@ -118,7 +126,7 @@ pub(super) fn keep(
         }
     }
     if !told.dialog_ends.is_empty() {
-        log.append(chat, &entries, None)?;
+        append(log, &entries, None)?;
         entries.clear();
         for end in &told.dialog_ends {
             let known = log.find(chat, &decision_source(&end.call))?.is_some();
@@ -139,7 +147,37 @@ pub(super) fn keep(
             entries.push(decision(&end.call, about, (end.at_ms, &end.tool, decided)));
         }
     }
-    log.append(chat, &entries, read_to)
+    append(log, &entries, read_to)
+}
+
+/// Those of `entries` the log lacks, each once, and the calls in it that they give their end.
+fn once(log: &Log, chat: &str, entries: &[Entry]) -> Result<Vec<Entry>> {
+    let has_end = |data: &Option<String>| told(data.clone()).contains_key("ended_ms");
+    let mut new: Vec<Entry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let said = new.iter().position(|new| new.source == entry.source);
+        let mut first = match said {
+            Some(at) => new[at].clone(),
+            None => match log.find(chat, &entry.source)? {
+                Some(row) => again(row),
+                None => {
+                    new.push(entry.clone());
+                    continue;
+                }
+            },
+        };
+        let is_call = |kind| matches!(kind, Kind::Tool | Kind::Question | Kind::Approval);
+        let ends = is_call(first.kind) && is_call(entry.kind) && has_end(&entry.content.data);
+        if !ends || has_end(&first.content.data) {
+            continue;
+        }
+        keep_end(&mut first.content.data, entry.content.data.as_deref());
+        match said {
+            Some(at) => new[at] = first,
+            None => new.push(first),
+        }
+    }
+    Ok(new)
 }
 
 fn decision_source(call: &str) -> Source {

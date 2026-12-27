@@ -361,6 +361,8 @@ impl Keeper {
                         title: String::new(),
                         updated_ms: at_ms,
                         live: true,
+                        created_ms: None,
+                        later: false,
                         process: None,
                     });
                     target.live = true;

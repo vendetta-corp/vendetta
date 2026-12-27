@@ -54,6 +54,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<HostReply>(),
         typed::<HostTake>(),
         typed::<AgentKnown>(),
+        typed::<TranscriptPart>(),
         typed::<RemoteServiceCall>(),
     ]
 }
@@ -1289,6 +1290,37 @@ pub struct AgentKnown {
 }
 
 request!(AgentKnown = "agent_known" => KnownAgent);
+
+/// In a sandbox: the next part of a conversation's transcript, for the message log its host keeps.
+/// Its host's link only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TranscriptPart {
+    /// The sandbox's own key.
+    pub conversation_key: String,
+    /// How much of it the host has.
+    #[serde(default)]
+    pub from: u64,
+}
+
+request!(TranscriptPart = "transcript_part" => TranscriptBytes);
+
+/// A part of a transcript, its bytes in base64; empty when the conversation has none yet.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct TranscriptBytes {
+    /// How long it is.
+    pub size: u64,
+    /// When it was made, where that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_ms: Option<i64>,
+    /// Its first bytes, 1 KiB at most, and as many before `from`: the host sees by them whether it
+    /// was written anew.
+    pub head: String,
+    pub before: String,
+    /// From `from` on, 256 KiB at most.
+    pub data: String,
+}
 
 /// The `list_agents` entry of the agent asked about; none when no running
 /// agent of this worker has that key.
