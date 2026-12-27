@@ -345,7 +345,7 @@ impl Router {
             {
                 return done(self.hold_stop(update, agent));
             }
-            let ended = self.terminate_topic(index, update.sequence, true)?;
+            let ended = self.terminate_topic(index, update.sequence, Some(&update.destination))?;
             let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
                 reset::Terminated::Exited { continues } => (None, continues),

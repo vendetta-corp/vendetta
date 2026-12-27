@@ -261,9 +261,17 @@ impl Router {
     /// ones to wait behind. One to an agent stopped since holds nothing back:
     /// what comes after the stop is not for that agent.
     pub(super) fn sending_ahead(&mut self, destination: &Destination) -> Result<Option<usize>> {
+        self.sending_first(|send| send.update.destination == *destination)
+    }
+
+    /// The first send under way that is `ahead`, as [`Self::sending_ahead`].
+    pub(super) fn sending_first(
+        &mut self,
+        ahead: impl Fn(&input::InFlightSend) -> bool,
+    ) -> Result<Option<usize>> {
         for index in 0..self.sending.len() {
             let send = &self.sending[index];
-            if send.update.destination != *destination {
+            if !ahead(send) {
                 continue;
             }
             let (key, sequence) = (send.key.clone(), send.update.sequence);
