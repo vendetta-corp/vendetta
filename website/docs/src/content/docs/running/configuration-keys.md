@@ -392,6 +392,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.tailscale] public` | list of string | `[]` |  | The plugins whose public paths are served on the internet, with Funnel on port 8443. |
 | `[plugins.tailscale] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.tailscale] tailscale` | list of string | `["tailscale"]` |  | The command that runs `tailscale`; you are its operator (`sudo tailscale set --operator=$USER`, once), so no sudo. |
+| `[plugins.tailscale] web` | string |  |  | The Service name of this host's `vendetta-web`, the web app at an address of its own (port 8742), served only while this is set; empty serves it by port only. |
 | `[plugins.telegram]` | table |  | some | A Telegram topic for each conversation, through your own bot. |
 | `[plugins.telegram] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.telegram] enabled` | boolean | `true` | yes | Run the plugin. |

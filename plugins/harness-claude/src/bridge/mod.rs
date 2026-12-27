@@ -539,6 +539,7 @@ pub(crate) fn run() -> Result<()> {
         working: working(&prior, root, &start),
         commands: None,
         deliveries: VecDeque::new(),
+        rows: VecDeque::new(),
         serving: HashMap::new(),
         shells: Vec::new(),
         policy_wait: None,

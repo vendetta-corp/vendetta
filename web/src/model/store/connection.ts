@@ -8,6 +8,7 @@ import { parseProjectFiles } from "../../kit/projectFiles";
 import * as kit from "../../kit/rust";
 import { historyMoved } from "../../kit/support";
 import type * as Wire from "../../kit/wire";
+import { answers, apart, reachable, reloadReaches } from "../apart";
 import { keptMedia } from "../kept";
 import * as webPush from "../push";
 import { type Credentials, type LinkState, type NetworkPath, Session, pathReconnects } from "../session";
@@ -16,6 +17,9 @@ import { uploads as uploaded } from "../upload";
 import { testMs } from "../words";
 import type { AppStore } from "../store";
 import { FETCH_PREFIX, type LostSend, PAGE_SEND_DROPPED, PASSED_ON, REQUESTS, UNCONFIRMED, currentPath } from "./types";
+
+/** How long unpairing waits for the browser to end its push subscription. */
+const UNSUBSCRIBE_MS = 5000;
 
 export class ConnectionSlice {
   /** Reads the history held again shortly, once for a burst of chat changes. */
@@ -43,6 +47,8 @@ export class ConnectionSlice {
   }
 
   connect(this: AppStore, url: string, creds: Credentials) {
+    this.wasOnline = false;
+    this.shutOut = undefined;
     // A coordinator's workers, kept from the last run, for when it does not answer.
     const endpoints = new Endpoints(url);
     this.endpoints = endpoints;
@@ -56,6 +62,8 @@ export class ConnectionSlice {
       endpoints,
       onEndpoint: (direct) => {
         writeLocal("endpoints", endpoints.save());
+        // A worker the coordinator named since the page loaded.
+        if (direct?.url && !reachable(direct.url) && reloadReaches(url, direct.url)) return location.reload();
         const coordinator = endpoints.hasWorkers();
         const paired = endpoints.pairedWorker();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
@@ -145,7 +153,7 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    if (this.pushEnabled) void webPush.unsubscribe().catch(() => {});
+    const unsubscribed = this.pushEnabled ? webPush.unsubscribe().catch(() => {}) : undefined;
     this.pushEnabled = false;
     writeLocal("webPush", false);
     this.session?.stop();
@@ -206,9 +214,26 @@ export class ConnectionSlice {
     location.hash = "#/";
     this.updateBadge();
     this.changed();
+    if (!apart) return;
+    // The page's policy names the host it was paired with. A reload would cut off the end of its
+    // pushes, which a browser that is offline may never report.
+    await Promise.race([unsubscribed, new Promise((resolve) => setTimeout(resolve, UNSUBSCRIBE_MS))]);
+    location.reload();
+  }
+
+  /** The first connection failed: whether its host is off, or refuses this page. */
+  async askShutOut(this: AppStore) {
+    const server = this.direct?.url ?? this.server;
+    if (!apart || this.wasOnline || !server || !(await answers(server)) || this.wasOnline) return;
+    this.shutOut = new URL(server).host;
+    this.changed();
   }
 
   linkChanged(this: AppStore, state: LinkState) {
+    if (state.kind === "online") {
+      this.wasOnline = true;
+      this.shutOut = undefined;
+    } else if (state.kind === "waiting" && this.link.kind !== "waiting") void this.askShutOut();
     this.link = state;
     if (state.kind !== "online") {
       // Sends the old connection carried will hear nothing more. Each goes again
@@ -451,6 +476,8 @@ export class ConnectionSlice {
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
             this.hasCredentials = true;
+            // From now on its policy names this host alone.
+            if (apart) location.reload();
           }
           break;
         case "rejected":
