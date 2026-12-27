@@ -36,7 +36,6 @@ export {
   knownKeys,
   referenceReply,
   referenceTopic,
-  mayRunTwice,
   removeWhere,
   replyEntry,
   wentTo,

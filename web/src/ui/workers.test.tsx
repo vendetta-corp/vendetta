@@ -103,12 +103,11 @@ test("a chat of a worker that is out of reach is listed and reads, but takes no 
   expect(sentFrames(["send", "press"])).toHaveLength(0);
 });
 
-test("a worker's pairing never falls back to the coordinator and stays on its own endpoint", async () => {
+test("a worker's pairing names its own worker and is no coordinator's", async () => {
   await openApp("#/", { before: () => mock("/fleet?paired") });
   const { store } = await import("../model/store");
   await waitFor(() => expect(store.pairedWorker).toBe(DESK));
   expect(store.coordinator).toBe(false);
-  expect(store.direct).toBeNull();
 });
 
 test("an empty list, a worker leaving its coordinator, and unpairing each forget the workers", async () => {

@@ -69,7 +69,7 @@ function Host({ topic, info, away }: { topic: string; info: Topic; away: boolean
   const os = useApp((s) => osName(s.workerList.find((w) => w.id === id)?.os));
   const project = useApp((s) => (info.group && !info.shared ? s.state.groups[info.group]?.name : undefined));
   const record = useApp((s) => (project ? s.projectRecord(project) : undefined));
-  const own = useApp((s) => id === (s.direct?.id ?? s.pairedWorker));
+  const own = useApp((s) => id === s.pairedWorker);
   // Another agent beside this one starts in the same sandbox.
   const here = record && placeOfChat(record, { worker: { id, name: name ?? id }, own, sandbox: info.sandbox?.name });
   useEffect(() => {

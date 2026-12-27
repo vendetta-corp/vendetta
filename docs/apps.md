@@ -202,7 +202,7 @@ A message sent on a link quiet for 15 seconds checks the link first. Within abou
 seconds it is sent or reads "Offline. Not sent." with **Retry**. A message, Stop, or
 Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
 under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"
-and Retry asks first. When the app has moved to another server meanwhile, as from a
+and Retry asks first. When the iPhone app has moved to another server meanwhile, as from a
 coordinator that went down to its worker, nothing goes again by itself: it reads "Not
 confirmed", and sending it again warns you to check the chat first, as it may run twice.
 A message Vendetta took but lost in a restart before the agent had it goes again by

@@ -1,6 +1,6 @@
 // Agent pages and timers: pins, a linked page, a page's saved state, and cancelling a timer.
 
-import { linkedPageName, parseOpened, withoutPageLink } from "../../kit/pages";
+import { parseOpened } from "../../kit/pages";
 import { type AppStore, type PageStateListener, type RequestOutcome } from "../store";
 
 export class PagesSlice {
@@ -18,8 +18,7 @@ export class PagesSlice {
 
   /**
    * Opens a page by name full size, bound to the chat it was sent in, as a
-   * `?page=<name>` link asks. The address loses the parameter once it is
-   * open or refused; a dropped connection tries again on the next.
+   * link in a message asks.
    */
   async openPageLink(this: AppStore, name: string): Promise<boolean> {
     if (this.openingLink) return false;
@@ -27,10 +26,6 @@ export class PagesSlice {
     const outcome = await this.call("page", "open", { page: name }, 20);
     this.openingLink = false;
     if (outcome.kind === "uncertain") return false;
-    if (this.pageLink === name) {
-      this.pageLink = undefined;
-      if (linkedPageName(location.search) === name) history.replaceState(history.state, "", withoutPageLink(location.href));
-    }
     const opened = outcome.kind === "done" ? parseOpened(name, outcome.value) : undefined;
     if (!opened) {
       this.showToast(outcome.kind === "failed" ? outcome.message : "The server sent a page this client cannot open", true);

@@ -1714,6 +1714,19 @@ fn a_process_proven_gone_stays_gone_and_a_running_one_is_never_remembered_gone()
     assert!(!process_exited(pid, &start));
 }
 
+/// macOS tells the start of no other user's process, and an ended agent's number may be one's now.
+#[test]
+fn a_process_whose_number_another_user_has_now_has_exited() {
+    // The first process is root's, and this one is not it.
+    let start = crate::agents::discovery::process_start(std::process::id());
+    assert!(process_exited(1, &start));
+    assert_eq!(
+        another_users(1),
+        cfg!(target_os = "macos") && vendetta_protocol_rt::process::uid() != 0
+    );
+    assert!(!another_users(std::process::id()));
+}
+
 #[test]
 fn a_process_that_ended_unreaped_has_exited() {
     #[allow(clippy::disallowed_methods)]
