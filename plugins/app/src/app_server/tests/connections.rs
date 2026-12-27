@@ -314,33 +314,21 @@ fn a_reply_finds_the_message_by_its_entry_when_another_server_numbered_it() {
         state.push_message(entry);
         state.push_message(live);
     }
-    let mut reply = |id: &str, to: &str, entry: Option<&str>| {
-        let mut send = json!({"type": "send", "client_id": id, "topic": null,
-                              "text": "why?", "reply_to": to});
-        if let Some(entry) = entry {
-            send["reply_entry"] = json!(entry);
-        }
-        write(&mut socket, send);
-    };
-    reply("one", "7", Some("100500"));
-    reply("two", "7", Some("200500"));
-    reply("three", "300", Some("100500"));
-    let quoted = [("one", "100500"), ("two", "300"), ("three", "300")];
-    wait_for("the replies are taken", || {
+    let reply = |id: &str, to: &str| json!({"type": "send", "client_id": id, "topic": null, "text": "why?", "reply_to": to});
+    let quoted = [
+        ("one", "7", "100500", "100500"),
+        ("two", "7", "200500", "300"),
+        ("three", "300", "100500", "300"),
+    ];
+    for (id, to, entry, target) in quoted {
+        let mut send = reply(id, to);
+        send["reply_entry"] = json!(entry);
+        let own = sent_as(&mut socket, send);
         let state = fixture.hub.lock();
-        let messages = &state.messages[&None];
-        let to = |id: &str| {
-            let own = messages
-                .iter()
-                .find(|m| m.client_id.as_deref() == Some(id))?;
-            own.reply_to.clone()
-        };
-        quoted
-            .iter()
-            .all(|(id, target)| to(id).as_deref() == Some(*target))
-            .then_some(())
-    });
-    reply("four", "7", None);
+        let own = state.message(&None, &own).unwrap();
+        assert_eq!(own.reply_to.as_deref(), Some(target));
+    }
+    write(&mut socket, reply("four", "7"));
     assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "four");
 }
 

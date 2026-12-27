@@ -742,6 +742,7 @@ impl Hub {
         // Saved before it goes on: the same send again is answered with it
         // while it waits for the router, and once the router has taken it.
         if let Some(device) = &input.device {
+            let before = state.command(device, &input.client_id);
             state.record_command(
                 device,
                 &input.client_id,
@@ -751,6 +752,9 @@ impl Hub {
                     topic: message.topic.clone(),
                 },
             )?;
+            if let Some(ledger::Outcome::Lost { message: lost, .. }) = before {
+                state.note_again(lost, &message_id);
+            }
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
