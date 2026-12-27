@@ -213,6 +213,9 @@ use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// How long a server surely knows a send's ID: it keeps them for a day.
 const IDS_KEPT_MS: i64 = 23 * 60 * 60 * 1000;
+/// A first attempt further ahead than this was timed by a clock since set right: how long ago it
+/// was is not known.
+const AHEAD_MS: i64 = 60 * 1000;
 
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {
@@ -457,9 +460,10 @@ impl Model {
     /// Whether a server would know the message for the one it may have: the
     /// same device's, within the day it keeps its ID from when it first went.
     pub(super) fn known_again(&self, client_id: &str) -> bool {
-        self.attempts
-            .get(client_id)
-            .is_none_or(|first| first.device == self.device && now_ms() - first.at_ms < IDS_KEPT_MS)
+        self.attempts.get(client_id).is_none_or(|first| {
+            first.device == self.device
+                && (-AHEAD_MS..IDS_KEPT_MS).contains(&(now_ms() - first.at_ms))
+        })
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard

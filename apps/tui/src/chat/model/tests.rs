@@ -135,13 +135,15 @@ fn a_message_no_server_would_know_again_waits_for_the_owner() {
     type Meanwhile = fn(&mut Model, &str);
     let slept: Meanwhile =
         |model, id| model.attempts.get_mut(id).unwrap().at_ms -= super::IDS_KEPT_MS;
+    let set_right: Meanwhile =
+        |model, id| model.attempts.get_mut(id).unwrap().at_ms += 2 * super::IDS_KEPT_MS;
     let paired: Meanwhile = |model, _| {
         model.apply(Incoming::Paired {
             device: "d2".into(),
             error: None,
         });
     };
-    for meanwhile in [slept, paired] {
+    for meanwhile in [slept, set_right, paired] {
         let mut model = online(&fixture("sync.json")[..1]);
         model.device = "d1".into();
         let client = model.send("t1", "hi", None, &[], &[]).unwrap();
@@ -207,11 +209,8 @@ fn a_message_sent_again_whose_file_outlasts_the_day_waits_for_the_owner() {
     assert_eq!(sends(&mut model), 1);
 }
 
-/// Only the server a send or a stop went to knows its ID: another one would
-/// run it a second time.
-#[test]
-fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
-    let mut model = online(&fixture("sync.json")[..1]);
+/// The coordinator stays silent, and its worker serves.
+fn serve_directly(model: &mut Model) {
     let mut endpoints =
         vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
     let mut now = 0;
@@ -220,11 +219,6 @@ fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
             {"id": "w1", "name": "desk", "url": "ws://127.0.0.1:2/v1", "state": "linked"}]))
         .unwrap(),
     );
-    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
-    model.stop("t1");
-    sent(&mut model);
-    model.apply(Incoming::Link(Link::Waiting(0.5)));
-    // The coordinator stays silent: its worker serves.
     while endpoints.direct().is_none() {
         endpoints.failed(now);
         now += 60_000;
@@ -234,6 +228,51 @@ fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
     model.apply(Incoming::Endpoint(Box::new(super::super::session::Reach(
         endpoints,
     ))));
+}
+
+/// Sent again to the server that may have it, its file outlasts that link: another one would run it
+/// a second time.
+#[test]
+fn a_message_sent_again_whose_file_goes_up_elsewhere_waits_for_the_owner() {
+    let folder = tempfile::tempdir().unwrap();
+    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model.send("t1", "see", None, &clip, &[]).unwrap();
+    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+    model.apply(status(&upload, 8, 8, true));
+    assert_eq!(sends(&mut model), 1);
+    for _ in 0..2 {
+        model.apply(Incoming::Link(Link::Waiting(0.5)));
+        model.apply(Incoming::Link(Link::Online));
+    }
+    sent(&mut model);
+    let message = model.chat.find_local(&client).unwrap().clone();
+    assert!(!model.may_run_twice(&message), "known for the same");
+    model.send_again(&message);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    serve_directly(&mut model);
+    model.apply(Incoming::Link(Link::Online));
+    model.apply(status(&upload, 8, 8, true));
+    assert_eq!(sends(&mut model), 0);
+    let message = model.chat.find_local(&client).unwrap().clone();
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+    // Asked again, knowing that, it goes there.
+    assert!(model.may_run_twice(&message));
+    model.send_again(&message);
+    model.apply(status(&upload, 8, 8, true));
+    assert_eq!(sends(&mut model), 1);
+}
+
+/// Only the server a send or a stop went to knows its ID: another one would
+/// run it a second time.
+#[test]
+fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
+    model.stop("t1");
+    sent(&mut model);
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    serve_directly(&mut model);
     model.apply(Incoming::Link(Link::Online));
     assert!(
         sent(&mut model)

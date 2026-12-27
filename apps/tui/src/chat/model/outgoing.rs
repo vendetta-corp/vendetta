@@ -15,7 +15,7 @@ use vendetta_kit::models::{self, Blob};
 pub(super) struct Sending {
     frame: Value,
     uploads: Vec<Upload>,
-    /// A server knew it for the one it may have as its uploads began.
+    /// The server knew it for the one it may have as its uploads began.
     known: bool,
 }
 
@@ -388,7 +388,7 @@ impl Model {
             for upload in &uploads {
                 self.outbox.push(upload.start());
             }
-            let known = self.known_again(&client_id);
+            let known = self.known_here(&client_id);
             let sending = Sending {
                 frame,
                 uploads,
@@ -425,6 +425,15 @@ impl Model {
     fn fail_unsent(&mut self, client_id: &str, why: &str) {
         self.chat.fail_local(client_id, why);
         self.toast = Some((why.to_owned(), true));
+    }
+
+    /// [`Self::known_again`], by the server that serves now: the message went to no other.
+    fn known_here(&self, client_id: &str) -> bool {
+        let server = self.server();
+        let server = server.as_deref().unwrap_or(vendetta_kit::chat::PAIRED);
+        let message = self.chat.find_local(client_id);
+        let elsewhere = message.is_some_and(|m| m.went_to.iter().any(|to| to != server));
+        self.known_again(client_id) && !elsewhere
     }
 
     /// Whether Send again may run `message` twice: it was never confirmed, and
@@ -483,7 +492,7 @@ impl Model {
             upload.complete = true;
             if sending.uploads.iter().all(|u| u.complete) {
                 let sending = self.sending.remove(&client_id).expect("found");
-                if sending.known && !self.known_again(&client_id) {
+                if sending.known && !self.known_here(&client_id) {
                     // It may have run before: the owner's to send again.
                     return self.fail_sending(&client_id, vendetta_kit::chat::UNCONFIRMED);
                 }
