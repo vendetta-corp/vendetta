@@ -8,10 +8,12 @@
 //! from one place on. A chat's rows are as of a place of their own (`at`): a chat opened late, or
 //! left out of the changes while it was closed, is read again rather than patched.
 
+use crate::live_log::{self, Composed, Memory, Source};
+use crate::models::Message;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use vendetta_app_wire::{
-    LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
+    ChatInLog, LogArgs, LogChanges, LogChat, LogChats, LogComputers, LogPage, LogPlace, LogRow,
 };
 
 /// The most chats whose rows one `changes` brings.
@@ -236,6 +238,8 @@ struct Held {
     /// It is not in the log, or was deleted.
     #[serde(skip)]
     gone: bool,
+    #[serde(skip)]
+    live: Memory,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1094,6 +1098,38 @@ impl LogBook {
         let mut rows: Vec<_> = rows.into_iter().flat_map(BTreeMap::values).collect();
         rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         rows
+    }
+
+    /// What an app's chat `topic` draws, which the log has as `log`: its rows, and of its `live`
+    /// messages what is no row yet.
+    pub fn live(
+        &mut self,
+        log: &ChatInLog,
+        topic: &str,
+        live: &[Message],
+        running: bool,
+        now_ms: i64,
+    ) -> Composed {
+        let held = self.held_mut(&log.worker, &log.chat);
+        let mut memory = held
+            .map(|held| std::mem::take(&mut held.live))
+            .unwrap_or_default();
+        let composed = live_log::compose(
+            &mut memory,
+            &Source {
+                log,
+                topic,
+                rows: &self.rows(&log.worker, &log.chat),
+                stand: &self.stand(&log.worker, &log.chat),
+                live,
+                running,
+                now_ms,
+            },
+        );
+        if let Some(held) = self.held_mut(&log.worker, &log.chat) {
+            held.live = memory;
+        }
+        composed
     }
 
     /// When a chat's oldest and newest rows here were said.

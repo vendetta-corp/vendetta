@@ -1,0 +1,91 @@
+//! The chats an app draws from the message log (`live_log`): what is drawn of one now, and what its
+//! list says and reads of it.
+
+use super::Chat;
+use crate::live_log::Composed;
+use crate::log::LogBook;
+use crate::models::{AgentState, Format, Message, Sender};
+use vendetta_app_wire as wire;
+
+/// A chat of the log as it is drawn.
+#[derive(Default)]
+pub(super) struct Logged {
+    drawn: Composed,
+    /// The place of its newest row here, and the chat in the log that is of.
+    newest: Option<(u64, String)>,
+}
+
+impl Chat {
+    /// The chat in the log an app's chat is drawn from; none for one drawn from its messages.
+    pub fn log_of(&self, topic: Option<&str>) -> Option<&wire::ChatInLog> {
+        self.state.topics.get(topic?)?.log.as_ref()
+    }
+
+    /// Draws a chat of the log anew, from what `book` has of it and what came live: the app calls it
+    /// when either changed, and again after `Composed::again_ms`. Nothing for any other chat.
+    pub fn draw_logged(&mut self, topic: &str, book: &mut LogBook, now_ms: i64) -> Option<i64> {
+        let log = self.log_of(Some(topic)).cloned();
+        let Some(log) = log else {
+            self.logged.remove(topic);
+            return None;
+        };
+        let running = self.state.topics[topic].state == AgentState::Running;
+        let drawn = book.live(&log, topic, self.list(topic), running, now_ms);
+        let again_ms = drawn.again_ms;
+        let rows = book.rows(&log.worker, &log.chat);
+        let newest = rows.iter().filter_map(|row| row.n).max();
+        let newest = newest.map(|n| (n, log.chat));
+        (self.logged).insert(topic.to_owned(), Logged { drawn, newest });
+        again_ms
+    }
+
+    /// What is drawn of a chat of the log now.
+    pub fn logged(&self, topic: Option<&str>) -> Option<&Composed> {
+        self.log_of(topic)?;
+        self.logged.get(topic?).map(|logged| &logged.drawn)
+    }
+
+    /// What the server says of a chat of the log, while it is of the one the chat has now.
+    pub(crate) fn line(&self, topic: Option<&str>) -> Option<&wire::ChatLine> {
+        let line = self.state.lines.get(topic?)?;
+        (self.log_of(topic)?.chat == line.log_chat).then_some(line)
+    }
+
+    /// The newest that came live and is not in the log yet, as a list says it: an open card, a
+    /// running turn's words, or a message on its way.
+    pub(super) fn newest_live(&self, topic: &str, state: AgentState) -> Option<&Message> {
+        let live = self.list(topic).iter().rev();
+        let mut live = live.filter(|message| !message.history).peekable();
+        let newest = live.peek().copied();
+        let card = live.find(|message| {
+            message.is_open_question()
+                || message.is_open_approval()
+                || message.is_terminal_approval()
+        });
+        card.or(newest.filter(|message| {
+            (message.from == Sender::Owner && message.numeric_id() == 0)
+                || (state == AgentState::Running && message.format == Format::Progress)
+        }))
+    }
+
+    /// Marks the rows read of a chat of the log: the place of the newest and the chat it is of, to
+    /// send with the newest live message's ID. None without a row here past the last one read.
+    pub fn mark_rows_read(&mut self, topic: Option<&str>) -> Option<(u64, String)> {
+        let topic = topic?;
+        self.line(Some(topic))?;
+        let newest = self.logged.get(topic).and_then(|l| l.newest.clone());
+        let line = self.state.lines.get_mut(topic)?;
+        let newest = newest.filter(|(n, chat)| *chat == line.log_chat && *n > line.read_n)?;
+        (line.read_n, line.unread) = (newest.0, 0);
+        self.changes.topics.insert(topic.to_owned());
+        Some(newest)
+    }
+
+    /// The messages a chat shows: those drawn from the log for one of its chats.
+    pub fn drawn(&self, k: &str) -> &[Message] {
+        match self.log_of(Some(k)) {
+            Some(_) => self.logged(Some(k)).map_or(&[], |drawn| &drawn.messages),
+            None => self.list(k),
+        }
+    }
+}

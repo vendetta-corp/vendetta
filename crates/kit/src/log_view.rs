@@ -33,7 +33,8 @@ pub enum LogLineKind {
     Note,
 }
 
-fn id(row: &LogRow) -> String {
+/// A row as a message's ID names it.
+pub(crate) fn id(row: &LogRow) -> String {
     format!("{}.{}", row.chat, row.key)
 }
 
@@ -58,34 +59,37 @@ pub fn file_of(blob: &str) -> Option<[&str; 3]> {
 
 /// The messages of `rows`, a chat's of `worker`, in their order, with their files.
 pub fn messages(worker: &str, rows: &[&LogRow]) -> Vec<Message> {
-    let drawn = rows.iter().filter_map(|row| {
-        let mut message = match &row.message {
-            Some(message) => message.clone(),
-            None if row.kind == "file" && !row.files.is_empty() => {
-                let (from, kind) = (wire::Sender::Agent, wire::Kind::Text);
-                let chat = Some(row.chat.clone());
-                wire::Message::new(id(row), chat, from, row.ts, kind, String::new())
-            }
-            None => return None,
-        };
-        let files = row.files.iter().map(|file| wire::BlobRef {
-            id: blob(worker, &row.chat, file),
-            mime: file.mime.clone(),
-            size: u32::try_from(file.size).unwrap_or(u32::MAX),
-            width: None,
-            height: None,
-            file_name: None,
-            duration: None,
-            duration_ms: None,
-            frame_rate: None,
-            subtitles: Vec::new(),
-        });
-        message.blobs.extend(files);
-        // All of it is from the log: none says so of itself.
-        message.history = false;
-        Some(Message::from_wire(message))
-    });
+    let drawn = rows.iter().filter_map(|row| message(worker, row));
     drawn.collect()
+}
+
+/// The message a row of a chat of `worker` draws, with its files; none for one that draws none.
+pub(crate) fn message(worker: &str, row: &LogRow) -> Option<Message> {
+    let mut message = match &row.message {
+        Some(message) => message.clone(),
+        None if row.kind == "file" && !row.files.is_empty() => {
+            let (from, kind) = (wire::Sender::Agent, wire::Kind::Text);
+            let chat = Some(row.chat.clone());
+            wire::Message::new(id(row), chat, from, row.ts, kind, String::new())
+        }
+        None => return None,
+    };
+    let files = row.files.iter().map(|file| wire::BlobRef {
+        id: blob(worker, &row.chat, file),
+        mime: file.mime.clone(),
+        size: u32::try_from(file.size).unwrap_or(u32::MAX),
+        width: None,
+        height: None,
+        file_name: None,
+        duration: None,
+        duration_ms: None,
+        frame_rate: None,
+        subtitles: Vec::new(),
+    });
+    message.blobs.extend(files);
+    // All of it is from the log: none says so of itself.
+    message.history = false;
+    Some(Message::from_wire(message))
 }
 
 /// What a chat of `worker` draws of its `rows`: its messages, their rows as `options` show them, and
@@ -153,23 +157,22 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<LogLine> {
             }
             continue;
         }
-        let name = row.name.as_deref().unwrap_or_default();
-        let (kind, lead, what) = match row.kind.as_str() {
-            _ if row.erased => (LogLineKind::Note, "Deleted", ""),
-            "tool" => {
-                if tools {
-                    calls.push(row);
-                }
-                continue;
+        if row.kind == "tool" && !row.erased {
+            if tools {
+                calls.push(row);
             }
-            "question" => (LogLineKind::Question, "Question", name),
-            "approval" => (LogLineKind::Approval, "Approval", name),
-            "notice" if name == "woken" => {
-                woken = Some(row);
-                continue;
-            }
-            "notice" => (LogLineKind::Note, noted(name), ""),
-            _ => continue,
+            continue;
+        }
+        if row.kind == "notice" && !row.erased && row.name.as_deref() == Some("woken") {
+            woken = Some(row);
+            continue;
+        }
+        let about = row.about.and_then(|key| {
+            let mut rows = rows.iter().copied();
+            rows.find(|other| other.key == key)
+        });
+        let Some((kind, lead, what)) = noted_of(row, about) else {
+            continue;
         };
         end(&mut calls, after, &mut lines);
         // Several deleted in a row say so once.
@@ -177,10 +180,54 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<LogLine> {
         if row.erased && last.is_some_and(|l| l.lead == lead && l.after.as_deref() == after) {
             continue;
         }
-        lines.push(line(row, after, kind, lead, what));
+        lines.push(line(row, after, kind, lead, &what));
     }
     end(&mut calls, after, &mut lines);
     lines
+}
+
+/// What a line for a deleted row says.
+pub(crate) const DELETED: &str = "Deleted";
+
+/// The line of a row that draws no message and is no tool call: its kind, what it says first and
+/// the rest; none for one that says nothing. `about`: the row it names.
+pub(crate) fn noted_of(
+    row: &LogRow,
+    about: Option<&LogRow>,
+) -> Option<(LogLineKind, &'static str, String)> {
+    let name = row.name.clone().unwrap_or_default();
+    Some(match row.kind.as_str() {
+        _ if row.erased => (LogLineKind::Note, DELETED, String::new()),
+        "question" => (LogLineKind::Question, "Question", name),
+        "approval" => (LogLineKind::Approval, "Approval", name),
+        "decision" => {
+            let decision = row.decision.as_ref()?;
+            let is_rule = decision.by == "rule";
+            // Most calls go by a rule: the call says it ran.
+            if decision.allowed && is_rule {
+                return None;
+            }
+            let lead = match (decision.allowed, is_rule) {
+                (true, _) => "Allowed",
+                (false, true) => "Denied by a rule",
+                (false, false) => "Denied",
+            };
+            let call = about.and_then(|call| {
+                let line = call
+                    .line
+                    .as_deref()
+                    .map(|line| line.trim_start_matches("⏺ "));
+                line.or(call.name.as_deref())
+            });
+            (
+                LogLineKind::Approval,
+                lead,
+                call.map_or(name, str::to_owned),
+            )
+        }
+        "notice" => (LogLineKind::Note, noted(&name), String::new()),
+        _ => return None,
+    })
 }
 
 fn count(calls: usize) -> String {

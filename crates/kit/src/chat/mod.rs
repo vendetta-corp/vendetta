@@ -6,6 +6,7 @@
 //! people) pass through for the app to read itself.
 
 mod events;
+mod log;
 mod messages;
 mod state;
 
@@ -17,6 +18,7 @@ pub use state::{
 };
 
 use crate::models::Delivery;
+use log::Logged;
 use serde::Deserialize;
 use serde_json::Value;
 use state::{has_null, id, seq_of, text};
@@ -31,6 +33,8 @@ pub struct Chat {
     /// Where each send taken out unconfirmed went, by client ID: one going
     /// again under its ID may still have run there.
     pub(super) unanswered: HashMap<String, Vec<String>>,
+    /// The chats drawn from the message log, by topic, as last drawn (`log.rs`).
+    logged: HashMap<String, Logged>,
 }
 
 impl Chat {
