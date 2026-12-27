@@ -42,9 +42,6 @@ test, `tier = "nightly"` for a check.
 ## Slots and builds
 
 - `tests/slot` shares the machine between checkouts and keeps checks off the desktop; its header says how.
-- `tests/worktree NAME [BASE]` makes a worktree in `vendetta-wt/` with a warm `target/debug`.
 - Compiles are shared between checkouts: our crates' by `tests/fixtures/crate_cache.py`, dependencies' by
   sccache. Test code reads `CARGO_MANIFEST_DIR` at runtime (`std::env::var_os`): `env!` builds the
   checkout's path in, and the unit is never shared.
-- Test builds carry no debug info (`.cargo/config.toml`); a user's `~/.cargo/config.toml` profile
-  overrides Cargo.toml's.
