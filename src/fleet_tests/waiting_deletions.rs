@@ -143,7 +143,7 @@ impl Pair {
         self.cut();
         self.coordinator.restore();
         b.0.linked_to(&self.coordinator.world, "b");
-        let other = agent(b, "other", "words-of-another").1;
+        let (_other, other) = agent(b, "other", "words-of-another");
         self.copied(&["words-of-another"]);
         let other = self.there(&other);
         wait(
