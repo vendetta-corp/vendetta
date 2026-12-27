@@ -1634,8 +1634,7 @@ final class AppModelTests: XCTestCase {
         MockSocket.holdsDelivery = false
         MockSocket.taken[client] = nil
         MockSocket.lost = [["client_id": .string(client), "id": .string(id), "topic": "t-running"]]
-        let first = try XCTUnwrap(MockSocket.live)
-        first.close()
+        await model.session?.reconnect()
         let accepted = await wait { self.owned(model, client).first?.delivery == .accepted }
         XCTAssertTrue(accepted)
         XCTAssertEqual(sends(client).count, 2)
@@ -3954,8 +3953,12 @@ extension AppModelTests {
             MockFleet.setDown(false)
             MockFleet.lateKeys = false
             MockFleet.keysHeld = false
+            MockFleet.resetTimers()
+            // Its workers, else a later test's app moves to one when its link drops.
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
         }
         let model = model()
+        addTeardownBlock { @MainActor in model.leave() }
         model.start()
         _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == "vm" }
         return model
@@ -5716,6 +5719,23 @@ extension AppModelTests {
         facts.read(model, topic: topic)
         let newEffort = await wait { facts.effort == "low" }
         XCTAssertTrue(newEffort)
+    }
+
+    /// The info sheet's read out as the choice changes may be from before it: another follows, never joined to that one.
+    func testAChoiceChangedDuringTheInfoSheetsReadIsReadAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        addTeardownBlock { @MainActor in MockSocket.unbound = [:] }
+        for _ in 0..<10 {
+            MockSocket.unbound = ["t-lead": 1]
+            let reader = AgentInfoReader(topic: "t-lead")
+            let first = Task(priority: .background) { await reader.read(model, asked: false) }
+            while MockSocket.unbound["t-lead"] == 1 { await Task.yield() }
+            await Task(priority: .userInitiated) { await reader.changed(model) }.value
+            await first.value
+            XCTAssertNotNil(reader.info, "the second read's")
+        }
     }
 
     /// The chat's screen reads again by itself: as the server tells of a switch, and back online
