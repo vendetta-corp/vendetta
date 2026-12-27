@@ -1,7 +1,7 @@
 ---
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -153,6 +153,9 @@ vendetta secret decide ID --allow --scope once
 vendetta secret decide ID --allow --scope project --minutes 120   # 480 by default
 vendetta secret decide ID --deny
 ```
+
+A computer also asks by itself, on a card with no time limit, to confirm
+[what agents may do](/running/configuration/) and [shared launch arguments](/running/coordinator/#shared-launch-arguments).
 
 With a [coordinator](/running/coordinator/), cards of agents on every worker show in each app, chat, and
 chooser, naming the worker, and your answer goes there. While that worker is out of reach its cards

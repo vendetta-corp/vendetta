@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_kit::ui::Page;
-use vendetta_protocol::secrets::{Scope, SecretRequest};
+use vendetta_protocol::secrets::{Actor, Scope, SecretRequest};
 
 /// A card answered here stays hidden while the page still asks for its
 /// answers, this long at most.
@@ -40,23 +40,28 @@ pub(super) fn requests_nav(count: usize) -> Nav {
 }
 
 /// Every open secret request, a card per asking agent as the overview draws
-/// it, whether or not the overview shows that agent, under what is `missing`.
+/// it, whether or not the overview shows that agent, and one for what waits in
+/// the workers' own settings, under what is `missing`.
 pub(super) fn requests_page(requests: &[SecretRequest], missing: &[String]) -> Page {
     let mut nodes = serde_json::Map::new();
     let mut keys: Vec<String> = Vec::new();
     for request in requests {
-        let vendetta_protocol::secrets::Actor::Agent(agent) = &request.requester else {
+        let Some(card) = crate::secrets_ui::card_key(request) else {
             continue;
         };
-        let key = format!("request:{}", agent.conversation_key);
+        let key = format!("request:{card}");
         if keys.contains(&key) {
             continue;
         }
+        let (title, project, provider) = match &request.requester {
+            Actor::Agent(agent) => (agent.title.clone(), &agent.project, &agent.provider),
+            _ => (Some(crate::secrets_ui::computers(request)), &None, &None),
+        };
         nodes.insert(
             key.clone(),
             json!({"kind": "agent", "agent": {
-                "title": agent.title, "project": agent.project, "provider": agent.provider,
-                "state": "running", "conversation_key": agent.conversation_key,
+                "title": title, "project": project, "provider": provider,
+                "state": "running", "conversation_key": card,
                 "updated_ms": request.at_ms}}),
         );
         keys.push(key);
@@ -83,9 +88,9 @@ pub(super) fn requests_page(requests: &[SecretRequest], missing: &[String]) -> P
     );
     nodes.insert(
         "requests".into(),
-        json!({"kind": "lane", "id": "requests", "title": "Asking for a secret",
+        json!({"kind": "lane", "id": "requests", "title": "Asking you",
             "state": "question", "tone": "ask", "count": "visible",
-            "empty": "No agent asks for a secret", "children": keys}),
+            "empty": "Nothing asks for a secret", "children": keys}),
     );
     Page {
         rev: 0,
@@ -154,7 +159,7 @@ impl Screen {
         if self
             .confirming
             .as_ref()
-            .is_some_and(|(id, _)| !listed.contains(id.as_str()))
+            .is_some_and(|(request, _)| !listed.contains(request.id.as_str()))
         {
             self.confirming = None;
         }
@@ -225,7 +230,8 @@ impl Screen {
             return;
         }
         if choice == crate::secrets_ui::Choice::Read {
-            self.confirming = Some((id.to_owned(), crate::secrets_ui::reading(&request)));
+            let reading = crate::secrets_ui::reading(&request);
+            self.confirming = Some((request, reading));
             return;
         }
         if choice == crate::secrets_ui::Choice::Allow(Scope::Always) {
