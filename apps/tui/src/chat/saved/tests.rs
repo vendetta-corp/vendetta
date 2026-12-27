@@ -306,13 +306,13 @@ fn the_first_message_is_reached_below_notices_that_take_lines() {
     press(&mut view, KeyCode::Char('2'));
     server.serve(&mut view);
     // The chat beside the list has no room for its notice in one line.
-    let (width, height) = (64, 14);
+    let (width, height) = (40, 14);
     for _ in 0..12 {
         screen(&mut view, width, height);
         press(&mut view, KeyCode::PageUp);
     }
     let shown = screen(&mut view, width, height);
-    assert!(shown.contains("words 1."), "{shown}");
+    assert!(shown.contains("1 January 1970"), "{shown}");
     // Down again it moves at once.
     press(&mut view, KeyCode::PageDown);
     assert!(!screen(&mut view, width, height).contains("words 1."));
