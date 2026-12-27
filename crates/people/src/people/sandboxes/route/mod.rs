@@ -404,7 +404,6 @@ fn by_reach(
     let named = needs_sandbox(control, args);
     match reach(name) {
         Some(Reach::Agent(names, asker)) => {
-            // A declared agent's resume is `forward::declared_guard`'s to refuse.
             if named && asker == Asker::Owner {
                 control.require_owner(name)?;
             }

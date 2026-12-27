@@ -85,6 +85,11 @@ export function findLocal(state: ChatState, clientId: string): Message | undefin
   return undefined;
 }
 
+/** The transcript entry a reply to a message names beside its ID, which is only its own server's. */
+export function replyEntry(state: ChatState, topic: string | undefined, id: string): string | undefined {
+  return engineOf(state).replyEntry(topic, id);
+}
+
 /** Whether a send in a chat a snapshot set aside, which no chat shows, still waits for Vendetta; undefined when it is in none. */
 export function asideSending(state: ChatState, clientId: string): boolean | undefined {
   return engineOf(state).asideSending(clientId);

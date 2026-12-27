@@ -21,7 +21,6 @@ pub(super) use vendetta_agents::terminals::terminal::{
 
 pub(super) use vendetta_agents::agents::handle::SharedScan;
 pub(super) use vendetta_agents::agents::listed::{MASTER, Stale};
-pub(super) use vendetta_agents::agents::prompts::quits;
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
@@ -158,6 +157,9 @@ pub(crate) struct Control {
     coordinator_link: bool,
     /// Whether the linked caller is an owner worker.
     linked_owner: bool,
+    /// The coordinator's link asks for one who is not the owner on the worker
+    /// it comes from, so nobody is the owner here: [`Self::set_for_agent`].
+    for_agent: bool,
     /// Lists only sandboxes' agents and conversations, never this host's:
     /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the terminals.
@@ -221,6 +223,7 @@ impl Control {
             without_peers: false,
             coordinator_link: false,
             linked_owner: false,
+            for_agent: false,
             sandboxes_only: false,
         }
     }
@@ -334,6 +337,12 @@ impl Control {
     pub(super) fn linked_owner(mut self, owner: bool) -> Self {
         self.linked_owner = owner;
         self
+    }
+
+    /// Holds this link's calls from now on to what an agent of this worker's
+    /// may, or to the owner's rights again.
+    pub(crate) fn set_for_agent(&mut self, for_agent: bool) {
+        self.for_agent = for_agent;
     }
 
     pub(super) fn sandbox_link(mut self, link: bool) -> Self {

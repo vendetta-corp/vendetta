@@ -858,3 +858,40 @@ fn a_send_again_after_a_dropped_link_is_answered_with_its_first_result() {
     );
     assert_ne!(next_of(&mut other, "sent")["id"], first["id"]);
 }
+
+/// Each try of a message lost in a restart has an ID of its own; a device may still name an
+/// earlier one in a reply.
+#[test]
+fn a_reply_to_an_earlier_try_of_a_lost_photo_names_the_last_one() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("✓ vendetta / tests", None).unwrap().thread;
+    let (mut socket, _, _) = pair(&fixture);
+    let photo = json!({"type":"send","client_id":"photo","topic":topic,"attachments":[
+        {"kind":"photo","mime":"image/png","data":STANDARD.encode(plugin::png(3))}]});
+    let mut tries = Vec::new();
+    for _ in 0..3 {
+        let id = sent_as(&mut socket, photo.clone());
+        assert!(!tries.contains(&id));
+        let mut state = fixture.hub.lock();
+        // As a restart leaves it: the words are gone, the ID is told as lost.
+        if tries.len() < 2 {
+            state.messages.clear();
+            state.incoming.clear();
+            assert!(state.send_lost("photo", &id, &topic));
+        }
+        tries.push(id);
+    }
+    for (index, id) in tries.iter().enumerate() {
+        let client = format!("reply-{index}");
+        let reply =
+            json!({"type":"send","client_id":client,"topic":topic,"text":"this one","reply_to":id});
+        let own = sent_as(&mut socket, reply);
+        let state = fixture.hub.lock();
+        let own = state.message(&topic, &own).unwrap();
+        assert_eq!(own.reply_to.as_ref(), tries.last());
+        let photo = &state.message(&topic, &tries[2]).unwrap().blobs[0].id;
+        let update = state.incoming.back().unwrap();
+        assert_eq!(&update.reply_photo.as_ref().unwrap().photo.id, photo);
+    }
+}

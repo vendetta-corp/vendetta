@@ -104,6 +104,18 @@ impl Chat {
             .or_else(|| self.find_aside(client_id))
     }
 
+    /// The transcript entry message `id` of a chat stands for, which every server names alike: a
+    /// reply names it too (`reply_entry`), as a live message's ID is its own server's. Only for an
+    /// agent's final reply: a notice sent with it has the same entry.
+    pub fn reply_entry(&self, topic: Option<&str>, id: &str) -> Option<&str> {
+        let message = self.find(topic, id)?;
+        if message.history || message.from != Sender::Agent || message.anchor.is_none() {
+            return None;
+        }
+        let entry = message.copy_of.as_deref();
+        entry.or_else(|| message.copies.ids().next())
+    }
+
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each
     /// chat before the rest, newest first, at most `limit`: a `hello` lists it as `known`, so the server sends only the transcript
     /// history missing here. A transcript's entry goes by its ID, `#ID`, `#ID+` where a reply is

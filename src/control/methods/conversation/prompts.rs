@@ -178,29 +178,6 @@ fn enter_stopped(
     Ok(Some(serde_json::to_value(receipt)?))
 }
 
-/// An agent quitting a declared agent would only have it resumed, and five
-/// quits read as a crash loop: only the owner stops one. The refusal, from
-/// every source but the owner's own clients, schedules included.
-pub(super) fn declared_quit(control: &Control, id: &str, text: &str) -> Result<Option<Sent>> {
-    let declared = quits(text)
-        && !match control.saved_owners {
-            Some(owners) => owners,
-            None => control.is_owner()?,
-        }
-        && control
-            .identity_keys(id)
-            .is_ok_and(|(conversation, process)| {
-                vendetta_agents::agents::bindings::is_declared(&conversation, &process)
-            });
-    Ok(declared.then(|| Sent {
-        reason: Some(SendRefusal::Other(
-            "declared: its project's vendetta.toml keeps it running; only the owner stops it"
-                .into(),
-        )),
-        ..Sent::refused(id)
-    }))
-}
-
 fn send_once(
     control: &mut Control,
     _name: &str,
@@ -219,9 +196,6 @@ fn send_once(
         args.text = vendetta_protocol::prompt_lines::written(&origin, &args.text);
     }
     message.from(&origin);
-    if let Some(quit) = declared_quit(control, &args.id, &args.text)? {
-        return Ok(serde_json::to_value(quit)?);
-    }
     let valid_text = vendetta_protocol::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
         control.typing_preflight(

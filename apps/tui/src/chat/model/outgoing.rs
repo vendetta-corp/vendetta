@@ -409,8 +409,13 @@ impl Model {
     }
 
     /// Writes a send to the server now, the one that knows its ID.
-    fn write_send(&mut self, client_id: String, frame: Value) {
+    fn write_send(&mut self, client_id: String, mut frame: Value) {
         let server = self.server();
+        if let Some(reply) = frame["reply_to"].as_str()
+            && let Some(entry) = self.chat.reply_entry(frame["topic"].as_str(), reply)
+        {
+            frame["reply_entry"] = json!(entry);
+        }
         // Kept as it first was, whatever comes after.
         self.attempts
             .entry(client_id.clone())

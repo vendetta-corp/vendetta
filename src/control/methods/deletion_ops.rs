@@ -5,10 +5,7 @@ use super::{
     discovery, ensure, history, process_identity,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::HashSet,
-    sync::{Condvar, Mutex},
-};
+use vendetta_agents::agents::deletion::{self, Deleting};
 
 /// A new handle or disappearing discovery result is not proof of process exit.
 /// Both keys must name the same provider, and the replacement must be live.
@@ -69,38 +66,6 @@ pub(super) enum Told {
     /// Deleted here, whoever asked, over the coordinator's link too: this
     /// worker tells it.
     NotYet,
-}
-
-vendetta_instance::instance_local! {
-    /// The conversations being deleted here.
-    static DELETING: (Mutex<HashSet<String>>, Condvar) = (Mutex::default(), Condvar::new());
-}
-
-/// A conversation's turn to be deleted, until dropped.
-pub(super) struct Deleting(String);
-
-impl Deleting {
-    /// Its turn, once no other deletion of it goes on here: a second Delete, or
-    /// the coordinator's of its chats. What there is to delete is read only after.
-    pub(super) fn begin(conversation: &str) -> Self {
-        let (going, ended) = &*DELETING;
-        let mut going = going.lock().unwrap_or_else(|poison| poison.into_inner());
-        while !going.insert(conversation.to_owned()) {
-            going = ended
-                .wait(going)
-                .unwrap_or_else(|poison| poison.into_inner());
-        }
-        Self(conversation.to_owned())
-    }
-}
-
-impl Drop for Deleting {
-    fn drop(&mut self) {
-        let (going, ended) = &*DELETING;
-        let mut going = going.lock().unwrap_or_else(|poison| poison.into_inner());
-        going.remove(&self.0);
-        ended.notify_all();
-    }
 }
 
 const KEPT: &str = "It is kept; stop keeping it first";
@@ -240,13 +205,26 @@ impl Control {
             None if teams.is_manager(key)
                 || !teams.managers_of(key).is_empty()
                 || !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
-                || !history::recorded_of(&[key]).is_empty() =>
+                || history::is_recorded(key) =>
             {
                 key.to_owned()
             }
             None => match vendetta_agents::agents::message_log::keeps(key) {
                 Ok(true) => key.to_owned(),
-                Ok(false) => bail!("unknown_agent: Unknown agent {key}"),
+                Ok(false) => {
+                    // Another Delete may have taken all there was of it.
+                    let _turn = Deleting::begin(key)?;
+                    ensure!(deletion::gone(key)?, "unknown_agent: Unknown agent {key}");
+                    // A copy of the message log may have it still, when this one was lost
+                    // before the deletion was copied: it is noted and told again.
+                    deletion::forgotten(key, Vec::new(), false)?;
+                    return Ok(vendetta_protocol::rpc::teams::AgentDeleted {
+                        agent: key.to_owned(),
+                        deleted: true,
+                        topics: Some(0),
+                        ..Default::default()
+                    });
+                }
                 Err(error) => return Err(error.context("Whether it has a chat here can't be told")),
             },
         };
@@ -349,14 +327,15 @@ impl Control {
         settled: bool,
         unless_kept: bool,
     ) -> Result<std::result::Result<(usize, Option<String>), &'static str>> {
-        let _turn = Deleting::begin(conversation);
+        let _turn = Deleting::begin(conversation)?;
         let mut continues = None;
         for agent in running {
-            // Another Delete may have stopped it meanwhile.
-            if let Some((_, _, pid, start)) =
-                agent["process_key"].as_str().and_then(process_identity)
-                && history::process_exited(pid, start)
-            {
+            // Another Delete or a Stop may end it meanwhile, before this one's stop or during it.
+            let ended = || {
+                let process = agent["process_key"].as_str().and_then(process_identity);
+                process.is_some_and(|(_, _, pid, start)| history::process_exited(pid, start))
+            };
+            if ended() {
                 continue;
             }
             let state = agent["state"].as_str();
@@ -369,10 +348,13 @@ impl Control {
             }
             let id = agent["id"].as_str().context("Invalid agent listing")?;
             let mut closed = self.close_agent(id, true)?;
-            if !closed.terminated && stuck {
+            if !closed.terminated && stuck && !ended() {
                 closed = self.close_agent(id, false)?;
             }
             continues = continues.or(closed.continues.take());
+            if ended() {
+                continue;
+            }
             if closed.stopping {
                 return Ok(Err(
                     "It did not exit after Stop; force stop it, then delete it",
@@ -480,7 +462,7 @@ impl Control {
         told: Told,
         unless_kept: bool,
     ) -> Result<Option<usize>> {
-        let _turn = Deleting::begin(conversation);
+        let _turn = Deleting::begin(conversation)?;
         self.orphaned_chats(conversation, told, unless_kept)
     }
 
