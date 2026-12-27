@@ -599,10 +599,15 @@ export interface Message {
 	 * The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
 	 * by words. A running turn has one for each of `responses`, `""` where there is none; that is
 	 * the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
-	 * message of a final reply names the reply's one row. Empty where the chat has no `log`, and
-	 * on what never becomes a row, as a notice.
+	 * message of a final reply names the reply's one row, and an owner's message its own from before
+	 * the agent gets it. Empty on what never becomes a row, as a notice.
 	 */
 	sources?: string[];
+	/**
+	 * When each of `sources` was said, as the row will have it in `ts`: by the clock of the
+	 * computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
+	 */
+	said?: number[];
 	/**
 	 * The code changes a running turn's tool calls make, live and in
 	 * memory only: each `key` is the one the tool line of a `responses`
@@ -759,8 +764,10 @@ export interface ProgressDelta {
 	responses: string[];
 	/** The content keys of `responses`, one each. */
 	same: string[];
-	/** The `sources` of `responses`, one each; empty where the chat has no `log`. */
+	/** The `sources` of `responses`, one each; empty where none has one. */
 	sources?: string[];
+	/** The `said` of `responses`, one each, as `sources`. */
+	said?: number[];
 	/** Every response that is thinking, by index, ascending. */
 	thinking?: number[];
 	/** The message's web links and references after the change, in full. */
@@ -2356,8 +2363,8 @@ export interface LogRow {
 	/**
 	 * What the harness's record of it is called, the same however often it is read: a tool call's
 	 * key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
-	 * ID only compared with a live message's `sources`. Absent on what no record says, as a
-	 * message still waiting.
+	 * ID only compared with a live message's `sources`. A message given to the agent has its own
+	 * from the start, also while it waits. Absent on what neither says.
 	 */
 	source?: string;
 	/**
@@ -2370,7 +2377,7 @@ export interface LogRow {
 	why?: string;
 	/** The key of the row it replies to or answers, or whose call it decides. */
 	about?: number;
-	/** The ID its device gave a message. */
+	/** What the log calls a message it was given: no device's `client_id`. */
 	request?: string;
 	ts: number;
 	/** What it said was deleted. */
@@ -2379,6 +2386,11 @@ export interface LogRow {
 	message?: Message;
 	/** The tool's name, or what a notice says. */
 	name?: string;
+	/**
+	 * A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+	 * key, which is the row's `source`. Absent where only the tool's name is known.
+	 */
+	line?: string;
 	/** How a tool call ended; absent while it runs. */
 	failed?: boolean;
 	/** Of a `decision`: how a permission dialog ended; `ts` says when. */

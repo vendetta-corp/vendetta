@@ -24,6 +24,7 @@ fn delta(seq: u64, before: &Message, after: &Message, from: usize) -> Value {
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
         sources: Vec::new(),
+        said: Vec::new(),
         thinking: after.thinking.clone(),
         links: after.links.clone(),
         refs: after.refs.clone(),

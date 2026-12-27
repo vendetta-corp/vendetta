@@ -94,8 +94,8 @@ pub struct LogRow {
     pub rev: Rev,
     /// What the harness's record of it is called, the same however often it is read: a tool call's
     /// key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
-    /// ID only compared with a live message's `sources`. Absent on what no record says, as a
-    /// message still waiting.
+    /// ID only compared with a live message's `sources`. A message given to the agent has its own
+    /// from the start, also while it waits. Absent on what neither says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// `message`, `reply`, `thinking`, `tool`, `question`, `approval` (a plan), `answer`, `file`,
@@ -109,7 +109,7 @@ pub struct LogRow {
     /// The key of the row it replies to or answers, or whose call it decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<Rev>,
-    /// The ID its device gave a message.
+    /// What the log calls a message it was given: no device's `client_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     pub ts: Millis,
@@ -122,6 +122,10 @@ pub struct LogRow {
     /// The tool's name, or what a notice says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+    /// key, which is the row's `source`. Absent where only the tool's name is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
     /// How a tool call ended; absent while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<bool>,

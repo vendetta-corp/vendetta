@@ -27,10 +27,14 @@ pub struct Message {
     /// The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
     /// by words. A running turn has one for each of `responses`, `""` where there is none; that is
     /// the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
-    /// message of a final reply names the reply's one row. Empty where the chat has no `log`, and
-    /// on what never becomes a row, as a notice.
+    /// message of a final reply names the reply's one row, and an owner's message its own from before
+    /// the agent gets it. Empty on what never becomes a row, as a notice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// When each of `sources` was said, as the row will have it in `ts`: by the clock of the
+    /// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Millis>,
     /// The code changes a running turn's tool calls make, live and in
     /// memory only: each `key` is the one the tool line of a `responses`
     /// entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -231,9 +235,12 @@ pub struct ProgressDelta {
     pub responses: Vec<String>,
     /// The content keys of `responses`, one each.
     pub same: Vec<String>,
-    /// The `sources` of `responses`, one each; empty where the chat has no `log`.
+    /// The `sources` of `responses`, one each; empty where none has one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
+    /// The `said` of `responses`, one each, as `sources`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Millis>,
     /// Every response that is thinking, by index, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<u32>,
@@ -451,6 +458,7 @@ impl Message {
             responses: Vec::new(),
             thinking: Vec::new(),
             sources: Vec::new(),
+            said: Vec::new(),
             edits: Vec::new(),
             edits_link: None,
             progress: None,

@@ -1042,9 +1042,12 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
 	/// by words. A running turn has one for each of `responses`, `""` where there is none; that is
 	/// the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
-	/// message of a final reply names the reply's one row. Empty where the chat has no `log`, and
-	/// on what never becomes a row, as a notice.
+	/// message of a final reply names the reply's one row, and an owner's message its own from before
+	/// the agent gets it. Empty on what never becomes a row, as a notice.
 	public let sources: [String]?
+	/// When each of `sources` was said, as the row will have it in `ts`: by the clock of the
+	/// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
+	public let said: [Int64]?
 	/// The code changes a running turn's tool calls make, live and in
 	/// memory only: each `key` is the one the tool line of a `responses`
 	/// entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -1146,7 +1149,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1158,6 +1161,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.responses = responses
 		self.thinking = thinking
 		self.sources = sources
+		self.said = said
 		self.edits = edits
 		self.edits_link = edits_link
 		self.progress = progress
@@ -1217,8 +1221,10 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	public let responses: [String]
 	/// The content keys of `responses`, one each.
 	public let same: [String]
-	/// The `sources` of `responses`, one each; empty where the chat has no `log`.
+	/// The `sources` of `responses`, one each; empty where none has one.
 	public let sources: [String]?
+	/// The `said` of `responses`, one each, as `sources`.
+	public let said: [Int64]?
 	/// Every response that is thinking, by index, ascending.
 	public let thinking: [UInt32]?
 	/// The message's web links and references after the change, in full.
@@ -1230,7 +1236,7 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	public let edits_link: String?
 	public let edited: Int64
 
-	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], sources: [String]?, thinking: [UInt32]?, links: [String]?, refs: [WireRef]?, edits: [WireLiveEdit]?, edits_link: String?, edited: Int64) {
+	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], sources: [String]?, said: [Int64]?, thinking: [UInt32]?, links: [String]?, refs: [WireRef]?, edits: [WireLiveEdit]?, edits_link: String?, edited: Int64) {
 		self.topic = topic
 		self.id = id
 		self.base = base
@@ -1239,6 +1245,7 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 		self.responses = responses
 		self.same = same
 		self.sources = sources
+		self.said = said
 		self.thinking = thinking
 		self.links = links
 		self.refs = refs
@@ -3562,8 +3569,8 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 	public let rev: UInt64
 	/// What the harness's record of it is called, the same however often it is read: a tool call's
 	/// key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
-	/// ID only compared with a live message's `sources`. Absent on what no record says, as a
-	/// message still waiting.
+	/// ID only compared with a live message's `sources`. A message given to the agent has its own
+	/// from the start, also while it waits. Absent on what neither says.
 	public let source: String?
 	/// `message`, `reply`, `thinking`, `tool`, `question`, `approval` (a plan), `answer`, `file`,
 	/// `decision`, `notice` or `place`.
@@ -3573,7 +3580,7 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 	public let why: String?
 	/// The key of the row it replies to or answers, or whose call it decides.
 	public let about: UInt64?
-	/// The ID its device gave a message.
+	/// What the log calls a message it was given: no device's `client_id`.
 	public let request: String?
 	public let ts: Int64
 	/// What it said was deleted.
@@ -3582,13 +3589,16 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 	public let message: WireMessage?
 	/// The tool's name, or what a notice says.
 	public let name: String?
+	/// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+	/// key, which is the row's `source`. Absent where only the tool's name is known.
+	public let line: String?
 	/// How a tool call ended; absent while it runs.
 	public let failed: Bool?
 	/// Of a `decision`: how a permission dialog ended; `ts` says when.
 	public let decision: WireLogDecision?
 	public let files: [WireLogFile]?
 
-	public init(chat: String, key: UInt64, n: UInt64?, rev: UInt64, source: String?, kind: String, state: String?, why: String?, about: UInt64?, request: String?, ts: Int64, erased: Bool?, message: WireMessage?, name: String?, failed: Bool?, decision: WireLogDecision?, files: [WireLogFile]?) {
+	public init(chat: String, key: UInt64, n: UInt64?, rev: UInt64, source: String?, kind: String, state: String?, why: String?, about: UInt64?, request: String?, ts: Int64, erased: Bool?, message: WireMessage?, name: String?, line: String?, failed: Bool?, decision: WireLogDecision?, files: [WireLogFile]?) {
 		self.chat = chat
 		self.key = key
 		self.n = n
@@ -3603,6 +3613,7 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 		self.erased = erased
 		self.message = message
 		self.name = name
+		self.line = line
 		self.failed = failed
 		self.decision = decision
 		self.files = files

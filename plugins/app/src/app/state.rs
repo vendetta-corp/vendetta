@@ -121,6 +121,7 @@ pub(super) fn progress_delta(
         message.same.clear();
         message.thinking.clear();
         message.sources.clear();
+        message.said.clear();
         message.links.clear();
         message.refs.clear();
         message.edits.clear();
@@ -175,6 +176,7 @@ pub(super) fn progress_delta(
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
         sources: after.sources.get(from..).unwrap_or_default().to_vec(),
+        said: after.said.get(from..).unwrap_or_default().to_vec(),
         thinking: after.thinking.clone(),
         links: after.links.clone(),
         refs: after.refs.clone(),

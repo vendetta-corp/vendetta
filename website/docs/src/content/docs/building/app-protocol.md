@@ -1522,21 +1522,42 @@ The server sends none of this yet. A chat whose topic has `log` `{worker, chat}`
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above.
 
+- **What is said.** A row has a `source`, which never changes. A live message names in `sources` the
+  rows it becomes: one for each of `responses` (`""` for none), one for a final reply or an owner's
+  message. Several may name one row, as the parts of a long reply or an album do. A piece goes when a
+  row with that `source` is held, never by its words.
+- **A response is several rows:** its text, by `sources`, and each tool line, whose row has the line's
+  [key](#tool-details) as its `source`. Each part goes as its own row comes, and `n` alone orders them.
+  A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
+  `tool_detail` takes the `source`.
+- **The owner's message** names its row before the agent gets it, so the two never both show. Its
+  row stands with `state` `waiting` until it is read. A slash command names none.
+- **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
+  that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, blobs and a
+  voice note's recording. "Interrupted" is a row, the notice `interrupted`: with that row held, the
+  flag on a live message draws nothing.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
-  `history` messages are never drawn, nor one with `sources` said before the oldest row held: its row
-  is further up. Nothing is drawn before the chat's newest page is read, but open cards.
-- **What is said.** A row has a `source`. A live message names in `sources` the rows it becomes: one
-  for each of `responses` (`""` for none), one for a final reply. A piece goes when a row with that
-  `source` is held, never by its words. A tool line's row has the line's [key](#tool-details) as
-  its `source`; `tool_detail` takes it from a row too.
-- **The owner's message** goes when a row's `request` is its `client_id`.
-- **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks. It
-  stands after that call's row, or last while there is none, and always shows while open. Closed, it goes
-  once the row has `failed` (a question, a plan) or a `decision` row has that `call`.
+  `history` messages are never drawn: they have rows. What was sent live by a server that named no
+  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards.
+- **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
+  the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
+  are by the clock of the chat's own computer. A message's `ts` is by the server's, and is never
+  compared with a row's to leave anything out. A `said` of 0 is not known, and leaves nothing out.
+- **A row that never comes**, as of a record the harness dropped. Rows come in the order of the
+  records: a piece or tool line is passed once a row with an `n` is held of one after it. With nothing
+  after it, it is passed once the chat has not been running for a minute by the client's own clock,
+  with its rows read to the newest. Passed, a running turn's text or line goes. A final reply or the
+  owner's message stays where it was, marked "Not in the message log". A row that comes after all
+  takes its place.
+- **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
+  the harness tells it. It stands after that call's row, or last while there is none, as for a
+  subagent's, and always shows while open. Closed, it goes once the row has `failed` (a question, a
+  plan) or a `decision` row has that `call`; until then it stays.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call, allowed, by}`, `by` `owner` or `rule`. What the call was given is on its own row.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
-  last row not said later.
+  last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
+  some rows off, no more.
 - **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n}`,
   whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
   words and open cards come live for every chat, and show in place of `preview`.
