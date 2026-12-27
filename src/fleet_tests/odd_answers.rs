@@ -320,15 +320,9 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
             let odd = odd.clone();
             Box::new(move |method| Some(odd[method][round].1.clone()))
         };
+        lab_link.tells();
         // Its events say its answers changed.
         a.0.run(|| crate::worker::fleet::forget_kept(None));
-        let heard = || a.0.run(|| crate::worker::fleet_agents::heard(&lab.id));
-        let before = heard();
-        lab_link.tells(true);
-        wait(
-            || format!("its list {round} is not heard"),
-            || (heard() != before).then_some(()),
-        );
         let read = all(&calls);
         a.0.run(crate::worker::fleet::take_notes);
         no_panic(&format!("answers {round}"));

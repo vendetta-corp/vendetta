@@ -130,8 +130,6 @@ pub struct Coordinator {
     pub credentials: super::credentials::Credentials,
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
-    /// Each linked worker's live agents, told the others as they change.
-    pub(super) agents: super::agents::Agents,
     pub master: super::master::Master,
     /// The coordinator's plugins: their connections are relayed (`plugins.rs`).
     pub supervision: vendetta_plugins::Supervision,
@@ -238,7 +236,6 @@ pub fn serve() -> Result<()> {
     )?);
     let coordinator = Arc::new(Coordinator {
         router: super::route::Router::new(registry.clone()),
-        agents: super::agents::Agents::new(registry.clone()),
         registry,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,

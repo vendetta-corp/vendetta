@@ -10,7 +10,7 @@
 //! worker wrote them, keys wrapped.
 
 use super::{
-    link::{Lease, Link, Unsent},
+    link::{Lease, Link, Unsent, agents::Told},
     policy,
     registry::Registry,
     shared::Stores,
@@ -32,8 +32,9 @@ use vendetta_protocol::{
 };
 use vendetta_protocol_rt::deadline;
 
-/// The listings a worker may ask the fleet's of; live agents it is told (`agents.rs`).
+/// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
+    "list_agents",
     "list_history",
     "list_sandboxes",
     "overview",
@@ -105,6 +106,7 @@ pub struct Router {
     /// Names a worker that is not linked, for a refusal.
     registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
+    agents: super::agents::Agents,
     /// When each contained worker told each manager last: `(worker, manager)`.
     updates: Mutex<HashMap<(String, String), VecDeque<Instant>>>,
 }
@@ -119,13 +121,15 @@ impl Router {
         Self {
             registry,
             sessions: Mutex::default(),
+            agents: Default::default(),
             updates: Mutex::default(),
         }
     }
 
-    /// Worker `id`'s newest link. One it replaces ends at once, with every
+    /// Worker `id`'s newest link, which speaks `protocol`. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+    pub fn add(&self, id: &str, name: &str, link: Arc<Link>, protocol: u32) {
+        self.agents.linked(id, &link, protocol);
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -143,6 +147,7 @@ impl Router {
 
     /// Drops `link` as worker `id`'s, unless a newer one replaced it.
     pub fn remove(&self, id: &str, link: &Arc<Link>) {
+        self.agents.left(id, link);
         let mut sessions = self.sessions.lock().unwrap();
         if sessions
             .get(id)
@@ -182,6 +187,13 @@ impl Router {
         others
     }
 
+    /// Worker `id` told its list of agents, or what changed in it.
+    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: Told) {
+        if self.agents.told(id, name, link, told) {
+            self.event(id, Event::Agents);
+        }
+    }
+
     /// Worker `from`'s event, told to the others `policy::event` names: a
     /// transcript's key wrapped as `from`'s.
     pub fn event(&self, from: &str, event: Event) {
@@ -190,8 +202,6 @@ impl Router {
                 Some(process_key) => Event::Transcript { process_key },
                 None => return,
             },
-            // Told as the entries that changed (`agents.rs`).
-            Event::Agents => return,
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
             // Its open requests are the others' to show, and nothing else of its secrets.
@@ -261,10 +271,17 @@ impl Router {
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
                     vendetta_instance::scoped(scope, move || -> Value {
-                        let answer = deadline::by(Instant::now() + within, || {
-                            link.lease_for_caller(owner_caller)?
-                                .call(method, args, LISTING_TIME)
-                        });
+                        let answer = match method.as_str() {
+                            // Told as they change, so never asked for.
+                            "list_agents" => self.agents.listed(id),
+                            _ => deadline::by(Instant::now() + within, || {
+                                link.lease_for_caller(owner_caller)?.call(
+                                    method,
+                                    args,
+                                    LISTING_TIME,
+                                )
+                            }),
+                        };
                         match answer {
                             Ok(result) => {
                                 let owners = self.registry.is_owner_worker(id);
@@ -688,7 +705,7 @@ mod tests {
         expected["files"][1]["pending"][0]["agent"]["conversation_key"] = json!(own);
         assert_eq!(wrapped(true, "project_files"), expected);
         // Any other listing names a worker's own alone.
-        let other = &wrapped(true, "list_history")["files"][1]["agents"];
+        let other = &wrapped(true, "list_agents")["files"][1]["agents"];
         assert!(other[1]["conversation_key"].is_null());
         // A made host runs no project file.
         assert_eq!(wrapped(false, "project_files"), json!({"files": []}));

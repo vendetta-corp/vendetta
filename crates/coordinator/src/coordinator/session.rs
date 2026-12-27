@@ -159,12 +159,14 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.router.add(id, name, link.clone());
+        coordinator
+            .router
+            .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
-        coordinator.agents.linked(id, name, &link, peer_protocol);
-        // Every other worker rereads: what this one lists joined the fleet, and
+        // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
+            Event::Agents,
             Event::History,
             Event::Sandboxes,
             Event::ProjectFiles,
@@ -325,10 +327,14 @@ impl Connection for Session {
         }
         coordinator.pipe_ready.notify_all();
         coordinator.router.remove(&id, &link);
-        coordinator.agents.left(&id, &link);
         coordinator.proxy_targets.changed();
-        // And again: its history and project files left the fleet.
-        for event in [Event::History, Event::Sandboxes, Event::ProjectFiles] {
+        // And again: its agents and project files left the fleet.
+        for event in [
+            Event::Agents,
+            Event::History,
+            Event::Sandboxes,
+            Event::ProjectFiles,
+        ] {
             coordinator.router.event(&id, event);
         }
         {
@@ -366,8 +372,7 @@ impl At {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
             }
-            Own::Agents(told) => coordinator.agents.told(id, link, told),
-            Own::AgentsAgain { worker } => coordinator.agents.again(id, worker.as_deref()),
+            Own::Agents(told) => coordinator.router.told(id, name, link, told),
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {

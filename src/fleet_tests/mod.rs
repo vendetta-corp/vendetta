@@ -6,6 +6,7 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod agents;
 mod app_delete;
 mod app_relay;
 mod cards;
@@ -47,7 +48,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -625,11 +626,17 @@ impl StandIn {
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (wake, woken) = std::sync::mpsc::sync_channel(8);
+        let looked = Arc::new(AtomicUsize::new(0));
         if telling {
-            let link = link.clone();
+            let (link, looked) = (link.clone(), looked.clone());
             vendetta_instance::Builder::new()
                 .name("stand-in agents".into())
-                .spawn(move || tell(&link, &woken, &mut || lists("list_agents", json!({}))))
+                .spawn(move || {
+                    tell(&link, &woken, &mut || {
+                        looked.fetch_add(1, Ordering::SeqCst);
+                        lists("list_agents", json!({}))
+                    })
+                })
                 .unwrap();
         }
         {
@@ -646,7 +653,7 @@ impl StandIn {
                         &link,
                         &lines,
                         |own| {
-                            if matches!(own, Own::AgentsAgain { .. }) {
+                            if matches!(own, Own::AgentsAgain {}) {
                                 let _ = wake.try_send(Wake::Whole);
                             }
                             heard.0.lock().unwrap().push(own);
@@ -667,6 +674,7 @@ impl StandIn {
             stop,
             calls,
             wake,
+            looked,
             instance: self.instance.clone(),
         };
         // Welcomed before the coordinator routes to it: answered, it does.
@@ -685,13 +693,27 @@ pub(crate) struct Linked {
     stop: Arc<AtomicBool>,
     calls: Arc<vendetta_base::link::Calls>,
     wake: std::sync::mpsc::SyncSender<Wake>,
+    /// How often its agents were looked at to tell them.
+    looked: Arc<AtomicUsize>,
 }
 
 impl Linked {
-    /// Its agents changed: it tells them anew, whole when `whole`.
-    pub(crate) fn tells(&self, whole: bool) {
-        let wake = if whole { Wake::Whole } else { Wake::Look };
-        let _ = self.wake.try_send(wake);
+    /// Its agents changed: it tells them, and the coordinator has heard it.
+    pub(crate) fn tells(&self) {
+        // The first look's line is sent once the second begins.
+        for _ in 0..2 {
+            let before = self.looked.load(Ordering::SeqCst);
+            let _ = self.wake.try_send(Wake::Look);
+            wait(
+                || "its agents are not looked at".into(),
+                || (self.looked.load(Ordering::SeqCst) != before).then_some(()),
+            );
+        }
+        // Answered after the lines before it.
+        let _ = self.call(
+            "fleet_list",
+            json!({"method": "list_sandboxes", "params": {}}),
+        );
     }
 
     /// A call on a channel of its own, as a worker's lease calls are.

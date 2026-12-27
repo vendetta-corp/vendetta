@@ -1,194 +1,102 @@
-//! Each linked worker's live agents, as it tells them ([`link::agents`]),
-//! passed on to the owner's other workers, their keys wrapped as its. A line
-//! goes on with the number it came with, so a worker that links gets each
-//! list whole and then the same lines as the rest. Everything is sent under
-//! one lock, in one order for all; sending only queues.
+//! Each linked worker's live agents, as it tells them ([`link::agents`]): a
+//! worker that asks for the fleet's is answered from here, and hears of a
+//! change only when a list did change.
 
 use super::{
     Line, Own,
     link::{
         Link,
-        agents::{self, Copy, Lister, PROTOCOL, Told, Took},
+        agents::{Copy, PROTOCOL, Told, Took},
     },
-    registry::Registry,
-    route::WRAPPING,
 };
-use serde_json::Value;
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::HashMap,
     sync::{Arc, Mutex},
 };
 
-/// Why a worker of another build has no list here.
-const OLD: &str = "It needs the update: it runs another build than the coordinator";
-const TOO_MUCH: &str = "It lists more agents than the coordinator keeps";
-
 struct Linked {
-    name: String,
     link: Arc<Link>,
     list: Copy,
-    /// Why it has no list; it is told none either when it is [`OLD`].
+    /// Why it has no list.
     why: Option<&'static str>,
     /// Asking it for its whole list again was logged on this link.
     logged: bool,
 }
 
-pub(super) struct Agents {
-    registry: Arc<Registry>,
-    linked: Mutex<BTreeMap<String, Linked>>,
-}
+/// By worker id.
+#[derive(Default)]
+pub(super) struct Agents(Mutex<HashMap<String, Linked>>);
 
 impl Agents {
-    pub(super) fn new(registry: Arc<Registry>) -> Self {
-        Self {
-            registry,
-            linked: Mutex::default(),
-        }
-    }
-
-    /// Whether worker `id` hears of others' agents: not one on a host another
-    /// made, nor one that does not know these lines.
-    fn hears(&self, id: &str, worker: &Linked) -> bool {
-        worker.why != Some(OLD) && self.registry.is_owner_worker(id)
-    }
-
-    /// Worker `id` linked: it is told every other's list, and they of it.
-    pub(super) fn linked(&self, id: &str, name: &str, link: &Arc<Link>, protocol: u32) {
-        let mut linked = self.linked.lock().unwrap();
+    /// Worker `id` linked, speaking `protocol`: its list comes.
+    pub(super) fn linked(&self, id: &str, link: &Arc<Link>, protocol: u32) {
+        let old = "it needs the update: its Vendetta is older than the coordinator's";
         let worker = Linked {
-            name: name.to_owned(),
             link: link.clone(),
             list: Copy::default(),
-            why: (protocol < PROTOCOL).then_some(OLD),
+            why: (protocol < PROTOCOL).then_some(old),
             logged: false,
         };
-        let hears = self.hears(id, &worker);
-        let old = worker.why.is_some();
-        linked.insert(id.to_owned(), worker);
-        self.from(&linked);
-        if hears {
-            for (other, worker) in linked.iter().filter(|(other, _)| *other != id) {
-                if let Some(whole) = worker.list.whole() {
-                    send(link, wrapped(other, whole));
-                }
-            }
-        } else if !old {
-            // One on a host another made is told that no other is there.
-            send(link, Own::AgentsFrom { workers: vec![] });
-        }
+        self.0.lock().unwrap().insert(id.to_owned(), worker);
     }
 
     /// Worker `id`'s `link` ended, unless a newer one replaced it.
     pub(super) fn left(&self, id: &str, link: &Arc<Link>) {
-        let mut linked = self.linked.lock().unwrap();
-        if linked
-            .get(id)
-            .is_some_and(|worker| Arc::ptr_eq(&worker.link, link))
-        {
+        let mut linked = self.0.lock().unwrap();
+        if (linked.get(id)).is_some_and(|worker| Arc::ptr_eq(&worker.link, link)) {
             linked.remove(id);
-            self.from(&linked);
         }
     }
 
-    /// Tells each worker which others are linked.
-    fn from(&self, linked: &BTreeMap<String, Linked>) {
-        for (id, worker) in linked {
-            if !self.hears(id, worker) {
-                continue;
-            }
-            let others = linked.iter().filter(|(other, _)| *other != id);
-            let workers = others
-                .map(|(id, worker)| Lister {
-                    id: id.clone(),
-                    name: worker.name.clone(),
-                    why: worker.why.map(str::to_owned),
-                })
-                .collect();
-            send(&worker.link, Own::AgentsFrom { workers });
-        }
-    }
-
-    /// Worker `id` told its list, or what changed in it.
-    pub(super) fn told(&self, id: &str, link: &Arc<Link>, told: Told) {
-        let mut linked = self.linked.lock().unwrap();
-        let Some(worker) = linked
-            .get_mut(id)
-            .filter(|worker| Arc::ptr_eq(&worker.link, link) && worker.why != Some(OLD))
-        else {
-            return;
+    /// Worker `id` told its list, or what changed in it: whether it is another
+    /// now.
+    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: Told) -> bool {
+        let mut linked = self.0.lock().unwrap();
+        let worker = linked.get_mut(id);
+        let Some(worker) = worker.filter(|worker| Arc::ptr_eq(&worker.link, link)) else {
+            return false;
         };
-        match worker.list.take(&told) {
-            Took::Changed | Took::Same => {}
-            Took::Waiting => return,
+        match worker.list.take(told) {
+            Took::Changed => worker.why = None,
+            Took::Same | Took::Waiting => return false,
             Took::Again(why) => {
                 if !std::mem::replace(&mut worker.logged, true) {
-                    eprintln!(
-                        "Coordinator: {}'s agent list is asked for again: {why}",
-                        worker.name
-                    );
+                    eprintln!("Coordinator: {name}'s agent list is asked for again: {why}");
                 }
-                send(link, Own::AgentsAgain { worker: None });
-                return;
+                // A link that stopped reading ends by itself.
+                let _ = link.send(&Line::Other(Own::AgentsAgain {}));
+                return false;
             }
             Took::TooMuch => {
-                if worker.why.replace(TOO_MUCH).is_none() {
-                    eprintln!("Coordinator: {}: {TOO_MUCH}", worker.name);
-                    self.from(&linked);
+                let why = "it lists more agents than the coordinator keeps";
+                if worker.why.replace(why).is_some() {
+                    return false;
                 }
-                return;
+                eprintln!("Coordinator: {name}: {why}");
             }
         }
-        // Short enough again.
-        if worker.why.take().is_some() {
-            self.from(&linked);
-        }
-        let mut own = wrapped(id, told);
-        if let Own::Agents(told) = &mut own
-            && told.sum.is_some()
-        {
-            // The others keep it wrapped, which sums to something else.
-            told.sum = linked[id].list.whole().map(|mut whole| {
-                wrap(id, &mut whole);
-                agents::sum(whole.changed.iter().map(|(number, entry)| (number, entry)))
-            });
-        }
-        for (other, worker) in &*linked {
-            if other != id && self.hears(other, worker) {
-                send(&worker.link, own.clone());
-            }
-        }
+        true
     }
 
-    /// Worker `id` asks for `worker`'s whole list again.
-    pub(super) fn again(&self, id: &str, worker: Option<&str>) {
-        let linked = self.linked.lock().unwrap();
-        let of = worker.and_then(|worker| Some((worker, linked.get(worker)?.list.whole()?)));
-        if let (Some(asking), Some((worker, whole))) = (linked.get(id), of)
-            && self.hears(id, asking)
-        {
-            send(&asking.link, wrapped(worker, whole));
+    /// Worker `id`'s agents, as its `list_agents` answers them, but for their
+    /// `id`s: a handle is its own connection's.
+    pub(super) fn listed(&self, id: &str) -> Result<Value> {
+        let linked = self.0.lock().unwrap();
+        let worker = linked.get(id).context("it is not linked now")?;
+        if let Some(why) = worker.why {
+            bail!("{why}");
         }
+        let entries = worker.list.entries();
+        let entries = entries.context("it has not listed its agents yet")?;
+        let agents: Vec<Value> = entries
+            .map(|entry| {
+                let mut entry = entry.clone();
+                entry.insert("id".into(), json!(""));
+                Value::Object(entry)
+            })
+            .collect();
+        Ok(json!({"agents": agents}))
     }
-}
-
-/// `told` as the others read it: worker `id`'s, its keys wrapped.
-fn wrapped(id: &str, mut told: Told) -> Own {
-    wrap(id, &mut told);
-    told.worker = Some(id.to_owned());
-    Own::Agents(told)
-}
-
-fn wrap(id: &str, told: &mut Told) {
-    for (_, entry) in &mut told.changed {
-        let mut whole = Value::Object(std::mem::take(entry));
-        WRAPPING.wrap_answer(id, "list_agents", &mut whole);
-        if let Value::Object(whole) = whole {
-            *entry = whole;
-        }
-    }
-}
-
-/// A link that stopped reading ends by itself, and its worker links again.
-fn send(link: &Arc<Link>, own: Own) {
-    let _ = link.send(&Line::Other(own));
 }

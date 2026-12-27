@@ -785,7 +785,7 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
     // `lab` starts the agent `a` asks for, and adds two.
     let (asked, start) = std::sync::mpsc::channel::<std::sync::mpsc::Sender<()>>();
     let asked = Mutex::new(asked);
-    let link = lab.link(
+    let link = lab.link_telling(
         &coordinator,
         Arc::new(move |_, _| {
             let (done, wait) = std::sync::mpsc::channel();
@@ -793,6 +793,7 @@ fn a_started_agent_is_the_only_one_its_contained_worker_adds_to_the_team() {
             wait.recv_timeout(WAIT)?;
             Ok(json!({}))
         }),
+        false,
     );
     put(&coordinator, &link_a, &lead, &key(&a.id, "member"));
     assert!(!adds(&link, &coordinator, "before"));
@@ -1159,13 +1160,17 @@ fn a_contained_worker_asks_none_of_the_tables_methods_of_another() {
     let coordinator = Coordinator::start("");
     let heard: Arc<Mutex<Vec<String>>> = Arc::default();
     let a = StandIn::join(&coordinator, "a");
-    let link_a = a.link(&coordinator, {
-        let heard = heard.clone();
-        Arc::new(move |method, _| {
-            heard.lock().unwrap().push(method.to_owned());
-            Ok(json!({}))
-        })
-    });
+    let link_a = a.link_telling(
+        &coordinator,
+        {
+            let heard = heard.clone();
+            Arc::new(move |method, _| {
+                heard.lock().unwrap().push(method.to_owned());
+                Ok(json!({}))
+            })
+        },
+        false,
+    );
     let lab = made(&coordinator, &a, &link_a, "lab");
     let link = lab.link(&coordinator, refuse_all());
     let lead = key(&a.id, "lead");
@@ -1649,7 +1654,7 @@ fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
         let lab = made(&coordinator, &a, &link_a, name);
         let (id, token) = (lab.id.clone(), lab.token.clone());
         let direct = coordinator.direct.clone();
-        lab.link(
+        lab.link_telling(
             &coordinator,
             Arc::new(move |method, _| {
                 let (worker_id, token) = (id.clone(), token.clone());
@@ -1660,6 +1665,7 @@ fn a_contained_worker_that_leaves_as_it_is_asked_offers_no_run_either() {
                     _ => json!({"job": {"id": "j"}, "place": "a"}),
                 })
             }),
+            false,
         )
     };
     let _lab = leaves("lab");

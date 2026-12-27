@@ -1,6 +1,6 @@
-//! A worker's live agents on its link: the whole list once, then only the
-//! entries that changed. [`Teller`] is the end that has the list, [`Copy`]
-//! the end that keeps it, told line by line ([`Told`]): each has the number
+//! A worker's live agents, told to the coordinator: the whole list once, then
+//! only the entries that changed. [`Teller`] is the end that has the list,
+//! [`Copy`] the end that keeps it, told line by line ([`Told`]): each has the number
 //! after the last, and one a minute the sum of the whole list. A copy that
 //! missed a line or sums to something else asks for the whole list again.
 
@@ -42,9 +42,6 @@ pub type Entry = Map<String, Value>;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Told {
-    /// From the coordinator: whose list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worker: Option<String>,
     /// One more than the line's before it, but for a whole list.
     pub seq: u64,
     /// `changed` is the whole list.
@@ -57,16 +54,6 @@ pub struct Told {
     /// What the list sums to with this line in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sum: Option<u64>,
-}
-
-/// A worker whose list the coordinator tells, or why it has none.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Lister {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
 }
 
 /// A list's sum: of every entry with its number, in their order.
@@ -142,7 +129,6 @@ impl Teller {
         let line = (whole || summed || !changed.is_empty() || !gone.is_empty()).then(|| {
             self.seq += 1;
             Told {
-                worker: None,
                 seq: self.seq,
                 whole,
                 changed,
@@ -190,21 +176,9 @@ impl Copy {
         self.seq.map(|_| self.entries.values())
     }
 
-    /// The line that tells another end this whole list.
-    pub fn whole(&self) -> Option<Told> {
-        self.seq.map(|seq| Told {
-            worker: None,
-            seq,
-            whole: true,
-            changed: self.entries.clone().into_iter().collect(),
-            gone: Vec::new(),
-            sum: None,
-        })
-    }
-
     /// Takes the next line. A copy found wrong keeps what it has until the
     /// whole list comes.
-    pub fn take(&mut self, line: &Told) -> Took {
+    pub fn take(&mut self, line: Told) -> Took {
         if !line.whole {
             let next = self.seq.is_some_and(|seq| line.seq == seq.wrapping_add(1));
             if self.asked || !next {
@@ -216,6 +190,7 @@ impl Copy {
                 return Took::Again("a line of it is missing");
             }
         }
+        let first = self.seq.is_none();
         let before = line.whole.then(|| {
             self.sizes.clear();
             self.bytes = 0;
@@ -225,14 +200,16 @@ impl Copy {
         let asked = std::mem::take(&mut self.asked);
         self.seq = Some(line.seq);
         let mut changed = false;
-        for (number, entry) in &line.changed {
-            let size = serde_json::to_vec(entry).map_or(0, |text| text.len());
-            self.bytes = self.bytes + size - self.sizes.insert(*number, size).unwrap_or(0);
-            let old = self.entries.insert(*number, entry.clone());
-            changed |= old.as_ref() != Some(entry);
+        for (number, entry) in line.changed {
+            let size = serde_json::to_vec(&entry).map_or(0, |text| text.len());
+            self.bytes = self.bytes + size - self.sizes.insert(number, size).unwrap_or(0);
+            let is_news = self.entries.get(&number) != Some(&entry);
+            changed |= is_news;
+            self.entries.insert(number, entry);
         }
-        for number in &line.gone {
-            changed |= self.remove(*number);
+        for number in line.gone {
+            self.bytes -= self.sizes.remove(&number).unwrap_or(0);
+            changed |= self.entries.remove(&number).is_some();
         }
         if self.entries.len() > MOST || self.bytes > MOST_BYTES {
             // Asked for again by the minute's line: it may be shorter then.
@@ -246,28 +223,10 @@ impl Copy {
             self.asked = true;
             return Took::Again("it sums to something else");
         }
-        match asked || before.map_or(changed, |before| before != self.entries) {
+        match first || asked || before.map_or(changed, |before| before != self.entries) {
             true => Took::Changed,
             false => Took::Same,
         }
-    }
-
-    fn remove(&mut self, number: u32) -> bool {
-        self.bytes -= self.sizes.remove(&number).unwrap_or(0);
-        self.entries.remove(&number).is_some()
-    }
-
-    /// Leaves out the entries `gone` says are no more, before the line that does.
-    pub fn leave_out(&mut self, gone: impl Fn(&Entry) -> bool) {
-        let gone = self.entries.iter().filter(|(_, entry)| gone(entry));
-        for number in gone.map(|(number, _)| *number).collect::<Vec<_>>() {
-            self.remove(number);
-        }
-    }
-
-    /// The last line's number.
-    pub fn seq(&self) -> Option<u64> {
-        self.seq
     }
 }
 
@@ -301,7 +260,7 @@ mod tests {
                 .iter()
                 .all(|(_, entry)| !entry.contains_key("id"))
         );
-        assert_eq!(copy.take(&first), Took::Changed);
+        assert_eq!(copy.take(first.clone()), Took::Changed);
         // Another order, and other handles, are no news.
         let mut other = agent("b", "idle");
         other["id"] = json!("h2");
@@ -314,12 +273,12 @@ mod tests {
         let line = teller.line(&next, true).unwrap();
         assert!(!line.whole && line.seq == 2, "{line:?}");
         assert_eq!((line.changed.len(), line.gone.len()), (2, 1), "{line:?}");
-        assert_eq!(copy.take(&line), Took::Changed);
+        assert_eq!(copy.take(line.clone()), Took::Changed);
         assert_eq!(states(&copy), ["running", "new"]);
         // The sum alone.
         let line = teller.line(&next, true).unwrap();
         assert!(line.changed.is_empty() && line.gone.is_empty(), "{line:?}");
-        assert_eq!(copy.take(&line), Took::Same);
+        assert_eq!(copy.take(line.clone()), Took::Same);
         // As it reads off the link.
         let text = serde_json::to_string(&line).unwrap();
         assert_eq!(serde_json::from_str::<Told>(&text).unwrap(), line);
@@ -329,7 +288,7 @@ mod tests {
     fn agents_with_one_key_or_none_are_each_listed() {
         let (mut teller, mut copy) = (Teller::default(), Copy::default());
         let list = json!([agent("a", "1"), agent("a", "2"), {"state": "3"}, {"state": "4"}, "odd"]);
-        copy.take(&teller.line(&list, true).unwrap());
+        copy.take(teller.line(&list, true).unwrap());
         assert_eq!(states(&copy), ["1", "2", "3", "4"]);
     }
 
@@ -337,48 +296,36 @@ mod tests {
     fn a_missed_line_or_another_sum_asks_for_the_whole_list_once() {
         let (mut teller, mut copy) = (Teller::default(), Copy::default());
         let list = |state: &str| json!([agent("a", state), agent("b", "idle")]);
-        copy.take(&teller.line(&list("1"), false).unwrap());
+        copy.take(teller.line(&list("1"), false).unwrap());
         // The second is lost.
         teller.line(&list("2"), false).unwrap();
         let third = teller.line(&list("3"), false).unwrap();
-        assert!(matches!(copy.take(&third), Took::Again(_)));
+        assert!(matches!(copy.take(third.clone()), Took::Again(_)));
         assert_eq!(
             states(&copy),
             ["1", "idle"],
             "kept until the whole list comes"
         );
         let fourth = teller.line(&list("4"), false).unwrap();
-        assert_eq!(copy.take(&fourth), Took::Waiting);
+        assert_eq!(copy.take(fourth.clone()), Took::Waiting);
         // The asking was lost too: the minute's line asks again.
         let summed = teller.line(&list("4"), true).unwrap();
-        assert!(matches!(copy.take(&summed), Took::Again(_)));
+        assert!(matches!(copy.take(summed.clone()), Took::Again(_)));
         teller.again();
         let whole = teller.line(&list("4"), false).unwrap();
         assert!(whole.whole);
-        assert_eq!(copy.take(&whole), Took::Changed);
+        assert_eq!(copy.take(whole.clone()), Took::Changed);
         assert_eq!(states(&copy), ["4", "idle"]);
         // A copy that went wrong without a gap.
-        copy.leave_out(|entry| entry["process_key"] == "a");
+        copy.entries.pop_first();
         let summed = teller.line(&list("4"), true).unwrap();
-        assert!(matches!(copy.take(&summed), Took::Again(_)));
+        assert!(matches!(copy.take(summed.clone()), Took::Again(_)));
         teller.again();
         assert_eq!(
-            copy.take(&teller.line(&list("4"), true).unwrap()),
+            copy.take(teller.line(&list("4"), true).unwrap()),
             Took::Changed
         );
         assert_eq!(states(&copy), ["4", "idle"]);
-    }
-
-    #[test]
-    fn a_copy_passed_on_whole_goes_on_with_the_same_numbers() {
-        let mut teller = Teller::default();
-        let (mut kept, mut later) = (Copy::default(), Copy::default());
-        kept.take(&teller.line(&json!([agent("a", "1")]), false).unwrap());
-        kept.take(&teller.line(&json!([agent("a", "2")]), false).unwrap());
-        later.take(&kept.whole().unwrap());
-        let next = teller.line(&json!([agent("a", "3")]), true).unwrap();
-        assert_eq!(later.take(&next), Took::Changed);
-        assert_eq!(states(&later), ["3"]);
     }
 
     #[test]
@@ -386,10 +333,10 @@ mod tests {
         let mut copy = Copy::default();
         let many: Vec<Value> = (0..=MOST).map(|n| json!({"pid": n})).collect();
         let line = Teller::default().line(&json!(many), false).unwrap();
-        assert_eq!(copy.take(&line), Took::TooMuch);
+        assert_eq!(copy.take(line.clone()), Took::TooMuch);
         assert!(copy.entries().is_none());
         let big = json!([{"title": "x".repeat(MOST_BYTES)}]);
         let line = Teller::default().line(&big, false).unwrap();
-        assert_eq!(copy.take(&line), Took::TooMuch);
+        assert_eq!(copy.take(line.clone()), Took::TooMuch);
     }
 }
