@@ -348,15 +348,15 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         shot('tui-apps')
         print('PASS the Apps page lists the app in use and every tile with its text beneath')
 
-        # Enter on the app in use: the page's link, said, with the key to its chat.
+        # Enter on the app in use: where its page is, as no web address is set, with the key to its chat.
         key('Home')
         wait_for(lambda: any('▌' in line and 'Gym log' in line for line in screen().splitlines()),
                  'Home did not select the app in use')
         key('Enter')
-        wait_for(lambda: 'Open Gym log in a browser: file://' in screen()
+        wait_for(lambda: 'Gym log is on this computer, in /' in screen()
                  and 'gym-log-3f9a1c.html; o opens its chat' in screen(),
-                 'Enter on the app in use did not give its page\'s link')
-        print('PASS Enter on an app in use gives its page\'s link, and o for its chat')
+                 'Enter on the app in use did not say where its page is')
+        print('PASS Enter on an app in use says where its page is, and o for its chat')
 
         # Search narrows the tiles; an app's page: its text, folded notes, and buttons.
         key('/')
@@ -381,7 +381,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         shot('tui-app-page')
         print('PASS search narrows the tiles; an app\'s page opens, its folded notes open with Space')
 
-        # Preview: its link; Send to an agent: the picker, then the draft to finish.
+        # Preview: where its page is; Send to an agent: the picker, then the draft to finish.
         for _ in range(8):
             if 'Enter press' in screen():
                 break
@@ -389,8 +389,8 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         key('Right')
         key('Right')
         key('Enter')
-        wait_for(lambda: 'Open the preview in a browser: file://' in screen()
-                 and 'preview-vendetta-meal-log.html' in screen(), 'Preview did not give the preview\'s link')
+        wait_for(lambda: 'preview is on this computer, in /' in screen()
+                 and 'preview-vendetta-meal-log.html' in screen(), 'Preview did not say where the preview is')
         key('Left')
         key('Left')
         key('Enter')

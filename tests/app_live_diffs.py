@@ -7,7 +7,8 @@ reads a file, edits it, and answers. Two app connections watch the turn: one
 with live diffs on (the default), one whose hello says `live_diffs: false`. The
 first sees the Edit's diff on its running message and the edit's status settle
 to `applied`; the second sees no `edits` in any frame. The `live_diffs`
-request on the second is accepted. Nothing is stored: no state file holds the edited text.
+request on the second is accepted. Nothing else is stored: only the message log may
+hold the edited text.
 """
 import json
 import os
@@ -282,10 +283,11 @@ def main():
             print('PASS an Edit shows its diff on the running message and settles to applied')
 
             for path in state.rglob('*'):
-                if path.is_file():
+                # The message log keeps chats, with what their tools were given.
+                if path.is_file() and not path.name.startswith('log.db'):
                     assert NEW.encode() not in path.read_bytes() or path.name.endswith('.log'), \
                         f'edited text persisted in {path}'
-            print('PASS no state file holds the edited text')
+            print('PASS no state file but the message log holds the edited text')
     finally:
         release.set()
         for client in clients:
