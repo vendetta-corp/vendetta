@@ -76,6 +76,7 @@ fn agent_unless(program: &ProgramStatus, harnessed: impl Fn(&str, u32) -> bool) 
         turn_started_ms: (state == State::Running).then_some(program.updated_ms),
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     })
 }
 

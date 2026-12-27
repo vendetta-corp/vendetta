@@ -524,8 +524,9 @@ pub trait Plugin: Send + Sync {
     }
 
     /// Gives `prompt` to a conversation that a server `shared_server` declares
-    /// runs; `Typed` leaves it to the terminal. Bounded below the call's
-    /// deadline.
+    /// runs; `Typed` leaves it to the terminal. An error once the server may
+    /// have it is [`vendetta_protocol_rt::Uncertain`]. Bounded below the
+    /// call's deadline.
     fn prompt(&self, _prompt: &crate::wire::SharedPrompt) -> Result<crate::wire::Took> {
         Ok(crate::wire::Took::Typed { switches: false })
     }

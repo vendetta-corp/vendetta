@@ -1,7 +1,7 @@
 ---
 title: "People"
 description: "A person is a Vendetta of their own on this host: their own worker, Master, schedules, address, and paired devices, running under your account."
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -142,7 +142,8 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
   person: serving another person's Claude from yours is account sharing under Anthropic's
   terms.
 - **Codex**, **Antigravity**, **Git**, **Voice**, skills, and passwords apply at once.
-  A sandbox gets Codex's and Antigravity's sockets; the sandbox image runs neither CLI yet.
+  Without yours, Codex and
+  Antigravity in a sandbox use [their own login](/running/sandboxes/#your-claude-login), signed in inside it.
 - **MCP tools**: `--mcp NAME` for a whole server and `--tool SERVER/TOOL` for one tool
   ([MCP servers](/using/skills-and-tools/#mcp-servers)). They reach running chats at once. A chat whose harness cannot take a first or last tool
   without a restart is told so once.

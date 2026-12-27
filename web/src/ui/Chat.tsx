@@ -31,6 +31,7 @@ import { Button, type Confirmation, ConfirmDialog, Empty, Spinner, UnreadBadge, 
 import { SnoozeDialog } from "./lifecycle";
 import { OPENING_TEXT, filling } from "./opening";
 import { usePullUpToRefresh } from "./touch";
+import { AgentInfoWindow } from "./chat/AgentInfo";
 import { ChatHeader } from "./chat/ChatHeader";
 import { MessageBox } from "./chat/MessageBox";
 import { useChatBarMenu } from "./chat/chatBarMenu";
@@ -58,7 +59,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const logged = useLogged(topic);
   const synced = useApp((s) => !!s.state.epoch);
   // After a switch of endpoints, the open chat waits for the new one to name it.
-  const carrying = useApp((s) => s.carrying(topic));
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
   const starting = useApp((s) => {
     const declared = topic ? s.state.topics[topic]?.declared : undefined;
@@ -123,6 +123,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [photos, setPhotos] = useState(false);
   const [picture, setPicture] = useState(false);
   const [usage, setUsage] = useState(false);
+  /** The chat whose agent's details are open. */
+  const [details, setDetails] = useState<string>();
+  const detailsFrom = useRef<Element>(null);
   const [teamChoices, setTeamChoices] = useState(false);
   /** A new agent in this manager's team, its screen open. */
   const [addingToTeam, setAddingToTeam] = useState(false);
@@ -237,7 +240,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const closeUsage = useCallback(() => setUsage(false), []);
   const closeTeamChoices = useCallback(() => setTeamChoices(false), []);
 
-  const { menu, menuItems, barBadge, updateLabel } = useChatBarMenu({
+  /** What there is to know of its agent, under its title; closed by a key, what opened it has the focus again. */
+  const openDetails = useCallback(() => {
+    detailsFrom.current = document.activeElement;
+    setDetails(topic);
+  }, [topic]);
+  const closeDetails = useCallback((refocus: boolean) => {
+    setDetails(undefined);
+    if (refocus && detailsFrom.current instanceof HTMLElement) detailsFrom.current.focus({ preventScroll: true });
+  }, []);
+
+  const { menu, block, toggle, menuItems, barBadge, updateLabel } = useChatBarMenu({
     topic,
     info,
     state,
@@ -248,6 +261,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     unreadCount,
     starting,
     interrupting,
+    onDetails: openDetails,
     onRefresh: () => refreshPull.trigger(),
     onPhotos: () => setPhotos(true),
     onSearch: () => setFinding(""),
@@ -276,7 +290,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {opening ? (
           // Create replied before the chat arrived: it starts, as its own chat will say.
           <Empty icon={<Spinner size={22} label={opening.title} />} title={opening.title} />
-        ) : synced && !carrying ? (
+        ) : synced ? (
           <Empty title="This chat is gone">The agent's chat was removed. Pick another from the list.</Empty>
         ) : (
           <Empty icon={<Spinner size={22} label="Loading the chat" />} title="Loading the chat" />
@@ -341,9 +355,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         chatMode={chatMode}
         finding={finding}
         onToggleFinding={() => setFinding((f) => (f === null ? "" : null))}
-        onUsage={openUsage}
-        onChanges={inspectorRoom ? openChanges : undefined}
-        onConfirm={setConfirm}
+        block={block}
+        onMenu={toggle}
         menu={menu}
         menuItems={menuItems}
         barBadge={barBadge}
@@ -526,6 +539,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {reading && <Reader message={reading} onClose={() => setReading(undefined)} />}
       {photos && <ChatPhotos items={gallery} onClose={() => setPhotos(false)} />}
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
+      {info && topic && details === topic && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={!!away} under={block} onClose={closeDetails} onUsage={openUsage} onChanges={inspectorRoom ? openChanges : undefined} onConfirm={setConfirm} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {snoozing && topic && <SnoozeDialog topic={topic} onClose={() => setSnoozing(false)} />}

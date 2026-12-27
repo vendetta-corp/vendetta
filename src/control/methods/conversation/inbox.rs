@@ -156,7 +156,7 @@ fn unread(control: &Control, message: &Message) -> bool {
 }
 
 /// How `message` stands, as its sender hears it.
-fn stands(control: &Control, id: &str, message: &Message) -> Sent {
+fn stands(control: &mut Control, id: &str, message: &Message) -> Sent {
     use inbox::State;
     let delivery = match message.state {
         State::Waiting => Some(Delivery::Waiting),
@@ -176,7 +176,10 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
         prompt: Some(message.request.clone()),
         delivery,
         reason: (message.state == State::Waiting)
-            .then(|| message.reason().or_else(|| holds_up(message)))
+            .then(|| {
+                let known = message.reason().or_else(|| holds_up(message));
+                known.or_else(|| asks(control, id))
+            })
             .flatten()
             .map(SendRefusal::Blocked),
         ..Sent::submitted(id)
@@ -196,6 +199,13 @@ fn holds_up(message: &Message) -> Option<InputBlockReason> {
         .take_while(|other| other.request != message.request)
         .filter(|other| other.conversation_key() == message.conversation_key())
         .find_map(|other| other.reason().or_else(|| last(&other.request)))
+}
+
+/// The approval the agent `id` waits for. It holds up a message behind one not read yet too, though
+/// no try has said so.
+fn asks(control: &mut Control, id: &str) -> Option<InputBlockReason> {
+    let (_, agent) = control.resolve_recent(id).ok()?;
+    (agent.state == super::super::State::Approval).then_some(InputBlockReason::Approval)
 }
 
 /// `sent` with the row of `message`, which is saved.
@@ -894,6 +904,50 @@ mod tests {
                 false => (State::Waiting, Some(InputBlockReason::Ended)),
             };
             assert_eq!((now.state, now.reason()), (state, why), "{request}");
+        }
+    }
+
+    /// What the inbox holds is asked for again under its id, so its sender hears that it waits, and
+    /// its row goes on the same, whether or not its lost answer is marked as uncertain.
+    #[test]
+    fn a_saved_message_whose_answer_was_lost_waits_and_is_never_uncertain() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("saved-lost-answer");
+        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+        instance.set_var("VENDETTA_TEST_INBOX_UNSURE_MS", "0");
+        let _entered = instance.enter();
+        message_log::begin();
+        message_log::start().unwrap();
+        let pid = std::process::id();
+        let start = discovery::process_start(pid);
+        let agent = prompts::session_agent("claude", pid, "session").unwrap();
+        let host =
+            vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+        let mut control = Control::new(host);
+        let kept = json!({"origin": prompts::Origin::owner(), "owners": true, "command": false});
+        let kept: Kept = serde_json::from_value(kept).unwrap();
+        let lost = || anyhow::anyhow!("The agent's helper was replaced before it answered");
+        let unknown = || lost().context(vendetta_protocol_rt::Uncertain("It may have it".into()));
+        for (request, error) in [("plain", &lost as &dyn Fn() -> _), ("marked", &unknown)] {
+            let message = inbox::accept(&agent, request, "words", &kept).unwrap();
+            let mut sending = Sending::kept(message, false);
+            sending.give(&agent, &start, "").unwrap();
+            for tries in 1..=UNSURE_TRIES {
+                let given = inbox::find(request).unwrap().unwrap();
+                assert!(given.state == State::Given, "{request}");
+                let noted = came_of(&control, &given, Err(error()), (sending.went(), tries > 1));
+                assert!(noted.is_none(), "{request}");
+                let now = inbox::find(request).unwrap().unwrap();
+                let told = super::stands(&mut control, "agent", &now);
+                assert!(told.submitted && !told.rejected, "{request}");
+                assert_eq!(told.delivery, Some(Delivery::Waiting), "{request}");
+                assert!(told.reason.is_none(), "{request}");
+            }
+            // As before: only the last of its tries ends it.
+            let now = inbox::find(request).unwrap().unwrap();
+            assert!(now.state == State::MayHaveArrived, "{request}");
         }
     }
 

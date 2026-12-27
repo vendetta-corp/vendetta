@@ -115,7 +115,10 @@ impl Reconciler {
             });
             if let Some(agent) = found {
                 run.exited = None;
-                run.waits = 0;
+                // What it was waited for is over.
+                if std::mem::take(&mut run.waits) > 0 {
+                    run.note = None;
+                }
                 run.next = None;
                 run.missing_since = None;
                 if run.started.is_none() {

@@ -608,6 +608,13 @@ impl Boxes {
         Ok(())
     }
 
+    /// The socket of the tmux server in container `name`, which runs.
+    pub(crate) fn tmux_socket(&self, name: &str) -> PathBuf {
+        let state = self.state();
+        let running = state.containers[name].running.as_ref();
+        running.expect("it runs").tmux.clone()
+    }
+
     /// Ends container `name`'s reporters, as killing their processes does.
     pub(crate) fn end_reporters(&self, name: &str) {
         self.reporters(name, |reporters| {

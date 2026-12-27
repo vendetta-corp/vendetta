@@ -25,8 +25,8 @@ seen() { until_says "$2"; cp "$out/.$case_name.views" "$out/$1.txt"; to "shot $o
 call() {
   until_says Master
   to "openurl vendetta://topic/t-master"
-  until_has chat-actions
-  to "tapid chat-actions"
+  until_has chat-title
+  to "tapid chat-title"
   until_has "menu-Voice mode"
   to "tapid menu-Voice mode"
   until_has voice-call-end

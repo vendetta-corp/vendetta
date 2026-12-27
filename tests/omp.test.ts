@@ -2280,3 +2280,28 @@ test("a model or effort changed between turns is told as omp writes it to its se
     expect(told()).toBe(last);
   } finally { await f.close(); global[ownerKey] = owner; }
 });
+
+test("a compaction omp starts by itself is told from its start to its end, and is no news of the turn", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  try {
+    await f.emit("agent_start");
+    await f.emit("agent_end", { messages: [] });
+    const ended = state();
+    await f.emit("auto_compaction_start", { reason: "threshold", action: "context-full" });
+    expect(state().compacting_ms).toBeNumber();
+    expect(state().state).toBe(ended.state);
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    await f.emit("auto_compaction_end", { aborted: true, willRetry: false });
+    expect(state().compacting_ms).toBeUndefined();
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    // Another session's is not this one's.
+    await f.emit("auto_compaction_start");
+    await f.switchSession("other");
+    expect(state().compacting_ms).toBeUndefined();
+  } finally { await f.close(); global[ownerKey] = owner; }
+});

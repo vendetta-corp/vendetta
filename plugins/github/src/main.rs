@@ -570,7 +570,6 @@ impl Git {
         for id in gone {
             if let Some((spot, listener)) = self.live.remove(&id) {
                 stop_listener(listener);
-                remove_stale(&spot.dir, git::SOCKET);
                 remove_stale(&spot.dir, git::CONFIG);
             }
         }
@@ -606,9 +605,8 @@ impl Git {
     }
 
     fn stop(&mut self) {
-        for (_, (spot, listener)) in std::mem::take(&mut self.live) {
+        for (_, (_, listener)) in std::mem::take(&mut self.live) {
             stop_listener(listener);
-            remove_stale(&spot.dir, git::SOCKET);
         }
     }
 }

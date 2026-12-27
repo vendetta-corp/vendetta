@@ -1,7 +1,7 @@
 // Deleting asks once where Delete was chosen, then runs the agents delete action:
 // no chat opens and nothing is sent into one. Refusals show there; several go in one go.
 import { expect, test } from "vitest";
-import { mock, openApp, openRow, row, screen, sentFrames, waitFor, within, startSelecting } from "../test/app";
+import { chatTitle, mock, openApp, openRow, row, screen, sentFrames, startSelecting, waitFor, within } from "../test/app";
 
 const MESSAGE = "This deletes the chat and its history in Vendetta, with its Telegram topics and Discord channels. Files on disk stay.";
 const SEVERAL = "This deletes the chats and their history in Vendetta, with their Telegram topics and Discord channels. Files on disk stay.";
@@ -26,22 +26,22 @@ for (const size of [
     await waitFor(rowGone("Checkout copy"));
     await waitFor(() => expect(toast()).toHaveTextContent(/^Deleted Checkout copy$/));
     expect(location.hash).toMatch(/^(#\/)?$/);
-    expect(await deletes()).toEqual([{ topic: "t4" }]);
+    expect(await deletes()).toEqual([{ topic: "t4", waits: true }]);
     expect(texts()).not.toContain("/delete");
   });
 
   test(`a chat's menu asks over the chat and deletes it (${size.name})`, async () => {
     const { user } = await openApp("#/", size);
     await openRow(user, "Product photos");
-    const chat = await screen.findByRole("main", { name: "Product photos" });
-    await user.click(within(chat).getByRole("button", { name: "More" }));
+    await screen.findByRole("main", { name: "Product photos" });
+    await user.click(chatTitle("Product photos"));
     await user.click(await screen.findByRole("menuitem", { name: "Delete agent and chat…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Product photos?" });
     expect(dialog).toHaveTextContent(MESSAGE);
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(toast()).toHaveTextContent(/^Deleted Product photos$/));
     expect(screen.queryByRole("main", { name: "Product photos" })).toBeNull();
-    expect(await deletes()).toEqual([{ topic: "t5" }]);
+    expect(await deletes()).toEqual([{ topic: "t5", waits: true }]);
     expect(texts()).not.toContain("/delete");
   });
 }

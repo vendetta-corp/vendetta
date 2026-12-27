@@ -256,6 +256,7 @@ extension AppModel {
             strip.team = team
             strip.jobs = Int(topic.background?.jobs ?? 0)
             strip.jobsSinceMs = topic.background?.since_ms
+            strip.compactingMs = topic.compactingMs
             strip.sinceMs = state == .running ? feed.turnSinceMs : feed.lines.sinceMs
             strip.over = topic.ended != nil
             if state == .limited {

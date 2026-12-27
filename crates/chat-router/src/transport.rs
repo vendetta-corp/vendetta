@@ -826,9 +826,9 @@ impl PersonNote {
             && self.mentions.iter().all(person)
     }
 
-    /// Whether it mentions `me`, written by someone else.
-    pub fn for_me(&self, me: &str) -> bool {
-        self.from.name != me && self.mentions.iter().any(|person| person.name == me)
+    /// Whether it mentions this person, written by someone else.
+    pub fn for_me(&self) -> bool {
+        !self.from.me && self.mentions.iter().any(|person| person.me)
     }
 
     /// The note as one plain line for chat platforms.
@@ -1422,14 +1422,13 @@ pub trait Transport: Send {
         None
     }
     /// A note between the people of a shared chat (`live` when written since
-    /// this plugin started, else read back). `me` is this person's name. Chat
-    /// platforms post a live one as plain text; nothing reaches the agent.
+    /// this plugin started, else read back). Chat platforms post a live one as
+    /// plain text; nothing reaches the agent.
     fn show_person_note(
         &mut self,
         destination: &Destination,
         note: &PersonNote,
         live: bool,
-        _me: &str,
     ) -> Result<()> {
         if !live {
             return Ok(());
@@ -1447,12 +1446,13 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
-    /// The newest prompts of a chat whose history shows, as its agent takes them, others before
-    /// them if it `goes_on`. Whether the chat showed the oldest of them before: none between is
-    /// missing.
+    /// The newest prompts of a chat whose history shows, as its agent takes them, the replies
+    /// `before` the oldest of them, and more before those if it `goes_on`. Whether the chat
+    /// showed the oldest prompt or one of those replies already: no prompt between is missing.
     fn show_prompts(
         &mut self,
         destination: &Destination,
+        _before: &[HistoryEntry],
         entries: &[HistoryEntry],
         _goes_on: bool,
     ) -> Result<bool> {

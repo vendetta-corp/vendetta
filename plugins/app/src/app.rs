@@ -229,6 +229,8 @@ pub(crate) struct Live {
     pub(crate) permission_mode: Option<String>,
     /// When its model or effort last changed, where its harness says.
     pub(crate) choice_ms: Option<i64>,
+    /// When the compaction its agent is in began.
+    pub(crate) compacting_ms: Option<i64>,
 }
 
 pub(crate) struct State {

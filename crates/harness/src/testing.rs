@@ -316,6 +316,15 @@ pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
 }
 
+/// `cursor` as it was kept before a reboot that gave its file's device another number.
+pub fn before_a_reboot(cursor: &str) -> String {
+    let mut fields: serde_json::Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+    assert!(fields["device"].is_u64());
+    fields["device"] = serde_json::json!(u64::MAX);
+    URL_SAFE_NO_PAD.encode(fields.to_string())
+}
+
 /// A harness's test support, in its tests' `support` module: `harness()`,
 /// [`both_ways!`] as `both!`, and the worker's reads of the harness, each
 /// asserting it is asked of `$provider`, the only harness the tests reach.
@@ -325,7 +334,9 @@ macro_rules! support {
         #[allow(unused_imports)]
         pub(super) use $crate::both_ways as both;
         #[allow(unused_imports)]
-        pub(super) use $crate::testing::{CursorFields, ProgressResult, ReadResult, decode_cursor};
+        pub(super) use $crate::testing::{
+            CursorFields, ProgressResult, ReadResult, before_a_reboot, decode_cursor,
+        };
 
         pub(super) fn harness() -> &'static dyn $crate::Harness {
             $crate::testing::harness(&$plugin)

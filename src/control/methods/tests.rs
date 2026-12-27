@@ -919,6 +919,29 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
     );
 }
 
+/// An agent missing from its list would pass for an ended one.
+#[test]
+fn a_worker_that_does_not_know_all_its_agents_decides_no_deletion() {
+    vendetta_layers_testing::serve();
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
+    let agent = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let plan = json!({"targets": [], "panes": [], "entries": [], "server": ""});
+    let asks = [
+        ("delete_agent", json!({"agent": agent})),
+        ("delete_agent", json!({"agent": agent, "exited": true})),
+        ("delete_selection", json!({"plan": plan})),
+        ("auto_delete_plan", json!({})),
+    ];
+    crate::control::server::begin_listing();
+    for (name, arguments) in &asks {
+        let error = control.call(name, arguments.clone()).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.starts_with("worker_starting: "), "{name}: {error}");
+    }
+    assert!(control.auto_delete_view().is_err());
+}
+
 #[test]
 fn deletion_transitions_validate_before_touching_the_journal() {
     vendetta_layers_testing::serve();
@@ -1168,6 +1191,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     let pane = |session: &str| Pane {
         pid,
@@ -1440,6 +1464,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -2954,6 +2979,10 @@ fn a_whole_history_asked_again_unchanged_is_sent_as_it_was() {
             .expect("a history goes out as text")
     };
     let first = asked(&mut control, json!({"limit": 2000}));
+    // A chat's notes are read, which changes nothing.
+    for method in ["chat_people", "person_notes"] {
+        let _ = control.call(method, json!({"conversation_key": "conversation-a"}));
+    }
     let again = asked(&mut control, json!({"limit": 2000}));
     assert!(
         Arc::ptr_eq(&first, &again),

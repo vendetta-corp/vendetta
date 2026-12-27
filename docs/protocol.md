@@ -229,7 +229,8 @@ process and its ancestors. A worker that begins to stop ends a `wait_for_agent` 
 with `worker_stopping`: call it again once the worker is back. A worker just started knows its
 terminals and harnesses before it answers: for at most 10 s, a secret call or one that asks
 for the owner, from a process it cannot place yet, is `worker_starting`, and nothing was
-done. Call again in a moment; Vendetta's own commands do.
+done. Call again in a moment; Vendetta's own commands do. So is every deletion for as long:
+an agent it does not list yet may run.
 
 `list_tmux_sessions` answers `{sessions, projects}`: the open terminal sessions, and
 `projects:[{name, cwd}]`, the other projects whose folder the worker knows and that still
@@ -280,7 +281,9 @@ activity, the time its row shows, whatever its state, whether it is live, muted,
 another worker's or sandbox's (ties in no set order); with `conversation_key`, only that conversation,
 found in every record of any age, so one that newer agents pushed out of a listing, or
 older than the week, can still be resumed; past the week, only while its transcript
-exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+exists. One that runs where `list_agents` does not have it, as in another tmux server, is an entry
+with `exited: false`; asked with `conversation_key` while that list is `partial`, it is
+`worker_starting`: ask again. `conversation_keys` (at most 256) does the same for several in one read: one it
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
 (`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
@@ -324,9 +327,9 @@ One sent without `request` is saved the same way under an id of the worker's, th
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
 passes, or `ended` while the agent isn't running; behind another that waits, the receipt says that
-one's. One that may have reached the agent, when nothing
-can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
-it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
+one's, and behind one not read yet `approval` while the agent waits for one. One that may have
+reached the agent, when nothing can say whether it did, is never given again, and `prompts` no
+longer knows it. A full disk refuses it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
 `files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
 each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
 while the message waits and a day from when it is given, and go with one that is cancelled or
@@ -381,7 +384,10 @@ worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
 worker's of this state directory as its own record names it.
 
 A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
-harness plugin has not connected yet: an agent missing from it may be running.
+harness plugin has not connected yet: an agent missing from it may be running. Other
+workers are not sent such a list: until it is whole, the worker counts as one that does not answer.
+A call from another worker, or into a sandbox, that names an agent missing from it is
+`worker_starting`.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
@@ -401,7 +407,9 @@ state; a harness that names its turns starts a new turn when the name changes, w
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
 a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
 answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
-alone; and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
+alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
+present only while its harness says it does (Claude for `/compact` and one that starts by
+itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
 across records that omit it. Claude reports the turn and the mode, from its Mod (read at each turn's
 start and every beat). Codex's and Agy's hooks pass `turn_id` and `permission_mode` through
 when their payload carries those snake_case fields (Agy's camelCase ones are not read).
@@ -703,7 +711,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `tools_harness_import {op, harness?, skills?, paths?, servers?}` | The owner's, at their terminal (`list` too; an agent can't call it): each running harness's `tools_import` ([harness tools](#harness-tools)): `op: "list"` or `"remove"` (with `skills` and `servers` names, and for skills the `paths` of their entries: one goes only from an entry listed, never by name alone); `harness` limits it to one. Answers `{results: {HARNESS: reply \| {error}}}`, so one harness's broken config hides no other. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: its project, its team, and `task`, the owner's request; how a manager works is the `default` workflow's ([Workflows](workflows.md)). The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. One still starting then has its brief held, as a first message is, and written as its team stands when it goes (`brief_held`). The receipt adds `manager: true`, `conversation_key`, `briefed`, `brief_held`, and `brief_error` when the brief was not sent, or may not have arrived, which a note in its chat says too; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
-| `delete_agent {agent, caller?, exited?, asked_ms_ago?, unused_since_ms?, unless_kept?, for_manager?}` | Deletes an agent: the [owner](#who-may-call) (the chooser, the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. It takes exactly that conversation: one its process left before, by `/clear` or `/resume`, stays in the [message log](#message-log) until it is deleted itself. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. The owner's of one whose worker is not linked waits for that worker, and nothing is deleted yet: `{agent, deleted: false, reason, deletion}`, `deletion` as in [`waiting_deletions`](#deletions-that-wait); a manager's, and one the coordinator can't keep, is refused `worker_unreachable`. Only that worker can say whether it is at work, kept, or declared, and it refuses by what holds there as it is asked. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. With `asked_ms_ago`, how long ago the owner asked while its computer was off, or `unused_since_ms`, when that was (the earlier counts), it refuses one started again since, and one not proved unused since: a transcript the history or the message log names is gone or can't be read to its end, or has a later record that is not known to be nobody's words to it. Approving a tool without words is no use. With `unless_kept` a kept one is refused, `exited` too; with `for_manager`, what a manager is refused: a worker asking another, or a sandbox, says so for one who is not the owner. One kept while its agent was being stopped is refused then: the agent is stopped, its chat stays. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
+| `delete_agent {agent, caller?, exited?, asked_ms_ago?, unused_since_ms?, unless_kept?, for_manager?}` | Deletes an agent: the [owner](#who-may-call) (the chooser, the apps' Delete) any but the Master, a manager a member of its own team it no longer needs (`caller` names the manager for a script no agent runs, as in `create_agent`). Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. It takes exactly that conversation: one its process left before, by `/clear` or `/resume`, stays in the [message log](#message-log) until it is deleted itself. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. Another worker's agent (a `worker:` key) is deleted by that worker, through the coordinator, once this one checked a manager's team; its chats on this worker's plugins are deleted after. The owner's of one whose worker is not linked waits for that worker, and nothing is deleted yet: `{agent, deleted: false, reason, deletion}`, `deletion` as in [`waiting_deletions`](#deletions-that-wait); a manager's, and one the coordinator can't keep, is refused `worker_unreachable`. Only that worker can say whether it is at work, kept, or declared, and it refuses by what holds there as it is asked. `{agent: conversation_key, deleted: true, topics, continues?}`, `continues` as `close_agent`'s. With `exited` it is the owner's deletion of an exited conversation, whichever worker has it and however long quiet, as `delete_history` deletes one: a kept one and a manager's with members too, refusing one that runs (a conversation shown as exited may have been resumed meanwhile), and `owner_only`. With `asked_ms_ago`, how long ago the owner asked while its computer was off, or `unused_since_ms`, when that was (the earlier counts), it refuses one started again since, and one not proved unused since: a transcript the history or the message log names is gone or can't be read to its end, or has a later record that is not known to be nobody's words to it. Approving a tool without words is no use. With `unless_kept` a kept one is refused, `exited` too; with `for_manager`, what a manager is refused: a worker asking another, or a sandbox, says so for one who is not the owner. One kept while its agent was being stopped is refused then: the agent is stopped, its chat stays. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, one whose process runs though the worker does not list it, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
 | `waiting_deletions {}` | The [deletions that wait](#deletions-that-wait) for their workers: `{deletions: [{conversation_key, asked_ms, state, computer?, reason?}]}`. |
 | `take_back_deletion {agent}` | The owner's alone: takes back the deletion of a conversation, by its key, that `waits`, or puts away one that was `refused`. `{taken_back: true}`; `{taken_back: false, reason}` once it was `sent`, or when none waits. Refused `coordinator_unreachable` while the coordinator is not reached. |
 | `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner and supervised plugins may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
@@ -1450,12 +1458,15 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names.
+socket names. For a chat another worker shares, the app, Telegram, and Discord of the owner's
+other workers call them too, any other plugin being refused `owner_only`: they run on that worker,
+as its person, and that worker's `list_agents`, `list_history`, and `overview` entries there carry
+their `shares`. The worker of a host another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
-| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
-| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `chat_people {conversation_key}` | `{people: [{name, display_name, me?}]}`: the sharer, then each person the project is shared with; `me` on the person who asks, as the worker that keeps the notes knows them. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name, me?}, text, mentions: [{name, display_name, me?}]}]}`, oldest first; `id` increases. |
 | `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
@@ -2653,7 +2664,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
-`secret_decide` for an approval card, also `WORKER/<id>`.
+`secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
+people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. One that changes something, but for
@@ -2741,7 +2753,8 @@ answered the deletion, `{asked_ms, state, computer?, reason?}`, `computer` its w
 the one that waits already. Its `state` is:
 
 - `waits`: its worker is off. `take_back_deletion` ends it.
-- `sent`: its worker was asked, and is deleting it.
+- `sent`: its worker was asked, and is deleting it. One just started is asked again until it knows
+  its agents.
 - `refused`: its worker kept it, `reason` says why, and the owner is alerted once. It is asked
   `unless_kept`: one the owner keeps there stays, with `exited` too. Asked for again it waits anew.
 
