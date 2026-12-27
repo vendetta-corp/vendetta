@@ -95,6 +95,7 @@ launchctl bootout gui/$(id -u)/dev.vendetta.notify
 | Unit | Turned on by |
 | --- | --- |
 | `vendetta-coordinator.service`, on macOS `dev.vendetta.coordinator` | `vendetta coordinator setup`. See [Coordinator](/running/coordinator/). |
+| `vendetta-web.service`, on macOS `dev.vendetta.web` | `vendetta web setup`, which places it. See [Web client](/using/apps/#at-an-address-of-its-own). |
 | `dev.vendetta.auth-broker`, macOS only | The omp Master's launcher. See [Master](/using/master/). |
 
 Each person you add runs under your user manager as `vendetta-person-schedule@NAME` and `vendetta-person-notify@NAME`; `vendetta people add` enables them. See [People](/running/people/).

@@ -78,6 +78,14 @@ enum ApiCommand {
 }
 
 #[derive(Subcommand)]
+enum WebCommand {
+    /// Run `vendetta-web`, the web app at an address of its own, on this host from login on.
+    ///
+    /// For one host: `vendetta plugin install web` brings the program.
+    Setup,
+}
+
+#[derive(Subcommand)]
 enum Action {
     /// This host at a glance, and what to run for each thing wrong.
     ///
@@ -289,6 +297,11 @@ enum Action {
     Coordinator {
         #[command(subcommand)]
         command: vendetta_coordinator::coordinator::Command,
+    },
+    /// The web app at an address of its own.
+    Web {
+        #[command(subcommand)]
+        command: WebCommand,
     },
     /// Inside a sandbox: the host worker's link to this sandbox's worker.
     #[command(hide = true)]
@@ -676,6 +689,12 @@ fn run() -> Result<()> {
     }
     if let Some(Action::People { command }) = cli.command {
         return vendetta_people::people::members::command(cli.config, command);
+    }
+    if let Some(Action::Web {
+        command: WebCommand::Setup,
+    }) = cli.command
+    {
+        return vendetta_coordinator::service::web_setup();
     }
     if let Some(Action::Coordinator { command }) = cli.command {
         return match command {

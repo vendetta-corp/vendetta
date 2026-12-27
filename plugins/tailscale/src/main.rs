@@ -1,5 +1,5 @@
 //! The admin's and each instance's app endpoint, and this computer's
-//! coordinator, on the tailnet. The worker
+//! coordinator and web app, on the tailnet. The worker
 //! names the targets (`expose_targets`: an id and a loopback port); this
 //! plugin serves each on its port (`tailscale serve --https=PORT`) and, on a
 //! tagged node, at its own name (`--service=svc:NAME`, a Tailscale Service),
@@ -47,6 +47,9 @@ pub(crate) struct Settings {
     /// The Service name of this host's coordinator, served only while this is set
     /// and `coordinator.toml` exists; empty serves it by port only.
     pub(crate) coordinator: Option<String>,
+    /// The Service name of this host's `vendetta-web`, the web app at an address of its
+    /// own (port 8742), served only while this is set; empty serves it by port only.
+    pub(crate) web: Option<String>,
     /// The command that runs `tailscale`; you are its operator
     /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
     pub(crate) tailscale: Vec<String>,
@@ -65,6 +68,7 @@ impl Default for Settings {
             admin: None,
             prefix: None,
             coordinator: None,
+            web: None,
             tailscale: vec!["tailscale".into()],
             curl: "curl".into(),
             _public: Vec::new(),

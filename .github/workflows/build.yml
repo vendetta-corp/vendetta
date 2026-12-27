@@ -22,7 +22,9 @@ env:
 jobs:
   # Compiling is a few minutes; linking some 45 programs, each optimised whole, is the rest. So each target's
   # programs are built in parts, side by side.
+  # After `web`: vendetta-web holds the web client.
   programs:
+    needs: web
     strategy:
       fail-fast: false
       matrix:
@@ -73,8 +75,14 @@ jobs:
         with:
           shared-key: build-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' && startsWith(matrix.part, '1/') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: part-web
+          path: target/web
       - name: Build
         run: |
+          tar -xzf target/web/web.tar.gz -C target/web
+          export VENDETTA_WEB_DIST="$PWD/target/web/dist"
           git config --global --add safe.directory "$PWD"
           export VENDETTA_REVISION="$(git rev-parse HEAD)" VENDETTA_IMAGE_SOURCES="$(sh integrations/sandbox/sources.sh)"
           [ -z "$TAG" ] || export VENDETTA_RELEASE_TAG="$TAG"
@@ -175,6 +183,8 @@ jobs:
             done
             # The worker names the commit it was built from: a deploy checks it.
             grep -qaF "$commit" "programs/$target/vendetta"
+            # And vendetta-web holds this web client: its script is in the list of files.
+            grep -qaF "$(basename web/dist/assets/index-*.js)" "programs/$target/vendetta-web"
             bash scripts/release/pack.sh binaries out "$target" "programs/$target"
           done
           cd out
