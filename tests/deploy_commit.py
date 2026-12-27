@@ -5,6 +5,7 @@ machine is a folder. No network, no login, and never this host's own install."""
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, BAD, RED = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 TARGETS = "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"
 NOTIFY, SCHEDULE, ANN = "vendetta-notify.service", "vendetta-schedule.service", "vendetta-person-notify@ann.service"
+WEB = "vendetta-web.service"
 VM = "vendetta-microvm@groceries.service"
 
 # A file `drop` names the step whose connection is lost once: what it started goes on without it.
@@ -38,8 +40,10 @@ SYSTEMCTL = """#!/bin/bash
 echo "$*" >> "$HOME/calls"; cd "$HOME/units" || exit 1; shift
 case "$1" in
     list-units) for unit in *; do for name in "$@"; do [[ "$unit" != $name ]] || echo "$unit loaded active running"; done; done;;
+    is-enabled) [ -e "$2" ];;
     show) cut -d' ' -f1 "$2";;
     stop) rm "$2";;
+    disable) rm "$3";;
     restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
         rm -f "$2"; [ ! -e "$T/dead" ] || exit 1; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
 esac
@@ -59,9 +63,15 @@ READLINK = """#!/bin/bash
 pid="${1#/proc/}"; now="$(ls -i "$HOME/.local/bin/vendetta" | awk '{ print $1 }')"
 grep -h "^${pid%/exe} " "$HOME"/units/* | while read -r _ from; do [ "$from" = "$now" ] || echo "$HOME/.local/bin/vendetta (deleted)"; done
 """
+# launchd forgets a job at `bootout`: nothing but `bootstrap` with its plist brings it back.
 LAUNCHCTL = """#!/bin/bash
 echo "$*" >> "$HOME/calls"; job="$HOME/units/${2##*.}"
-case "$1" in print) [ -e "$job" ] && printf '\\tstate = running\\n\\tpid = %s\\n' "$(cut -d' ' -f1 "$job")";; bootout) rm "$job";; esac
+case "$1" in
+    print) [ -e "$job" ] && printf '\\tstate = running\\n\\tpid = %s\\n' "$(cut -d' ' -f1 "$job")";;
+    bootout) rm "$job";;
+    bootstrap) job="${3%.plist}"; job="$HOME/units/${job##*.}"; [ -e "$3" ] && [ ! -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
+    kickstart) job="$HOME/units/${3##*.}"; [ -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
+esac
 """
 DF = """#!/bin/bash
 echo head; echo "disk 0 0 $([ -e "$T/full" ] && echo 100 || echo 99999999) 0 /"
@@ -80,6 +90,7 @@ case "$*" in
     "people update") echo updated >> "$HOME/people.calls";;
 esac
 """
+COORDINATOR_UNIT = ".config/systemd/user/vendetta-coordinator.service"
 INSTALL = """#!/bin/bash
 install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
@@ -91,6 +102,14 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     if [[ "$(uname -s)" == Darwin ]]; then install_launch_agent notify; install_launch_agent schedule; else systemctl --user restart vendetta-schedule.service; fi
     install_web web; printf 'plugins = "app"\\nsource = "%s"\\nrelease = "%s"\\n' "$PWD" "$2" > "$HOME/.config/vendetta/install.toml"
 fi
+"""
+# Refuses to run beside a service that could still write.
+REPAIR = """#!/bin/bash
+if [ "$1" = --try ]; then [ ! -e "$T/fails to try" ]; exit; fi
+[ ! -e "$T/fails" ] && [ -z "$(ls "$HOME/units")" ] || exit 1
+[ ! -e "$T/dies" ] || { rm "$T/dies"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
+touch "$T/repairing"; [ ! -e "$T/slow repair" ] || sleep 3  # sleep-ok: one that takes its time
+printf 'read by the old one' > "$HOME/.local/state/vendetta/notifications/messaging-1.json"
 """
 GH = """#!/usr/bin/env python3
 import json, os, shutil, sys
@@ -125,6 +144,7 @@ def archives(top: Path, commit: str, text: str = "") -> None:
     write(made / "plugins/app/vendetta-app", f"app of {commit}")
     write(made / "kit/install.sh", INSTALL)
     write(made / "kit/web/dist/index.html", commit)
+    write(made / "kit/integrations/vendetta-coordinator.service", commit)
     folder.mkdir()
     for name, part in (("kit", "kit"), *((f"{part}-{target}", part) for target in TARGETS for part in ("core", "plugins"))):
         with tarfile.open(folder / f"vendetta-{name}.tar.gz", "w:gz") as tar:
@@ -143,8 +163,16 @@ def machine(top: Path, name: str) -> Path:
     if name == "edge":
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
         write(home / "units/vendetta-coordinator.service", started.format(11))
+        write(home / COORDINATOR_UNIT, OLD)
+        write(home / ".local/state/vendetta-coordinator/plugins/vendetta/notifications/app-topics.json", "chats")
+        write(home / f"units/{WEB}", started.format(12))
         return home
-    for pid, unit in enumerate(("notify", "schedule") if name == "air" else (NOTIFY, SCHEDULE), 21):
+    if name == "desk":  # it was the coordinator once
+        (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
+    if name == "air":  # a Mac with the web app
+        write(home / ".local/bin/vendetta-web", OLD)
+        write(home / "Library/LaunchAgents/dev.vendetta.web.plist", "")
+    for pid, unit in enumerate(("notify", "schedule", "web") if name == "air" else (NOTIFY, SCHEDULE), 21):
         write(home / "units" / unit, started.format(pid))
     write(home / ".config/vendetta/install.toml", f'plugins = "app"\nsource = "/none"\nrevision = "{OLD}"\n')
     write(home / ".config/systemd/user/vendetta-notify.service", f'Environment="PATH={os.environ["PATH"]}"\n')
@@ -160,7 +188,7 @@ def main() -> None:
                            ("sqlite3", SQLITE.replace("REAL", shutil.which("sqlite3") or "sqlite3-is-missing")), ("ldd", "#!/bin/bash\n")):
             write(top / "bin" / name, text)
         os.environ.update(T=str(top), PATH=f"{top}/bin:{os.environ['PATH']}", XDG_CONFIG_HOME=str(top / "config"),
-                          HOME=str(top / "me"), VENDETTA_TEST_DEPLOY_SETTLE_MS="1500")
+                          HOME=str(top / "me"), VENDETTA_TEST_DEPLOY_SETTLE_MS="1500", VENDETTA_TEST_DEPLOY_LOOK_MS="1000")
         write(top / "config/vendetta/config.toml", f'[deploy]\nssh_command = "{top}/bin/ssh"\n[deploy.hosts.me]\n' + "".join(
             f'[deploy.hosts.{name}]\nssh = "{name}"\n' for name in ("edge", "desk", "lap", "air", "asleep")))
         names = ("me", "edge", "desk", "lap", "air")
@@ -192,8 +220,20 @@ def main() -> None:
         def deploy(*args, ok=True):
             done = subprocess.run([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args], cwd=ROOT,
                                   capture_output=True, text=True, timeout=90)
-            assert (done.returncode == 0) == ok, done.stdout + done.stderr
-            return done.stdout + done.stderr
+            said = done.stdout + done.stderr
+            if ok and "--host" not in args:  # one of the config's machines is asleep, which is no success
+                assert done.returncode and said.endswith("deploy: no answer from asleep\n"), said
+            else:
+                assert (done.returncode == 0) == ok, said
+            return said
+
+        def ends(at, *args):
+            """deploy.py with ARGS, killed once AT holds: its session, and with it all it left there, is gone."""
+            begun = subprocess.Popen([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), *args],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            wait(at)
+            os.killpg(begun.pid, signal.SIGKILL)
+            begun.wait()
 
         def running(home):
             return next(c for c in (OLD, NEW, BAD) if c in (home / ".local/bin/vendetta").read_text())
@@ -201,7 +241,7 @@ def main() -> None:
         def all_run(commit):
             assert {name: running(home) for name, home in homes.items()} == dict.fromkeys(homes, commit)
             assert all((home / ".local/share/vendetta/web/index.html").read_text() == commit for home in homes.values())
-            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 1, "desk": 4, "lap": 2, "air": 2}
+            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 3}
 
         def state(home):
             return (home / ".cache/vendetta-deploy/state").read_text()
@@ -243,9 +283,13 @@ def main() -> None:
         assert f'revision = "{OLD}"' in (desk / ".config/vendetta/install.toml").read_text()
         assert (desk / ".local/bin/.vendetta-commit").read_text() == OLD
         assert (desk / f".cache/vendetta-deploy/{BAD}/before/chats/notifications_messaging-1.json").read_text() == "chats"
+        edge = homes["edge"]
+        kept = f".cache/vendetta-deploy/{BAD}/before/chats"
+        assert [file.read_text() for file in (edge / kept).glob("*app-topics.json")] == ["chats"], list((edge / kept).iterdir())
         assert "did not come" not in out and "open=''" in state(desk), state(desk)
         assert "the last deploy here was" in deploy("--back", NEW, "--host", "edge", ok=False)
         deploy("--back", BAD[:9], "--host", "edge")
+        assert (edge / COORDINATOR_UNIT).read_text() == OLD
         all_run(OLD)
 
         # One whose scheduler ends as it starts goes back too.
@@ -263,12 +307,14 @@ def main() -> None:
         assert "asleep       NOT DEPLOYED" in out and "people updated" in out and "going back" not in out, out
         assert f"vendetta plugin install needs a clean checkout at {NEW[:9]}, which {top}/checkout is not" in out, out
         all_run(NEW)
+        assert (edge / COORDINATOR_UNIT).read_text() == NEW
         assert [folder.name for folder in (top / "me/.cache/vendetta-deploy-downloads").iterdir()] == [NEW]
         assert (desk / "people.calls").exists() and not (lap / "people.calls").exists()
         assert "nothing to do" in deploy()
         # What it may restart, and no other: a micro VM ends with every agent in it.
         assert (desk / "units" / VM).read_text() == vm and VM not in (desk / "calls").read_text()
         assert (desk / "units" / ANN).read_text() != "31 1\n"
+        assert f"--user restart {WEB}" in (homes["edge"] / "calls").read_text()
         # No release the plugins would be asked of; the checkout someone works in stays named, and untouched.
         record = (lap / ".config/vendetta/install.toml").read_text()
         assert record == f'plugins = "app"\nsource = "{top}/checkout"\nrevision = "{NEW}"\n', record
@@ -289,10 +335,15 @@ def main() -> None:
         db.close()
         assert f"stop {NOTIFY}" in (lap / "calls").read_text()
         said()
+        # The web app came after it: going back takes its program, and the service that would look for it.
+        write(lap / ".local/bin/vendetta-web", NEW)
+        write(lap / "units" / WEB, "41 1\n")
         deploy("--back", NEW, "--host", "lap")
+        assert f"--user disable --now {WEB}" in (lap / "calls").read_text() and not (lap / ".local/bin/vendetta-web").exists()
         all_run(OLD)
 
         # The copy fails with no deploy.py left to go back: the services stopped for it run again.
+        os.environ["VENDETTA_TEST_DEPLOY_LOOK_MS"] = "60000"
         said(log2=[NEW])
         (top / "broken").write_text("2")
         begun = subprocess.Popen([sys.executable, str(ROOT / "scripts/deploy/deploy.py"), "--host", "lap"],
@@ -307,12 +358,14 @@ def main() -> None:
             (top / left).unlink()
         said()
 
-        # Going back is cut short, and the same commit comes again: what is left of before/ is put back first.
+        # Going back is cut short, and the same commit comes again before the machine's own watch looks: what is
+        # left of before/ is put back first.
         (top / "cut").touch()
         deploy("--back", NEW, "--host", "lap", ok=False)
         assert "reached=back\n" in state(lap) and "open=1" in state(lap), state(lap)
         deploy("--host", "lap")
         assert running(lap) == NEW
+        os.environ["VENDETTA_TEST_DEPLOY_LOOK_MS"] = "1000"
 
         # Going back by hand is checked too.
         (top / "dead").touch()
@@ -346,7 +399,7 @@ def main() -> None:
         taken = subprocess.run(["bash", str(ROOT / "scripts/deploy/host.sh"), "take", NEW, "again"],
                                env={**os.environ, "HOME": str(air)}, capture_output=True, text=True)
         assert taken.returncode and (there / "kit/install.sh").exists(), taken.stdout + taken.stderr
-        assert running(air) == NEW and len(list((air / "units").iterdir())) == 2
+        assert running(air) == NEW and len(list((air / "units").iterdir())) == 3
         assert "it is done again, and checked" in deploy("--host", "air")
         assert "open=''" in state(air) and "nothing to do" in deploy("--host", "air")
         deploy("--back", NEW, "--host", "air")
@@ -368,6 +421,76 @@ def main() -> None:
         assert "deploy: failed on edge" in deploy("--host", "edge", "--host", "me", ok=False)
         (top / "mute").unlink()
         deploy("--back", NEW, "--host", "me")
+        all_run(OLD)
+
+        # Nothing that --back could be asked beside.
+        assert "--back has no --dry-run" in deploy("--back", NEW, "--dry-run", "--host", "lap", ok=False)
+        # One that is asleep was not put back.
+        assert "NOT PUT BACK" in deploy("--back", NEW, "--host", "asleep", ok=False)
+
+        # What the new version saved is made readable for the old one: on going back, with every service stopped.
+        chats = lap / ".local/state/vendetta/notifications/messaging-1.json"
+        repair = top / "repair"
+        write(repair, REPAIR)
+        for step in ("fails to try", "fails"):
+            (top / step).touch()
+            out = deploy(NEW, "--host", "lap", "--repair", str(repair), ok=step == "fails")
+            if step == "fails to try":
+                assert "the repair for going back does not run here" in out and running(lap) == OLD, out
+            (top / step).unlink()
+        assert running(lap) == NEW and chats.read_text() == "chats"
+        # One that fails leaves the services up and going back open, and the machine tries again.
+        (top / "fails").touch()
+        assert "the repair for the version before failed" in deploy("--back", NEW, "--host", "lap", ok=False)
+        assert set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE}
+        (top / "fails").unlink()
+        wait(lambda: "open=''" in state(lap))
+        assert running(lap) == OLD and chats.read_text() == "read by the old one", chats.read_text()
+        chats.write_text("chats")
+
+        # deploy.py ends as going back begins: it goes on, and the old version finds its chats.
+        deploy(NEW, "--host", "lap", "--repair", str(repair))
+        (top / "slow repair").touch()
+        (top / "repairing").unlink()
+        ends(lambda: (top / "repairing").exists(), "--back", NEW, "--host", "lap")
+        wait(lambda: "open=''" in state(lap))
+        (top / "slow repair").unlink()
+        assert running(lap) == OLD and chats.read_text() == "read by the old one"
+        assert set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE}
+        # Going back itself is killed with the services stopped: the machine's watch finishes it.
+        deploy(NEW, "--host", "lap", "--repair", str(repair))
+        chats.write_text("chats")
+        (top / "dies").touch()
+        deploy("--back", NEW, "--host", "lap", ok=False)
+        wait(lambda: "open=''" in state(lap))
+        assert running(lap) == OLD and chats.read_text() == "read by the old one"
+        assert set(unit.name for unit in (lap / "units").iterdir()) == {NOTIFY, SCHEDULE}
+
+        # deploy.py ends before its checks, during the install or as they begin, on Linux and on a Mac: with no word
+        # that all is well the machine goes back by itself, and a late one changes nothing.
+        os.environ["VENDETTA_TEST_DEPLOY_WATCH_MS"] = "6000"
+        three = (lap, air, edge)
+        for begins in (False, True):
+            if not begins:
+                (top / "began").unlink(missing_ok=True)
+                (top / "slow").touch()
+            ends(lambda: all(running(home) == BAD and "install\\ ended" in state(home) for home in three) if begins
+                 else (top / "began").exists(), BAD, "--host", "lap", "--host", "air", "--host", "edge")
+            (top / "slow").unlink(missing_ok=True)
+            wait(lambda: all("back\\ ended" in state(home) and "open=''" in state(home) for home in three))
+            assert [running(home) for home in three] == [OLD] * 3
+            for home in three:
+                late = subprocess.run(["bash", str(ROOT / "scripts/deploy/host.sh"), "done", BAD, "any"],
+                                      env={**os.environ, "HOME": str(home)}, capture_output=True, text=True)
+                assert late.returncode and "it did not stay" in late.stdout and running(home) == OLD, late.stdout
+        all_run(OLD)
+        # One that deploy.py found good stays when that time is over.
+        os.environ["VENDETTA_TEST_DEPLOY_WATCH_MS"] = "10000"
+        deploy(NEW, "--host", "air")
+        over = int(re.search(r"limit=(\d+)", state(air)).group(1)) + 2
+        wait(lambda: time.time() > over)
+        assert running(air) == NEW and "install\\ ended" in state(air), state(air)
+        deploy("--back", NEW, "--host", "air")
         all_run(OLD)
     print("deploy_commit: ok")
 

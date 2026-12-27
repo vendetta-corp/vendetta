@@ -210,7 +210,8 @@ def scenario(fixture, control, admin_port):
     check(steps[0]['url'] == 'https://login.tailscale.com/admin/services/new?name=vendetta-ana', steps)
     policy = steps[-1]['copy']
     check('"svc:vendetta": ["tag:server"]' in policy and '"svc:vendetta-ana": ["tag:server"]' in policy
-          and '"dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]' in policy, policy)
+          and '"svc:vendetta-web": ["tag:server"]' in policy
+          and '"dst": ["svc:vendetta", "svc:vendetta-ana", "svc:vendetta-web"], "ip": ["tcp:443"]' in policy, policy)
     listed = fixture.run('list').stdout
     check('https://vendetta-ana.test.ts.net/ · not live yet' in listed, listed)
     wait('ana linked', lambda: person(fixture, 'ana')['status'] == 'online')
@@ -280,6 +281,12 @@ def scenario(fixture, control, admin_port):
     failed = fixture.run('add', 'cat', '--port', str(blocked), ok=False)
     said = failed.stdout + failed.stderr
     check(f'served to http://127.0.0.1:9' in said or f'Port {blocked} is in use' in said, said)
+
+    # This host's vendetta-web, named by the `web` key.
+    web = target(control, 'web')
+    check(web and web['port'] == 8742 and web['service'] == 'svc:vendetta-web', web)
+    check(serve()['Services']['svc:vendetta-web']['Web']['vendetta-web.test.ts.net:443']
+          ['Handlers']['/']['Proxy'] == 'http://127.0.0.1:8742', serve())
 
     # This host's coordinator: served by port and name once its coordinator.toml
     # exists, at its listen port; its entries go with the file, the others stay.
@@ -441,6 +448,7 @@ def main():
                 'admin = "vendetta"\n'
                 'prefix = "vendetta-"\n'
                 'coordinator = "vendetta-coordinator"\n'
+                'web = "vendetta-web"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
                 f'curl = "{base}/bin/curl"\n'
                 'public = ["public-probe"]\n\n'

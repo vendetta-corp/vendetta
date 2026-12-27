@@ -1,9 +1,10 @@
 // Videos and audio files kept on this device once played: the whole copy by
 // blob ID, kept only when its size matches the blob's, 1 GiB at most, the least
 // recently used dropped first. Every player, poster, and frame reads through it.
-import { createStore, del, entries, get, set, clear } from "idb-keyval";
+import { del, entries, get, set, clear } from "idb-keyval";
 import { KEPT_CAP, type KeptCopy, evictions, wholeCopy } from "../kit/media";
 import type { Blob as MediaBlob } from "../kit/models";
+import { openStore } from "./servers";
 
 /** Where copies live: IndexedDB in the browser, memory in tests. */
 export interface KeptBackend {
@@ -19,9 +20,9 @@ export interface KeptBackend {
 
 /** Copies in their own IndexedDB store, apart from attachments and uploads. */
 export function indexedBackend(): KeptBackend {
-  const copies = createStore("vendetta-kept-media", "copies");
+  const copies = openStore("vendetta-kept-media", "copies");
   // Sizes and uses apart, so trimming never reads the copies themselves.
-  const index = createStore("vendetta-kept-media-index", "index");
+  const index = openStore("vendetta-kept-media-index", "index");
   return {
     async read(id) {
       const data = await get<Blob>(id, copies);

@@ -1,55 +1,32 @@
-// What this browser keeps: credentials and small preferences in localStorage,
-// chat history, attachments, and narrated audio in IndexedDB.
-import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany } from "idb-keyval";
+// What this browser keeps in IndexedDB, for the server the page is on: chat history, attachments,
+// and unsent things; and narrated audio, for all of them.
+import { type UseStore, clear, createStore, del, delMany, entries, get, keys, set, setMany, update } from "idb-keyval";
 import { type ChatState, STATE_VERSION, sameMeta, saveChat, saveMeta, tryRestoreState } from "../kit/chatState";
+import type { MentionRef } from "../kit/mentions";
+import type { Message } from "../kit/models";
 import type { KeptVoice } from "../kit/voice";
+import { keeping, refuse, unneeded } from "./local";
+import { openStore } from "./servers";
 
-const state = createStore("vendetta-state", "kv");
+export { readLocal, writeLocal } from "./local";
+export { credentials, readHere, writeEntryHere, writeHere } from "./servers";
+
+const state = openStore("vendetta-state", "kv");
 /** Attachments downloaded from Vendetta: a cache, bounded, any of it fetched again on demand. */
-const blobStore = createStore("vendetta-blobs", "blobs");
+const blobStore = openStore("vendetta-blobs", "blobs");
 /** Each download's size and when it was last used, by ID, for the bound. */
-const blobIndex = createStore("vendetta-blob-index", "index");
+const blobIndex = openStore("vendetta-blob-index", "index");
 /** What only this browser has: uploads not yet sent and voice notes kept until Vendetta accepts them. Never bounded. */
-const outboxStore = createStore("vendetta-outbox", "blobs");
+const outboxStore = openStore("vendetta-outbox", "blobs");
 const narrationStore = createStore("vendetta-narration", "audio");
 /** Each chat's unsent attachments, by chat, as its draft keeps them: only on this device. */
-const draftStore = createStore("vendetta-drafts", "attachments");
-
-export interface StoredCredentials {
-  server: string;
-  token: string;
-  device?: string;
-}
-
-const PREFIX = "vendetta.";
-
-export function readLocal<T>(name: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(PREFIX + name);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
-  } catch {
-    return fallback;
-  }
-}
-
-export function writeLocal(name: string, value: unknown) {
-  try {
-    if (value === undefined || value === null) localStorage.removeItem(PREFIX + name);
-    else localStorage.setItem(PREFIX + name, JSON.stringify(value));
-  } catch {
-    // Private windows and full storage still work for this session.
-  }
-}
-
-export const credentials = {
-  load: () => readLocal<StoredCredentials | null>("credentials", null),
-  save: (value: StoredCredentials) => writeLocal("credentials", value),
-  clear: () => writeLocal("credentials", null),
-};
+const draftStore = openStore("vendetta-drafts", "attachments");
 
 const CHAT_PREFIX = "chat:";
 const OLD_STATE_KEY = "chat";
 const META_KEY = "meta";
+/** The chats' name among what this browser may refuse to keep. */
+const CHATS = "chats";
 
 const isChatStateKey = (key: string): boolean =>
   key === OLD_STATE_KEY || key === META_KEY || key.startsWith(CHAT_PREFIX);
@@ -135,8 +112,10 @@ export function createPersistence(store: UseStore): ChatPersistence {
       lastMeta = nextMeta;
       lastChats = nextChats;
       hasBaseline = true;
+      unneeded(CHATS);
     } catch {
-      // History is a cache of the server's; losing a save is harmless.
+      // History is a cache of the server's; losing a save costs only what was not sent (`allKept`).
+      refuse(CHATS);
     }
   };
 
@@ -235,12 +214,40 @@ export const keptVoice = {
     }
   },
   async save(value: KeptVoice[]) {
-    try {
-      await set("keptVoice", value, state);
-    } catch {
-      // The audio is still in the blob store; only its bound is lost.
-    }
+    // The audio is still in the blob store: without this only its bound is lost.
+    await keeping("keptVoice", set("keptVoice", value, state));
   },
+};
+
+/** When a send first went, and as which device: a server knows one again by both, for a day. */
+export interface FirstSent {
+  at?: number;
+  device?: string;
+  /** The servers it was written to and may run on: a worker serving directly, or "" for the paired one. */
+  to?: string[];
+  /** The agents and tasks it names, which its words alone don't tell the server. */
+  mentions?: MentionRef[];
+}
+
+/** A send Vendetta has not confirmed: the message as it is now, `left` when its server was left with it on its way. */
+export interface HeldSend extends FirstSent {
+  message: Message;
+  left?: boolean;
+}
+
+/**
+ * The owner's sends not confirmed, by client ID, each until Vendetta answers or the owner discards it.
+ * They are kept beside the chats: another tab on this server saves its own copy of those, without them.
+ */
+export const heldSends = {
+  load: async (): Promise<Record<string, HeldSend>> => (await get<Record<string, HeldSend>>("held", state).catch(() => undefined)) ?? {},
+  keep: (sends: Record<string, HeldSend>) => keeping("held", update<Record<string, HeldSend>>("held", (kept) => ({ ...kept, ...sends }), state)),
+  drop: (ids: string[]) =>
+    keeping(
+      "held",
+      update<Record<string, HeldSend>>("held", (kept) => Object.fromEntries(Object.entries(kept ?? {}).filter(([id]) => !ids.includes(id))), state),
+    ),
+  clear: () => del("held", state).catch(() => {}),
 };
 
 /** An attachment of a chat's draft, as this device keeps it: its bytes and what they are. */
@@ -273,15 +280,20 @@ export const draftAttachments = {
       return [];
     }
   },
+  /** Should storage refuse, the draft keeps its attachments for this visit only. */
   async save(chat: string, list: DraftAttachment[]) {
-    try {
-      if (list.length) await set(chat, list.map(({ kind, mime, data, fileName, duration }) => ({ kind, mime, data, fileName, duration })), draftStore);
-      else await del(chat, draftStore);
-    } catch {
-      // Storage refused: the draft keeps its attachments for this visit only.
-    }
+    await keeping(`draft ${chat}`, list.length ? set(chat, list.map(({ kind, mime, data, fileName, duration }) => ({ kind, mime, data, fileName, duration })), draftStore) : del(chat, draftStore));
   },
   clear: () => clear(draftStore).catch(() => {}),
+};
+
+/** Among the drafts, no chat's own. */
+const REFUSED = "new agents refused";
+
+/** New agents whose start was refused with their form closed, files and all, for the next form. */
+export const refusedKept = {
+  load: async <T>(): Promise<T[]> => (await get<T[]>(REFUSED, draftStore).catch(() => undefined)) ?? [],
+  save: (forms: unknown[]) => void keeping(REFUSED, forms.length ? set(REFUSED, forms, draftStore) : del(REFUSED, draftStore)),
 };
 
 /** How much downloaded attachment data this browser keeps, least recently used going first. */
@@ -336,7 +348,7 @@ export class BlobCache {
     const old = this.urls.get(id);
     if (old) URL.revokeObjectURL(old);
     this.urls.set(id, url);
-    if (kept) set(id, data, outboxStore).catch(() => {});
+    if (kept) void keeping(id, set(id, data, outboxStore));
     else void this.download(id, data);
     return url;
   }
@@ -382,6 +394,7 @@ export class BlobCache {
     const url = this.urls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.urls.delete(id);
+    unneeded(id);
     del(id, outboxStore).catch(() => {});
     del(id, blobStore).catch(() => {});
     del(id, blobIndex).catch(() => {});

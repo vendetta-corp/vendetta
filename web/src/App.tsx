@@ -20,6 +20,7 @@ import { PageViewer } from "./ui/Pages";
 import { PageScreen } from "./ui/PageScreen";
 import { Pairing, Settings } from "./ui/Settings";
 import { Rail } from "./ui/Rail";
+import { ServersDialog } from "./ui/Servers";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
@@ -88,6 +89,7 @@ export function App() {
   const inspector = inspectorRoom && inspectorOpen;
   const narrow = width < 900;
   const link = useApp((s) => s.link.kind);
+  const choosing = useApp((s) => s.choosing);
   // Until a page comes with its title: its own in the menus, else what its plugin's page is called there.
   const pageLabel = useApp((s) => {
     if (route.kind !== "plugin") return undefined;
@@ -115,6 +117,7 @@ export function App() {
   });
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
+  const servers = choosing && <ServersDialog />;
 
   let screen;
   switch (route.kind) {
@@ -163,6 +166,7 @@ export function App() {
         <AlertBanner />
         <MarkEditorHost />
         <KeyboardHost />
+        {servers}
       </>
     );
   return (
@@ -217,6 +221,7 @@ export function App() {
       <AlertBanner />
       <MarkEditorHost />
       <KeyboardHost />
+      {servers}
     </div>
   );
 }
