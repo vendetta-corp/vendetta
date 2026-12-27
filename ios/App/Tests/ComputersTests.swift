@@ -292,13 +292,40 @@ final class ComputersTests: XCTestCase {
         XCTAssertNotNil(model.attempts[client])
         await until("online again") { model.isOnline && model.synced }
         XCTAssertNotNil(model.attempts[client], "only this device says it went")
+        try showTaken(client, "shown")
+        await until("forgotten") { model.attempts[client] == nil }
+    }
+
+    /// The chat shows that Vendetta took the message.
+    private func showTaken(_ client: String, _ text: String) throws {
         let shown: JSON = [
             "id": "900000000000000001", "topic": "t-running", "from": "owner",
-            "ts": .number(Double(Int(Date().timeIntervalSince1970 * 1000))), "kind": "text", "format": "plain", "text": "shown",
+            "ts": .number(Double(Int(Date().timeIntervalSince1970 * 1000))), "kind": "text", "format": "plain", "text": .string(text),
             "client_id": .string(client), "outcome": "accepted",
         ]
         try XCTUnwrap(MockSocket.live).event(["type": "message", "message": shown])
-        await until("forgotten") { model.attempts[client] == nil }
+    }
+
+    func testAMessageTheChatShowsTakenAsItsClipGoesUpAgainStaysTaken() async throws {
+        let computers = await started()
+        let model = computers.model
+        let text = "a clip taken meanwhile"
+        let client = try await uploadingAgain(computers, text)
+        // Longer than the new link takes.
+        MockSocket.uploads.delay = 4_000
+        try pairAgain(computers)
+        await until("paired") { self.keychain.load()?.device == "mock-device" }
+        await online(computers)
+        try showTaken(client, text)
+        await until("taken") { self.message(model, text)?.delivery == .accepted }
+        XCTAssertNotNil(model.uploadTasks[client], "still going up")
+        await until("its clip is up") { model.uploadTasks[client] == nil }
+        let shown = try XCTUnwrap(message(model, text))
+        XCTAssertEqual(shown.delivery, .accepted)
+        XCTAssertFalse(shown.offersSendAgain)
+        XCTAssertNil(model.attempts[client])
+        XCTAssertNil(model.unanswered[client])
+        XCTAssertEqual(sends(text), 1)
     }
 
     func testAfterPairingAgainAStopThatWentUnansweredIsUncertain() async throws {

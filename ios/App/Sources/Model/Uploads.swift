@@ -426,11 +426,24 @@ extension AppModel {
         if attempts.removeValue(forKey: client) != nil { saveAttempts() }
     }
 
+    /// The message once its chat shows Vendetta has it.
+    private func shownTaken(_ client: String, in topic: String?) -> Message? {
+        state.sent(clientId: client, in: topic).flatMap { [.sending, .failed].contains($0.delivery) ? nil : $0 }
+    }
+
+    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor fails.
+    private func takenMeanwhile(_ client: String, in topic: String?) -> Bool {
+        guard let taken = shownTaken(client, in: topic) else { return false }
+        forgetAttempt(client)
+        letSleep(client)
+        settleSend(client, .accepted(taken.id))
+        return true
+    }
+
     /// Forgets those the chat itself shows Vendetta has, once none is on its way.
     func settleAttempts() {
         for (client, first) in attempts where unanswered[client] == nil && uploadTasks[client] == nil {
-            guard let sent = state.sent(clientId: client, in: first.topic), ![.sending, .failed].contains(sent.delivery) else { continue }
-            forgetAttempt(client)
+            if shownTaken(client, in: first.topic) != nil { forgetAttempt(client) }
         }
     }
 
@@ -518,7 +531,7 @@ extension AppModel {
 
     /// Uploads a send's files, showing how far in its bubble, then sends it.
     /// A failed upload fails the message, which Send again resumes. One Vendetta would have known for the one it may
-    /// have when this began, and no longer would, waits for the owner instead.
+    /// have when this began, and no longer would, waits for the owner instead. One the chat shows it took goes no more.
     func sendAfterUploading(_ frame: JSON, clientId: String, files: [OutgoingAttachment], topic: String?) {
         let ids = files.compactMap(\.upload)
         uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
@@ -534,6 +547,7 @@ extension AppModel {
             // Cancelled by the owner: already failed.
             guard self.uploadTasks.removeValue(forKey: clientId) != nil else { return }
             self.uploadProgress[clientId] = nil
+            if self.takenMeanwhile(clientId, in: topic) { return }
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
@@ -654,7 +668,7 @@ extension AppModel {
     /// The owner stopped a message's upload: it waits as failed, to send
     /// again (going on from where it stopped) or discard.
     func cancelUpload(_ message: Message) {
-        guard let client = message.clientId, stopUploading(client) else { return }
+        guard let client = message.clientId, stopUploading(client), !takenMeanwhile(client, in: message.topic) else { return }
         failLocal(clientId: client, message: Self.uploadCancelled)
     }
 
