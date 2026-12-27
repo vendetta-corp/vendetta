@@ -1247,7 +1247,7 @@ fn a_new_helper_tells_only_of_a_switch_the_last_one_did_not() {
 #[test]
 fn a_compaction_is_told_from_its_start_to_its_end() {
     let mut s = Switched::new();
-    let mut report = |s: &mut Switched, session: &str, compacting: bool| {
+    let report = |s: &mut Switched, session: &str, compacting: bool| {
         s.seq += 1;
         let mut state = json!({"v":1,"seq":s.seq,"session_id":session,"cwd":"/tmp","state":"idle","can_submit":true});
         if compacting {
@@ -1265,6 +1265,16 @@ fn a_compaction_is_told_from_its_start_to_its_end() {
     assert_eq!(report(&mut s, "session", false), None);
     let since = report(&mut s, "session", true);
     assert!(since.is_some());
+    assert_eq!(report(&mut s, "session", true), since);
+    // While its state is unknown none is told, and its start is kept.
+    s.host.snapshot.as_mut().unwrap().state = State::Unknown;
+    s.host.write(false).unwrap();
+    let read = fs::read(&s.host.hook).unwrap();
+    let unknown: HookRecord = serde_json::from_slice(&read).unwrap();
+    assert_eq!(
+        (unknown.state, unknown.compacting_ms),
+        (State::Unknown, None)
+    );
     assert_eq!(report(&mut s, "session", true), since);
     // A deploy replaces the helper.
     let mut next = host();

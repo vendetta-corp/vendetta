@@ -30,7 +30,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
-        compacting_ms: None,
+        compacting_ms: Some(1),
         turn: None,
         unseen: None,
         model_moved: None,
@@ -56,6 +56,8 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     assert_eq!(records[0].state, State::Unknown);
     assert_eq!(records[0].session_id, "native-session");
     assert_eq!(records[0].activity, None);
+    // What it was at when its helper died is over, as far as anyone knows.
+    assert_eq!(records[0].compacting_ms, None);
     // Marked stale, with when its Mod last reported.
     assert!(records[0].stale);
     assert_eq!(records[0].heartbeat_ms, record.heartbeat_ms);

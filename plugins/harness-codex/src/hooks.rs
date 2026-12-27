@@ -11,8 +11,6 @@ const EVENTS: &[&str] = &[
     "PreToolUse",
     "PostToolUse",
     "PermissionRequest",
-    "PreCompact",
-    "PostCompact",
     "Stop",
     "Interrupt",
     "SessionEnd",
@@ -59,18 +57,6 @@ pub(crate) fn status(event: &str, value: &Value, thread: Option<&str>) -> Option
             format!("Permission: {tool}"),
             Activity::Approval,
         )),
-        // A subagent's is its own. The rollout says nothing until a compaction is over; whatever
-        // it says then, a failure or an interrupt too, is newer than this and ends it.
-        "PreCompact" | "PostCompact" if value["agent_id"].is_string() => None,
-        "PreCompact" => Some(HookStatus {
-            compacting: true,
-            ..HookStatus::new(State::Running, "Compacting", Activity::Working)
-        }),
-        "PostCompact" => Some(HookStatus::new(
-            State::Running,
-            "Working",
-            Activity::Working,
-        )),
         "Stop" => Some(HookStatus::new(
             State::Input,
             "Turn complete · ready for you",
@@ -110,18 +96,6 @@ mod tests {
             Activity::Working
         );
         assert_eq!(activity("Stop", json!({})), Activity::Completed);
-    }
-
-    #[test]
-    fn a_compaction_is_said_from_its_start_to_its_end() {
-        let of = |event, value| status(event, &value, None);
-        let began = of("PreCompact", json!({"trigger": "manual"})).unwrap();
-        assert!(began.compacting);
-        assert_eq!(began.state, State::Running);
-        let ended = of("PostCompact", json!({"trigger": "manual"})).unwrap();
-        assert!(!ended.compacting);
-        assert_eq!(ended.state, State::Running);
-        assert!(of("PreCompact", json!({"agent_id": "sub"})).is_none());
     }
 
     #[test]
