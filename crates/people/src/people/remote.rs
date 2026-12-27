@@ -295,7 +295,7 @@ pub fn run_time(method: &str, args: &Value) -> Duration {
     use vendetta_protocol::reach::{Reach, reach};
     match method {
         // Asked by a router between its chats' messages, as what an agent does now is.
-        "prompts" | "list_history" => Duration::from_secs(10),
+        "prompts" | "list_history" | "chat_people" | "person_notes" => Duration::from_secs(10),
         _ if reach(method) == Some(Reach::At) && read_time(method).is_none() => {
             vendetta_protocol::deadline("FLEET_HOST", FLEET.long)
         }

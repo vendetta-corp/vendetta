@@ -874,7 +874,11 @@ impl Control {
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
                 Ok(receipt(false)?)
             }
-            Err(error) => Err(error),
+            Err(error) if vendetta_agents::agents::interactive::never_went(&error) => Err(error),
+            // Written, and no answer says that it was not taken.
+            Err(error) => Err(error.context(vendetta_protocol_rt::Uncertain(
+                "The agent may have the message".into(),
+            ))),
         }
     }
 }

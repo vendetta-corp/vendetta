@@ -164,8 +164,8 @@ pub struct Topic {
     pub managers: Vec<String>,
     /// The newest message read on any device.
     pub read: u64,
-    /// The newest message held from before any here named its row in the message log, as the chat got
-    /// its `log`: up to it, one that names none has one all the same.
+    /// The newest message held that named no row of the message log as the chat first got its `log`: up
+    /// to it, one that names none may have one all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unnamed: Option<u64>,
     pub created_ms: i64,
@@ -808,9 +808,10 @@ impl Message {
             && (self.approval.is_some() || self.alert.is_some() || self.timer.is_some())
     }
 
-    /// Whether it says which row of the message log it is, or its call's.
+    /// Whether it says which rows of the message log it becomes, if only that a part has none, or its
+    /// call's.
     pub fn names_row(&self) -> bool {
-        self.call.is_some() || self.sources.iter().any(|source| !source.is_empty())
+        self.call.is_some() || !self.sources.is_empty()
     }
 
     pub fn numeric_id(&self) -> u64 {

@@ -542,7 +542,7 @@ class StandIn:
         if method == 'chat_people':
             if params.get('conversation_key') != self.garden():
                 raise LookupError('not_shared: only a shared chat has people')
-            return {'people': [ANA, BOB, CARA]}
+            return {'people': [dict(ANA, me=True), BOB, CARA]}
         if method == 'person_notes':
             if params.get('conversation_key') != self.garden():
                 raise LookupError('not_shared: only a shared chat has notes between people')
@@ -551,8 +551,8 @@ class StandIn:
         if method == 'add_person_note':
             assert params['conversation_key'] == self.garden(), params
             now = int(time.time() * 1000)
-            people = {'ana': ANA, 'bob': BOB, 'cara': CARA}
-            note = {'id': now * 1000 + len(self.notes), 'at_ms': now, 'from': ANA, 'text': params['text'],
+            people = {'ana': dict(ANA, me=True), 'bob': BOB, 'cara': CARA}
+            note = {'id': now * 1000 + len(self.notes), 'at_ms': now, 'from': people['ana'], 'text': params['text'],
                     'mentions': [people[name] for name in params['mentions']]}
             with self.lock:
                 self.notes.append(note)

@@ -13,6 +13,10 @@ const MAX_HELD = 16;
 // on it, `left_ms` after it handed the command over.
 const COMMAND_RUNNING_MS = 4500;
 const SETTLED_MS = 2000;
+// What `/model` prints once a switch took; refused, it prints something else.
+const MODEL_SET = /^\s*Set model to /;
+// How long a switch that ended waits for the row of what it printed.
+const PRINTED_MS = 2000;
 // Characters the band above the prompt shows of each held prompt.
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
@@ -579,6 +583,8 @@ export class NativeBridge {
     this.approved = new Approved();
     this.agentApproved = new Map();
     this.agentCalls = new Map();
+    // The model a `/model` row named, until the row of what it printed (commandRow).
+    this.rowOf = null;
     // The one command of Vendetta's that Claude has now (startCommand).
     this.command = null;
     // The newest model switch it was, by its command id, whether it runs, and
@@ -1110,9 +1116,10 @@ export class NativeBridge {
   inputEntered(e, result) {
     if (result?.drop === undefined) this.typed(e);
   }
-  // A prompt or command typed at the prompt lifts a stop.
+  // A prompt or command of the person's lifts a stop, typed at the prompt or
+  // sent from Claude's own apps; a task's notification or a schedule does not.
   typed(e) {
-    if (e.origin === undefined || e.origin.kind === 'composer') this.stopped = false;
+    if (e.origin === undefined || ['composer', 'bridge'].includes(e.origin.kind)) this.stopped = false;
   }
   shownState() {
     if (this.suspended) return 'unknown';
@@ -2063,15 +2070,20 @@ export class NativeBridge {
         void this.publish(api);
       });
     }
+    const printed = new Promise(resolve => { command.prints = resolve; });
     let run;
     try { run = Promise.resolve(api.command.run({ command: name, args })); } catch (error) { run = Promise.reject(error); }
     command.ran = run.then(result => result && typeof result === 'object' ? 'read' : null, () => 'dropped');
     // Refused by a hook or the person, a switch settles as one that took does:
-    // the model Claude runs on tells which. Unknown took nothing.
+    // the model Claude runs on, changed, tells which. Two names may run on one
+    // (`sonnet` and `opusplan`): then the line Claude prints does, whose row
+    // follows the run's end (commandRow). Neither, it took nothing.
     if (before) command.ran = command.ran.then(async state => {
       const [was, now] = [await before, await model()];
+      let took = was !== null && now !== null && now !== was;
+      if (!took && state === 'read') took = MODEL_SET.test(await this.within(api, printed, PRINTED_MS) ?? '');
       if (this.switched?.id === id) {
-        const last = now !== null && now !== was && was !== null ? { name: args.trim(), on: now } : earlier;
+        const last = took ? { name: args.trim(), on: now } : earlier;
         this.switched = { id, running: false, ...(last && last.on === now ? { last } : {}) };
       }
       return state;
@@ -2084,6 +2096,32 @@ export class NativeBridge {
       if (this.currentTurn === null) return this.flushHeld(api);
     }).catch(() => {});
     return command;
+  }
+  // What `promise` gives within `ms`, else null; with no timer, null at once.
+  async within(api, promise, ms) {
+    let timer;
+    const late = new Promise(resolve => {
+      try { timer = api.clock.after(ms, () => resolve(null)); } catch { resolve(null); }
+    });
+    const first = await Promise.race([promise, late]);
+    timer?.cancel();
+    return first;
+  }
+  // The rows a slash command leaves in the conversation: its name and
+  // arguments, then what it printed. The model switch Claude has now is told
+  // its own; no other command's text is looked at.
+  commandRow(e) {
+    if (e.agentId !== undefined || !Array.isArray(e.message?.content)) return;
+    const text = e.message.content.map(block => block.type === 'text' ? block.text : '').join('');
+    const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1].trim();
+    if (name !== undefined) {
+      this.rowOf = name === '/model' ? /<command-args>([^]*)<\/command-args>/.exec(text)?.[1].trim().toLowerCase() : null;
+      return;
+    }
+    const printed = /<local-command-stdout>([^]*)<\/local-command-stdout>/.exec(text)?.[1];
+    if (printed === undefined) return;
+    if (this.command?.model && this.command.model === this.rowOf) this.command.prints(printed);
+    this.rowOf = null;
   }
   // Whether the command asks the person, looked at each heartbeat: Claude says
   // it waits, and something covers the prompt at two looks in a row. The one

@@ -94,7 +94,7 @@ with log:
 
 # A control client run in a window detached from any agent's ancestry.
 PROBE = r'''
-import json, socket, sys
+import json, socket, sys, time
 path, result, method, params = sys.argv[1:5]
 connection = socket.socket(socket.AF_UNIX); connection.connect(path)
 stream = connection.makefile()
@@ -115,7 +115,14 @@ elif "conversation_key" in params:
     agents = call(2, "list_agents", {})["result"]["agents"]
     key = params.pop("conversation_key")
     params["id"] = next(agent["id"] for agent in agents if agent["conversation_key"] == key)
-open(result, "w").write(json.dumps(call(3, method, params)))
+# A worker just started is asked again, as Vendetta's own client does.
+deadline = time.monotonic() + 30
+while True:
+    answer = call(3, method, params)
+    if not str(answer.get("error")).startswith("worker_starting:") or time.monotonic() > deadline:
+        break
+    time.sleep(.05)
+open(result, "w").write(json.dumps(answer))
 '''
 
 FILE = '''

@@ -87,6 +87,14 @@ fn progress_comment(text: &str) -> String {
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
+const COMMENTARY: ProgressContent = ProgressContent {
+    commentary: true,
+    reasoning: false,
+    tool_calls: false,
+    separate_responses: false,
+    edits: false,
+};
+
 fn image_block(data: &str) -> Value {
     json!({"type":"image","mimeType":"image/png","data":data})
 }
@@ -473,6 +481,83 @@ vendetta_harness::both_ways! {
         // Unchanged inode plus exact offset still identifies the delivered
         // record, even when a later record reuses its provider ID.
         assert_eq!(read_final(&restored).unwrap(), text);
+    }
+
+
+    fn a_reboot_that_renumbers_the_device_loses_no_reply_progress_or_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let asked = format!("{}{}", omp_header("kept", dir.path()), progress_user());
+        fs::write(&path, &asked).unwrap();
+        let read_on = |cursor: Option<&str>| {
+            read("omp", "kept", "conversation", Some(&path), cursor).unwrap()
+        };
+        let progress_on = |cursor: Option<&str>| {
+            let start = cursor.is_none();
+            read_progress("omp", "kept", "conversation", Some(&path), cursor, start, COMMENTARY)
+                .unwrap()
+        };
+        let messages = before_a_reboot(&read_on(None).cursor);
+        let progress = before_a_reboot(&progress_on(None).cursor);
+        let reply = |id: &str, text: &str| {
+            omp_message(Some(id), "stop", json!([{"type":"text","text":text}]))
+        };
+        let comment = progress_comment("Working");
+        fs::write(&path, format!("{asked}{comment}{}", reply("reply", "Done"))).unwrap();
+
+        let working = progress_on(Some(&progress));
+        assert!(!working.reset);
+        assert_eq!(working.text, "\n\nWorking");
+        let next = read_on(Some(&messages));
+        assert!(!next.reset);
+        assert_eq!(next.messages[0].text, "Done");
+        let mut reference = next.messages[0].final_reference.clone().unwrap();
+        reference.device = u64::MAX;
+        assert_eq!(read_final(&reference).unwrap(), "Done");
+
+        // omp wrote its transcript again before the reboot: the place is found all the same.
+        let replacement = dir.path().join("replacement");
+        let again = format!("{asked}{}{comment}{}", progress_user(), reply("reply", "Done"));
+        fs::write(&replacement, format!("{again}{}", reply("later", "More"))).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        let later = read_on(Some(&before_a_reboot(&next.cursor)));
+        assert!(!later.reset);
+        assert_eq!(later.messages[0].text, "More");
+        assert_eq!(read_final(&reference).unwrap(), "Done");
+    }
+
+
+    fn a_record_past_the_bound_never_stops_the_reads_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("huge", dir.path());
+        fs::write(&path, &header).unwrap();
+        let read_on = |cursor: Option<&str>| {
+            read("omp", "huge", "conversation", Some(&path), cursor).unwrap()
+        };
+        let progress_on = |cursor: Option<&str>| {
+            let start = cursor.is_none();
+            read_progress("omp", "huge", "conversation", Some(&path), cursor, start, COMMENTARY)
+                .unwrap()
+        };
+        let (base, progress) = (read_on(None).cursor, progress_on(None).cursor);
+        let huge = format!("{{\"pad\":\"{}\"}}\n", "a".repeat(MAX_LINE_BYTES));
+        fs::write(&path, format!("{header}{huge}")).unwrap();
+        let skipped = read_on(Some(&base));
+        assert!(skipped.messages[0].text.contains("over 16 MiB"));
+        let fresh = read_on(None);
+        assert!(progress_on(Some(&progress)).text.is_empty());
+        let reply = omp_message(Some("reply"), "stop", json!([{"type":"text","text":"Done"}]));
+        fs::write(&path, format!("{header}{huge}{reply}")).unwrap();
+        for cursor in [&skipped.cursor, &fresh.cursor] {
+            let next = read_on(Some(cursor));
+            assert!(!next.reset);
+            assert_eq!(next.messages[0].text, "Done");
+        }
+        // Both were written before anyone read: the reply comes after the notice.
+        let both = read_on(Some(&base));
+        assert!(both.messages[0].text.contains("over 16 MiB"));
+        assert_eq!(read_on(Some(&both.cursor)).messages[0].text, "Done");
     }
 
 

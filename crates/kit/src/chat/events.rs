@@ -1,6 +1,7 @@
 //! Snapshot, backfill gap, and live event application for [`super::Chat`].
 
 use super::Chat;
+use super::log::newest_unnamed;
 use super::messages::retopic;
 use super::state::{
     Effect, Pinned, ROOT, applied, awaiting_key, brings_alert, each, id, key, messages_of,
@@ -116,13 +117,18 @@ impl Chat {
                 .and_then(|fleet_key| by_fleet_key.get(fleet_key))
                 .map(|to| (*to).to_owned());
             let held = self.state.messages.remove(&k).unwrap_or_default();
+            let unnamed = self.state.topics.get(&k).and_then(|t| t.unnamed);
             if let Some(to) = to {
-                joined_by.push((to.clone(), self.unnamed_of(Some(&k), &held)));
+                joined_by.push((to.clone(), (unnamed, newest_unnamed(&held))));
                 moved.extend(retopic(held, &to));
             } else if let Some(fleet_key) =
                 self.state.topics.get(&k).and_then(|t| t.fleet_key.clone())
                 && !held.is_empty()
             {
+                if let Some(unnamed) = unnamed {
+                    let aside = &mut self.state.unclaimed_unnamed;
+                    aside.insert(fleet_key.clone(), unnamed);
+                }
                 self.state
                     .unclaimed
                     .entry(fleet_key)
@@ -132,8 +138,8 @@ impl Chat {
             self.changes.chat(&k).reordered = true;
         }
         for (fleet_key, to) in &by_fleet_key {
-            if let Some(held) = self.state.unclaimed.remove(*fleet_key) {
-                joined_by.push(((*to).to_owned(), self.unnamed_of(None, &held)));
+            if let Some((held, unnamed)) = self.claim(fleet_key) {
+                joined_by.push(((*to).to_owned(), unnamed));
                 moved.extend(retopic(held, to));
             }
         }
@@ -148,10 +154,10 @@ impl Chat {
             .into_iter()
             .map(|line| (line.topic.clone(), line))
             .collect();
-        self.upsert_all(moved);
         for (to, unnamed) in joined_by {
             self.joins(&to, unnamed);
         }
+        self.upsert_all(moved);
         let logged: Vec<String> = self.state.topics.keys().cloned().collect();
         for k in logged {
             self.names_rows_from_here(&k);
@@ -730,17 +736,15 @@ impl Chat {
                     let held = topic
                         .fleet_key
                         .as_deref()
-                        .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
-                        .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
+                        .and_then(|fleet_key| self.claim(fleet_key));
                     let is_logged = topic.log.is_some();
                     self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
                     // Drawn from its messages again: what was missing among them is wanted.
                     let unlogged = !is_logged && self.logged.remove(&k).is_some();
-                    if let Some(held) = held {
-                        let unnamed = self.unnamed_of(None, &held);
-                        self.upsert_all(held);
+                    if let Some((held, unnamed)) = held {
                         self.joins(&k, unnamed);
+                        self.upsert_all(retopic(held, &k).collect());
                     }
                     self.names_rows_from_here(&k);
                     if read && self.state.early.get(&k).is_some_and(|(_, lost)| *lost) {
