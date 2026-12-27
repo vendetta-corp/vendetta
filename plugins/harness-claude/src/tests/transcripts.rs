@@ -1883,12 +1883,16 @@ both! {
         let picture = json!({"type": "image", "source":
             {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
         let human = json!({"kind": "human"});
-        // P: a prompt, with how many pictures; T: told; ?: an unknown form; -: nothing.
+        // P: a prompt, with how many pictures, S: one history shows, G: given by the Mod; T: told; ?: an unknown form; -: nothing.
         let cases = [
             ("typed while it worked", queued(json!("words"), human.clone()), "P0 words"),
             ("with a picture", queued(json!([{"type": "text", "text": "words"}, picture]), human.clone()), "P1 words"),
             ("another session's, then", queued(json!("words"), json!({"kind": "peer"})), "T words"),
-            ("Vendetta's, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta"})), "P0 words"),
+            ("the owner's through Vendetta, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta", "asUser": true})), "GP0 words"),
+            ("the owner's through Vendetta with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}})), "GS0 <div>words"),
+            ("the owner's through Vendetta in a turn", user(steered("<div>words\n")), "GS0 <div>words"),
+            ("Vendetta's own, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta"})), "T words"),
+            ("Vendetta's own with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta"}})), "T <div>words"),
             ("nobody named, then", queued(json!("words"), json!(null)), "P0 words"),
             ("a picture alone, then", queued(json!([picture]), human.clone()), "P1 "),
             ("another plugin's, then", queued(json!("words"), json!({"kind": "plugin", "name": "other"})), "T words"),
@@ -1930,8 +1934,12 @@ both! {
             assert_eq!((part.from, part.to > offset), (0, true));
             let said = part.records.iter().filter(|record| record.source == "said");
             let said: Vec<_> = said.filter_map(|record| match &record.said {
-                LogSaid::Prompt { text, images, command: false, unshown: true } =>
-                    Some(format!("P{} {text}", images.len())),
+                LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
+                    "{}{}{} {text}",
+                    if *given { "G" } else { "" },
+                    if *unshown { "P" } else { "S" },
+                    images.len()
+                )),
                 LogSaid::Notice { what: Noted::Told, text } => Some(format!("T {text}")),
                 LogSaid::Notice { what: Noted::UnknownForm, .. } => Some("?".into()),
                 LogSaid::Result { .. } => None,

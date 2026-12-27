@@ -1,5 +1,7 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
+mod given;
+
 use super::*;
 use serde_json::{Value, json};
 use std::{io::Write, sync::Arc};
@@ -148,6 +150,7 @@ impl Desk {
             title: "Title".into(),
             updated_ms: 1,
             live,
+            process: None,
         };
         BTreeMap::from([(key(), target)])
     }
@@ -217,7 +220,7 @@ fn a_transcript_is_read_on_after_a_restart_and_written_once() {
         mark: 0,
     };
     let part = desk.claude.log_part(&whole).unwrap().unwrap();
-    part::keep(&mut keeper.log(), &chat.id, part.records, None).unwrap();
+    part::keep(&mut keeper.log(), &chat.id, part.records, &[], None).unwrap();
     assert_eq!(rows(&keeper).len(), both.len());
     assert_eq!(kinds(&rows(&keeper)), kinds(&both));
     assert!(fs::read(desk.transcript()).unwrap().starts_with(&before));
@@ -739,6 +742,14 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
             with(user("Go on"), by_vendetta.clone()),
         ),
         (
+            "one that looks like Claude's own",
+            USED,
+            with(
+                user("<system-reminder>Go on</system-reminder>"),
+                by_vendetta.clone(),
+            ),
+        ),
+        (
             "one sent into a turn",
             USED,
             shape.record(
@@ -923,14 +934,14 @@ fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
     desk.write(&desk.turn("before"));
     let mut keeper = desk.keeper();
     desk.read(&mut keeper);
-    let ran = |pid: u32| {
+    let ran = |pid: u32, updated_ms: i64| {
         json!({"boot": "earlier", "server": "", "pane": "", "tmux_session": "",
             "provider": key().0, "pid": pid, "process_start": "99", "session_id": SESSION,
-            "state": "idle", "detail": "", "updated_ms": 1, "title": "", "project": "",
+            "state": "idle", "detail": "", "updated_ms": updated_ms, "title": "", "project": "",
             "tab": "", "cwd": "", "session_file": desk.transcript()})
     };
     let folder = lifecycle::directory();
-    let first = serde_json::from_value(ran(4_190_000)).unwrap();
+    let first = serde_json::from_value(ran(4_190_000, 1)).unwrap();
     let made = lifecycle::prepare(&folder, &[(first, Vec::new())]).unwrap();
     keeper.delete(&key()).unwrap();
     let mut kept = || {
@@ -945,7 +956,11 @@ fn a_deleted_chat_that_ran_again_is_kept_again_with_its_receipt_there() {
     assert!(!kept());
     fs::create_dir_all(history::directory()).unwrap();
     let journal = history::directory().join("journal.json");
-    fs::write(journal, json!([ran(4_190_001)]).to_string()).unwrap();
+    // One that had left it before has a record of it too.
+    fs::write(&journal, json!([ran(4_190_001, 1)]).to_string()).unwrap();
+    assert!(!kept());
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    fs::write(&journal, json!([ran(4_190_001, later)]).to_string()).unwrap();
     assert!(kept());
 }
 

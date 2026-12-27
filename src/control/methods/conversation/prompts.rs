@@ -2,6 +2,7 @@
 
 use super::super::*;
 use std::cell::Cell;
+use vendetta_agents::agents::message_log::Sending;
 use vendetta_harness::wire::Took;
 use vendetta_protocol::rpc::control::{
     AgentPlace, Caller, CallerIdentity, Flagged, NotifyReply, WorkTree,
@@ -18,7 +19,15 @@ use vendetta_protocol::rpc::conversation::{
 /// which only the owner's input goes on from.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let mut typing_lock = None;
-    let mut sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
+    // However often it is given here, it is one message.
+    let mut message = Sending::default();
+    let mut sent = send_once(
+        control,
+        name,
+        arguments.clone(),
+        &mut typing_lock,
+        &mut message,
+    )?;
     let refused =
         |sent: &Value, reason: InputBlockReason| sent["reason"] == serde_json::json!(reason);
     if refused(&sent, InputBlockReason::TerminalPrompt)
@@ -33,12 +42,18 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
             Some(&mut typing_lock),
         )?
     {
-        sent = send_once(control, name, arguments.clone(), &mut typing_lock)?;
+        sent = send_once(
+            control,
+            name,
+            arguments.clone(),
+            &mut typing_lock,
+            &mut message,
+        )?;
         sent["closed_panel"] = serde_json::json!(panel);
     }
     if refused(&sent, InputBlockReason::Stopped) {
         let args = serde_json::from_value(arguments)?;
-        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock)? {
+        if let Some(entered) = enter_stopped(control, name, args, &mut typing_lock, &mut message)? {
             return Ok(entered);
         }
     }
@@ -77,6 +92,7 @@ fn enter_stopped(
     name: &str,
     mut args: SendMessage,
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+    message: &mut Sending,
 ) -> Result<Option<Value>> {
     use vendetta_agents::agents::prompts::{Delivery, Watch};
     if !owners_own(control, name, args.origin.as_ref())? {
@@ -97,6 +113,7 @@ fn enter_stopped(
         &*control.terminals,
         typing_lock,
         &args.text,
+        message,
     );
     let (command, delivery) = match entered {
         Ok(entered) => entered,
@@ -126,6 +143,7 @@ fn send_once(
     _name: &str,
     arguments: Value,
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
+    message: &mut Sending,
 ) -> Result<Value> {
     let mut args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
@@ -203,6 +221,7 @@ fn send_once(
             &args.text,
             args.require_idle,
             named.as_ref().map(|named| &named.naming),
+            message,
         ) {
             Ok(submitted) => {
                 control.prompted(&args.id, control.schedule_sent(&args).as_deref());
@@ -759,7 +778,12 @@ pub(super) fn set_agent_choice(
             }
             None => {
                 match vendetta_agents::agents::interactive::send_text(
-                    &current, &start, command, false, None,
+                    &current,
+                    &start,
+                    command,
+                    false,
+                    None,
+                    &mut Sending::default(),
                 ) {
                     // Accepted while Claude still runs it, or holds it behind
                     // another command: it may ask, which only the screen
