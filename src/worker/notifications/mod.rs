@@ -40,7 +40,7 @@ use std::{
 };
 use transitions::{Awaiting, Kept, RUNNING_REFRESH, Transitions};
 use vendetta_agents::agents::history::{self, Activity};
-use vendetta_agents::agents::relay::Relay;
+use vendetta_agents::agents::relay::{Relay, Returned};
 use vendetta_base::worker_state::{Paths, WorkerState};
 use vendetta_plugins::Supervisor;
 pub(super) const POLL: Duration = Duration::from_secs(1);
@@ -523,8 +523,14 @@ pub(crate) fn run(
                 &mut awaiting,
             );
         }
-        for alert in relay.iter().flat_map(Relay::returned) {
-            router.alert_owner(alert, &mut awaiting);
+        for returned in relay.iter().flat_map(Relay::returned) {
+            let alert = match returned {
+                Returned::Alert(alert) => Some(alert),
+                Returned::Kept(event) => router.kept_alert(&event, &transitions.listed),
+            };
+            if let Some(alert) = alert {
+                router.alert_owner(alert, &mut awaiting);
+            }
         }
         // Once this round's alerts went out: one told is never kept as owed.
         if transitions.states.is_some() {

@@ -1,0 +1,430 @@
+//! Team updates for managers on other workers. Each is kept under a request ID
+//! from before it is first sent until that worker answers: out of reach, it is
+//! asked again, a restart of either worker between or not, and tells the
+//! manager once. `updates.json` holds which member, what happened and when,
+//! never a word of it: a reply is read again from its transcript.
+
+use super::{Event, Kind, SAME_EVENT_MS, Share};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const FILE: &str = "updates.json";
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// The most events kept; past them the oldest go to the owner.
+const LIMIT: usize = 1024;
+/// How long an update waits for its manager's worker before the owner is
+/// alerted instead: less than that worker remembers a request ID.
+pub const KEEP: Duration = Duration::from_secs(20 * 60 * 60);
+/// How soon one is asked again, twice as long each time up to [`SLOWEST`].
+const FIRST: Duration = Duration::from_secs(2);
+const SLOWEST: Duration = Duration::from_secs(60);
+/// How long a reply's transcript has to be read again.
+const READ: Duration = Duration::from_secs(20);
+/// How far back in it a reply is looked for.
+const REPLIES: usize = 400;
+
+/// What became of an update sent to a manager on another worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    Taken,
+    /// Its worker answered that the manager did not take it, or is no more.
+    Refused(String),
+    /// Its worker did not answer: to be asked again.
+    Away {
+        why: String,
+        /// Whether the manager may have been told.
+        may_have_run: bool,
+    },
+}
+
+/// One event for one manager, as the file has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Line {
+    member: String,
+    process: String,
+    provider: String,
+    project: String,
+    kind: Kind,
+    anchor: String,
+    at_ms: i64,
+    kept_ms: i64,
+    background: usize,
+    superseded: usize,
+    members_left: usize,
+    /// Another manager took it: the owner needs no alert.
+    taken: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Lines {
+    manager: String,
+    id: String,
+    events: Vec<Line>,
+}
+
+/// One notice to one manager, under one request ID.
+pub(super) struct Update {
+    pub(super) manager: String,
+    pub(super) id: String,
+    pub(super) events: Vec<Share>,
+    /// When its first event was kept.
+    kept_ms: i64,
+    /// Nothing of it was sent: later events may join it.
+    pub(super) unsent: bool,
+}
+
+/// When a manager's worker is asked again.
+struct Pace {
+    next: Instant,
+    delay: Duration,
+}
+
+/// The updates kept, oldest first.
+#[derive(Default)]
+pub(super) struct Updates {
+    list: Vec<Update>,
+    paces: HashMap<String, Pace>,
+    /// What the last worker kept, for each manager: a listing may show this
+    /// one the same events as new.
+    known: Vec<(String, String, Kind, i64)>,
+}
+
+impl Updates {
+    /// What the last worker kept, each event given its place by `place`, which
+    /// also hears whether another manager took it.
+    pub(super) fn load(dir: &Path, mut place: impl FnMut(&Event<()>, bool) -> u64) -> Self {
+        let kept: Vec<Lines> = vendetta_protocol_rt::load_json(&dir.join(FILE), MAX_BYTES)
+            .unwrap_or_else(|error| {
+                eprintln!("Manager relay: updates kept before a restart are not known: {error:#}");
+                Vec::new()
+            });
+        let mut updates = Self::default();
+        for lines in kept {
+            let kept_ms = lines.events.iter().map(|line| line.kept_ms).min();
+            let events: Vec<Share> = lines
+                .events
+                .into_iter()
+                .map(|line| {
+                    let taken = line.taken;
+                    let event = line.event();
+                    let known = (
+                        lines.manager.clone(),
+                        event.member.clone(),
+                        event.kind,
+                        event.at_ms,
+                    );
+                    updates.known.push(known);
+                    let id = place(&event, taken);
+                    Share { id, event }
+                })
+                .collect();
+            updates.list.push(Update {
+                manager: lines.manager,
+                id: lines.id,
+                events,
+                kept_ms: kept_ms.unwrap_or_default(),
+                unsent: false,
+            });
+        }
+        updates
+    }
+
+    /// Whether the last worker kept `event` for `manager`.
+    pub(super) fn knows<T>(&self, manager: &str, event: &Event<T>) -> bool {
+        self.known.iter().any(|(to, member, kind, at_ms)| {
+            to == manager
+                && *member == event.member
+                && *kind == event.kind
+                && at_ms.abs_diff(event.at_ms) < SAME_EVENT_MS
+        })
+    }
+
+    /// Keeps `events` for `manager`, with those of an update none of which was
+    /// sent. What is over [`LIMIT`] is given back.
+    pub(super) fn keep(&mut self, manager: String, events: Vec<Share>, now_ms: i64) -> Vec<Update> {
+        let open = |update: &&mut Update| update.unsent && update.manager == manager;
+        match self.list.iter_mut().find(open) {
+            Some(update) => update.events.extend(events),
+            None => {
+                let id = vendetta_protocol_rt::process::uuid().unwrap_or_else(|_| {
+                    format!("{now_ms}-{}", events.first().map_or(0, |event| event.id))
+                });
+                self.list.push(Update {
+                    manager,
+                    id,
+                    events,
+                    kept_ms: now_ms,
+                    unsent: true,
+                });
+            }
+        }
+        let mut over = Vec::new();
+        while self.list.len() > 1
+            && self
+                .list
+                .iter()
+                .map(|update| update.events.len())
+                .sum::<usize>()
+                > LIMIT
+        {
+            over.push(self.list.remove(0));
+        }
+        over
+    }
+
+    /// The updates that waited too long, taken.
+    pub(super) fn expired(&mut self, now_ms: i64) -> Vec<Update> {
+        let keep = vendetta_protocol::deadline("RELAY_KEEP", KEEP).as_millis();
+        let old = |update: &Update| {
+            u128::from(now_ms.saturating_sub(update.kept_ms).unsigned_abs()) >= keep
+        };
+        let (gone, list) = std::mem::take(&mut self.list).into_iter().partition(old);
+        self.list = list;
+        gone
+    }
+
+    /// When the next update is to be sent.
+    pub(super) fn next(&self, now: Instant) -> Option<Instant> {
+        let due = |update: &Update| {
+            self.paces
+                .get(&update.manager)
+                .map_or(now, |pace| pace.next)
+        };
+        self.list.iter().map(due).min()
+    }
+
+    /// The oldest update of a manager whose time to be asked came, taken: to be
+    /// put back ([`Self::back`]) while its worker is away.
+    pub(super) fn due(&mut self, now: Instant) -> Option<Update> {
+        let at = self.list.iter().position(|update| {
+            self.paces
+                .get(&update.manager)
+                .is_none_or(|pace| now >= pace.next)
+        })?;
+        Some(self.list.remove(at))
+    }
+
+    /// `update`, whose worker is away, waits for its manager's next time.
+    /// Whether this is the first time in a row.
+    pub(super) fn back(&mut self, update: Update) -> bool {
+        let slowest = vendetta_protocol::timer("RELAY_AGAIN", SLOWEST);
+        let first = FIRST.min(slowest);
+        let pace = self.paces.get(&update.manager);
+        let new = pace.is_none();
+        let delay = pace.map_or(first, |pace| (pace.delay * 2).min(slowest));
+        let next = Instant::now() + delay;
+        self.paces
+            .insert(update.manager.clone(), Pace { next, delay });
+        let at = |kept: &Update| kept.manager == update.manager;
+        let at = self.list.iter().position(at).unwrap_or(self.list.len());
+        self.list.insert(at, update);
+        new
+    }
+
+    /// `manager`'s worker answered: its next update goes at once.
+    pub(super) fn reached(&mut self, manager: &str) {
+        self.paces.remove(manager);
+    }
+
+    /// Writes what is kept, and of which events another manager took each.
+    pub(super) fn save(&self, dir: &Path, taken: impl Fn(u64) -> bool) {
+        let lines: Vec<Lines> = self
+            .list
+            .iter()
+            .map(|update| Lines {
+                manager: update.manager.clone(),
+                id: update.id.clone(),
+                events: update
+                    .events
+                    .iter()
+                    .map(|told| Line::of(&told.event, update.kept_ms, taken(told.id)))
+                    .collect(),
+            })
+            .collect();
+        let written = serde_json::to_vec(&lines)
+            .map_err(anyhow::Error::from)
+            .and_then(|raw| vendetta_protocol_rt::write_private(&dir.join(FILE), &raw));
+        if let Err(error) = written {
+            eprintln!("Manager relay: kept updates are in memory alone: {error:#}");
+        }
+    }
+}
+
+impl Line {
+    fn of(event: &Event<()>, kept_ms: i64, taken: bool) -> Self {
+        Self {
+            member: event.member.clone(),
+            process: event.process.clone(),
+            provider: event.provider.clone(),
+            project: event.project.clone(),
+            kind: event.kind,
+            anchor: event.anchor.clone(),
+            at_ms: event.at_ms,
+            kept_ms,
+            background: event.background,
+            superseded: event.superseded,
+            members_left: event.members_left,
+            taken,
+        }
+    }
+
+    /// The event without its words, which [`reread`] finds.
+    fn event(self) -> Event<()> {
+        Event {
+            managers: Vec::new(),
+            member: self.member,
+            process: self.process,
+            title: String::new(),
+            provider: self.provider,
+            project: self.project,
+            kind: self.kind,
+            text: String::new(),
+            anchor: self.anchor,
+            at_ms: self.at_ms,
+            change: None,
+            background: self.background,
+            hold: false,
+            superseded: self.superseded,
+            members_left: self.members_left,
+            fallback: None,
+        }
+    }
+}
+
+/// Reads again what a restart left out of `events`: their members' titles, as
+/// `titles` lists them, and finished turns' replies, for at most [`READ`].
+pub(super) fn reread(events: &mut [Share], titles: &HashMap<String, String>) {
+    let names = crate::agents::names::current();
+    let until = Instant::now() + READ;
+    for Share { event, .. } in events {
+        if event.title.is_empty()
+            && let Some(title) = names.get(&event.member).or(titles.get(&event.member))
+        {
+            event.title.clone_from(title);
+        }
+        if event.kind != Kind::Finished || !event.text.is_empty() || event.anchor.is_empty() {
+            continue;
+        }
+        let Some((provider, session)) = vendetta_protocol::conversation_identity(&event.member)
+        else {
+            continue;
+        };
+        let (provider, session) = (provider.to_owned(), session.to_owned());
+        let anchor = event.anchor.clone();
+        let left = until.saturating_duration_since(Instant::now());
+        let read =
+            crate::agents::harness_link::within(left, move || reply(&provider, &session, &anchor));
+        event.text = read.flatten().unwrap_or_default();
+    }
+}
+
+/// The reply of a conversation that `anchor` names.
+fn reply(provider: &str, session: &str, anchor: &str) -> Option<String> {
+    // As a worker starts, so do its harnesses.
+    crate::agents::harness_link::held(provider).ok()?;
+    let entries =
+        crate::agents::transcripts::history(provider, session, None, REPLIES, false).ok()??;
+    let named = |entry: &crate::agents::transcripts::HistoryEntry| match &entry.anchor {
+        Some(own) => own == anchor,
+        None => vendetta_protocol::reference::reply_anchor(&entry.text) == anchor,
+    };
+    let mut replies = entries.into_iter().rev().filter(|entry| !entry.owner);
+    replies.find(named).map(|entry| entry.text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(member: &str, at_ms: i64) -> Event<()> {
+        Line {
+            member: member.into(),
+            process: "p".into(),
+            provider: "fixture".into(),
+            project: "web".into(),
+            kind: Kind::Finished,
+            anchor: "a".into(),
+            at_ms,
+            kept_ms: 0,
+            background: 0,
+            superseded: 0,
+            members_left: 0,
+            taken: false,
+        }
+        .event()
+    }
+
+    fn share(id: u64, member: &str, at_ms: i64) -> Share {
+        Share {
+            id,
+            event: Event {
+                title: "Private title".into(),
+                text: "private words".into(),
+                ..event(member, at_ms)
+            },
+        }
+    }
+
+    #[test]
+    fn a_restart_keeps_an_update_under_its_id_and_never_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updates = Updates::default();
+        updates.keep("m".into(), vec![share(1, "a", 10), share(2, "b", 20)], 5);
+        let id = updates.list[0].id.clone();
+        updates.save(dir.path(), |id| id == 2);
+        let raw = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!raw.to_lowercase().contains("private"), "{raw}");
+
+        let mut taken = Vec::new();
+        let mut left = Updates::load(dir.path(), |event, other| {
+            taken.push((event.member.clone(), other));
+            7
+        });
+        assert_eq!(taken, [("a".to_owned(), false), ("b".to_owned(), true)]);
+        assert!(left.knows("m", &event("a", 11)) && !left.knows("other", &event("a", 11)));
+        assert!(!left.knows("m", &event("a", 10_000)), "a later turn");
+        let update = left.due(Instant::now()).unwrap();
+        assert_eq!((update.id, update.unsent), (id, false));
+        assert!(left.due(Instant::now()).is_none());
+        // One nobody knows how far it got is told as it was.
+        left.keep("m".into(), vec![share(3, "c", 30)], 5);
+        assert_eq!(left.list.len(), 1);
+    }
+
+    #[test]
+    fn what_was_not_sent_goes_in_one_update_and_what_may_have_been_goes_first() {
+        let mut updates = Updates::default();
+        updates.keep("m".into(), vec![share(1, "a", 10)], 0);
+        updates.keep("m".into(), vec![share(2, "b", 20)], 1);
+        assert_eq!(updates.list.len(), 1, "one notice for both");
+        let mut sent = updates.due(Instant::now()).unwrap();
+        sent.unsent = false;
+        assert!(updates.back(sent), "said once");
+        updates.keep("m".into(), vec![share(3, "c", 30)], 2);
+        assert_eq!(updates.list.len(), 2, "it may have been told without this");
+        assert!(updates.due(Instant::now()).is_none(), "both wait");
+        updates.keep("other".into(), vec![share(4, "d", 30)], 2);
+        assert_eq!(updates.due(Instant::now()).unwrap().manager, "other");
+        updates.reached("m");
+        assert_eq!(updates.due(Instant::now()).unwrap().events.len(), 2);
+    }
+
+    #[test]
+    fn one_that_waited_too_long_is_given_back() {
+        let mut updates = Updates::default();
+        updates.keep("m".into(), vec![share(1, "a", 10)], 0);
+        let keep = i64::try_from(KEEP.as_millis()).unwrap();
+        assert!(updates.expired(keep - 1).is_empty());
+        assert_eq!(updates.expired(keep).len(), 1);
+        assert!(updates.list.is_empty());
+        for at in 0..=LIMIT {
+            let manager = format!("m{at}");
+            let over = updates.keep(manager, vec![share(1, "a", 10)], 0);
+            assert_eq!(over.len(), usize::from(at == LIMIT), "{at}");
+        }
+    }
+}

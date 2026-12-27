@@ -19,13 +19,16 @@ use std::{
 const FILE: &str = "requests.json";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REQUESTS: usize = 1024;
-const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the same command asked again waits for its first ask to end.
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
 const WAIT: Duration = Duration::from_secs(30);
 /// Said of a command asked again while its first ask runs.
 pub(crate) const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
+/// Its answer is saved too, as it is only why a manager did not take an update:
+/// the worker that keeps one for a manager here may ask again after a restart.
+const TEAM_UPDATE: &str = "team_update";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
 
@@ -54,12 +57,13 @@ enum Outcome {
 
 impl Request {
     /// As the file has it: the answer of a method not in
-    /// [`vendetta_protocol_rt::RETRIED`] may hold what is never saved, so
+    /// [`vendetta_protocol_rt::RETRIED`], [`TEAM_UPDATE`] aside, may hold what is never saved, so
     /// after a restart that command is one whose outcome is unknown.
     fn saved(&self) -> Self {
         let mut saved = self.clone();
         if matches!(self.outcome, Outcome::Done { .. })
             && !vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
+            && self.method != TEAM_UPDATE
         {
             saved.outcome = Outcome::Running;
         }

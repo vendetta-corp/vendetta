@@ -11,7 +11,9 @@ use std::{
 use vendetta_base::link::{Link, Unsent, ask, link};
 use vendetta_people::people::remote::{inner_handle, wait_time};
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
-use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, FleetCall, WORKER_UNCERTAIN};
+use vendetta_protocol::rpc::coordinator::{
+    COORDINATOR_UNREACHABLE, FleetCall, WORKER_REMOVED, WORKER_UNCERTAIN,
+};
 use vendetta_protocol_rt::{deadline, uncertain};
 
 /// How long a call that was cut off is asked again for while nothing answers,
@@ -63,14 +65,18 @@ pub(crate) fn send(first: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
 
 /// Whether a call that ended with `error` may have run: this worker's link was
 /// cut, or the other worker's, as the coordinator says.
-fn cut_off(error: &anyhow::Error) -> bool {
+pub(crate) fn cut_off(error: &anyhow::Error) -> bool {
     uncertain(error) || format!("{error:#}").starts_with(WORKER_UNCERTAIN)
 }
 
 /// Whether `error`, of a call asked again, is the answer of the worker that
-/// runs it: not one from the way there, nor that the first ask still runs.
-fn settles(error: &anyhow::Error) -> bool {
+/// runs it, or that there is no such worker any more: not another from the way
+/// there, nor that the first ask still runs.
+pub(crate) fn settles(error: &anyhow::Error) -> bool {
     let said = format!("{error:#}");
+    if said.starts_with(WORKER_REMOVED) {
+        return true;
+    }
     let on_the_way = [
         COORDINATOR_UNREACHABLE,
         "coordinator_busy",
@@ -83,7 +89,7 @@ fn settles(error: &anyhow::Error) -> bool {
 }
 
 /// Whether the worker asked again says that the first ask runs there.
-fn still_runs(error: &anyhow::Error) -> bool {
+pub(crate) fn still_runs(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains(crate::control::requests::STILL_RUNS)
 }
 
@@ -169,6 +175,7 @@ mod tests {
         ] {
             assert!(!settles(&said(on_the_way)), "{on_the_way}");
         }
+        assert!(settles(&said(WORKER_REMOVED)));
         assert!(settles(&said(
             "Agent closed or restarted; refresh list_agents"
         )));

@@ -2,18 +2,20 @@
 //! approvals, errors, and exit reach every one of its managers instead of the
 //! owner: events close together go in one prompt per manager, through
 //! `send_message`'s guards, so the managers can tell the owner what matters.
-//! An event no manager takes goes back to be the owner's alert; none is
-//! retried. A muted manager in others' teams is a member like any: its events
+//! An event no manager takes goes back to be the owner's alert. One for a
+//! manager on another worker waits for that worker (`away.rs`). A muted manager in others' teams is a member like any: its events
 //! reach its own managers only, never one further up. A finished turn, a
 //! question, or an error a manager was told of and has not acted on since is
 //! told again once, `[teams] remind_after` later.
 
+mod away;
 mod notice;
 mod quiet;
 mod reminders;
 #[cfg(test)]
 mod tests;
 
+pub use away::{KEEP, Told};
 #[cfg(test)]
 pub(in crate::agents) use notice::notice;
 pub use notice::{from_host, limited, line, quoted};
@@ -23,6 +25,7 @@ pub use quiet::{
 };
 pub use reminders::{acted, configure, hold_ms, names};
 
+use away::{Update, Updates, reread};
 use notice::{notice as build_notice, reach, reminder};
 use reminders::{arm, take_due, waiting};
 use std::{
@@ -42,7 +45,8 @@ const IDLE_POLL: Duration = Duration::from_secs(60);
 /// Events waiting for the relay, beyond which they go to the owner.
 const QUEUE: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Finished,
     Question,
@@ -84,11 +88,18 @@ pub struct Event<T> {
     pub fallback: Option<T>,
 }
 
+/// What the owner is alerted of: an event no manager took.
+pub enum Returned<T> {
+    Alert(T),
+    /// One kept before a restart, whose alert is made anew.
+    Kept(Box<Event<()>>),
+}
+
 /// The relay's thread: takes events, gives back the owner's alerts for
 /// those no manager took.
 pub struct Relay<T> {
     events: SyncSender<Event<T>>,
-    returned: Receiver<T>,
+    returned: Receiver<Returned<T>>,
     open: Arc<Mutex<Open>>,
 }
 
@@ -214,13 +225,13 @@ impl<T: Send + 'static> Relay<T> {
     }
 
     /// The owner's alerts for events no manager took, since the last call.
-    pub fn returned(&self) -> impl Iterator<Item = T> + '_ {
+    pub fn returned(&self) -> impl Iterator<Item = Returned<T>> + '_ {
         self.returned.try_iter()
     }
 }
 
 /// One manager's copy of an event: its fallback stays with the relay.
-struct Told {
+struct Share {
     /// The event's place in `Pending`.
     id: u64,
     event: Event<()>,
@@ -229,13 +240,13 @@ struct Told {
 struct Batch {
     manager: String,
     first: Instant,
-    events: Vec<Told>,
+    events: Vec<Share>,
 }
 
 /// An event's owner alert while its managers' notices are out: given back
 /// once the last of them is, unless one took it.
 struct Pending<T> {
-    fallback: Option<T>,
+    fallback: Option<Returned<T>>,
     waiting: usize,
     taken: bool,
 }
@@ -243,7 +254,7 @@ struct Pending<T> {
 fn run<T>(
     tmux_socket: &std::path::Path,
     incoming: &Receiver<Event<T>>,
-    giveback: &mpsc::Sender<T>,
+    giveback: &mpsc::Sender<Returned<T>>,
     open: &Mutex<Open>,
 ) {
     let heartbeat = vendetta_protocol_rt::Heartbeat::new("Manager relay", Duration::from_secs(120));
@@ -251,12 +262,31 @@ fn run<T>(
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
+    let state = vendetta_protocol_rt::state_directory();
+    // Of one event kept for several managers, the owner hears once.
+    let mut placed: HashMap<(String, Kind, i64), u64> = HashMap::new();
+    let mut away = Updates::load(&state, |event, taken| {
+        let same = (event.member.clone(), event.kind, event.at_ms);
+        let id = *placed.entry(same).or_insert_with(|| {
+            next += 1;
+            next
+        });
+        let entry = pending.entry(id).or_insert_with(|| Pending {
+            fallback: Some(Returned::Kept(Box::new(event.copy()))),
+            waiting: 0,
+            taken: false,
+        });
+        entry.waiting += 1;
+        entry.taken |= taken;
+        id
+    });
+    drop(placed);
     // Events taken since `open` was last told of them.
     let mut received = 0;
     let window = vendetta_protocol::timer("RELAY_WINDOW", WINDOW);
     // Turns that ended with background work running, each waiting for its
     // member's next event or its time (`hold_background`).
-    let mut held: Vec<(String, Told, Instant)> = Vec::new();
+    let mut held: Vec<(String, Share, Instant)> = Vec::new();
     let idle_poll = vendetta_protocol::timer("RELAY_IDLE_POLL", IDLE_POLL);
     let mut polled = Instant::now();
     // How often held turns and the idle poll are looked at, with no batch due sooner.
@@ -273,10 +303,17 @@ fn run<T>(
             // Events come in the order they were sent.
             open.sent.drain(..std::mem::take(&mut received));
         }
+        // One at a time: the heartbeat and the other notices go between.
+        for (events, taken) in tell_away(tmux_socket, &mut control, &mut away) {
+            settle(&mut pending, giveback, &events, &taken);
+            save(&away, &state, &pending);
+        }
         let now = Instant::now();
         let wait = batches
             .iter()
-            .map(|batch| (batch.first + window).saturating_duration_since(now))
+            .map(|batch| batch.first + window)
+            .chain(away.next(now))
+            .map(|due| due.saturating_duration_since(now))
             .min()
             .unwrap_or(tick)
             .min(tick);
@@ -285,6 +322,12 @@ fn run<T>(
                 received = 1;
                 let mut managers = std::mem::take(&mut event.managers);
                 managers.dedup();
+                // Kept before a restart, which made a listing show it as new.
+                let named = managers.len();
+                managers.retain(|manager| !away.knows(manager, &event));
+                if named > 0 && managers.is_empty() {
+                    continue;
+                }
                 // A member's newer event replaces its held turn, untold.
                 let mut superseded = 0;
                 held.retain(|(manager, told, _)| {
@@ -314,7 +357,7 @@ fn run<T>(
                     let left = hold - since.clamp(0, hold);
                     let due = Instant::now() + Duration::from_millis(left.unsigned_abs());
                     for manager in managers {
-                        let told = Told {
+                        let told = Share {
                             id: 0,
                             event: event.copy(),
                         };
@@ -324,7 +367,7 @@ fn run<T>(
                 }
                 if managers.is_empty() {
                     if let Some(fallback) = event.fallback {
-                        let _ = giveback.send(fallback);
+                        let _ = giveback.send(Returned::Alert(fallback));
                     }
                     continue;
                 }
@@ -332,13 +375,13 @@ fn run<T>(
                 pending.insert(
                     next,
                     Pending {
-                        fallback: event.fallback.take(),
+                        fallback: event.fallback.take().map(Returned::Alert),
                         waiting: managers.len(),
                         taken: false,
                     },
                 );
                 for manager in managers {
-                    let told = Told {
+                    let told = Share {
                         id: next,
                         event: event.copy(),
                     };
@@ -386,22 +429,52 @@ fn run<T>(
             .partition(|batch| now >= batch.first + window);
         batches = waiting;
         for batch in due {
-            let ids: Vec<u64> = batch.events.iter().map(|told| told.id).collect();
-            let taken = deliver(tmux_socket, &mut control, batch);
-            for id in ids {
-                let Some(entry) = pending.get_mut(&id) else {
-                    continue;
-                };
-                entry.taken |= taken.contains(&id);
-                entry.waiting = entry.waiting.saturating_sub(1);
-                if entry.waiting == 0 {
-                    let entry = pending.remove(&id).expect("listed");
-                    if !entry.taken
-                        && let Some(fallback) = entry.fallback
-                    {
-                        let _ = giveback.send(fallback);
-                    }
+            // A manager on another worker: sent next round, once it is kept.
+            if vendetta_protocol::worker_identity(&batch.manager).is_some() {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                for over in away.keep(batch.manager, batch.events, now_ms) {
+                    settle(&mut pending, giveback, &ids(&over.events), &[]);
                 }
+                save(&away, &state, &pending);
+                continue;
+            }
+            let ids = ids(&batch.events);
+            let taken = deliver(tmux_socket, &mut control, batch);
+            settle(&mut pending, giveback, &ids, &taken);
+        }
+    }
+}
+
+fn ids(events: &[Share]) -> Vec<u64> {
+    events.iter().map(|share| share.id).collect()
+}
+
+fn save<T>(away: &Updates, state: &std::path::Path, pending: &HashMap<u64, Pending<T>>) {
+    away.save(state, |id| {
+        pending.get(&id).is_some_and(|entry| entry.taken)
+    });
+}
+
+/// One manager's notice of the events `ids` is done with, of which it took
+/// `taken`: the owner hears of each that was the last of and none took.
+fn settle<T>(
+    pending: &mut HashMap<u64, Pending<T>>,
+    giveback: &mpsc::Sender<Returned<T>>,
+    ids: &[u64],
+    taken: &[u64],
+) {
+    for id in ids {
+        let Some(entry) = pending.get_mut(id) else {
+            continue;
+        };
+        entry.taken |= taken.contains(id);
+        entry.waiting = entry.waiting.saturating_sub(1);
+        if entry.waiting == 0 {
+            let entry = pending.remove(id).expect("listed");
+            if !entry.taken
+                && let Some(fallback) = entry.fallback
+            {
+                let _ = giveback.send(fallback);
             }
         }
     }
@@ -453,30 +526,128 @@ fn deliver(
     control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     batch: Batch,
 ) -> Vec<u64> {
-    let teams = crate::agents::teams::current();
-    let events: Vec<Told> = batch
+    let (mut taken, events) = unread(&batch.manager, batch.events);
+    if events.is_empty() {
+        return taken;
+    }
+    let told = send(
+        tmux_socket,
+        control,
+        &batch.manager,
+        &events,
+        |control, text| {
+            control
+                .tell_team_update(&batch.manager, text)
+                .map_or(Told::Taken, Told::Refused)
+        },
+    );
+    if told == Told::Taken {
+        taken.extend(ids(&events));
+    }
+    taken
+}
+
+/// Sends one update kept for a manager on another worker whose time came: the
+/// events of those done with, and which of them were taken.
+fn tell_away(
+    tmux_socket: &std::path::Path,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
+    away: &mut Updates,
+) -> Vec<(Vec<u64>, Vec<u64>)> {
+    let mut done = Vec::new();
+    for update in away.expired(chrono::Utc::now().timestamp_millis()) {
+        eprintln!(
+            "Manager relay: {} events waited too long for a manager's worker",
+            update.events.len()
+        );
+        done.push((ids(&update.events), Vec::new()));
+    }
+    let Some(mut update) = away.due(Instant::now()) else {
+        return done;
+    };
+    // One that may have been told is asked again as it was: only its worker knows.
+    if update.unsent {
+        let all = ids(&update.events);
+        let (read, events) = unread(&update.manager, std::mem::take(&mut update.events));
+        let left = ids(&events);
+        update.events = events;
+        let gone: Vec<u64> = all.into_iter().filter(|id| !left.contains(id)).collect();
+        if !gone.is_empty() {
+            done.push((gone, read));
+        }
+        if update.events.is_empty() {
+            return done;
+        }
+    } else if update
         .events
+        .iter()
+        .any(|share| share.event.title.is_empty())
+    {
+        let listed = match open(tmux_socket, control) {
+            Some(control) => titles(control),
+            None => HashMap::new(),
+        };
+        reread(&mut update.events, &listed);
+    }
+    let Update { manager, id, .. } = &update;
+    let told = send(
+        tmux_socket,
+        control,
+        manager,
+        &update.events,
+        |control, text| control.tell_elsewhere(manager, text, id),
+    );
+    match told {
+        Told::Away { why, may_have_run } => {
+            update.unsent &= !may_have_run;
+            let events = update.events.len();
+            if away.back(update) {
+                eprintln!("Manager relay: {events} events wait for a manager: {why}");
+            }
+        }
+        told => {
+            away.reached(manager);
+            let all = ids(&update.events);
+            let taken = if told == Told::Taken {
+                all.clone()
+            } else {
+                Vec::new()
+            };
+            done.push((all, taken));
+        }
+    }
+    done
+}
+
+/// Of `manager`'s `events`, those it read already, by place, and those it is to
+/// be told of: what it read needs no notice, and a member that left its team
+/// is in neither.
+fn unread(manager: &str, events: Vec<Share>) -> (Vec<u64>, Vec<Share>) {
+    let teams = crate::agents::teams::current();
+    let (read, events): (Vec<Share>, Vec<Share>) = events
         .into_iter()
         .filter(|told| {
             [&told.event.member, &told.event.process]
                 .iter()
-                .any(|key| teams.manages(&batch.manager, key))
+                .any(|key| teams.manages(manager, key))
         })
-        .collect();
-    // What the manager read already needs no notice.
-    let (read, events): (Vec<Told>, Vec<Told>) = events.into_iter().partition(|told| {
-        told.event.kind == Kind::Finished
-            && already_read(
-                &batch.manager,
-                &told.event.member,
-                &told.event.anchor,
-                told.event.at_ms,
-            )
-    });
-    let mut taken: Vec<u64> = read.iter().map(|told| told.id).collect();
-    if events.is_empty() {
-        return taken;
-    }
+        .partition(|told| {
+            told.event.kind == Kind::Finished
+                && already_read(
+                    manager,
+                    &told.event.member,
+                    &told.event.anchor,
+                    told.event.at_ms,
+                )
+        });
+    (ids(&read), events)
+}
+
+/// The relay's control handle, opened when first needed.
+fn open<'a>(
+    tmux_socket: &std::path::Path,
+    control: &'a mut Option<Box<dyn crate::agents::handle::Handle>>,
+) -> Option<&'a mut (dyn crate::agents::handle::Handle + 'static)> {
     if control.is_none() {
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
@@ -491,38 +662,41 @@ fn deliver(
                 )
             });
     }
+    control.as_deref_mut()
+}
+
+/// Sends `manager` the notice of `events` by `tell`, and waits for it to act
+/// on what it took.
+fn send(
+    tmux_socket: &std::path::Path,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
+    manager: &str,
+    events: &[Share],
+    tell: impl FnOnce(&mut dyn crate::agents::handle::Handle, &str) -> Told,
+) -> Told {
     // A muted sub-manager's flagged reply reaches the managers above it.
-    let above = reach(&teams, &batch.manager);
+    let above = reach(&crate::agents::teams::current(), manager);
     let shown: Vec<Event<()>> = events
         .iter()
         .map(|told| with_change(told.event.copy()))
         .collect();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let refused = match control.as_deref_mut() {
+    let told = match open(tmux_socket, control) {
         Some(control) => {
-            let waiting = waiting(&batch.manager, &idle(control), &shown);
-            control.tell_team_update(
-                &batch.manager,
-                &build_notice(&shown, &waiting, above, now_ms),
-            )
+            let waiting = waiting(manager, &idle(control), &shown);
+            tell(control, &build_notice(&shown, &waiting, above, now_ms))
         }
-        None => Some("No terminal".into()),
+        None => Told::Refused("No terminal".into()),
     };
-    match refused {
-        Some(reason) => eprintln!(
-            "Manager relay: {} events not taken by a manager: {reason}",
+    match &told {
+        Told::Refused(why) => eprintln!(
+            "Manager relay: {} events not taken by a manager: {why}",
             events.len()
         ),
-        None => {
-            arm(
-                &batch.manager,
-                &shown,
-                chrono::Utc::now().timestamp_millis(),
-            );
-            taken.extend(events.iter().map(|told| told.id));
-        }
+        Told::Taken => arm(manager, &shown, chrono::Utc::now().timestamp_millis()),
+        Told::Away { .. } => {}
     }
-    taken
+    told
 }
 
 /// Reminds a manager, once, of members' events it was told of and has not
@@ -546,22 +720,8 @@ fn remind(
     if events.is_empty() {
         return;
     }
-    if control.is_none() {
-        *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
-            .ok()
-            .map(|host| {
-                crate::agents::handle::open(
-                    host,
-                    crate::agents::handle::Open {
-                        local_only: true,
-                        for_relay: true,
-                        ..Default::default()
-                    },
-                )
-            });
-    }
     let above = reach(&teams, manager);
-    let refused = match control.as_deref_mut() {
+    let refused = match open(tmux_socket, control) {
         Some(control) => control.tell_team_update(
             manager,
             &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
@@ -582,21 +742,7 @@ fn tell_idle(
     tmux_socket: &std::path::Path,
     control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
 ) {
-    if control.is_none() {
-        *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
-            .ok()
-            .map(|host| {
-                crate::agents::handle::open(
-                    host,
-                    crate::agents::handle::Open {
-                        local_only: true,
-                        for_relay: true,
-                        ..Default::default()
-                    },
-                )
-            });
-    }
-    let Some(control) = control.as_deref_mut() else {
+    let Some(control) = open(tmux_socket, control) else {
         return;
     };
     if control.call("list_agents", serde_json::json!({})).is_err() {
@@ -627,6 +773,19 @@ fn with_change(mut event: Event<()>) -> Event<()> {
         event.change = crate::agents::annotations::change(&event.member);
     }
     event
+}
+
+/// The titles of the conversations listed, for events kept before a restart.
+fn titles(control: &mut dyn crate::agents::handle::Handle) -> HashMap<String, String> {
+    let listing = control.call("list_agents", serde_json::json!({}));
+    let listing = listing.unwrap_or_default();
+    let agents = listing["agents"].as_array().into_iter().flatten();
+    agents
+        .filter_map(|agent| {
+            let key = agent["conversation_key"].as_str()?;
+            Some((key.to_owned(), agent["title"].as_str()?.to_owned()))
+        })
+        .collect()
 }
 
 /// The conversations listed idle, for the members still waiting.
