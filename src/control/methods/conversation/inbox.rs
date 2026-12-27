@@ -14,7 +14,7 @@ use vendetta_agents::agents::{
     prompts::{Delivery, withdraw},
 };
 use vendetta_protocol::rpc::conversation::{
-    Cancelled, EditPrompt, Edited, SendMessage, SendRefusal, Sent,
+    Cancelled, EditPrompt, Edited, OriginKind, SendMessage, SendRefusal, Sent,
 };
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
@@ -637,6 +637,10 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
     let Some(message) = inbox::find(&args.prompt)? else {
         return answer(false);
     };
+    ensure!(
+        message.kept.origin.kind == OriginKind::Owner,
+        "Only a message of the owner's can be changed: another's would keep its sender's name. Cancel it and send your own"
+    );
     let text = vendetta_protocol::prompt_lines::written(&message.kept.origin, &args.text);
     ensure!(
         vendetta_protocol::text_ok(&text, 64 * 1024),

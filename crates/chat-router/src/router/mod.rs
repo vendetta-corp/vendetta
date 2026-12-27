@@ -141,6 +141,8 @@ pub mod status;
 mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
+#[path = "../unlisted.rs"]
+mod unlisted;
 #[path = "../unnamed.rs"]
 mod unnamed;
 #[path = "../usage.rs"]
@@ -342,6 +344,7 @@ pub struct Router {
     /// Each `/stop` sent while its agent's state was not known, by
     /// conversation: carried out once it is (`waiting.rs`).
     held_stops: HashMap<String, waiting::HeldStop>,
+    untaken: std::collections::BTreeMap<i64, unlisted::Left>,
     /// How long that is waited for.
     pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
@@ -424,6 +427,8 @@ pub struct Router {
     /// Whether a plugin serves tasks, and when `services` last said so.
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
+    /// The last listing was of a worker that just started, and may lack agents that run.
+    partial_listing: bool,
     /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
     /// last said: links name its own agents by it. None in the coordinator's
     /// app, where every key says its computer.
@@ -604,6 +609,7 @@ impl Router {
             unread_wait: std::time::Duration::from_secs(15),
             passing_wait: std::time::Duration::from_secs(5),
             held_stops: HashMap::new(),
+            untaken: Default::default(),
             stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),
@@ -642,6 +648,7 @@ impl Router {
             deferred_inputs: Vec::new(),
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
+            partial_listing: false,
             fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),

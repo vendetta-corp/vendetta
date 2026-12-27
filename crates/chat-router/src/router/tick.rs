@@ -130,7 +130,8 @@ impl Router {
         updates.sort_by_key(|update| update.sequence);
         // A bounded batch must not let a still-queued owner prompt lose to expiry.
         let input_backlog = updates.len() >= UPDATES_PER_TICK;
-        for update in updates.into_iter().take(UPDATES_PER_TICK) {
+        let mut taken_back = self.taken_back(&updates);
+        for (place, update) in updates.iter().enumerate().take(UPDATES_PER_TICK) {
             self.refused = None;
             self.active()?;
             if update.sequence < 0
@@ -145,6 +146,7 @@ impl Router {
                 .sequence
                 .checked_add(1)
                 .context("Messaging update sequence exhausted")?;
+            let before = self.before(update);
             if let Some(cursor) = &update.history {
                 ensure!(
                     cursor.destination == update.destination,
@@ -157,22 +159,17 @@ impl Router {
                 }
             }
             self.state.offset = Some(next);
-            let owned_update = update.authorized
-                && self.valid_incoming_destination(&update.destination)
-                && (update.photo.is_some()
-                    || update.media_group_id.is_some()
-                    || update.document.is_some()
-                    || update.voice.is_some()
-                    || update.callback.is_some()
-                    || update.marks.is_some()
-                    || update
-                        .text
-                        .as_ref()
-                        .is_some_and(|text| !text.trim().is_empty()));
+            let owned_update = self.owned(update);
             let display_only = update
                 .callback
                 .as_ref()
                 .is_some_and(|callback| callback.data.starts_with("d:"));
+            if let Some(said) = taken_back.remove(&update.sequence) {
+                if let Err(error) = self.take_back(update, said) {
+                    blocked.push(say("an update", &error));
+                }
+                continue;
+            }
             if owned_update && !display_only {
                 self.touch_idle_destination(&update.destination);
                 self.asked_by_owner(&update.destination);
@@ -182,24 +179,48 @@ impl Router {
                 });
             }
             if owned_update {
-                delivery_event(DeliveryEvent::Received, &update, None);
-                self.owe(&update);
+                if !self.was_left(update) {
+                    delivery_event(DeliveryEvent::Received, update, None);
+                }
+                self.owe(update);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.
-            if owned_update && self.collect_album(&update)? {
-                self.state.update = None;
-                self.save()?;
-                continue;
+            let collected = if owned_update {
+                self.collect_album(update)
+            } else {
+                Ok(false)
+            };
+            let handled = match collected {
+                Ok(true) => {
+                    self.taken(update);
+                    self.state.update = None;
+                    self.save()?;
+                    continue;
+                }
+                Ok(false) => {
+                    self.save()?;
+                    if !owned_update {
+                        continue;
+                    }
+                    self.handle(update)
+                }
+                Err(error) if unlisted::untaken(&error) => Err(error),
+                Err(error) => return Err(error),
+            };
+            // What came after it waits too: nothing overtakes it.
+            if let Err(error) = &handled
+                && unlisted::untaken(error)
+            {
+                self.leave(update, before, error, &updates[place + 1..])?;
+                blocked.push(say("an update", error));
+                break;
             }
-            self.save()?;
-            if !owned_update {
-                continue;
-            }
-            if let Err(error) = self.handle(&update) {
-                delivery_event(DeliveryEvent::HandlerFailed, &update, Some(&error));
+            self.taken(update);
+            if let Err(error) = handled {
+                delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
                 self.active()?;
-                if self.release_known(&update, &error)? {
+                if self.release_known(update, &error)? {
                     self.state.update = None;
                     self.save()?;
                     continue;
@@ -216,7 +237,7 @@ impl Router {
                     let _ = self.notice(&update.destination, "This update could not be completed and will not be replayed. If input, interrupt, shutdown, topic deletion, or delivery was attempted, its outcome may be uncertain. Inspect the agent terminal before retrying; unresolved topics remain blocked.");
                 }
             } else {
-                delivery_event(DeliveryEvent::Handled, &update, None);
+                delivery_event(DeliveryEvent::Handled, update, None);
             }
             self.active()?;
             self.state.update = None;

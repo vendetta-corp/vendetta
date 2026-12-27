@@ -677,6 +677,17 @@ impl Transport for App {
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.hub.set_router(inbox.clone());
+        // What a router before this one left untaken: this one says anew what waits.
+        let left: Vec<_> = {
+            let state = self.hub.lock();
+            let incoming = state.incoming.iter();
+            incoming
+                .filter_map(|update| Some((update.destination.clone(), update.message_id.clone()?)))
+                .collect()
+        };
+        for (destination, message) in left {
+            let _ = self.input_delivery(&destination, &message, None);
+        }
         self.inbox = Some(inbox);
     }
 

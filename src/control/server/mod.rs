@@ -129,12 +129,19 @@ pub(super) fn listed() {
     *LISTING.lock().unwrap() = None;
 }
 
+/// Whether a listing begun now may lack agents that run.
+pub(crate) fn listing_partial() -> bool {
+    LISTING
+        .lock()
+        .unwrap()
+        .is_some_and(|until| Instant::now() < until)
+}
+
 /// Fails with `worker_starting` until then: a caller the worker does not know may be an
 /// agent's, to call again. Asked before the caller is looked for, so none falls between.
 pub(crate) fn ensure_listed() -> Result<()> {
-    let until = *LISTING.lock().unwrap();
     ensure!(
-        until.is_none_or(|until| Instant::now() >= until),
+        !listing_partial(),
         "{WORKER_STARTING}: {}",
         Refusal::Starting
     );

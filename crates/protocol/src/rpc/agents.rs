@@ -20,6 +20,9 @@ request!(ListAgents = "list_agents" => AgentList);
 pub struct AgentList {
     #[serde(default, deserialize_with = "readable")]
     pub agents: Vec<crate::AgentInfo>,
+    /// The worker just started: agents whose terminal or harness has not connected yet are missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 fn readable<'de, D: serde::Deserializer<'de>>(

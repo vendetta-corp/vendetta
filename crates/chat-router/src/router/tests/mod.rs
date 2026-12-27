@@ -65,6 +65,7 @@ mod silent;
 mod slash;
 mod tick_events;
 mod topic_names;
+mod unlisted;
 mod voice_notes;
 mod waiting;
 mod wizard;

@@ -904,6 +904,27 @@ impl Hub {
     }
 }
 
+impl Hub {
+    /// The owner stops the agent of the chat `topic`: what was sent there before is not sent
+    /// on, whether a router took it or not.
+    pub(crate) fn stop_waiting(&self, connection: u64, topic: &str) {
+        let mut state = self.lock();
+        let Some(destination) = state.destination(Some(topic)) else {
+            return;
+        };
+        press_on(
+            &mut state,
+            connection,
+            destination,
+            "",
+            crate::STOP_WAITING,
+            None,
+        );
+        drop(state);
+        self.input_queued();
+    }
+}
+
 /// Queues a press for the router, answered on `connection`.
 fn press_on(
     state: &mut State,

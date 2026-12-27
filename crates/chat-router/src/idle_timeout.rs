@@ -863,7 +863,7 @@ impl Router {
             self.recovered.push(destination.clone());
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, an approval, an agent stopping, or a voice message being transcribed, when Vendetta restarted. They were not sent and will not go by themselves: send them again, in order."))?;
         }
         Ok(())
     }
@@ -1003,6 +1003,9 @@ impl Router {
             held.wait.stop_drops = wait.stop_drops;
             self.waited = Some((key.clone(), wait));
             let mut result = self.handle_input(&update, Some(agent));
+            if result.as_ref().is_err_and(unlisted::untaken) {
+                result = self.hold_unlisted(&update);
+            }
             self.waited = None;
             match &result {
                 Ok(()) => delivery_event(DeliveryEvent::Handled, &update, None),

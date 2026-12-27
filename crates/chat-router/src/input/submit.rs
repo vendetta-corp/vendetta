@@ -294,6 +294,9 @@ impl Router {
             let fresh = self.target(&key, root && initial.is_none());
             let fresh = match fresh {
                 Ok(fresh) => fresh,
+                Err(error) if self.unlisted(&error) => {
+                    return self.input_preflight(update, Err(error));
+                }
                 Err(_) => {
                     return self.rejected_input(
                         update,

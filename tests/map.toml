@@ -1186,7 +1186,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/claude_saved.py 30"
 tier = "nightly"
-paths = ["src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/**", "tests/claude_saved.py"]
+paths = ["src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
 before = ["itest"]
 needs = "claude"
 

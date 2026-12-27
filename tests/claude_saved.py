@@ -7,10 +7,10 @@ Claude with a text behind it, and all of them settle. Then numbered messages go 
 session, some of them commands or text that starts with a slash, each under a request id of its own:
 from a caller of the worker, which sends one again under the same id until it hears that it was
 accepted, and from a paired device of the app, which sends again what it is told was lost. Meanwhile
-the worker, the app plugin, the Mod's helper, the Mod and Claude itself are killed or replaced at
-random moments, Claude resumed after. In the end every message is in Claude's transcript once and in
-the log as read; one that was on its way as Claude died may be told as "may have arrived", and is
-then there once or not at all.
+the worker, the app plugin, the Mod's helper, its program, the Mod and Claude itself are killed or
+replaced at random moments, Claude resumed after. In the end every message is in Claude's transcript
+once and in the log as read; one that was on its way as Claude died may be told as "may have
+arrived", and is then there once or not at all.
 
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import Client, free_port  # noqa: E402
 
-BINARY = build.BIN / 'vendetta'
+BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
@@ -162,8 +162,6 @@ class Device:
                 time.sleep(.2)
 
     def take(self, frame):
-        if os.environ.get('SAVED_DEBUG') and frame['type'] not in ('events','ui','snapshot','topic','read','typing','group','groups','progress','agents'):
-            print('FRAME', json.dumps(frame)[:420], flush=True)
         if frame['type'] == 'closed':
             raise EOFError
         with self.lock:
@@ -203,6 +201,12 @@ def main():
     workers = []
     device = None
     try:
+        # Programs of its own, which an install replaces.
+        binary = root / 'bin/vendetta'
+        binary.parent.mkdir()
+        for program in ('vendetta', 'vendetta-harness-claude', 'vendetta-terminal-tmux', 'vendetta-app'):
+            shutil.copy2(BUILT / program, binary.parent)
+        harness = binary.with_name('vendetta-harness-claude')
         config = root / 'claude-config'
         config.mkdir()
         project = root / 'project'
@@ -229,8 +233,7 @@ def main():
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
-        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env,
-                       capture_output=True)
+        subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
         mod = config / 'skills/vendetta/hooks/bridge.js'
 
         def tmux(*args):
@@ -251,7 +254,7 @@ def main():
                            'claude', '--permission-mode', 'default', *args)
 
         def start_worker():
-            owned = owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log')
+            owned = owned_worker.worker(binary, socket, root / 'config.toml', env, root / 'worker.log')
             workers.append((owned, owned.__enter__()))
 
         screen = lambda: tmux('capture-pane', '-p', '-t', pane[0])
@@ -345,7 +348,7 @@ def main():
         assert {row for row, _ in rows.values()} == {'read'}, {first[r]: row for r, row in rows.items()}
         print(f'PASS a text goes behind each of {", ".join(COMMANDS)}', flush=True)
 
-        plugin = BINARY.with_name('vendetta-app')
+        plugin = binary.with_name('vendetta-app')
         pairing = wait(lambda: (lambda ran: ran.returncode == 0 and ran.stdout)(subprocess.run(
             [str(plugin), 'pair'], env=env, capture_output=True, text=True, timeout=20)), lambda: 'no pairing')
         pair = Client(port)
@@ -366,13 +369,21 @@ def main():
         sender.start()
         killed = collections.Counter()
 
+        def replace(program):
+            fresh = program.with_suffix('.new')
+            shutil.copy2(BUILT / program.name, fresh)
+            fresh.replace(program)
+
+        def rewrite():
+            mod.write_text(mod.read_text() + f'\n// {sum(killed.values())}')
+
         def claude():
             pid = tmux('display-message', '-p', '-t', pane[0], '#{pane_pid}')
             return int(pid) if pid else None
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
-            what = chance.choice(('worker', 'app', 'app', 'helper', 'mod', 'claude'))
+            what = chance.choice(('worker', 'app', 'app', 'helper', 'mod', 'install', 'claude'))
             if what == 'worker':
                 workers[-1][1].send_signal(signal.SIGKILL)
                 workers[-1][1].wait()
@@ -394,7 +405,13 @@ def main():
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(pid, signal.SIGKILL)
             elif what == 'mod':
-                mod.write_text(mod.read_text() + f'\n// {sum(killed.values())}')
+                rewrite()
+            elif what == 'install':
+                # The helper goes on in the new program, then again in the Mod read anew.
+                replace(harness)
+                time.sleep(chance.random())
+                rewrite()
+                replace(harness)
             else:
                 pid = claude()
                 if pid is None:
@@ -404,7 +421,6 @@ def main():
                 start_claude()
                 wait(lambda: '❯' in screen(), lambda: f'Claude did not start again:\n{screen()}')
             killed[what] += 1
-            if os.environ.get('SAVED_DEBUG'): print('KILLED', what, time.time(), flush=True)
         sender.join()
         if failures:
             raise AssertionError(f'{failures[0]}\n{screen()}\n{(root / "worker.log").read_text()[-3000:]}')
@@ -431,14 +447,14 @@ def main():
         states = collections.Counter(row for row, _ in rows.values())
         twice = {number: records for number, records in seen.items() if len(records) > 1}
         unheard = sorted(accepted[request] for request, (row, _) in rows.items()
-                         if row != 'may have arrived' and not seen[accepted[request]])
+                         if row != 'may_have_arrived' and not seen[accepted[request]])
         print(f'in the log: {dict(states)}; the device sent {device.resent} again', flush=True)
-        if twice or unheard or set(states) - {'read', 'may have arrived'}:
+        if twice or unheard or set(states) - {'read', 'may_have_arrived'}:
             keep = Path(tempfile.gettempdir()) / f'claude-saved-{SEED}'
             shutil.copytree(root, keep, ignore=shutil.ignore_patterns('*.sock', 'containers'), dirs_exist_ok=True)
             raise AssertionError(f'twice: {twice}; lost: {unheard}; {dict(states)}; kept in {keep}')
         # Only Claude's own end leaves it unsaid, and it was given to one at a time.
-        assert states['may have arrived'] <= killed['claude'], (states, killed)
+        assert states['may_have_arrived'] <= killed['claude'], (states, killed)
         print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')
     finally:
         if device:
