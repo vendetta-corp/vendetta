@@ -1,20 +1,29 @@
 //! One part of a transcript as rows of the log.
 
+use super::given::split;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use std::path::Path;
+use vendetta_harness::native::StoredRow;
 use vendetta_harness::wire::{Asks, LogPart, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
 
 /// Writes what `part` says into `chat`, and with it how far the transcript was read.
-pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Result<()> {
+/// `tied` are the messages given that its records are.
+pub(super) fn keep(
+    log: &mut Log,
+    chat: &str,
+    path: &Path,
+    part: LogPart,
+    tied: &[StoredRow],
+) -> Result<()> {
     let to = ReadTo {
         offset: part.to.cast_signed(),
         mark: part.mark.cast_signed(),
     };
     let mut entries: Vec<Entry> = Vec::with_capacity(part.records.len());
-    for record in part.records {
+    for (record, request) in split(part.records, tied) {
         let source = Source {
             id: record.source,
             part: record.part.into(),
@@ -54,7 +63,10 @@ pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Res
                     });
                 }
             }
-            said => entries.push(entry(source, record.ts_ms, said)),
+            said => entries.push(Entry {
+                request,
+                ..entry(source, record.ts_ms, said)
+            }),
         }
     }
     log.append(chat, &entries, Some((&path.to_string_lossy(), to)))
@@ -88,6 +100,21 @@ fn again(row: Row) -> Entry {
     }
 }
 
+/// A message to the agent, and who sent it as its first line says.
+pub(super) fn prompt(at_ms: i64, text: String) -> Content {
+    let origin = vendetta_protocol::prompt_lines::read(&text).map(|origin| json!(origin));
+    Content {
+        at_ms,
+        sender: origin
+            .as_ref()
+            .and_then(|origin| origin["kind"].as_str())
+            .map(str::to_owned),
+        data: origin.map(|origin| json!({ "origin": origin }).to_string()),
+        text,
+        ..Content::default()
+    }
+}
+
 fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
     let mut content = Content {
         at_ms,
@@ -99,15 +126,14 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             text,
             images,
             command,
+            given: _,
         } => {
             if command {
                 data.insert("command".into(), true.into());
-            } else if let Some(origin) = vendetta_protocol::prompt_lines::read(&text) {
-                let origin = json!(origin);
-                content.sender = origin["kind"].as_str().map(str::to_owned);
-                data.insert("origin".into(), origin);
+                content.text = text;
+            } else {
+                content = prompt(at_ms, text);
             }
-            content.text = text;
             content.files = files(images);
             Kind::Message
         }
