@@ -223,3 +223,29 @@ fn a_worker_older_than_the_call_needs_the_update() {
     let _linked = old.link(&coordinator, refuse_all());
     assert_eq!(state("old"), "linked");
 }
+
+/// What the coordinator asks one worker for its plugins goes to one that
+/// reaches the others, though an older one enrolled first.
+#[test]
+fn plugins_go_to_a_worker_that_needs_no_update_first() {
+    let coordinator = Coordinator::start("");
+    let (asked, heard) = std::sync::mpsc::channel();
+    let answers = |name: &'static str| -> Answer {
+        let asked = Mutex::new(asked.clone());
+        Arc::new(move |method, _| match method {
+            "delete_bound_chats" => {
+                asked.lock().unwrap().send(name)?;
+                Ok(json!({"topics": 0, "left": []}))
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    };
+    let old = StandIn::join(&coordinator, "old");
+    let new = StandIn::join(&coordinator, "new");
+    let _slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, answers("old"));
+    let linked = new.link(&coordinator, answers("new"));
+    let key = vendetta_protocol::conversation_key("", "fixture", 0, "", "gone");
+    let gone = json!({"deleted": [{"conversation": key, "processes": []}]});
+    linked.call("fleet_chats_deleted", gone).unwrap();
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "new");
+}

@@ -162,10 +162,13 @@ pub(crate) fn begin(
 
 use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms};
 
-/// An error that leaves the outcome unknown: a lost link's, or one that says so.
+/// An error that leaves the outcome unknown: a lost link's, one that says so, or
+/// that of a service call whose caller went, as the service may have begun.
 fn uncertain(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}").to_lowercase();
     vendetta_protocol_rt::uncertain(error)
-        || format!("{error:#}").to_lowercase().contains("uncertain")
+        || said.contains("uncertain")
+        || said.contains("service_cancelled")
 }
 
 fn bounded(mut text: String) -> String {
@@ -407,6 +410,26 @@ mod tests {
             panic!("told twice");
         };
         assert_eq!(again.unwrap(), json!({"refused": null}));
+    }
+
+    /// The link went, not who asked, and the service may have begun: asked again,
+    /// it is not told that nothing happened.
+    #[test]
+    fn a_service_call_cut_off_is_uncertain() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let Begin::Run(mut ticket) = ledger.begin("service_call", "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.whole = true;
+        ticket.finish(&Err(anyhow!(
+            "service_cancelled: the caller went; nothing was resent"
+        )));
+        let Begin::Answer(again) = ledger.begin("service_call", "a").unwrap() else {
+            panic!("ran again");
+        };
+        let again = again.unwrap_err().to_string();
+        assert!(again.contains("service_call is uncertain"), "{again}");
     }
 
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
