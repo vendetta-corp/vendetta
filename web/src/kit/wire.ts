@@ -2386,7 +2386,10 @@ export interface LogRow {
 	why?: string;
 	/** The key of the row it replies to or answers, or whose call it decides. */
 	about?: number;
-	/** What the log calls a message it was given: no device's `client_id`. */
+	/**
+	 * What a message was sent under: the `client_id` of one an app sent and that was saved before its
+	 * agent got it, else an ID of the log's own.
+	 */
 	request?: string;
 	ts: number;
 	/** What it said was deleted. */

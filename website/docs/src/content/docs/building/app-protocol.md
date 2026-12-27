@@ -405,8 +405,8 @@ The server prepares what clients show:
 - `rev` is a message's revision: 0 (absent) when sent, greater with each change,
   and greater across server restarts. A change that keeps a running turn's
   responses up to some index comes as a `progress` event instead of an `edit`: on
-  a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
-  append the event's (one key per response), take its `thinking` (all indices),
+  a held copy whose `rev` is `base`, keep `responses`, `same`, `sources` and `said` up to `from`,
+  append the event's (one each per response; `sources` and `said` may be absent on both sides), take its `thinking` (all indices),
   its `links` and `refs` (all, absent meaning none), then set `rev` and `edited`. An
   event whose `rev` the held copy already has (not above it) changes nothing. A
   client holding the message at another revision, or not at all, changes nothing,
@@ -1536,7 +1536,8 @@ than the topic's now is not drawn, but an open card.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
   log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
   it is read. Elsewhere its row comes from the transcript, and an `edit` names it then. While a row has no `n`, the live message, if
-  held, is drawn in its place, with Cancel and Send now. A slash command names none.
+  held, is drawn in its place, with Cancel and Send now. A slash command that
+  is saved as a row names it like any message; one that is not names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
   that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, blobs and a
   voice note's recording. "Interrupted" is a row, the notice `interrupted`: with that row held, the

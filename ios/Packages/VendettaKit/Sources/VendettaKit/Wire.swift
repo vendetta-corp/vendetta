@@ -3582,7 +3582,8 @@ public struct WireLogRow: Codable, Equatable, Sendable {
 	public let why: String?
 	/// The key of the row it replies to or answers, or whose call it decides.
 	public let about: UInt64?
-	/// What the log calls a message it was given: no device's `client_id`.
+	/// What a message was sent under: the `client_id` of one an app sent and that was saved before its
+	/// agent got it, else an ID of the log's own.
 	public let request: String?
 	public let ts: Int64
 	/// What it said was deleted.
