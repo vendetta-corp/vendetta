@@ -3,13 +3,13 @@
 use crate::{tests::*, *};
 use std::fs;
 
-struct Pair {
+pub(crate) struct Pair {
     folder: tempfile::TempDir,
-    home: Log,
-    copy: Copied,
+    pub(crate) home: Log,
+    pub(crate) copy: Copied,
 }
 
-fn pair() -> Pair {
+pub(crate) fn pair() -> Pair {
     let folder = tempfile::tempdir().unwrap();
     let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
     home.put_chat(&named("a", "one")).unwrap();
@@ -18,20 +18,20 @@ fn pair() -> Pair {
 }
 
 /// A chat of conversation `conversation`.
-fn named(id: &str, conversation: &str) -> Chat {
+pub(crate) fn named(id: &str, conversation: &str) -> Chat {
     Chat {
         conversation: Some(conversation.into()),
         ..chat(id)
     }
 }
 
-fn say(log: &mut Log, chat: &str, what: &str) {
+pub(crate) fn say(log: &mut Log, chat: &str, what: &str) {
     log.append(chat, &[entry(what, Kind::Reply)], None).unwrap();
 }
 
 impl Pair {
     /// Copies in batches of `limit` changes, `batches` of them at most.
-    fn copy(&mut self, limit: usize, batches: usize) {
+    pub(crate) fn copy(&mut self, limit: usize, batches: usize) {
         for _ in 0..batches {
             let at = self.copy.stands().unwrap();
             let step = self.home.changes(at.as_ref(), limit, usize::MAX).unwrap();
@@ -58,6 +58,17 @@ impl Pair {
         self.copy = Copied::open(&self.folder.path().join("copy"), SMALL).unwrap();
     }
 
+    pub(crate) fn reopen_home(&mut self) {
+        let other = tempfile::tempdir().unwrap();
+        self.home = Log::open(other.path(), SMALL).unwrap();
+        self.home = Log::open(&self.folder.path().join("home"), SMALL).unwrap();
+    }
+
+    pub(crate) fn copy_deleted(&self, words: &str) {
+        let copy = self.folder.path().join("copy");
+        assert_eq!(holding(&copy, words), [] as [std::path::PathBuf; 0]);
+    }
+
     fn deleted(&self, words: &str) {
         for part in ["home", "copy"] {
             assert_eq!(
@@ -77,6 +88,34 @@ fn whole(log: &Log) -> Vec<(Chat, Vec<Row>, Vec<Row>)> {
         (chat, page.rows, page.waiting)
     });
     all.collect()
+}
+
+/// As every copy was made before its place named the openings before it.
+#[test]
+fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
+    let mut pair = pair();
+    say(&mut pair.home, "a", "before");
+    pair.copy(100, 1);
+    for (begun, rows) in [(true, 1), (false, 2)] {
+        let old = "CREATE TABLE old AS SELECT epoch, rev, seen FROM copied; DROP TABLE copied;
+             CREATE TABLE copied (epoch TEXT NOT NULL, rev INTEGER NOT NULL, seen INTEGER NOT NULL);";
+        pair.copy.now.db.execute_batch(old).unwrap();
+        if begun {
+            let place = "INSERT INTO copied SELECT * FROM old";
+            pair.copy.now.db.execute_batch(place).unwrap();
+        }
+        pair.copy.now.db.execute_batch("DROP TABLE old").unwrap();
+        pair.reopen();
+        assert_eq!(pair.copy.position().unwrap().is_some(), begun);
+        assert_eq!(pair.copy.answer().unwrap().at.is_some(), begun);
+        let page = pair.copy.log().read_page("a", None, 9, 9000);
+        assert_eq!(page.unwrap().rows.len(), rows);
+        if begun {
+            say(&mut pair.home, "a", "after");
+            pair.copy(100, 1);
+            pair.same();
+        }
+    }
 }
 
 #[test]

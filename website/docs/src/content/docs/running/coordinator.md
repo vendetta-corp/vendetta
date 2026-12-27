@@ -702,9 +702,9 @@ delete the chat. While its computer is off a chat can't be deleted: delete it on
 back. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
+Only your own app reads them. Other people's chats and those of hosts your workers made are not copied.
 About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
 What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
-Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

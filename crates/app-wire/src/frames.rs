@@ -751,6 +751,48 @@ pub struct NotesArgs {
     pub mentions: Option<Vec<String>>,
 }
 
+/// `log`: chats read from the message log.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LogRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    /// `computers`, `chats`, `page`, `changes`, `file` or `delete`.
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub args: LogArgs,
+}
+
+/// A `log` action's arguments.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LogArgs {
+    /// The computer, for all but `computers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// `page`'s and `delete`'s chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// `chats`: those after this one, its `ts` and `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<(crate::Millis, String)>,
+    /// `page`: the rows before this place, else the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<crate::Rev>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// `changes`: what came after this place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<crate::LogPlace>,
+    /// `changes`: the chats whose rows to send, 32 at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
+    /// `file`'s hash, and where its part begins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<crate::Rev>,
+}
+
 /// `{kind}_result`: the answer to an action request.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ActionResult {

@@ -2209,6 +2209,131 @@ export interface ProjectColors {
 	colors: ProjectColor[];
 }
 
+/** An earlier epoch of a log, and its last change. */
+export interface LogEpoch {
+	epoch: string;
+	until: number;
+}
+
+/** A place in one computer's log. An app gives it back as it got it. */
+export interface LogPlace {
+	epoch: string;
+	rev: number;
+	seen: number;
+	before?: LogEpoch[];
+}
+
+/** A computer whose chats can be read here: `computers`' answer lists them. */
+export interface LogComputer {
+	/** Its worker's ID, empty for one with no coordinator. */
+	worker: string;
+	name?: string;
+	/** Where its log stands; absent while there is nothing of it yet. */
+	at?: LogPlace;
+	/** It can't be reached: its chats are as they were then. */
+	as_of?: number;
+	/** Its log can't be read now; the others can. */
+	failed?: boolean;
+}
+
+/** `computers`' answer. */
+export interface LogComputers {
+	computers: LogComputer[];
+}
+
+/** A kept chat, whatever its age. */
+export interface LogChat {
+	id: string;
+	harness: string;
+	/** The app chat of its conversation, when there is one. */
+	topic?: string;
+	project?: string;
+	title?: string;
+	created: number;
+	/** Its newest row's place, and when that was said. */
+	n: number;
+	ts: number;
+	/** Read up to this place. */
+	read_n: number;
+}
+
+/** `chats`' answer: the last active first. */
+export interface LogChats {
+	chats: LogChat[];
+	/** There are more: ask again with `after`, the last one's `ts` and `id`. */
+	more?: boolean;
+}
+
+/** A stored picture or file, read with `file`. */
+export interface LogFile {
+	hash: string;
+	size: number;
+	mime: string;
+}
+
+/** One row of a chat, whole, as it is now. */
+export interface LogRow {
+	chat: string;
+	/** Its name in the chat, which never changes. */
+	key: number;
+	/** Its place, from 1 on without holes; absent while a message waits. */
+	n?: number;
+	rev: number;
+	/**
+	 * `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
+	 * or `place`.
+	 */
+	kind: string;
+	/** Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`. */
+	state?: string;
+	why?: string;
+	/** The key of the row it replies to or answers. */
+	about?: number;
+	/** The ID its device gave a message. */
+	request?: string;
+	ts: number;
+	/** What it said was deleted. */
+	erased?: boolean;
+	/** What to draw, its ID `CHAT.KEY`; absent for a row that draws no message. */
+	message?: Message;
+	/** The tool's name, or what a notice says. */
+	name?: string;
+	/** How a tool call ended; absent while it runs. */
+	failed?: boolean;
+	files?: LogFile[];
+}
+
+/** `page`'s answer. */
+export interface LogPage {
+	/** Oldest first; on the newest page those still waiting for a place come last. */
+	rows: LogRow[];
+	/** There are older rows. */
+	more?: boolean;
+	at: LogPlace;
+}
+
+/** `changes`' answer. */
+export interface LogChanges {
+	/** The log asked has not come as far as the app has: keep what is there. */
+	behind?: boolean;
+	/** The place is not one of this log: read its chats anew. */
+	anew?: boolean;
+	rows?: LogRow[];
+	/** Every chat described anew or with new rows. */
+	chats?: LogChat[];
+	/** The deleted chats' IDs. */
+	gone?: string[];
+	/** Ask after this next; at once with `more`. */
+	at?: LogPlace;
+	more?: boolean;
+}
+
+/** `file`'s answer. */
+export interface LogFilePart {
+	/** Base64, 512 KB at most; empty past its end, absent when it is not here (yet). */
+	data?: string;
+}
+
 /**
  * Why the worker refused a request about a project sandbox, before
  * anything reached it: `send_failed` and `*_result` carry it as `reason`

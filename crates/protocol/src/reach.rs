@@ -466,6 +466,16 @@ const TABLE: &[(Reach, &[&str])] = &[
         ],
     ),
     (
+        Here("a computer reads its own message log alone; the coordinator has the copies"),
+        &[
+            "chat_log",
+            "chat_log_changes",
+            "chat_log_chats",
+            "chat_log_file",
+            "chat_log_page",
+        ],
+    ),
+    (
         Here("it is this worker's own library, login, policy, or state"),
         &[
             "auto_delete_plan",

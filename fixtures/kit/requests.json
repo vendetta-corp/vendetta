@@ -56,6 +56,16 @@
    true
   ],
   [
+   "log",
+   "page",
+   true
+  ],
+  [
+   "log",
+   "delete",
+   false
+  ],
+  [
    "page",
    "load",
    true

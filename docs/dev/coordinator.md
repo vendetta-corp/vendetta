@@ -19,9 +19,9 @@ These rules are the owner's: change them only when asked.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
   and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
 - Of prompts, answers, and messages it stores the workers' message logs alone
-  (`message_logs.rs`), each written by its worker and read by no call (`log_sums` counts
-  and hashes ids). Below 2 GB free it takes only deletions. A chat whose worker is off is not
-  deleted: it may be at work there.
+  (`message_logs.rs`), each written by its worker, read by the owner's app alone (`log_sums` counts
+  and hashes ids for its worker). Below 2 GB free it takes only deletions. A chat whose worker is
+  off is not deleted: it may be at work there.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.

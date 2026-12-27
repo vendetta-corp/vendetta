@@ -854,6 +854,7 @@ A row's busy facts carry `team_updating` while a team-updates change is on its w
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `tool_detail {request, topic?, key}` | `tool_detail_result {request, topic?, key, detail?}` ([Tool details](#tool-details)) |
 | `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more, joined?}` ([Synchronization](#synchronization)) |
+| `log {request, action, args}` | `log_result {request, ok, value?, message?}` ([The message log](#the-message-log)) |
 | `retry_history {topic}` | none; the topic's `history` ([Synchronization](#synchronization)) |
 | `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
@@ -1483,6 +1484,37 @@ mentions this person, by someone else, pushes to their devices with the chat's t
 "NAME: text" ("NAME mentioned you" without previews), as their own chats do: never while a
 device shows the chat, never in a muted chat. Telegram and Discord post a note written
 while they run as one plain message.
+
+### The message log
+
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`: on a computer its own
+log's, on the coordinator every computer's, also while that is off. Beside the chats above, which
+the apps still draw. The kit's `LogBook` holds it all: it says which `log` requests to send, takes
+each answer and the `log` event, and gives the rows, the list and how a chat stands
+(`jumped`: over 2,000 rows were new, so it shows the newest and the reader's place is gone).
+
+`log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
+
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now.
+- `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
+  one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
+- `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
+  place `before`.
+- `changes {worker, at, open}` → `{rows, chats, gone, at, more}`: what is new after the place `at`,
+  with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
+  far. `anew`: read that computer's chats again.
+- `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
+  refused while its computer is off.
+
+A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
+`rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
+`message` is what to draw, a [message](#synchronization) with the ID `CHAT.KEY`; a tool call,
+question, approval or notice has a `name` instead, and `failed` once it ended.
+
+`log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
+once, until it asks again.
 
 ### Providers
 

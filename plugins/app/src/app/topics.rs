@@ -1213,7 +1213,7 @@ impl State {
     }
 
     /// Worker `id`'s name, as `list_workers` last gave it.
-    fn worker_name(&self, id: &str) -> Option<&str> {
+    pub(crate) fn worker_name(&self, id: &str) -> Option<&str> {
         // Both lists are `list_workers`' own order.
         self.worker_ids
             .iter()
