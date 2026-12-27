@@ -35,6 +35,10 @@ pub struct Receipts {
     /// itself: the worker has no prompt for them, so what ends the hold also
     /// ends their wait ([`Router::end_held`]).
     held: Vec<(Destination, String)>,
+    /// Those of them that wait for a computer, and why, as they show it.
+    away: HashMap<(Destination, String), &'static str>,
+    /// The same of each chat that marks no message, told in a line of its own.
+    away_chats: HashMap<Destination, &'static str>,
     sent: u64,
     /// The worker reported a change since the last read.
     #[cfg(feature = "testing")]
@@ -115,6 +119,9 @@ impl Receipts {
         for (destination, _) in &mut self.held {
             moved(destination);
         }
+        // Shown, or told, once more where the chat is now.
+        self.away.clear();
+        self.away_chats.clear();
     }
 
     fn followed(&self) -> Vec<Followed> {
@@ -222,16 +229,25 @@ fn line_origin(
 }
 
 /// Why Cancel did nothing, by `cancel_prompt`'s `reason`.
-fn not_withdrawn(reason: &str) -> &'static str {
+pub(super) fn not_withdrawn(reason: &str) -> &'static str {
     match reason {
         "read" | "delivered" => "It already went to the agent.",
         "cancelled" => "It was already cancelled.",
         "dropped" => "It is not waiting any more: the agent dropped it.",
         "gone" => "The agent it waited for has ended.",
+        "uncertain" => "It may already have reached the agent.",
         "not_cancellable" => "It waits in the agent's own input, and Vendetta can't take it back.",
         _ => "Vendetta no longer knows what became of it, so it could not cancel it.",
     }
 }
+
+/// What Cancel says of a message on its way to a computer that saves it.
+const TAKEN_BACK: &str =
+    "It is on its way to the agent's computer. Vendetta takes it back there as soon as it can.";
+const CANCELS: &str = "Being cancelled, once the agent's computer answers";
+/// Why a message waits on its way to such a computer.
+pub(crate) const AWAY: &str = "Waiting: the agent's computer doesn't answer";
+pub(crate) const FULL: &str = "Waiting: the disk of the agent's computer is full";
 
 /// What Cancel says of a waiting message nothing here follows any more.
 const LOST_TRACK: &str = "Vendetta no longer knows what became of this message, so it can't cancel it. It may still be delivered: check the chat before sending again.";
@@ -507,6 +523,17 @@ impl Router {
             .waiting_prompt(&update.destination, &message)
             .map(str::to_owned)
         else {
+            if self.cancel_sending(&update.destination, &message)?
+                || self.cancel_owed(&update.destination, &message)?
+            {
+                if self.shows_held(&update.destination, &message) {
+                    let _ = self
+                        .effect()?
+                        .input_waits(&update.destination, &message, CANCELS);
+                }
+                self.callback_notice(update, TAKEN_BACK);
+                return Ok(());
+            }
             if self.on_its_way(&update.destination, &message) {
                 self.callback_notice(
                     update,
@@ -589,13 +616,33 @@ impl Router {
         Ok(shown)
     }
 
-    /// Shows on the owner's message, once, that it waits for a computer that
-    /// does not answer.
-    pub(super) fn show_away(&mut self, destination: &Destination, message: &str) -> Result<()> {
-        if !self.shows_held(destination, message) && self.show_waits_at(destination, message)? {
-            let why = "Waiting: the agent's computer doesn't answer";
-            let _ = self.effect()?.input_waits(destination, message, why);
+    /// Shows on the owner's message `why` it waits for its agent's computer, with
+    /// Cancel; a chat that marks no message is told once.
+    pub(super) fn show_away(
+        &mut self,
+        destination: &Destination,
+        message: &str,
+        why: &'static str,
+    ) -> Result<()> {
+        let cancelled = self.is_cancelled(destination, message);
+        let why = if cancelled { CANCELS } else { why };
+        let one = (destination.clone(), message.to_owned());
+        if self.receipts.away.get(&one) == Some(&why)
+            || self.receipts.away_chats.get(destination) == Some(&why)
+        {
+            return Ok(());
         }
+        if (self.shows_held(destination, message) || self.show_waits_at(destination, message)?)
+            && self.effect()?.input_waits(destination, message, why)?
+        {
+            let _ = self.effect()?.input_cancellable(destination, message);
+            self.receipts.away.insert(one, why);
+            return Ok(());
+        }
+        self.receipts.away_chats.insert(destination.clone(), why);
+        let owner_chat = self.transport.capabilities().owner_chat;
+        let line = super::waiting::wait_line(why, 1, owner_chat);
+        let _ = self.notice(destination, &line);
         Ok(())
     }
 
@@ -641,6 +688,10 @@ impl Router {
     }
 
     fn forget_held(&mut self, destination: &Destination, message: &str) -> bool {
+        self.receipts.away_chats.remove(destination);
+        self.receipts
+            .away
+            .remove(&(destination.clone(), message.to_owned()));
         let before = self.receipts.held.len();
         self.receipts
             .held
