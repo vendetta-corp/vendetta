@@ -187,6 +187,8 @@ pub(super) struct Seen {
 pub(super) struct Run {
     pub(super) started: Option<Instant>,
     pub(super) quick: u32,
+    /// Tries in a row that could not ask where it ran.
+    pub(super) waits: u32,
     pub(super) next: Option<Instant>,
     /// When it was first seen gone.
     pub(super) exited: Option<Instant>,
@@ -393,7 +395,7 @@ impl Reconciler {
             new_roots = !self.roots.is_subset(&before);
         }
         // Before any file applies: bindings this worker now runs, taken up.
-        self.hand_over(heartbeat);
+        self.hand_over(heartbeat)?;
         let restarts: Vec<_> = std::mem::take(&mut *bindings::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);

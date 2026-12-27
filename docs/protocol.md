@@ -1003,11 +1003,11 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, worke
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`, and a
 manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and restart one, as
 any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
-does, and after a quit its project file resumes it. One the file placed on another
-worker is not paused by a close: it is resumed, as is one its own sandbox's agent closes.
-The three refusals do not cover one placed on another worker either: `rename_agent` and
-`close_idle_agent` succeed for it from any worker, and a manager's `delete_agent` is
-refused only on the worker that runs the file.
+does, and after a quit its project file resumes it. All of it is the same from every
+worker and inside a sandbox, wherever the file placed the agent. A `list_history` entry
+whose last run was closed has `closed: true`, which its worker keeps on disk. The worker
+that runs the file reads it before it resumes one placed elsewhere, and pauses that one;
+while the entry can't be read, it waits.
 
 ## Workflows
 
@@ -1230,9 +1230,9 @@ branch (see [Project files](#project-files)); trusting and running it are the ho
 alone, so inside a sandbox `trust_project`, `approve_project_item`, and
 `start_declared` are refused and the reconciler never runs. `set_declared {keys}` (only for
 the host's link) tells the sandbox's worker which of its own process and conversation keys
-the host's project file declares, at most 2048, kept in memory and sent again every 30 s;
-its guards then refuse its agents stopping, quitting, renaming, idle-closing, resuming, or
-deleting one, as the host's do. The host applies its own guards to routed calls first.
+a project file declares, at most 2048, kept in memory and sent again every 30 s;
+its guards then refuse its agents renaming, idle-closing, or deleting one, as the host's
+do. The host applies its own guards to routed calls first.
 
 ### Keys
 

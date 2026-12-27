@@ -5,9 +5,8 @@
 //!   with it; the owner adopts a running agent as its lead first;
 //! - trusting starts the rest inside, the member briefed and muted in the
 //!   lead's team, one naming no harness on the image's;
-//! - the sandbox's own agents cannot stop or delete a declared one; one that
-//!   exits inside is resumed there; the owner's stop pauses it and
-//!   `start_declared` starts it again;
+//! - the sandbox's own agents cannot delete a declared one; a stop, theirs or
+//!   the owner's, pauses it until a resume or `start_declared`;
 //! - its schedules prompt the lead inside, and a reusing one the
 //!   conversation its first run started;
 //! - untrusted again, its agents run on as ordinary ones.
@@ -313,16 +312,21 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     assert_eq!(still["process_key"], helper["process_key"]);
     assert_eq!(shop.state("helper"), "running");
 
-    // They may stop one. Its host, which runs the file, resumes it there as after
-    // any exit, in the same conversation.
+    // They may stop one. Its host, which runs the file, pauses it until someone
+    // starts it again, in the same conversation.
     let key = inner_key(&helper["conversation_key"]);
     let closed = shop.as_agent(pid, "close_agent", json!({"id": key}));
     let closed = closed.unwrap();
     assert_eq!(closed["terminated"], true, "{closed}");
+    wait("the helper its sandbox stopped is paused and gone", || {
+        shop.state("helper") == "paused" && shop.declared("helper").is_none()
+    });
+    let resumed = shop.as_agent(pid, "resume_agent", json!({"id": key}));
+    resumed.unwrap();
     let mut again = Value::Null;
     wait("the helper resumed in the sandbox", || {
         again = shop.declared("helper").unwrap_or(Value::Null);
-        !again.is_null() && again["process_key"] != helper["process_key"]
+        again["process_key"] != helper["process_key"] && shop.state("helper") == "running"
     });
     assert_eq!(again["conversation_key"], helper["conversation_key"]);
 
