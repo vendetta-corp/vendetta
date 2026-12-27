@@ -2066,9 +2066,9 @@ export class NativeBridge {
         void this.publish(api);
       });
     }
+    const printed = new Promise(resolve => { command.prints = resolve; });
     let run;
     try { run = Promise.resolve(api.command.run({ command: name, args })); } catch (error) { run = Promise.reject(error); }
-    const printed = new Promise(resolve => { command.prints = resolve; });
     command.ran = run.then(result => result && typeof result === 'object' ? 'read' : null, () => 'dropped');
     // Refused by a hook or the person, a switch settles as one that took does:
     // the model Claude runs on, changed, tells which. Two names may run on one
@@ -2107,7 +2107,7 @@ export class NativeBridge {
   // arguments, then what it printed. The model switch Claude has now is told
   // its own; no other command's text is looked at.
   commandRow(e) {
-    if (e.agentId !== undefined) return;
+    if (e.agentId !== undefined || !Array.isArray(e.message?.content)) return;
     const text = e.message.content.map(block => block.type === 'text' ? block.text : '').join('');
     const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1].trim();
     if (name !== undefined) {

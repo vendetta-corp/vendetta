@@ -1685,6 +1685,7 @@ for (const behind of [false, true]) {
       ['Model switch to Opus in plan mode, else Sonnet was blocked by a PreModelSwitch hook: Set model to no', undefined]]) {
       const c = await commanded('/model opusplan', { behind, model: 'Sonnet' });
       if (!behind) await c.elapse();
+      for (const message of [undefined, { content: 'text' }]) c.bridge.commandRow({ message, door: 'command' });
       // Another command's rows, and a switch typed to another name, are not this one's.
       c.rows('<command-name>/model</command-name><command-args>fable</command-args>', '<local-command-stdout>Set model to `Fable 5.2`</local-command-stdout>');
       c.rows('<command-name>/effort</command-name><command-args>opusplan</command-args>', '<local-command-stdout>Set model to `no`</local-command-stdout>');
