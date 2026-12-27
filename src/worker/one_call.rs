@@ -129,25 +129,47 @@ pub(crate) fn arrived(coordinator: bool, params: Value) -> Result<FleetCall> {
     Ok(call)
 }
 
-/// The handle of the agent that runs now what process `key` ran last: the asking
-/// worker's list can be older than a restart, wherever that was made, and only
-/// this one knows. One that ended for good has none, once [`RUNS_AGAIN`] is over.
+/// Whether the process `key` names has exited: a listing may name it a moment
+/// longer. Of a sandbox's, which `/proc` here does not describe, never.
+fn ended(key: &str) -> bool {
+    vendetta_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
+        boot != vendetta_ui_common::process::boot_id()
+            || vendetta_agents::agents::history::process_exited(pid, start)
+    })
+}
+
+/// The handle of the one agent in `listing` that runs `conversation` now, or
+/// `Err` while none does; `None` when several do.
+fn running(listing: &Value, conversation: &str) -> Result<Option<String>, ()> {
+    let mut runs = (listing["agents"].as_array().into_iter().flatten()).filter(|agent| {
+        agent["conversation_key"] == conversation
+            && !agent["process_key"].as_str().is_some_and(ended)
+    });
+    match (runs.next(), runs.next()) {
+        (None, _) => Err(()),
+        (Some(agent), None) => Ok(agent["id"].as_str().map(str::to_owned)),
+        _ => Ok(None),
+    }
+}
+
+/// The handle of the agent that runs now what the ended process `key` ran
+/// last: the asking worker's list can be older than a restart, wherever that
+/// was made, and only this one knows. While none does, a call that `waits` is
+/// held up to [`RUNS_AGAIN`]; a read, which others there wait behind, looks once.
 fn runs_now(
     list: &mut impl FnMut(&str, Value) -> Result<Value>,
     key: &str,
+    waits: bool,
 ) -> Result<Option<String>> {
     let Some(conversation) = vendetta_agents::agents::history::last_conversation(key) else {
         return Ok(None);
     };
     let until = Instant::now() + vendetta_protocol::deadline("RUNS_AGAIN", RUNS_AGAIN);
     loop {
-        let listing = list("list_agents", json!({}))?;
-        let mut runs = (listing["agents"].as_array().into_iter().flatten())
-            .filter(|agent| agent["conversation_key"] == conversation.as_str());
-        match (runs.next(), runs.next()) {
-            (Some(agent), None) => return Ok(agent["id"].as_str().map(str::to_owned)),
-            (None, _) if Instant::now() < until => std::thread::sleep(AGAIN),
-            _ => return Ok(None),
+        match running(&list("list_agents", json!({}))?, &conversation) {
+            Ok(found) => return Ok(found),
+            Err(()) if waits && Instant::now() < until => std::thread::sleep(AGAIN),
+            Err(()) => return Ok(None),
         }
     }
 }
@@ -170,10 +192,17 @@ pub(crate) fn taken(
     if let Some(key) = key
         && params.get("id").is_some()
     {
-        let found = inner_handle(&mut list, &key, history);
-        params["id"] = json!(match found {
-            Err(gone) if !history => runs_now(&mut list, &key)?.ok_or(gone)?,
-            found => found?,
+        // Asked again with the old key, a restart would stop the new process.
+        let follows = !history && method != "restart_agent";
+        let waits = !crate::control::methods::changes_nothing(&method);
+        let now = if follows && ended(&key) {
+            runs_now(&mut list, &key, waits)?
+        } else {
+            None
+        };
+        params["id"] = json!(match now {
+            Some(id) => id,
+            None => inner_handle(&mut list, &key, history)?,
         });
     }
     if let Some(field) = words(&method) {
@@ -238,6 +267,31 @@ mod tests {
         assert!(settles(&said(
             "close_agent is uncertain: it ran at most once"
         )));
+    }
+
+    /// A listing can be older than an exit.
+    #[test]
+    fn a_process_that_ended_runs_nothing_though_it_is_listed() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let start = vendetta_agents::agents::discovery::process_start(child.id());
+        child.wait().unwrap();
+        let boot = vendetta_ui_common::process::boot_id();
+        let own = std::process::id();
+        let own_start = vendetta_agents::agents::discovery::process_start(own);
+        let agent = |id: &str, pid, start: &str| {
+            let key = vendetta_protocol::process_key(boot, "claude", pid, start);
+            json!({"id": id, "conversation_key": "c", "process_key": key})
+        };
+        let (dead, alive) = (
+            agent("dead", child.id(), &start),
+            agent("now", own, &own_start),
+        );
+        assert_eq!(running(&json!({"agents": [dead]}), "c"), Err(()));
+        let both = json!({"agents": [dead, alive]});
+        assert_eq!(running(&both, "c"), Ok(Some("now".into())));
+        assert_eq!(running(&both, "other"), Err(()));
+        let twice = json!({"agents": [alive, alive]});
+        assert_eq!(running(&twice, "c"), Ok(None));
     }
 
     #[test]

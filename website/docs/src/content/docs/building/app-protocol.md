@@ -2029,7 +2029,7 @@ fetch it again after reconnecting. A `/read` and its answer, which starts `Termi
 clients show the screen apart from the chat.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded shutdown
-(`close_agent`): one SIGTERM to its exact process, refused while a question or
+(`close_agent`): one SIGTERM to the process that runs it now, refused while a question or
 approval is open, then a confirmed exit. Nothing is typed into its terminal or added
 to the chat. It replies `{continues?}` once the agent exited; the chat's `topic`
 event then shows `exited`, and a later prompt there resumes the conversation.

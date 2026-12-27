@@ -435,7 +435,7 @@ work, no question, not kept) past `[teams] idle_after`: when that idle stretch b
 managers are told once per stretch in a team update; `overview` gives it the detail "Idle
 member, nothing to do".
 
-`close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
+`close_agent {id, guard_state?}` stops an agent with one SIGTERM to the process that runs it and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
 false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:
 true}` when the SIGTERM went and the process runs on. For a harness whose terminals share a
@@ -2639,7 +2639,9 @@ and its [lease](#leases) and schedule calls.
 call: on this worker, for this agent, do this. It names one of:
 
 - `key`: an agent's process key or, with `history`, its conversation's, wrapped. An `id` in
-  `params` is found again by it on the worker that runs it.
+  `params` is found again by it on the worker that runs it. When that process has ended, the call,
+  a stop too, goes to the one that runs its conversation now; one that changes something waits up to
+  3 s for it. `restart_agent` goes to the named process alone.
 - `worker`: a worker by its id or name, for what that worker gave an id (above), a method that
   takes `at`, such as a [host](#hosts)'s, `create_agent`, `read_final`, and `run_schedule` and
   `trigger_schedule` of a [schedule](#schedules) that runs there.

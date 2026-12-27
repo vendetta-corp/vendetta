@@ -122,9 +122,10 @@ fn a_request_id_is_its_workers_own() {
     assert_eq!(marks.next().unwrap()["outcome"], "running");
 }
 
-/// The asking worker's list can be older than a restart, made there or in the
-/// agent's own terminal: the call goes to the process that runs now, also when
-/// that comes only while it waits.
+/// The asking worker's list, and B's own for a moment, can be older than a
+/// restart in the agent's terminal: a call that changes something goes to the
+/// process that runs now, also when that comes only while it waits. A read
+/// waits for none, and `restart_agent` never goes to another process.
 #[test]
 fn a_call_reaches_an_agent_that_restarted_since_it_was_listed() {
     timers(&[("RUNS_AGAIN", "20000")]);
@@ -133,11 +134,13 @@ fn a_call_reaches_an_agent_that_restarted_since_it_was_listed() {
     let b_id = b.join(&coordinator, "b");
     let x = StandIn::join(&coordinator, "x");
     let from_x = x.link(&coordinator, refuse_all());
-    let kill = |pid: u32| {
+    let start = || b.0.start_agent(&b.0.dir, "theirs");
+    let end = |agent: &crate::world::Agent| {
         // SAFETY: the test's own agent.
-        unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
+        unsafe { libc::kill(i32::try_from(agent.pid).unwrap(), libc::SIGKILL) };
+        wait(|| "it ends".into(), || (!agent.alive()).then_some(()));
     };
-    let first = b.0.start_agent(&b.0.dir, "theirs");
+    let first = start();
     let listed = vendetta_protocol::worker_key(&b_id, &process_of(&b, "theirs")).unwrap();
     let call = |method: &str, params: Value| {
         from_x.call(
@@ -145,22 +148,39 @@ fn a_call_reaches_an_agent_that_restarted_since_it_was_listed() {
             json!({"key": listed, "method": method, "params": params}),
         )
     };
-    kill(first.pid);
-    wait(|| "it ends".into(), || (!first.alive()).then_some(()));
-    let second = b.0.start_agent(&b.0.dir, "theirs");
-    let asked = call("read_agent_question", json!({"id": ""})).unwrap();
-    assert!(asked["question"].is_null(), "{asked}");
+    let read = || call("read_agent_question", json!({"id": ""}));
+    // Read first, B's listing on this link still names a process as it ends.
+    read().unwrap();
+    end(&first);
+    let second = start();
+    let closed = call("close_agent", json!({"id": ""})).unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
+    assert!(!second.alive());
+
+    let third = start();
+    // Once B lists it.
+    wait(|| "a read reaches it".into(), || read().ok());
+    let restart = call("restart_agent", json!({"id": "", "force": true}));
+    assert!(
+        restart
+            .as_ref()
+            .map_or(true, |said| said["restarted"] == false),
+        "{restart:?}"
+    );
+    assert!(third.alive());
+    end(&third);
+    let asked = std::time::Instant::now();
+    assert!(read().is_err());
+    assert!(asked.elapsed() < Duration::from_secs(10), "a read waited");
     // Nothing runs it as this one is asked.
-    kill(second.pid);
-    wait(|| "it ends".into(), || (!second.alive()).then_some(()));
-    let third = thread::scope(|scope| {
+    let fourth = thread::scope(|scope| {
         let asking = scope.spawn(|| call("close_agent", json!({"id": ""})));
-        let third = b.0.start_agent(&b.0.dir, "theirs");
+        let fourth = start();
         let closed = asking.join().unwrap().unwrap();
         assert_eq!(closed["terminated"], true, "{closed}");
-        third
+        fourth
     });
-    assert!(!third.alive());
+    assert!(!fourth.alive());
 }
 
 /// Who speaks is said by the worker that asks, and B's agent reads it so.
