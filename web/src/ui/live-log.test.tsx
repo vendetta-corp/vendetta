@@ -58,14 +58,23 @@ test("a chat that gets its log while it is open keeps its messages until its row
 test("opens from this browser while the server is slow, and says what it waits for with nothing kept", async () => {
   const { store } = await openApp("#/topic/t1", { before: async () => { await live(); await mock("/delay?request=log.page&ms=600000"); } });
   await within(main()).findByText("Loading the chat");
+  // Unread, and nothing of it seen: it stays unread, but for "Mark as read".
+  await mock("/log/line?topic=t1&unread=2");
+  await waitFor(() => expect(store.hasUnread({ chats: ["t1"] })).toBe(true));
+  store.markRead("t1");
+  expect(reads()).toEqual([]);
   expect(within(main()).queryByText("No messages yet")).toBeNull();
   await mock("/delay?request=log.page&ms=0");
   await mock("/fail?request=log.page&message=No");
-  await reloadApp();
+  const { store: failed } = await reloadApp();
   await screen.findByText("This chat couldn't be read");
+  expect(reads()).toEqual([]);
+  expect(failed.hasUnread({ chats: ["t1"] })).toBe(true);
   await mock("/fail?request=log.page&clear");
   const { store: next } = await reloadApp();
   await waitFor(() => expect(shown()).toHaveLength(3));
+  await waitFor(() => expect(reads().at(-1)).toMatchObject({ topic: "t1", n: 5, log_chat: CHAT }));
+  expect(reads()).toHaveLength(1);
   expect(store).not.toBe(next);
   next.flush();
   await mock("/delay?request=log.page&ms=600000");
@@ -109,20 +118,32 @@ test("says of nothing that it has no row for the time offline, and has its minut
   onTestFinished(async () => {
     vi.useRealTimers();
     await mock("/link?clear");
+    await mock("/state?topic=t1&state=running");
   });
+  // While it works, a row can still come.
+  await mock("/state?topic=t1&state=idle");
+  await waitFor(() => expect(store.state.topics.t1.state).toBe("idle"));
+  // In steps, each with a turn of the event loop to draw in: more at once is a device that slept.
+  const pass = async (seconds: number, until = () => false) => {
+    for (let at = 0; at < seconds && !until(); at += 2) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
   await say({ text: "On its way.", sources: ["a/1"], said: [Date.now()] });
   await waitFor(() => expect(shown()).toContain("On its way."));
   await mock("/link?refuse&drop");
   await waitFor(() => expect(store.isOnline).toBe(false));
-  await vi.advanceTimersByTimeAsync(130_000);
+  await pass(130);
   expect(shown()).toContain("On its way.");
   expect(mark()).toBeNull();
   await mock("/link?clear");
-  const asked = sentFrames(["log"]).length;
-  await vi.advanceTimersByTimeAsync(20_000);
-  await waitFor(() => expect(sentFrames(["log"]).slice(asked).some((frame) => frame.action === "changes")).toBe(true));
+  await pass(120, () => store.isOnline);
+  await waitFor(() => expect(store.isOnline).toBe(true));
   expect(mark()).toBeNull();
-  await vi.advanceTimersByTimeAsync(65_000);
+  await pass(40);
+  expect(mark()).toBeNull();
+  await pass(40);
   await waitFor(() => expect(mark()).toBeInTheDocument());
 });
 

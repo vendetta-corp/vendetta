@@ -147,6 +147,7 @@ impl Drawing {
             stand: &self.stand,
             answered: self.answered,
             live,
+            unnamed: 0,
             running: self.running,
             now_ms: self.now_ms,
         };

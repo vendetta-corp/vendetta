@@ -713,8 +713,7 @@ impl WebChatEngine {
     /// with `all` also past what is drawn of it.
     #[wasm_bindgen(js_name = markAllRead)]
     pub fn mark_all_read(&mut self, topic: Option<String>, all: bool) -> String {
-        let rows = self.chat.mark_rows_read(topic.as_deref(), all);
-        let upto = self.chat.mark_all_read(topic.as_deref());
+        let (upto, rows) = self.chat.mark_shown_read(topic.as_deref(), all);
         let mut extra = Map::new();
         extra.insert("upto".into(), json!(upto));
         if let Some((n, log_chat)) = rows {

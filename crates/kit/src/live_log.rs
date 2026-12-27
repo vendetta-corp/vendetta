@@ -114,6 +114,8 @@ pub struct Source<'a> {
     pub answered: bool,
     /// Its messages as they came.
     pub live: &'a [Message],
+    /// Of those up to this one, what names no row has one (`Topic::unnamed`).
+    pub unnamed: u64,
     pub running: bool,
     pub now_ms: i64,
 }
@@ -203,6 +205,16 @@ fn is_open(message: &Message) -> bool {
 
 fn is_card(message: &Message) -> bool {
     message.question.is_some() || message.approval.is_some() || message.answered.is_some()
+}
+
+/// The owner's message its agent did not get: it has no row yet, or never will.
+fn waits_here(message: &Message) -> bool {
+    message.from == Sender::Owner
+        && (message.receipt == Some(wire::Receipt::Waiting)
+            || matches!(
+                message.delivery,
+                Some(Delivery::Rejected | Delivery::Failed)
+            ))
 }
 
 /// This device's own message, which the server has yet to take.
@@ -457,6 +469,10 @@ impl<'a> Composer<'a> {
                 continue;
             }
             if message.is_bare_status() {
+                continue;
+            }
+            let is_before = (1..=of.unnamed).contains(&message.numeric_id());
+            if is_before && !message.names_row() && !waits_here(message) {
                 continue;
             }
             let is_step = message.format == Format::Progress;

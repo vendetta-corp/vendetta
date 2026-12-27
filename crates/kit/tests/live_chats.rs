@@ -400,3 +400,145 @@ fn the_first_question_of_a_chat_stands_above_its_reply_before_the_log_has_its_pl
     chat.draw_logged("t1", &mut book, 7000);
     assert_eq!(drawn(&chat), ["Question", "One", "Two"]);
 }
+
+/// Replies 1 to `to` as a server from before the log's rows were named sends them, or again as a newer one does.
+fn plain(from: u64, to: u64, history: bool) -> Value {
+    let reply = |n: u64| {
+        let mut message = json!({"id": n.to_string(), "topic": "t1", "from": "agent", "ts": n * 1000,
+            "kind": "text", "text": format!("Reply {n}"), "format": "markdown"});
+        if history {
+            message["history"] = true.into();
+        }
+        message
+    };
+    (from..=to).map(reply).collect()
+}
+
+fn replies(to: u64) -> Vec<String> {
+    (1..=to).map(|n| format!("Reply {n}")).collect()
+}
+
+/// The app started again with what it saved.
+fn restarted(chat: &Chat) -> Chat {
+    let mut next = Chat::new();
+    assert!(next.load_meta(&chat.save_meta()));
+    assert!(next.load_chat("t1", &chat.save_chat("t1")));
+    next
+}
+
+/// The book of a log that has the first `to` replies.
+fn logged(to: u64) -> LogBook {
+    let mut book = LogBook::default();
+    let rows: Value = (1..=to)
+        .map(|n| row(n, &format!("a/{n}"), &format!("Reply {n}")))
+        .collect();
+    read(&mut book, &rows);
+    book
+}
+
+/// The snapshot of a server that names rows, with the newest messages of before as history.
+fn updated(messages: Value) -> Value {
+    let line = json!({"topic": "t1", "preview": "x", "active_ms": 30000, "unread": 0, "read_n": 30,
+        "newest_n": 30, "log_chat": "c"});
+    let mut snapshot = snapshot(Some("c"), json!([line]), messages);
+    (snapshot["epoch"], snapshot["older"]) = ("e2".into(), json!(["t1"]));
+    snapshot["topics"][0]["state"] = "idle".into();
+    snapshot
+}
+
+/// What was saved before the server named rows is drawn once, whichever was updated first.
+#[test]
+fn what_an_older_version_saved_shows_once_beside_its_rows() {
+    // As the app before saved it: with nothing of which messages name a row.
+    let mut old = Chat::new();
+    old.apply(&snapshot(None, json!([]), plain(1, 30, false)));
+    assert!(!old.save_meta().contains("unnamed\""));
+
+    // The app and the server at once, or the app first: it holds the newest as they came.
+    let mut chat = restarted(&old);
+    chat.apply(&updated(plain(11, 30, true)));
+    assert!(chat.draws_messages("t1"), "its rows are not here yet");
+    assert_eq!(chat.drawn("t1").len(), 30);
+    let mut book = logged(30);
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), replies(30));
+    let mut again = restarted(&chat);
+    again.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&again), replies(30), "nor after the next start");
+
+    // The server first: the app resumes with no snapshot, and a `topic` event names the log.
+    let mut chat = restarted(&old);
+    chat.apply(&json!({"type": "welcome", "epoch": "e", "seq": 1, "device": "d", "features": {}}));
+    let topic = updated(json!([]))["topics"][0].clone();
+    chat.apply(&event(2, "topic", json!({"topic": topic})));
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), replies(30));
+}
+
+#[test]
+fn what_came_since_or_waits_shows_beside_what_an_older_version_saved() {
+    let mut chat = Chat::new();
+    let mut before = plain(1, 3, false);
+    before.as_array_mut().unwrap().extend([
+        json!({"id": "4", "topic": "t1", "from": "owner", "ts": 4000, "kind": "text", "text": "Waits",
+            "format": "plain", "receipt": "waiting"}),
+        json!({"id": "5", "topic": "t1", "from": "agent", "ts": 5000, "kind": "text", "text": "Which?",
+            "format": "plain", "question": {"index": 0, "total": 1, "options": []}}),
+    ]);
+    chat.apply(&snapshot(None, json!([]), before));
+    let topic = updated(json!([]))["topics"][0].clone();
+    chat.apply(&event(2, "topic", json!({"topic": topic})));
+    let alert = json!({"id": "6", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text",
+        "text": "An alert", "format": "markdown"});
+    chat.apply(&event(3, "message", json!({"message": alert})));
+    let mut book = logged(3);
+    chat.draw_logged("t1", &mut book, 1);
+    let shown = drawn(&chat);
+    let count = |text: &str| shown.iter().filter(|t| **t == text).count();
+    for text in ["Reply 1", "Reply 3", "Waits", "An alert"] {
+        assert_eq!(count(text), 1, "{text} in {shown:?}");
+    }
+    // Its `log` goes and comes back: what has no row still shows.
+    let mut plain = topic.clone();
+    plain.as_object_mut().unwrap().remove("log");
+    chat.apply(&event(4, "topic", json!({"topic": plain})));
+    chat.apply(&event(5, "topic", json!({"topic": topic})));
+    chat.draw_logged("t1", &mut book, 2);
+    assert!(drawn(&chat).contains(&"An alert"));
+}
+
+#[test]
+fn a_chat_not_opened_since_shows_what_is_held_until_its_rows_come() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(None, json!([]), plain(1, 5, false)));
+    chat.apply(&updated(plain(1, 5, true)));
+    let mut chat = restarted(&chat);
+    let mut book = LogBook::default();
+    book.open("w", "c");
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(drawn(&chat), replies(5));
+    chat.draw_logged("t1", &mut logged(6), 2);
+    assert_eq!(drawn(&chat), replies(6));
+}
+
+#[test]
+fn a_chat_is_read_only_once_its_rows_show() {
+    let mut chat = Chat::new();
+    let live = json!([{"id": "41", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text",
+        "text": "Unseen", "format": "markdown", "sources": ["a/9"], "said": [6000], "log_chat": "c"}]);
+    chat.apply(&snapshot(Some("c"), json!([line(3, 1)]), live.clone()));
+    let mut book = LogBook::default();
+    book.open("w", "c");
+    chat.draw_logged("t1", &mut book, 1);
+    assert_eq!(chat.mark_shown_read(TOPIC, false), (None, None));
+    assert_eq!(chat.unread(TOPIC), 3);
+    chat.draw_logged("t1", &mut logged(7), 2);
+    let marked = chat.mark_shown_read(TOPIC, false);
+    assert_eq!(marked, (Some(41), Some((7, "c".into()))));
+    assert_eq!(chat.unread(TOPIC), 0);
+    // From a list it is read without being opened.
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(Some("c"), json!([line(3, 1)]), live));
+    let marked = chat.mark_shown_read(TOPIC, true);
+    assert_eq!(marked, (Some(41), Some((7, "c".into()))));
+}

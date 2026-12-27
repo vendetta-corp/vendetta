@@ -115,6 +115,9 @@ pub struct State {
     /// What the server says of each chat drawn from the message log, by topic.
     #[serde(default)]
     pub lines: BTreeMap<String, wire::ChatLine>,
+    /// Chats that had messages as they got their `log`: drawn from those until its rows are read.
+    #[serde(default)]
+    pub unswitched: BTreeSet<String>,
 }
 
 /// The owner's pins (docs/app-protocol.md, `pinned`).

@@ -166,6 +166,13 @@ final class LiveLogTests: XCTestCase {
         await wait("waiting") { feed.log?.live?.says.instead?.title == "Loading the chat" }
         XCTAssertFalse(feed.isRead)
         XCTAssertEqual(shown(first), [])
+        // Nothing of it was seen: it stays unread.
+        log.say(of: topic, unread: 2)
+        await wait("counted") { feed.unread == 2 }
+        let reads = MockSocket.reads.count
+        first.markRead(topic)
+        XCTAssertEqual(MockSocket.reads.count, reads)
+        XCTAssertEqual(feed.unread, 2)
         log.hold([])
         MockSocket.live?.close()
         await wait("read") { self.shown(first) == self.rows }

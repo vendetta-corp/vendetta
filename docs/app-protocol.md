@@ -1563,7 +1563,8 @@ than the topic's now is not drawn, but an open card.
   goes once a row has it.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
-  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards;
+  rows comes as `history` too; one held from before the chat first got its `log`, with neither `sources` nor
+  `call`, is left out like it, unless it waits or was refused. Nothing is drawn before the chat's newest page is read, but open cards;
   a chat that showed its `messages` as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
@@ -1593,7 +1594,7 @@ than the topic's now is not drawn, but an open card.
   newest_n, log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
   words and open cards come live for every chat, and show in place of `preview`.
 - **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
-  newest live message that is no row. "Mark as read" from a list sends the line's `newest_n` as `n`, also
+  newest live message that is no row, once the chat's newest page is read and drawn. "Mark as read" from a list sends the line's `newest_n` as `n`, also
   for a chat this device never opened, without `upto` where it holds no message. The `read` event has all three. An `n` of another `log_chat` than
   the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
   that was read is not unread again as a row, nor a row's live message.

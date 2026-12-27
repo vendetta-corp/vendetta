@@ -1186,9 +1186,10 @@ impl ChatEngine {
     /// or with `all` to its newest.
     pub fn mark_all_read(&self, topic: Option<String>, all: bool) -> KitMarked {
         self.with(|chat| {
-            let (n, log_chat) = chat.mark_rows_read(topic.as_deref(), all).unzip();
+            let (upto, rows) = chat.mark_shown_read(topic.as_deref(), all);
+            let (n, log_chat) = rows.unzip();
             KitMarked {
-                upto: chat.mark_all_read(topic.as_deref()),
+                upto,
                 n,
                 log_chat,
                 report: report(chat, vec![], false),

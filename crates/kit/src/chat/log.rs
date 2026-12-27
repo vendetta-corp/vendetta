@@ -13,6 +13,14 @@ pub(super) struct Logged {
     drawn: Composed,
     /// The place of its newest row here, and the chat in the log that is of.
     newest: Option<(u64, String)>,
+    /// Its newest rows were here.
+    read: bool,
+}
+
+/// Up to which of a chat's messages none names its row, as those of a server from before they did.
+fn unnamed_upto(messages: &[Message]) -> u64 {
+    let unnamed = messages.iter().take_while(|m| m.history || !m.names_row());
+    unnamed.map(Message::numeric_id).max().unwrap_or(0)
 }
 
 impl Chat {
@@ -21,7 +29,6 @@ impl Chat {
         let mut chat = Chat::new();
         chat.state = self.state.clone();
         chat.logged = self.logged.clone();
-        chat.unswitched = self.unswitched.clone();
         chat
     }
 
@@ -47,34 +54,90 @@ impl Chat {
             self.logged.remove(topic);
             return None;
         };
-        if self.unswitched.contains(topic) && !book.stand(&log.worker, &log.chat).read {
+        let read = book.stand(&log.worker, &log.chat).read;
+        if self.state.unswitched.contains(topic) && !read {
             return None;
         }
-        self.unswitched.remove(topic);
+        self.state.unswitched.remove(topic);
+        let unnamed = self.state.topics[topic].unnamed.unwrap_or(0);
         let running = self.state.topics[topic].state == AgentState::Running;
         let mut drawn = self.logged.remove(topic).unwrap_or_default().drawn;
-        book.live(&log, topic, self.list(topic), running, now_ms, &mut drawn);
+        let live = (self.list(topic), unnamed);
+        book.live(&log, topic, live, running, now_ms, &mut drawn);
         let again_ms = drawn.again_ms;
         let newest = drawn.newest().map(|n| (n, log.chat));
-        (self.logged).insert(topic.to_owned(), Logged { drawn, newest });
+        let logged = Logged {
+            drawn,
+            newest,
+            read,
+        };
+        self.logged.insert(topic.to_owned(), logged);
         again_ms
     }
 
     /// Whether a chat is drawn from its messages: one with no `log`, or that showed them as it got it
     /// and whose rows are not read yet, so nothing it shows goes while they are on their way.
     pub fn draws_messages(&self, topic: &str) -> bool {
-        self.log_of(Some(topic)).is_none() || self.unswitched.contains(topic)
+        self.log_of(Some(topic)).is_none() || self.state.unswitched.contains(topic)
     }
 
     /// Before `topic` takes the place of the one known by its ID.
     pub(super) fn switches(&mut self, topic: &Topic) {
         let known = self.state.topics.get(&topic.id);
         if topic.log.is_none() {
-            self.unswitched.remove(&topic.id);
+            self.state.unswitched.remove(&topic.id);
         } else if known.is_some_and(|known| known.log.is_none()) && !self.list(&topic.id).is_empty()
         {
-            self.unswitched.insert(topic.id.clone());
+            self.state.unswitched.insert(topic.id.clone());
         }
+    }
+
+    /// What this device alone knows of a chat goes on in its `topic` as the server says it anew.
+    pub(super) fn carry(&self, topic: &mut Topic) {
+        if let Some(known) = self.state.topics.get(&topic.id) {
+            topic.read = topic.read.max(known.read);
+            topic.unnamed = known.unnamed;
+        }
+    }
+
+    /// `Topic::unnamed` of messages of a chat that goes, for the one they move to.
+    pub(super) fn unnamed_of(&self, topic: Option<&str>, messages: &[Message]) -> u64 {
+        let known = topic.and_then(|topic| self.state.topics.get(topic)?.unnamed);
+        known.unwrap_or_else(|| unnamed_upto(messages))
+    }
+
+    /// Messages of another chat moved to `topic`, of which none up to `unnamed` names its row.
+    pub(super) fn joins(&mut self, topic: &str, unnamed: u64) {
+        if let Some(own) = (self.state.topics.get_mut(topic)).and_then(|t| t.unnamed.as_mut()) {
+            *own = unnamed.max(*own);
+        }
+    }
+
+    /// A chat got its `log`, if this is the first time: what is held of it is from before.
+    pub(super) fn names_rows_from_here(&mut self, k: &str) {
+        let unnamed = unnamed_upto(self.list(k));
+        if let Some(topic) = self.state.topics.get_mut(k)
+            && topic.log.is_some()
+        {
+            topic.unnamed.get_or_insert(unnamed);
+        }
+    }
+
+    /// Marks a chat read, or nothing while it shows none of its newest yet: its newest message, and
+    /// its newest row drawn (`mark_rows_read`). `all`, as from a list: also past what is drawn.
+    pub fn mark_shown_read(
+        &mut self,
+        topic: Option<&str>,
+        all: bool,
+    ) -> (Option<u64>, Option<(u64, String)>) {
+        let waits = topic.is_some_and(|topic| {
+            !self.draws_messages(topic) && !self.logged.get(topic).is_some_and(|l| l.read)
+        });
+        if waits && !all {
+            return (None, None);
+        }
+        let rows = self.mark_rows_read(topic, all);
+        (self.mark_all_read(topic), rows)
     }
 
     /// What is drawn of a chat of the log now.
@@ -148,7 +211,7 @@ impl Chat {
     /// The messages a chat shows: those drawn from the log for one of its chats.
     pub fn drawn(&self, k: &str) -> &[Message] {
         match self.log_of(Some(k)) {
-            Some(_) if !self.unswitched.contains(k) => {
+            Some(_) if !self.state.unswitched.contains(k) => {
                 self.logged(Some(k)).map_or(&[], |drawn| &drawn.messages)
             }
             _ => self.list(k),
