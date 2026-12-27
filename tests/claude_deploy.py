@@ -124,7 +124,7 @@ def reply(text, request):
         release.wait(120)
         return MODEL_REPLY
     if IDLE in text:
-        time.sleep(IDLE_TURN)
+        time.sleep(IDLE_TURN)  # sleep-ok: the model's turn lasts some agent scans, so the worker sees it run
     return 'ok'
 
 
