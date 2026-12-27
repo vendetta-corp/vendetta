@@ -508,6 +508,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         path: "/t/a.jsonl".into(),
     }];
     let launch = LaunchRequest {
+        session: None,
         choice: Choice {
             model: Some("m".into()),
             effort: Some("high".into()),

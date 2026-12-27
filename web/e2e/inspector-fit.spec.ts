@@ -48,7 +48,7 @@ test("from 1280 pixels the inspector shows beside a chat, hides and shows again 
   await head.getByRole("button", { name: "Hide details" }).click();
   await expect(inspector).toHaveCount(0);
   // Hidden, the chat's menu still opens the terminal.
-  await head.getByRole("button", { name: /^More/ }).click();
+  await head.locator(".chat__about").click();
   await expect(page.getByRole("menuitem", { name: "Terminal" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.reload();

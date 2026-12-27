@@ -121,14 +121,16 @@ this device: agents, team members, and project headers. Chats keep their size.
 
 ### In a chat
 
-- **Its title** opens what there is to know about the agent: its state and since when; its host (a
-  menu: a new agent there, and the agents it runs), sandbox, project, branch, changes and folder; its
-  harness, and its model and effort, changed right there; how much of its context and of each plan
-  limit is used, and when that resets; its subagents, managers and team, each a tap from its chat;
-  and whether it is muted, kept, shared, or declared in a file. **Usage details**, **Restart** and
-  **Stop agent** are at its foot.
+- **Its title** opens the chat's menu, which begins with the whole title, its project and whom it
+  works for. A **1** on the title's arrow is an update that waits for a restart.
+- **Details**, first in that menu, shows what there is to know about the agent: its state and since
+  when; its host (a menu: a new agent there, and the agents it runs), sandbox, project, branch,
+  changes and folder; its harness, and its model and effort, changed right there; how much of its
+  context and of each plan limit is used, and when that resets; its subagents, managers and team,
+  each a tap from its chat; and whether it is muted, kept, shared, or declared in a file. **Usage
+  details**, **Restart** and **Stop agent** are at its foot.
 - **Reply · Normal · All** sets how much of the work shows, per device: a switch at the top on the
-  web, in the ⋯ menu on the iPhone. Reply shows your prompts, final replies, questions and
+  web, in the title's menu on a phone. Reply shows your prompts, final replies, questions and
   approvals. Normal folds the work between two pieces of text into one line, "Worked 9m" with how
   much it read, edited, ran and thought and the lines it changed, which opens to the calls. All
   shows every call opened.
@@ -149,7 +151,7 @@ this device: agents, team members, and project headers. Chats keep their size.
   change as one message. On the web it is a tab of the panel beside the chat, with **Plan**,
   **Terminal**, **Team** and **Usage**.
 
-A chat's menu holds, among others:
+A chat's menu, under its title, holds, among others:
 
 - **Interrupt**: ends the current turn as Escape does; the agent keeps running and your
   queued messages go on.
@@ -289,7 +291,7 @@ says where it is: starting, waiting for the agent, a prompt to answer in its ter
 taking longer than usual; if it fails, why, with **Retry**. What you write meanwhile is
 queued.
 
-A running Claude or omp agent switches model or effort from its chat's title: Claude waits for a
+A running Claude or omp agent switches model or effort in its chat's **Details**: Claude waits for a
 running turn to end, omp takes it only while idle. However it was switched (there, by `/model` or
 `/effort` in the chat, or in the agent's own terminal), the message box shows it once it takes hold.
 

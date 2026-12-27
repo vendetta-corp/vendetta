@@ -203,6 +203,21 @@ test("an agent running only for background work its turn left says so, with the 
   expect(part(".strip__since")).not.toBeNull();
 });
 
+test("an agent that compacts its conversation says so in a turn and between two, since when, and its messages stay", async () => {
+  await openApp("#/topic/t4");
+  const said = () => [part(".strip__text")?.textContent, part(".strip__since")?.textContent];
+  const messages = () => all(".message", chatOf("Checkout copy")).length;
+  const before = messages();
+  expect(before).toBeGreaterThan(0);
+  for (const state of ["running", "idle"]) {
+    await mock(`/state?topic=t4&state=${state}&compacting=${2 * 60_000}`);
+    await waitFor(() => expect(said()).toEqual(["Compacting…", "2m"]));
+    expect(messages()).toBe(before);
+  }
+  await mock("/state?topic=t4&state=idle");
+  await waitFor(() => expect(part(".strip__text")?.textContent ?? "").not.toContain("Compacting"));
+});
+
 test("a running turn's timer counts from when the worker says it began, the same on every open", async () => {
   await openApp("#/topic/t4");
   // A turn no owner prompt started (a manager's send, background work's wake), 15 minutes ago.

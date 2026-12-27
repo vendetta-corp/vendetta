@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -128,6 +128,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
 | `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
 | `worker_files_gone` | A file the message names is no longer there. |
+| `worker_not_started` | The agent the message was the first of did not start, or ended before it took it. |
 
 ## Causes
 

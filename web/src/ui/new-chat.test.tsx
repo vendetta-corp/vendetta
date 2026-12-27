@@ -60,7 +60,7 @@ for (const size of [
       const main = await screen.findByRole("main", { name: /New / }, { timeout: 10_000 });
       await waitFor(() => expect(main.querySelector(".chat__head")).not.toBeNull(), { timeout: 10_000 });
       await waitFor(async () => {
-        await user.click(within(main).getByRole("button", { name: "More" }));
+        await user.click(main.querySelector<HTMLElement>(".chat__about")!);
         expect(await screen.findByRole("menuitem", { name: "Not ephemeral" }, { timeout: 500 })).toBeInTheDocument();
       }, { timeout: 10_000 });
       await user.keyboard("{Escape}");

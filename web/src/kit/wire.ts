@@ -1337,6 +1337,12 @@ export interface Topic {
 	 */
 	choice_ms?: number;
 	/**
+	 * While its agent compacts its conversation, as its harness says: when that
+	 * began. Clients say "Compacting…" where they show it at work, whatever its
+	 * `state`; its messages stay as they are. Live state, never history.
+	 */
+	compacting_ms?: number;
+	/**
 	 * When the owner's Stop reached its agent, while it has not exited: clients
 	 * show it stopping, and Force stop (`agents force_stop`) once
 	 * `FORCE_STOP_AFTER_MS` passed; live state, never history.

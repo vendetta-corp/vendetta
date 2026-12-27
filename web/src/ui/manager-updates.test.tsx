@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: the Manager updates setting in Settings, and a manager's own
 // Notify on team updates / Quiet team updates in its menus.
 import { expect, test } from "vitest";
-import { type Opened, agentsSent, go, openApp, openRow, poll, row, screen, waitFor, within } from "../test/app";
+import { agentsSent, chatTitle, go, openApp, openRow, poll, row, screen, waitFor, type Opened } from "../test/app";
 
 const toasted = (text: string) => poll(() => document.querySelector(".toast")?.textContent ?? "", (t) => expect(t).toContain(text));
 const rightClick = (user: Opened["user"], target: Element) => user.pointer({ keys: "[MouseRight]", target });
@@ -50,7 +50,7 @@ test("a chat that manages no team has no team-update item", async () => {
 test("the open manager chat's bar menu sends the same request", async () => {
   const { user } = await openApp("#/");
   await openRow(user, "Fix the HUD resize");
-  await user.click(within(screen.getByRole("main", { name: "Fix the HUD resize" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Fix the HUD resize"));
   await pick(user, "Notify on team updates");
   await poll(() => agentsSent("set_team_updates"), (sent) => expect([...sent]).toEqual([{ topic: "t2", on: true }]));
 });

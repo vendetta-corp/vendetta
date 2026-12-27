@@ -136,7 +136,9 @@ struct ChatStrip: View {
         // Its subagents beside a queue or a plan take a line of their own: the words above stay whole.
         // So does anything beside it in large letters.
         let large = typeSize.isAccessibilitySize
-        let two = subagents != nil && (queued != nil || feed.plan != nil) || large && (subagents != nil || queued != nil || feed.plan != nil)
+        // And both a queue and a plan beside a compaction, whose one word would be cut on a small phone.
+        let compacts = feed.topic?.compactingMs != nil && queued != nil && feed.plan != nil
+        let two = compacts || subagents != nil && (queued != nil || feed.plan != nil) || large && (subagents != nil || queued != nil || feed.plan != nil)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 // A stopped queue waits on the owner, whatever its agent does.

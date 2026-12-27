@@ -96,7 +96,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
         <span className="row__body">
           <span className="row__top">
             <ChatPicture avatar={avatar} />
-            <span className="row__title">{highlight(entry.title, query)}</span>
+            <span className="row__title" title={entry.title}>{highlight(entry.title, query)}</span>
             {entry.muted && <MutedMark />}
             {entry.kept && <KeptMark />}
             {entry.ephemeral && <EphemeralMark />}
@@ -130,7 +130,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query, inProject }: { e
           <MoreHorizontal size={16} />
         </button>
       )}
-      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} />}
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} head={{ name: entry.title }} />}
     </div>
   );
 }

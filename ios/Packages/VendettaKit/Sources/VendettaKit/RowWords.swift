@@ -167,6 +167,8 @@ public struct StripLine: Equatable, Sendable {
         /// Background jobs that keep an ended turn going, and since when.
         public var jobs = 0
         public var jobsSinceMs: Int64?
+        /// Since when it compacts its conversation.
+        public var compactingMs: Int64?
         public var resetsMs: Int64?
         /// When the turn started, or when it began to wait.
         public var sinceMs: Int64?

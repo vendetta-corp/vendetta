@@ -1606,6 +1606,50 @@ fn without_the_workers_turn_start_the_working_clock_counts_from_first_sight() {
     assert!(later.ends_with("Working · 3s"), "{later}");
 }
 
+/// A compaction says so in the row, the header and the chat's last line, between turns too, and
+/// the messages stay.
+#[test]
+fn a_chat_whose_agent_compacts_says_so_and_keeps_its_messages() {
+    let started = 1_800_000_000_000_i64;
+    let icons = IconSet::detect(vendetta_protocol::Icons::Text);
+    for state in ["running", "idle"] {
+        let mut snapshot = fixture("sync.json").remove(0);
+        let topics = snapshot["topics"].as_array_mut().unwrap();
+        let chat = topics.iter_mut().find(|t| t["id"] == "t1").unwrap();
+        chat["state"] = json!(state);
+        let screen = |snapshot: &Value| {
+            let mut view = view(std::slice::from_ref(snapshot));
+            view.open_chat("t1");
+            crate::test_support::rows(120, 30, |frame| {
+                view.draw_chat(frame, frame.area(), &icons, started + 5_000)
+            })
+        };
+        let before = screen(&snapshot);
+        let topics = snapshot["topics"].as_array_mut().unwrap();
+        let chat = topics.iter_mut().find(|t| t["id"] == "t1").unwrap();
+        chat["compacting_ms"] = json!(started);
+        let shown = screen(&snapshot);
+        let says = |line: &&String| line.trim().ends_with("Compacting… · 5s");
+        assert_eq!(shown.iter().filter(says).count(), 1, "{shown:#?}");
+        assert!(
+            shown[..3].iter().any(|line| line.contains("Compacting…")),
+            "{shown:#?}"
+        );
+        assert!(
+            !shown.iter().any(|line| line.contains("Working")),
+            "{shown:#?}"
+        );
+        let messages = view(std::slice::from_ref(&snapshot));
+        for message in messages.model.chat.drawn("t1") {
+            let Some(line) = message.text.lines().next().filter(|line| line.len() < 60) else {
+                continue;
+            };
+            let holds = |screen: &[String]| screen.iter().any(|row| row.contains(line));
+            assert!(!holds(&before) || holds(&shown), "{line}: {shown:#?}");
+        }
+    }
+}
+
 /// Sync's chats, with "Review" (t2) holding `count` agent notes ten minutes apart.
 fn long_chat(count: usize) -> ChatView {
     let mut frames = fixture("sync.json")[..1].to_vec();

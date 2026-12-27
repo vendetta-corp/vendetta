@@ -2,7 +2,8 @@
 //!
 //! - they read exited from the host's copy, and a send is refused with
 //!   `sandbox_stopped`;
-//! - `resume_agent` starts the sandbox and resumes one there;
+//! - `resume_agent` starts the sandbox and resumes one there, and says at once
+//!   that one ended before a listing had it;
 //! - `vendetta agent send` to one resumes it inside, then sends once;
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
@@ -455,4 +456,50 @@ fn a_sandboxs_conversation_is_unsure_while_the_projects_cannot_be_read() {
     std::fs::remove_file(sandboxes.join("projects.json")).unwrap();
     let gone = named();
     assert!(gone["incomplete"].is_null(), "{gone}");
+}
+
+#[test]
+fn a_resumed_agent_that_ends_at_once_is_not_waited_for() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    host.worker
+        .call(
+            "create_agent",
+            json!({"project": NAME, "provider": "fixture", "cwd": host.repos[NAME]}),
+        )
+        .unwrap();
+    let mut agent = Value::Null;
+    wait("the sandbox agent idle", || {
+        agent = host
+            .agents(NAME)
+            .into_iter()
+            .find(|agent| agent["state"] == "idle" && agent["session_id"] != "")
+            .unwrap_or(Value::Null);
+        !agent.is_null()
+    });
+    host.worker
+        .call("close_agent", json!({"id": agent["id"]}))
+        .unwrap();
+    let mut exited = Value::Null;
+    wait("its exit in the history", || {
+        exited = entry(&host, &agent["conversation_key"]).unwrap_or(Value::Null);
+        exited["exited"] == true
+    });
+    // In its agents' folder: the resumed one reports and ends, never listed.
+    std::fs::write(host.home(NAME).join(".local/state/world/ends"), "").unwrap();
+    let began = std::time::Instant::now();
+    let resumed = host
+        .worker
+        .call("resume_agent", json!({"id": exited["id"]}));
+    let (resumed, took) = (resumed.unwrap_err().to_string(), began.elapsed());
+    assert!(took.as_secs() < 10, "{took:?}");
+    assert!(
+        resumed.contains("It ended right after it was resumed"),
+        "{resumed}"
+    );
 }

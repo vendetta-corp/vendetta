@@ -120,6 +120,7 @@ impl Plugin for Bridged {
                 "mod_bridge",
                 "native_interaction",
                 "names_at_launch",
+                "session_at_launch",
                 "idle_bookkeeping",
                 "titles_pane",
             ],
