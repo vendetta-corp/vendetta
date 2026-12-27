@@ -621,6 +621,7 @@ fn kept(command: bool) -> inbox::Kept {
         schedule: None,
         naming: None,
         to: None,
+        given_ms: None,
     }
 }
 
@@ -1072,4 +1073,56 @@ fn what_an_older_worker_wrote_is_the_message_its_bridge_names() {
     assert!(all.contains(&read("both", 1, "second")));
     assert_eq!(inbox::find("first").unwrap().unwrap().text, "first");
     assert!(keeper.given.is_empty());
+}
+
+/// The owner typed the words of a message that still waited: that is no word of the message.
+#[test]
+fn words_typed_before_a_saved_message_was_given_are_not_it() {
+    let desk = Desk::new("log-inbox-typed");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let given_ms = |request: &str| inbox::find(request).unwrap().unwrap().kept.given_ms;
+    let give = |request: &str, runs: bool, again: bool| {
+        let message = inbox::find(request).unwrap().unwrap();
+        let (agent, start) = agent(runs);
+        let mut send = Sending::kept(message, again);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    };
+    let sent = [("runs", true), ("ended", false)];
+    for (request, runs) in sent {
+        inbox::accept(&agent(runs).0, request, request, &kept(false)).unwrap();
+        assert!(inbox::waits(request));
+        // A record is of a later moment than the message, and of an earlier one than its give.
+        std::thread::sleep(Duration::from_millis(5));
+        desk.write(&[desk.prompt(&format!("typed-{request}"), request, false)]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    desk.read(&mut keeper);
+    for (request, runs) in sent {
+        let id = give(request, runs, false);
+        assert!(!inbox::waits(request));
+        let first = given_ms(request).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        // Asked for again it is the same give; given anew it is another.
+        assert_eq!(give(request, runs, true), id);
+        assert_eq!(given_ms(request), Some(first));
+        let message = inbox::find(request).unwrap().unwrap();
+        assert!(!message.was_read().unwrap());
+        assert_eq!(state(request).0, State::Given);
+    }
+    drop(keeper);
+    let mut keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    desk.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert_eq!(state("ended").0, State::MayHaveArrived);
+    for (request, _) in sent {
+        let typed = (Some((format!("typed-{request}"), 0)), None, State::Read);
+        assert!(messages(&keeper).contains(&typed));
+    }
+    let first = given_ms("runs").unwrap();
+    let message = inbox::find("runs").unwrap().unwrap();
+    assert!(message.wait(InputBlockReason::Busy).unwrap());
+    give("runs", true, false);
+    assert!(given_ms("runs").unwrap() > first);
 }

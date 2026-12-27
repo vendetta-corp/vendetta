@@ -264,6 +264,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         schedule: control.schedule_sent(args),
         naming: control.naming.clone(),
         to: None,
+        given_ms: None,
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);

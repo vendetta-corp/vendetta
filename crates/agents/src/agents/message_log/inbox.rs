@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
+use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Read, Row, Source};
 pub use vendetta_message_log::{Error, State};
 use vendetta_protocol::InputBlockReason;
 
@@ -144,6 +144,10 @@ pub struct Kept {
     /// The process it was last given to, by pid and start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<(u32, String)>,
+    /// When it was given under the id it has, and not when it was asked for again: what was read
+    /// before is not it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_ms: Option<i64>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -273,6 +277,24 @@ fn log_to_note() -> Result<Option<Arc<Mutex<Log>>>, Error> {
     }
 }
 
+/// Whether the message sent under `request` waits here, and its agent was not given it.
+pub fn waits(request: &str) -> bool {
+    peek(request).is_ok_and(|message| message.is_some_and(|sent| sent.state == State::Waiting))
+}
+
+/// Whether a row has the words of the message sent under `request` since it was given: then that is
+/// its row.
+pub(super) fn was_read(log: &mut Log, request: &str) -> Result<bool, Error> {
+    let Some(row) = log.sent(request)? else {
+        return Ok(false);
+    };
+    let Some(given_ms) = kept_in(row.data.as_deref()).and_then(|kept| kept.given_ms) else {
+        return Ok(false);
+    };
+    let joined = log.join(&row.chat, row.key, Read::Since(given_ms))?;
+    Ok(joined.is_some())
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;
@@ -343,7 +365,7 @@ impl Message {
         let is_last = log.sent(&self.request)?.is_some_and(|row| {
             row.key == self.key && attempt_of(row.data.as_deref()) == self.attempt
         });
-        let read = is_last && log.join(&self.chat, self.key, None)?.is_some();
+        let read = is_last && was_read(&mut log, &self.request)?;
         drop(log);
         if read {
             changed();
@@ -411,8 +433,14 @@ pub(super) fn give(
     if let Some(state) = row.state.filter(|_| !same) {
         return Err(Error::Settled(state));
     }
+    let again = attempt_of(row.data.as_deref()).as_deref() == Some(attempt);
+    let before = kept_in(row.data.as_deref()).filter(|_| again);
     let kept = Kept {
         to: Some((pid, start.to_owned())),
+        given_ms: match before {
+            Some(before) => before.given_ms,
+            None => Some(chrono::Utc::now().timestamp_millis()),
+        },
         ..message.kept.clone()
     };
     let data = data_with(row.data.as_deref(), KEPT, json!(kept));

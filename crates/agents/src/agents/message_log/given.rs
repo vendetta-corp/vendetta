@@ -23,7 +23,7 @@ use vendetta_harness::{
     native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
-use vendetta_message_log::{Content, Entry, Error, Kind, Log, Source, State};
+use vendetta_message_log::{Content, Entry, Error, Kind, Log, Read, Source, State};
 use vendetta_protocol::given_source;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -561,9 +561,7 @@ impl Keeper {
                 inbox::changed();
             }
             // An older worker may have read it, and wrote it as a row of its own.
-            if open.kept
-                && to == State::MayHaveArrived
-                && log.join(&chat.id, open.row, None)?.is_some()
+            if open.kept && to == State::MayHaveArrived && inbox::was_read(&mut log, &open.request)?
             {
                 continue;
             }
@@ -743,7 +741,7 @@ impl Keeper {
             };
             let own = source(row.part);
             if log.find(&chat.id, &own)?.is_some() {
-                if log.join(&chat.id, open.row, Some(&own))?.is_none() {
+                if log.join(&chat.id, open.row, Read::As(&own))?.is_none() {
                     continue;
                 }
             } else if log.find(&chat.id, &source(0))?.is_some() {
