@@ -64,6 +64,15 @@ pub use vendetta_protocol::{
     MAX_DIALOG_PICKS,
 };
 
+/// A prompt a bridge saw its harness store, by the command id it was sent under: as this row of
+/// the session, and which of the row's prompts.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StoredRow {
+    pub id: String,
+    pub row: String,
+    pub part: u32,
+}
+
 /// The newest model switch a bridge ran for Vendetta, by the command id it was
 /// sent under.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

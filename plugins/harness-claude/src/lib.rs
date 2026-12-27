@@ -449,6 +449,10 @@ impl Plugin for Claude {
         root(value) && value["type"] == "user" && continuation(value)
     }
 
+    fn is_given(&self, value: &Value) -> bool {
+        given(value)
+    }
+
     fn checks_links(&self) -> bool {
         true
     }
@@ -602,7 +606,7 @@ impl Plugin for Claude {
         holds_words(value)
     }
 
-    fn steered_prompts(&self, value: &Value) -> Vec<String> {
+    fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
         steered(value)
     }
 
@@ -835,6 +839,20 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too.
+fn given(value: &Value) -> bool {
+    let queued = &value["attachment"];
+    match root(value) && queued_prompt(queued) {
+        true => sent_for_owner(&queued["origin"]),
+        false => user(value) && sent_for_owner(&value["origin"]),
+    }
+}
+
+fn sent_for_owner(origin: &Value) -> bool {
+    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] == true
+}
+
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
 /// passes on are.
 fn continuation(value: &Value) -> bool {
@@ -863,22 +881,25 @@ fn tool_result(value: &Value) -> bool {
 /// that joins a tool result mid-turn.
 const STEERED: &str = "The user sent a new message while you were working:\n";
 
-/// The prompts a root tool result carries, delivered mid-turn.
-fn steered(value: &Value) -> Vec<String> {
+/// The prompts a root tool result carries, delivered mid-turn, and whether each has the Mod's
+/// mark, the line end it closes with (`rows.js`): Claude keeps none after a typed one.
+fn steered(value: &Value) -> Vec<(String, bool)> {
     if !tool_result(value) {
         return Vec::new();
     }
     // Tagged input, such as another session's message, is not a prompt.
-    let prompts = steered_texts(value).filter(|text| !text.is_empty() && !text.starts_with('<'));
-    prompts.map(str::to_owned).collect()
+    steered_texts(value)
+        .filter(|(text, given)| !text.is_empty() && (*given || !text.starts_with('<')))
+        .map(|(text, given)| (text.to_owned(), given))
+        .collect()
 }
 
-fn steered_texts(value: &Value) -> impl Iterator<Item = &str> {
+fn steered_texts(value: &Value) -> impl Iterator<Item = (&str, bool)> {
     let blocks = value["message"]["content"].as_array().into_iter().flatten();
     blocks
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
-        .map(str::trim)
+        .map(|text| (text.trim(), text.ends_with('\n')))
 }
 
 fn tool_block(block: &Value) -> bool {
@@ -1087,7 +1108,7 @@ fn by(origin: &Value) -> By {
         _ if origin["handback"] == true => By::Nobody,
         Some("task-notification") => By::Nobody,
         None | Some("human") => By::Owner,
-        Some("plugin") if origin["name"] == "vendetta" => By::Owner,
+        Some("plugin") if sent_for_owner(origin) => By::Owner,
         Some(_) => By::Other,
     }
 }
@@ -1125,8 +1146,9 @@ fn log_only(value: &Value) -> Option<LogOnly> {
         return (by(origin) == By::Other).then_some(LogOnly::Told(text));
     }
     if tool_result(value) {
-        let tagged = steered_texts(value).filter(|text| text.starts_with('<') && is_said(text));
-        let tagged: Vec<_> = tagged.map(without_reminder).collect();
+        let tagged = steered_texts(value)
+            .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
+        let tagged: Vec<_> = tagged.map(|(text, _)| without_reminder(text)).collect();
         let others = |text: &&str| OTHERS.iter().any(|tag| text.starts_with(tag));
         let text = tagged.join("\n");
         return if tagged.is_empty() {
@@ -1142,6 +1164,16 @@ fn log_only(value: &Value) -> Option<LogOnly> {
     }
     let content = reminder_content(value)?;
     let text = content_text(content);
+    if origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>")
+    {
+        return Some(LogOnly::Reload);
+    }
+    // History shows that whatever it begins with.
+    if given(value) {
+        return None;
+    }
     if text.starts_with("<bash-input>") {
         return Some(LogOnly::Command(text));
     }
@@ -1155,10 +1187,7 @@ fn log_only(value: &Value) -> Option<LogOnly> {
             By::Nobody => None,
         };
     }
-    let reload = origin["kind"] == "plugin"
-        && origin["name"] == "vendetta"
-        && text.starts_with("<command-name>/reload-plugins</command-name>");
-    reload.then_some(LogOnly::Reload)
+    None
 }
 
 /// A prompt that came while Claude worked.
