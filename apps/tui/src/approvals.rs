@@ -100,6 +100,9 @@ pub(crate) fn rows(call: &ApprovalCard, opened: bool, width: usize) -> Vec<Line<
     if let Some(path) = call.path.as_ref().filter(|path| **path != call.title) {
         out.extend(plain(path, dim(), width));
     }
+    if let Some(plan) = &call.plan {
+        out.extend(code(None, plan, width));
+    }
     if let Some(code) = &call.code {
         out.extend(boxed(code, call.code_folded.as_deref()));
     }
@@ -141,6 +144,7 @@ pub(crate) fn text(call: &ApprovalCard) -> String {
         maker.as_ref(),
         Some(&call.title),
         call.path.as_ref(),
+        call.plan.as_ref(),
         call.code.as_ref(),
         Some(&changed).filter(|changed| !changed.is_empty()),
         call.args.as_ref(),
@@ -189,6 +193,7 @@ impl Reading {
         match &self.said {
             Said::Lines(question, _) => dialog::one_line(question).into_owned(),
             Said::Call(call) => match &call.partial {
+                _ if call.plan.is_some() => "Approve this plan?".into(),
                 Some(partial) => partial.confirm.clone(),
                 None => format!("Allow {} once?", call.tool),
             },
@@ -317,6 +322,19 @@ mod tests {
         let cut = request("Bash", json!({"command": "ls…"}), false);
         assert_eq!(cut.line, None);
         assert!(cut.call.partial.is_some());
+    }
+
+    #[test]
+    fn a_plan_is_read_whole_and_no_line_says_it() {
+        let steps: Vec<String> = (1..=40).map(|n| format!("- step {n}")).collect();
+        let open = json!({"id": "a".repeat(32), "tool": "ExitPlanMode", "input": {},
+            "plan": steps.join("\n"), "reason": null});
+        let plan = Request::of(&serde_json::from_value(open).unwrap());
+        assert_eq!((plan.line, plan.call.partial.clone()), (None, None));
+        // Folded nowhere: it is approved for all it says.
+        let shown = said(&rows(&plan.call, false, 40)).join("\n");
+        assert!(steps.iter().all(|step| shown.contains(step.as_str())));
+        assert_eq!(Reading::new(&plan.call).question(), "Approve this plan?");
     }
 
     #[test]

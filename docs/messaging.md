@@ -162,7 +162,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   what was accepted. Answering locally removes the buttons. While the agent's worker
   can't be reached, its card stays open and a press says why nothing was sent.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code or omp one in the [apps](apps.md#questions-and-approvals).
+  the terminal, or a Claude Code or omp one, plans too, in the [apps](apps.md#questions-and-approvals).
   A message sent meanwhile waits until the call it asks about is done; `/stop` drops it.
   Antigravity's permission prompt, read off its terminal, comes to every chat as a
   card with its own options, as below.
@@ -284,6 +284,13 @@ for it, up to 30 seconds.
 [plugins.telegram.voice]   # and the same in [plugins.discord] and [plugins.app]
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ```
+
+## When the agents can't be reached
+
+A message sent while Vendetta can't reach its agents, as when a computer's connection just
+dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
+the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
+A message to a deleted chat is refused.
 
 ## Stopping and deleting
 

@@ -392,7 +392,7 @@ export function handlePress(ws: any, frame: J) {
   if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault, frame.value);
   if (frame.data.startsWith("a:")) {
     // A permission dialog's Allow once or Deny, answered once: its card says how it ended, in place of its buttons.
-    const allowed = frame.data.endsWith(":allow");
+    const allowed = /:(allow|approve)$/.test(frame.data);
     if (message.approval) change({ ...message, buttons: [], approval: { ...message.approval, decision: allowed ? "allowed" : "denied" } });
     else {
       message.buttons = [];
