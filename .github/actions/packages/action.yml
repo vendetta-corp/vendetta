@@ -18,27 +18,28 @@ runs:
         NAME: ${{ inputs.name }}
         PACKAGES: ${{ inputs.packages }}
       run: |
-        # The image decides which packages are missing. `NAME HASH`, as drop-old-caches knows it.
-        echo "key=apt-$NAME $(echo "$ImageVersion" $PACKAGES | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        # The image decides which packages are missing. `NAME HASH-RUN-ATTEMPT`, as drop-old-caches knows it: a
+        # saved cache cannot be changed, so one that was refused is followed by another, and the newest is taken.
+        echo "list=apt-$NAME $(echo "$ImageVersion" $PACKAGES | sha256sum | cut -d' ' -f1)-" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
       env:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
       with:
         path: ~/apt-packages
-        key: ${{ steps.list.outputs.key }}
-        restore-keys: 'apt-${{ inputs.name }} '
+        key: ${{ steps.list.outputs.list }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ steps.list.outputs.list }}
+          apt-${{ inputs.name }}
     - name: Install
       id: install
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
-        WHOLE: ${{ steps.cache.outputs.cache-hit }}
-      run: |
-        .github/scripts/packages ~/apt-packages $PACKAGES
-        [ ! -e ~/apt-packages ] || echo kept=true >> "$GITHUB_OUTPUT"
+        WHOLE: ${{ steps.cache.outputs.cache-matched-key != '' && startsWith(steps.cache.outputs.cache-matched-key, steps.list.outputs.list) }}
+      run: .github/scripts/packages ~/apt-packages $PACKAGES
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && steps.install.outputs.kept == 'true'
+      if: github.ref == 'refs/heads/main' && steps.install.outputs.kept == 'true'
       with:
         path: ~/apt-packages
-        key: ${{ steps.list.outputs.key }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
