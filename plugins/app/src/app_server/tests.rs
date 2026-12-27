@@ -86,6 +86,7 @@ fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixtu
         idle,
         settle_after_ms: None,
         watch_worker: false,
+        chats_from_log: true,
         coordinator,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();

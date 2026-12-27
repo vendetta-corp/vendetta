@@ -1,0 +1,487 @@
+//! Which chats the apps draw from the message log (`Topic::log`), and what a list says of those
+//! (`wire::ChatLine`): docs/app-protocol.md, "A live chat from the log". A chat no kept one is known
+//! of names none, and is drawn from its messages. Nothing here is saved: how much is unread and up
+//! to where a chat was read is what `reads.rs` keeps, whichever way the chat is drawn.
+
+use super::*;
+use vendetta_kit::models::{AgentState, Message};
+
+/// How much later than it was said a message lands here.
+const LANDS_MS: i64 = 5_000;
+/// How far apart the clocks of a transcript's record and its row may be.
+const SAME_MS: i64 = 1_000;
+
+#[derive(Default)]
+pub(crate) struct LiveLogs {
+    /// The kept chats, by conversation as this endpoint names it.
+    kept: HashMap<String, KeptChat>,
+    /// The chats that name their log.
+    named: HashMap<String, wire::ChatInLog>,
+    /// Up to which row of that each was read.
+    read: HashMap<String, u64>,
+    /// Those of them whose row is still to be found by the time of what was read last.
+    unplaced: HashSet<String>,
+    lines: BTreeMap<String, wire::ChatLine>,
+    /// Each chat's newest reply that came live, before the log says it.
+    newest: HashMap<String, Newest>,
+}
+
+struct Newest {
+    log_chat: String,
+    said_ms: i64,
+    preview: String,
+}
+
+/// A kept chat, as its list says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeptChat {
+    pub log: wire::ChatInLog,
+    /// The place of its newest row, and when that was said.
+    pub n: u64,
+    pub at_ms: i64,
+    pub created_ms: i64,
+    /// Its newest message: when it was said, and that in one line.
+    pub said: Option<(i64, String)>,
+}
+
+/// One chat as a device read it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReadTo {
+    pub topic: Option<String>,
+    /// The newest message read.
+    pub upto: u64,
+    pub row: Option<RowRead>,
+}
+
+/// The newest row read, and when it was said.
+#[derive(Clone, Debug)]
+pub(crate) struct RowRead {
+    pub log_chat: String,
+    pub n: u64,
+    pub at_ms: i64,
+}
+
+/// What a list says of a message.
+pub(crate) fn in_a_line(message: wire::Message) -> Option<String> {
+    let said = Message::from_wire(message).row_preview(AgentState::Idle);
+    Some(said).filter(|said| !said.is_empty())
+}
+
+impl State {
+    /// Chats of the log of `worker` as they are now, by conversation as this endpoint names it; all
+    /// it has when `whole`.
+    pub(crate) fn logs_listed(
+        &mut self,
+        worker: &str,
+        chats: Vec<(String, KeptChat)>,
+        whole: bool,
+    ) {
+        let mut moved: HashSet<String> = HashSet::new();
+        if whole {
+            let now: HashSet<&String> = chats.iter().map(|(key, _)| key).collect();
+            let gone = self.logs.kept.iter();
+            let gone = gone.filter(|(key, kept)| kept.log.worker == worker && !now.contains(key));
+            moved.extend(gone.map(|(key, _)| key.clone()));
+            self.logs.kept.retain(|key, _| !moved.contains(key));
+        }
+        for (key, chat) in chats {
+            // A conversation kept twice is the chat made last.
+            let known = self.logs.kept.get(&key);
+            if known
+                .is_none_or(|known| known.log == chat.log || known.created_ms <= chat.created_ms)
+            {
+                self.logs.kept.insert(key.clone(), chat);
+                moved.insert(key);
+            }
+        }
+        self.sync_logs(|key| moved.contains(key));
+    }
+
+    /// Chats of the log of `worker` that are gone.
+    pub(crate) fn logs_gone(&mut self, worker: &str, ids: &[String]) {
+        let gone = |kept: &KeptChat| kept.log.worker == worker && ids.contains(&kept.log.chat);
+        let keys: HashSet<String> = (self.logs.kept.iter())
+            .filter(|(_, kept)| gone(kept))
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.logs.kept.retain(|key, _| !keys.contains(key));
+        self.sync_logs(|key| keys.contains(key));
+    }
+
+    /// The computers whose logs are known here.
+    pub(crate) fn logged_workers(&self) -> HashSet<String> {
+        let kept = self.logs.kept.values();
+        kept.map(|kept| kept.log.worker.clone()).collect()
+    }
+
+    /// Names the log of each chat whose conversation `of` takes, or no more, and says what a list
+    /// says of it.
+    pub(super) fn sync_logs(&mut self, of: impl Fn(&str) -> bool) {
+        let topics = self.conversation_keys.iter();
+        let mut topics: Vec<String> = topics
+            .filter(|(_, key)| of(key))
+            .map(|(topic, _)| topic.clone())
+            .collect();
+        let unbound = self.logs.named.keys();
+        let unbound = unbound.filter(|topic| !self.conversation_keys.contains_key(*topic));
+        topics.extend(unbound.cloned());
+        topics.sort_unstable();
+        for topic in topics {
+            self.sync_log(&topic);
+        }
+    }
+
+    fn sync_log(&mut self, topic: &str) {
+        let now = self.log_now(topic);
+        if now.as_ref() == self.logs.named.get(topic) {
+            self.line_moved(topic);
+            return;
+        }
+        self.logs.read.remove(topic);
+        self.logs.unplaced.remove(topic);
+        match now {
+            Some(log) => {
+                self.logs.named.insert(topic.to_owned(), log);
+                self.place_all_read(topic);
+                if !self.logs.read.contains_key(topic) {
+                    self.logs.unplaced.insert(topic.to_owned());
+                }
+                self.name_log_of_messages(topic);
+            }
+            None => {
+                self.logs.named.remove(topic);
+            }
+        }
+        // First what the list says: an app takes it for the log the chat then names.
+        self.line_moved(topic);
+        if let Some(meta) = self.topic(topic).cloned() {
+            self.emit_topic(&meta);
+        }
+    }
+
+    pub(super) fn topic_log(&self, topic: &str) -> Option<wire::ChatInLog> {
+        self.logs.named.get(topic).cloned()
+    }
+
+    /// The kept chat of the conversation a chat has now.
+    fn kept_of(&self, topic: &str) -> Option<&KeptChat> {
+        self.logs.kept.get(self.conversation_keys.get(topic)?)
+    }
+
+    /// The chat of the log a chat is drawn from now. Once it is, it stays so.
+    fn log_now(&self, topic: &str) -> Option<wire::ChatInLog> {
+        self.topic(topic)?;
+        let kept = self.kept_of(topic)?;
+        let named = self.logs.named.get(topic) == Some(&kept.log);
+        (named || self.log_reaches(topic, kept)).then(|| kept.log.clone())
+    }
+
+    /// Whether the log says all this chat shows, as a copy on its way does not yet; and whether its
+    /// computer names the rows of what comes live, without which each would show twice.
+    fn log_reaches(&self, topic: &str, kept: &KeptChat) -> bool {
+        let messages = self.messages.get(&Some(topic.to_owned()));
+        let messages = || messages.into_iter().flatten().rev();
+        let named = |message: &wire::Message| message.sources.iter().any(|it| !it.is_empty());
+        let mut unnamed = false;
+        for message in messages() {
+            let said_ms = match (message.history, message.said.iter().max()) {
+                (true, _) if message.from == Sender::Owner || message.anchor.is_some() => {
+                    message.ts
+                }
+                (false, Some(said)) if message.anchor.is_some() && *said > 0 => *said,
+                (false, None) => {
+                    unnamed |= message.anchor.is_some();
+                    continue;
+                }
+                _ => continue,
+            };
+            if said_ms > kept.at_ms + SAME_MS {
+                return false;
+            }
+            break;
+        }
+        !unnamed || messages().any(named)
+    }
+
+    /// The chat of the log that what lands in `topic` now is of.
+    pub(super) fn log_chat_of(&self, topic: &Option<String>) -> Option<String> {
+        Some(self.kept_of(topic.as_deref()?)?.log.chat.clone())
+    }
+
+    pub(super) fn name_log(&self, message: &mut wire::Message) {
+        let log_chat = self.log_chat_of(&message.topic);
+        name_log(message, log_chat);
+    }
+
+    /// A message landed or changed: what a list says of its chat follows.
+    pub(super) fn said_in_list(&mut self, message: &wire::Message) {
+        if let Some(topic) = &message.topic {
+            self.note_newest(message);
+            self.line_moved(topic);
+        }
+    }
+
+    /// The same of the messages that landed before the log had the chat.
+    fn name_log_of_messages(&mut self, topic: &str) {
+        for id in self.unnamed_of(topic) {
+            self.emit_edit(&Some(topic.to_owned()), &id);
+        }
+    }
+
+    fn unnamed_of(&self, topic: &str) -> Vec<String> {
+        let messages = self.messages.get(&Some(topic.to_owned()));
+        let messages = messages.into_iter().flatten();
+        messages
+            .filter(|message| message.log_chat.is_none() && names_rows(message))
+            .map(|message| message.id.clone())
+            .collect()
+    }
+
+    /// A chat has another conversation than `before`, as after `/clear`: what landed until now is of
+    /// no chat of the log that it will name.
+    pub(super) fn left_conversation(&mut self, topic: &str, before: &str) {
+        if vendetta_protocol::conversation_identity(before).is_none() {
+            return;
+        }
+        let left = self.logs.kept.get(before);
+        let left = left.map(|kept| kept.log.chat.clone()).unwrap_or_default();
+        let key = Some(topic.to_owned());
+        for id in self.unnamed_of(topic) {
+            if let Some(message) = self.message_mut(&key, &id) {
+                message.log_chat = Some(left.clone());
+            }
+            self.emit_edit(&key, &id);
+        }
+    }
+
+    /// Notes the newest reply that came live, for the list; not a team update's, which folds.
+    fn note_newest(&mut self, message: &wire::Message) {
+        let final_reply = message.from == Sender::Agent
+            && message.format == TextFormat::Markdown
+            && message.responses.is_empty()
+            && !message.history
+            && !message.routine;
+        let (Some(topic), Some(log_chat), Some(said_ms)) = (
+            message.topic.as_ref().filter(|_| final_reply),
+            message.log_chat.as_ref(),
+            message.said.iter().max().copied(),
+        ) else {
+            return;
+        };
+        // A long reply's first part stands for it.
+        let known = self.logs.newest.get(topic);
+        if known.is_some_and(|known| known.log_chat == *log_chat && known.said_ms >= said_ms) {
+            return;
+        }
+        if let Some(preview) = in_a_line(message.clone()) {
+            let newest = Newest {
+                log_chat: log_chat.clone(),
+                said_ms,
+                preview,
+            };
+            self.logs.newest.insert(topic.clone(), newest);
+        }
+    }
+
+    /// Tells what a list says of a chat, when that changed.
+    pub(super) fn line_moved(&mut self, topic: &str) {
+        let Some(line) = self.log_line(topic) else {
+            self.logs.lines.remove(topic);
+            return;
+        };
+        if self.logs.lines.get(topic) != Some(&line) {
+            self.emit(wire::tagged("chat_line", &line));
+            self.logs.lines.insert(topic.to_owned(), line);
+        }
+    }
+
+    fn log_line(&self, topic: &str) -> Option<wire::ChatLine> {
+        let log = self.logs.named.get(topic)?;
+        let kept = self.kept_of(topic).filter(|kept| kept.log == *log)?;
+        let unread = self.unread_of(self.topic(topic)?);
+        let (mut active_ms, mut preview) = match &kept.said {
+            Some((at_ms, said)) => (*at_ms, Some(said.clone())),
+            None => (kept.created_ms, None),
+        };
+        if let Some(newest) = self.logs.newest.get(topic)
+            && newest.log_chat == log.chat
+            && newest.said_ms > active_ms
+        {
+            (active_ms, preview) = (newest.said_ms, Some(newest.preview.clone()));
+        }
+        // Something is unread, so not all is read: its row may have come before it did.
+        let most = kept.n.saturating_sub(u64::from(unread > 0));
+        let read_n = self.logs.read.get(topic).copied().unwrap_or_default();
+        Some(wire::ChatLine {
+            topic: topic.to_owned(),
+            preview,
+            active_ms,
+            unread,
+            read_n: read_n.min(most),
+            newest_n: kept.n,
+            log_chat: log.chat.clone(),
+        })
+    }
+
+    /// What a snapshot says of each chat with a log.
+    pub(super) fn chat_lines(&self) -> Vec<wire::ChatLine> {
+        let lines = self.logs.lines.values();
+        let shown = |topic: &str| self.topic(topic).is_some() && !self.worker_gone(topic);
+        lines.filter(|line| shown(&line.topic)).cloned().collect()
+    }
+
+    /// How much of a chat is unread, as the apps count it from its messages (the kit's `unread`):
+    /// of a muted one only what sounds all the same.
+    pub(super) fn unread_of(&self, meta: &TopicMeta) -> u32 {
+        let unread = meta.unread.iter().filter(|id| **id > meta.read);
+        let count = if self.chat_muted(&meta.id) {
+            let topic = Some(meta.id.clone());
+            let sounds = |id: &&u64| {
+                self.message(&topic, &id.to_string()).is_some_and(|it| {
+                    it.approval.is_some() || it.alert.is_some() || it.timer.is_some()
+                })
+            };
+            unread.filter(sounds).count()
+        } else {
+            unread.count()
+        };
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// With nothing unread a chat is read up to its newest row.
+    pub(super) fn place_all_read(&mut self, topic: &str) {
+        let Some(meta) = self.topic(topic) else {
+            return;
+        };
+        if self.logs.named.contains_key(topic)
+            && !meta.unread.iter().any(|id| *id > meta.read)
+            && let Some(kept) = self.kept_of(topic)
+        {
+            let n = kept.n;
+            self.logs.read.insert(topic.to_owned(), n);
+            self.logs.unplaced.remove(topic);
+        }
+    }
+
+    /// The chats whose read row is to be found, with when what was read last landed.
+    pub(crate) fn unplaced_reads(&mut self) -> Vec<(String, wire::ChatInLog, i64)> {
+        let topics = std::mem::take(&mut self.logs.unplaced).into_iter();
+        let place = |topic: String| {
+            let read = self.topic(&topic)?.read;
+            let log = self.topic_log(&topic)?;
+            (read > 0).then(|| (topic, log, (read / 1000).cast_signed()))
+        };
+        topics.filter_map(place).collect()
+    }
+
+    pub(crate) fn place_read(&mut self, topic: &str, log: &wire::ChatInLog, n: u64) {
+        if self.logs.named.get(topic) == Some(log) {
+            let read = self.logs.read.entry(topic.to_owned()).or_default();
+            *read = n.max(*read);
+            self.line_moved(topic);
+        }
+    }
+
+    /// Whether `row` is of the chat of the log that `topic` names now; `None` for one of another,
+    /// which moves nothing. Else how far that is known to go, and when its newest was said.
+    pub(crate) fn newest_row(
+        &self,
+        topic: &str,
+        log_chat: &str,
+    ) -> Option<(wire::ChatInLog, u64, i64)> {
+        let log = self.logs.named.get(topic)?;
+        let kept = self.kept_of(topic).filter(|kept| kept.log == *log)?;
+        let said_ms = kept.said.as_ref().map_or(0, |(at_ms, _)| *at_ms);
+        (log.chat == log_chat).then(|| (log.clone(), kept.n, kept.at_ms.max(said_ms)))
+    }
+
+    /// Notes the newest row read of a chat, and gives the newest message that is read with it.
+    fn row_read(&mut self, topic: &str, row: &RowRead) -> Option<u64> {
+        let (_, newest_n, _) = self.newest_row(topic, &row.log_chat)?;
+        let read = self.logs.read.entry(topic.to_owned()).or_default();
+        *read = row.n.min(newest_n).max(*read);
+        self.logs.unplaced.remove(topic);
+        let meta = self.topic(topic)?;
+        let key = Some(topic.to_owned());
+        let is_read = |id: &u64| match self.message(&key, &id.to_string()) {
+            Some(message) => match message.said.iter().max() {
+                Some(said_ms) if names_rows(message) && *said_ms > 0 => *said_ms <= row.at_ms,
+                // No row says it: only the newest message read does.
+                _ => false,
+            },
+            // From before a restart, so its row came long ago.
+            None => {
+                let landed_ms = (id / 1000).cast_signed();
+                row.n >= newest_n || landed_ms <= row.at_ms + LANDS_MS
+            }
+        };
+        meta.unread.iter().copied().filter(is_read).max()
+    }
+
+    /// Marks each chat read as far as a device read it, its messages and its rows: neither is unread
+    /// again as the other, whichever of the two the device sent.
+    pub(crate) fn read_to(&mut self, reads: &[ReadTo]) -> Result<()> {
+        let mut marks = Vec::with_capacity(reads.len());
+        let mut rows = Vec::new();
+        for read in reads {
+            let mut upto = read.upto;
+            if let (Some(topic), Some(row)) = (&read.topic, &read.row) {
+                let before = self.logs.read.get(topic).copied();
+                upto = upto.max(self.row_read(topic, row).unwrap_or(0));
+                if self.logs.read.get(topic).copied() != before
+                    && self.topic(topic).is_some_and(|meta| meta.read >= upto)
+                {
+                    rows.push(topic.clone());
+                }
+            }
+            marks.push((read.topic.clone(), upto));
+        }
+        self.mark_reads(&marks)?;
+        // Those whose messages were all read before.
+        for topic in rows {
+            let upto = self.topic(&topic).map_or(0, |meta| meta.read);
+            self.emit_read(Some(&topic), upto);
+        }
+        Ok(())
+    }
+
+    /// Tells the devices up to where a chat was read.
+    pub(super) fn emit_read(&mut self, topic: Option<&str>, upto: u64) {
+        let mut read = json!({"type": "read", "topic": topic, "upto": upto.to_string()});
+        if let Some(line) = topic.and_then(|topic| self.log_line(topic)) {
+            read["n"] = line.read_n.into();
+            read["log_chat"] = line.log_chat.into();
+        }
+        self.emit(read);
+        if let Some(topic) = topic {
+            self.line_moved(topic);
+        }
+    }
+
+    /// The kept chat of the conversation a link's `hash` names.
+    pub(crate) fn linked_log(&self, hash: &str) -> Option<wire::ChatInLog> {
+        let hash = hash.to_ascii_lowercase();
+        let mut kept = self.logs.kept.iter();
+        let named = kept.find(|(key, _)| self.names(&json!({"conversation_key": key}), &hash));
+        named.map(|(_, kept)| kept.log.clone())
+    }
+
+    /// The computer of the kept chat `id`.
+    pub(crate) fn log_with(&self, id: &str) -> Option<wire::ChatInLog> {
+        let mut kept = self.logs.kept.values();
+        kept.find(|kept| kept.log.chat == id)
+            .map(|kept| kept.log.clone())
+    }
+}
+
+/// Says of which chat of the log the rows a message names are.
+pub(super) fn name_log(message: &mut wire::Message, log_chat: Option<String>) {
+    if message.log_chat.is_none() && names_rows(message) {
+        message.log_chat = log_chat;
+    }
+}
+
+/// Whether a message names rows of the log, or a call that has one.
+fn names_rows(message: &wire::Message) -> bool {
+    message.call.is_some() || message.sources.iter().any(|source| !source.is_empty())
+}

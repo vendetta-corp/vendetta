@@ -127,12 +127,17 @@ impl Hub {
 impl State {
     /// The chat of a conversation of `worker`, as that worker names it.
     pub(crate) fn log_topic(&self, worker: &str, conversation: &str) -> Option<String> {
-        let own = worker.is_empty() || self.own_id() == Some(worker);
-        let key = match own {
+        self.chats
+            .get(&self.log_key(worker, conversation)?)
+            .cloned()
+    }
+
+    /// A conversation of `worker`, as this endpoint names it.
+    pub(crate) fn log_key(&self, worker: &str, conversation: &str) -> Option<String> {
+        match worker.is_empty() || self.own_id() == Some(worker) {
             true => Some(conversation.to_owned()),
             false => vendetta_protocol::worker_key(worker, conversation),
-        };
-        self.chats.get(&key?).cloned()
+        }
     }
 
     /// The worker whose log this app reads its own chats in.

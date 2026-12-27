@@ -477,6 +477,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "chat_log_chats",
             "chat_log_file",
             "chat_log_page",
+            "chat_log_row",
         ],
     ),
     (

@@ -100,6 +100,38 @@ impl Log {
         })
     }
 
+    /// Up to `limit` messages and replies of `chat` before the number `before`, the newest first.
+    pub fn said(&self, chat: &str, before: Option<i64>, limit: usize) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n < ?2 AND row.kind IN ('message', 'reply')
+                 AND NOT row.erased ORDER BY row.n DESC LIMIT ?3",
+            (
+                chat_no(&self.db, chat)?,
+                before.unwrap_or(i64::MAX),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ),
+        )
+    }
+
+    /// The row `key` of `chat`.
+    pub fn row(&self, chat: &str, key: i64) -> Result<Option<Row>> {
+        let no = chat_no(&self.db, chat)?;
+        let found = rows(&self.db, "WHERE row.chat = ?1 AND row.key = ?2", (no, key))?;
+        Ok(found.into_iter().next())
+    }
+
+    /// The last row of `chat` said no later than `at_ms`.
+    pub fn last_until(&self, chat: &str, at_ms: i64) -> Result<Option<Row>> {
+        let found = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.n IS NOT NULL AND row.at_ms <= ?2
+                 ORDER BY row.n DESC LIMIT 1",
+            (chat_no(&self.db, chat)?, at_ms),
+        )?;
+        Ok(found.into_iter().next())
+    }
+
     /// The rows of a conversation of `harness` from after `at_ms`.
     pub fn rows_after(&self, harness: &str, conversation: &str, at_ms: i64) -> Result<Vec<Row>> {
         rows(

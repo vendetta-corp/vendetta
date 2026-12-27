@@ -324,14 +324,17 @@ fn given(place: wire::LogPlace) -> rpc::LogPlace {
     }
 }
 
-fn connect(shared: &Shared) -> Result<Client> {
+pub(super) fn connect(shared: &Shared) -> Result<Client> {
     deadline::by(Instant::now() + CALL_TIMEOUT, || {
         Client::connect(&shared.control, NAME)
     })
 }
 
 /// Asks on the log's own connection, made anew once it closed.
-fn call<R: vendetta_protocol::rpc::Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
+pub(super) fn call<R: vendetta_protocol::rpc::Request>(
+    shared: &Shared,
+    asked: &R,
+) -> Result<R::Reply> {
     let client = {
         let mut held = lock(&shared.log.client);
         match &*held {
