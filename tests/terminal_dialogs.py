@@ -161,7 +161,7 @@ def report():
     global sequence
     with lock:
         sequence += 1
-        body = dict(seq=sequence, cwd=os.getcwd(), state="idle", can_submit=True, turn=f"turn-{turn}")
+        body = dict(seq=sequence, cwd=os.getcwd(), state="idle", can_submit=True, keeps_ids=True, turn=f"turn-{turn}")
         if asking:
             body.update(unseen={**NAMED, "id": f"{asks:032x}"}, switch={"id": "d" * 32, "running": True})
         post("/state", **body)
