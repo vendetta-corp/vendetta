@@ -86,7 +86,7 @@ type Seen = (Option<(String, i64)>, Option<String>, State);
 
 fn messages(keeper: &Keeper) -> Vec<Seen> {
     let page = keeper
-        .log
+        .log()
         .page(&keeper.chats[&key()].id, None, 1000)
         .unwrap();
     let rows = page.rows.into_iter().chain(page.waiting);
@@ -167,7 +167,7 @@ fn messages_given_as_one_and_joined_to_a_result_each_have_their_own_place() {
     // The apps draw the first two as one: no difference.
     let chat = &keeper.chats[&key()].id;
     assert_eq!(
-        check::compare(&keeper.log, chat, &desk.apps()).unwrap(),
+        check::compare(&keeper.log(), chat, &desk.apps()).unwrap(),
         None
     );
 }

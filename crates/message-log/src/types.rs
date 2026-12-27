@@ -1,6 +1,7 @@
 //! What the log holds and says: chats, rows, changes, and errors. `Debug` and `Display` give ids,
 //! counts and sizes, never what somebody wrote.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Names an enum's values as they are stored.
@@ -19,6 +20,19 @@ macro_rules! named {
 
             pub fn parse(text: &str) -> Option<Self> {
                 match text { $($text => Some(Self::$value),)* _ => None }
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, to: S) -> std::result::Result<S::Ok, S::Error> {
+                to.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+                let text = String::deserialize(from)?;
+                Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not one of the log's"))
             }
         }
     };
@@ -76,7 +90,7 @@ impl State {
 }
 
 /// One chat, as its home last described it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
     /// Random, naming no computer: it stays when the chat moves.
     pub id: String,
@@ -109,14 +123,14 @@ impl fmt::Debug for Chat {
 
 /// The harness's own name of a row: the id of what it stored, and which part of that. A row the
 /// home writes itself names itself too, so that writing it twice adds nothing.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
     pub part: i64,
 }
 
 /// A stored picture, voice note or document.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct File {
     /// SHA-256, in hex.
     pub hash: String,
@@ -174,7 +188,7 @@ pub struct ReadTo {
 }
 
 /// One row, whole, as it is now.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub chat: String,
     /// Its name within the chat, from the moment it is stored.
@@ -219,10 +233,13 @@ impl fmt::Debug for Row {
 
 /// A place in a log's changes: the newest one, and the opening of the database that had it. Both
 /// tell a log apart from an older copy of it that went on by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Position {
     pub epoch: String,
     pub rev: i64,
+    /// The newest change when this was read. A follower on its way to that has passed over what
+    /// changed again meanwhile, so only a log that came as far still holds all it lacks.
+    pub seen: i64,
 }
 
 /// Rows of a chat, oldest first.
@@ -237,8 +254,18 @@ pub struct Page {
     pub at: Position,
 }
 
+/// A deleted chat, by its ids alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gone {
+    pub rev: i64,
+    pub chat: String,
+    pub harness: Option<String>,
+    pub conversation: Option<String>,
+}
+
 /// One thing that is new or different, whole, as it is now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Change {
     Chat {
         rev: i64,
@@ -246,25 +273,27 @@ pub enum Change {
     },
     Row(Row),
     /// The chat was deleted: drop all of it, and never take it back.
-    Gone {
-        rev: i64,
-        chat: String,
-    },
+    Gone(Gone),
 }
 
 impl Change {
     pub fn rev(&self) -> i64 {
         match self {
-            Self::Chat { rev, .. } | Self::Gone { rev, .. } => *rev,
+            Self::Chat { rev, .. } => *rev,
             Self::Row(row) => row.rev,
+            Self::Gone(gone) => gone.rev,
         }
     }
 }
 
-/// What changed after a position, in order. A row can come before its chat when the chat was
-/// described again meanwhile; once `more` is false both are there.
-#[derive(Clone, Debug)]
+/// What changed after a position, in order.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Changes {
+    /// The position asked after.
+    pub from: Option<Position>,
+    /// The chats of the rows in it, as they are now, with their change numbers: one described
+    /// again since comes later among the changes than its rows.
+    pub chats: Vec<(i64, Chat)>,
     pub changes: Vec<Change>,
     /// Ask after this next. Keep it together with the changes.
     pub to: Position,
@@ -293,6 +322,8 @@ pub enum Error {
     Newer(i64),
     /// The position is not one of this log, which stands here: what was copied is to be replaced.
     Elsewhere(Position),
+    /// The changes do not follow on what this copy has: ask where it stands.
+    NotNext,
     Sql(rusqlite::Error),
     Io(std::io::Error),
 }
@@ -313,6 +344,7 @@ impl fmt::Display for Error {
             Self::Newer(format) => {
                 write!(f, "a later Vendetta made the message log (format {format})")
             }
+            Self::NotNext => write!(f, "the changes do not follow on what the copy has"),
             Self::Elsewhere(at) => write!(f, "not a position of this log, at {}", at.rev),
             Self::Sql(error) => write!(f, "message log: {error}"),
             Self::Io(error) => write!(f, "message log: {error}"),

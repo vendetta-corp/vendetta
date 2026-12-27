@@ -6,6 +6,7 @@ mod blocker;
 mod commands;
 mod composer;
 mod models;
+mod quiet;
 pub mod reload;
 mod titles;
 mod tools;
@@ -26,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    Command, HiddenInput, LogOnly, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
     ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
     Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
@@ -449,11 +450,7 @@ impl Plugin for Claude {
     }
 
     fn is_given(&self, value: &Value) -> bool {
-        let origin = &value["origin"];
-        user(value)
-            && origin["kind"] == "plugin"
-            && origin["name"] == "vendetta"
-            && origin["asUser"] == true
+        given(value)
     }
 
     fn checks_links(&self) -> bool {
@@ -571,6 +568,10 @@ impl Plugin for Claude {
         true
     }
 
+    fn quiet(&self, value: &Value) -> bool {
+        quiet::quiet(value)
+    }
+
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
         reminder_content(value)
             .and_then(Value::as_array)
@@ -599,6 +600,10 @@ impl Plugin for Claude {
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
         call_inputs(value)
+    }
+
+    fn log_only(&self, value: &Value) -> Option<LogOnly> {
+        log_only(value)
     }
 
     fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
@@ -834,6 +839,16 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too.
+fn given(value: &Value) -> bool {
+    let origin = &value["origin"];
+    user(value)
+        && origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && origin["asUser"] == true
+}
+
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
 /// passes on are.
 fn continuation(value: &Value) -> bool {
@@ -1046,6 +1061,40 @@ fn own_command(value: &Value) -> bool {
     reminder_content(value)
         .and_then(Value::as_str)
         .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
+}
+
+/// What Claude keeps of a shell line (`!ls`), of a command that needs no agent, and of messages
+/// that came while it worked; and the command Vendetta has it load its mod with.
+fn log_only(value: &Value) -> Option<LogOnly> {
+    if !root(value) {
+        return None;
+    }
+    // A subagent hands its report back as a message: a finished task's notice.
+    let said = |origin: &Value| origin["handback"] != true;
+    if value["type"] == "attachment" {
+        let queued = &value["attachment"];
+        let told = queued["type"] == "queued_command"
+            && queued["commandMode"] == "prompt"
+            && said(&queued["origin"]);
+        return told.then_some(LogOnly::Told);
+    }
+    if value["type"] == "system" {
+        let text = value["content"].as_str()?;
+        let command = value["subtype"] == "local_command" && text.starts_with("<command-name>");
+        return command.then(|| LogOnly::Command(text.to_owned()));
+    }
+    let origin = &value["origin"];
+    if value["type"] == "user" && origin["kind"] == "peer" {
+        return said(origin).then_some(LogOnly::Told);
+    }
+    let text = reminder_content(value)?.as_str()?.trim_start();
+    if text.starts_with("<bash-input>") && !given(value) {
+        return Some(LogOnly::Command(text.to_owned()));
+    }
+    let reload = origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>");
+    reload.then_some(LogOnly::Reload)
 }
 
 /// The line Claude writes where its turn was interrupted: a block, as typed text is not.

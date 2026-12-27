@@ -2,7 +2,7 @@
 //! its write-ahead log, or beside it, and the room goes back to the disk.
 
 use crate::{Log, chat_no, is_gone, next_rev, types::*, write::by_key};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 use std::{collections::HashSet, fs, io};
 
 /// How much is removed at once. Every page wiped or moved passes through the write-ahead log, which
@@ -10,6 +10,8 @@ use std::{collections::HashSet, fs, io};
 const ROWS: i64 = 1000;
 const BYTES: i64 = 2_000_000;
 const PAGES: i64 = 500;
+/// What a copy's file ends in while only its beginning is here.
+pub(crate) const PART: &str = ".part";
 
 impl Log {
     /// Deletes `chat`; only its id and its conversation's stay, as deleted, also of one this log
@@ -20,6 +22,33 @@ impl Log {
             log.mark_gone(chat)?;
             log.finish_deletes()
         })
+    }
+
+    /// Deletes every chat with this conversation of `harness`. One the log has no chat of is noted
+    /// as deleted all the same, and anew each time: a copy elsewhere may have it, begun after it
+    /// was deleted here before.
+    pub fn delete_conversation(&mut self, harness: &str, conversation: &str) -> Result<()> {
+        self.with_room(|log| {
+            let chats = log.chats_of(harness, conversation)?;
+            for chat in &chats {
+                log.mark_gone(chat)?;
+            }
+            if chats.is_empty() {
+                let writing = log.begin()?;
+                let rev = next_rev(&writing)?;
+                hide(&writing, &never_had(rev, harness, conversation))?;
+                writing.commit()?;
+            }
+            log.finish_deletes()
+        })
+    }
+
+    pub(crate) fn chats_of(&self, harness: &str, conversation: &str) -> Result<Vec<String>> {
+        let mut chats = self
+            .db
+            .prepare_cached("SELECT id FROM chat WHERE harness = ?1 AND conversation = ?2")?;
+        let chats = chats.query_map([harness, conversation], |row| row.get(0))?;
+        Ok(chats.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Deletes what a row said and shows, leaving it empty in its place. A message that has no place
@@ -60,7 +89,7 @@ impl Log {
     }
 
     /// Runs a delete, once more with the room set aside if the disk is full.
-    fn with_room<T>(&mut self, delete: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_room<T>(&mut self, delete: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
         let done = match delete(self) {
             Err(error) if error.may_be_full() => {
                 self.disk.give_up_room()?;
@@ -77,22 +106,13 @@ impl Log {
             return Ok(());
         }
         let writing = self.begin()?;
-        let known: Option<(i64, String, Option<String>)> = writing
-            .query_row(
-                "DELETE FROM chat WHERE id = ?1 RETURNING no, harness, conversation",
-                [chat],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        let (no, harness, conversation) = match known {
-            Some((no, harness, conversation)) => (Some(no), Some(harness), conversation),
-            None => (None, None, None),
+        let gone = Gone {
+            rev: next_rev(&writing)?,
+            chat: chat.to_owned(),
+            harness: None,
+            conversation: None,
         };
-        let rev = next_rev(&writing)?;
-        writing.execute(
-            "INSERT INTO gone (id, rev, harness, conversation, left) VALUES (?1, ?2, ?3, ?4, ?5)",
-            (chat, rev, harness, conversation, no),
-        )?;
+        hide(&writing, &gone)?;
         Ok(writing.commit()?)
     }
 
@@ -152,10 +172,8 @@ impl Log {
             .collect::<rusqlite::Result<_>>()?;
         for file in fs::read_dir(&self.files)? {
             let file = file?;
-            let kept = file
-                .file_name()
-                .to_str()
-                .is_some_and(|name| named.contains(name));
+            let kept = (file.file_name().to_str())
+                .is_some_and(|name| named.contains(name.strip_suffix(PART).unwrap_or(name)));
             if !kept {
                 match fs::remove_file(file.path()) {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -187,5 +205,36 @@ impl Log {
             .db
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         if busy { Err(Error::InUse) } else { Ok(()) }
+    }
+}
+
+/// Takes a chat out of sight and notes it as deleted: its rows are left for
+/// [`Log::finish_deletes`]. By what the chat says of itself, else by what `gone` does.
+pub(crate) fn hide(db: &Connection, gone: &Gone) -> Result<()> {
+    let known: Option<(i64, Option<String>, Option<String>)> = db
+        .prepare_cached("DELETE FROM chat WHERE id = ?1 RETURNING no, harness, conversation")?
+        .query_row([&gone.chat], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    let (no, harness, conversation) = match known {
+        Some((no, harness, conversation)) => (Some(no), harness, conversation),
+        None => (None, gone.harness.clone(), gone.conversation.clone()),
+    };
+    db.prepare_cached(
+        "INSERT INTO gone (id, rev, harness, conversation, left) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET rev = max(rev, ?2)",
+    )?
+    .execute((&gone.chat, gone.rev, harness, conversation, no))?;
+    Ok(())
+}
+
+/// Stands for the deleted chat of a conversation the log had none of.
+pub(crate) fn never_had(rev: i64, harness: &str, conversation: &str) -> Gone {
+    Gone {
+        rev,
+        chat: format!("{harness}:{conversation}"),
+        harness: Some(harness.to_owned()),
+        conversation: Some(conversation.to_owned()),
     }
 }

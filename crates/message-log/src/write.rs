@@ -27,29 +27,32 @@ impl Log {
         }
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
-        writing
-            .prepare_cached(
-                "INSERT INTO chat (id, rev, home, term, harness, conversation, project, title,
-                                   created_ms, read_n, muted, moved_from)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-                 ON CONFLICT (id) DO UPDATE SET rev = ?2, home = ?3, term = ?4, harness = ?5,
-                     conversation = ?6, project = ?7, title = ?8, created_ms = ?9, read_n = ?10,
-                     muted = ?11, moved_from = ?12",
-            )?
-            .execute(params![
-                chat.id,
-                rev,
-                chat.home,
-                chat.term,
-                chat.harness,
-                chat.conversation,
-                chat.project,
-                chat.title,
-                chat.created_ms,
-                read_n,
-                chat.muted,
-                chat.moved_from,
-            ])?;
+        let chat = Chat {
+            read_n,
+            ..chat.clone()
+        };
+        write_chat(&writing, rev, &chat)?;
+        Ok(writing.commit()?)
+    }
+
+    /// Has every follower get the chats of this conversation again, whole: for one that dropped its
+    /// copy of them.
+    pub fn resend(&mut self, harness: &str, conversation: &str) -> Result<()> {
+        let chats = self.chats_of(harness, conversation)?;
+        let writing = self.begin()?;
+        for chat in chats {
+            let no = chat_no(&writing, &chat)?;
+            // Keys tell a chat's rows apart, so past the newest number they do as change numbers.
+            let (past, last): (i64, i64) = writing.query_row(
+                "SELECT rev, (SELECT coalesce(max(key), 0) FROM row WHERE chat = ?1) FROM log",
+                [no],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let chat_rev = past + last + 1;
+            writing.execute("UPDATE row SET rev = ?2 + key WHERE chat = ?1", (no, past))?;
+            writing.execute("UPDATE chat SET rev = ?2 WHERE no = ?1", (no, chat_rev))?;
+            writing.execute("UPDATE log SET rev = ?1", [chat_rev])?;
+        }
         Ok(writing.commit()?)
     }
 
@@ -355,4 +358,30 @@ fn by_request(db: &Connection, no: i64, request: &str) -> Result<Option<Row>> {
         (no, request),
     )?
     .pop())
+}
+
+pub(crate) fn write_chat(db: &Connection, rev: i64, chat: &Chat) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO chat (id, rev, home, term, harness, conversation, project, title,
+                           created_ms, read_n, muted, moved_from)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT (id) DO UPDATE SET rev = ?2, home = ?3, term = ?4, harness = ?5,
+             conversation = ?6, project = ?7, title = ?8, created_ms = ?9, read_n = ?10,
+             muted = ?11, moved_from = ?12",
+    )?
+    .execute(params![
+        chat.id,
+        rev,
+        chat.home,
+        chat.term,
+        chat.harness,
+        chat.conversation,
+        chat.project,
+        chat.title,
+        chat.created_ms,
+        chat.read_n,
+        chat.muted,
+        chat.moved_from,
+    ])?;
+    Ok(())
 }

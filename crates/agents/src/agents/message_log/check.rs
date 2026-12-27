@@ -125,7 +125,7 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn]) -> Result<Vec<Drawn>> {
         for row in page.rows.into_iter().rev() {
             if !after.as_ref().is_some_and(takes_back)
                 && matches!(row.kind, Kind::Message | Kind::Reply | Kind::Thinking)
-                && !is(&row, |data| data["command"] == true)
+                && !is_command(&row)
             {
                 let id = |row: &Row| row.source.as_ref().map(|source| source.id.clone());
                 let given = |row: &Row| row.kind == Kind::Message && row.request.is_some();
@@ -147,6 +147,10 @@ fn drawn(log: &Log, chat: &str, apps: &[Drawn]) -> Result<Vec<Drawn>> {
     found.extend(as_drawn(&one, apps));
     found.reverse();
     Ok(found)
+}
+
+fn is_command(row: &Row) -> bool {
+    is(row, |data| data["command"] == true)
 }
 
 /// Rows of one record, last first: drawn as one where the apps draw them so, else each.

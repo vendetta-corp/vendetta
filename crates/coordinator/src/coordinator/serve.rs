@@ -139,6 +139,8 @@ pub struct Coordinator {
     pub installs: Arc<super::installs::Installs>,
     /// Deleted agents whose chats its app may still hold.
     pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// The workers' message logs, copied.
+    pub message_logs: Arc<super::message_logs::MessageLogs>,
     /// Whether it runs an app of its own.
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
@@ -256,6 +258,9 @@ pub fn serve() -> Result<()> {
             state.join("installs.json"),
         )?),
         deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        message_logs: Arc::new(super::message_logs::MessageLogs::open(
+            state.join("message-logs"),
+        )?),
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
@@ -1018,6 +1023,12 @@ pub(super) fn worker_call(
     }
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
+    }
+    if method == "fleet_delete_later" {
+        return super::message_logs::delete_later(coordinator, &params);
+    }
+    if method.starts_with("log_") {
+        return super::message_logs::call(coordinator, id, method, params);
     }
     // A worker removed from the fleet has no conversations any more; one that
     // is only not linked now is refused below.
