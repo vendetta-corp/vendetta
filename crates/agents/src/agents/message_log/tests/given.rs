@@ -635,11 +635,6 @@ fn kept(command: bool) -> inbox::Kept {
     }
 }
 
-fn went_since(agent: &Agent, since_ms: i64) -> bool {
-    let (harness, session) = session_key(agent);
-    inbox::went_since(&harness, &session, since_ms).unwrap()
-}
-
 fn state(request: &str) -> (State, Option<String>) {
     let message = inbox::find(request).unwrap().unwrap();
     (message.state, message.why)
@@ -653,7 +648,6 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     let (agent, start) = agent(true);
     let taken = inbox::accept(&session_key(&agent), "device-1", "words", &kept(false)).unwrap();
     assert_eq!(taken.state, State::Waiting);
-    assert!(!went_since(&agent, 0), "it waits");
     assert!(taken.conversation_key().ends_with(SESSION));
     // The same again is the same, whatever it says.
     let again = inbox::accept(&session_key(&agent), "device-1", "other", &kept(false)).unwrap();
@@ -807,9 +801,10 @@ fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
     let taken = inbox::accept(&session_key(&agent), "kept", "words", &kept(false)).unwrap();
     let chat = taken.chat.clone();
-    Sending::kept(taken, false)
+    Sending::kept(taken.clone(), false)
         .give(&agent, &start, "")
         .unwrap();
+    assert!(!taken.chat_deleted().unwrap());
     Sending::default().give(&agent, &start, "past it").unwrap();
     super::super::forget(&[conversation]).unwrap();
     keeper.delete_noted().unwrap();
@@ -818,6 +813,10 @@ fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     assert!(keeper.chats.is_empty() && keeper.given.is_empty());
     assert!(keeper.log().chat_of("claude", SESSION).unwrap().is_none());
     assert!(inbox::find("kept").unwrap().is_none());
+    assert!(taken.chat_deleted().unwrap());
+    // Its conversation goes on in a chat of its own, which nobody deleted.
+    let after = inbox::accept(&session_key(&agent), "after", "words", &kept(false)).unwrap();
+    assert!(taken.chat_deleted().unwrap() && !after.chat_deleted().unwrap());
 }
 
 #[test]
@@ -1025,9 +1024,6 @@ fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     assert_eq!(state("c2").0, State::Given);
     inbox::find("c2").unwrap().unwrap().ran().unwrap();
     assert_eq!(state("c2").0, State::Read);
-    let given = inbox::find("c2").unwrap().unwrap().kept.given_ms.unwrap();
-    assert!(went_since(&agent, given));
-    assert!(!went_since(&agent, given + 24 * 60 * 60 * 1000));
 }
 
 #[test]

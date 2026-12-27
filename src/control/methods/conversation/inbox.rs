@@ -7,7 +7,7 @@ use super::*;
 use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
-    launch::start_ended,
+    launch::last_start,
     message_log::{
         Sending, Went, attached,
         inbox::{self, Error, Kept, Message, Starts},
@@ -1097,7 +1097,7 @@ fn start_again(control: &mut Control, conversation: &str) {
             return;
         }
     };
-    let (last_try, since_ms) = (started.times >= TRIES, started.at_ms);
+    let last_try = started.times >= TRIES;
     // On the disk before anything starts.
     if !last.starts(started).is_ok_and(|noted| noted) {
         return;
@@ -1113,7 +1113,7 @@ fn start_again(control: &mut Control, conversation: &str) {
         None => Err(anyhow::anyhow!("Its conversation is no longer saved")),
     };
     match resumed {
-        Ok(()) => started_for(control, conversation, last, since_ms),
+        Ok(()) => started_for(control, conversation, last),
         Err(error) if last_try => worker_note(
             conversation,
             &format!("The agent could not be started for a message: {error:#}"),
@@ -1122,51 +1122,20 @@ fn start_again(control: &mut Control, conversation: &str) {
     }
 }
 
-/// Ends the agent just started for `message`, aside, which its owner took back: it has nothing else
-/// to do.
-fn unwanted(control: &Control, message: &Message) {
-    let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED).as_millis() as i64;
-    let lately = |starts: &Starts| {
-        let ago = vendetta_protocol::now_ms_i64().saturating_sub(starts.at_ms);
-        starts.times > 0 && (0..limit).contains(&ago)
-    };
-    let Some(starts) = message.kept.starts.clone().filter(lately) else {
-        return;
-    };
-    let (terminals, message) = (control.terminals.clone(), message.clone());
-    let spawned = vendetta_instance::Builder::new()
-        .name("inbox-unwanted".into())
-        .spawn(move || {
-            let conversation = message.conversation_key();
-            // Whoever starts it now looks itself.
-            let Some(_claim) = Claim::of_restart(&conversation) else {
-                return;
-            };
-            let open = vendetta_agents::agents::handle::Open {
-                local_only: true,
-                ..Default::default()
-            };
-            let mut control = Control::opened(terminals, open);
-            started_for(&mut control, &conversation, &message, starts.at_ms);
-        });
-    if let Err(error) = spawned {
-        eprintln!("Waiting messages: {error}");
-    }
-}
-
-/// Looks once more at `message` when the agent started for it at `since_ms` is listed: its owner may
-/// have taken it back, or deleted the chat, while nothing could be stopped yet. A start that surely
-/// ended is over at once.
-fn started_for(control: &mut Control, conversation: &str, message: &Message, since_ms: i64) {
+/// Follows the start just made for `message` until its agent is listed. A start that surely ended is
+/// over at once. Whose chat was deleted while nothing could be stopped yet is ended and deleted
+/// again, when it is the very process this started.
+fn started_for(control: &mut Control, conversation: &str, message: &Message) {
     let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
     let since = Instant::now();
     let pause = vendetta_protocol::scaled(Duration::from_millis(300));
     let mut listed = false;
     while since.elapsed() < limit && !crate::control::server::stopping() {
-        let id = match control.live_agent(conversation) {
-            Ok(Some((id, _))) => id,
+        let last = last_start(&message.harness, &message.session);
+        let (id, pid) = match control.live_agent(conversation) {
+            Ok(Some(live)) => live,
             Ok(None) if listed => return,
-            Ok(None) if start_ended(&message.harness, &message.session) => {
+            Ok(None) if last.as_ref().is_some_and(|last| last.exited()) => {
                 if let Ok(Some(now)) = inbox::find(&message.request)
                     && let Some(starts) = now.kept.starts.clone()
                 {
@@ -1180,26 +1149,23 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message, sin
             }
         };
         listed = true;
-        let (Ok(messages), Ok(now)) = (inbox::unsettled(), inbox::find(&message.request)) else {
-            return;
-        };
-        let deleted = now.is_none();
-        let taken_back = now.is_some_and(|now| now.state == inbox::State::Cancelled);
         let another = |other: &Message| other.conversation_key() == conversation;
-        if messages.iter().any(another) || !deleted && !taken_back {
+        if !message.chat_deleted().unwrap_or(false)
+            || inbox::unsettled().map_or(true, |messages| messages.iter().any(another))
+        {
             return soon(conversation);
         }
-        // Whoever wrote to it in its terminal goes on with it.
-        if inbox::went_since(&message.harness, &message.session, since_ms).unwrap_or(true) {
+        // One started by hand stays.
+        if !last.is_some_and(|last| last.is_process(pid)) {
             return;
         }
-        // Once it takes input: refused before, and while someone uses it.
+        // Once it takes input: refused before.
         let closed = control.close_agent(&id, true);
         if !closed.is_ok_and(|closed| closed.terminated) {
             std::thread::sleep(pause);
             continue;
         }
-        if deleted && let Err(error) = control.stop_and_delete(conversation, &[], true, false) {
+        if let Err(error) = control.stop_and_delete(conversation, &[], true, false) {
             eprintln!("Waiting messages: a deleted chat was started and is listed: {error:#}");
         }
         return;
@@ -1234,13 +1200,7 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             return Ok(None);
         };
         let taken_back = match message.state {
-            State::Waiting => {
-                let taken_back = message.settle(State::Cancelled, None)?;
-                if taken_back && let Some(now) = inbox::find(prompt)? {
-                    unwanted(control, &now);
-                }
-                taken_back
-            }
+            State::Waiting => message.settle(State::Cancelled, None)?,
             State::Given => {
                 let (Some(target), Some(command)) = (message.target(), &message.attempt) else {
                     return answer(Some("uncertain"));
@@ -1798,7 +1758,6 @@ mod tests {
         let pid = std::process::id();
         let start = discovery::process_start(pid);
         let agent = prompts::session_agent("claude", pid, "session").unwrap();
-        let key = (agent.provider.to_string(), agent.session_id.clone());
         let host =
             vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
         let mut control = Control::new(host);
@@ -1807,7 +1766,13 @@ mod tests {
         let lost = || anyhow::anyhow!("The agent's helper was replaced before it answered");
         let unknown = || lost().context(vendetta_protocol_rt::Uncertain("It may have it".into()));
         for (request, error) in [("plain", &lost as &dyn Fn() -> _), ("marked", &unknown)] {
-            let message = inbox::accept(&key, request, "words", &kept).unwrap();
+            let message = inbox::accept(
+                &("claude".into(), "session".into()),
+                request,
+                "words",
+                &kept,
+            )
+            .unwrap();
             let mut sending = Sending::kept(message, false);
             sending.give(&agent, &start, "").unwrap();
             for tries in 1..=UNSURE_TRIES {

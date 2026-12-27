@@ -625,9 +625,6 @@ def main():
             finally:
                 for device in devices:
                     device.over = True
-            # One started for a message taken back meanwhile ends again.
-            wait(lambda: (agents := claudes()) is not None and not taken_back.keys() & agents.keys(),
-                 lambda: f'{taken_back} {claudes()}', timeout=120, step=1)
             taken, running = read_by_claude(), wait(claudes, lambda: 'The worker did not answer')
             assert not any(taken[number] for number in taken_back.values()), (taken_back, taken)
             assert not any(device.refused for device in devices), [device.refused for device in devices]
@@ -638,7 +635,7 @@ def main():
             started = [number for number in ends if number not in before and 'read' in ends[number]]
             assert len(started) >= len(set(sent.values()) - before) - 1, (ends, before)
             print(f'PASS {len(started)} closed chats went on with a message each, {len(shut)} stayed closed, '
-                  f'{len(taken_back)} ended again with the message taken back')
+                  f'{len(taken_back)} messages taken back reached none')
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
