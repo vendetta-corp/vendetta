@@ -93,6 +93,8 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
   // `visibility: hidden` it does not lay out, so the page could not measure itself.
   const [height, setHeight] = useState<number>();
   const [shown, setShown] = useState(false);
+  const covered = height === undefined || !shown;
+  const coveredRef = useRef(covered);
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
   const portRef = useRef<MessagePort>(undefined);
@@ -112,6 +114,18 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
       setShown(true);
     }, 1500);
     return () => clearTimeout(fallback);
+  }, []);
+  useEffect(() => {
+    coveredRef.current = covered;
+    if (!covered) portRef.current?.postMessage({ method: "seen" });
+  }, [covered]);
+  // Whether the last press the app saw began on the frame. A finger's click goes to what is under it
+  // as it lifts, so one that came down on the cover, or on anything else gone since, clicks here too.
+  const began = useRef(false);
+  useEffect(() => {
+    const down = (event: PointerEvent) => void (began.current = event.target === ref.current);
+    window.addEventListener("pointerdown", down, true);
+    return () => window.removeEventListener("pointerdown", down, true);
   }, []);
   // Before the page loads, so its first message finds someone listening.
   useLayoutEffect(() => {
@@ -163,6 +177,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
       const opened = event.ports[0];
       port = opened;
       portRef.current = opened;
+      if (!coveredRef.current) opened.postMessage({ method: "seen" });
       opened.onmessage = (message) => void handle(opened, (message.data ?? {}) as Record<string, unknown>);
     };
     window.addEventListener("message", listen);
@@ -180,12 +195,14 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
         sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
+        // Tab passes by what is not seen yet. Not `inert`: after it Chrome keeps presses away for a while.
+        tabIndex={covered ? -1 : undefined}
         // A press on the page is the page's alone. One the browser gave the app instead, as Chrome may
-        // while a page is new, is passed on.
-        onClick={(e) => e.nativeEvent.isTrusted && portRef.current?.postMessage({ method: "press", x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY })}
+        // while a page is new, is passed on if it began here.
+        onClick={(e) => e.nativeEvent.isTrusted && began.current && portRef.current?.postMessage({ method: "press", x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY })}
         style={{ height: full ? undefined : Math.min(height ?? 360, 520), colorScheme: mode }}
       />
-      {(height === undefined || !shown) && (
+      {covered && (
         <div className="page-frame__loading">
           <Spinner label="Opening the page" />
         </div>

@@ -53,9 +53,9 @@ export async function settled(page: Page) {
 }
 
 /**
- * A page in `within` is shown and takes clicks. Until the page says how tall it is, its
- * frame is see-through and lets clicks fall through to what is behind it, though the
- * button inside looks clickable from the page's own document.
+ * A page in `within` is shown and takes clicks. Until the page is drawn and says how tall it is,
+ * a cover over its frame takes them, though the button inside looks clickable from the page's
+ * own document.
  */
 export async function pageShown(within: Locator) {
   await expect(within.locator("iframe")).toHaveCount(1);
