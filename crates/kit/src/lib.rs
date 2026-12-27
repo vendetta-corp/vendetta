@@ -40,6 +40,7 @@ pub mod list_view;
 pub mod live;
 pub mod live_edits;
 pub mod log;
+pub mod log_says;
 pub mod log_view;
 pub mod logins;
 pub mod mark_draft;

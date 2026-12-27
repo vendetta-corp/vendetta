@@ -1,6 +1,6 @@
 // The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
 // while a screen shows them, hands it each answer, and keeps it on this device, so they open at once and offline.
-import { type LogAsk, type LogBook, type LogDrawn, type LogStand, type LogUnreadable, type LoggedChat, drawLog, logBlobs, logKey, newBook } from "../kit/log";
+import { type LogAsk, type LogBook, type LogDrawn, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, logBlobs, logKey, logList, logSays, newBook } from "../kit/log";
 import type * as Wire from "../kit/wire";
 import { base64ToBlob, keptLog } from "./storage";
 import type { AppStore } from "./store";
@@ -12,6 +12,8 @@ interface Changed {
   gone: [worker: string, chat: string][];
   /** What the book follows was refused: `again` after so long. */
   again_ms?: number;
+  /** What the reader is told in passing. */
+  say?: string;
 }
 
 /** One chat as it stands: another object once its rows or its standing change. */
@@ -28,21 +30,12 @@ const SAVE_AGAIN_MOST_MS = 3_600_000;
 export class LogReader {
   /** Every chat of every computer, the last active first; none until what this device keeps is read. */
   chats?: LoggedChat[];
-  /** Every computer's chats were listed since the page loaded. */
-  listed = false;
-  /** The computers whose log can't be read now: what is new there is not in the list. */
-  unreadable: LogUnreadable[] = [];
-  /** Why the last listing failed. */
-  error?: string;
   private book?: LogBook;
   private loading?: Promise<void>;
   /** How many screens show the list, and the chats that are open. */
   private lists = 0;
   private open = new Map<string, { worker: string; chat: string }>();
   private views = new Map<string, LogView>();
-  private listing = 0;
-  /** Why a part of the listing under way failed. */
-  private refused?: string;
   private again?: { at: number; timer: ReturnType<typeof setTimeout> };
   private unsaved = false;
   /** The pause after a save there was no room for, and when it is over: each try writes the whole book. */
@@ -82,6 +75,16 @@ export class LogReader {
     return this.views.get(logKey(worker, chat));
   }
 
+  /** The chats `query` finds; none until what this device keeps is read. Another once `chats` is. */
+  list(query: string): LogList | undefined {
+    return this.book && logList(this.book, query, this.app.isOnline);
+  }
+
+  /** What an open chat says beside its messages. */
+  says(worker: string, chat: string, empty: boolean, moment: string): LogSays | undefined {
+    return this.book && logSays(this.book, worker, chat, this.app.isOnline, empty, moment);
+  }
+
   draw(worker: string, chat: string, options: { showThinking: boolean; showToolCalls: boolean; mode: string }): LogDrawn | undefined {
     return this.book && drawLog(this.book, worker, chat, options);
   }
@@ -101,8 +104,8 @@ export class LogReader {
 
   /** Lists the computers and their chats again. */
   refresh() {
-    this.error = undefined;
     this.book?.refresh();
+    this.relist();
     this.ask();
   }
 
@@ -130,10 +133,14 @@ export class LogReader {
     this.book = book;
     if (this.app.isOnline) book.connected();
     for (const { worker, chat } of this.open.values()) book.open(worker, chat);
-    this.chats = JSON.parse(book.kept()) as LoggedChat[];
+    this.relist();
     this.look();
     this.app.changed();
     this.ask();
+  }
+
+  private relist() {
+    this.chats = this.list("")?.chats;
   }
 
   /** Sends what the book asks for, while something shows it: nothing is asked for a list nobody looks at. */
@@ -141,32 +148,21 @@ export class LogReader {
     const book = this.book;
     if (!book || !this.app.isOnline || !(this.lists || this.open.size)) return;
     for (const ask of JSON.parse(book.asks()) as LogAsk[]) {
-      const lists = ask.action === "computers" || ask.action === "chats";
-      if (lists && !this.listing++) this.refused = undefined;
       void this.app.call("log", ask.action, ask.args).then((outcome) => {
-        if (lists) {
-          this.listing--;
-          if (outcome.kind !== "done" && this.app.isOnline) this.refused = outcome.message;
-          if (!this.listing) this.error = this.refused;
-        }
         if (this.book !== book) return;
-        const done = outcome.kind === "done";
-        const changed = JSON.parse(done ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id)) as Changed;
-        // A connection that ended says so itself, and the next one asks again; so does the book for a gap it fills.
-        if (!done && this.app.isOnline && ask.args.before !== undefined && changed.again_ms === undefined) this.app.showToast("Earlier messages couldn't be read", true);
+        // A connection that ended says so itself, and the next one asks again.
+        const why = outcome.kind !== "done" && this.app.isOnline ? outcome.message : undefined;
+        const changed = JSON.parse(outcome.kind === "done" ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id, why)) as Changed;
+        if (changed.say) this.app.showToast(changed.say, true);
         if (changed.gone.length) this.forgetFiles(changed.gone.map(([worker, chat]) => logBlobs(worker, chat)));
         if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
-        if (changed.list) {
-          this.chats = JSON.parse(book.kept()) as LoggedChat[];
-          this.unreadable = JSON.parse(book.unreadable()) as LogUnreadable[];
-        }
+        if (changed.list) this.relist();
         if (changed.list || changed.chats.length) {
           this.unsaved = true;
           this.app.scheduleSave(SAVE_MS, SAVE_BY_MS);
         }
         this.look(new Set(changed.chats.map(([worker, chat]) => logKey(worker, chat))));
         this.ask();
-        if (lists && !this.listing && !this.error && done) this.listed = true;
         this.app.changed();
       });
     }
@@ -259,11 +255,8 @@ export class LogReader {
     this.again = undefined;
     this.book = undefined;
     this.chats = undefined;
-    this.unreadable = [];
     this.views.clear();
     this.files.clear();
-    this.listed = false;
-    this.error = undefined;
     this.unsaved = false;
     this.savePause = this.saveFrom = 0;
     await this.loading;
