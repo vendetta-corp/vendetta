@@ -1558,6 +1558,9 @@ than the topic's now is not drawn, but an open card.
   that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, a tool's
   images, and, while a message waits, its files, marks and recordings. "Interrupted" is a row, the notice `interrupted`: with that row held, the
   flag on a live message draws nothing.
+- **A reply's files** come live as messages of their own, with no `sources`, and on the reply's row, which
+  may come again with them under the `rev` it had. Both have the file's key in `same`: the live one
+  goes once a row has it.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
   rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards;

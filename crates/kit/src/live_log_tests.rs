@@ -91,6 +91,8 @@ struct Drawing {
     stand: Stand,
     running: bool,
     now_ms: i64,
+    /// A row that changes keeps its `rev`, as one the server adds a file to.
+    keeps_revs: bool,
 }
 
 impl Drawing {
@@ -107,6 +109,7 @@ impl Drawing {
             },
             running: true,
             now_ms: 1_000_000,
+            keeps_revs: false,
         }
     }
 
@@ -122,7 +125,7 @@ impl Drawing {
             let as_was = LogRow { rev, ..row.clone() };
             if self.rows.get(&row.key) != Some(&as_was) {
                 self.rev += 1;
-                let rev = self.rev;
+                let rev = if self.keeps_revs { rev } else { self.rev };
                 now.insert(row.key, LogRow { rev, ..as_was });
             } else {
                 now.insert(row.key, as_was);
@@ -659,6 +662,51 @@ fn a_row_takes_from_the_live_message_what_the_log_lacks() {
     assert_eq!(drawn[0].transcript.as_deref(), Some("words"));
     assert_eq!(drawn[0].blobs[0].id, "b1");
     assert!(drawn[1].routine);
+}
+
+#[test]
+fn a_replys_picture_is_drawn_once_wherever_it_is_known_first() {
+    let picture = |key: &str| {
+        live(
+            json!({"id": "42", "kind": "image", "ts": 3000, "same": [key],
+            "blobs": [{"id": "b1", "mime": "image/png", "size": 5}]}),
+        )
+    };
+    let shown = |chat: &mut Drawing, rows: &[LogRow], live: &[Message]| {
+        let drawn = chat.compose(rows, live).messages;
+        let blobs = |m: &Message| m.blobs.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+        let drawn = drawn.iter().map(|m| (m.id.clone(), blobs(m)));
+        drawn.collect::<Vec<_>>()
+    };
+    let is = |of: &[(&str, &[&str])]| {
+        let blobs = |all: &[&str]| all.iter().map(|b| (*b).to_owned()).collect::<Vec<_>>();
+        let of = of.iter().map(|(id, all)| ((*id).to_owned(), blobs(all)));
+        of.collect::<Vec<_>>()
+    };
+    let mut rows = [
+        said(1, "message", "u1", "Draw"),
+        said(2, "reply", "a/0", "Here"),
+    ];
+    let mut chat = Drawing::new();
+    // The row does not have it yet: the live one shows it.
+    let live = [picture("r1")];
+    let once = is(&[("c.1", &[]), ("c.2", &[]), ("42", &["b1"])]);
+    assert_eq!(shown(&mut chat, &rows, &live), once);
+    // The row comes again with it, under the `rev` it had.
+    let with = |row: &mut LogRow| {
+        let message = row.message.as_mut().unwrap();
+        message.blobs =
+            serde_json::from_value(json!([{"id": "b1", "mime": "image/png", "size": 5}])).unwrap();
+        message.same.push("r1".into());
+    };
+    with(&mut rows[1]);
+    chat.keeps_revs = true;
+    let once = is(&[("c.1", &[]), ("c.2", &["b1"])]);
+    assert_eq!(shown(&mut chat, &rows, &live), once);
+    assert_eq!(shown(&mut Drawing::new(), &rows, &live), once);
+    // The same picture sent again is not of that reply.
+    let again = is(&[("c.1", &[]), ("c.2", &["b1"]), ("42", &["b1"])]);
+    assert_eq!(shown(&mut chat, &rows, &[picture("r2")]), again);
 }
 
 #[test]

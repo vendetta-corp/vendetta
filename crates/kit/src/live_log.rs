@@ -461,7 +461,16 @@ impl<'a> Composer<'a> {
             }
             let is_step = message.format == Format::Progress;
             if one.pieces.iter().all(|piece| piece.source.is_none()) && !is_step {
-                // It never has a row.
+                // It never has a row. A reply's file is on the reply's, once the log has it there.
+                let mut files =
+                    kept::file_keys(message.same.as_deref().unwrap_or_default()).peekable();
+                if message.from == Sender::Agent
+                    && !message.blobs.is_empty()
+                    && files.peek().is_some()
+                    && files.all(|file| places.by_file.contains_key(file))
+                {
+                    continue;
+                }
                 let row = places.all[..end]
                     .iter()
                     .rposition(|row| row.ts <= message.ts);
