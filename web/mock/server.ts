@@ -859,7 +859,7 @@ const served = Bun.serve<J>({
     const fleetAnswer = fleetRequest(url, sockets);
     if (fleetAnswer) return fleetAnswer;
     if (url.pathname === "/v1" && (refused() || coordinatorDown(url))) return new Response("Unavailable", { status: 503 });
-    if (url.pathname === "/v1" && server.upgrade(request, { data: { authed: false, worker: workerOf(url) } })) return undefined;
+    if (url.pathname === "/v1" && server.upgrade(request, { data: { authed: false, worker: workerOf(url), host: request.headers.get("host") } })) return undefined;
     return new Response("Not found", { status: 404 });
   },
   websocket: {
