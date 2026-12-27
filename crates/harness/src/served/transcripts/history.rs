@@ -82,7 +82,7 @@ fn history_within(
             before_ms,
             work: None,
         };
-        (entries, _) = scan_history(&mut file, provider, session_id, window, limit, content)?;
+        (entries, ..) = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
             break;
         }
@@ -117,7 +117,8 @@ fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option
 /// When a transcript was last written, if its newest turn is over by it: ended,
 /// with nothing given to the agent since that it goes on with, and all of `work`
 /// and of what the process started at `started_ms` runs in the background ended
-/// before that. `None` with no turn, or one whose end the newest part of the file does not show.
+/// before that. `None` with no turn, one whose end the newest part of the file does not show, or
+/// more written since the process started than is read.
 pub(crate) fn turn_over(
     provider: &Kit,
     session_id: &str,
@@ -143,8 +144,7 @@ pub(crate) fn turn_over(
         reasoning: false,
         hidden: true,
     };
-    let mut over = None;
-    // What says it is over is asked further back too, for work started there.
+    // Asked further back until all that this process wrote is read, for work started there.
     for bytes in HISTORY_SCAN_BYTES {
         let window = Window {
             start: end.saturating_sub(bytes),
@@ -154,13 +154,13 @@ pub(crate) fn turn_over(
             before_ms: None,
             work: Some(work),
         };
-        let start = window.start;
-        (_, over) = scan_history(&mut file, provider, session_id, window, 1, content)?;
-        if over.is_none() || start == 0 {
-            break;
+        let (_, over, all) = scan_history(&mut file, provider, session_id, window, 1, content)?;
+        if over.is_none() || all {
+            return Ok(over);
         }
     }
-    Ok(over)
+    // What it started before that part is unknown.
+    Ok(None)
 }
 
 /// How many of a conversation's newest messages the overview shows, and how
@@ -311,7 +311,8 @@ enum Stage {
 }
 
 /// The newest entries of the window, oldest first, and when its last record was
-/// written if the turn it shows is over ([`turn_over`]).
+/// written if the turn it shows is over ([`turn_over`]), and whether the window holds all that the
+/// agent's process wrote.
 fn scan_history(
     file: &mut File,
     provider: &Kit,
@@ -319,7 +320,7 @@ fn scan_history(
     window: Window<'_>,
     limit: usize,
     content: HistoryContent,
-) -> Result<(Vec<HistoryEntry>, Option<i64>)> {
+) -> Result<(Vec<HistoryEntry>, Option<i64>, bool)> {
     let Window {
         mut start,
         end,
@@ -354,6 +355,8 @@ fn scan_history(
     // A turn was seen to end, and when the newest record was written.
     let mut any_ended = false;
     let mut newest_ms = 0;
+    let process_ms = started_ms;
+    let mut all = start == 0;
     let mut work = work.map(Work::new);
     // Its process ended, and nothing came since: it stopped its work itself.
     let mut exited = false;
@@ -383,6 +386,7 @@ fn scan_history(
             break;
         }
         newest_ms = newest_ms.max(ts_ms);
+        all |= ts_ms > 0 && process_ms.is_some_and(|started| ts_ms < started);
         let key = hash_bytes(&line);
         // The first record of the agent's process, or the last of one before it.
         let starts = started_ms.take_if(|started| ts_ms >= *started).is_some();
@@ -609,7 +613,7 @@ fn scan_history(
         work.iter_mut().for_each(Work::left);
     }
     let over = over && work.is_none_or(|work| work.over());
-    Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0)))
+    Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0), all))
 }
 
 /// Whether a record is the agent's own work, not the stopping or failing of it.

@@ -1100,6 +1100,11 @@ fn background(value: &Value) -> Vec<Background<'_>> {
     )
     .chain(launched.then_some(&result["agentId"]))
     .find_map(Value::as_str);
+    if id.is_none()
+        && let Some(moved) = moved_call(value)
+    {
+        return vec![moved];
+    }
     let failed = || {
         let blocks = value["message"]["content"].as_array();
         blocks.is_some_and(|blocks| blocks.iter().any(|block| block["is_error"] == true))
@@ -1111,6 +1116,44 @@ fn background(value: &Value) -> Vec<Background<'_>> {
         None if status == "completed" || failed() => vec![Background::Nothing],
         None => Vec::new(),
     }
+}
+
+/// What a result says in words alone: a long call to an MCP server that Claude moved to the
+/// background, or refused to make again while it runs there. A command's output or a file's text
+/// may say the same, so results with those don't count.
+fn moved_call(value: &Value) -> Option<Background<'_>> {
+    const SAID: [&str; 2] = [
+        "to the background as task",
+        "running in the background as task",
+    ];
+    let result = &value["toolUseResult"];
+    if ["stdout", "file", "filenames"]
+        .iter()
+        .any(|field| !result[*field].is_null())
+    {
+        return None;
+    }
+    let blocks = value["message"]["content"].as_array()?;
+    let results = blocks.iter().filter(|block| block["type"] == "tool_result");
+    let texts = results.flat_map(|block| {
+        let inner = block["content"].as_array().into_iter().flatten();
+        inner
+            .map(|inner| &inner["text"])
+            .chain([&block["content"]])
+            .filter_map(Value::as_str)
+    });
+    let after = |text: &'_ str| {
+        SAID.iter()
+            .find_map(|said| Some(text.find(said)? + said.len()))
+    };
+    let (text, at) = texts.filter_map(|text| Some((text, after(text)?))).next()?;
+    let id = text[at..].trim_start_matches([' ', '"', '\'', '`']);
+    let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+    let id = &id[..end.unwrap_or(id.len())];
+    Some(match id {
+        "" => Background::Unknown,
+        id => Background::Started(id),
+    })
 }
 
 /// The background task whose end Claude is told of, between turns or, as an

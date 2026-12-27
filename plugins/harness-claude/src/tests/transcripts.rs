@@ -1883,6 +1883,33 @@ both! {
             };
             assert_eq!(over(&records).is_some(), is_over, "{answered}");
         }
+        // A long call to an MCP server, moved there by Claude, says so in words alone.
+        let said = |text: &str, call: Value| {
+            let text = text.to_owned();
+            move |cwd: &Path| {
+                let mut record = result(cwd, call.clone());
+                record["message"]["content"][0]["content"] = json!([{"type": "text", "text": text}]);
+                record
+            }
+        };
+        let blocks = json!([{"type": "text", "text": "PRIVATE"}]);
+        for text in [
+            "PRIVATE after 120s. It was moved to the background as task sub. Reply to that message now",
+            "This call did not run. The same call is still running in the background as task sub.",
+        ] {
+            for shape in [blocks.clone(), json!("PRIVATE"), json!({"content": blocks})] {
+                let moved = said(text, shape);
+                assert_eq!(over(&|cwd| vec![call(cwd), moved(cwd), done(cwd)]), None, "{text}");
+                let ended = |cwd: &Path| vec![call(cwd), moved(cwd), done(cwd), ends(cwd), done(cwd)];
+                assert!(over(&ended).is_some(), "{text}");
+            }
+        }
+        let unread = said("It was moved to the background as task . Reply", blocks);
+        let ended = |cwd: &Path| vec![call(cwd), unread(cwd), done(cwd), ends(cwd), done(cwd)];
+        assert_eq!(over(&ended), None);
+        // A command that prints the same words moved nothing.
+        let printed = said("It was moved to the background as task sub.", json!({"stdout": "PRIVATE"}));
+        assert!(over(&|cwd| vec![call(cwd), printed(cwd), done(cwd)]).is_some());
         // Its todo list counts tasks too.
         let todo = |cwd: &Path| {
             vec![call(cwd), result(cwd, json!({"taskId": "1", "updatedFields": []})), done(cwd)]
@@ -1901,6 +1928,15 @@ both! {
             ]
         };
         assert_eq!(over(&long), None);
+        // More written than is read, by this process, and by one before it.
+        let longer = |cwd: &Path| {
+            let filler = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "x".repeat(33 * 1024 * 1024)}]);
+            let filler = claude_record(cwd, "long", "user", "", filler);
+            [vec![filler], vec![done(cwd); 9]].concat()
+        };
+        assert_eq!(over(&longer), None);
+        assert!(over_from(0, &[], &longer).is_some());
     }
 }
 
