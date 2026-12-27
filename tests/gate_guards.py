@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'tests/fixtures'))
 
+import agents_docs  # noqa: E402
 import gate_budget  # noqa: E402
 import own_time  # noqa: E402
 import sleeps  # noqa: E402
@@ -525,6 +526,20 @@ def run_cases():
         check('a check past its time limit is stopped and fails',
               timing['code'] == run.TIMED_OUT and took < 15
               and 'its time limit' in said, (timing, took, said))
+
+
+def docs_cases():
+    limit = agents_docs.TOTAL_LIMIT
+    full = {f'docs/dev/{n}.md': 8000 for n in range(limit // 8000 + 1)}
+    grown = {**full, 'docs/dev/new.md': 1}
+    refused = lambda sizes, before: [larger for _, larger in agents_docs.over(sizes, before)]
+    check('a change that makes documents over the limit larger is refused', refused(grown, full) == [True])
+    check('one that leaves them so, or makes them smaller, is not', refused(full, full) == refused(full, grown) == [False])
+    check('a file over its limit is refused to the change that grew it alone',
+          refused({'docs/dev/a.md': 13000}, {'docs/dev/a.md': 12900}) == [True]
+          and refused({'docs/dev/a.md': 12900, 'docs/dev/b.md': 9}, {'docs/dev/a.md': 12900}) == [False])
+    check('a plan is no area file', agents_docs.area('docs/dev/a.md') and not agents_docs.area('docs/dev/plans/a.md')
+          and agents_docs.area('apps/tui/AGENTS.md') and not agents_docs.area('AGENTS.md'))
 
 
 def after_cases():
@@ -1071,6 +1086,7 @@ def main():
     generated_cases()
     temporary_folder_cases()
     sleeps_cases()
+    docs_cases()
     after_cases()
     plan_cases()
     after_gate_cases()

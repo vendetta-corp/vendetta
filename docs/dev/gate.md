@@ -10,17 +10,14 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
 - `cargo clippy --all-targets` and `tests/rust-tests --gate` on the packages holding a changed
   file and their direct dependents. A fixture folder and the apps' generated wire types count for the
   packages whose code names them. Cargo.lock or the workspace manifest runs clippy over the workspace and no tests.
-- `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test less those marked slow,
-  which nightly runs.
+- `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test not marked slow (nightly).
 - Web: `bun run check:gate` (tsc against a debug build of the kit) and `bun run test:related FILES`
   (an app-rendering `*.test.tsx` only when it changed itself).
 - The kit for iOS: `ios/scripts/kit.sh check`, in the `web` job.
-- `ios/scripts/kit-test.sh`, `tests/agents_docs.py` and the light scripts at `tier = "gate"`. `run.py --check` refuses a gate
-  entry that needs an itest or release build, a fixed port, the desktop, a container or VM, isim,
-  or the e2e.
+- `ios/scripts/kit-test.sh`, `tests/agents_docs.py` and the light scripts at `tier = "gate"`.
 
-Never in the gate: the `itest` build, tests that start a worker, web e2e, website or iOS builds, Podman,
-VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke; `python3 tests/run.py --tier nightly FILE...`
+Never in the gate: tests that start a worker, website or iOS builds, and what `run.py --check`
+refuses there: an itest or release build, a fixed port, the desktop, a container or VM, isim, the e2e. They are `tier = "nightly"`, or `"deploy"` for the smoke; `python3 tests/run.py --tier nightly FILE...`
 lists those a change needs.
 
 ## On GitHub
@@ -32,8 +29,8 @@ checks ([nightly.md](nightly.md)). `plan` names what is left. Only main saves ca
 ## Budgets
 
 The gate names what is over a limit and passes; nightly fails on it: a documentation size
-(`tests/agents_docs.py`), a Rust test of 2 s or more, a light check over 20 s or its map entry's
-`budget = SECONDS`. Nightly runs a slow one again and judges its own time (`tests/fixtures/own_time.py`),
+(`tests/agents_docs.py`; the gate refuses a change that adds to it), a Rust test of 2 s or more,
+a light check over 20 s or its map entry's `budget = SECONDS`. Nightly runs a slow one again and judges its own time (`tests/fixtures/own_time.py`),
 a Rust test from 3 s: wall time less waits for a CPU or the disk; without cgroups (macOS, a container)
 wall time.
 
