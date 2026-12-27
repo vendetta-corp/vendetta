@@ -380,6 +380,7 @@ fn every_systemd_creds_call_is_the_users_own_and_never_asks_for_a_password() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "systemd-creds is Linux only")]
 fn the_key_is_sealed_by_systemd_creds_where_there_is_a_tpm_else_a_file() {
     let dir = TempDir::new().unwrap();
     let tools = TempDir::new().unwrap();
@@ -555,6 +556,7 @@ fn an_item_with_an_owner_is_invisible_to_every_call_but_its_plugin() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "systemd-creds is Linux only")]
 fn a_value_or_a_vault_over_its_cap_is_refused_and_the_first_status_names_the_key() {
     let dir = TempDir::new().unwrap();
     let tools = TempDir::new().unwrap();
@@ -660,6 +662,7 @@ fn a_call_on_behalf_of_anyone_but_a_plugin_is_refused() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "systemd-creds is Linux only")]
 fn a_seal_that_fails_while_another_start_sealed_the_key_uses_that_key_and_leaves_no_file() {
     let dir = TempDir::new().unwrap();
     let tools = TempDir::new().unwrap();
