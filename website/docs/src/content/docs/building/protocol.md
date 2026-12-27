@@ -796,7 +796,8 @@ the list without reordering it, as [Chat list](/building/app-protocol/#chat-list
 
 ## Message log
 
-Every chat kept, whatever its age, also one left by `/clear` or `/resume`. A worker answers from
+Every chat kept, whatever its age, also one left by `/clear` or `/resume`, and those of its
+[sandboxes](#a-sandboxs-transcripts), by their wrapped keys. A worker answers from
 its own log; the coordinator answers its own app, on a connection whose hello names the plugin
 `message-log`, from the copies of every computer's, whether or not one is linked. For the owner
 and the app plugin alone: any other plugin, an agent, and a call over the coordinator's link are
@@ -819,6 +820,15 @@ its record: a tool call's key, as `read_agent_tool` takes it; of a message given
 call's row, its `data` `{call, allowed, by}` (`by` `owner`, `rule` or `unknown`), never what the call was given. A
 place (`at`) is given back as it came. A kept chat is deleted with `delete_agent` and its
 conversation key, also when no agent is listed for it.
+
+### A sandbox's transcripts
+
+A sandbox keeps no log: the worker that made it copies its transcripts out over their link and keeps
+the log of them itself. `transcript_part {conversation_key, from?}`, in the sandbox and for its host's
+link alone, answers the bytes after `from`, base64: `{size, created_ms?, head, before, data}`, `data`
+256 KiB at most, `head` the transcript's first 1 KiB and `before` as much before `from`. By those the host sees one
+written anew, whose copy it ends, and begins another; rows already in the log never change by it. `size` 0:
+there is none yet.
 
 ## Command mode
 
@@ -979,6 +989,9 @@ manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and resta
 any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
 does, and after a quit its project file resumes it. One the file placed on another
 worker is not paused by a close: it is resumed, as is one its own sandbox's agent closes.
+The three refusals do not cover one placed on another worker either: `rename_agent` and
+`close_idle_agent` succeed for it from any worker, and a manager's `delete_agent` is
+refused only on the worker that runs the file.
 
 ## Workflows
 

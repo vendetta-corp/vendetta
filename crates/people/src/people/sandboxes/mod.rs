@@ -6,6 +6,7 @@
 
 pub mod attach;
 pub mod attached;
+mod chats;
 pub mod cli;
 pub mod clone;
 pub mod container;

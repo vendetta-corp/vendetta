@@ -35,7 +35,7 @@ fn with<T>(does: impl FnOnce(&mut Listed) -> T) -> T {
 
 fn key(entry: &Value) -> Option<Key> {
     let text = |name: &str| entry[name].as_str().filter(|text| !text.is_empty());
-    // A sandbox keeps no log.
+    // A sandbox's conversations are kept by another key.
     let own = entry["sandbox"].is_null() && entry["worker"].is_null();
     own.then_some((text("provider")?.into(), text("session_id")?.into()))
 }

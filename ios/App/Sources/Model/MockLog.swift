@@ -39,7 +39,7 @@ final class MockLog: @unchecked Sendable {
     private init() {
         let now = MockSocket.base, minute = 60_000.0, day = 24 * 60 * minute
         var desk = Computer(worker: Self.desk, name: "desk", epoch: "desk-1")
-        Self.chat(&desk, "c-parity", ["title": "Web client parity", "project": "vendetta", "topic": "t-running"])
+        Self.chat(&desk, "c-parity", ["title": "Web client parity", "project": "vendetta", "fleet_key": "fleet-t-running"])
         Self.message(&desk, "c-parity", now - 5 * minute, "Bring the web client level", owner: true)
         for (name, failed) in [("Bash", false), ("Bash", true), ("Read", false)] {
             Self.row(&desk, "c-parity", "tool", now - 4 * minute, ["name": .string(name), "failed": .bool(failed)])

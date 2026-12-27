@@ -5,6 +5,7 @@
 default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::discovery::tests::agents_in_another_pid_namespace_are_not_listed)) |
   (binary_id(=vendetta-agents) & test(=agents::history::tests::journals_bound_retention_and_ignore_damaged_files)) |
+  (binary_id(=vendetta-agents) & test(=agents::message_log::tests::sandboxes::a_line_of_very_many_blocks_never_keeps_the_log_from_others_for_long)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::histories::chats_nobody_opens_are_read_last_and_send_their_newest_message)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::histories::every_app_has_every_message_once_whatever_happened)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
@@ -98,6 +99,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::a_manager_waits_while_its_team_works_and_stops_once_it_is_idle)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it_again)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_agents::a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_chats::a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_declared_recreate::declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_host_agents::a_host_agent_manages_its_sandbox_member_but_never_mutes_or_speaks_for_others)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_host_calls::a_read_allowed_once_while_the_link_is_down_is_read_once_it_is_back)) |
