@@ -162,7 +162,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   what was accepted. Answering locally removes the buttons. While the agent's worker
   can't be reached, its card stays open and a press says why nothing was sent.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code or omp one in the [apps](apps.md#questions-and-approvals).
+  the terminal, or a Claude Code or omp one, plans too, in the [apps](apps.md#questions-and-approvals).
   A message sent meanwhile waits until the call it asks about is done; `/stop` drops it.
   Antigravity's permission prompt, read off its terminal, comes to every chat as a
   card with its own options, as below.

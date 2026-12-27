@@ -321,6 +321,13 @@ fn asks_to(call: &Call) -> Option<(&'static str, &'static str)> {
 /// each. Its name is empty where the dialog doesn't say which tool asks. The mark of a line break
 /// goes by its code where a text holds one.
 pub fn held(approval: &vendetta_app_wire::Approval) -> Call {
+    if approval.plan {
+        // Read in its chat alone, not in a line of one.
+        return Call {
+            name: "Plan".into(),
+            detail: None,
+        };
+    }
     let arguments = [&approval.code, &approval.path, &approval.args];
     let said: Vec<String> = arguments
         .into_iter()
@@ -350,6 +357,7 @@ pub fn says_all(approval: &vendetta_app_wire::Approval) -> bool {
     };
     let kept = |line: &str| on_one_line(line) == line.trim_start();
     !approval.partial
+        && !approval.plan
         && approval.old.is_none()
         && approval.new.is_none()
         && apart
@@ -421,6 +429,9 @@ pub fn uncapitalized(text: &str) -> String {
 /// What an approval asks for, whoever makes its call. One without an argument adds what
 /// its agent says it is for, in quotes: those are the agent's words, not the call's.
 pub fn request(approval: &vendetta_app_wire::Approval) -> Option<String> {
+    if approval.plan {
+        return Some("Wants you to approve its plan".into());
+    }
     let call = held(approval);
     let title = on_one_line(approval.title.as_deref().unwrap_or(""));
     if call.detail.is_some() || title.is_empty() {
