@@ -444,13 +444,6 @@ pub fn server_identity(server: &str) -> String {
     }
 }
 
-/// The session of process `pid`, named by the pid of the process that made it, also once that is gone.
-pub fn session(pid: u32) -> Option<u32> {
-    let pid = libc::pid_t::try_from(pid).ok()?;
-    // SAFETY: getsid only reads the kernel's process table.
-    u32::try_from(unsafe { libc::getsid(pid) }).ok()
-}
-
 /// Whether `ancestor` is `pid` or one of its parents.
 pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
     if ancestor == 0 {

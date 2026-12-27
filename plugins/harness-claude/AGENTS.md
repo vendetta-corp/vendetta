@@ -80,8 +80,8 @@ The owner's rules: change only when asked; add new ones here.
   joins a tool result, and runs through Claude's command API at turn end or reload, in order,
   one at a time (`startCommand`: what each state of it holds, refuses and tells).
 - An interrupted turn keeps held prompts out of refused tools' results; they run next. Send
-  now only while one is held and none joined. Until it ends, later calls are refused;
-  the helper ends what Claude's stop misses.
+  now only while one is held and none joined. Until that turn ends, later calls are refused
+  before they start.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the same versioned write a join races with.
 - The Mod keeps the ids it took (`taken`): one that comes again is told how it stands, never run.

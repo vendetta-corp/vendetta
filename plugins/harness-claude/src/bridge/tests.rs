@@ -81,7 +81,6 @@ fn host() -> Host {
         }),
         healthy: Some(Instant::now()),
         pending: None,
-        interrupted: Vec::new(),
         settled: None,
         hook: PathBuf::from("/unusable"),
         hook_inode: None,

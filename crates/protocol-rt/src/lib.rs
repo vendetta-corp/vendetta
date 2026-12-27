@@ -56,7 +56,7 @@ pub use watchdog::{ARENAS, Heartbeat, WORKER_ARENAS, few_arenas};
 /// Programs run within bounds: [`child::OwnedChild`] ends with this process,
 /// [`child::LastingChild`] goes on.
 pub mod child {
-    pub use crate::lasting::{LastingChild, end};
+    pub use crate::lasting::LastingChild;
     pub use vendetta_child::*;
 }
 
