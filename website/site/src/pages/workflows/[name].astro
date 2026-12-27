@@ -16,7 +16,7 @@ const declares = w.agents.length > 0 || w.schedules.length > 0;
 const agentName = (id?: string) => w.agents.find((a) => a.id === id)?.name ?? id;
 const others = workflows.filter((o) => o !== w).sort((a, b) => a.title.localeCompare(b.title));
 ---
-<Base title={`${w.title}: Vendetta workflows`} description={w.description} og="plugins">
+<Base title={`${w.title}: Vendetta workflows`} description={w.description} og="workflows">
   <div data-tone="agent">
   <section class="page-head">
     <div class="wrap">

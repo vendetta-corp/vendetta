@@ -24,6 +24,7 @@ const pages = {
   licence: ["Licence"],
   changelog: ["Changes"],
   plugins: ["Plugins| for Vendetta", think],
+  workflows: ["Workflows", agent],
   404: ["Remote control for| the agents on your computer"],
 };
 

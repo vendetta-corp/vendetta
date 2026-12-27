@@ -16,7 +16,7 @@ const lead = data.lead !== false ? data.description : undefined;
 
 {
   crumb && (
-    <p class="vt-crumb" data-group={group}>
+    <p class="vt-crumb" data-group={group} data-pagefind-ignore>
       <span>{crumb[0]}</span>
       <span aria-hidden="true">›</span>
       <span>{crumb[1]}</span>

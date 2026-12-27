@@ -213,6 +213,10 @@ mobile-starlight-toc nav::before {
   :root:has(mobile-starlight-toc) .page > .header::before {
     content: none;
   }
+  /* An iPhone paints the strip behind its clock in the bar's own colour; without one the page's text runs through it. */
+  :root[data-scrolled]:has(mobile-starlight-toc) .page > .header {
+    background: var(--glass);
+  }
   mobile-starlight-toc nav::before {
     top: calc(-1 * var(--sl-nav-height));
     left: calc(-1 * var(--sl-content-inline-start, 0px));
@@ -935,6 +939,9 @@ site-search dialog::backdrop {
   font-size: 14px;
   line-height: 1.5;
   color: var(--ink-2);
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-excerpt {
+  padding-inline: 12px;
 }
 #starlight__search mark {
   border-radius: 3px;
