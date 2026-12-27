@@ -109,6 +109,7 @@ fn user(value: &Value) -> bool {
         Value::Array(blocks) => {
             !blocks.is_empty()
                 && value["toolUseResult"]["answers"].is_null()
+                && value["toolUseResult"]["userModified"] != true
                 && blocks.iter().all(result)
         }
         _ => false,
@@ -125,7 +126,7 @@ fn tagged(text: &str) -> bool {
 }
 
 /// A tool's result without words of the user: those that deny a tool, answer a question, or go
-/// with a plan's approval are in its text.
+/// with an approval are in its text, and so is that they changed an edit first.
 fn result(block: &Value) -> bool {
     let part = |part: &Value| match part["type"].as_str() {
         Some("text") => part["text"].as_str().map(str::to_lowercase),
@@ -146,6 +147,7 @@ fn result(block: &Value) -> bool {
             .iter()
             .any(|start| text.trim_start().starts_with(start))
             || text.contains("user said")
+            || text.contains("user modified")
             || text.contains("as the user edited it")
     };
     tool_block(block) && texts.is_some_and(|texts| !texts.iter().any(by_user))
