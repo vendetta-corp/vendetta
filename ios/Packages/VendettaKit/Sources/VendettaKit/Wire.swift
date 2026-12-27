@@ -1042,12 +1042,15 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
 	/// by words. A running turn has one for each of `responses`, `""` where there is none; that is
 	/// the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
-	/// message of a final reply names the reply's one row, and an owner's message its own from before
-	/// the agent gets it. Empty on what never becomes a row, as a notice.
+	/// message of a final reply names the reply's one row. An owner's message names its own from before
+	/// the agent gets it where the harness's bridge tells the log, else once it was read. Empty on what never becomes a row, as a notice.
 	public let sources: [String]?
 	/// When each of `sources` was said, as the row will have it in `ts`: by the clock of the
 	/// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
 	public let said: [Int64]?
+	/// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
+	/// another, and what was said before that is not in it.
+	public let log_chat: String?
 	/// The code changes a running turn's tool calls make, live and in
 	/// memory only: each `key` is the one the tool line of a `responses`
 	/// entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -1071,10 +1074,10 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// A request for a secret, on the message holding its buttons.
 	public let secret: WireSecretCard?
 	/// The tool call a question or a permission dialog is about, by its key, on their message (not
-	/// in `approval`, which an older app would refuse whole). The card stands after the row with
-	/// that `source`, or last while there is none, and is always drawn while it is open. Once
-	/// closed it goes when its row says how: a question's or plan's by its `failed`, a permission
-	/// dialog's by a `decision` row with this `call`. Absent where the harness names no call.
+	/// in `approval`, which an older app would refuse whole) and on the `answered` one. The card
+	/// stands after the row with that `source`, or last while there is none, and is always drawn
+	/// while it is open. Once closed it goes with that row's `failed` or a `decision` row with this
+	/// `call`. Absent where the harness names no call.
 	public let call: String?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
@@ -1149,7 +1152,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1162,6 +1165,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.thinking = thinking
 		self.sources = sources
 		self.said = said
+		self.log_chat = log_chat
 		self.edits = edits
 		self.edits_link = edits_link
 		self.progress = progress
@@ -2598,15 +2602,18 @@ public struct WireChatLine: Codable, Equatable, Sendable {
 	/// Messages past what was read that count, in a muted chat only what sounds despite that. All
 	/// of them, live ones too: an app adds none.
 	public let unread: UInt32
-	/// Rows are read up to this place; `Topic::read` still marks what is no row.
+	/// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
 	public let read_n: UInt64
+	/// The chat in the log all this is of, its `LogChat::id`.
+	public let log_chat: String
 
-	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64) {
+	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, log_chat: String) {
 		self.topic = topic
 		self.preview = preview
 		self.active_ms = active_ms
 		self.unread = unread
 		self.read_n = read_n
+		self.log_chat = log_chat
 	}
 }
 
@@ -3523,23 +3530,18 @@ public struct WireLogChats: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireDecidedBy: String, Codable, Equatable, Sendable {
-	/// Here or in the agent's terminal.
-	case owner
-	/// A rule the owner or the harness set, with nobody asked.
-	case rule
-}
-
 /// How a permission dialog ended. What the call was given is on the call's own row alone, which
 /// `about` names. A subagent's call has no row in the chat: then `about` is absent, and the row's
 /// `name` is the tool. A dialog nobody is known to have answered has no row.
 public struct WireLogDecision: Codable, Equatable, Sendable {
-	/// The call's key: its row's `source`, and the card's `call`.
-	public let call: String
+	/// The call's key: its row's `source`, and the card's `call`. Absent where it is not known.
+	public let call: String?
 	public let allowed: Bool
-	public let by: WireDecidedBy
+	/// `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+	/// nobody asked. Of any other, say only what was decided.
+	public let by: String
 
-	public init(call: String, allowed: Bool, by: WireDecidedBy) {
+	public init(call: String?, allowed: Bool, by: String) {
 		self.call = call
 		self.allowed = allowed
 		self.by = by

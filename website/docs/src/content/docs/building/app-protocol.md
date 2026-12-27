@@ -1520,7 +1520,10 @@ once, until it asks again.
 
 The server sends none of this yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
-leaves it out, the chat is drawn from `messages` as above.
+leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
+where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
+and on a live message beside `sources` or `call`, says which `chat` it is of. A live message of another
+than the topic's now is not drawn, but an open card.
 
 - **What is said.** A row has a `source`, which never changes. A live message names in `sources` the
   rows it becomes: one for each of `responses` (`""` for none), one for a final reply or an owner's
@@ -1530,8 +1533,10 @@ leaves it out, the chat is drawn from `messages` as above.
   [key](#tool-details) as its `source`. Each part goes as its own row comes, and `n` alone orders them.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
-- **The owner's message** names its row before the agent gets it, so the two never both show. Its
-  row stands with `state` `waiting` until it is read. A slash command names none.
+- **The owner's message** names its row before the agent gets it where the harness's bridge tells the
+  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
+  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then. While a row has no `n`, the live message, if
+  held, is drawn in its place, with Cancel and Send now. A slash command names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
   that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, blobs and a
   voice note's recording. "Interrupted" is a row, the notice `interrupted`: with that row held, the
@@ -1550,19 +1555,24 @@ leaves it out, the chat is drawn from `messages` as above.
   owner's message stays where it was, marked "Not in the message log". A row that comes after all
   takes its place.
 - **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
-  the harness tells it. It stands after that call's row, or last while there is none, as for a
-  subagent's, and always shows while open. Closed, it goes once the row has `failed` (a question, a
-  plan) or a `decision` row has that `call`; until then it stays.
+  the harness tells it; so has the message with what was `answered`. It stands after that call's row,
+  or last while there is none, as for a subagent's, and always shows while open. Closed, it goes once
+  the call's row has `failed`, whatever it says, or a `decision` row has that `call`: the first covers
+  an answer nobody here knows of. With no row of the call held, a closed one does not show while there
+  are older rows to load, and else goes as a piece whose row never comes.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
-  `{call, allowed, by}`, `by` `owner` or `rule`. What the call was given is on its own row.
+  `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
+  on its own row.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.
-- **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n}`,
-  whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
+- **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n,
+  log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
   words and open cards come live for every chat, and show in place of `preview`.
-- **Reading.** `read` takes `n`, the place of the newest row read, beside `upto`, the newest live
-  message that is no row. The `read` event has both.
+- **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
+  newest live message that is no row. The `read` event has all three. An `n` of another `log_chat` than
+  the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
+  that was read is not unread again as a row, nor a row's live message.
 - **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
   also where no app chat has the conversation.
 

@@ -599,8 +599,8 @@ export interface Message {
 	 * The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
 	 * by words. A running turn has one for each of `responses`, `""` where there is none; that is
 	 * the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
-	 * message of a final reply names the reply's one row, and an owner's message its own from before
-	 * the agent gets it. Empty on what never becomes a row, as a notice.
+	 * message of a final reply names the reply's one row. An owner's message names its own from before
+	 * the agent gets it where the harness's bridge tells the log, else once it was read. Empty on what never becomes a row, as a notice.
 	 */
 	sources?: string[];
 	/**
@@ -608,6 +608,11 @@ export interface Message {
 	 * computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
 	 */
 	said?: number[];
+	/**
+	 * The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
+	 * another, and what was said before that is not in it.
+	 */
+	log_chat?: string;
 	/**
 	 * The code changes a running turn's tool calls make, live and in
 	 * memory only: each `key` is the one the tool line of a `responses`
@@ -636,10 +641,10 @@ export interface Message {
 	secret?: SecretCard;
 	/**
 	 * The tool call a question or a permission dialog is about, by its key, on their message (not
-	 * in `approval`, which an older app would refuse whole). The card stands after the row with
-	 * that `source`, or last while there is none, and is always drawn while it is open. Once
-	 * closed it goes when its row says how: a question's or plan's by its `failed`, a permission
-	 * dialog's by a `decision` row with this `call`. Absent where the harness names no call.
+	 * in `approval`, which an older app would refuse whole) and on the `answered` one. The card
+	 * stands after the row with that `source`, or last while there is none, and is always drawn
+	 * while it is open. Once closed it goes with that row's `failed` or a `decision` row with this
+	 * `call`. Absent where the harness names no call.
 	 */
 	call?: string;
 	/** The agent waits for a typed reply to this message. */
@@ -1699,8 +1704,10 @@ export interface ChatLine {
 	 * of them, live ones too: an app adds none.
 	 */
 	unread: number;
-	/** Rows are read up to this place; `Topic::read` still marks what is no row. */
+	/** Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row. */
 	read_n: number;
+	/** The chat in the log all this is of, its `LogChat::id`. */
+	log_chat: string;
 }
 
 /** Whether the coordinator hears a worker, as its registry says. */
@@ -2331,18 +2338,20 @@ export interface LogChats {
 	more?: boolean;
 }
 
-export type DecidedBy = "owner" | "rule";
-
 /**
  * How a permission dialog ended. What the call was given is on the call's own row alone, which
  * `about` names. A subagent's call has no row in the chat: then `about` is absent, and the row's
  * `name` is the tool. A dialog nobody is known to have answered has no row.
  */
 export interface LogDecision {
-	/** The call's key: its row's `source`, and the card's `call`. */
-	call: string;
+	/** The call's key: its row's `source`, and the card's `call`. Absent where it is not known. */
+	call?: string;
 	allowed: boolean;
-	by: DecidedBy;
+	/**
+	 * `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+	 * nobody asked. Of any other, say only what was decided.
+	 */
+	by: string;
 }
 
 /** A stored picture or file, read with `file`. */

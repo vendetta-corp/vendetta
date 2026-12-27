@@ -240,6 +240,8 @@ pub struct ReadRequest {
     pub upto: Option<String>,
     #[serde(default)]
     pub n: Option<Rev>,
+    #[serde(default)]
+    pub log_chat: Option<String>,
     /// Up to 2000 chats.
     #[serde(default)]
     pub reads: Option<Vec<ReadMark>>,
@@ -257,6 +259,10 @@ pub struct ReadMark {
     /// newest live message that is no row.
     #[serde(default)]
     pub n: Option<Rev>,
+    /// The chat in the log `n` is a place of, its `LogChat::id`: a chat can get another. Without
+    /// it, or of another than the chat has now, `n` moves nothing.
+    #[serde(default)]
+    pub log_chat: Option<String>,
 }
 
 // Blobs and media.

@@ -162,7 +162,13 @@ pub(super) fn progress_delta(
         .responses
         .iter()
         .zip(&after.responses)
-        .take_while(|(old, new)| old == new)
+        .enumerate()
+        // A response's row can be known only later: that alone changes it too.
+        .take_while(|(at, (old, new))| {
+            old == new
+                && before.sources.get(*at) == after.sources.get(*at)
+                && before.said.get(*at) == after.said.get(*at)
+        })
         .count();
     if from == 0 && !before.responses.is_empty() {
         return None;

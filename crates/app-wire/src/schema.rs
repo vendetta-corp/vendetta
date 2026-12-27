@@ -45,7 +45,7 @@ wire_types! {
     CreatedAgent, RetriedStart, StartPhase, Start, LaunchOptions, OverviewAgent, OverviewMessage,
     OverviewTask, ProjectColors, ProjectColor, TodoProgress,
     LogPlace, LogEpoch, LogComputer, LogComputers, LogChat, LogChats, LogRow, LogDecision,
-    DecidedBy, ChatInLog, ChatLine, LogFile, LogPage, LogChanges, LogFilePart,
+    ChatInLog, ChatLine, LogFile, LogPage, LogChanges, LogFilePart,
 }
 
 /// A frame by its `type`, and the wire type it is read or written as.

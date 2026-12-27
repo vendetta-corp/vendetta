@@ -142,20 +142,13 @@ pub struct LogRow {
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LogDecision {
-    /// The call's key: its row's `source`, and the card's `call`.
-    pub call: String,
+    /// The call's key: its row's `source`, and the card's `call`. Absent where it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     pub allowed: bool,
-    pub by: DecidedBy,
-}
-
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DecidedBy {
-    /// Here or in the agent's terminal.
-    Owner,
-    /// A rule the owner or the harness set, with nobody asked.
-    Rule,
+    /// `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+    /// nobody asked. Of any other, say only what was decided.
+    pub by: String,
 }
 
 /// A chat's place in the log.
@@ -183,8 +176,10 @@ pub struct ChatLine {
     /// Messages past what was read that count, in a muted chat only what sounds despite that. All
     /// of them, live ones too: an app adds none.
     pub unread: u32,
-    /// Rows are read up to this place; `Topic::read` still marks what is no row.
+    /// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
     pub read_n: Rev,
+    /// The chat in the log all this is of, its `LogChat::id`.
+    pub log_chat: String,
 }
 
 /// A stored picture or file, read with `file`.
@@ -267,5 +262,15 @@ mod tests {
         let named = serde_json::to_value(&message).unwrap();
         assert_eq!(named["sources"], json!(["a/0", ""]));
         assert_eq!(named["call"], "k0123456789ab");
+    }
+
+    /// One word an app doesn't know must not cost it the page.
+    #[test]
+    fn a_page_with_an_unknown_decision_is_read() {
+        let row = serde_json::json!({"chat": "c", "key": 1, "n": 1, "rev": 1, "kind": "decision",
+            "ts": 5, "decision": {"allowed": true, "by": "person"}});
+        let row: LogRow = serde_json::from_value(row).unwrap();
+        let decision = row.decision.unwrap();
+        assert_eq!((decision.call, decision.by.as_str()), (None, "person"));
     }
 }
