@@ -1331,9 +1331,9 @@ export interface Topic {
 	 */
 	permission_mode?: string;
 	/**
-	 * When the model or effort its agent's next prompt runs with last changed:
-	 * a client that shows them reads `info` again when this moves; live state,
-	 * never history.
+	 * When the model or effort its agent's next prompt runs with last changed, or
+	 * its context was compacted: a client that shows them reads `info` again when
+	 * this moves; live state, never history.
 	 */
 	choice_ms?: number;
 	/**
