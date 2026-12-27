@@ -395,7 +395,11 @@ fn a_deletion_that_fails_there_waits_for_no_other_link() {
         let (asked, alerts) = (asked.clone(), alerts.clone());
         Arc::new(move |method, params| match method {
             "delete_agent" if asked.fetch_add(1, Ordering::SeqCst) == 0 => {
-                std::thread::sleep(Duration::from_millis(1500));
+                // Until it was asked again.
+                wait(
+                    || "the second call".into(),
+                    || (asked.load(Ordering::SeqCst) > 1).then_some(()),
+                );
                 Ok(json!({}))
             }
             "delete_agent" => bail!("no-words-of-this-error"),
