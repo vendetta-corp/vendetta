@@ -4,6 +4,7 @@
 //! to where a chat was read is what `reads.rs` keeps, whichever way the chat is drawn.
 
 use super::*;
+use crate::media_store::{FilesOf, Noted};
 use vendetta_kit::models::{AgentState, Message};
 
 /// How much later than it was said a message lands here.
@@ -456,6 +457,24 @@ impl State {
         if let Some(topic) = topic {
             self.line_moved(topic);
         }
+    }
+
+    /// The kept chat that has the row of a message whose files were just noted, and when that was
+    /// said.
+    pub(crate) fn row_of_noted(&self, noted: &Noted) -> Option<(wire::ChatInLog, i64)> {
+        let messages = self.messages.get(&Some(noted.topic.clone()))?;
+        let mut messages = messages.iter().rev();
+        let message = messages.find(|message| match &noted.of {
+            FilesOf::Reply(anchor) => message.anchor.as_ref() == Some(anchor),
+            FilesOf::Sent(source) => message.sources.contains(source),
+        })?;
+        let said_ms = message
+            .said
+            .iter()
+            .max()
+            .copied()
+            .filter(|said| *said > 0)?;
+        Some((self.kept_of(&noted.topic)?.log.clone(), said_ms))
     }
 
     /// The kept chat of the conversation a link's `hash` names.

@@ -194,7 +194,27 @@ impl Drop for Staged {
 pub(crate) struct Store {
     directory: PathBuf,
     index: Index,
+    /// The messages whose files were noted last, oldest first, each by its count.
+    noted: VecDeque<(u64, Noted)>,
 }
+
+/// A message whose files are known since: its row of the message log may have gone out without them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Noted {
+    pub topic: String,
+    pub of: FilesOf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FilesOf {
+    /// The final reply of this anchor.
+    Reply(String),
+    /// The owner's message that became the row of this request.
+    Sent(String),
+}
+
+/// How many messages with files just noted are remembered.
+const MAX_NOTED: usize = 32;
 
 fn topic_key(topic: Option<&str>) -> String {
     topic.unwrap_or_default().to_owned()
@@ -256,7 +276,11 @@ impl Store {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
             .unwrap_or_default();
-        let mut store = Self { directory, index };
+        let mut store = Self {
+            directory,
+            index,
+            noted: VecDeque::new(),
+        };
         store.sweep();
         Ok(store)
     }
@@ -991,7 +1015,9 @@ impl Store {
                 index.sent.pop_front();
             }
             Ok(())
-        })
+        })?;
+        self.note(topic, FilesOf::Sent(source.to_owned()));
+        Ok(())
     }
 
     /// What the owner's message carried that became the row `source`: a removed copy has `size: 0`.
@@ -1197,7 +1223,30 @@ impl Store {
                 index.exports.pop_front();
             }
             Ok(())
-        })
+        })?;
+        self.note(topic, FilesOf::Reply(anchor.to_owned()));
+        Ok(())
+    }
+
+    fn note(&mut self, topic: Option<&str>, of: FilesOf) {
+        let Some(topic) = topic else {
+            return;
+        };
+        let count = self.noted.back().map_or(0, |(count, _)| *count) + 1;
+        let noted = Noted {
+            topic: topic.to_owned(),
+            of,
+        };
+        self.noted.retain(|(_, known)| *known != noted);
+        self.noted.push_back((count, noted));
+        if self.noted.len() > MAX_NOTED {
+            self.noted.pop_front();
+        }
+    }
+
+    /// The messages whose files were noted last, each by a count that only grows.
+    pub(crate) fn noted(&self) -> Vec<(u64, Noted)> {
+        self.noted.iter().cloned().collect()
     }
 
     /// What to list of a kept copy, also once it is gone.
