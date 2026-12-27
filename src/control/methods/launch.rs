@@ -440,6 +440,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();
+    ensure!(
+        args.placement == Placement::Terminal
+            || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
+        "Invalid project label"
+    );
     // The first message is on the disk before anything starts, under its conversation's id: the
     // chat's, or one of its own when the call itself sends it.
     let has_first = args.prompt.is_some() || !images.is_empty();
@@ -457,11 +462,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
     }
     if args.check_only {
-        ensure!(
-            args.placement == Placement::Terminal
-                || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
-            "Invalid project label"
-        );
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
             conversation_key: saved
@@ -499,10 +499,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             }),
         )))?);
     }
-    ensure!(
-        !args.project.is_empty() && !args.project.chars().any(char::is_control),
-        "Invalid project label"
-    );
     // A harness that takes the owner's workflows at launch starts with
     // them, as the agent it will be: a manager, a member, or neither.
     use vendetta_protocol::rpc::workflows::Role;
