@@ -930,7 +930,7 @@ mod tests {
                 let noted = came_of(&control, &given, Err(error()), (sending.went(), tries > 1));
                 assert!(noted.is_none(), "{request}");
                 let now = inbox::find(request).unwrap().unwrap();
-                let told = stands(&control, "agent", &now);
+                let told = super::stands(&control, "agent", &now);
                 assert!(told.submitted && !told.rejected, "{request}");
                 assert_eq!(told.delivery, Some(Delivery::Waiting), "{request}");
                 assert!(told.reason.is_none(), "{request}");
