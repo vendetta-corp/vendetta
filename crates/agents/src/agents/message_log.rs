@@ -11,6 +11,8 @@ mod check;
 mod copier;
 mod files;
 mod given;
+pub mod inbox;
+mod listed;
 mod part;
 pub mod reading;
 #[cfg(test)]
@@ -57,12 +59,13 @@ const UNLISTED: u32 = 3;
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
-pub use given::{Sending, give_up};
+pub use given::{Sending, Went, give_up};
 
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
 
 pub use copier::{changed, linked};
+pub use listed::{listed, mark};
 pub use used::told_since;
 
 pub(crate) fn directory() -> PathBuf {
@@ -130,6 +133,12 @@ vendetta_instance::instance_local! {
     static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
 }
 
+fn publish(event: &vendetta_protocol::Event) {
+    if let Some(publish) = PUBLISH.get() {
+        publish(event);
+    }
+}
+
 /// Tells the worker's clients through its events when the log has something new.
 pub fn publish_with(publisher: Publisher) {
     let _ = PUBLISH.set(publisher);
@@ -147,11 +156,18 @@ pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     Ok(kept)
 }
 
-/// Rests, or until a deletion is noted or a message given; with nothing left to do, also until
+/// Rests, or until a deletion is noted, a message given or an agent listed with another name; with nothing left to do, also until
 /// something is said. The rest after work is not cut by that: it is what bounds the work.
 fn rest(time: Duration, idle: bool) {
     let rests = |noted: &mut Noted| !noted.given && !(idle && !noted.said.is_empty());
     drop(NOTED.1.wait_timeout_while(noted(), time, rests));
+}
+
+/// Says that [`start`] follows, before anyone can ask for what the log holds.
+pub fn begin() {
+    if vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none() {
+        inbox::expected();
+    }
 }
 
 /// Keeps the log on a thread of its own, which has no heartbeat: deleting a big chat takes as long
@@ -169,10 +185,9 @@ pub fn start() -> std::io::Result<()> {
             unsafe {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
-            std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
-            if let Err(error) = history::void_earlier_receipts() {
-                eprintln!("Which deleted conversations ran again can't be told: {error:#}");
-            }
+            // Messages are taken at once; only the transcripts wait.
+            let first = Instant::now() + vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST);
+            let mut earlier = true;
             let mut told = String::new();
             while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
@@ -180,16 +195,31 @@ pub fn start() -> std::io::Result<()> {
                     Ok(keeper) => keeper,
                     Err(error) => {
                         tell_once(&mut told, &error);
-                        std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
+                        inbox::closed(&error);
+                        std::thread::sleep(again(&error));
                         continue;
                     }
                 };
                 given::open(true);
+                inbox::opened(&keeper.log);
                 let error = loop {
                     if vendetta_instance::ended() {
                         return;
                     }
-                    match keeper.step() {
+                    let wait = first.saturating_duration_since(Instant::now());
+                    // Before the first deletion is carried out.
+                    if wait.is_zero()
+                        && std::mem::take(&mut earlier)
+                        && let Err(error) = history::void_earlier_receipts()
+                    {
+                        eprintln!("Which deleted conversations ran again can't be told: {error:#}");
+                    }
+                    let done = if wait.is_zero() {
+                        keeper.step()
+                    } else {
+                        keeper.take_given().map(|()| wait)
+                    };
+                    match done {
                         Ok(time) => rest(time, keeper.idle),
                         Err(error) => break error,
                     }
@@ -198,10 +228,19 @@ pub fn start() -> std::io::Result<()> {
                 tell_once(&mut told, &error);
                 // Opened again, it is as its last whole write left it.
                 drop(keeper);
-                std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
+                inbox::closed(&error);
+                std::thread::sleep(again(&error));
             }
         })
         .map(drop)
+}
+
+/// How long after `error` the log is opened again: soon where another worker is ending.
+fn again(error: &Error) -> Duration {
+    match error {
+        Error::InUse => Duration::from_millis(250),
+        _ => vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN),
+    }
 }
 
 /// The room the log leaves; a test's worker sets none aside.
@@ -291,7 +330,7 @@ struct Again {
 }
 
 struct Keeper {
-    /// Its copier reads it too, a batch at a time.
+    /// Its copier reads it too, a batch at a time, and the [`inbox`] writes to it.
     log: Arc<Mutex<Log>>,
     /// The newest change the copier was told of.
     told: i64,
@@ -368,6 +407,8 @@ impl Keeper {
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
         };
+        let chats = keeper.chats.iter();
+        listed::opened(chats.map(|(key, chat)| (key.clone(), chat.id.clone())));
         keeper.find_given()?;
         Ok(keeper)
     }
@@ -382,11 +423,9 @@ impl Keeper {
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
             copier::changed(!self.reading);
-            if let Some(publish) = PUBLISH.get() {
-                publish(&vendetta_protocol::Event::ChatLog {
-                    worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
-                });
-            }
+            publish(&vendetta_protocol::Event::ChatLog {
+                worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
+            });
         }
         Ok(rest)
     }
@@ -396,6 +435,7 @@ impl Keeper {
         self.idle = false;
         self.delete_noted()?;
         self.take_given()?;
+        self.take_listed(now)?;
         self.look_at_said(now);
         if now >= self.next_list {
             self.list(now)?;
@@ -516,12 +556,37 @@ impl Keeper {
         if whole {
             self.delete_missed()?;
         }
+        // A title may come after the last line, and a transcript that stays the same is not read.
+        let known: Vec<Key> = self.chats.keys().cloned().collect();
+        known.iter().try_for_each(|key| self.describe(key))?;
         self.look(|_, _| true);
         // Beside a transcript other files grow, as its subagents' do; and what one wrote last
         // before it ended waited for this listing.
         let changed = (self.targets.iter())
             .filter(|(key, target)| whole || target.live || ended.contains(*key));
         files::look(changed.filter_map(|(key, target)| self.files_of(key, target)));
+        Ok(())
+    }
+
+    /// Takes the names of agents the worker listed since; one not known here is listed at once.
+    fn take_listed(&mut self, now: Instant) -> Result<(), Error> {
+        for key in listed::take_changed() {
+            if self.targets.contains_key(&key) {
+                self.describe(&key)?;
+            } else if !self.without.contains(&key.0) {
+                self.next_list = now;
+            }
+        }
+        Ok(())
+    }
+
+    /// Has the log's chat of a conversation, if any, say its project and title as they are now.
+    fn describe(&mut self, key: &Key) -> Result<(), Error> {
+        if self.chats.contains_key(key)
+            && let Some(target) = self.targets.get(key).cloned()
+        {
+            self.chat(key, &target, None)?;
+        }
         Ok(())
     }
 
@@ -739,37 +804,38 @@ impl Keeper {
 
     /// The conversation's chat in the log, made when it has none.
     fn chat(&mut self, key: &Key, target: &Target, path: Option<&Path>) -> Result<String, Error> {
+        // One made for a message to it while this thread did something else.
+        if !self.chats.contains_key(key) {
+            let made = self.log().chat_of(&key.0, &key.1)?;
+            if let Some(chat) = made {
+                listed::kept(key, Some(&chat.id));
+                self.chats.insert(key.clone(), chat);
+            }
+        }
         let known = self.chats.get(key);
         let mut chat = match known {
             Some(chat) => chat.clone(),
-            None => Chat {
-                id: vendetta_protocol_rt::process::uuid()
-                    .map_err(|error| std::io::Error::other(error.to_string()))?,
-                home: vendetta_protocol_rt::programs::host_name(),
-                term: 1,
-                harness: key.0.clone(),
-                conversation: Some(key.1.clone()),
-                project: None,
-                title: None,
-                created_ms: path
-                    .and_then(|path| super::created::transcript_created(&path.to_string_lossy()))
-                    .unwrap_or(target.updated_ms),
-                read_n: 0,
-                muted: false,
-                moved_from: None,
-            },
+            None => {
+                let created = path
+                    .and_then(|path| super::created::transcript_created(&path.to_string_lossy()));
+                inbox::chat_for(key, created.unwrap_or(target.updated_ms))?
+            }
         };
-        for (field, now) in [
-            (&mut chat.project, &target.project),
-            (&mut chat.title, &target.title),
+        let listed = listed::named(key).unwrap_or_default();
+        for (field, listed, recorded) in [
+            (&mut chat.project, listed.project, &target.project),
+            (&mut chat.title, listed.title, &target.title),
         ] {
+            let now = Some(listed).filter(|name| !name.is_empty());
+            let now = now.unwrap_or_else(|| recorded.clone());
             if !now.is_empty() {
-                *field = Some(now.clone());
+                *field = Some(now);
             }
         }
         if known != Some(&chat) {
             copier::lock(&self.log).put_chat(&chat)?;
             self.chats.insert(key.clone(), chat.clone());
+            listed::kept(key, Some(&chat.id));
         }
         Ok(chat.id)
     }
@@ -811,8 +877,10 @@ impl Keeper {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        let notes: Vec<_> = notes.collect::<Result<_, _>>()?;
+        // What was given before its chat was deleted goes with it.
+        self.take_given()?;
         for note in notes {
-            let note = note?;
             // Not one still being written.
             if note.file_name().to_string_lossy().contains('.') {
                 continue;
@@ -855,6 +923,7 @@ impl Keeper {
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);
+        listed::kept(key, None);
         Ok(())
     }
 

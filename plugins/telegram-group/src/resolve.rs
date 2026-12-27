@@ -443,6 +443,7 @@ mod tests {
     ) -> HistoryListing {
         HistoryListing {
             early_keys: Vec::new(),
+            log_chat: None,
             process_key_spent: false,
             entry: history::Entry {
                 boot: "b".into(),

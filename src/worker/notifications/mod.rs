@@ -200,6 +200,7 @@ pub(crate) fn run(
         .next()
         .is_some();
     crate::control::server::begin_listing();
+    vendetta_agents::agents::message_log::begin();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
@@ -300,6 +301,11 @@ pub(crate) fn run(
     )?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
     vendetta_agents::agents::restarts::start(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
+    // Messages saved before they are given.
+    crate::control::methods::start_inbox(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;

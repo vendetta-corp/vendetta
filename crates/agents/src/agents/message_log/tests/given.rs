@@ -1,10 +1,11 @@
 //! Tests for messages given to an agent: which row each is, and what becomes of one with none.
 
 use super::*;
-use crate::agents::message_log::{Sending, give_up, given};
+use crate::agents::message_log::{Sending, give_up, given, inbox};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
+use vendetta_protocol::InputBlockReason;
 
 vendetta_instance::instance_local! {
     /// What the bridge says when it is asked; none while it does not answer.
@@ -50,6 +51,7 @@ impl Desk {
         let mut keeper = self.keeper();
         keeper.asks = told;
         given::open(true);
+        inbox::opened(&keeper.log);
         keeper
     }
 
@@ -76,8 +78,7 @@ fn give_in(
     (agent, start): &(Agent, String),
     text: &str,
 ) -> String {
-    // Nobody writes it while this waits: it goes all the same.
-    let id = send.give(agent, start, text).unwrap();
+    let id = send.give(agent, start, text).unwrap().unwrap();
     keeper.take_given().unwrap();
     id
 }
@@ -284,7 +285,12 @@ fn a_message_tried_again_and_again_is_one_row() {
         id
     };
     let mut tries: Vec<String> = Vec::new();
-    for _ in 0..20 {
+    for turn in 0..20 {
+        if turn == 10 {
+            // The worker after this one goes on where it was.
+            drop(keeper);
+            keeper = desk.giving();
+        }
         tries.push(refuse(&mut keeper));
         keeper.take_given().unwrap();
         let all = messages(&keeper);
@@ -315,6 +321,89 @@ fn a_message_tried_again_and_again_is_one_row() {
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!(all[1], read("row", 0, all[1].1.as_ref().unwrap()));
     assert!(keeper.given.is_empty());
+}
+
+/// The next try goes before the log hears that the last one waits.
+#[test]
+fn a_late_word_of_the_last_try_leaves_the_new_one_given() {
+    let desk = Desk::new("log-given-late");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let mut first = Sending::of(Some("held-1".into()));
+    first.give(&agent, &start, "words").unwrap().unwrap();
+    first.refused();
+    first.waits();
+    let mut next = Sending::of(Some("held-1".into()));
+    next.give(&agent, &start, "words").unwrap().unwrap();
+    drop(first);
+    keeper.take_given().unwrap();
+    assert_eq!(messages(&keeper).len(), 1);
+    assert_eq!(messages(&keeper)[0].2, State::Given);
+}
+
+/// A worker that just started: a photo or first message waits for the log to open.
+#[test]
+fn a_message_past_the_inbox_waits_for_the_log_to_open() {
+    let desk = Desk::new("log-given-early");
+    let _entered = desk.instance.enter();
+    let agent = agent(true);
+    // Where no log is kept, nothing waits for one.
+    let mut send = Sending::of(Some("early".into()));
+    assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
+    inbox::expected();
+    let mut keeper = None;
+    let given = std::thread::scope(|scope| {
+        let given =
+            vendetta_instance::scoped(scope, || send.give(&agent.0, &agent.1, "words").unwrap());
+        // Opened after it is asked for, or before: it is noted either way.
+        keeper = Some(desk.giving());
+        given.join().unwrap()
+    });
+    let keeper = keeper.as_mut().unwrap();
+    keeper.take_given().unwrap();
+    assert_eq!(messages(keeper).len(), 1);
+    assert!(given.is_some());
+}
+
+/// Its folder can't be opened, as with wrong permissions or a failing disk: that it can't be told
+/// what the log holds ends, however often it is tried, and nothing waits for it any more.
+#[test]
+fn a_log_that_never_opens_is_waited_for_only_so_long() {
+    let desk = Desk::new("log-given-never");
+    let _entered = desk.instance.enter();
+    let agent = agent(true);
+    let limit = Duration::from_millis(300);
+    let limits = [("GIVEN_UP", limit), ("OPEN", Duration::from_secs(60))];
+    for (name, limit) in limits {
+        let name = format!("VENDETTA_TEST_MESSAGE_LOG_{name}_MS");
+        desk.instance.set_var(&name, limit.as_millis().to_string());
+    }
+    fs::create_dir_all(directory().parent().unwrap()).unwrap();
+    fs::write(directory(), "no folder").unwrap();
+    let room = Room {
+        accept: 0,
+        delete: 0,
+    };
+    inbox::expected();
+    let started = Instant::now();
+    assert!(inbox::hidden());
+    while inbox::hidden() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        inbox::closed(&Log::open(&directory(), room).err().unwrap());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= limit);
+    // It would wait a minute for a log that may still open.
+    let mut send = Sending::of(Some("photo".into()));
+    assert!(send.give(&agent.0, &agent.1, "words").unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    // Open after all, it is as any other, also when it closes again.
+    fs::remove_file(directory()).unwrap();
+    drop(desk.giving());
+    assert!(inbox::hidden());
+    inbox::closed(&Error::InUse);
+    assert!(inbox::hidden());
 }
 
 /// A new agent's first message is tried once; one the harness may have got is not refused by that.
@@ -442,9 +531,9 @@ fn no_log_takes_no_message_and_a_command_is_none() {
     let desk = Desk::new("log-given-none");
     let _entered = desk.instance.enter();
     let (agent, start) = agent(true);
-    let give = |text| Sending::default().give(&agent, &start, text);
+    let give = |text| Sending::default().give(&agent, &start, text).unwrap();
     assert_eq!(give("words"), None);
-    given::open(true);
+    let _keeper = desk.giving();
     assert_eq!(give("/compact"), None);
 }
 
@@ -497,4 +586,379 @@ fn a_message_given_for_somebody_else_names_them_and_the_owner_s_nobody() {
         .map(|row| row.sender.as_deref())
         .collect();
     assert_eq!(senders, [None, Some("schedule")]);
+}
+
+#[test]
+fn a_message_given_twice_in_one_send_counts_as_its_last_try() {
+    let desk = Desk::new("log-given-last-try");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (mut agent, start) = agent(true);
+    let mut send = Sending::default();
+    let first = send.give(&agent, &start, "words").unwrap().unwrap();
+    keeper.take_given().unwrap();
+    send.refused();
+    let second = send.give(&agent, &start, "words").unwrap().unwrap();
+    // On the disk before it goes, whatever this thread does meanwhile.
+    let row = keeper.log().sent(&first).unwrap().unwrap();
+    assert_eq!(given::attempt_of(row.data.as_deref()), Some(second.clone()));
+    // Said of the first try only, as this thread has yet to hear of the second.
+    tell(&[], &[&first]);
+    send.refused();
+    let session = std::mem::take(&mut agent.session_id);
+    assert_eq!(send.give(&agent, &start, "words").unwrap(), None);
+    agent.session_id = session;
+    drop(send);
+    keeper.ask(&key()).unwrap();
+    assert_eq!(messages(&keeper), [(None, Some(first), State::Given)]);
+}
+
+fn kept(command: bool) -> inbox::Kept {
+    inbox::Kept {
+        origin: crate::agents::prompts::Origin::owner(),
+        owners: true,
+        command,
+        schedule: None,
+        naming: None,
+        to: None,
+    }
+}
+
+fn state(request: &str) -> (State, Option<String>) {
+    let message = inbox::find(request).unwrap().unwrap();
+    (message.state, message.why)
+}
+
+#[test]
+fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
+    let desk = Desk::new("log-inbox");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let taken = inbox::accept(&agent, "device-1", "words", &kept(false)).unwrap();
+    assert_eq!(taken.state, State::Waiting);
+    assert!(taken.conversation_key().ends_with(SESSION));
+    // The same again is the same, whatever it says.
+    let again = inbox::accept(&agent, "device-1", "other", &kept(false)).unwrap();
+    assert_eq!((again.key, &*again.text), (taken.key, "words"));
+    assert!(taken.wait(InputBlockReason::Busy).unwrap());
+    assert_eq!(state("device-1"), (State::Waiting, Some("busy".into())));
+    let edited = inbox::edit("device-1", "better words").unwrap().unwrap();
+    // Refused by the harness, it waits again and goes under another id.
+    let mut send = Sending::kept(edited, false);
+    let first = send.give(&agent, &start, "").unwrap().unwrap();
+    send.refused();
+    drop(send);
+    let given = inbox::find("device-1").unwrap().unwrap();
+    assert!(given.its_process_runs());
+    assert!(given.wait(InputBlockReason::Stopped).unwrap());
+    keeper.take_given().unwrap();
+    assert!(keeper.given.is_empty());
+    let mut send = Sending::kept(inbox::find("device-1").unwrap().unwrap(), false);
+    let second = send.give(&agent, &start, "").unwrap().unwrap();
+    assert_ne!(first, second);
+    drop(send);
+    assert!(inbox::edit("device-1", "too late").unwrap().is_none());
+    // Asked once more, as after a crash, it goes under the id it had.
+    let mut send = Sending::kept(inbox::find("device-1").unwrap().unwrap(), true);
+    assert_eq!(send.give(&agent, &start, "").unwrap(), Some(second.clone()));
+    drop(send);
+    // What was read before is no word on what is now.
+    assert!(!given.settle(State::Refused, None).unwrap());
+    // The next worker knows where it was.
+    drop(keeper);
+    let mut keeper = desk.giving();
+    let open: Vec<String> = inbox::unsettled()
+        .unwrap()
+        .into_iter()
+        .map(|message| message.request)
+        .collect();
+    assert_eq!(open, ["device-1"]);
+    tell(&[(&given::message_of(&second), "row", 0)], &[]);
+    desk.write(&[desk.prompt("row", "better words", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper), [read("row", 0, "device-1")]);
+    assert_eq!(state("device-1").0, State::Read);
+    assert!(inbox::unsettled().unwrap().is_empty());
+}
+
+#[test]
+fn a_saved_message_names_its_sender_while_it_waits_and_once_it_was_read_after_a_restart() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-inbox-sender");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let by = |origin: Origin| inbox::Kept {
+        origin,
+        ..kept(false)
+    };
+    let tester = Origin::of(OriginKind::Agent, Some("Tester".into()));
+    inbox::accept(&agent, "theirs", "their words", &by(tester)).unwrap();
+    inbox::accept(&agent, "own", "own words", &by(Origin::owner())).unwrap();
+    let named = |keeper: &Keeper| {
+        ["theirs", "own"].map(|request| {
+            let row = keeper.log().sent(request).unwrap().unwrap();
+            let data: Value = serde_json::from_str(row.data.as_deref().unwrap()).unwrap();
+            let name = data["origin"]["name"].as_str().map(str::to_owned);
+            (row.sender, name)
+        })
+    };
+    let expected = [
+        (Some("agent".to_owned()), Some("Tester".to_owned())),
+        (None, None),
+    ];
+    assert_eq!(named(&keeper), expected);
+    drop(keeper);
+    let mut keeper = desk.giving();
+    assert_eq!(named(&keeper), expected);
+    let mut ids = Vec::new();
+    for request in ["theirs", "own"] {
+        let message = inbox::find(request).unwrap().unwrap();
+        let mut send = Sending::kept(message, false);
+        ids.push(send.give(&agent, &start, "").unwrap().unwrap());
+    }
+    // Restarted once more, with both on their way: what the worker remembered of them is gone.
+    drop(keeper);
+    keeper = desk.giving();
+    tell(&[(&ids[0], "row1", 0), (&ids[1], "row2", 0)], &[]);
+    desk.write(&[
+        desk.prompt("row1", "their words", true),
+        desk.prompt("row2", "own words", true),
+    ]);
+    desk.read(&mut keeper);
+    assert_eq!(state("theirs").0, State::Read);
+    assert_eq!(state("own").0, State::Read);
+    assert_eq!(named(&keeper), expected);
+}
+
+/// A worker from before the inbox marks what waits as given when it starts, and gives none of it. One
+/// sent to it again under its request it gives in a row of its own.
+#[test]
+fn what_an_older_worker_only_marked_as_given_still_waits() {
+    let desk = Desk::new("log-given-older");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let requests = ["first", "behind", "went", "refused"];
+    let taken = requests.map(|request| {
+        let taken = inbox::accept(&agent, request, request, &kept(false)).unwrap();
+        keeper.log().give(&taken.chat, taken.key, None).unwrap();
+        taken
+    });
+    for (request, state) in [("went", State::Given), ("refused", State::Refused)] {
+        let own = vendetta_message_log::Message {
+            request: vendetta_protocol::given_source(request),
+            why: None,
+            content: crate::agents::message_log::part::prompt(1, request.into(), None),
+        };
+        let mut log = keeper.log();
+        let row = log.accept(&taken[0].chat, &own).unwrap();
+        log.give(&taken[0].chat, row.key, None).unwrap();
+        if state != State::Given {
+            log.settle(&taken[0].chat, row.key, state, None).unwrap();
+        }
+    }
+    drop(keeper);
+    let mut keeper = desk.giving();
+    let states = requests.map(|request| state(request).0);
+    let (waits, unsure) = (State::Waiting, State::MayHaveArrived);
+    assert_eq!(states, [waits, waits, unsure, waits]);
+    // It goes now as any that waits, and names its process, so the next worker follows it.
+    let mut send = Sending::kept(inbox::find("first").unwrap().unwrap(), false);
+    assert!(send.give(&agent, &start, "").unwrap().is_some());
+    drop(send);
+    keeper.take_given().unwrap();
+    drop(keeper);
+    let _keeper = desk.giving();
+    assert_eq!(state("first").0, State::Given);
+    assert!(inbox::find("first").unwrap().unwrap().its_process_runs());
+}
+
+#[test]
+fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
+    let desk = Desk::new("log-given-deleted");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
+    let taken = inbox::accept(&agent, "kept", "words", &kept(false)).unwrap();
+    let chat = taken.chat.clone();
+    Sending::kept(taken, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    Sending::default().give(&agent, &start, "past it").unwrap();
+    super::super::forget(&[conversation]).unwrap();
+    keeper.delete_noted().unwrap();
+    keeper.take_given().unwrap();
+    assert!(matches!(keeper.log().chat(&chat), Err(Error::Gone)));
+    assert!(keeper.chats.is_empty() && keeper.given.is_empty());
+    assert!(keeper.log().chat_of("claude", SESSION).unwrap().is_none());
+    assert!(inbox::find("kept").unwrap().is_none());
+}
+
+#[test]
+fn a_message_edited_since_it_was_read_goes_only_with_its_new_words() {
+    let desk = Desk::new("log-inbox-edited");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let taken = inbox::accept(&agent, "edited", "words", &kept(false)).unwrap();
+    let edited = inbox::edit("edited", "better words").unwrap().unwrap();
+    let mut late = Sending::kept(taken, false);
+    assert!(late.give(&agent, &start, "").is_err());
+    assert_eq!(late.went(), given::Went::No);
+    assert_eq!(state("edited").0, State::Waiting);
+    assert!(
+        Sending::kept(edited, false)
+            .give(&agent, &start, "")
+            .is_ok()
+    );
+    assert_eq!(state("edited").0, State::Given);
+}
+
+/// Twenty tries while its agent can't take it, over restarts of the worker: each has a number of
+/// its own, so what its Mod says of one is never taken for another.
+#[test]
+fn a_saved_message_tried_again_and_again_is_one_row() {
+    let desk = Desk::new("log-inbox-tries");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    inbox::accept(&agent, "tried", "words", &kept(false)).unwrap();
+    let mut tries = std::collections::HashSet::new();
+    for turn in 0..20 {
+        if turn % 5 == 4 {
+            drop(keeper);
+            keeper = desk.giving();
+        }
+        let mut send = Sending::kept(inbox::find("tried").unwrap().unwrap(), false);
+        let id = send.give(&agent, &start, "").unwrap().unwrap();
+        send.refused();
+        drop(send);
+        let given = inbox::find("tried").unwrap().unwrap();
+        assert!(given.wait(InputBlockReason::Busy).unwrap());
+        // Its Mod took it back, and says so.
+        tell(&[], &[&id]);
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state("tried").0, State::Waiting);
+        assert_eq!(messages(&keeper).len(), 1);
+        assert!(tries.insert(id));
+    }
+    let taken = inbox::find("tried").unwrap().unwrap();
+    let mut send = Sending::kept(taken, false);
+    let last = send.give(&agent, &start, "").unwrap().unwrap();
+    drop(send);
+    // An earlier try's fate is not its own.
+    tell(
+        &[(&given::message_of(&last), "row", 0)],
+        &[tries.iter().next().unwrap()],
+    );
+    desk.write(&[desk.prompt("row", "words", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper), [read("row", 0, "tried")]);
+}
+
+#[test]
+fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
+    let desk = Desk::new("log-inbox-shown");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let mut prompts = crate::agents::prompts::Prompts::default();
+    // Asked for again by its sender twenty times while its agent is busy, it is one.
+    for _ in 0..20 {
+        let one = inbox::accept(&agent, "shown", "words", &kept(false)).unwrap();
+        one.wait(InputBlockReason::Busy).unwrap();
+        prompts.keep(&inbox::find("shown").unwrap().unwrap(), 1);
+    }
+    assert_eq!(inbox::unsettled().unwrap().len(), 1);
+    let waits = inbox::find("shown").unwrap().unwrap();
+    assert!(!prompts.keep(&waits, 2));
+    assert!(prompts.is_kept("shown"));
+    assert_eq!(prompts.still_waits("shown"), Some(true));
+    Sending::kept(waits, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    assert!(prompts.keep(&inbox::find("shown").unwrap().unwrap(), 3));
+    prompts.was_read("shown", 4);
+    // Its row is behind what its bridge said.
+    assert!(!prompts.keep(&inbox::find("shown").unwrap().unwrap(), 5));
+    assert_eq!(prompts.still_waits("shown"), Some(false));
+    // What may have arrived is not known any more.
+    let other = inbox::accept(&agent, "unsure", "words", &kept(false)).unwrap();
+    prompts.keep(&other, 6);
+    let mut send = Sending::kept(other, false);
+    send.give(&agent, &start, "").unwrap();
+    let given = inbox::find("unsure").unwrap().unwrap();
+    assert!(given.settle(State::MayHaveArrived, None).unwrap());
+    assert!(prompts.keep(&inbox::find("unsure").unwrap().unwrap(), 7));
+    assert_eq!(prompts.still_waits("unsure"), None);
+}
+
+#[test]
+fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
+    let desk = Desk::new("log-inbox-command");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    for (request, text) in [
+        ("c1", "/compact now"),
+        ("c2", "/mcp"),
+        ("c3", "/rename it"),
+        ("c4", "/tmp is full"),
+    ] {
+        let taken = inbox::accept(&agent, request, text, &kept(true)).unwrap();
+        let id = Sending::kept(taken, false).give(&agent, &start, text);
+        assert!(id.unwrap().is_some());
+    }
+    let mut record = desk.prompt(
+        "row",
+        "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>now</command-args>",
+        false,
+    );
+    record["origin"] = Value::Null;
+    // Claude keeps some as lines of the system, and has one it knows no command by as text.
+    let mut line = desk.record("line", "system", "", Value::Null);
+    line["subtype"] = json!("local_command");
+    line["timestamp"].clone_from(&record["timestamp"]);
+    line["content"] =
+        json!("<command-name>/rename</command-name>\n   <command-args>it</command-args>");
+    let plain = desk.prompt("plain", "\u{2060}/tmp is full", true);
+    let attempt = inbox::find("c4").unwrap().unwrap().attempt.unwrap();
+    tell(&[(&attempt, "plain", 0)], &[]);
+    keeper.take_given().unwrap();
+    keeper.follow_given().unwrap();
+    desk.write(&[record, line, plain]);
+    desk.read(&mut keeper);
+    for request in ["c1", "c3", "c4"] {
+        assert_eq!(state(request).0, State::Read, "{request}");
+    }
+    let texts: Vec<_> = rows(&keeper).into_iter().map(|row| row.text).collect();
+    assert_eq!(texts, ["/compact now", "/rename it", "/tmp is full"]);
+    assert_eq!(state("c2").0, State::Given);
+    inbox::find("c2").unwrap().unwrap().ran().unwrap();
+    assert_eq!(state("c2").0, State::Read);
+}
+
+#[test]
+fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
+    let desk = Desk::new("log-inbox-ended");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(false);
+    let taken = inbox::accept(&agent, "lost", "words", &kept(false)).unwrap();
+    inbox::accept(&agent, "waits", "words", &kept(false)).unwrap();
+    Sending::kept(taken, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    desk.write(&desk.turn("one"));
+    drop(keeper);
+    keeper = desk.giving();
+    keeper.targets = desk.targets_of(false);
+    desk.read(&mut keeper);
+    keeper.follow_given().unwrap();
+    assert_eq!(state("lost").0, State::MayHaveArrived);
+    assert_eq!(state("waits").0, State::Waiting);
 }

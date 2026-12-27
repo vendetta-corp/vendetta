@@ -587,9 +587,7 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                     Err(error) => return Err(error),
                 },
                 caller: super::named_agent(),
-                exited: false,
-                asked_ms_ago: None,
-                asked_at_ms: None,
+                ..DeleteAgent::default()
             })?
         }
         Command::Options => typed(LaunchOptions {})?,

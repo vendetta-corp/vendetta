@@ -33,6 +33,8 @@ const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
 /// a loaded host makes it slower, and refusing a send then is worse
 /// than waiting.
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a bridge whose helper went without an answer is asked again: its next one is up by then.
+const REPLACED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
@@ -171,7 +173,7 @@ struct Request<'a> {
     operation: Operation<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Operation<'a> {
     Inspect,
@@ -283,6 +285,16 @@ impl std::fmt::Display for TerminalOnly {
 
 impl std::error::Error for TerminalOnly {}
 
+/// A command that ran, and opened the dialog that now waits in the terminal.
+#[derive(Debug)]
+pub struct OpenedDialog;
+
+impl std::fmt::Display for OpenedDialog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The command ran, and its dialog waits in the terminal")
+    }
+}
+
 /// What a submission did: the prompt's id and delivery, when its fate is
 /// followed, and what a command its bridge answered itself says.
 #[derive(Debug, Default)]
@@ -320,6 +332,19 @@ impl std::fmt::Display for Rejected {
 }
 
 impl std::error::Error for Rejected {}
+
+/// The helper went before its answer was whole, as when it is replaced: what became of what it was
+/// asked is not known yet.
+#[derive(Debug)]
+struct CutOff;
+
+impl std::fmt::Display for CutOff {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The agent's helper was replaced before it answered: not known yet")
+    }
+}
+
+impl std::error::Error for CutOff {}
 
 fn rejection(message: &'static str) -> anyhow::Error {
     refusal(message, Refusal::Unreachable)
@@ -509,9 +534,12 @@ pub fn send_text(
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
     let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-    let request = has_mod
-        .then(|| message.give(agent, process_start, text))
-        .flatten();
+    let request = match has_mod {
+        true => message
+            .give(agent, process_start, text)
+            .map_err(|_| rejection("The message could not be noted as given"))?,
+        false => None,
+    };
     let operation = if has_mod {
         Operation::Submit {
             text,
@@ -522,12 +550,13 @@ pub fn send_text(
     } else {
         Operation::Text { text }
     };
-    let response = client.exchange(operation).inspect_err(|error| {
-        if never_went(error) {
+    let response = client.send(operation).inspect_err(|error| {
+        if error.is::<OpenedDialog>() {
+            message.opened();
+        } else if never_went(error) {
             message.refused();
         }
     })?;
-    let response = response.context("Native text outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
         "Native text was not acknowledged"
@@ -561,10 +590,14 @@ pub(super) fn type_text(
         crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
         "Only a harness with a Mod is typed into through it"
     );
-    let client = Client::new(agent, start, directory()?)?;
-    let request = message.give(agent, start, text);
+    let client = directory()
+        .and_then(|directory| Client::new(agent, start, directory))
+        .map_err(|_| rejection("Native typing target is unavailable"))?;
+    let request = message
+        .give(agent, start, text)
+        .map_err(|_| rejection("The message could not be noted as given"))?;
     let response = client
-        .exchange(Operation::Type {
+        .send(Operation::Type {
             text,
             request: request.as_deref(),
         })
@@ -572,8 +605,7 @@ pub(super) fn type_text(
             if never_went(error) {
                 message.refused();
             }
-        })?
-        .context("Native typing outcome is unknown")?;
+        })?;
     ensure!(
         response.submitted == Some(true),
         "Native typing was not acknowledged"
@@ -683,13 +715,15 @@ pub fn approve(
     if words.is_some() && current.plan.is_none() {
         return Err(rejection("Only a plan is rejected with words"));
     }
-    let response = client
-        .exchange(Operation::Approve {
-            approval_id,
-            allow,
-            words,
-        })?
-        .context("Native approval outcome is unknown")?;
+    let answer = Operation::Approve {
+        approval_id,
+        allow,
+        words,
+    };
+    let response = client.send_answer(answer, || {
+        let approvals = read_approvals(agent, start)?;
+        Ok(approvals.iter().any(|open| open.id == approval_id))
+    })?;
     ensure!(
         response.submitted == Some(true),
         "Native approval was not acknowledged"
@@ -708,9 +742,7 @@ pub fn choose(agent: &Agent, start: &str, model: Option<&str>, effort: Option<&s
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native choice target is unavailable"))?;
-    let response = client
-        .exchange(Operation::Choice { model, effort })?
-        .context("Native choice outcome is unknown")?;
+    let response = client.send(Operation::Choice { model, effort })?;
     ensure!(
         response.submitted == Some(true),
         "Native choice was not acknowledged"
@@ -730,9 +762,12 @@ pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native withdraw target is unavailable"))?;
-    let response = client
-        .exchange(Operation::Withdraw { prompt: command })?
+    // Never repeated: the next helper holds it no more than one that gave it.
+    let reached = client
+        .reach(Instant::now() + TIMEOUT)?
         .context("Native withdraw outcome is unknown")?;
+    let withdraw = Operation::Withdraw { prompt: command };
+    let response = client.converse(reached, withdraw, MAX_RESPONSE_BYTES)?;
     ensure!(
         response.submitted == Some(true),
         "Native withdraw was not acknowledged"
@@ -764,6 +799,14 @@ pub fn interrupt(agent: &Agent, start: &str, send_now: SendNow) -> Result<()> {
 struct Client {
     identity: Identity,
     directory: PathBuf,
+}
+
+/// A bridge that is connected to and verified, with nothing written to it yet.
+struct Reached {
+    stream: UnixStream,
+    path: PathBuf,
+    before: fs::Metadata,
+    deadline: Instant,
 }
 
 impl Client {
@@ -881,13 +924,15 @@ impl Client {
             Ok(())
         };
         preflight().map_err(|why| refusal("Native answer preflight was rejected", why))?;
-        let response = self
-            .exchange(Operation::Answer {
-                question_id,
-                answers: if cancel { None } else { Some(answers) },
-                cancel,
-            })?
-            .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
+        let answer = Operation::Answer {
+            question_id,
+            answers: if cancel { None } else { Some(answers) },
+            cancel,
+        };
+        let response = self.send_answer(answer, || {
+            let question = self.inspect()?.and_then(|inspection| inspection.question);
+            Ok(question.is_some_and(|open| open.id == question_id))
+        })?;
         ensure!(
             response.submitted == Some(true),
             "Native answer was not acknowledged"
@@ -902,15 +947,13 @@ impl Client {
             .flatten()
             .filter(|inspection| inspection.question.is_none())
             .ok_or_else(|| rejection("Native interrupt preflight was rejected"))?;
-        let response = self
-            .exchange(Operation::Interrupt {
-                held: !matches!(send_now, SendNow::No),
-                prompt: match send_now {
-                    SendNow::Prompt(prompt) => Some(prompt),
-                    _ => None,
-                },
-            })?
-            .context("Native interrupt outcome is unknown")?;
+        let response = self.send(Operation::Interrupt {
+            held: !matches!(send_now, SendNow::No),
+            prompt: match send_now {
+                SendNow::Prompt(prompt) => Some(prompt),
+                _ => None,
+            },
+        })?;
         ensure!(
             response.submitted == Some(true),
             "Native interrupt was not acknowledged"
@@ -950,12 +993,10 @@ impl Client {
                 data: base64::engine::general_purpose::STANDARD.encode(image.bytes()),
             })
             .collect();
-        let response = self
-            .exchange(Operation::Image {
-                images: &payloads,
-                text,
-            })?
-            .ok_or_else(|| anyhow!("Native interaction is unavailable"))?;
+        let response = self.send(Operation::Image {
+            images: &payloads,
+            text,
+        })?;
         ensure!(
             response.submitted == Some(true),
             "Native image was not acknowledged"
@@ -963,22 +1004,89 @@ impl Client {
         Ok(())
     }
 
+    /// Asks the bridge what changes nothing there: again when its helper goes meanwhile.
     fn exchange(&self, operation: Operation<'_>) -> Result<Option<Response>> {
         self.exchange_bounded(operation, MAX_RESPONSE_BYTES)
     }
 
+    /// Has the bridge do something. Nothing is written until the peer is known, so whatever fails
+    /// before is a [`rejection`], as it is while a bridge that reloads has no socket.
+    fn send(&self, operation: Operation<'_>) -> Result<Response> {
+        let reached = self
+            .reach(Instant::now() + TIMEOUT)
+            .ok()
+            .flatten()
+            .ok_or_else(|| rejection("Native interaction cannot be reached"))?;
+        self.converse(reached, operation, MAX_RESPONSE_BYTES)
+    }
+
     fn exchange_bounded(&self, operation: Operation<'_>, limit: usize) -> Result<Option<Response>> {
+        let by = |deadline| {
+            self.reach(deadline)?
+                .map(|reached| self.converse(reached, operation, limit))
+                .transpose()
+        };
+        let mut answer = by(Instant::now() + TIMEOUT);
+        if answer.as_ref().is_err_and(|error| error.is::<CutOff>()) {
+            let until = Instant::now() + REPLACED;
+            // Until its next helper listens there is no socket, or one nobody answers.
+            while !matches!(answer, Ok(Some(_))) && Instant::now() < until {
+                self.current_process()?;
+                std::thread::sleep(Duration::from_millis(25));
+                answer = by(until);
+            }
+            if !matches!(answer, Ok(Some(_))) {
+                return Err(CutOff.into());
+            }
+        }
+        answer
+    }
+
+    /// Gives an answer that names what it is for by an ID used once: again when the helper goes
+    /// meanwhile and `open` says the same is still asked.
+    fn send_answer(
+        &self,
+        operation: Operation<'_>,
+        open: impl Fn() -> Result<bool>,
+    ) -> Result<Response> {
+        match self.send(operation) {
+            Err(error) if error.is::<CutOff>() && open().unwrap_or(false) => self.send(operation),
+            sent => sent,
+        }
+    }
+
+    /// Connects to the bridge and verifies it: none while it has no socket.
+    fn reach(&self, deadline: Instant) -> Result<Option<Reached>> {
         self.current_process()?;
         let path = self.socket_path();
         let Some(before) = secure_socket(&self.directory, &path)? else {
             return Ok(None);
         };
-        let deadline = Instant::now() + TIMEOUT;
         let stream = connect(&path, deadline)
             .map_err(|_| anyhow!("Cannot connect to native interaction socket"))?;
         verify_peer(&stream, &self.identity, before.uid())?;
         self.current_process()?;
         same_socket(&self.directory, &path, &before)?;
+        Ok(Some(Reached {
+            stream,
+            path,
+            before,
+            deadline,
+        }))
+    }
+
+    fn converse(
+        &self,
+        reached: Reached,
+        operation: Operation<'_>,
+        limit: usize,
+    ) -> Result<Response> {
+        let Reached {
+            stream,
+            path,
+            before,
+            deadline,
+        } = reached;
         {
             let writer = DeadlineWriter {
                 within: Within::new(&stream, deadline),
@@ -1000,8 +1108,15 @@ impl Client {
                 .and_then(|()| writer.flush())
                 .map_err(|_| anyhow!("Cannot write native interaction request"))?;
         }
-        let body = read_response(Within::new(&stream, deadline), limit)
-            .map_err(|_| anyhow!("Cannot read bounded native interaction response"))?;
+        let body =
+            read_response(Within::new(&stream, deadline), limit).map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset => {
+                        anyhow::Error::new(CutOff)
+                    }
+                    _ => anyhow!("Cannot read bounded native interaction response"),
+                }
+            })?;
         self.current_process()?;
         same_socket(&self.directory, &path, &before)?;
         let response: Response = serde_json::from_slice(&body)
@@ -1011,8 +1126,9 @@ impl Client {
             "Native response identity does not match"
         );
         if !response.ok {
+            let opened = response.error.as_deref() == Some("terminal_prompt");
             ensure!(
-                response.submitted != Some(true) && response.question.is_none(),
+                (opened || response.submitted != Some(true)) && response.question.is_none(),
                 "Contradictory native submission receipt"
             );
             let why = match response.error.as_deref() {
@@ -1054,9 +1170,13 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
                 return Err(InputBlockReason::Busy.into());
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
-                return Err(InputBlockReason::TerminalPrompt.into());
+            // A dialog waits in the terminal, before it or of its own.
+            if opened {
+                let error = anyhow::Error::from(InputBlockReason::TerminalPrompt);
+                return Err(match response.submitted {
+                    Some(true) => error.context(OpenedDialog),
+                    _ => error,
+                });
             }
             bail!("Native interaction outcome is unknown");
         }
@@ -1067,7 +1187,7 @@ impl Client {
         if let Some(question) = &response.question {
             question.validate()?;
         }
-        Ok(Some(response))
+        Ok(response)
     }
 }
 

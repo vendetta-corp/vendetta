@@ -822,3 +822,23 @@ fn two_deletions_of_a_running_agent_at_once_both_say_it_is_gone() {
         assert_eq!(requests.len(), 1, "{requests:?}");
     }
 }
+
+/// Its Delete has its turn as it comes to the chats, and never waits for itself.
+#[test]
+fn a_conversation_with_only_its_chats_left_goes_unless_kept() {
+    let chats: Chats = Arc::default();
+    let (worker, service, _scratch) = with_chats();
+    let owner = worker.0.owner();
+    let key = only_a_chat(&chats, "left");
+    thread::scope(|scope| {
+        let asked = json!({"agent": key, "unless_kept": true});
+        let deleting = scope.spawn(|| worker.0.as_agent(&owner, "delete_agent", asked));
+        while !deleting.is_finished() {
+            answer_calls(&service, "chats", &chats);
+        }
+        let deleted = deleting.join().unwrap().unwrap();
+        assert_eq!(deleted["deleted"], true, "{deleted}");
+        assert_eq!(deleted["topics"], 1, "{deleted}");
+    });
+    assert_eq!(deletions_of(&service, &key).len(), 1);
+}

@@ -454,6 +454,7 @@ mod tests {
             "delete_selection",
             "deliver_first",
             "disable_schedule",
+            "edit_prompt",
             "enable_schedule",
             "ephemeral_agents",
             "fleet_resources",

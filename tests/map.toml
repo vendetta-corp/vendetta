@@ -1177,6 +1177,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_saved.py 30"
+tier = "nightly"
+paths = ["src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/**", "crates/chat-router/src/owed.rs", "crates/chat-router/src/input/sending.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_panels.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/answers.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/claude_panels.py"]
@@ -1233,10 +1240,10 @@ note = "Stand-ins for Codex 0.179 on an owned worker, once in each form it draws
 [[test]]
 run = "python3 tests/claude_unblock.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/claude_unblock.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "src/control/methods/conversation/inbox.rs", "crates/protocol/src/harness.rs", "tests/claude_unblock.py"]
 before = ["itest"]
 needs = "claude"
-note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: with /mcp, /model's picker, and /resume opened in its terminal, the owner's message closes /mcp's panel and goes; the picker, its Switch model?, and the unknown list are answered from their mirrored options, and each held message then goes."
+note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: with /mcp, /model's picker, and /resume opened in its terminal, the owner's message closes /mcp's panel and goes, also from behind a schedule's that may not close it; a waiting command is not edited into /clear; the picker, its Switch model?, and the unknown list are answered from their mirrored options, and each held message then goes."
 
 [[test]]
 run = "python3 tests/claude_slash.py"

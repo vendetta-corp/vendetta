@@ -5,6 +5,7 @@ use super::{
     ensure, may_take_input, process_gone, thread, workflows,
 };
 use serde_json::{Value, json};
+use vendetta_agents::agents::message_log::inbox;
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -435,6 +436,15 @@ impl Control {
                         // The turn it starts is no quiet one, whatever the last
                         // was; the last one's reply is left as it was until then.
                         vendetta_agents::agents::relay::end_quiet(&keyed);
+                    }
+                    if quiet
+                        && sent["prompt"].as_str().is_some_and(|request| {
+                            matches!(inbox::find(request), Ok(Some(message))
+                                if message.state == inbox::State::Waiting)
+                        })
+                    {
+                        // Not given yet: the next turn is another's, whose reply is heard.
+                        vendetta_agents::agents::relay::end_update_quiet(&keyed);
                     }
                     return Ok(None);
                 }
@@ -935,6 +945,7 @@ impl Control {
             images,
             request,
         } = *first;
+        let before = std::mem::replace(&mut self.past_inbox, true);
         let sent = if images.is_empty()
             || vendetta_agents::agents::harness::capabilities(provider).native_images
         {
@@ -956,6 +967,7 @@ impl Control {
                 },
             )
         };
+        self.past_inbox = before;
         match sent {
             Ok(sent) if sent["submitted"] == true => {
                 Ok(serde_json::from_value(sent["row"].clone()).unwrap_or_default())

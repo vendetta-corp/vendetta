@@ -824,6 +824,8 @@ export interface MessageReceipt {
 	receipt?: Receipt;
 	/** As the message's own. */
 	cancellable?: boolean;
+	/** What a waiting one waits for, as the message's own. */
+	reason?: string;
 }
 
 /**
@@ -2335,8 +2337,11 @@ export interface LogComputers {
 export interface LogChat {
 	id: string;
 	harness: string;
-	/** The app chat of its conversation, when there is one. */
-	topic?: string;
+	/**
+	 * Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+	 * lost and made anew, when `id` is another. Absent for a chat with no conversation.
+	 */
+	fleet_key?: string;
 	project?: string;
 	title?: string;
 	created: number;
@@ -2449,6 +2454,8 @@ export interface LogChanges {
 	/** Ask after this next; at once with `more`. */
 	at?: LogPlace;
 	more?: boolean;
+	/** As a computer's `earlier`, with `at`. */
+	earlier?: number;
 }
 
 /** `file`'s answer. */

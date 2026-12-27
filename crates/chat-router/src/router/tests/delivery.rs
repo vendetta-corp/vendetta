@@ -185,6 +185,7 @@ fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty(
         Pending::Terminate {
             sequence: 1,
             delete: false,
+            kept: false,
         },
         Pending::DeleteTopic { sequence: 1 },
         Pending::Reply {

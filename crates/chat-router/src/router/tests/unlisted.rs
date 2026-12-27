@@ -448,3 +448,50 @@ fn a_listing_that_cannot_be_read_refuses_and_goes_on() {
     );
     assert!(mutations(&harness).is_empty());
 }
+
+/// A worker that just started lists no agent of a terminal that has not connected yet: that one is
+/// not gone.
+#[test]
+fn a_message_waits_while_a_worker_that_just_started_lists_not_all_agents() {
+    for telegram in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("running", telegram);
+        harness.lock().holds_behind_questions = true;
+        router.tick().unwrap();
+        harness.lock().partial_listing = true;
+        update(&mut router, &harness, 1, "one sentinel", false);
+        let _ = router.tick();
+        update(&mut router, &harness, 2, "two sentinel", false);
+        let _ = router.tick();
+        assert!(sent_prompts(&harness).is_empty());
+        harness.lock().partial_listing = false;
+        ticks(&mut router);
+        went_in_order(&harness, &["one sentinel", "two sentinel"], "whole again");
+    }
+}
+
+/// Right after a process was replaced, a listing has both: the one that exited is no second agent.
+#[test]
+fn a_message_goes_to_the_new_process_while_the_one_it_replaced_is_still_listed() {
+    for gone in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        {
+            let mut harness = harness.lock();
+            let mut old = harness.agents[0].clone();
+            old["id"] = json!("old");
+            old["process_key"] = json!("process-replaced");
+            old["pid"] = json!(4_000_001);
+            harness.agents.insert(0, old);
+            if gone {
+                harness.gone_processes.push("process-replaced".into());
+            }
+        }
+        update(&mut router, &harness, 1, "one sentinel", false);
+        ticks(&mut router);
+        assert_eq!(
+            sent_prompts(&harness).len(),
+            usize::from(gone),
+            "gone {gone}"
+        );
+    }
+}

@@ -179,6 +179,45 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
 }
 
 #[test]
+fn a_message_is_edited_while_it_waits_and_given_until_its_fate() {
+    let (_folder, mut log) = log();
+    let of = Chat {
+        conversation: Some("session".into()),
+        ..chat("a")
+    };
+    log.put_chat(&of).unwrap();
+    let key = log.accept("a", &message("r1")).unwrap().key;
+    log.settle("a", key, State::Waiting, Some("busy")).unwrap();
+    let edited = log.edit("a", key, "other words").unwrap();
+    assert_eq!(
+        (edited.state, &*edited.text),
+        (Some(State::Waiting), "other words")
+    );
+    let given = log.give("a", key, Some("{}")).unwrap();
+    assert_eq!(
+        (given.state, &*given.text, given.why, given.data.as_deref()),
+        (Some(State::Given), "other words", None, Some("{}"))
+    );
+    let settled = |done| matches!(done, Err(Error::Settled(State::Given)));
+    assert!(settled(log.edit("a", key, "too late")));
+    // Given again, another way.
+    log.give("a", key, None).unwrap();
+    let sent = log.sent("r1").unwrap().unwrap();
+    assert_eq!(sent, log.page("a", None, 0).unwrap().waiting.remove(0));
+    let later = log.accept("a", &message("r2")).unwrap();
+    assert_eq!(log.unsettled().unwrap(), [sent, later]);
+    log.settle("a", key, State::Refused, None).unwrap();
+    assert_eq!(log.unsettled().unwrap().len(), 1);
+    assert!(matches!(
+        log.give("a", key, None),
+        Err(Error::Settled(State::Refused))
+    ));
+    assert!(log.sent("r3").unwrap().is_none());
+    let found = log.chat_of(&of.harness, "session");
+    assert_eq!(found.unwrap(), Some(of));
+}
+
+#[test]
 fn a_wrong_tie_is_refused_and_writes_nothing() {
     let (_folder, mut log) = log();
     log.accept("a", &message("one")).unwrap();

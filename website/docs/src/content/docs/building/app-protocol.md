@@ -870,6 +870,9 @@ run again: `agents` `projects`, `options`, `history`, `conversation`, `project_c
 `history`, and `preview`. One refused before it ran (`send_failed`, `error`) is
 not kept, so it may go again under the same ID. One still running when the
 server restarted answers `uncertain`. IDs are kept for a day.
+A text send whose `client_id` is a UUID (32 to 64 letters, digits, `-`, `_`) is also saved under
+it on the computer of an agent that saves its messages: sent again, it is that message for as long
+as its chat is kept.
 
 `sent` means the message is on its way to the agent, not that the agent has
 read it. Until the server has passed it on (`delivered`), it is held in memory
@@ -1504,12 +1507,14 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 - `computers` → `{computers: [{worker, name?, at?, as_of?, failed?, earlier}]}`: `as_of` is when one that can't be
   reached was last there; one that `failed` can't be read now. `earlier` counts the logs it lost that are read
-  here with it: when it differs from before, read its `chats` again.
+  here with it: when it differs from before, here or in `changes`,
+  read its `chats` again.
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
-  one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
+  one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
+  later told is it, the other from a log that was lost.
 - `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
   place `before`.
-- `changes {worker, at, open}` → `{rows, chats, gone, at, more}`: what is new after the place `at`,
+- `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.

@@ -199,6 +199,10 @@ pub enum Pending {
         /// Its topic is deleted once the agent has exited.
         #[serde(default)]
         delete: bool,
+        /// The owner kept it already when they asked: a mark set since stops
+        /// the deletion.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
     },
     DeleteTopic {
         sequence: i64,
