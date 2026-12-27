@@ -171,8 +171,9 @@ chat. The config file is yours: agents run as you and can write it, which is why
 
 ### Harnesses
 
-`[harnesses]` and one `[harnesses.ID]` table per harness. Each worker reads its own, so two
-hosts may run the same harness through different programs.
+`[harnesses]` and one `[harnesses.ID]` table per harness. `command` is each worker's own, so two
+hosts may run the same harness through different programs; the rest can come from the
+coordinator ([Shared settings](coordinator.md#shared-settings)).
 
 <!-- generated: config-keys config.toml [harnesses] -->
 | Key | Type | Default | What it sets |

@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "Change everyday settings with commands, and leave the file for the host itself:"
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -178,8 +178,9 @@ chat. The config file is yours: agents run as you and can write it, which is why
 
 ### Harnesses
 
-`[harnesses]` and one `[harnesses.ID]` table per harness. Each worker reads its own, so two
-hosts may run the same harness through different programs.
+`[harnesses]` and one `[harnesses.ID]` table per harness. `command` is each worker's own, so two
+hosts may run the same harness through different programs; the rest can come from the
+coordinator ([Shared settings](/running/coordinator/#shared-settings)).
 
 <!-- generated: config-keys config.toml [harnesses] -->
 | Key | Type | Default | What it sets |

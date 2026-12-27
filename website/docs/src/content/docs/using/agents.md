@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -88,8 +88,9 @@ args = []
 `args` and `env` are the harness's own flags and variables, passed as written. Every agent
 of that harness Vendetta starts on this host gets them: new, resumed, or restarted, from the
 chooser, the apps, or `vendetta agent create`, by a schedule or a project file, and the
-Master, whose own `[master.start] arguments` come after them. Sandboxes, people's agents, and
-your other hosts never take them.
+Master, whose own `[master.start] arguments` come after them. A running agent takes a change
+at its next restart. Sandboxes and people's agents never take them. To give them to all your
+workers, [share them from the coordinator](/running/coordinator/#shared-launch-arguments).
 
 **A harness missing from New agent.** The worker looks for its program on its own `PATH`,
 which launchd and systemd may keep shorter than your shell's. `vendetta status` names each

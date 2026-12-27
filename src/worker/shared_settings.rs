@@ -230,6 +230,66 @@ mod tests {
         forget(&config).unwrap();
     }
 
+    /// A harness's launch settings under this worker's own: its `args` replace
+    /// the shared list whole, its `env` wins by variable, `on` selects, and
+    /// its `command` is never shared.
+    #[test]
+    fn launch_settings_lie_under_the_workers_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.toml");
+        let joined = "[coordinator]\nurl = 'https://c.example'\n[worker]\ntags = ['gpu']\n";
+        std::fs::write(&config, joined).unwrap();
+        let shared = entries(
+            "[[shared]]\nsettings.harnesses.claude.args = ['--dangerously-skip-permissions']\n\
+             settings.harnesses.claude.env = { A = 'shared', B = 'shared' }\n\
+             settings.harnesses.claude.command = ['elsewhere']\n\
+             [[shared]]\non = { tag = 'gpu' }\nsettings.harnesses.codex.args = ['--gpu']\n\
+             [[shared]]\non = { worker = 'other' }\nsettings.harnesses.claude.args = ['--other']\n",
+        );
+        assert!(write(&config, "box", &shared, &[]).unwrap());
+        let show = |key: &str| crate::worker::config_show::lines(&config, Some(key)).unwrap();
+        let harness = |name: &str| {
+            let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
+            loaded.harnesses.harnesses.get(name).cloned().unwrap()
+        };
+        assert_eq!(harness("claude").args, ["--dangerously-skip-permissions"]);
+        assert_eq!(harness("claude").environment, ["A=shared", "B=shared"]);
+        assert!(harness("claude").command.is_none());
+        assert_eq!(harness("codex").args, ["--gpu"]);
+        assert_eq!(
+            show("harnesses.claude.args"),
+            ["harnesses.claude.args = [\"--dangerously-skip-permissions\"]  # coordinator"]
+        );
+        std::fs::write(
+            &config,
+            format!(
+                "{joined}[harnesses.claude]\nargs = ['--own']\nenv = {{ B = 'own', C = 'own' }}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(harness("claude").args, ["--own"]);
+        assert_eq!(
+            harness("claude").environment,
+            ["A=shared", "B=own", "C=own"]
+        );
+        assert_eq!(
+            show("harnesses.claude.env"),
+            [
+                "harnesses.claude.env.A = \"shared\"  # coordinator",
+                "harnesses.claude.env.B = \"own\"  # this worker",
+                "harnesses.claude.env.C = \"own\"  # this worker",
+            ]
+        );
+        // Its own empty list drops the shared arguments.
+        std::fs::write(&config, format!("{joined}[harnesses.claude]\nargs = []\n")).unwrap();
+        assert!(harness("claude").args.is_empty());
+        // A sandbox's worker and a person's have joined none: the layer beside
+        // their config gives them nothing (their launches: `world::shared_launch`).
+        std::fs::write(&config, "[harnesses.claude]\nmodels = ['opus']\n").unwrap();
+        assert!(harness("claude").args.is_empty());
+        assert!(harness("claude").environment.is_empty());
+    }
+
     fn rules(text: &str) -> Vec<Rule> {
         text.parse::<toml::Table>().unwrap()["placement"]
             .clone()
