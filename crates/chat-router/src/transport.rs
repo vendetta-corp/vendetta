@@ -401,6 +401,9 @@ pub struct Incoming {
     /// Text the prompt ends with, after the owner's words: the command feed's
     /// notice of what waited. Set by the app only.
     pub postscript: Option<String>,
+    /// What the worker knows its message by, the same with every try, from
+    /// its first on. The router's own.
+    pub request: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -448,6 +451,7 @@ impl Incoming {
             marks: None,
             preamble: None,
             postscript: None,
+            request: None,
             heard_voice: None,
             expected_agent: None,
         }
@@ -487,6 +491,9 @@ pub const DELETE_OVER: &str = "x:over";
 /// The press an app sends to cancel the owner's message while it waits:
 /// never sent to the agent.
 pub const CANCEL_WAITING: &str = "n:cancel";
+/// What an app queues when the owner stops a chat's agent there: what came before it in the
+/// chat and was not sent yet is not sent.
+pub const STOP_WAITING: &str = "n:stop";
 
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]

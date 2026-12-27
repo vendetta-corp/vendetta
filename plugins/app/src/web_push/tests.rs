@@ -69,6 +69,7 @@ fn notice(body: &str) -> Notice {
         body: body.into(),
         topic: Some("42".into()),
         fleet_key: None,
+        worker: None,
         question: false,
         flagged: false,
         badge: 3,

@@ -1334,7 +1334,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 174);
+    assert_eq!(seen.len(), 179);
 }
 
 #[test]
@@ -1747,6 +1747,7 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         text: "t".into(),
         require_idle: false,
         origin: Some(Origin::of(OriginKind::Schedule, Some("nightly".into()))),
+        request: None,
     };
     assert_eq!(
         background.schedule_sent(&sent),
@@ -2636,6 +2637,42 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
     for missed in [1, 2, 4, 5] {
         assert_eq!(types(missed..missed + 1), ("sent".into(), 2), "{missed}");
     }
+}
+
+/// The routers delete the chats it names, and the Changes page closes their changes.
+#[test]
+fn deletions_list_leaves_out_a_conversation_that_ran_again() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut control) = plugin_control(true);
+    let entry = serde_json::from_value(json!({"boot": "earlier", "server": "", "pane": "",
+        "tmux_session": "", "provider": "fixture", "pid": 42, "process_start": "99",
+        "session_id": "used", "state": "idle", "detail": "", "updated_ms": 1, "title": "",
+        "project": "", "tab": "", "cwd": "", "session_file": ""}))
+    .unwrap();
+    let folder = vendetta_agents::agents::lifecycle::directory();
+    let made = vendetta_agents::agents::lifecycle::prepare(&folder, &[(entry, vec![])]).unwrap();
+    let mut listed = |id: &str| {
+        let requests = control.call_local("deletions_list", json!({})).unwrap()["requests"].clone();
+        requests
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["id"] == id)
+    };
+    let id = &made[0].id;
+    assert!(listed(id));
+    let path = folder.join(format!("lifecycle/{id}.json"));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["ran_again"] = json!(true);
+    let changed = path.with_extension("tmp");
+    std::fs::write(&changed, request.to_string()).unwrap();
+    std::fs::set_permissions(
+        &changed,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    std::fs::rename(changed, path).unwrap();
+    assert!(!listed(id));
 }
 
 #[test]

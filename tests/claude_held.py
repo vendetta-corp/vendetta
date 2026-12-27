@@ -323,7 +323,9 @@ def main():
                     for file in log.glob('log.db*'):
                         shutil.copy(file, copy)
                     with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
-                        return db.execute("SELECT text, state, source, part, request FROM row WHERE kind = 'message'").fetchall()
+                        # Not the commands typed in the session, such as this fixture's `/rename`: no prompt of Vendetta's.
+                        return db.execute("SELECT text, state, source, part, request FROM row WHERE kind = 'message' "
+                                          "AND json_extract(data, '$.command') IS NULL").fetchall()
                 except (OSError, sqlite3.DatabaseError):
                     return []
 
