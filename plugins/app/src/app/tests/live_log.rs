@@ -371,3 +371,42 @@ fn after_a_clear_the_chat_names_the_new_log_and_what_was_said_before_none_of_it(
     assert_eq!(log_chat(&new).as_deref(), Some("new"));
     assert_eq!(desk.line(0).log_chat, "new");
 }
+
+/// On the coordinator two computers' chats may be told apart by their computer alone.
+#[test]
+fn a_chat_of_another_computer_names_that_one_s_log() {
+    const WORKER: &str = "57d7de7dc0f986f4";
+    let desk = Desk::new();
+    let there = vendetta_protocol::worker_key(WORKER, &conversation("one")).unwrap();
+    let mut state = desk.hub.lock();
+    state.set_worker_id(Some("00112233aabbccdd".into()));
+    assert_eq!(
+        state.log_key(WORKER, &conversation("one")).as_ref(),
+        Some(&there)
+    );
+    let own = state.log_key("00112233aabbccdd", &conversation("one"));
+    assert_eq!(own, Some(conversation("one")));
+    state.set_chats(vec![BoundChat {
+        topic: desk.chats[0].clone(),
+        conversation_key: there.clone(),
+        ..Default::default()
+    }]);
+    let on = |worker: &str, log: &str| {
+        let mut chat = kept(log, 1, 1_000, log);
+        chat.log.worker = worker.into();
+        chat
+    };
+    let own = vec![(conversation("one"), on("00112233aabbccdd", "own"))];
+    state.logs_listed("00112233aabbccdd", own, true);
+    state.logs_listed(WORKER, vec![(there, on(WORKER, "theirs"))], true);
+    assert_eq!(state.logged_workers().len(), 2);
+    drop(state);
+    assert_eq!(desk.log(0).as_deref(), Some("theirs"));
+    // One computer's logs gone, the other's stay.
+    desk.hub
+        .lock()
+        .logs_listed("00112233aabbccdd", Vec::new(), true);
+    assert_eq!(desk.log(0).as_deref(), Some("theirs"));
+    desk.hub.lock().logs_listed(WORKER, Vec::new(), true);
+    assert_eq!(desk.log(0), None);
+}
