@@ -22,7 +22,7 @@ The owner's rules: change only when asked; add new ones here.
 - By default agents show and sessions expand to tabs; panes on demand. Esc in the tree clears search and filters, showing every project in any view.
 - Compact mode: auto below 100 columns or 24 rows (configurable). It hides chrome and preview; resizes keep names, badges, statuses, history, hints, selection, and search, errors, and help reachable.
 - Tab/Shift+Tab move between project headers, wrapping among filtered sessions, skipping tabs and panes. Enter opens; an agent per `[tui] enter`, or `picker_enter` under `--picker`.
-- Session rows: one status icon per agent in tab/pane order, no provider labels or counts. Titles carry provider badges and state icons alone.
+- Session rows: one status icon per agent in tab/pane order, no provider labels or counts. Titles carry provider badges and state icons, no redundant text.
 - Navigate with exact tmux IDs and the originating client, linked windows included. Pass popup commands and ordinary tmux arguments as argv, never through a shell.
 
 ### By state, peek, approve
@@ -46,10 +46,10 @@ The owner's rules: change only when asked; add new ones here.
 - Archives are exited: never preview or navigate their surviving shell. Keep them across server/boot lifetimes on the same socket; never reuse old live tmux IDs. Place gray archives at recorded project/window indices when empty or shell-only; a new non-shell process takes precedence, the archive stays in history.
 - The exited chats the apps list show under their projects too (`rebuild/ended.rs`, the app plugin's `ended_chats`): one no tab or archive stands for is its history archive, else a row whose Enter opens its chat.
 - A project's rows follow its sort ([chooser-start.md](chooser-start.md)). Pins and the steady order: `apps/tui/src/ui/order.rs` (`*` pins via `set_pin`).
-- Enter on an archive restores the exact recorded conversation into a fresh managed terminal on the same socket, keeping its logical project and launch profile; never reuse a pane or old tmux ID. Keep original tabs, dead/idle shells, layouts, and jobs. Never guess a session, project, or window; recover a missing cwd only from exact validated session metadata. A restored conversation replaces its archive. Hints restore through the same path, honoring `confirm_jumps` and the confirm key.
+- Enter on an archive restores the exact recorded conversation into a fresh managed terminal on the same socket, keeping its logical project and launch profile; never reuse a pane or old tmux ID. Keep original tabs, dead/idle shells, layouts, and jobs. Needs usable provider/session/cwd metadata: never guess a session, project, or window; recover a missing cwd only from exact validated session metadata. A restored conversation replaces its archive. Hints restore through the same path, honoring `confirm_jumps` and the confirm key.
 - A project header opens its session's active tab, else a plain shell in the recorded directory, also when all conversations are archived; it never resumes or requires resume IDs.
 - `x` confirms deleting exited history (keeps conversation files and processes) and asks to clean up its chats; another worker's agent goes through `delete_agent`. Enter and `x` work on archives in either view, history panel hidden or not.
-- Closing live targets or tagged selections first lists every affected conversation and topic. Offline cleanup stays pending in the worker's lifecycle journal; uncertain dispatch is never replayed. Deletion persists across refresh and reopen. Keep live idle/waiting agents.
+- Closing live targets or tagged selections lists every affected conversation and topic before confirming. Offline cleanup stays pending in the worker's lifecycle journal; uncertain dispatch is never replayed. Deletion persists across refresh and reopen. Keep live idle/waiting agents.
 
 ### Preview
 

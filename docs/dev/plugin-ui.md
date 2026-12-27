@@ -2,8 +2,8 @@
 
 Plugins put buttons and pages into the apps as data. No plugin code, HTML, or script reaches a device.
 
-- The web, iOS, and the chooser can draw every kind: layouts are rows, columns, and pages; colours
-  are tones; motion is optional.
+- Every kind must be drawable by the web, iOS, and the chooser: layouts are rows,
+  columns, and pages; colours are tones; motion is optional.
 - The public reference is `website/docs/src/content/docs/building/plugin-ui.md`: update it
   with any slot, kind, or field change.
 - More: [what a click does](plugin-ui-on.md), [client state and data flow](plugin-ui-flow.md),
