@@ -331,6 +331,13 @@ every try. To an agent `list_agents` gives with `saves_messages: true` (a Claude
 its Mod, on this worker), `submitted` then means the message is saved on the agent's computer: it
 waits there, through restarts of the worker, the Mod, and Claude, and goes to the agent one at a
 time, in order, once. The same `request` again sends nothing and answers how the message stands.
+So is the owner's to one that ended, by the `id` of a `list_history` entry with
+`saves_messages: true`, and to one being stopped or that ended since it was listed: it waits as `ended`, and the
+worker resumes the conversation for it, three times at most, across its own restarts too; then it is
+refused `not_started`. One that waited already when the agent ended starts nothing, nor does one
+sent before a close or a deletion that came after it: it goes once the agent runs again. If its
+conversation is deleted while the agent starts, that agent ends again; one started for a message
+taken back meanwhile stays, idle.
 One sent without `request` is saved the same way under an id of the worker's, the receipt's `prompt`:
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that

@@ -887,7 +887,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let keys = [conversation.as_str(), process.as_str()];
     let declared = if !vendetta_agents::agents::bindings::declared_here(&conversation, &process) {
         None
-    } else if control.worker_caller() {
+    } else if control.worker_caller() && control.saved_owners != Some(true) {
         let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
         ensure!(
             claim.is_some(),
