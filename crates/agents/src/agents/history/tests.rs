@@ -1416,6 +1416,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     vendetta_layers_testing::serve();
     let (dir, receipts) = (directory(), lifecycle::directory());
     let pid = std::process::id();
+    let at = chrono::Utc::now().timestamp_millis();
     let start = crate::agents::discovery::process_start(pid);
     let ran = |running: bool, session: &str| {
         let mut entry = entry();
@@ -1439,7 +1440,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     let status = |session: &str| -> HookRecord {
         serde_json::from_value(serde_json::json!({
             "provider": "codex", "pid": pid, "process_start": start, "session_id": session,
-            "state": "idle", "detail": "", "updated_ms": ran(true, session).updated_ms,
+            "state": "idle", "detail": "", "updated_ms": at,
             "cwd": "", "heartbeat_ms": 0,
         }))
         .unwrap()
@@ -1464,6 +1465,12 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     assert!(!hook_journaled(&old));
     record_hook(&old).unwrap();
     assert!(gone() && conversation_deleted("codex", "left").unwrap());
+    // It went back just before a deletion, which its journal does not have yet.
+    let mut back = status("left");
+    back.updated_ms += 1000;
+    back.write(&state).unwrap();
+    crate::agents::hooks::forget(&state, &ran(true, "left"));
+    assert!(back.file(&state).exists());
     // It goes back: used from here on, also once its journal dropped the record.
     let mut back = ran(true, "left");
     back.updated_ms += 1000;
