@@ -127,13 +127,12 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_progress",
             "read_agent_question",
             "read_agent_todos",
-            "send_image",
             "wait_for_agent",
         ],
     ),
     (
         Agent(ID, Undeclared),
-        &["close_agent", "resume_agent", "send_message"],
+        &["close_agent", "resume_agent", "send_image", "send_message"],
     ),
     (Agent(ID, OwnerOrWorker), &["restart_agent"]),
     (

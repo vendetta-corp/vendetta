@@ -181,7 +181,11 @@ fn enter_stopped(
 /// An agent quitting a declared agent would only have it resumed, and five
 /// quits read as a crash loop: only the owner stops one. The refusal, from
 /// every source but the owner's own clients, schedules included.
-pub(super) fn declared_quit(control: &Control, id: &str, text: &str) -> Result<Option<Sent>> {
+pub(in crate::control::methods) fn declared_quit(
+    control: &Control,
+    id: &str,
+    text: &str,
+) -> Result<Option<Sent>> {
     let declared = quits(text)
         && !match control.saved_owners {
             Some(owners) => owners,

@@ -174,6 +174,24 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
     let quit = json!({"agent": bound, "prompt": "/exit", "wait_ms": 10});
     let quit = c.0.as_agent(&caller, "deliver_first", quit).unwrap();
     assert_eq!(quit["outcome"], "refused", "{quit}");
+    // Nor by the terminal it is in, under a key nothing has, or with a picture.
+    let (id, _) = vendetta_protocol::worker_identity(&bound).unwrap();
+    let nobody = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "nobody");
+    let nobody = vendetta_protocol::worker_key(id, &nobody).unwrap();
+    assert!(
+        agent["pane"].as_str().is_some_and(|pane| !pane.is_empty()),
+        "{agent}"
+    );
+    let quit = json!({"agent": nobody, "prompt": "/exit", "wait_ms": 1_000,
+        "server_key": agent["server_key"], "pane": agent["pane"]});
+    let quit = c.0.as_agent(&caller, "deliver_first", quit).unwrap();
+    assert_eq!(quit["outcome"], "refused", "{quit}");
+    let mut picture = super::reach::naming("send_image", &["id"], &bound);
+    picture["text"] = json!("/exit");
+    let quit = c.0.as_agent(&caller, "send_image", picture).unwrap();
+    assert_eq!(quit["rejected"], true, "{quit}");
+    let took = running.received();
+    assert!(!took.iter().any(|text| text.contains("/exit")), "{took:?}");
     super::coordinator::leave(&c);
     drop(c);
     // B's other agent, the one that filed the project, with its own record.

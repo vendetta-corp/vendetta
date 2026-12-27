@@ -201,7 +201,12 @@ fn declared_guard(
     if control.worker_caller()
         || !matches!(
             method,
-            "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
+            "close_agent"
+                | "close_idle_agent"
+                | "send_image"
+                | "send_message"
+                | "rename_agent"
+                | "resume_agent"
         )
     {
         return Ok(None);
@@ -246,7 +251,9 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) => {
+        "send_image" | "send_message"
+            if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) =>
+        {
             use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
             Ok(Some(serde_json::to_value(Sent {
                 reason: Some(SendRefusal::Other(OWNER_STOPS.into())),

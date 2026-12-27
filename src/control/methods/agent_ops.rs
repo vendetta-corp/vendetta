@@ -829,6 +829,9 @@ impl Control {
                 ..Default::default()
             })
         };
+        if let Some(quit) = super::conversation::prompts::declared_quit(self, id, text)? {
+            return Ok(serde_json::to_value(quit)?);
+        }
         let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
             Err(_) => return Ok(receipt(false)?),

@@ -4,6 +4,7 @@
 //! the host asks the sandbox for each conversation by its key, never judging
 //! one gone from a listing that no longer holds it.
 
+use super::create_photos::PNG;
 use super::sandbox::Host;
 use super::wait;
 use serde_json::{Value, json};
@@ -118,6 +119,19 @@ fn declared_agents_resume_their_conversations_after_a_quiet_sandbox_is_recreated
             let why = quit["reason"].as_str().unwrap();
             assert!(why.starts_with("declared: "), "{quit}");
         }
+        let picture = json!({"id": agent["conversation_key"], "text": "/exit",
+            "images": [{"mime_type": "image/png", "data": PNG}]});
+        let quit = host.worker.as_agent(&bystander, "send_image", picture);
+        let quit = quit.unwrap();
+        assert_eq!(quit["rejected"], true, "{quit}");
+        let why = quit["reason"].as_str().unwrap();
+        assert!(why.starts_with("declared: "), "{quit}");
+        let typed = host.home(NAME).join(format!(
+            ".local/state/world/input-{}.log",
+            agent["sandbox"]["pid"]
+        ));
+        let typed = std::fs::read_to_string(typed).unwrap();
+        assert!(!typed.contains("/exit"), "{typed}");
     }
 
     host.sandbox(Command::Stop {

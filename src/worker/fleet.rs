@@ -1984,7 +1984,7 @@ fn undeclared(
                     reason: Some(why),
                     ..Closed::default()
                 })?,
-                "send_message" => serde_json::to_value(Sent {
+                "send_image" | "send_message" => serde_json::to_value(Sent {
                     reason: Some(SendRefusal::Other(why)),
                     ..Sent::refused(id)
                 })?,

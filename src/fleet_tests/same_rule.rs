@@ -180,6 +180,11 @@ fn an_agent_may_ask_the_same_on_each_worker() {
     let quit = |named: &Named| json!({"id": named.conversation, "text": "/exit"});
     let first_quit =
         |named: &Named| json!({"agent": named.conversation, "prompt": "/exit", "wait_ms": 10_000});
+    let caption = |named: &Named| {
+        let mut args = named.args("send_image", &["id"]);
+        args["text"] = json!("/exit");
+        args
+    };
     let mut differ = Vec::new();
 
     for (here, there) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
@@ -225,6 +230,35 @@ fn an_agent_may_ask_the_same_on_each_worker() {
             &first_quit,
             &mut differ
         ));
+        assert!(!asked(
+            here,
+            there,
+            &there.declared,
+            "send_image",
+            &caption,
+            &mut differ
+        ));
+        // Nor by the terminal it is in, under a key nothing has.
+        let row = there.worker.call("list_agents", json!({}))["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["conversation_key"] == there.declared.conversation.as_str())
+            .cloned()
+            .unwrap();
+        assert!(
+            row["pane"].as_str().is_some_and(|pane| !pane.is_empty()),
+            "{row}"
+        );
+        let nobody = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "nobody");
+        let far = vendetta_protocol::worker_key(&there.id, &nobody).unwrap();
+        for (side, key) in [(there, nobody), (here, far)] {
+            let quit = json!({"agent": key, "prompt": "/exit", "wait_ms": 1_000,
+                "server_key": row["server_key"], "pane": row["pane"]});
+            let quit = side.worker.0.as_agent(&side.caller, "deliver_first", quit);
+            let quit = quit.unwrap();
+            assert_eq!(quit["outcome"], "refused", "{quit}");
+        }
         // One of its own for each worker that asks.
         let mut ends = |method: &str, args: &Asks| {
             let own = fresh(&format!("{method}-own"));
@@ -240,6 +274,7 @@ fn an_agent_may_ask_the_same_on_each_worker() {
         };
         ends("send_message", &quit);
         ends("deliver_first", &first_quit);
+        ends("send_image", &caption);
         for method in ENDS {
             ends(method, &|named: &Named| named.args(method, &["id"]));
         }

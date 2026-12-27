@@ -977,7 +977,7 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, worke
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
 `delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
-through `send_message` from anyone but the owner and supervised plugins; the owner's
+through `send_message`, `send_image`, and `deliver_first` from anyone but the owner and supervised plugins; the owner's
 `close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
 One stopped while idle (`idle_stopped`) is the exception to `resume_agent`: anyone may
 resume it, unless it is also paused or failed.
