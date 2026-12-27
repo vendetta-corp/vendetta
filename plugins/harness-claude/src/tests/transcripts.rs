@@ -2216,21 +2216,33 @@ fn a_questions_answer_is_logged_in_the_owners_words() {
     use vendetta_harness::wire::{LogRead, LogSaid, SessionRef};
     let told = "Your questions have been answered. You can now continue.";
     let asked = json!([{"question": "Which color?"}, {"question": "How many?"}]);
-    for (questions, answers, expected) in [
-        (&asked, json!({"Which color?": "Red"}), "Red"),
+    let none = json!(null);
+    let one = json!({"Which color?": {"notes": "A dark one"}});
+    let blank = json!({"Which color?": {"notes": " "}, "How many?": {"preview": "2"}});
+    let red = json!({"Which color?": "Red"});
+    let both = json!({"How many?": "Two", "Which color?": "Red"});
+    for (questions, answers, notes, expected) in [
+        (&asked, red.clone(), &none, "Red"),
+        (&asked, red.clone(), &one, "Red\nA dark one"),
+        (&asked, red.clone(), &blank, "Red"),
         (
             &asked,
-            json!({"How many?": "Two", "Which color?": "Red"}),
-            "Which color? Red\nHow many? Two",
+            both.clone(),
+            &one,
+            "Which color? Red\nA dark one\nHow many? Two",
         ),
-        (&json!([]), json!({"Which color?": "Red"}), told),
-        (&asked, json!({"Which color?": ["Red"]}), told),
+        (&asked, both, &none, "Which color? Red\nHow many? Two"),
+        (&json!([]), red, &none, told),
+        (&asked, json!({"Which color?": ["Red"]}), &none, told),
     ] {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());
         let content = json!([{"type": "tool_result", "tool_use_id": "ask", "content": told}]);
         let mut record = claude_record(dir.path(), "answer", "user", "", content);
         record["toolUseResult"] = json!({"questions": questions, "answers": answers});
+        if !notes.is_null() {
+            record["toolUseResult"]["annotations"] = notes.clone();
+        }
         writeln!(file, "{record}").unwrap();
         let session = SessionRef {
             session_id: CLAUDE_SESSION.into(),
