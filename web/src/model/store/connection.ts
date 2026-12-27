@@ -266,7 +266,7 @@ export class ConnectionSlice {
       // did waits as failed for the owner, cleared if Vendetta had it after all.
       // An upload under way resumes from what Vendetta holds once a connection is back.
       for (const [clientId, held] of [...this.unanswered]) if (held.again) this.unanswered.delete(clientId);
-      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.unanswered.keys(), ...this.held]);
+      const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys(), ...this.preparing, ...this.unanswered.keys(), ...this.held]);
       if (unconfirmed.length) {
         this.state = failed;
         this.record(unconfirmed);
