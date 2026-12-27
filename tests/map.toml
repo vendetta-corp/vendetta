@@ -1105,7 +1105,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/app_live_diffs.py"
 tier = "nightly"
-paths = ["crates/harness/src/edits.rs", "crates/harness/src/served/tool_detail.rs", "src/control/methods/conversation.rs", "plugins/app/src/app_server/agents.rs", "crates/harness/src/served/transcripts.rs", "crates/chat-router/src/running.rs", "plugins/app/src/app/live_diffs.rs", "plugins/app/src/app/transport.rs", "plugins/harness-claude/src/lib.rs", "tests/app_live_diffs.py"]
+paths = ["crates/harness/src/edits.rs", "crates/harness/src/served/tool_detail.rs", "src/control/methods/conversation.rs", "plugins/app/src/app_server/agents.rs", "crates/harness/src/served/transcripts.rs", "crates/chat-router/src/running.rs", "plugins/app/src/app/live_diffs.rs", "plugins/app/src/app/transport.rs", "plugins/harness-claude/src/lib.rs", "crates/agents/src/agents/message_log/part.rs", "crates/message-log/src/schema.sql", "tests/app_live_diffs.py"]
 before = ["itest"]
 needs = "claude"
 note = "A Claude Edit reaches the app wire as live edits that settle to applied; none reach a connection with live diffs off; a tool line expands to its input and result through tool_detail."
@@ -1986,7 +1986,7 @@ paths = ["website/**", "tests/fixtures/file_limits.mjs"]
 [[test]]
 run = "cd website/site && bun run build && bun run check:overflow"
 tier = "nightly"
-paths = ["website/site/**", "website/shared/**", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**", "plugins/*/PLUGIN.md", "workflows/**", "apps/tui/PLUGIN.md", "integrations/plugins.txt", "website/docs/scripts/sync.ts"]
+paths = ["website/site/**", "website/shared/**", "web/src/styles/tokens.css", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**", "plugins/*/PLUGIN.md", "workflows/**", "apps/tui/PLUGIN.md", "integrations/plugins.txt", "website/docs/scripts/sync.ts"]
 before = ["website-site"]
 needs = "Chrome, or Playwright's Chromium"
 note = "The build downloads the site's videos from R2 (website/README.md, \"Media\"); `bun run check:media` lists captures pages ask for that aren't made yet."
@@ -2001,7 +2001,7 @@ note = "Fails when running/commands.md differs from the binary's --help, in a wo
 [[test]]
 run = "cd website/docs && bun run check:sync && bun run build && bun run check:links"
 tier = "nightly"
-paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
+paths = ["website/docs/**", "website/shared/**", "web/src/styles/tokens.css", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
 before = ["website-docs"]
 note = "check:sync fails when the docs/ pages the docs site copies changed: run `cd website/docs && bun run sync` and commit what it writes."
 

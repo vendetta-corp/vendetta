@@ -567,7 +567,8 @@ pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
 }
 
 /// Takes back `pause`'s pause of those bindings among `paused` that `keys`
-/// name: their stop failed, and they still run.
+/// name: their stop failed, and they still run. A start since the pause came
+/// after no closed run then.
 pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
     if paused.is_empty() {
         return Ok(());
@@ -580,6 +581,8 @@ pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
                 && keys.iter().any(|key| !key.is_empty() && agent.names(key))
             {
                 agent.paused = false;
+                let key = (agent.folder.clone(), agent.id.clone());
+                OVER.lock().unwrap().remove(&key);
             }
         }
         Ok(())
@@ -826,6 +829,47 @@ mod tests {
         store.agents[1].idle_stopped = true;
         store.agents[1].paused = true;
         assert!(wake_in(&mut store, &["conversation-idle"], 9).is_none());
+    }
+
+    #[test]
+    fn a_stop_that_failed_leaves_no_run_over_though_it_was_started_meanwhile() {
+        vendetta_layers_testing::serve();
+        let agent = Declared {
+            folder: "/p".into(),
+            id: "helper".into(),
+            provider: "claude".into(),
+            cwd: "/p".into(),
+            process_key: Some("run".into()),
+            conversation_key: Some("talk".into()),
+            session_id: Some("s".into()),
+            paused: false,
+            idle_stopped: false,
+            failed: None,
+            superseded: false,
+            untrusted: false,
+            starting: None,
+            place: None,
+            spec: Spec::default(),
+        };
+        update(|store| {
+            store.agents.push(agent.clone());
+            Ok(())
+        })
+        .unwrap();
+        let paused = pause(&["talk", "run"]).unwrap();
+        assert_eq!(paused.len(), 1);
+        // The owner's Start, as `file::start` makes it.
+        update(|store| {
+            let agent = &mut store.agents[0];
+            let run = agent.process_key.take().unwrap();
+            set_over(agent, &run);
+            agent.paused = false;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(over(&agent).as_deref(), Some("run"));
+        unpause(&paused, &["talk".into(), "run".into()]).unwrap();
+        assert_eq!(over(&agent), None);
     }
 
     #[test]

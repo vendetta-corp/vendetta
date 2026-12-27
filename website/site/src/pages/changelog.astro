@@ -13,14 +13,20 @@ import { releases } from "../data/changelog";
     <p class="none">Nothing is listed yet. <a class="link" href={docs("reference/changelog")}>The docs' changelog</a> lists what each version contains.</p>
   )}
   {releases.map((release) => (
-    <section>
-      <h2>{release.title} <span class="mono muted">{release.date}</span></h2>
+    <Fragment>
+      <h2>{release.title} <span class="day">{release.date}</span></h2>
       <ul>{release.changes.map((change) => <li set:html={change} />)}</ul>
-    </section>
+    </Fragment>
   ))}
 </Text>
+
 <style>
-  .none {
-    margin-top: 32px;
+  .day {
+    display: block;
+    margin-top: 2px;
+    color: var(--ink-3);
+    font-size: var(--s-small);
+    font-weight: 400;
+    letter-spacing: 0;
   }
 </style>

@@ -76,8 +76,8 @@ export interface SessionOptions {
   url: string;
   /** What the server says of its workers. */
   endpoints?: Endpoints;
-  /** After each change of `endpoints`; always null, as the page never goes to a worker by itself. */
-  onEndpoint?: (direct: WorkerAddress | null) => void;
+  /** After each change of `endpoints`. */
+  onEndpoint?: () => void;
   /** The coordinator named its workers again, as a worker linked or dropped off. */
   onWorkers?: (workers: WorkerAddress[]) => void;
   credentials: Credentials;
@@ -420,13 +420,13 @@ export class Session {
         endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
         endpoints.workers(frame.workers);
         if (!welcomedBefore) endpoints.answered(Date.now());
-        this.options.onEndpoint?.(null);
+        this.options.onEndpoint?.();
         this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
       }
       const named = endpoints && workersEvent(frame);
       if (named) {
         endpoints.workers(named.workers);
-        this.options.onEndpoint?.(null);
+        this.options.onEndpoint?.();
         this.options.onWorkers?.(Array.isArray(named.workers) ? (named.workers as WorkerAddress[]) : []);
       }
       if (heard?.welcomed) {

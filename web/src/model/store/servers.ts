@@ -129,7 +129,7 @@ export class ServersSlice {
       this.firstSent.set(id, first);
       if (!chat.findLocal(state, id)) {
         state = chat.addOutgoing(state, { ...message, clientId: id });
-        for (const server of first.to ?? []) state = chat.wentTo(state, id, server || undefined);
+        if (first.went) state = chat.wentTo(state, id);
         if (message.delivery === "failed") state = chat.failLocal(state, id, message.error ?? "Not sent");
       }
       if (left && message.delivery === "sending" && chat.findLocal(state, id)?.delivery === "sending" && this.mayRepeat(id)) this.held.add(id);
@@ -144,12 +144,11 @@ export class ServersSlice {
     this.record([id]);
   }
 
-  /** Notes the server a send was written to, or with `refused` that the last one ran nothing. */
-  noteWent(this: AppStore, id: string, server = "", refused = false) {
+  /** Notes that a send was written, or with `refused` that the server ran nothing. */
+  noteWent(this: AppStore, id: string, refused = false) {
     const known = this.firstSent.get(id);
     if (!known) return;
-    const { to = [], ...first } = known;
-    this.firstSent.set(id, { ...first, to: refused ? to.slice(0, -1) : [...to.filter((other) => other !== server), server] });
+    this.firstSent.set(id, { ...known, went: !refused });
     this.record([id]);
   }
 
@@ -159,12 +158,6 @@ export class ServersSlice {
     if (first?.at === undefined) return true;
     const ago = Date.now() - first.at;
     return first.device === this.device && ago > -AHEAD_MS && ago < KNOWN_MS;
-  }
-
-  /** `mayRepeat`, by the server that serves now: the send went to no other. */
-  knownHere(this: AppStore, id: string): boolean {
-    const server = this.direct?.id ?? "";
-    return this.mayRepeat(id) && !this.firstSent.get(id)?.to?.some((to) => to !== server);
   }
 
   /** Forgets the sends held that Vendetta has by now, and the `ended` one: answered, or discarded. */
@@ -208,7 +201,7 @@ export class ServersSlice {
       const message = chat.findLocal(this.state, id);
       if (message?.delivery === "sending") {
         this.askAgain.add(id);
-        const why = this.knownHere(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
+        const why = this.mayRepeat(id) ? await this.sendAgain(message, id) : UNCONFIRMED;
         if (why) this.failLocal(id, why);
       }
       if (!this.leaving) this.held.delete(id);
