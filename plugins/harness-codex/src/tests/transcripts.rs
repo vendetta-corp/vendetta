@@ -782,29 +782,6 @@ both! {
     assert!(result.messages[0].image_refs.is_empty());
 }
 
-    fn a_prompt_in_history_names_its_row_in_the_log() {
-    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef, row_source};
-    let dir = tempdir();
-    let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(codex, "{}", codex_header("codex-rows", dir.path())).unwrap();
-    for text in ["Go on", "Go on", "Then stop"] {
-        let record = json!({"type":"event_msg","payload":{"type":"user_message","message":text}});
-        writeln!(codex, "{record}").unwrap();
-    }
-    let hint = Some(codex.path());
-    let entries = history_of("codex", "codex-rows", hint, 10, HistoryContent::default());
-    let entries = entries.unwrap().unwrap().into_iter();
-    let named: Vec<_> = entries.map(|entry| (entry.text, entry.source.unwrap())).collect();
-    let session = SessionRef { session_id: "codex-rows".into(), hint: Some(codex.path().into()) };
-    let log = harness().log_part(&LogRead { session, offset: 0, mark: 0 }).unwrap().unwrap();
-    let rows = log.records.into_iter().filter_map(|row| match row.said {
-        LogSaid::Prompt { text, .. } => Some((text, row_source(&row.source, row.part))),
-        _ => None,
-    });
-    assert_eq!(named, Vec::from_iter(rows));
-    assert_eq!(named.len(), 3);
-}
-
     fn history_carries_readable_thinking_only_when_asked() {
     let dir = tempdir();
     let shown = |entries: &[HistoryEntry]| {

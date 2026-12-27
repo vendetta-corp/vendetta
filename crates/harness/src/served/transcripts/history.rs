@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::super::Kit;
-use super::log::{record_source, words_part};
+use super::log::{prompt_part, record_source, words_part};
 use super::progress::agent_text;
 use super::scan::{attach_images, continued, links_continued, sent_back_maybe};
 use super::{complete_end, stamp};
@@ -516,10 +516,10 @@ fn scan_history(
         } else if let Some(text) = history_prompt(provider, &value) {
             Some(HistoryEntry {
                 owner: true,
+                source: source(prompt_part(provider, &value, &text)),
                 text,
                 ts_ms,
                 key,
-                source: source(words_part(provider, &value)),
                 joined,
                 ..Default::default()
             })
