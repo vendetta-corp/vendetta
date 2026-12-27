@@ -319,6 +319,15 @@ fn chats(link: &Link, made: &str) -> Vec<(Found, String)> {
     link.with_history(|entries| entries.iter().filter_map(found).collect())
 }
 
+/// Whether what the message log has of the conversation `key` is of the sandbox that has its name
+/// now: not of an earlier one, nor of one attached, whose own host has it.
+pub(crate) fn is_of_todays(key: &str) -> bool {
+    let link = sandbox_identity(key).and_then(|(name, _)| super::link::links()?.get(name));
+    let link = link.filter(|link| !link.sandbox.attached);
+    let now = link.and_then(|link| projects::made(&link.sandbox.directory).ok());
+    now.is_some_and(|now| copies::made(key).is_ok_and(|made| made == Some(now)))
+}
+
 /// Whether `key` is of a sandbox that is gone with all it had: no longer configured here, or
 /// purged. What is left of its chats is this worker's alone.
 pub(super) fn is_removed(links: &Links, key: &str) -> Result<bool> {

@@ -2,11 +2,29 @@
 //! stopped, deleted with the chat, and still there once the sandbox is removed.
 
 use super::sandbox::Host;
-use super::wait;
+use super::{people, wait};
 use serde_json::{Value, json};
 use vendetta_people::people::sandboxes::cli::{Command, Of};
+use vendetta_protocol::{Event, Topic};
 
 const NAME: &str = "demo";
+
+/// A host that keeps its log at once.
+fn started() -> Host {
+    Host::start_with(
+        "host",
+        &[NAME],
+        "",
+        &[
+            ("VENDETTA_TEST_LINK_REFRESH_MS", "200"),
+            ("VENDETTA_TEST_SANDBOX_CHATS_GAP_MS", "50"),
+            ("VENDETTA_TEST_SANDBOX_CHATS_LOOK_MS", "500"),
+            ("VENDETTA_TEST_MESSAGE_LOG_FIRST_MS", "10"),
+            ("VENDETTA_TEST_MESSAGE_LOG_LIST_MS", "300"),
+            ("VENDETTA_TEST_LOG_ROOM", "none"),
+        ],
+    )
+}
 
 /// The texts the host's log has of `conversation`; none without a chat.
 fn said(host: &Host, conversation: &Value) -> Option<Vec<String>> {
@@ -55,19 +73,7 @@ fn delete(host: &Host, conversation: &Value) -> anyhow::Result<Value> {
 
 #[test]
 fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
-    let host = Host::start_with(
-        "host",
-        &[NAME],
-        "",
-        &[
-            ("VENDETTA_TEST_LINK_REFRESH_MS", "200"),
-            ("VENDETTA_TEST_SANDBOX_CHATS_GAP_MS", "50"),
-            ("VENDETTA_TEST_SANDBOX_CHATS_LOOK_MS", "500"),
-            ("VENDETTA_TEST_MESSAGE_LOG_FIRST_MS", "10"),
-            ("VENDETTA_TEST_MESSAGE_LOG_LIST_MS", "300"),
-            ("VENDETTA_TEST_LOG_ROOM", "none"),
-        ],
-    );
+    let host = started();
     host.create(NAME);
     let (one, kept) = agent(&host, "one", "buy the milk");
     let process = vendetta_protocol::process_key(
@@ -132,4 +138,118 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
     let answer = delete(&host, &kept).unwrap();
     assert_eq!(answer["deleted"], true, "{answer}");
     wait("its rows gone too", || said(&host, &kept).is_none());
+}
+
+/// Shares the sandbox with ana, or no longer.
+fn share(host: &Host, shared: bool) {
+    let share = json!({"id": "s1", "project": NAME, "person": "ana", "created_ms": 1});
+    let shares = if shared { vec![share] } else { Vec::new() };
+    let path = host.worker.state().join("shares.json");
+    let new = path.with_extension("new");
+    std::fs::write(&new, json!({ "shares": shares }).to_string()).unwrap();
+    std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    std::fs::rename(new, path).unwrap();
+}
+
+/// A shared chat is read from its sharer's log for as long as it is shared, by its own person
+/// alone, and never one of an earlier sandbox of its name.
+#[test]
+fn a_shared_chat_is_read_from_its_sharers_log_while_it_is_shared() {
+    const NOT_SHARED: &str = "share_none: this is not shared with you, or no longer";
+    let host = started();
+    people::registry(&host.worker.state(), &[("ana", "Ana"), ("bob", "Bob")]);
+    share(&host, true);
+    host.create(NAME);
+    let (_one, conversation) = agent(&host, "one", "buy the milk");
+    let ana = people::person(&host.worker, "ana", |_, _| String::new());
+    let owner = ana.owner();
+    let read = |method: &str, args: Value| ana.as_agent(&owner, method, args);
+
+    let sharer = format!("person:{}", people::admin());
+    let logs = || read("chat_log", json!({"people": true})).unwrap()["computers"].clone();
+    wait("the sharer's log is listed", || logs()[0]["at"].is_object());
+    assert_eq!(logs()[0]["worker"], sharer.as_str());
+    // Her own list is as it was.
+    let own = read("chat_log", json!({})).unwrap();
+    assert_eq!(own["computers"].as_array().unwrap().len(), 1);
+    assert_ne!(own["computers"][0]["worker"], sharer.as_str());
+
+    let chats = read("chat_log_chats", json!({"worker": sharer})).unwrap();
+    let [chat] = chats["chats"].as_array().unwrap().as_slice() else {
+        panic!("not one chat");
+    };
+    let wrapped = vendetta_protocol::peer_key(&people::admin(), conversation.as_str().unwrap());
+    assert_eq!(chat["conversation"].as_str(), wrapped.as_deref());
+    let id = chat["id"].clone();
+    let page = || read("chat_log_page", json!({"worker": sharer, "chat": id}));
+    let first = page().unwrap();
+    let said = |page: &Value| -> Vec<String> {
+        let rows = page["rows"].as_array().unwrap().iter();
+        rows.map(|row| row["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(said(&first), ["Go", "buy the milk"]);
+
+    // What is said next is told of, and read on.
+    let app = ana.run(|| {
+        let socket = vendetta_protocol_rt::socket_path().unwrap();
+        vendetta_protocol_rt::Client::connect(&socket, "world").unwrap()
+    });
+    app.subscribe(&[Topic::ChatLog]).unwrap();
+    host.inside(NAME).reply(&_one, "buy the bread");
+    let of_sharer = Event::ChatLog {
+        worker: sharer.clone(),
+    };
+    let changes = json!({"worker": sharer, "after": first["at"], "open": [id]});
+    wait("the new words", || {
+        let _ = app.next_event(std::time::Duration::from_millis(100));
+        let new = read("chat_log_changes", changes.clone()).unwrap();
+        said(&new).contains(&"buy the bread".to_owned())
+    });
+    host.inside(NAME).reply(&_one, "buy the jam");
+    wait("ana hears of it", || {
+        let event = app.next_event(std::time::Duration::from_secs(1)).unwrap();
+        event.as_ref() == Some(&of_sharer)
+    });
+
+    // Bob, with whom nothing is shared, gets no more than of a chat there is none of.
+    let mut bob = people::Linked::to_admin(&host.worker, "bob", "bob");
+    let none = bob.call("chat_log", json!({})).unwrap();
+    assert_eq!(none["computers"], json!([]));
+    for chat in [id.clone(), json!("none")] {
+        let refused = bob.call("chat_log_page", json!({"chat": chat}));
+        assert_eq!(refused.unwrap_err(), NOT_SHARED);
+    }
+
+    // The share ends between two calls: refused at the sharer's, by the next one.
+    let mut raw = people::Linked::to_admin(&host.worker, "ana", "ana");
+    let mut raw_page = || raw.call("chat_log_page", json!({"chat": id}));
+    assert!(raw_page().is_ok());
+    share(&host, false);
+    assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
+    assert!(page().unwrap_err().to_string().contains(NOT_SHARED));
+    share(&host, true);
+    assert!(raw_page().is_ok());
+
+    // Another sandbox of that name is shared now, not the first one's chats; its owner has both.
+    host.sandbox(Command::Remove {
+        name: NAME.into(),
+        purge: true,
+        force: true,
+    })
+    .unwrap();
+    share(&host, true);
+    host.create(NAME);
+    let (_two, second) = agent(&host, "two", "buy the salt");
+    assert_eq!(raw_page().unwrap_err(), NOT_SHARED);
+    let listed = raw.call("chat_log_chats", json!({})).unwrap();
+    let listed: Vec<_> = (listed["chats"].as_array().unwrap().iter())
+        .map(|chat| chat["conversation"].clone())
+        .collect();
+    assert_eq!(listed, [second]);
+    assert!(said_there(&host, &conversation));
+}
+
+fn said_there(host: &Host, conversation: &Value) -> bool {
+    said(host, conversation).is_some_and(|said| said.contains(&"buy the milk".to_owned()))
 }

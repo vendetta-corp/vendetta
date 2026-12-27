@@ -143,7 +143,11 @@ fn follow(
 
 /// The workers with a copy here, also those that left the fleet since.
 fn computers(coordinator: &Coordinator, params: Value) -> Result<Value> {
-    let ChatLog {} = serde_json::from_value(params)?;
+    let ChatLog { people } = serde_json::from_value(params)?;
+    ensure!(
+        !people,
+        "What people share is read at the worker they share it with"
+    );
     let logs = &coordinator.message_logs;
     let listed = coordinator.registry.list();
     let mut computers = Vec::new();

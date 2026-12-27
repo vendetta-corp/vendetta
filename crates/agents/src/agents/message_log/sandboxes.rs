@@ -353,6 +353,16 @@ impl Store {
     }
 }
 
+/// Which sandbox of its name the copy of `conversation` is of, as [`Found::new`] was told; none
+/// without a copy.
+pub fn made(conversation: &str) -> io::Result<Option<String>> {
+    with(|store| {
+        let copy = store.copies.get(conversation);
+        let copy = copy.filter(|copy| !copy.files.is_empty());
+        Ok(copy.map(|copy| copy.note.made.clone()))
+    })
+}
+
 /// Whether anything of `found` may be new.
 pub fn is_due(found: &Found) -> bool {
     let due = with(|store| {

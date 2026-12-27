@@ -103,7 +103,7 @@ impl Log {
         Ok(News::After(After {
             rows,
             chats: changed.collect::<Result<_>>()?,
-            gone: ids(self.gone(from, i64::MAX)?),
+            gone: self.gone(from, i64::MAX)?,
             at: Position { rev, ..now },
             more,
         }))
@@ -202,7 +202,7 @@ impl Copied {
         if let News::After(news) = &mut news {
             // Deleted here while its home is off, which has not said so yet.
             news.gone
-                .extend(ids(self.now.gone_where(NOT_HEARD, (i64::MAX,))?));
+                .extend(self.now.gone_where(NOT_HEARD, (i64::MAX,))?);
         }
         Ok(news)
     }
@@ -233,8 +233,4 @@ impl Copied {
         }
         Err(Error::NoChat)
     }
-}
-
-fn ids(gone: Vec<Gone>) -> Vec<String> {
-    gone.into_iter().map(|gone| gone.chat).collect()
 }

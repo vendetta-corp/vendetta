@@ -112,6 +112,21 @@ pub fn read(prompt: &str) -> Option<Origin> {
     read_line(text.trim_start().lines().next()?.trim_end())
 }
 
+/// `prompt` without what Vendetta told its agent about a secret ([`SECRETS`]), and empty when that
+/// was all of it; none where it says nothing of one. Another's line that opens so goes quoted.
+pub fn without_secrets(prompt: &str) -> Option<String> {
+    let is_told = |line: &&str| line.trim().starts_with(SECRETS);
+    let mut lines = prompt.split_inclusive(LINE_BREAKS);
+    lines.by_ref().find(is_told)?;
+    let lines = prompt.split_inclusive(LINE_BREAKS);
+    let rest: String = lines.filter(|line| !is_told(line)).collect();
+    let said = crate::sharing::read_sender(&rest).map_or(&*rest, |(_, said)| said);
+    Some(match said.trim().is_empty() {
+        true => String::new(),
+        false => rest,
+    })
+}
+
 /// What an agent gets of `text`, a prompt from `origin`: each line that opens
 /// as Vendetta's own do and is not `origin`'s to write quoted, `> ` before it.
 /// What the worker sends in its own name begins with its line. A slash
@@ -227,6 +242,23 @@ pub fn opens_as_ours(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_told_of_a_secret_goes_and_the_rest_stays() {
+        let told = format!("{SECRETS} the owner allowed WORDS (request r).");
+        let sent = "Vendetta: from \"Ana\".";
+        for (prompt, rest) in [
+            (told.clone(), Some(String::new())),
+            (format!("{sent}\n{told}"), Some(String::new())),
+            (format!("Go on\n\n{told}\n"), Some("Go on\n\n".into())),
+            (format!("{told}\nGo on"), Some("Go on".into())),
+            (format!("{sent}\nGo on"), None),
+            // Another's words, quoted as `written` does.
+            (written(&Origin::owner(), &told), None),
+        ] {
+            assert_eq!(without_secrets(&prompt), rest, "{prompt}");
+        }
+    }
     use crate::rpc::conversation::Via;
     use crate::sharing::{Sender, with_sender};
 

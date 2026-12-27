@@ -55,6 +55,8 @@ pub(crate) const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// together: a sandbox's link has 16 channels, and the owner keeps the rest.
 const PERSON_CALLS: usize = 4;
 const PEOPLE_CALLS: usize = 8;
+/// What reading the message log counts as among them: no sandbox's name.
+const LOG: &str = "message log";
 /// The longest `wait_for_agent` across a share, as on this host.
 const WAIT_SECONDS: u64 = 30;
 
@@ -490,6 +492,7 @@ pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Opti
         declared.remove("worker");
     }
     map.insert("share".into(), share_json(share));
+    super::log::keep_notices(&mut entry);
     Some(entry)
 }
 
@@ -561,7 +564,12 @@ impl Session {
             subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
             "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, and providers only"
         );
-        let (events, overflowed) = (self.peers.context.subscribe)(subscribe.topics);
+        let mut topics = subscribe.topics;
+        // What the log has of a chat comes with its transcript.
+        if topics.contains(&Topic::Transcripts) {
+            topics.push(Topic::ChatLog);
+        }
+        let (events, overflowed) = (self.peers.context.subscribe)(topics);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
@@ -684,6 +692,12 @@ impl Session {
             | "sandbox_recreate"
             | "sandbox_fetch"
             | "sandbox_update" => self.admin_call(method, params),
+            method if super::log::METHODS.contains(&method) => {
+                let _slot = SLOTS.take(LOG, &self.person.name).context(
+                    "log_busy: you read as much of this log as one person may at once; try again",
+                )?;
+                super::log::serve(&self.person.name, method, params)
+            }
             _ if allowed(method) => self.by_id(method, params),
             _ => bail!("peer_unsupported: {method} is not offered across a share"),
         }
@@ -926,7 +940,11 @@ impl Session {
         }
         let result = self.control.call(method, params);
         self.control.speak_for(None);
-        let result = result?;
+        let mut result = result?;
+        // A tool call is shown as it was.
+        if method != "read_agent_tool" {
+            super::log::keep_notices(&mut result);
+        }
         if method == "read_agent_messages" {
             self.remember_references(&result);
         }
@@ -1149,6 +1167,7 @@ fn write_events(
     person: &str,
 ) {
     let mut seq = 0;
+    let mut log_stood = None;
     while let Ok(mut event) = events.recv() {
         if stop.load(Ordering::Acquire) {
             break;
@@ -1169,6 +1188,14 @@ fn write_events(
                 .is_none()
         {
             continue;
+        }
+        if let Event::ChatLog { worker } = &mut event {
+            // Another person's is theirs to tell of.
+            let of_another = vendetta_protocol::rpc::chat_log::log_person(worker).is_some();
+            worker.clear();
+            if of_another || !super::log::is_news(person, &mut log_stood) {
+                continue;
+            }
         }
         seq += 1;
         let frame = Frame::Event { seq, event };
@@ -1425,6 +1452,25 @@ mod tests {
         assert_eq!(
             shared_teams(&shares, "bob", &teams),
             json!({"teams": [], "managers": {}})
+        );
+    }
+
+    #[test]
+    fn notices_stay_with_their_owner() {
+        let notice = format!("{} WORDS", vendetta_protocol::prompt_lines::SECRETS);
+        let mut read = json!({"supported": true, "messages": [
+            {"owner": true, "text": notice, "key": 1}, {"owner": true, "text": "Go", "key": 2},
+            {"owner": false, "text": "Done", "key": 3}]});
+        super::super::log::keep_notices(&mut read);
+        let texts: Vec<_> = (read["messages"].as_array().unwrap().iter())
+            .map(|message| message["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["Go", "Done"]);
+        let mut listed = json!({"title": notice, "detail": notice, "project": "groceries"});
+        super::super::log::keep_notices(&mut listed);
+        assert_eq!(
+            listed,
+            json!({"title": "", "detail": "", "project": "groceries"})
         );
     }
 

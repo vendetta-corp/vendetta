@@ -84,9 +84,17 @@ pub(super) fn refuse_linked(control: &Control, method: &str) -> Result<()> {
 }
 
 /// Refuses the message log to every plugin but this worker's own app. The coordinator's reads the
-/// copies there, not this log through its relay.
-pub(super) fn refuse_log(peer: &Peer, method: &str) -> Result<()> {
-    let app = |plugin: String| plugin == "app";
+/// copies there, not this log through its relay; only what others share with this person it reads
+/// here, as no copy has that.
+pub(super) fn refuse_log(peer: &Peer, method: &str, params: &serde_json::Value) -> Result<()> {
+    use vendetta_protocol::rpc::chat_log::log_person;
+    let of_people = || match method {
+        "chat_log" => params["people"] == true,
+        _ => params["worker"].as_str().and_then(log_person).is_some(),
+    };
+    let app = |plugin: String| {
+        plugin == "app" || plugin == crate::worker::relay::name("app") && of_people()
+    };
     ensure!(
         !method.starts_with("chat_log") || peer.plugin().is_none_or(app),
         "owner_only: {method} is for the owner and their app"
@@ -372,4 +380,50 @@ pub(super) fn service_caller(
         return Ok(caller(CallerKind::Any, None));
     }
     Err(why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn relayed(name: &str) -> Peer {
+        let manifest = vendetta_plugins::shipped_manifest("app");
+        Peer {
+            pid: 1,
+            start: String::new(),
+            relayed: Some((name.into(), manifest.unwrap())),
+            supervision: Supervision::default(),
+            reporter: false,
+        }
+    }
+
+    /// The coordinator's app has this worker's log from its copy there, and no other way.
+    #[test]
+    fn the_coordinators_app_reads_only_the_logs_of_people_here() {
+        let app = relayed("coordinator-app");
+        let methods = [
+            "chat_log_chats",
+            "chat_log_changes",
+            "chat_log_page",
+            "chat_log_row",
+        ];
+        for method in methods.into_iter().chain(["chat_log_file"]) {
+            for own in [
+                json!({}),
+                json!({"worker": ""}),
+                json!({"worker": "w1", "people": true}),
+            ] {
+                assert!(refuse_log(&app, method, &own).is_err(), "{method}");
+            }
+            let of_ana = json!({"worker": "person:ana"});
+            assert!(refuse_log(&app, method, &of_ana).is_ok(), "{method}");
+            for other in ["coordinator-ntfy", "ntfy"] {
+                assert!(refuse_log(&relayed(other), method, &of_ana).is_err());
+            }
+        }
+        assert!(refuse_log(&app, "chat_log", &json!({})).is_err());
+        assert!(refuse_log(&app, "chat_log", &json!({"worker": "person:ana"})).is_err());
+        assert!(refuse_log(&app, "chat_log", &json!({"people": true})).is_ok());
+    }
 }

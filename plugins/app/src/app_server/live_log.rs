@@ -93,6 +93,7 @@ impl Follower {
             .next_event(wait)?
         {
             match event {
+                Event::ChatLog { worker } if rpc::log_person(&worker).is_some() => {}
                 Event::ChatLog { worker } if self.stands.contains_key(&worker) => {
                     self.news.insert(worker);
                 }
@@ -109,7 +110,7 @@ impl Follower {
 
     /// Every computer whose log can be read: its chats, all of one not followed yet.
     fn computers(&mut self, shared: &Shared) -> Result<()> {
-        let listed: rpc::ChatLogs = log::call(shared, &rpc::ChatLog {})?;
+        let listed: rpc::ChatLogs = log::call(shared, &rpc::ChatLog::default())?;
         let mut there = BTreeSet::new();
         for computer in listed.computers {
             let Some(at) = computer.at.filter(|_| !computer.failed) else {
