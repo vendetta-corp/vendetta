@@ -135,15 +135,15 @@ def main() -> None:
         write(own, carded(False, True))
         write(ann, carded(False, True).replace(b'{"request":"c0","destination":{"channel":"app","thread":"t1","group":"g1"},"message":"m0"},', b""))
         said = run("--look")
-        assert "going back is free" in said and "1 open cards for several computers: Boat (1)" in said, said
-        assert "1 open cards for several computers of ann's, from" in said, said
+        assert "going back is free" in said and "1 open cards for several computers, whose change waits for `vendetta owner confirm` on each: Boat (1)" in said, said
+        assert "1 open cards for several computers, whose change waits for `vendetta owner confirm` on each of ann's, from" in said, said
         run()
         assert own.read_bytes() == carded(False) and ann.read_bytes() == chats()
         # A stop or deletion under way goes on without the mark that its agent was kept.
         ending = lambda kept: chats(marked={1: 5}).replace(b'{"kind":"input","sequence":5}', b'{"kind":"terminate","sequence":5,"delete":true' + kept + b"}")
         write(own, ending(b',"kept":true'))
         said = run("--look")
-        assert "going back is free" in said and "1 marks of kept agents whose stop or deletion is under way: Boat (1)" in said, said
+        assert "going back is free" in said and "1 `kept` marks of stops or deletions under way: Boat (1)" in said, said
         run()
         assert own.read_bytes() == ending(b"")
         write(own, carded(False))
@@ -178,6 +178,12 @@ def main() -> None:
         assert "3 saved messages were never given to their agents, and will not be once this goes back: Groceries (2), a chat without a name (1)" in said, said
         assert "1 saved messages are with their agents, not read yet" in said and "NOT free" in said, said
         assert log.execute("SELECT count(*) FROM row").fetchone() == (7,)
+        # One an older version marked, with no process noted, is told of; one that was given to a process is settled.
+        given = json.dumps({"kept": {"owners": True, "to": [7, "start"]}, "attempt": "a"})
+        log.executemany("INSERT INTO row VALUES (?, ?, ?, ?, ?)", [(2, "may_have_arrived", "r8", WORDS, kept), (1, "may_have_arrived", "r9", WORDS, given)])
+        log.commit()
+        said = run("--look", ok=False)
+        assert "1 saved messages were marked by an older version, may never have been given, and are not sent again: tell their owner: a chat" in said, said
         # Said on going back too, whose services are stopped by then.
         assert "3 saved messages were never given" in run()
         # One in a state this program does not know is not free, and stops nothing.

@@ -6,8 +6,8 @@
     repair.py --look    whether going back is free, while all runs; changes nothing
 
 It takes out four things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
-their way to their computer, the open cards that stand for several computers, each of which raises its own again, and
-`kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
+their way to their computer, the open cards that stand for several computers, whose change waits until the owner runs
+`vendetta owner confirm` on each, and `kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
 the owner took from the coordinator. A chat that has no other trace of such a message is marked, so that the version
 before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
 goes alone or with what holds it. What fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
@@ -101,8 +101,8 @@ def taken_out(path, value):
     whose = f" of {person(path)}'s" if person(path) else ""
     owed, found = value.get("owed"), []
     for count, what, all_of in ((len(owed) if isinstance(owed, list) else "unreadable", "messages on their way", objects(owed) if "owed" in value else None),
-                                (len(open_cards(value)), "open cards for several computers", open_cards(value) or None),
-                                (len(kept_ends(value)), "marks of kept agents whose stop or deletion is under way", kept_ends(value) or None)):
+                                (len(open_cards(value)), "open cards for several computers, whose change waits for `vendetta owner confirm` on each", open_cards(value) or None),
+                                (len(kept_ends(value)), "`kept` marks of stops or deletions under way", kept_ends(value) or None)):
         if all_of is not None:
             named = counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in all_of)
             found.append(f"{count} {what}{whose}" + ("" if whose else f": {named}"))
@@ -204,8 +204,9 @@ def repair():
 
 
 def saved(log):
-    """The messages saved in LOG that their agents did not read yet, by chat: those that wait here, and those given.
-    The worker holds its log for itself: a copy is read, made while it stood still. Last, how many can't be read."""
+    """The messages saved in LOG that their agents did not read yet, by chat: those that wait here, those given,
+    and those that ended unread with no agent's process noted, which an older version marked and may never have given.
+    One that waited again after a try keeps that try's process, and counts as tried. The worker holds its log for itself: a copy is read, made while it stood still. Last, how many can't be read."""
     with tempfile.TemporaryDirectory(prefix="vendetta-look-") as folder:
         copy = Path(folder) / "log.db"
         files = [(path, copy.with_name("log.db" + path.name[len(log.name):])) for path in (log, log.with_name(log.name + "-wal"))]
@@ -226,18 +227,19 @@ def saved(log):
         db = sqlite3.connect(copy)
         try:
             rows = db.execute("SELECT row.state, chat.title, row.data FROM row JOIN chat ON chat.no = row.chat "
-                              "WHERE row.state IN ('waiting', 'given') AND row.request IS NOT NULL").fetchall()
+                              "WHERE row.state IN ('waiting', 'given', 'may_have_arrived') AND row.request IS NOT NULL").fetchall()
         finally:
             db.close()
     # One from before messages were saved has no `kept`: the version before follows it as this one does.
-    names, odd = {"waiting": [], "given": []}, 0
+    names, odd = {"waiting": [], "given": [], "may_have_arrived": []}, 0
     for state, title, data in rows:
         try:
-            if "kept" in json.loads(data or "{}"):
+            kept = json.loads(data or "{}").get("kept")
+            if kept is not None and (state != "may_have_arrived" or not kept.get("to")):
                 names[state].append(str(title or "a chat without a name"))
-        except (TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError):
             odd += 1
-    return names["waiting"], names["given"], odd
+    return *names.values(), odd
 
 
 def all_read():
@@ -249,14 +251,15 @@ def all_read():
         try:
             if not log.exists():
                 continue
-            waiting, given, odd = saved(log)
+            waiting, given, marked, odd = saved(log)
         except Exception as error:
             print(f"NOT KNOWN whether saved messages wait: {short(log)}: {why(error)}")
             known = False
             continue
         whose = f" of {person(log)}'s" if person(log) else ""
         for names, what in ((waiting, "were never given to their agents, and will not be once this goes back"),
-                            (given, "are with their agents, not read yet, and may be lost once this goes back")):
+                            (given, "are with their agents, not read yet, and may be lost once this goes back"),
+                            (marked, "were marked by an older version, may never have been given, and are not sent again: tell their owner")):
             if names:
                 print(f"{len(names)} saved messages{whose} {what}" + ("" if whose else f": {counted(names)}"))
         if odd:
