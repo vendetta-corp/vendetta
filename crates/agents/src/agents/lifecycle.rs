@@ -112,28 +112,17 @@ impl Request {
     }
 }
 
-/// Voids for good each receipt of the conversation `entry` that another process
-/// has and `older` takes: whoever ran it again uses it, whatever becomes of its
-/// journal.
-pub(super) fn ran_again(
-    directory: &Path,
-    entry: &Entry,
-    older: impl Fn(&Request) -> bool,
-) -> Result<()> {
-    let (conversation, process) = (conversation(entry), process(entry));
-    let of_another = |request: &Request| {
-        !request.ran_again
-            && request.conversation_key == conversation
-            && request.process_key != process
-            && older(request)
-    };
+/// Voids for good each receipt of the conversation `entry` that this run of it
+/// followed: whoever ran it again uses it, whatever becomes of its journal.
+pub(super) fn ran_again(directory: &Path, entry: &Entry) -> Result<()> {
+    let followed = |request: &Request| !request.ran_again && request.is_before(entry);
     let requests = list(directory)?;
-    if !requests.iter().any(of_another) {
+    if !requests.iter().any(followed) {
         return Ok(());
     }
     let path = directory.join("lifecycle");
     let _lock = private_directory(&path)?;
-    for request in requests.iter().filter(|request| of_another(request)) {
+    for request in requests.iter().filter(|request| followed(request)) {
         let path = path.join(format!("{}.json", request.id));
         // Its state may have changed since it was listed.
         let mut request: Request = read(&path)?;
@@ -311,6 +300,10 @@ pub fn transition(directory: &Path, id: &str, expected: State, next: State) -> R
         request.id == id && request.state == expected,
         "Deletion receipt changed; operation not replayed"
     );
+    ensure!(
+        !(request.ran_again && next == State::Uncertain),
+        "The conversation ran again since; its chat stays"
+    );
     request.state = next;
     save(&path, &request)
 }
@@ -327,6 +320,13 @@ pub fn recover_prepared(directory: &Path, request: &Request) -> Result<bool> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing state parent"))?
         .join("history");
+    // Used again since it was asked for, as after a crash cut it off: it stays.
+    let used = (list(directory)?.iter())
+        .any(|current| current.id == request.id && current.ran_again)
+        || crate::agents::history::ran_since(&history, request);
+    if used {
+        return Ok(false);
+    }
     let gone = crate::agents::history::delete_from(
         &history,
         &entry,
@@ -1071,10 +1071,53 @@ mod tests {
         // Auto-delete takes it for unfinished only while the receipt stands.
         let asked = || crate::agents::auto_delete::requested().unwrap();
         assert_eq!(asked(), [conversation(&first)].into());
-        ran_again(&directory(), &again, |_| true).unwrap();
+        ran_again(&directory(), &again).unwrap();
         assert!(asked().is_empty());
         delete(&again);
         assert!(listed().is_empty() && deleted());
+    }
+
+    /// Cut off before it was carried out, as by a crash, and the conversation used
+    /// again meanwhile: the owner asked for what was there then.
+    #[test]
+    fn a_deletion_cut_off_leaves_a_conversation_that_ran_again() {
+        use crate::agents::history::recorded;
+        vendetta_layers_testing::serve();
+        let journal = crate::agents::history::directory();
+        std::fs::create_dir_all(&journal).unwrap();
+        let first = entry();
+        for marked in [false, true] {
+            let made = prepare(&directory(), &[(first.clone(), Vec::new())]).unwrap();
+            let mut again = first.clone();
+            again.process_start = "200".into();
+            again.updated_ms = chrono::Utc::now().timestamp_millis() + 1000;
+            let path = journal.join("hook-again.json");
+            std::fs::write(&path, serde_json::to_vec(&[&again]).unwrap()).unwrap();
+            if marked {
+                ran_again(&directory(), &again).unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+            assert!(!recover_prepared(&directory(), &made[0]).unwrap());
+            assert_eq!(recorded(&conversation(&first)).is_empty(), marked);
+            let listed = list(&directory()).unwrap();
+            let kept = listed.iter().find(|one| one.id == made[0].id).unwrap();
+            assert_eq!((kept.state, kept.ran_again), (State::Prepared, marked));
+        }
+    }
+
+    /// The chat of one that ran again is not deleted for the old request.
+    #[test]
+    fn a_router_does_not_take_up_a_deletion_whose_conversation_ran_again() {
+        vendetta_layers_testing::serve();
+        let first = entry();
+        let made = prepare(&directory(), &[(first.clone(), Vec::new())]).unwrap();
+        let step = |from, to| transition(&directory(), &made[0].id, from, to);
+        step(State::Prepared, State::Ready).unwrap();
+        let mut again = first;
+        again.process_start = "200".into();
+        again.updated_ms = chrono::Utc::now().timestamp_millis() + 1000;
+        ran_again(&directory(), &again).unwrap();
+        assert!(step(State::Ready, State::Uncertain).is_err());
     }
 
     /// Sets `path`'s times `seconds` back, as a folder last changed then.

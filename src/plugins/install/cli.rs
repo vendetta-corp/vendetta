@@ -168,6 +168,10 @@ pub fn run(command: Option<Command>, config: Option<PathBuf>) -> Result<()> {
             )? {
                 bail!("Not removed");
             }
+            if names.contains(&"web") {
+                // Else it is started again and again without its program.
+                vendetta_coordinator::service::web_stop()?;
+            }
             let removed = first_party::remove(&groups)?;
             if removed.is_empty() {
                 println!("{} was not installed", names.join(", "));

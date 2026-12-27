@@ -357,7 +357,10 @@ fn an_invalid_list_leaves_the_plan_shown() {
 #[test]
 fn a_card_links_an_items_change_where_the_web_client_opens_it() {
     let (_directory, harness, mut router) = fixture("idle");
-    router.configure_web_links(Some("wss://vendetta.example:8443/v1".into()));
+    router.configure_web_links(vendetta_protocol::WebClient::new(
+        "wss://vendetta.example:8443/v1",
+        None,
+    ));
     router.tick().unwrap();
     harness.lock().todos = Some(json!({"phases":[{"name":"Plan","items":[
         {"text":"Fix login","status":"done","change":"vendetta://page/diff/change-ab12cd34"},

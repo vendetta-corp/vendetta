@@ -10,6 +10,7 @@ vi.mock("idb-keyval", () => {
     set: async (key: string, value: unknown, store: unknown) => void of(store).set(key, value),
     del: async (key: string, store: unknown) => void of(store).delete(key),
     clear: async (store: unknown) => of(store).clear(),
+    update: async (key: string, change: (old: unknown) => unknown, store: unknown) => void of(store).set(key, change(of(store).get(key))),
   };
 });
 vi.stubGlobal("indexedDB", {});
@@ -63,6 +64,21 @@ async function sendOne(marks: MarkStore, withVoice = false) {
   return { ok, draft };
 }
 
+it("a send beside another tab's keeps both, and its old copy goes only as the new one comes", async () => {
+  const [one, two] = [host(), host()];
+  const [here, there] = [await ready(one), await ready(two)];
+  await sendOne(here);
+  const copies: (string | undefined)[] = [];
+  const { stageMarked, forget } = two;
+  Object.assign(two, { stageMarked: (...sent: Parameters<typeof stageMarked>) => (copies.push("staged"), stageMarked(...sent)), forget: (id: string) => (copies.push("forgot"), forget(id)) });
+  const draft = addMark(newDraft("g2", "t", [photo.id]), { blob: photo.id, note: "Too light" })[0];
+  const sending = there.post({ topic: "t", replyTo: "403", text: "", marks: draft.marks, marked: [{ ...photo }] }, [{ data: new Blob(["jpg"]), numbers: [1] }], "c2", () => two.forget("c2"));
+  expect(copies).toEqual([]);
+  await sending;
+  expect(copies).toEqual(["forgot", "staged"]);
+  expect(Object.keys((await ready(host())).sends).sort()).toEqual(["c1", "c2"]);
+});
+
 describe("marked sends", () => {
   beforeEach(() => db.forEach((store) => store.clear()));
 
@@ -99,7 +115,7 @@ describe("marked sends", () => {
     expect(marks.sends).toEqual({});
     expect(marks.drafts).toEqual({});
     expect(files.size).toBe(0);
-    expect(db.get("vendetta-marks")!.has("sends")).toBe(false);
+    expect(db.get("vendetta-marks")!.get("sends") ?? {}).toEqual({});
   });
 
   it("go again whole when one failed, under its own ID, replacing it", async () => {

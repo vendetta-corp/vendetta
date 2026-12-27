@@ -657,12 +657,8 @@ impl Router {
                 return here;
             }
         }
-        if let Some(link) = self
-            .web_url
-            .as_deref()
-            .and_then(|url| reference::web_link(url, wanted))
-        {
-            return Some(link);
+        if let Some(web) = &self.web {
+            return Some(web.conversation(wanted));
         }
         destination.and_then(|destination| self.transport.status_link(destination, None))
     }

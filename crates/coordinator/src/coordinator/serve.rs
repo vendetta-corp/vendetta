@@ -155,6 +155,8 @@ pub struct Coordinator {
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
+    /// The web app's, where links to it open.
+    pub web_address: Option<String>,
     /// `[[shared]]` and `[[placement]]`, told every link (`settings.rs`).
     pub settings: super::settings::SharedSettings,
     /// The `{ secret }` references `coordinator.toml`'s plugin tables name,
@@ -267,6 +269,7 @@ pub fn serve() -> Result<()> {
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
         app_url: super::app_url(&config.plugins),
+        web_address: super::web_address(&config.plugins),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -1106,7 +1109,11 @@ pub(super) fn worker_call(
     match method {
         // Asked once per link; a worker whose coordinator predates it hears
         // "Unknown method" and knows of no app.
-        "coordinator_app" => return Ok(json!({ "app_url": coordinator.app_url })),
+        "coordinator_app" => {
+            return Ok(json!({
+                "app_url": coordinator.app_url, "web_address": coordinator.web_address,
+            }));
+        }
         // What its app shows of the fleet, kept for while the link is down.
         "list_workers" => {
             let mut workers = coordinator.registry.list();

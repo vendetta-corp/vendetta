@@ -20,13 +20,14 @@ mapfile -t packages < <(
     bash -c '
         source ./install.sh
         g=integrations/plugins.txt
-        c=$(record_value "$(install_record)" plugins)
+        c=$(record_value "$(install_record)" plugins) || exit 1
         c=$(resolve_plugins "$g" "$c")
         while read -r k n p; do
             [ "$k" = bin ] && [ "$p" != - ] && echo "$p"
         done < <(plugin_entries "$g" "$c")
     ' | awk '!seen[$0]++'
 )
+[[ ${#packages[@]} -gt 0 ]] || exit 1
 
 if [ "${#packages[@]}" -le 30 ]; then
     echo "FAIL [build_local]: expected >30 packages from install.sh, got ${#packages[@]}" >&2
@@ -38,5 +39,8 @@ for p in "${packages[@]}"; do
     args+=(-p "$p")
 done
 
+# shellcheck source=../../install.sh
+source ./install.sh
+web_to_pack "${packages[@]}"
 tests/slot cargo build --release --locked "${args[@]}"
 echo "built $VENDETTA_REVISION sources $VENDETTA_IMAGE_SOURCES"
