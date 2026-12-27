@@ -176,7 +176,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         _ => match reach(name) {
             Some(Reach::Agent(names, asker)) if names_elsewhere(control, args) => {
                 may_ask(control, name, asker)?;
-                if names.contains(&"id") {
+                if name == "resume_agent" {
+                    resume(control, &link, name, args)
+                } else if names.contains(&"id") {
                     by_id(control, &link, name, args)
                 } else {
                     by_keys(control, &link, name, args, names)
@@ -1896,6 +1898,30 @@ fn by_id(
     let mut result = send(link, signed(control, claimed, call)?)?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
+}
+
+/// `resume_agent` on the worker that has the conversation, which hears the
+/// owner whoever asks here, so it is told when that is not the owner. An agent
+/// this worker's own project file placed there is declared here alone.
+fn resume(
+    control: &mut Control,
+    link: &Arc<Link>,
+    name: &str,
+    args: &Value,
+) -> Result<Option<Value>> {
+    use vendetta_agents::agents::bindings;
+    if control.worker_caller() || control.is_owner()? {
+        return by_id(control, link, name, args);
+    }
+    let target = args["id"].as_str().and_then(|id| control.fleet_target(id));
+    ensure!(
+        !target.is_some_and(|target| bindings::is_declared(&target.key, "")),
+        "{}",
+        bindings::OWNER_RESUMES
+    );
+    let mut args = args.clone();
+    args["for_agent"] = json!(true);
+    by_id(control, link, name, &args)
 }
 
 /// A call naming agents by key in the arguments `names`, on the worker that
