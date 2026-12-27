@@ -92,18 +92,21 @@ impl Hub {
             return None;
         }
         let origin = row.data.as_ref().map(|data| data["origin"].clone());
-        let entry: crate::HistoryEntry = serde_json::from_value(json!({
+        let mut entry: crate::HistoryEntry = serde_json::from_value(json!({
             "owner": owner, "text": asked.unwrap_or(&row.text), "ts_ms": row.at_ms, "key": row.key,
             "response": thinking || says(row, "interim"), "thinking": thinking,
             "anchor": log_anchor(row), "origin": origin,
         }))
         .ok()?;
+        if row.kind == "message" {
+            crate::router::read_sender_line(&mut entry, state.me.as_deref());
+        }
         // With no chat here none is known: no topic would be the root chat.
         let files = (entry.anchor.as_ref().zip(topic.as_deref()))
             .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
             .unwrap_or_default();
         let carried = (sent_as(row).filter(|_| owner)).and_then(|name| self.media().carried(name));
-        let said = !row.text.trim().is_empty();
+        let said = !entry.text.trim().is_empty();
         let message = said.then(|| entry_message(self, state, topic, &entry, files));
         // Files alone.
         let bare = || {

@@ -600,6 +600,9 @@ pub struct LaunchRequest {
     /// The conversation's display name, for a harness that takes it at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The new conversation's id, for a harness that takes it at launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// The owner's workflows for the agent, for a harness that takes them at
     /// launch (`launch_instructions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -130,6 +130,9 @@ pub(crate) fn tell(link: &Link, woken: &Woken, list: &mut dyn FnMut() -> Result<
         let looked = Instant::now();
         let mut due = looked + look;
         match list() {
+            // Just started, it may not know all that run yet, and those it lacks
+            // would read as gone: until it does, it has not listed them.
+            Ok(answer) if answer["partial"] == true => due = looked + RETRY.min(look),
             Ok(answer) => {
                 failing = false;
                 let sum = summed.elapsed() >= sum_every;
