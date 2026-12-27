@@ -19,10 +19,10 @@ struct Log {
     before: Vec<LogEpoch>,
     /// The coordinator's copy, which may be behind.
     copy: bool,
-    /// How many changes its computer has that this copy has yet to take.
-    ahead: u64,
     /// Rows and chats one answer brings.
     most: usize,
+    /// Of a copy: what its computer was seen to have beyond it.
+    lacks: u64,
 }
 
 impl Log {
@@ -81,6 +81,15 @@ impl Log {
         self.gone.push((rev, chat.into()));
     }
 
+    /// A copy that has nothing yet.
+    fn empty() -> Self {
+        Self {
+            copy: true,
+            most: 1000,
+            ..Self::default()
+        }
+    }
+
     fn stands(&self) -> (String, u64) {
         (self.epoch.clone(), self.rev)
     }
@@ -89,7 +98,7 @@ impl Log {
         LogPlace {
             epoch: self.epoch.clone(),
             rev,
-            seen: self.rev + self.ahead,
+            seen: self.rev + self.lacks,
             before: self.before[self.before.len().saturating_sub(16)..].to_vec(),
         }
     }
@@ -117,7 +126,8 @@ impl Log {
         };
         let reached = after.rev.max(after.seen);
         if after.epoch == self.epoch {
-            return (reached > self.rev).then_some(if self.copy { "behind" } else { "anew" });
+            let short = after.rev > self.rev || after.seen > self.rev + self.lacks;
+            return short.then_some(if self.copy { "behind" } else { "anew" });
         }
         let named = if self.copy {
             self.place(self.rev).before
@@ -149,8 +159,12 @@ impl Log {
         let args = &ask.args;
         let chat = args.chat.as_deref().unwrap_or_default();
         match ask.action {
-            "computers" => json!({"computers":
-                [{"worker": HERE, "name": "Here", "at": self.place(self.rev)}]}),
+            "computers" => {
+                let at = (!self.epoch.is_empty()).then(|| self.place(self.rev));
+                json!({"computers": [{"worker": HERE, "name": "Here", "at": at}]})
+            }
+            // It has no chat to read.
+            _ if self.epoch.is_empty() => Value::Null,
             "chats" => {
                 let mut chats: Vec<_> = self.chats.keys().map(|id| self.chat(id)).collect();
                 chats.sort_by_key(|chat| std::cmp::Reverse((chat.ts, chat.id.clone())));
@@ -166,7 +180,7 @@ impl Log {
                 let mut rows: Vec<_> = self.rows.iter().filter(|row| row.chat == chat).collect();
                 rows.retain(|row| row.n.is_none_or(|n| n < before));
                 rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
-                let limit = args.limit.unwrap() as usize;
+                let limit = args.limit.unwrap().min(200) as usize;
                 let more = rows.len() > limit;
                 let rows = rows.split_off(rows.len().saturating_sub(limit));
                 json!(LogPage {
@@ -259,6 +273,12 @@ impl App {
 
     /// The chat's rows are the log's newest, by name and place, `count` of them.
     fn shows(&self, log: &Log, count: usize) {
+        self.has(log, count);
+        let stand = self.book.stand(HERE, CHAT);
+        assert!(stand.read && !stand.catching_up, "{stand:?}");
+    }
+
+    fn has(&self, log: &Log, count: usize) {
         let of = |row: &&LogRow| row.chat == CHAT;
         let mut newest: Vec<_> = log.rows.iter().filter(of).collect();
         newest.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
@@ -267,8 +287,6 @@ impl App {
             rows.iter().map(|row| (row.key, row.n, row.rev)).collect()
         };
         assert_eq!(brief(self.book.rows(HERE, CHAT)), brief(newest));
-        let stand = self.book.stand(HERE, CHAT);
-        assert!(stand.read && !stand.catching_up, "{stand:?}");
     }
 
     fn kept(&self) -> Vec<String> {
@@ -362,7 +380,7 @@ fn far_behind_a_chat_starts_again_from_its_newest_page() {
     assert_eq!(app.book.rows(HERE, CHAT).len(), 503);
     log.say(CHAT);
     app.settle(&mut log);
-    assert_eq!(app.asked, ["computers", "page", "chats"]);
+    assert_eq!(app.asked, ["computers", "page", "chats", "changes"]);
     app.shows(&log, app.book.rows(HERE, CHAT).len());
     assert!(app.book.rows(HERE, CHAT).len() <= 51);
     let stand = app.book.stand(HERE, CHAT);
@@ -376,16 +394,17 @@ fn far_behind_a_chat_starts_again_from_its_newest_page() {
 fn a_copy_on_its_way_is_followed_without_passing_over_what_it_has_yet_to_take() {
     let mut log = Log::new(3);
     let mut app = App::open(&mut log);
-    (log.most, log.ahead) = (200, 20_000);
+    (log.most, log.lacks) = (200, 20_000);
     for part in 1..=5 {
         for _ in 0..450 {
             log.say(CHAT);
         }
         log.say(&format!("chat {part}"));
-        log.ahead -= 451;
+        log.lacks -= 451;
         app.told(&mut log);
         let shown = app.book.rows(HERE, CHAT).len();
-        app.shows(&log, shown);
+        app.has(&log, shown);
+        assert!(app.book.stand(HERE, CHAT).catching_up);
         assert_eq!(app.book.kept().len(), 1 + part);
     }
 }
@@ -417,6 +436,27 @@ fn a_chat_opened_late_or_closed_meanwhile_is_read_again() {
     late.book.answered(&page.id, &old);
     late.settle(&mut log);
     late.shows(&log, 5);
+}
+
+#[test]
+fn a_closed_chat_keeps_its_newest_rows_and_opens_from_them_without_a_hole() {
+    let mut log = Log::new(400);
+    let mut app = App::open(&mut log);
+    for _ in 0..3 {
+        app.book.older(HERE, CHAT);
+        app.settle(&mut log);
+    }
+    app.shows(&log, 200);
+    app.book.older(HERE, CHAT);
+    let late = app.book.asks().remove(0);
+    app.book.close(HERE, CHAT);
+    app.answer(&mut log, &late);
+    app.shows(&log, KEPT);
+    app.book.open(HERE, CHAT);
+    assert!(app.settle(&mut log).is_empty());
+    app.book.older(HERE, CHAT);
+    app.settle(&mut log);
+    app.shows(&log, KEPT + 50);
 }
 
 #[test]
@@ -505,7 +545,8 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     let ask = app.book.asks().remove(0);
     assert_eq!(ask.action, "delete");
     assert_eq!(app.kept().len(), 4, "until it is gone");
-    app.answer(&mut log, &ask);
+    let gone = app.answer(&mut log, &ask).gone;
+    assert_eq!(gone, BTreeSet::from([(HERE.into(), "before-clear".into())]));
     assert_eq!(app.kept(), ["old", "older", CHAT]);
     // Refused, it stays.
     app.book.delete(HERE, "old");
@@ -521,6 +562,11 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     // Elsewhere, also while the app was away.
     log.remove(CHAT);
     app.book.connected();
+    let mut gone = BTreeSet::new();
+    for ask in app.book.asks() {
+        gone.append(&mut app.answer(&mut log, &ask).gone);
+    }
+    assert!(gone.contains(&(HERE.into(), CHAT.into())));
     app.settle(&mut log);
     assert_eq!(app.kept(), ["old", "older"]);
     assert!(app.book.stand(HERE, CHAT).gone);
@@ -536,12 +582,15 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
         app.settle(&mut log);
     }
     app.book.close(HERE, "closed");
-    ["open", "closed"].into_iter().for_each(|id| log.remove(id));
+    log.say("listed");
+    app.told(&mut log);
+    let deleted = ["open", "closed", "listed"];
+    deleted.into_iter().for_each(|id| log.remove(id));
     log.say(CHAT);
     app.book.told(Some(HERE));
     let changes = app.book.asks().remove(0);
     app.book.answered(&changes.id, r#"{"anew": true}"#);
-    let mut changed = BTreeSet::new();
+    let (mut changed, mut gone) = (BTreeSet::new(), BTreeSet::new());
     loop {
         // The rows last: a list alone must do.
         let mut asks = app.book.asks();
@@ -550,9 +599,14 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
             break;
         }
         for ask in asks {
-            changed.append(&mut app.answer(&mut log, &ask).chats);
+            let mut answer = app.answer(&mut log, &ask);
+            changed.append(&mut answer.chats);
+            gone.append(&mut answer.gone);
         }
     }
+    // Also of one whose rows were never here: a picture may be.
+    let deleted = deleted.map(|id| (HERE.into(), id.into()));
+    assert_eq!(gone, BTreeSet::from(deleted));
     for id in ["open", "closed"] {
         assert!(changed.contains(&(HERE.into(), id.into())), "{id}");
         assert!(app.book.rows(HERE, id).is_empty(), "{id}");
@@ -580,13 +634,13 @@ fn a_book_saved_shows_the_same_and_goes_on_from_there() {
     };
     // With no connection yet.
     assert_eq!(again.kept(), [CHAT]);
-    again.shows(&log, SAVED);
+    again.shows(&log, KEPT);
     assert!(again.book.stand(HERE, CHAT).more);
     log.say(CHAT);
     again.book.open(HERE, CHAT);
     again.book.connected();
     assert_eq!(again.settle(&mut log), ["computers", "changes"]);
-    again.shows(&log, SAVED + 1);
+    again.shows(&log, KEPT + 1);
     assert!(LogBook::restored("{").kept().is_empty());
 }
 
@@ -674,6 +728,275 @@ fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
     app.shows(&log, 4);
 }
 
+/// The coordinator lists a computer once it is linked, and its copy may have nothing yet.
+#[test]
+fn a_computer_listed_before_its_copy_has_anything_is_asked_about_again() {
+    let mut log = Log::new(1).copied();
+    for late in [false, true] {
+        let mut app = App::default();
+        app.book.connected();
+        app.book.open(HERE, CHAT);
+        let mut asks = app.book.asks();
+        let ask = asks.remove(0);
+        let empty = Log::empty().answer(&ask).to_string();
+        asks.iter()
+            .for_each(|ask| drop(app.answer(&mut Log::empty(), ask)));
+        // The first batch comes before the answer, or after it.
+        if late {
+            app.book.told(Some(HERE));
+        }
+        app.book.answered(&ask.id, &empty);
+        if !late {
+            app.settle(&mut Log::empty());
+            app.book.told(Some(HERE));
+        }
+        app.settle(&mut log);
+        assert_eq!(app.kept(), [CHAT], "{late}");
+        log.say(CHAT);
+        app.told(&mut log);
+        app.shows(&log, log.rows.len());
+    }
+
+    // Refused, it is asked again too.
+    let mut app = App::default();
+    let ask = app.book.asks().remove(0);
+    app.book.failed(&ask.id, None);
+    app.book.again();
+    app.settle(&mut log);
+    assert_eq!(app.kept(), [CHAT]);
+}
+
+/// One computer's log can't be read, the others' can.
+#[test]
+fn a_computer_that_cannot_be_read_hides_no_other_and_is_asked_about_again() {
+    let mut log = Log::new(1);
+    let mut app = App::default();
+    let pauses = [0, 1].map(|_| {
+        let ask = app.book.asks().remove(0);
+        let mut answer = log.answer(&ask);
+        let computers = answer["computers"].as_array_mut().unwrap();
+        computers.push(json!({"worker": "broken", "failed": true}));
+        let changed = app.book.answered(&ask.id, &answer.to_string());
+        app.settle(&mut log);
+        assert_eq!(app.kept(), [CHAT]);
+        app.book.again();
+        changed.again_ms
+    });
+    assert_eq!(pauses, [Some(2_000), Some(4_000)]);
+    assert_eq!(app.book.unreadable(), ["an unknown computer"]);
+}
+
+/// What was read of it before stays, and the changes say when it can be read again.
+#[test]
+fn a_computer_that_can_no_longer_be_read_says_so_until_it_can() {
+    let mut log = Log::new(2);
+    let mut app = App::open(&mut log);
+    app.book.connected();
+    let mut asks = app.book.asks();
+    app.answer(&mut log, &asks.remove(1));
+    let listed = json!({"computers": [{"worker": HERE, "name": "Here", "failed": true}]});
+    let changed = app.book.answered(&asks[0].id, &listed.to_string());
+    assert!(changed.list);
+    assert_eq!(app.book.unreadable(), ["Here"]);
+    let refused = app.book.asks().remove(0);
+    assert_eq!(refused.action, "changes");
+    assert!(app.book.failed(&refused.id, None).again_ms.is_some());
+    assert!(app.book.stand(HERE, CHAT).failed);
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 2);
+    log.say(CHAT);
+    app.book.again();
+    let ask = app.book.asks().remove(0);
+    assert!(app.answer(&mut log, &ask).list);
+    assert!(app.book.unreadable().is_empty());
+    app.shows(&log, 3);
+}
+
+/// Someone reading far up in a chat stays there while it is read again: what is shown goes at once,
+/// for rows that reach as far up.
+#[test]
+fn a_chat_read_again_keeps_the_readers_place() {
+    // Closed meanwhile, or in the background for more changes than the log can tell apart.
+    for (new, anew) in [(10, false), (800, false), (800, true), (2_000, true)] {
+        let mut log = Log::new(130);
+        let mut app = App::open(&mut log);
+        app.book.older(HERE, CHAT);
+        app.settle(&mut log);
+        let read = app.book.rows(HERE, CHAT).len();
+        assert_eq!(read, 100);
+        app.book.close(HERE, CHAT);
+        (0..new).for_each(|_| log.say(CHAT));
+        if anew {
+            log.epoch = "another".into();
+        }
+        app.told(&mut log);
+        app.book.open(HERE, CHAT);
+        let mut refused = false;
+        loop {
+            let asks = app.book.asks();
+            if asks.is_empty() && !refused {
+                break;
+            }
+            refused = false;
+            for ask in asks {
+                // Refused once, it goes on after a pause.
+                let changed = if ask.args.before == Some(new + 81) && !app.asked.contains(&"no") {
+                    app.asked.push("no");
+                    refused = true;
+                    app.book.failed(&ask.id, None)
+                } else {
+                    app.answer(&mut log, &ask)
+                };
+                assert_eq!(changed.again_ms.is_some(), refused);
+                let shown = app.book.rows(HERE, CHAT).len();
+                assert!(shown == read || shown >= read + new as usize, "{shown}");
+                let stand = app.book.stand(HERE, CHAT);
+                assert!(stand.read && stand.more && !stand.jumped);
+                assert_eq!(stand.catching_up, shown == read, "{stand:?}");
+            }
+            if refused {
+                assert!(app.book.asks().is_empty());
+                app.book.again();
+            }
+        }
+        let shown = app.book.rows(HERE, CHAT).len();
+        assert!((read + new as usize..read + new as usize + 50).contains(&shown));
+        app.shows(&log, shown);
+    }
+}
+
+#[test]
+fn a_chat_far_behind_shows_its_newest_rows_and_says_so() {
+    let mut log = Log::new(60);
+    let mut app = App::open(&mut log);
+    app.book.close(HERE, CHAT);
+    (0..2_001).for_each(|_| log.say(CHAT));
+    app.told(&mut log);
+    app.book.open(HERE, CHAT);
+    app.settle(&mut log);
+    app.shows(&log, 50);
+    assert!(app.book.stand(HERE, CHAT).jumped);
+    app.book.older(HERE, CHAT);
+    assert!(!app.book.stand(HERE, CHAT).jumped);
+    app.settle(&mut log);
+    app.shows(&log, 100);
+}
+
+/// What the reader asked for while the chat was read again comes after that.
+#[test]
+fn older_rows_asked_for_while_a_chat_is_read_again_come_then() {
+    let mut log = Log::new(200);
+    let mut app = App::open(&mut log);
+    app.book.close(HERE, CHAT);
+    (0..100).for_each(|_| log.say(CHAT));
+    app.told(&mut log);
+    app.book.open(HERE, CHAT);
+    let ask = app.book.asks().remove(0);
+    app.answer(&mut log, &ask);
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 50);
+    app.book.older(HERE, CHAT);
+    app.settle(&mut log);
+    app.shows(&log, 200);
+}
+
+/// The list goes by when a chat last got something: one that gets it meanwhile is on no page.
+#[test]
+fn a_chat_that_moves_while_the_list_is_read_is_not_taken_for_deleted() {
+    for (held, moves_at) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+        let mut log = Log::new(1);
+        ["old", "older", "oldest"]
+            .iter()
+            .for_each(|chat| log.say(chat));
+        log.most = 1;
+        let mut app = match held {
+            true => App::open(&mut log),
+            false => App::default(),
+        };
+        app.book.open(HERE, CHAT);
+        if held {
+            log.epoch = "another".into();
+            app.book.told(Some(HERE));
+        }
+        let mut pages = 0;
+        for _ in 0..20 {
+            for ask in app.book.asks() {
+                app.answer(&mut log, &ask);
+                pages += usize::from(ask.action == "chats");
+                if pages == moves_at && ask.action == "chats" {
+                    log.say(CHAT);
+                    app.book.told(Some(HERE));
+                }
+                if held {
+                    let stand = app.book.stand(HERE, CHAT);
+                    assert!(stand.read && !stand.gone, "{stand:?}");
+                }
+            }
+        }
+        assert_eq!(app.kept().len(), 4);
+        app.shows(&log, 2);
+    }
+}
+
+/// One let go that is named after all is read again while it is open.
+#[test]
+fn an_open_chat_that_comes_back_is_read() {
+    let mut log = Log::new(3);
+    let mut app = App::open(&mut log);
+    let rows = log.rows.clone();
+    log.remove(CHAT);
+    app.told(&mut log);
+    assert!(app.book.stand(HERE, CHAT).gone && app.book.rows(HERE, CHAT).is_empty());
+    assert!(app.settle(&mut log).is_empty());
+    // Nor does a page asked for before it went bring it back.
+    let mut late = App::default();
+    late.book.open(HERE, CHAT);
+    let asks = late.book.asks();
+    let mut had = Log::new(3);
+    let page = had.answer(&asks[1]).to_string();
+    late.answer(&mut had, &asks[0]);
+    let mut without = had.clone();
+    without.remove(CHAT);
+    late.told(&mut without);
+    late.book.answered(&asks[1].id, &page);
+    assert!(late.book.stand(HERE, CHAT).gone && late.book.rows(HERE, CHAT).is_empty());
+    log.rows = rows;
+    log.say(CHAT);
+    app.told(&mut log);
+    app.shows(&log, 4);
+    log.remove(CHAT);
+    app.told(&mut log);
+    app.book.close(HERE, CHAT);
+    assert!(app.book.stand(HERE, CHAT).gone);
+}
+
+#[test]
+fn a_copy_that_lacks_the_newest_changes_says_so() {
+    let mut log = Log::new(2).copied();
+    log.lacks = 3;
+    let mut app = App::open(&mut log);
+    let here = (HERE.to_owned(), CHAT.to_owned());
+    assert!(app.book.stand(HERE, CHAT).catching_up);
+    // Its last batch, with nothing of this chat.
+    (0..3).for_each(|_| log.say("other"));
+    log.lacks = 0;
+    app.book.told(Some(HERE));
+    let ask = app.book.asks().remove(0);
+    assert!(app.answer(&mut log, &ask).chats.contains(&here));
+    app.settle(&mut log);
+    app.shows(&log, 2);
+}
+
+/// A place in a later epoch may have less than one in the epoch before: that ended further on.
+#[test]
+fn a_place_in_a_later_epoch_is_not_further_on_by_that_alone() {
+    let mut log = Log::new(10);
+    let first = log.place(10);
+    log.reopen();
+    (0..3).for_each(|_| log.say(CHAT));
+    assert!(earlier(&log.place(5), &first) && !earlier(&first, &first));
+    assert!(!earlier(&log.place(10), &first) && !earlier(&log.place(13), &first));
+    assert!(earlier(&first, &log.place(13)));
+}
+
 /// A computer's log and its copy, and an app that goes between them: whatever comes when, and
 /// whatever is refused, in the end the chat is as the log has it.
 #[test]
@@ -689,11 +1012,11 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
     for walk in 0..walks {
         let mut log = Log::new(next(130) as u64 + 1);
         log.most = [1000, 7][next(2)];
-        let mut copy = log.copied();
+        let mut copy = [log.copied(), Log::empty()][next(2)].clone();
         let mut app = App::default();
         app.book.connected();
         app.book.open(HERE, CHAT);
-        let (mut on_copy, mut told) = (false, true);
+        let (mut on_copy, mut told) = (next(2) == 0, true);
         let mut answers: Vec<(String, Option<String>)> = Vec::new();
         for _ in 0..next(120) {
             let stood = [log.stands(), copy.stands()];
@@ -744,10 +1067,24 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
             }
             while !answers.is_empty() && next(3) > 0 {
                 let (id, answer) = answers.swap_remove(next(answers.len()));
+                let held = |app: &App| {
+                    app.book
+                        .rows(HERE, CHAT)
+                        .iter()
+                        .filter_map(|row| row.n)
+                        .min()
+                };
+                let from = held(&app);
                 match answer {
                     Some(answer) => app.book.answered(&id, &answer),
                     None => app.book.failed(&id, Some("No")),
                 };
+                // Whoever reads there stays there, but for rows that change places one by one.
+                let to = held(&app).unwrap_or(u64::MAX);
+                assert!(
+                    from.is_none_or(|from| to <= from + 10),
+                    "walk {walk}: {from:?} {to}"
+                );
             }
         }
         let stood = copy.stands();
@@ -762,7 +1099,12 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
             };
         }
         app.book.again();
-        app.book.open(HERE, CHAT);
+        let is_open = app.book.computers.get(HERE);
+        let is_open = is_open.is_some_and(|here| here.held.get(CHAT).is_some_and(|held| held.open));
+        match is_open && next(2) == 0 {
+            true => app.book.told(Some(HERE)),
+            false => app.book.open(HERE, CHAT),
+        }
         app.settle(if on_copy { &mut copy } else { &mut log });
         let shown = app.book.rows(HERE, CHAT).len();
         let all = log.rows.iter().filter(|row| row.chat == CHAT).count();
@@ -813,9 +1155,8 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     app.book.open(HERE, "gone");
     let ask = app.book.asks().into_iter().find(|ask| ask.action == "page");
     app.book.failed(&ask.unwrap().id, Some("No"));
-    // Which chats there are is not known yet.
-    let stand = app.book.stand(HERE, "gone");
-    assert!(stand.failed && !stand.gone, "{stand:?}");
+    // Which chats there are is asked still.
+    assert_eq!(app.book.stand(HERE, "gone"), Stand::default());
     app.book.connected();
     for _ in 0..5 {
         for ask in app.book.asks() {
@@ -833,4 +1174,69 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     app.settle(&mut log);
     assert!(!app.book.stand(HERE, "gone").gone);
     assert_eq!(app.book.rows(HERE, "gone").len(), 1);
+}
+
+#[test]
+fn a_chat_is_called_deleted_only_when_the_list_is_known_to_have_every_chat() {
+    let mut log = Log::new(1);
+    let kept = App::open(&mut log).book.saved();
+    log.say("begun since");
+    let opened = |connected: bool| {
+        let mut book = LogBook::restored(&kept);
+        if connected {
+            book.connected();
+        }
+        book.open(HERE, "begun since");
+        App {
+            book,
+            ..App::default()
+        }
+    };
+    let failed = |app: &App| {
+        let stand = app.book.stand(HERE, "begun since");
+        assert!(stand.failed && !stand.gone, "{stand:?}");
+    };
+    // The server refuses each, however often it is asked.
+    let mut app = opened(true);
+    for _ in 0..4 {
+        for ask in app.book.asks() {
+            app.book.failed(&ask.id, Some("No"));
+        }
+        failed(&app);
+        app.book.again();
+        failed(&app);
+    }
+    // It answers what it is asked of the list, the chat's page alone is refused: it is there.
+    let mut app = opened(true);
+    let page = |ask: &Ask| ask.action == "page";
+    for _ in 0..5 {
+        for ask in app.book.asks() {
+            if page(&ask) {
+                app.book.failed(&ask.id, Some("No"));
+            } else {
+                app.answer(&mut log, &ask);
+            }
+        }
+    }
+    failed(&app);
+    // The connection drops after the list was read.
+    let mut app = App::open(&mut log);
+    app.book.open(HERE, "never");
+    let ask = app.book.asks().into_iter().find(page).unwrap();
+    app.book.failed(&ask.id, Some("No"));
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    for ask in app.book.asks() {
+        app.book.failed(&ask.id, Some("No"));
+    }
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    // Asked again, the list has all there are and not this one.
+    app.book.again();
+    let ask = app.book.asks().remove(0);
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    app.answer(&mut log, &ask);
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.gone && !stand.failed, "{stand:?}");
 }

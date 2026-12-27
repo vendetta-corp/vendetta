@@ -257,8 +257,8 @@ pub(crate) struct ChatView {
     /// Why it can't be reached, to say with the others; once each choice.
     offer: Option<String>,
     offered: bool,
-    /// When the owner left it for another computer; none once it links again.
-    left: Option<i64>,
+    /// The owner left it for another computer, and it has not linked again.
+    left: bool,
     /// The picker's computers, read off the loop.
     hosts_read: Option<mpsc::Receiver<Result<Vec<hosts::Host>, String>>>,
     pub model: Model,
@@ -407,7 +407,7 @@ impl ChatView {
             reached: false,
             offer: None,
             offered: false,
-            left: None,
+            left: false,
             hosts_read: None,
             model,
             keys: config.keys.chat.clone(),
@@ -493,17 +493,16 @@ impl ChatView {
             Some(Plan::Ready(mut settings)) => {
                 settings.live_diffs = self.show_live_diffs;
                 self.host = settings.host.clone();
-                // As a new device it would run them again: long gone, then.
-                let new = matches!(settings.credentials, session::Credentials::Pair { .. });
-                let left = self.left.take().map(|left| if new { 0 } else { left });
-                if self.chosen.is_some() && settings.keep && left.is_none() {
+                let left = std::mem::take(&mut self.left);
+                if self.chosen.is_some() && settings.keep && !left {
                     let id = self.host.as_ref().map(|host| host.id.as_str());
                     self.drafts = drafts::Drafts::of_state(id);
                 }
                 let own_worker = settings.own_worker.clone().or(self.model.own_worker.take());
-                let session = Session::start(settings, self.wake.clone());
-                if let Some(left) = left {
-                    self.model.back_on(session.resume.clone(), now_ms() - left);
+                let device = settings.device.clone();
+                let session = Session::start(*settings, self.wake.clone());
+                if left {
+                    self.model.back_on(session.resume.clone());
                 } else {
                     // A chat asked for while the link was being planned.
                     let wanted = self.model.wanted.take();
@@ -511,6 +510,7 @@ impl ChatView {
                     self.model.wanted = wanted;
                 }
                 self.model.own_worker = own_worker;
+                self.model.device = device;
                 self.start = Start::Live(session);
                 changed.link = true;
             }

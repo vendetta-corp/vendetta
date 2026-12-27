@@ -361,6 +361,9 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	public let args: String?
 	/// Some of the call is not here: too long, or its harness can't say all of it.
 	public let partial: Bool?
+	/// `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+	/// rejection may carry the owner's words.
+	public let plan: Bool?
 	/// Why the provider asks.
 	public let reason: String?
 	/// The subagent whose call asks, by its task; absent for the agent's own.
@@ -372,7 +375,7 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	/// How it can be answered from here.
 	public let answerable: WireAnswerable?
 
-	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, args: String?, partial: Bool?, reason: String?, agent: String?, terminal: Bool?, decision: WireApprovalDecision?, answerable: WireAnswerable?) {
+	public init(tool: String, title: String?, code: String?, path: String?, old: String?, new: String?, args: String?, partial: Bool?, plan: Bool?, reason: String?, agent: String?, terminal: Bool?, decision: WireApprovalDecision?, answerable: WireAnswerable?) {
 		self.tool = tool
 		self.title = title
 		self.code = code
@@ -381,6 +384,7 @@ public struct WireApproval: Codable, Equatable, Sendable {
 		self.new = new
 		self.args = args
 		self.partial = partial
+		self.plan = plan
 		self.reason = reason
 		self.agent = agent
 		self.terminal = terminal
@@ -3384,12 +3388,15 @@ public struct WireLogComputer: Codable, Equatable, Sendable {
 	public let at: WireLogPlace?
 	/// It can't be reached: its chats are as they were then.
 	public let as_of: Int64?
+	/// Its log can't be read now; the others can.
+	public let failed: Bool?
 
-	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?) {
+	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?, failed: Bool?) {
 		self.worker = worker
 		self.name = name
 		self.at = at
 		self.as_of = as_of
+		self.failed = failed
 	}
 }
 

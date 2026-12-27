@@ -91,6 +91,20 @@ test("says as of when it shows a chat whose computer can't be reached, with its 
   await waitFor(() => expect(within(main).queryByText(/can't be reached/)).toBeNull());
 });
 
+test("a deleted chat's pictures go from this browser too, wherever it was deleted", async () => {
+  const { store } = await openApp("#/log/w-attic/c-attic");
+  const main = await chat("Boiler schedule");
+  await waitFor(() => expect(main.querySelector(".tile img")).not.toBeNull());
+  const id = store.log.draw("w-attic", "c-attic", { showThinking: true, showToolCalls: true, mode: "normal" })!.shown[0].blobs[0].id;
+  await waitFor(async () => expect(await store.blobs.blob(id)).toBeDefined());
+  store.flush();
+  // Deleted while this browser was away, and closed as it learns of it.
+  await mock("/log/delete?chat=c-attic&anew=1");
+  history.replaceState(null, "", "/#/log/w-desk/c-parity");
+  const { store: next } = await reloadApp();
+  await waitFor(async () => expect(await next.blobs.blob(id)).toBeUndefined());
+});
+
 test("says it is catching up while the server has yet to come as far", async () => {
   await openApp("#/log/w-desk/c-parity");
   const main = await chat("Web client parity");
@@ -155,10 +169,62 @@ test("a chat deleted while this browser has no room is not kept as it was, and t
   store.flush();
   await waitFor(() => expect(again).toHaveBeenCalledWith(60_000));
   expect(await keptLog.load()).toBe("");
+  // Each try writes the whole book: none comes before its time, and the next pause is longer.
+  const later = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(performance.timeOrigin + performance.now() + ms);
+  const saves = vi.spyOn(keptLog, "save");
+  store.flush();
+  expect(saves).not.toHaveBeenCalled();
+  later(61_000);
+  store.flush();
+  await waitFor(() => expect(again).toHaveBeenCalledWith(120_000));
   put.mockRestore();
+  later(182_000);
   store.flush();
   await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
+  vi.mocked(Date.now).mockRestore();
   expect(await keptLog.load()).not.toContain("It is **level** now.");
+});
+
+test("calls a chat begun since the list was kept deleted only when the list says so", async () => {
+  const { user, store } = await openApp("#/log/w-desk/c-parity");
+  await openList(user);
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  store.flush();
+  const { keptLog } = await import("../model/storage");
+  await waitFor(async () => expect(await keptLog.load()).toContain("Spring migration"));
+  const actions = ["computers", "changes", "page", "chats"];
+  for (const action of actions) await mock(`/fail?request=log.${action}&message=No`);
+  history.replaceState(null, "", "/#/log/w-desk/c-new");
+  await reloadApp();
+  await screen.findByText("This chat couldn't be read");
+  // Asked for again by itself, and refused again.
+  const before = asks("computers").length;
+  await waitFor(() => expect(asks("computers").length).toBeGreaterThan(before), { timeout: 5000 });
+  await waitFor(() => expect(screen.getByText("This chat couldn't be read")).toBeInTheDocument());
+  expect(screen.queryByText("This chat was deleted")).toBeNull();
+  for (const action of actions) if (action !== "page") await mock(`/fail?request=log.${action}&clear`);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("This chat was deleted");
+});
+
+test("a tab whose pairing another tab ended keeps nothing of the log again", async () => {
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  const { store } = await openApp("#/log/w-desk/c-parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  const { keptLog } = await import("../model/storage");
+  // What the other tab does, on a page its host serves.
+  localStorage.setItem("vendetta.drafts", "{}");
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.drafts" }));
+  expect(reload).not.toHaveBeenCalled();
+  localStorage.removeItem("vendetta.credentials");
+  await keptLog.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: "vendetta.credentials" }));
+  expect(reload).toHaveBeenCalledOnce();
+  const save = vi.spyOn(keptLog, "save");
+  store.flush();
+  expect(save).not.toHaveBeenCalled();
+  expect(await keptLog.load()).toBe("");
+  reload.mockRestore();
 });
 
 test("tells a chat deleted where the log is read anew, and keeps nothing of it", async () => {
@@ -187,12 +253,8 @@ test("asks again by itself for what is new, once a refusal is over", async () =>
   expect(within(main).queryByText(/The newest messages couldn't be read/)).toBeNull();
 });
 
-test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {
-  const { user } = await openApp("#/log/w-desk/c-long", { before: () => mock("/log/calls?chat=c-long&n=70,71") });
-  const main = await chat("Spring migration");
-  await waitFor(() => expect(shown()).toHaveLength(50));
-  expect(shown().slice(0, 2)).toEqual(["1 tool callBash", "Migration step 72"]);
-  // Each row 100 px high, in a view of 500.
+/** The open chat's rows as if each were 100 px high, in a view of 500: its scroller, and where a row ends in the view. */
+function laidOut(main: HTMLElement) {
   const box = main.querySelector<HTMLElement>(".chat__scroll")!;
   const rows = () => all(".log-chat .chat__item");
   Object.defineProperties(box, { scrollHeight: { get: () => rows().length * 100 }, clientHeight: { value: 500 } });
@@ -200,12 +262,56 @@ test("older messages move nothing the reader looks at, also under a line of call
   const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     return { top: 0, bottom: bottom(this) } as DOMRect;
   });
+  return { box, measured, end: (text: string) => bottom(rows()[shown().indexOf(text)]) };
+}
+
+test("a chat read again keeps the reader's place, and one too far behind goes to its newest messages and says so", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long");
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  const { box, measured, end } = laidOut(main);
+  box.scrollTop = 1000;
+  fireEvent.scroll(box);
+  expect(end("Migration step 82")).toBe(200);
+  await mock("/log/say?chat=c-long&text=More&times=80&anew=1");
+  await waitFor(() => expect(shown().at(-1)).toBe("More"));
+  expect(shown().filter((text) => text === "More")).toHaveLength(80);
+  expect(end("Migration step 82")).toBe(200);
+  const moved = /moved to its newest messages/;
+  expect(within(main).queryByText(moved)).toBeNull();
+
+  await mock("/log/say?chat=c-long&text=Much%20more&times=2001&anew=1");
+  await within(main).findByText(moved);
+  expect(shown()).toEqual(Array(50).fill("Much more"));
+  expect(box.scrollTop).toBe(5000);
+  await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
+  await waitFor(() => expect(shown()).toHaveLength(100));
+  expect(within(main).queryByText(moved)).toBeNull();
+  measured.mockRestore();
+});
+
+test("names a computer whose chats can't be read, until they can", async () => {
+  const { user } = await openApp("#/", { before: () => mock("/log/fail?worker=w-desk&on=1") });
+  await openList(user);
+  await screen.findByText(/The chats on desk can't be read right now/);
+  expect(rows()).toHaveLength(1);
+  await mock("/log/fail?worker=w-desk&on=0");
+  await waitFor(() => expect(rows()).toHaveLength(3), { timeout: 5000 });
+  expect(screen.queryByText(/can't be read right now/)).toBeNull();
+});
+
+test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long", { before: () => mock("/log/calls?chat=c-long&n=70,71") });
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  expect(shown().slice(0, 2)).toEqual(["1 tool callBash", "Migration step 72"]);
+  const { box, measured, end } = laidOut(main);
   box.scrollTop = 0;
   fireEvent.scroll(box);
   await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
   await waitFor(() => expect(shown().length).toBeGreaterThan(90));
   expect(shown()).toContain("2 tool callsBash ×2");
-  expect(bottom(rows()[shown().indexOf("Migration step 72")])).toBe(200);
+  expect(end("Migration step 72")).toBe(200);
   // Of thousands of rows it looks at a few.
   measured.mockClear();
   fireEvent.scroll(box);

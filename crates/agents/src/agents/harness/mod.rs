@@ -13,7 +13,7 @@ mod registry_tests;
 
 pub use registry::capabilities;
 
-pub use sessions::{recover_metadata, resolve_session_file};
+pub use sessions::{at_home, recover_metadata, resolve_session_file};
 pub use vendetta_harness::safe_session_id;
 
 use crate::agents::history::Recorded as _;

@@ -61,7 +61,7 @@ pub(super) fn request(
     let known = ["computers", "chats", "page", "changes", "file", "delete"];
     anyhow::ensure!(known.contains(&action.as_str()), "Unknown log action");
     let args = frame.args;
-    follow(shared, connection, &args)?;
+    follow(shared, connection, &action, &args)?;
     let asked = action.clone();
     spawn_request(
         shared,
@@ -189,6 +189,7 @@ fn computers(shared: &Shared) -> Result<wire::LogComputers> {
             worker: computer.worker,
             at: computer.at.map(place),
             as_of: computer.as_of_ms,
+            failed: computer.failed,
         });
     Ok(wire::LogComputers {
         computers: computers.collect(),
@@ -297,10 +298,13 @@ fn call<R: vendetta_protocol::rpc::Request>(shared: &Shared, asked: &R) -> Resul
 }
 
 /// `connection` asked for the log: it is told of what is new from now on, once for each time it
-/// asks.
-fn follow(shared: &Arc<Shared>, connection: u64, args: &wire::LogArgs) -> Result<()> {
+/// asks. Who lists the computers hears where each stands.
+fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogArgs) -> Result<()> {
     let mut followers = lock(&shared.log.followers);
     let told = followers.told.entry(connection).or_default();
+    if action == "computers" {
+        told.clear();
+    }
     told.remove("");
     told.remove(args.worker.as_deref().unwrap_or_default());
     if !followers.listening {

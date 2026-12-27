@@ -14,6 +14,8 @@ final class MockLog: @unchecked Sendable {
         var rev = 0
         var asOf: Double?
         var behind = false
+        /// Its log can't be read.
+        var failed = false
         var chats: [String: [String: JSON]] = [:]
         var rows: [[String: JSON]] = []
         var gone: [(rev: Int, chat: String)] = []
@@ -87,8 +89,13 @@ final class MockLog: @unchecked Sendable {
 
     // MARK: What a test does
 
-    /// A reply is written.
-    func say(_ chat: String, _ text: String) { change(having: chat) { Self.message(&$0, chat, (Date().timeIntervalSince1970 * 1000).rounded(), text) } }
+    /// A reply is written, or so many; with `anew` in a log read anew.
+    func say(_ chat: String, _ text: String, times: Int = 1, anew: Bool = false) {
+        change(having: chat) {
+            for _ in 0..<times { Self.message(&$0, chat, (Date().timeIntervalSince1970 * 1000).rounded(), text) }
+            if anew { $0.epoch += "+" }
+        }
+    }
 
     /// A chat goes; with `anew` in a log read anew, which tells of none.
     func delete(_ chat: String, anew: Bool = false) {
@@ -106,6 +113,9 @@ final class MockLog: @unchecked Sendable {
 
     /// The server lacks a computer's newest.
     func behind(_ worker: String, _ on: Bool) { change({ $0.worker == worker }) { $0.behind = on } }
+
+    /// A computer's log can't be read, or can again.
+    func fail(_ worker: String, _ on: Bool) { change({ $0.worker == worker }) { $0.failed = on } }
 
     /// A computer can be reached, or can't since a time.
     func reach(_ worker: String, asOf: Double?) { change({ $0.worker == worker }, names: false) { $0.asOf = asOf } }
@@ -163,7 +173,8 @@ final class MockLog: @unchecked Sendable {
         func wire(_ chat: [String: JSON]) -> JSON { .object(chat.filter { $0.key != "rev" }) }
         if action == "computers" {
             let all = computers.map { computer in
-                var one: [String: JSON] = ["worker": .string(computer.worker), "name": .string(computer.name), "at": place(computer)]
+                var one: [String: JSON] = ["worker": .string(computer.worker), "name": .string(computer.name)]
+                one[computer.failed ? "failed" : "at"] = computer.failed ? true : place(computer)
                 if let asOf = computer.asOf { one["as_of"] = .number(asOf) }
                 return JSON.object(one)
             }
@@ -172,6 +183,7 @@ final class MockLog: @unchecked Sendable {
         guard let computer = computers.first(where: { $0.worker == args["worker"].string }) else {
             return .failure(Refusal(why: "No such computer"))
         }
+        if computer.failed { return .failure(Refusal(why: "The log can't be read")) }
         let chat = args["chat"].string ?? ""
         switch action {
         case "chats":

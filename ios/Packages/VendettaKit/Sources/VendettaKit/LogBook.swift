@@ -82,6 +82,8 @@ public struct LogAsk: Sendable {
 public struct LogChanged: Sendable {
     public var list: Bool
     public var chats: Set<LogName>
+    /// Deleted, held here or not: what the IDs of their attachments start with.
+    public var goneFiles: [String]
     /// Something was refused: call `again` after so long.
     public var againMs: UInt32?
     /// What the reader is told in passing.
@@ -90,6 +92,7 @@ public struct LogChanged: Sendable {
     init(_ kit: KitLogChanged) {
         list = kit.list
         chats = Set(kit.chats.map { LogName(worker: $0.worker, chat: $0.chat) })
+        goneFiles = kit.gone.map { logBlobsOf(worker: $0.worker, chat: $0.chat) }
         againMs = kit.againMs
         say = kit.say
     }
@@ -102,6 +105,8 @@ public struct LogDrawn: Sendable {
     public var lines: [String: [LogLine]]
     /// There are older messages.
     public var more: Bool
+    /// So much was new that what was shown is let go: these are its newest rows.
+    public var jumped: Bool
     /// When the oldest row here was said, drawn or not.
     public var oldest: Int64?
     public var says: LogSays
@@ -161,7 +166,7 @@ public final class LogBook: Sendable {
         let asOf = stand.asOf.map { moment(Date(logMs: $0)) } ?? ""
         let said = kit.says(worker: worker, chat: chat, online: online, empty: rows.rows.isEmpty && lines.isEmpty, moment: asOf)
         guard let says = try? JSONDecoder().decode(LogSays.self, from: Data(said.utf8)) else { return nil }
-        return LogDrawn(rows: rows, lines: lines, more: stand.more, oldest: oldest, says: says)
+        return LogDrawn(rows: rows, lines: lines, more: stand.more, jumped: stand.jumped, oldest: oldest, says: says)
     }
 }
 

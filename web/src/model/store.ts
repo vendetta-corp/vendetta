@@ -477,13 +477,13 @@ export class AppStore {
       this.hasCredentials = true;
       this.device = stored.device;
     }
-    // Another tab ended this pairing: what this one shows goes with it.
-    if (apart && stored)
-      window.addEventListener("storage", ({ key }) => {
-        if (this.over || (key !== null && key !== "vendetta.servers") || placeHere()) return;
-        this.over = true;
-        location.reload();
-      });
+    // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
+    window.addEventListener("storage", ({ key }) => {
+      const named = key === null || key === (apart ? "vendetta.servers" : "vendetta.credentials");
+      if (!named || this.over || !this.hasCredentials || credentials.load()) return;
+      this.over = true;
+      location.reload();
+    });
     if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));

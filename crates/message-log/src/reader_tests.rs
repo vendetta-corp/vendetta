@@ -149,7 +149,7 @@ fn the_news_name_other_chats_and_deleted_ones_in_short() {
         assert_eq!(chats, [("a", 1), ("b", 1)]);
         assert_eq!(news.gone, ["c"]);
     }
-    // What is deleted at the copy, its computer being off, is told before that says so.
+    // What is deleted at the copy is told before its home says so.
     let at = pair.copy.position().unwrap().unwrap();
     pair.copy.delete_conversation("echo", "two").unwrap();
     let News::After(news) = pair.copy.news(&at, &[], 9, ALL).unwrap() else {

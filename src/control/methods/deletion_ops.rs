@@ -94,8 +94,8 @@ impl Control {
         let (key, exited) = (asked.agent.as_str(), asked.exited);
         // Before anything that takes a while: it would seem asked later. An earlier time only keeps
         // more.
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        let ago = asked.asked_ms_ago.map(|ago| now_ms - ago.max(0));
+        let ago = asked.asked_ms_ago;
+        let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
         let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
@@ -147,29 +147,18 @@ impl Control {
                     ..asked.clone()
                 })?,
             );
-            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {
-                // Off: the coordinator deletes its copies now, and has that worker
-                // delete it once it is back. An agent's word is not kept that long.
-                Err(error)
-                    if caller.is_none()
-                        && error.to_string().starts_with("worker_unreachable")
-                        && crate::worker::fleet::delete_later(
-                            key,
-                            exited,
-                            asked_ms.unwrap_or(now_ms),
-                        ) =>
-                {
-                    vendetta_protocol::rpc::teams::AgentDeleted {
-                        agent: key.to_owned(),
-                        deleted: true,
-                        continues: Some(
-                            "Its computer is off, and deletes it once it is back".into(),
-                        ),
-                        ..Default::default()
-                    }
+            // Off, it may have the agent at work: only that worker can say, so all stays.
+            let answer = answer.map_err(|error| {
+                match error.to_string().starts_with("worker_unreachable") {
+                    true => anyhow::anyhow!(
+                        "worker_unreachable: Its computer is off or can't be reached, so its chat \
+                         stays; delete it once the computer is back"
+                    ),
+                    false => error,
                 }
-                answer => serde_json::from_value(answer?)?,
-            };
+            });
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted =
+                serde_json::from_value(answer?)?;
             if deleted.deleted {
                 crate::worker::fleet::deleted_elsewhere();
             }

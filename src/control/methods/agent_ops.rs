@@ -588,6 +588,7 @@ impl Control {
         )?
         .context("missing durable transcript")?;
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
+        vendetta_agents::agents::harness::at_home(&mut entry)?;
         self.terminals.validate_idle_restore(
             &entry,
             identity.pane_pid,

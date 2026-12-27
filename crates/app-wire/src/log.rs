@@ -38,6 +38,9 @@ pub struct LogComputer {
     /// It can't be reached: its chats are as they were then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<Millis>,
+    /// Its log can't be read now; the others can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// `computers`' answer.

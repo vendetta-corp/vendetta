@@ -826,6 +826,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func upsert(messages: [KitMessage])  -> KitReport
     
     /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+    func wentElsewhere(clientId: String, server: String?)  -> Bool
+    
+    /**
      * Notes the server a send is written to (`Chat::went_to`).
      */
     func wentTo(clientId: String, server: String?)  -> KitReport
@@ -1404,6 +1409,18 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+open func wentElsewhere(clientId: String, server: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_went_elsewhere(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(server),$0
     )
 })
 }
@@ -5506,6 +5523,11 @@ public struct ApprovalCard {
      */
     public var argsFolded: String?
     /**
+     * The agent's plan, whole, in Markdown: its buttons approve or reject exactly this, and
+     * Reject takes the owner's words (its press's `value`).
+     */
+    public var plan: String?
+    /**
      * Some of the call is not on the card: what it says of that, and what its Allow asks first.
      */
     public var partial: PartialWords?
@@ -5561,6 +5583,10 @@ public struct ApprovalCard {
          * Its first lines, as `code_folded`.
          */argsFolded: String?, 
         /**
+         * The agent's plan, whole, in Markdown: its buttons approve or reject exactly this, and
+         * Reject takes the owner's words (its press's `value`).
+         */plan: String?, 
+        /**
          * Some of the call is not on the card: what it says of that, and what its Allow asks first.
          */partial: PartialWords?, reason: String?, 
         /**
@@ -5587,6 +5613,7 @@ public struct ApprovalCard {
         self.diffFolded = diffFolded
         self.args = args
         self.argsFolded = argsFolded
+        self.plan = plan
         self.partial = partial
         self.reason = reason
         self.agent = agent
@@ -5633,6 +5660,9 @@ extension ApprovalCard: Equatable, Hashable {
         if lhs.argsFolded != rhs.argsFolded {
             return false
         }
+        if lhs.plan != rhs.plan {
+            return false
+        }
         if lhs.partial != rhs.partial {
             return false
         }
@@ -5665,6 +5695,7 @@ extension ApprovalCard: Equatable, Hashable {
         hasher.combine(diffFolded)
         hasher.combine(args)
         hasher.combine(argsFolded)
+        hasher.combine(plan)
         hasher.combine(partial)
         hasher.combine(reason)
         hasher.combine(agent)
@@ -5693,6 +5724,7 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
                 diffFolded: FfiConverterUInt32.read(from: &buf), 
                 args: FfiConverterOptionString.read(from: &buf), 
                 argsFolded: FfiConverterOptionString.read(from: &buf), 
+                plan: FfiConverterOptionString.read(from: &buf), 
                 partial: FfiConverterOptionTypePartialWords.read(from: &buf), 
                 reason: FfiConverterOptionString.read(from: &buf), 
                 agent: FfiConverterOptionString.read(from: &buf), 
@@ -5713,6 +5745,7 @@ public struct FfiConverterTypeApprovalCard: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.diffFolded, into: &buf)
         FfiConverterOptionString.write(value.args, into: &buf)
         FfiConverterOptionString.write(value.argsFolded, into: &buf)
+        FfiConverterOptionString.write(value.plan, into: &buf)
         FfiConverterOptionTypePartialWords.write(value.partial, into: &buf)
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.agent, into: &buf)
@@ -10485,11 +10518,15 @@ public func FfiConverterTypeKitLogAsk_lower(_ value: KitLogAsk) -> RustBuffer {
 
 
 /**
- * What an answer changed: the list of chats, and the rows or standing of these.
+ * What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
  */
 public struct KitLogChanged {
     public var list: Bool
     public var chats: [KitLogName]
+    /**
+     * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+     */
+    public var gone: [KitLogName]
     /**
      * Something was refused: call `again` after so long.
      */
@@ -10503,6 +10540,9 @@ public struct KitLogChanged {
     // declare one manually.
     public init(list: Bool, chats: [KitLogName], 
         /**
+         * Deleted, held here or not: their files the app keeps go too (`log_blobs_of`).
+         */gone: [KitLogName], 
+        /**
          * Something was refused: call `again` after so long.
          */againMs: UInt32?, 
         /**
@@ -10510,6 +10550,7 @@ public struct KitLogChanged {
          */say: String?) {
         self.list = list
         self.chats = chats
+        self.gone = gone
         self.againMs = againMs
         self.say = say
     }
@@ -10528,6 +10569,9 @@ extension KitLogChanged: Equatable, Hashable {
         if lhs.chats != rhs.chats {
             return false
         }
+        if lhs.gone != rhs.gone {
+            return false
+        }
         if lhs.againMs != rhs.againMs {
             return false
         }
@@ -10540,6 +10584,7 @@ extension KitLogChanged: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(list)
         hasher.combine(chats)
+        hasher.combine(gone)
         hasher.combine(againMs)
         hasher.combine(say)
     }
@@ -10556,6 +10601,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
             try KitLogChanged(
                 list: FfiConverterBool.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
+                gone: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
                 againMs: FfiConverterOptionUInt32.read(from: &buf), 
                 say: FfiConverterOptionString.read(from: &buf)
         )
@@ -10564,6 +10610,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
     public static func write(_ value: KitLogChanged, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.list, into: &buf)
         FfiConverterSequenceTypeKitLogName.write(value.chats, into: &buf)
+        FfiConverterSequenceTypeKitLogName.write(value.gone, into: &buf)
         FfiConverterOptionUInt32.write(value.againMs, into: &buf)
         FfiConverterOptionString.write(value.say, into: &buf)
     }
@@ -10895,16 +10942,18 @@ public struct KitLogStand {
     public var asOf: Int64?
     public var failed: Bool
     public var gone: Bool
+    public var jumped: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool) {
+    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool, jumped: Bool) {
         self.read = read
         self.more = more
         self.catchingUp = catchingUp
         self.asOf = asOf
         self.failed = failed
         self.gone = gone
+        self.jumped = jumped
     }
 }
 
@@ -10933,6 +10982,9 @@ extension KitLogStand: Equatable, Hashable {
         if lhs.gone != rhs.gone {
             return false
         }
+        if lhs.jumped != rhs.jumped {
+            return false
+        }
         return true
     }
 
@@ -10943,6 +10995,7 @@ extension KitLogStand: Equatable, Hashable {
         hasher.combine(asOf)
         hasher.combine(failed)
         hasher.combine(gone)
+        hasher.combine(jumped)
     }
 }
 
@@ -10960,7 +11013,8 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
                 catchingUp: FfiConverterBool.read(from: &buf), 
                 asOf: FfiConverterOptionInt64.read(from: &buf), 
                 failed: FfiConverterBool.read(from: &buf), 
-                gone: FfiConverterBool.read(from: &buf)
+                gone: FfiConverterBool.read(from: &buf), 
+                jumped: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -10971,6 +11025,7 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.asOf, into: &buf)
         FfiConverterBool.write(value.failed, into: &buf)
         FfiConverterBool.write(value.gone, into: &buf)
+        FfiConverterBool.write(value.jumped, into: &buf)
     }
 }
 
@@ -30755,6 +30810,17 @@ public func listView(list: KitChatList, chats: [KitViewChat], options: KitViewOp
 })
 }
 /**
+ * What the attachment IDs of a chat's files start with: a deleted one's go by it.
+ */
+public func logBlobsOf(worker: String, chat: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_log_blobs_of(
+        FfiConverterString.lower(worker),
+        FfiConverterString.lower(chat),$0
+    )
+})
+}
+/**
  * The stored file an attachment ID names; none for any other's.
  */
 public func logFileOf(blob: String) -> KitLogFile?  {
@@ -33238,6 +33304,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_list_view() != 30660) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_log_blobs_of() != 24982) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_log_file_of() != 33221) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -34031,6 +34100,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 61079) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 55399) {

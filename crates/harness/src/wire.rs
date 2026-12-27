@@ -149,6 +149,19 @@ pub struct HistoryRead {
     pub before_ms: Option<i64>,
 }
 
+/// Whether the newest turn is over, and all of the background `work` named by
+/// its ids, and what the transcript shows was started, ended before that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnOverRead {
+    pub session: SessionRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<String>,
+    /// When the agent's process started: what one before it ran is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
+}
+
 /// What history includes besides prompts and final replies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -216,7 +229,7 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
-        /// History leaves it out, for the form it is stored in.
+        /// History leaves it out: a command, or words that may be the harness's own.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unshown: bool,
         /// Vendetta's Mod gave it, by the record's mark.

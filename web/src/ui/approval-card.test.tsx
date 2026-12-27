@@ -165,3 +165,47 @@ test("Overview: a card whose line doesn't say all of the request only opens its 
     await waitFor(() => expect(answers(title)).toEqual(call === "deploy" ? ["Allow once", "Deny"] : ["Open"]));
   }
 });
+
+test("a plan shows whole and formatted, and is approved with one press", async () => {
+  const app = await openApp("#/topic/t4");
+  const presses = sentFrames(["press"]);
+  await mock("/command-approval?topic=t4&call=plan");
+  const open = await waitFor(() => screen.getByTestId("approval-card"));
+  const plan = within(open).getByTestId("approval-plan");
+  expect(within(plan).getByRole("heading", { name: "Move the orders to the new shop" })).toBeInTheDocument();
+  expect(within(plan).getByRole("table")).toBeInTheDocument();
+  expect(within(plan).getByText("The old mail templates")).toBeInTheDocument();
+  expect(within(open).queryByRole("button", { name: /more/i })).toBeNull();
+  await app.user.click(within(open).getByRole("button", { name: "Approve" }));
+  await poll(() => presses.map((p) => String(p.data)), (data) => expect(data).toEqual([expect.stringMatching(/:approve$/)]));
+  expect(presses[0]).not.toHaveProperty("value");
+});
+
+test("Reject first asks what should change, which may stay empty, and Back sends nothing", async () => {
+  const app = await openApp("#/topic/t4");
+  const presses = sentFrames(["press"]);
+  await mock("/command-approval?topic=t4&call=plan");
+  const open = await waitFor(() => screen.getByTestId("approval-card"));
+  const press = (name: string) => app.user.click(within(open).getByRole("button", { name }));
+  await press("Reject");
+  expect(within(open).queryByRole("button", { name: "Approve" })).toBeNull();
+  await press("Back");
+  expect(within(open).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(presses).toHaveLength(0);
+  await press("Reject");
+  await app.user.type(within(open).getByRole("textbox", { name: /What should change/ }), " Smaller steps ");
+  await press("Reject");
+  await poll(() => presses.map((p) => `${p.data} ${p.value}`), (sent) => expect(sent).toEqual([expect.stringMatching(/:reject Smaller steps$/)]));
+});
+
+test("Home: a plan only opens its chat", async () => {
+  await openApp("#/");
+  await mock("/command-approval?topic=t4&call=plan");
+  const home = await waitFor(() => {
+    const card = all(".ask-card").find((el) => el.textContent?.includes("Wants you to approve its plan"));
+    expect(card).toBeDefined();
+    return card!;
+  });
+  expect(within(home).queryByRole("button", { name: /Approve|Reject|Allow|Deny/ })).toBeNull();
+  expect(home).not.toHaveTextContent("Move the orders");
+});

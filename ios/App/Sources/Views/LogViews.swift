@@ -7,6 +7,8 @@ struct LogListView: View {
     var query: String
     /// Rows in the list, more as the reader comes to the last.
     @State private var shown = LogListView.page
+    /// The one that lists them: `model` is another computer's already as this screen goes with a switch.
+    @State private var reader: LogReader?
     static let page = 100
 
     var body: some View {
@@ -43,8 +45,11 @@ struct LogListView: View {
             shown = Self.page
             model.log.query = query
         }
-        .onAppear { model.log.showList() }
-        .onDisappear { model.log.hideList() }
+        .onAppear {
+            reader = model.log
+            reader?.showList()
+        }
+        .onDisappear { reader?.hideList() }
     }
 }
 
@@ -56,18 +61,19 @@ struct LogRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Quiet.Metrics.iconGap) {
             ProviderIcon(provider: chat.harness, size: 15).frame(width: Quiet.Metrics.icon).frame(minHeight: line)
-            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                HStack(spacing: 6) {
-                    Text(chat.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
-                    Spacer(minLength: 4)
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
+            // Both times are told from now: "today" too is another day's after midnight.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    HStack(spacing: 6) {
+                        Text(chat.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
+                        Spacer(minLength: 4)
                         Text(Spans.ago(chat.active, now: context.date))
                             .font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize()
                     }
-                }
-                PlaceLine(parts: chat.place, font: Quiet.Fonts.time)
-                if let asOf = chat.asOf {
-                    Text("as of \(LogReader.moment(asOf))").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
+                    PlaceLine(parts: chat.place, font: Quiet.Fonts.time)
+                    if let asOf = chat.asOf {
+                        Text("as of \(LogReader.moment(asOf))").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
+                    }
                 }
             }
         }
@@ -137,6 +143,8 @@ struct LogChatView: View {
     @Environment(\.colorScheme) private var colorScheme
     let name: LogName
     @State private var view: LogView?
+    /// The one that reads it, as in `LogListView`.
+    @State private var reader: LogReader?
     @State private var scroll = ChatScroll()
     @State private var reading: Message?
     /// The routine runs opened here.
@@ -192,14 +200,18 @@ struct LogChatView: View {
         .tint(Quiet.ink)
         .onAppear {
             scroll.follow()
-            if view == nil { view = model.log.show(name, options) }
+            guard view == nil else { return }
+            reader = model.log
+            view = reader?.show(name, options)
         }
         .onDisappear {
-            model.log.hide(name)
+            reader?.hide(name)
             view = nil
         }
         .onChange(of: options) { _, options in if let view { model.log.show(view, options) } }
         .onChange(of: drawn?.rows.rows.isEmpty != false, initial: true) { _, empty in scroll.holdsRows = !empty }
+        // What was read is not here any more.
+        .onChange(of: drawn?.jumped == true) { _, jumped in if jumped { scroll.follow() } }
         // Still at the top once older ones came, as with a short page, it asks for the next.
         .onChange(of: [drawn?.oldest, view?.loadingOlder == true ? 1 : 0]) { was, now in
             guard was[1] == 1, now[1] == 0, view?.olderRefused != true else { return }

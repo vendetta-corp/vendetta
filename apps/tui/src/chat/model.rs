@@ -124,6 +124,13 @@ struct ToolAsk {
     due: Option<std::time::Instant>,
 }
 
+/// A message's first way to a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Attempt {
+    pub device: String,
+    pub at_ms: i64,
+}
+
 /// A send the last connection wrote and heard nothing of.
 struct Unanswered {
     frame: Value,
@@ -180,6 +187,11 @@ pub(crate) struct Model {
     pub own_worker: Option<String>,
     resume: Option<Arc<Mutex<Resume>>>,
     unanswered: HashMap<String, Unanswered>,
+    /// This device, as the server knows it.
+    pub device: String,
+    /// When and as which device each message first went, by client ID, until
+    /// Vendetta answers it or the owner discards it: what a server may hold.
+    pub(super) attempts: HashMap<String, Attempt>,
     requests: HashMap<String, Request>,
     /// Lost sends already sent again, or that could not be.
     resent: HashSet<String>,
@@ -211,6 +223,9 @@ use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// How long a server surely knows a send's ID: it keeps them for a day.
 const IDS_KEPT_MS: i64 = 23 * 60 * 60 * 1000;
+/// A first attempt further ahead than this was timed by a clock since set right: how long ago it
+/// was is not known.
+const AHEAD_MS: i64 = 60 * 1000;
 
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {
@@ -247,6 +262,8 @@ impl Model {
             own_worker: None,
             resume,
             unanswered: HashMap::new(),
+            device: String::new(),
+            attempts: HashMap::new(),
             requests: HashMap::new(),
             sending: HashMap::new(),
             leftover: HashMap::new(),
@@ -359,7 +376,8 @@ impl Model {
                     ..Changed::default()
                 }
             }
-            Incoming::Paired { error } => {
+            Incoming::Paired { device, error } => {
+                self.device = device;
                 if let Some(error) = error {
                     self.toast = Some((
                         format!("Paired, but the device could not be kept: {error}"),
@@ -448,22 +466,31 @@ impl Model {
         self.outbox.clear();
     }
 
-    /// The owner is back, `away_ms` later, over a new link: what the server
-    /// left unanswered goes again under its ID, unless it may have forgotten it.
-    pub(crate) fn back_on(&mut self, resume: Arc<Mutex<Resume>>, away_ms: i64) {
+    /// The owner is back, over a new link: what the server left unanswered
+    /// goes again under its ID, unless it may not know it ([`Self::known_again`]).
+    pub(crate) fn back_on(&mut self, resume: Arc<Mutex<Resume>>) {
         self.resume = Some(resume);
-        if away_ms >= IDS_KEPT_MS {
-            self.unanswered.clear();
-        }
+    }
+
+    /// Whether a server would know the message for the one it may have: the
+    /// same device's, within the day it keeps its ID from when it first went.
+    pub(super) fn known_again(&self, client_id: &str) -> bool {
+        self.attempts.get(client_id).is_none_or(|first| {
+            first.device == self.device
+                && (-AHEAD_MS..IDS_KEPT_MS).contains(&(now_ms() - first.at_ms))
+        })
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard
     /// nothing of go again once, under the same IDs. Another server never had
-    /// them, and would run what the last one ran already: there they are not
-    /// confirmed. Whether one was a message.
+    /// them, and would run what the last one ran already, as this one would a
+    /// message after a day or a new pairing: there they are not confirmed.
+    /// Whether one was a message.
     fn send_unanswered(&mut self) -> bool {
         let server = self.server();
-        self.unanswered.retain(|_, held| held.server == server);
+        let mut unanswered = std::mem::take(&mut self.unanswered);
+        unanswered.retain(|id, held| held.server == server && self.known_again(id));
+        self.unanswered = unanswered;
         let keep = self.held();
         let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
         let elsewhere: Vec<String> = self
@@ -629,6 +656,7 @@ impl Model {
         match effect {
             Effect::Sent { client_id, .. } => {
                 self.unanswered.remove(&client_id);
+                self.attempts.remove(&client_id);
                 self.settled(&client_id);
             }
             Effect::SendFailed {
@@ -637,6 +665,7 @@ impl Model {
                 reason,
             } => {
                 self.unanswered.remove(&client_id);
+                self.attempts.remove(&client_id);
                 self.settled(&client_id);
                 // A new agent still starting takes it in its queue, as the apps do.
                 if reason.as_deref() == Some("starting")

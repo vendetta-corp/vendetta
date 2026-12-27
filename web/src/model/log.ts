@@ -1,6 +1,6 @@
 // The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
 // while a screen shows them, hands it each answer, and keeps it on this device, so they open at once and offline.
-import { type LogAsk, type LogBook, type LogDrawn, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, logKey, logList, logSays, newBook } from "../kit/log";
+import { type LogAsk, type LogBook, type LogDrawn, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, logBlobs, logKey, logList, logSays, newBook } from "../kit/log";
 import type * as Wire from "../kit/wire";
 import { base64ToBlob, keptLog } from "./storage";
 import type { AppStore } from "./store";
@@ -8,6 +8,8 @@ import type { AppStore } from "./store";
 interface Changed {
   list: boolean;
   chats: [worker: string, chat: string][];
+  /** Chats deleted, shown here or not. */
+  gone: [worker: string, chat: string][];
   /** What the book follows was refused: `again` after so long. */
   again_ms?: number;
   /** What the reader is told in passing. */
@@ -21,8 +23,9 @@ export interface LogView {
 
 const SAVE_MS = 3000;
 const SAVE_BY_MS = 15_000;
-/** A save this browser had no room for is tried again after this. */
+/** A save this browser had no room for is tried again after this, twice as long each time. */
 const SAVE_AGAIN_MS = 60_000;
+const SAVE_AGAIN_MOST_MS = 3_600_000;
 
 export class LogReader {
   /** Every chat of every computer, the last active first; none until what this device keeps is read. */
@@ -35,6 +38,9 @@ export class LogReader {
   private views = new Map<string, LogView>();
   private again?: { at: number; timer: ReturnType<typeof setTimeout> };
   private unsaved = false;
+  /** The pause after a save there was no room for, and when it is over: each try writes the whole book. */
+  private savePause = 0;
+  private saveFrom = 0;
   /** The pairing ended while the book was being read from storage. */
   private forgetting = false;
   private files = new Map<string, Promise<string | undefined>>();
@@ -148,6 +154,7 @@ export class LogReader {
         const why = outcome.kind !== "done" && this.app.isOnline ? outcome.message : undefined;
         const changed = JSON.parse(outcome.kind === "done" ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id, why)) as Changed;
         if (changed.say) this.app.showToast(changed.say, true);
+        if (changed.gone.length) this.forgetFiles(changed.gone.map(([worker, chat]) => logBlobs(worker, chat)));
         if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
         if (changed.list) this.relist();
         if (changed.list || changed.chats.length) {
@@ -212,7 +219,15 @@ export class LogReader {
       parts.push(part);
       offset += part.size;
     }
+    // Its chat was deleted, or the pairing ended, meanwhile.
+    if (!this.files.has(id)) return undefined;
     return parts.length ? this.app.blobs.store(id, new Blob(parts, { type: mime })) : undefined;
+  }
+
+  /** The pictures of deleted chats go from this device too. */
+  private forgetFiles(starts: string[]) {
+    for (const id of [...this.files.keys()]) if (starts.some((start) => id.startsWith(start))) this.files.delete(id);
+    void this.app.blobs.removeAll(starts);
   }
 
   // MARK: Keeping
@@ -221,10 +236,16 @@ export class LogReader {
   async save() {
     const book = this.book;
     if (!this.unsaved || !book) return;
+    const wait = this.saveFrom - Date.now();
+    if (wait > 0) return this.app.scheduleSave(wait);
     this.unsaved = false;
-    if ((await keptLog.save(book.saved())) || this.book !== book) return;
+    const kept = await keptLog.save(book.saved());
+    if (this.book !== book) return;
+    this.savePause = kept ? 0 : Math.min(Math.max(this.savePause * 2, SAVE_AGAIN_MS), SAVE_AGAIN_MOST_MS);
+    this.saveFrom = Date.now() + this.savePause;
+    if (kept) return;
     this.unsaved = true;
-    this.app.scheduleSave(SAVE_AGAIN_MS);
+    this.app.scheduleSave(this.savePause);
   }
 
   /** Forgets every chat, as the pairing ends. */
@@ -235,7 +256,9 @@ export class LogReader {
     this.book = undefined;
     this.chats = undefined;
     this.views.clear();
+    this.files.clear();
     this.unsaved = false;
+    this.savePause = this.saveFrom = 0;
     await this.loading;
     this.loading = undefined;
     this.forgetting = false;

@@ -130,7 +130,13 @@ impl LogBook {
             })
             .map(Listed::from)
             .collect();
-        let instead = match &self.unlisted {
+        let unread = match self.unreadable().as_slice() {
+            [] => None,
+            [one] => Some((*one).to_owned()),
+            [more @ .., last] => Some(format!("{} and {last}", more.join(", "))),
+        }
+        .map(|names| format!("The chats on {names} can't be read right now."));
+        let instead = match unread.as_ref().or(self.unlisted.as_ref()) {
             _ if !chats.is_empty() => None,
             _ if any => Some(LogNotice::new("No matches").hint(format!(
                 "No chat's title, project or computer matches \"{}\".",
@@ -147,10 +153,14 @@ impl LogBook {
                 LogNotice::new("No chats on this device").hint("They show once you're connected."),
             ),
         };
-        let above = self.unlisted.as_ref().filter(|_| any);
+        let above = if unread.is_some() {
+            unread.map(|unread| format!("{unread} Newer ones may be missing here."))
+        } else {
+            let why = self.unlisted.as_ref();
+            why.map(|why| format!("Some chats couldn't be listed: {why}"))
+        };
         List {
-            above: above
-                .map(|why| LogNotice::new(format!("Some chats couldn't be listed: {why}")).again()),
+            above: (above.filter(|_| any)).map(|above| LogNotice::new(above).again()),
             chats,
             instead,
         }
@@ -172,6 +182,10 @@ impl LogBook {
             above.push(LogNotice::new(text).again());
         } else if online && stand.catching_up && !empty {
             above.push(LogNotice::new("Catching up").loading());
+        }
+        if stand.jumped {
+            let text = "So much is new here that the chat moved to its newest messages.";
+            above.push(LogNotice::new(text));
         }
         let instead = if stand.gone {
             Some(LogNotice::new("This chat was deleted").hint("Pick another from the list."))
@@ -244,6 +258,13 @@ mod tests {
             };
             book.answered(&ask.id, &json!({ "chats": chats }).to_string());
         }
+        for ask in book.asks() {
+            let epoch = match ask.args.worker.as_deref() {
+                Some("w1") => "one",
+                _ => "two",
+            };
+            book.answered(&ask.id, &json!({ "at": place(epoch) }).to_string());
+        }
         book
     }
 
@@ -297,6 +318,32 @@ mod tests {
         book.again();
         answer(&mut book, "computers", &json!({ "computers": [] }));
         assert_eq!(book.list("", true).above, None);
+    }
+
+    #[test]
+    fn computers_whose_chats_cannot_be_read_are_named() {
+        let refuse = |book: &mut LogBook, names: &[&str]| {
+            book.refresh();
+            let ask = book.asks().remove(0);
+            let of = |name| json!({ "worker": name, "name": name, "failed": true });
+            let computers: Vec<_> = names.iter().map(of).collect();
+            book.answered(&ask.id, &json!({ "computers": computers }).to_string());
+        };
+        let mut book = listed();
+        refuse(&mut book, &["shed", "porch", "yard"]);
+        let above = book.list("", true).above.unwrap();
+        assert_eq!(
+            above.title,
+            "The chats on porch, shed and yard can't be read right now. Newer ones may be missing here."
+        );
+        let mut book = LogBook::default();
+        refuse(&mut book, &["shed"]);
+        let list = book.list("", true);
+        let instead = list.instead.unwrap();
+        assert_eq!(list.above, None);
+        assert_eq!(instead.title, "Chats unavailable");
+        let why = "The chats on shed can't be read right now.";
+        assert_eq!(instead.hint.as_deref(), Some(why));
     }
 
     #[test]
