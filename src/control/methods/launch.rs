@@ -340,10 +340,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         args.prompt.is_none() || args.placement != Placement::Terminal,
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    ensure!(
-        args.images.len() <= 10,
-        "A first message carries at most ten photos"
-    );
+    // Checked before anything starts.
+    let images = decoded(&args.images)?;
     // Photos go with the brief, which `deliver_first` sends.
     ensure!(
         args.images.is_empty() || !args.manager || args.defer_prompt,
@@ -353,12 +351,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         args.images.is_empty() || args.placement != Placement::Terminal,
         "A first message needs the project's Agents tab, not a terminal window"
     );
-    // Checked before anything starts.
-    let images = args
-        .images
-        .iter()
-        .map(|image| decode_image(&image.mime_type, &image.data))
-        .collect::<Result<Vec<_>>>()?;
     ensure!(
         !args.ephemeral || args.placement != Placement::Terminal,
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
@@ -448,14 +440,35 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
     let login = logins.pick();
+    ensure!(
+        args.placement == Placement::Terminal
+            || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
+        "Invalid project label"
+    );
+    // The first message is on the disk before anything starts, under its conversation's id: the
+    // chat's, or one of its own when the call itself sends it.
+    if let Some(chat) = &args.chat {
+        super::conversation::inbox::refuse_used(control, provider, chat)?;
+    }
+    let has_first = args.prompt.is_some() || !images.is_empty();
+    let sends_first = has_first && !args.defer_prompt && !args.check_only;
+    let saves_first = !args.manager
+        && args.placement != Placement::Terminal
+        && (sends_first || args.save_first.is_some() && args.chat.is_some());
+    let mut saved = None;
+    if saves_first {
+        if args.chat.is_none() {
+            args.chat = Some(vendetta_protocol_rt::process::uuid()?);
+        }
+        if save_first(control, provider, &args, &images)? {
+            saved.clone_from(&args.chat);
+        }
+    }
     if args.check_only {
-        ensure!(
-            args.placement == Placement::Terminal
-                || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
-            "Invalid project label"
-        );
         return Ok(serde_json::to_value(Created::Checked(Checked {
             checked: true,
+            conversation_key: saved
+                .map(|first| vendetta_protocol::conversation_key("", provider, 0, "", &first)),
             sandbox: None,
             place: None,
             run: None,
@@ -489,10 +502,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             }),
         )))?);
     }
-    ensure!(
-        !args.project.is_empty() && !args.project.chars().any(char::is_control),
-        "Invalid project label"
-    );
     // A harness that takes the owner's workflows at launch starts with
     // them, as the agent it will be: a manager, a member, or neither.
     use vendetta_protocol::rpc::workflows::Role;
@@ -527,6 +536,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .as_deref()
         .map(|manager| vendetta_agents::agents::joining::begin(manager, true));
     let chat = args.chat.take();
+    // Its first message waits for this launch, and ends with one that failed when nobody else
+    // starts it.
+    let mut launching = chat.as_deref().map(|chat| {
+        super::conversation::inbox::Launching::of(chat, sends_first && saved.is_some())
+    });
     let receipt = vendetta_agents::agents::logins::with(logins, || {
         vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
             Some(profile) => {
@@ -647,6 +661,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             ));
         }
     }
+    if let (Ok(_), Some(launching)) = (&started, &mut launching) {
+        launching.began();
+    }
     let mut prompted = None;
     if !args.manager
         && let (Some(team_manager), Ok(key)) = (&manager, &started)
@@ -684,11 +701,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         };
     // The caller's first message, once the agent takes input; a deferred
     // one is the caller's to deliver.
-    if !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()) {
+    if sends_first {
         let prompt = args.prompt.as_deref().unwrap_or_default();
-        prompted = Some(match &started {
-            Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
-            Err(error) => (
+        prompted = Some(match (&started, &saved) {
+            (Ok(key), Some(chat)) => control.saved_first(&receipt, key, provider, chat),
+            (Ok(key), None) => control.first_prompt(&receipt, key, prompt, provider, images),
+            (Err(error), _) => (
                 String::new(),
                 super::Handoff::NotSent(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
@@ -718,6 +736,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         prompted: None,
         prompt_error: None,
         prompt_held: false,
+        saved: saved.is_some(),
         brief_held: false,
         manager: args.manager,
         briefed: None,
@@ -756,6 +775,51 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     Ok(serde_json::to_value(Created::Launched(Box::new(
         Launched::Managed(Box::new(launched)),
     )))?)
+}
+
+/// Saves the first message of `args` for its chat's conversation: whether it is saved.
+fn save_first(
+    control: &mut Control,
+    provider: &str,
+    args: &CreateAgent,
+    images: &[vendetta_media::Image],
+) -> Result<bool> {
+    let chat = args.chat.as_deref().context("Missing chat")?;
+    let words = args.prompt.as_deref().unwrap_or_default();
+    let files = args.save_first.as_ref().map(|first| first.files.as_slice());
+    let first = (words, images, files.unwrap_or_default());
+    let waits = args.check_only || args.defer_prompt;
+    super::conversation::inbox::save_first(control, provider, chat, first, waits)
+}
+
+/// [`save_first`] for a checked launch whose checkout is still to be cloned here: the key of the
+/// conversation it is saved for.
+pub(super) fn save_before_clone(control: &mut Control, args: Value) -> Result<Option<String>> {
+    let args: CreateAgent = serde_json::from_value(args)?;
+    let (Some(chat), Some(_), false) = (&args.chat, &args.save_first, args.manager) else {
+        return Ok(None);
+    };
+    vendetta_agents::agents::session_profiles::check_chat(chat)?;
+    let provider = vendetta_agents::agents::harnesses::launchable(args.provider.as_deref())?;
+    let images = decoded(&args.images)?;
+    if args.prompt.is_none() && images.is_empty() {
+        return Ok(None);
+    }
+    super::conversation::inbox::refuse_used(control, &provider, chat)?;
+    Ok(save_first(control, &provider, &args, &images)?
+        .then(|| vendetta_protocol::conversation_key("", &provider, 0, "", chat)))
+}
+
+/// The photos of a first message.
+fn decoded(images: &[vendetta_protocol::MessageImage]) -> Result<Vec<vendetta_media::Image>> {
+    ensure!(
+        images.len() <= 10,
+        "A first message carries at most ten photos"
+    );
+    images
+        .iter()
+        .map(|image| decode_image(&image.mime_type, &image.data))
+        .collect()
 }
 
 /// What a launch's receipt tells its caller to do next.
@@ -823,7 +887,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let keys = [conversation.as_str(), process.as_str()];
     let declared = if !vendetta_agents::agents::bindings::declared_here(&conversation, &process) {
         None
-    } else if control.worker_caller() {
+    } else if control.worker_caller() && control.saved_owners != Some(true) {
         let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
         ensure!(
             claim.is_some(),
@@ -870,20 +934,12 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
-        args.images.len() <= 10,
-        "A first message carries at most ten photos"
-    );
-    ensure!(
         args.request
             .as_deref()
             .is_none_or(vendetta_protocol::rpc::conversation::SendMessage::is_request),
         "request is 1 to 64 letters, digits, - or _"
     );
-    let images = args
-        .images
-        .iter()
-        .map(|image| decode_image(&image.mime_type, &image.data))
-        .collect::<Result<Vec<_>>>()?;
+    let images = decoded(&args.images)?;
     let pane = args.server_key.as_deref().zip(args.pane.as_deref());
     let delivered = control.deliver_first(
         &args.agent,

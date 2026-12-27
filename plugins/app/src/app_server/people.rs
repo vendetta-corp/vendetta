@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, atomic::Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use vendetta_protocol::rpc::chat_log::LogRow;
 
 /// How often the admin flag and shares are read again without an event.
 #[cfg_attr(test, allow(dead_code))]
@@ -84,6 +85,27 @@ fn received(shared: &Shared, shares: &Value) {
     shared.hub.changed.notify_all();
 }
 
+/// Notes this person's display name from the worker's `people`.
+fn named(shared: &Shared, people: &Value) {
+    if let Some(name) = people["me"]["display_name"].as_str() {
+        shared.hub.lock().me = Some(name.to_owned());
+    }
+}
+
+/// Before `rows` are drawn: whose the messages of a shared chat are takes this person's name.
+pub(super) fn know_me<'a>(shared: &Shared, rows: impl IntoIterator<Item = &'a LogRow>) {
+    let mut rows = rows.into_iter();
+    let lined = rows.any(|row| vendetta_protocol::sharing::read_sender(&row.text).is_some());
+    if !lined || shared.hub.lock().me.is_some() {
+        return;
+    }
+    let people = client(shared).and_then(|it| it.call_timeout("people", json!({}), CALL_TIMEOUT));
+    // Without it each is said to be by who its line names.
+    if let Ok(people) = people {
+        named(shared, &people);
+    }
+}
+
 /// Keeps the admin flag and the received projects' groups current, and on a
 /// `projects` change renames the groups of renamed records and tells devices
 /// to read `agents projects` again.
@@ -134,6 +156,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     people_due = false;
                     let admin = value["me"]["admin"].as_bool().unwrap_or(false);
                     shared.admin.store(admin, Ordering::Release);
+                    named(&shared, &value);
                 }
                 if changed.contains(&Event::Shares)
                     && let Ok(value) = client.call_timeout("shares", json!({}), CALL_TIMEOUT)
