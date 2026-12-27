@@ -89,27 +89,25 @@ impl Router {
         'sends: while index < self.sending.len() {
             let outcome = match self.sending[index].receiver.as_mut() {
                 Some(rx) => match rx.try_recv() {
-                    Ok(sent) if self.sending[index].cancel => self
-                        .after_cancel(index, sent)?
-                        .map(|outcome| (outcome, None)),
+                    // Whatever came of it, a cancelled one is not sent again.
+                    Ok(sent) if self.sending[index].cancel => self.after_cancel(index, sent)?,
                     Ok(sent) => {
                         self.sending[index].why = sent.standing.why();
                         let request = self.sending[index].update.request.as_deref();
                         let standing = request.and_then(|request| sent.standing.of(request));
-                        Some((Self::map_control_result(sent.result), standing))
+                        self.answer_of(index, Self::map_control_result(sent.result), standing)?
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         let ended = Self::map_control_result(Err(anyhow::anyhow!(
                             "Background send_message thread ended without a reply"
                         )));
-                        Some((ended, None))
+                        match self.sending[index].cancel {
+                            true => Some(ended),
+                            false => self.answer_of(index, ended, None)?,
+                        }
                     }
                 },
-                None => None,
-            };
-            let outcome = match outcome {
-                Some((outcome, standing)) => self.answer_of(index, outcome, standing)?,
                 None => None,
             };
             if let Some(receipt) = outcome {
@@ -293,10 +291,12 @@ impl Router {
     fn after_cancel(&mut self, index: usize, sent: Sent) -> Result<Option<Result<Value>>> {
         let send = &self.sending[index];
         let (update, key, agent) = (send.update.clone(), send.key.clone(), send.agent.clone());
-        let refused = |sent: &Value| sent["submitted"] == false && sent["rejected"] == true;
         match sent.back {
-            None if sent.result.as_ref().is_ok_and(refused) => {}
             Some(Ok(())) => {}
+            // An older worker, which may have given it: sent again it could run.
+            Some(Err(why)) if why == "unknown" => {
+                return Ok(Some(Self::map_control_result(sent.result)));
+            }
             Some(Err(why)) => {
                 // Asked for again, it is told as it stands.
                 self.sending[index].cancel = false;

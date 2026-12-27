@@ -15,6 +15,7 @@ use crate::agents::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
@@ -46,6 +47,18 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     static CHANGED: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
+}
+
+/// How many requests cancelled before their message came are remembered.
+const NEVER: usize = 1024;
+vendetta_instance::instance_local! {
+    static CANCELLED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+}
+
+/// Whether the message of `request` was cancelled before it came, and is taken no more.
+pub fn is_never_taken(request: &str) -> bool {
+    let cancelled = CANCELLED.lock().unwrap_or_else(PoisonError::into_inner);
+    cancelled.iter().any(|cancelled| cancelled == request)
 }
 
 fn is(open: Open) {
@@ -200,12 +213,15 @@ fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
 }
 
 /// Takes a message to `agent`: once this returns it is on the disk. One taken before under the same
-/// request is answered as it is now, whatever `text` says.
+/// request is answered as it is now, whatever `text` says; one cancelled before it came is refused.
 pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
     let log = log()?;
     let mut log = lock(&log);
     if let Some(row) = log.sent(request)? {
         return read(&log, row)?.ok_or(Error::Tied);
+    }
+    if is_never_taken(request) {
+        return Err(Error::Settled(State::Cancelled));
     }
     let at_ms = chrono::Utc::now().timestamp_millis();
     let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
@@ -235,6 +251,22 @@ pub fn find(request: &str) -> Result<Option<Message>, Error> {
         Some(row) => read(&log, row),
         None => Ok(None),
     }
+}
+
+/// [`find`] for a cancel: where there is none, one that is still coming is not taken any more.
+pub fn find_or_refuse(request: &str) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    // Held until it is noted, so that none is taken in between.
+    let log = lock(&log);
+    if let Some(row) = log.sent(request)? {
+        return read(&log, row);
+    }
+    if !is_never_taken(request) {
+        let mut cancelled = CANCELLED.lock().unwrap_or_else(PoisonError::into_inner);
+        cancelled.truncate(NEVER - 1);
+        cancelled.push_front(request.to_owned());
+    }
+    Ok(None)
 }
 
 /// As [`find`], waiting for no log that is not open yet.

@@ -2513,8 +2513,8 @@ fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
     assert_eq!(all.unanswered, ["c1"]);
 }
 
-/// Cancelled too late, a message that may have arrived is not told as one nobody sent: that one is
-/// told as cancelled. By its request it is found whatever its conversation is named by now.
+/// Cancelled too late, a message that may have arrived is not told as one that never came: that one
+/// is not taken any more, though its send is still on its way. By its request it is found whatever its conversation is named by now.
 #[test]
 fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
     use vendetta_agents::agents::message_log::{self, inbox};
@@ -2568,7 +2568,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
     assert_eq!(stands.prompts[0].conversation_key, key);
     for (prompt, reason) in [
         ("sent", json!("uncertain")),
-        ("never", json!("unknown")),
+        ("late", json!("never")),
         ("waits", Value::Null),
     ] {
         let told = owner
@@ -2577,4 +2577,15 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         assert_eq!(told["reason"], reason, "{prompt}");
         assert_eq!(told["cancelled"], reason.is_null(), "{prompt}");
     }
+    // One send of it was past the first look already, and another comes after.
+    let late = inbox::accept(&agent, "late", "words", &kept);
+    let refused = inbox::Error::Settled(inbox::State::Cancelled).to_string();
+    assert_eq!(late.err().map(|error| error.to_string()), Some(refused));
+    let late = json!({"id": "gone", "text": "words", "request": "late"});
+    assert_eq!(
+        owner.call("send_message", late).unwrap()["delivery"],
+        "cancelled"
+    );
+    assert!(inbox::find("late").unwrap().is_none());
+    inbox::accept(&agent, "another", "words", &kept).unwrap();
 }

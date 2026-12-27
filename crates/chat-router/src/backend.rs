@@ -353,29 +353,20 @@ impl Backend {
     }
 
     /// Takes the message sent as `request` back from the worker of the
-    /// conversation `key`: whether it never goes, else why not. None while that
-    /// worker does not answer.
+    /// conversation `key`: whether it never goes, else why not: `unknown` from an
+    /// older one, which may have given it. None while that worker does not answer.
     pub(crate) fn take_back(&self, key: &str, request: &str) -> Option<Result<(), String>> {
         let prompt = match vendetta_protocol::worker_identity(key) {
             Some((worker, _)) => vendetta_protocol::worker_prompt(worker, request),
             None => request.to_owned(),
         };
-        let ask = || {
-            let reply = self.beside("cancel_prompt", json!({"prompt": prompt}));
-            let reply = reply.ok()?;
-            Some(match reply["cancelled"] == true {
-                true => Ok(()),
-                false => Err(reply["reason"].as_str().unwrap_or_default().to_owned()),
-            })
-        };
-        match ask()? {
-            // It never came, unless it is just coming.
-            Err(why) if why == "unknown" => {
-                std::thread::sleep(SEND_AGAIN);
-                Some(ask()?.or_else(|why| if why == "unknown" { Ok(()) } else { Err(why) }))
-            }
-            taken => Some(taken),
-        }
+        let reply = self.beside("cancel_prompt", json!({"prompt": prompt}));
+        let reply = reply.ok()?;
+        let why = reply["reason"].as_str().unwrap_or_default();
+        Some(match reply["cancelled"] == true || why == "never" {
+            true => Ok(()),
+            false => Err(why.to_owned()),
+        })
     }
 
     pub(crate) fn send_image(

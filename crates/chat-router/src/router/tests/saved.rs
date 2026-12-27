@@ -242,6 +242,21 @@ struct Computer {
     /// What was taken back; and why nothing can be, where it is so.
     cancelled: Vec<Value>,
     keeps: Option<&'static str>,
+    /// Its worker is of an earlier release: it knows of no message it can't cancel.
+    older: bool,
+    /// It can't say whether it took a message back.
+    unsure: bool,
+    /// Cancelled before they came.
+    never: Vec<Value>,
+}
+
+impl Computer {
+    /// A send it was still handling gets to its inbox.
+    fn lands(&mut self, request: Value) {
+        if !self.has.contains(&request) && !self.never.contains(&request) {
+            self.has.push(request);
+        }
+    }
 }
 
 type There = Arc<std::sync::Mutex<Computer>>;
@@ -276,9 +291,7 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
                 computer.away = true;
                 return Err("Its link ended before it answered".into());
             }
-            if !computer.has.contains(&request) {
-                computer.has.push(request.clone());
-            }
+            computer.lands(request.clone());
             Ok(
                 json!({"id": params["id"], "submitted": true, "prompt": request,
                 "delivery": "waiting", "reason": "busy"}),
@@ -293,10 +306,17 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
             Ok(json!({"prompts": [], "unanswered": params["prompts"], "disk_full": true}))
         }
         "cancel_prompt" if computer.away => gone(),
+        "cancel_prompt" if computer.unsure => {
+            Err("Whether the message was withdrawn is unknown".into())
+        }
         "cancel_prompt" => {
             let prompt = params["prompt"].clone();
             let why = match computer.has.contains(&prompt) {
-                false => Some("unknown"),
+                false if computer.older => Some("unknown"),
+                false => {
+                    computer.never.push(prompt.clone());
+                    Some("never")
+                }
                 true => computer.keeps,
             };
             if why.is_none() {
@@ -551,12 +571,56 @@ fn a_message_cancelled_while_its_computer_is_away_never_goes() {
         let sent = there.lock().unwrap().sent.len();
         is_back(&there);
         until(&mut router, &harness, ends_cancelled);
-        let computer = there.lock().unwrap();
+        let mut computer = there.lock().unwrap();
         assert_eq!(computer.cancelled.len(), usize::from(saved));
+        if !saved {
+            computer.lands(json!("request-1"));
+        }
         assert!(computer.has.is_empty());
         assert_eq!(computer.sent.len(), sent, "{saved} {restart}");
         assert!(harness.lock().lost.is_empty(), "{saved} {restart}");
         assert!(router.sending.is_empty() && router.state.owed.is_empty());
+    }
+}
+
+/// A worker of an earlier release says of one that may have arrived, or is still being taken, what
+/// it says of one it never had: it is not told as cancelled, nor sent again. The same where a worker
+/// answers, and can't say.
+#[test]
+fn a_message_an_older_worker_does_not_know_is_not_told_as_cancelled() {
+    for (older, restart) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (directory, there, harness) = desk();
+        let mut router = at_desk(&directory, &harness);
+        there.lock().unwrap().saves = true;
+        there.lock().unwrap().older = older;
+        there.lock().unwrap().unsure = !older;
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        there.lock().unwrap().has.clear();
+        press_cancel(&harness, &router, 2, "1");
+        let cancels = |h: &Harness| h.waits.last() == Some(&("1".into(), CANCELS.into()));
+        until(&mut router, &harness, cancels);
+        if restart {
+            drop(router);
+            harness.lock().rich_updates.clear();
+            router = at_desk(&directory, &harness);
+        }
+        let sent = there.lock().unwrap().sent.len();
+        is_back(&there);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !(router.sending.is_empty() && router.state.owed.is_empty()) {
+            assert!(Instant::now() < end, "{older} {restart}");
+            router.tick().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let told = sent_text(&harness);
+        assert!(
+            told.iter().any(|text| text.contains("couldn't confirm")),
+            "{older} {restart}: {told:?}"
+        );
+        assert!(!ends_cancelled(&harness.lock()), "{older} {restart}");
+        assert!(harness.lock().lost.is_empty(), "{older} {restart}");
+        assert_eq!(there.lock().unwrap().sent.len(), sent, "{older} {restart}");
     }
 }
 
