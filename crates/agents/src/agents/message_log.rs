@@ -11,6 +11,7 @@ mod check;
 mod copier;
 mod files;
 mod given;
+pub mod inbox;
 mod part;
 pub mod reading;
 pub mod sandboxes;
@@ -58,7 +59,7 @@ const UNLISTED: u32 = 3;
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
-pub use given::{Sending, give_up};
+pub use given::{Sending, Went, give_up};
 
 /// A conversation by its harness and the harness's own id; one in a sandbox by its whole key, so
 /// that no id made there is another's.
@@ -178,10 +179,9 @@ pub fn start() -> std::io::Result<()> {
             unsafe {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
-            std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
-            if let Err(error) = history::void_earlier_receipts() {
-                eprintln!("Which deleted conversations ran again can't be told: {error:#}");
-            }
+            // Messages are taken at once; only the transcripts wait.
+            let first = Instant::now() + vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST);
+            let mut earlier = true;
             let mut told = String::new();
             while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
@@ -189,16 +189,31 @@ pub fn start() -> std::io::Result<()> {
                     Ok(keeper) => keeper,
                     Err(error) => {
                         tell_once(&mut told, &error);
-                        std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
+                        inbox::closed(&error);
+                        std::thread::sleep(again(&error));
                         continue;
                     }
                 };
                 given::open(true);
+                inbox::opened(&keeper.log);
                 let error = loop {
                     if vendetta_instance::ended() {
                         return;
                     }
-                    match keeper.step() {
+                    let wait = first.saturating_duration_since(Instant::now());
+                    // Before the first deletion is carried out.
+                    if wait.is_zero()
+                        && std::mem::take(&mut earlier)
+                        && let Err(error) = history::void_earlier_receipts()
+                    {
+                        eprintln!("Which deleted conversations ran again can't be told: {error:#}");
+                    }
+                    let done = if wait.is_zero() {
+                        keeper.step()
+                    } else {
+                        keeper.take_given().map(|()| wait)
+                    };
+                    match done {
                         Ok(time) => rest(time, keeper.idle),
                         Err(error) => break error,
                     }
@@ -207,10 +222,19 @@ pub fn start() -> std::io::Result<()> {
                 tell_once(&mut told, &error);
                 // Opened again, it is as its last whole write left it.
                 drop(keeper);
-                std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN));
+                inbox::closed(&error);
+                std::thread::sleep(again(&error));
             }
         })
         .map(drop)
+}
+
+/// How long after `error` the log is opened again: soon where another worker is ending.
+fn again(error: &Error) -> Duration {
+    match error {
+        Error::InUse => Duration::from_millis(250),
+        _ => vendetta_protocol::timer("MESSAGE_LOG_AGAIN", AGAIN),
+    }
 }
 
 /// The room the log leaves; a test's worker sets none aside.
@@ -304,7 +328,7 @@ struct Again {
 }
 
 struct Keeper {
-    /// Its copier reads it too, a batch at a time.
+    /// Its copier reads it too, a batch at a time, and the [`inbox`] writes to it.
     log: Arc<Mutex<Log>>,
     /// The newest change the copier was told of.
     told: i64,
@@ -865,25 +889,19 @@ impl Keeper {
 
     /// The conversation's chat in the log, made when it has none.
     fn chat(&mut self, key: &Key, target: &Target, path: Option<&Path>) -> Result<String, Error> {
+        // One made for a message to it while this thread did something else.
+        if !self.chats.contains_key(key) {
+            let made = self.log().chat_of(&key.0, &key.1)?;
+            self.chats.extend(made.map(|chat| (key.clone(), chat)));
+        }
         let known = self.chats.get(key);
         let mut chat = match known {
             Some(chat) => chat.clone(),
-            None => Chat {
-                id: vendetta_protocol_rt::process::uuid()
-                    .map_err(|error| std::io::Error::other(error.to_string()))?,
-                home: vendetta_protocol_rt::programs::host_name(),
-                term: 1,
-                harness: key.0.clone(),
-                conversation: Some(key.1.clone()),
-                project: None,
-                title: None,
-                created_ms: (target.created_ms)
-                    .or_else(|| super::created::transcript_created(&path?.to_string_lossy()))
-                    .unwrap_or(target.updated_ms),
-                read_n: 0,
-                muted: false,
-                moved_from: None,
-            },
+            None => {
+                let created = (target.created_ms)
+                    .or_else(|| super::created::transcript_created(&path?.to_string_lossy()));
+                inbox::chat_for(key, created.unwrap_or(target.updated_ms))?
+            }
         };
         for (field, now) in [
             (&mut chat.project, &target.project),
@@ -937,8 +955,10 @@ impl Keeper {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        let notes: Vec<_> = notes.collect::<Result<_, _>>()?;
+        // What was given before its chat was deleted goes with it.
+        self.take_given()?;
         for note in notes {
-            let note = note?;
             // Not one still being written.
             if note.file_name().to_string_lossy().contains('.') {
                 continue;

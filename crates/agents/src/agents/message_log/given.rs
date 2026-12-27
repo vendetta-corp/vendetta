@@ -6,33 +6,32 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, copier, session_key, stamp};
+use super::{HashMap, Instant, Keeper, Key, Target, copier, inbox, session_key, stamp};
 use crate::agents::{
     discovery::Agent,
     history,
     interactive::Told,
     prompts::{Delivery, Origin, session_agent},
 };
+use anyhow::{Result as Anyhow, ensure};
 use serde_json::{Map, Value};
 use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex, Weak, mpsc},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use vendetta_harness::{
     native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
-use vendetta_message_log::{Content, Error, Message, Source, State};
+use vendetta_message_log::{Error, Source, State};
+use vendetta_protocol::given_source;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
-/// How long a message waits to be on the disk before it goes all the same: the transcript has it.
-const WRITTEN: Duration = Duration::from_millis(250);
 /// How long a row that seems to be a message waits for its bridge's word.
 const WORD: Duration = Duration::from_secs(10);
 const DROPPED: &str = "dropped";
 /// In a row's data: the id it was last given under.
-const ATTEMPT: &str = "attempt";
+pub(super) const ATTEMPT: &str = "attempt";
 
 enum Word {
     Given {
@@ -40,28 +39,23 @@ enum Word {
         start: String,
         id: String,
         text: String,
-        origin: Option<Origin>,
         at_ms: i64,
         send: Weak<()>,
-        written: mpsc::SyncSender<i64>,
+        /// Its row, which says so already.
+        row: i64,
+        /// It is in the inbox.
+        kept: Option<Box<inbox::Message>>,
     },
     /// Its harness surely never got it; `waits` when its sender tries again.
     Refused { key: Key, id: String, waits: bool },
-    /// Its sender does not try it again after all.
-    GivenUp { key: Key, id: String },
+    /// Its sender does not try the message of this name again after all.
+    GivenUp(String),
 }
 
 vendetta_instance::instance_local! {
     /// None while no log is kept here.
     static WORDS: Mutex<Option<Vec<Word>>> = const { Mutex::new(None) };
 }
-
-vendetta_instance::instance_local! {
-    /// The messages last given under their sender's own id, and what each was last given under.
-    static TRIED: Mutex<VecDeque<(String, Key, String)>> = const { Mutex::new(VecDeque::new()) };
-}
-/// How many of those are remembered.
-const TRIED_MAX: usize = 256;
 
 fn words() -> std::sync::MutexGuard<'static, Option<Vec<Word>>> {
     WORDS.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -93,20 +87,12 @@ fn said_to_wait(given: &str) -> bool {
 
 /// The message its sender names `request` is not tried again: what waits of it is refused.
 pub fn give_up(request: &str) {
-    let tried = TRIED.lock().unwrap_or_else(|poison| poison.into_inner());
-    let tries = tried.iter().filter(|(known, ..)| known == request);
-    let tries: Vec<(Key, String)> = tries
-        .map(|(_, key, id)| (key.clone(), id.clone()))
-        .collect();
-    drop(tried);
-    for (key, id) in tries {
-        say(Word::GivenUp { key, id });
-    }
+    say(Word::GivenUp(given_source(request)));
 }
 
 /// The message an id is of: its last two digits count how often it was given, so that what a
 /// harness says of one attempt is never taken for another.
-fn message_of(id: &str) -> String {
+pub(super) fn message_of(id: &str) -> String {
     let message = id.get(..id.len().saturating_sub(2));
     format!("{}00", message.unwrap_or_default())
 }
@@ -118,24 +104,23 @@ fn next_attempt(id: &str) -> Option<String> {
     Some(format!("{message}{next:02x}"))
 }
 
-/// The first id of the message its sender names `request`: after another worker's tries it is
-/// another attempt of the same.
-fn first_of(request: &str) -> String {
-    let row = vendetta_protocol::given_source(request);
-    format!("{}{:02x}", &row[..row.len() - 2], std::process::id() as u8)
-}
-
 /// The id a row was last given under, when that is not its first.
-fn attempt_of(data: Option<&str>) -> Option<String> {
+pub(super) fn attempt_of(data: Option<&str>) -> Option<String> {
     let data: Value = serde_json::from_str(data?).ok()?;
     Some(data[ATTEMPT].as_str()?.to_owned())
 }
 
-fn with_attempt(data: Option<&str>, id: &str) -> String {
+/// A row's data with `value` under `name`.
+pub(super) fn data_with(data: Option<&str>, name: &str, value: Value) -> String {
     let known = data.and_then(|data| serde_json::from_str(data).ok());
     let mut data: Map<String, Value> = known.unwrap_or_default();
-    data.insert(ATTEMPT.into(), id.into());
+    data.insert(name.into(), value);
     Value::Object(data).to_string()
+}
+
+fn new_id() -> Option<String> {
+    let id = vendetta_protocol_rt::process::uuid().ok()?;
+    Some(message_of(&id.replace('-', "")))
 }
 
 /// One send of one message. What it gives again, another way, is still that message; every other
@@ -145,6 +130,8 @@ pub struct Sending {
     /// The conversation it was given to, and the id it was last given under.
     given: Option<(Key, String)>,
     refused: bool,
+    /// It was a command, whose own dialog waits in the terminal.
+    opened: bool,
     /// Its sender's own id of it, the same with every try.
     request: Option<String>,
     /// Who sent it, when not the owner.
@@ -155,14 +142,28 @@ pub struct Sending {
     row: Option<GivenRow>,
     /// Kept by nobody else: the log sees by it that the send goes on.
     going: Arc<()>,
+    /// The message of the inbox it is, and whether that is given once more under the id it has: a
+    /// harness that got it then does nothing.
+    kept: Option<(inbox::Message, bool)>,
+}
+
+/// What came of a send that is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// Nothing was given to the harness.
+    No,
+    /// The harness surely never got it.
+    Refused,
+    /// It has it, or may.
+    Yes,
 }
 
 impl Sending {
-    /// A send of the message its sender names `request`, for the first time or again.
+    /// A send past the inbox of the message its sender names `request`, for the first time or again.
     pub fn of(request: Option<String>) -> Self {
-        let mut sending = Self::default();
-        sending.request = request;
-        sending
+        let mut send = Self::default();
+        send.request = request;
+        send
     }
 
     /// Who sends it.
@@ -175,6 +176,21 @@ impl Sending {
         self.waits = self.request.is_some();
     }
 
+    /// A send of `message` of the inbox, `again` under the id it was last given under.
+    pub fn kept(message: inbox::Message, again: bool) -> Self {
+        let mut send = Self::default();
+        send.kept = Some((message, again));
+        send
+    }
+
+    pub fn went(&self) -> Went {
+        match &self.given {
+            None => Went::No,
+            Some(_) if self.refused => Went::Refused,
+            Some(_) => Went::Yes,
+        }
+    }
+
     /// Its row in the log, once it was given and the log took it.
     pub fn row(&self) -> Option<&GivenRow> {
         self.row.as_ref()
@@ -182,7 +198,54 @@ impl Sending {
 
     /// Notes the message as about to be given to `agent`: the id to give it under, or none where no
     /// log is kept. Text that starts with a slash is no message: its harness runs it, or refuses it.
-    pub(crate) fn give(&mut self, agent: &Agent, start: &str, text: &str) -> Option<String> {
+    /// One of the inbox is not given when that cannot be noted.
+    pub(crate) fn give(
+        &mut self,
+        agent: &Agent,
+        start: &str,
+        text: &str,
+    ) -> Anyhow<Option<String>> {
+        if self.kept.is_some() {
+            return self.give_kept(agent, start).map(Some);
+        }
+        Ok(self.give_noted(agent, start, text))
+    }
+
+    fn give_kept(&mut self, agent: &Agent, start: &str) -> Anyhow<String> {
+        let (message, again) = self.kept.as_mut().expect("a message of the inbox");
+        let key = session_key(agent);
+        ensure!(
+            (&key.0, &key.1) == (&message.harness, &message.session),
+            "The conversation changed"
+        );
+        let id = match &message.attempt {
+            Some(last) if std::mem::take(again) => Some(last.clone()),
+            Some(last) => next_attempt(last),
+            None => new_id(),
+        };
+        let id = id.ok_or_else(|| anyhow::anyhow!("No id for the message"))?;
+        inbox::give(message, (agent.pid, start), &id)?;
+        message.attempt = Some(id.clone());
+        message.state = State::Given;
+        // Its place is found by this, and found again after a crash without it.
+        say(Word::Given {
+            agent: Box::new(agent.clone()),
+            start: start.to_owned(),
+            id: id.clone(),
+            text: message.text.clone(),
+            at_ms: message.at_ms,
+            send: Arc::downgrade(&self.going),
+            row: message.key,
+            kept: Some(Box::new(message.clone())),
+        });
+        self.given = Some((key, id.clone()));
+        self.refused = false;
+        Ok(id)
+    }
+
+    fn give_noted(&mut self, agent: &Agent, start: &str, text: &str) -> Option<String> {
+        // Whatever comes of this try, the one before it no longer says how the message went.
+        self.refused = false;
         if agent.session_id.is_empty() || text.trim_start().starts_with('/') {
             return None;
         }
@@ -192,56 +255,47 @@ impl Sending {
             *self = Self::of(self.request.take());
             self.origin = origin;
         }
-        let last = self.given.as_ref().map(|(_, last)| last.clone());
-        let id = match (last.or_else(|| self.tried(&key)), &self.request) {
-            (Some(last), _) => next_attempt(&last)?,
-            (None, Some(request)) => first_of(request),
-            (None, None) => {
-                message_of(&vendetta_protocol_rt::process::uuid().ok()?.replace('-', ""))
+        let id = match (&self.given, &self.request) {
+            (Some((_, last)), _) => next_attempt(last)?,
+            (None, Some(request)) => {
+                let name = given_source(request);
+                match inbox::last_given(&key, &name) {
+                    Some(last) => next_attempt(&last)?,
+                    None => name,
+                }
             }
+            (None, None) => new_id()?,
         };
-        let (written, waits) = mpsc::sync_channel(1);
-        let noted = say(Word::Given {
+        let at_ms = chrono::Utc::now().timestamp_millis();
+        // On the disk before it goes. Where that fails it goes all the same: the transcript has it.
+        let row = inbox::note_given(&key, &id, (at_ms, text, self.origin.clone()))
+            .inspect_err(|error| eprintln!("Message log: a message could not be noted: {error}"))
+            .ok()??;
+        say(Word::Given {
             agent: Box::new(agent.clone()),
             start: start.to_owned(),
             id: id.clone(),
             text: text.to_owned(),
-            origin: self.origin.clone(),
-            at_ms: chrono::Utc::now().timestamp_millis(),
+            at_ms,
             send: Arc::downgrade(&self.going),
-            written,
+            row: row.key,
+            kept: None,
         });
-        if !noted {
-            return None;
-        }
-        if let Some(request) = &self.request {
-            let mut tried = TRIED.lock().unwrap_or_else(|poison| poison.into_inner());
-            tried.retain(|(known, chat, _)| (known, chat) != (request, &key));
-            tried.push_back((request.clone(), key.clone(), id.clone()));
-            let over = tried.len().saturating_sub(TRIED_MAX);
-            tried.drain(..over);
-        }
         self.given = Some((key, id.clone()));
-        self.refused = false;
-        let ts_ms = match waits.recv_timeout(WRITTEN) {
-            Ok(at_ms) => Some(at_ms),
-            Err(mpsc::RecvTimeoutError::Timeout) => Some(0),
-            // The log did not take it.
-            Err(mpsc::RecvTimeoutError::Disconnected) => None,
-        };
-        self.row = ts_ms.map(|ts_ms| GivenRow {
+        self.row = Some(GivenRow {
             source: message_of(&id),
-            ts_ms,
+            ts_ms: row.at_ms,
         });
         Some(id)
     }
 
-    /// What the message was last given to `key` under, by an earlier send.
-    fn tried(&self, key: &Key) -> Option<String> {
-        let request = self.request.as_ref()?;
-        let tried = TRIED.lock().unwrap_or_else(|poison| poison.into_inner());
-        let known = (tried.iter()).find(|(known, chat, _)| (known, chat) == (request, key));
-        known.map(|(.., id)| id.clone())
+    /// The command given ran, and opened a dialog.
+    pub(crate) fn opened(&mut self) {
+        self.opened = true;
+    }
+
+    pub fn opened_dialog(&self) -> bool {
+        self.opened
     }
 
     /// The harness surely never got what was last given.
@@ -252,14 +306,13 @@ impl Sending {
 
 impl Drop for Sending {
     fn drop(&mut self) {
-        let given = self.given.take().filter(|_| self.refused);
         let waits = self.waits;
         // One that waits says so before it is over, any other after: until then neither is
         // taken for settled.
         if !waits {
             self.going = Arc::default();
         }
-        if let Some((key, id)) = given {
+        if let Some((key, id)) = self.given.take().filter(|_| self.refused) {
             say(Word::Refused { key, id, waits });
         }
     }
@@ -268,6 +321,12 @@ impl Drop for Sending {
 /// A message given, and no word of what became of it.
 pub(super) struct Open {
     pub(super) request: String,
+    /// What its bridge's ids are of: the request itself, for one that is not in the inbox.
+    pub(super) name: String,
+    /// The inbox's, and a slash command of it; when its harness ran that.
+    kept: bool,
+    command: bool,
+    ran: Option<Instant>,
     /// What it was last given under.
     id: String,
     row: i64,
@@ -310,17 +369,44 @@ impl Keeper {
                 let Some(request) = row.request else {
                     continue;
                 };
+                let kept = inbox::kept_in(row.data.as_deref());
                 if row.state == Some(State::Waiting) {
+                    if kept.is_some() {
+                        continue;
+                    }
                     // It may have gone before that was written.
                     self.log().give(&chat.id, row.key, None)?;
                 }
+                // One of the inbox names its process as it is given: an older worker, which knows
+                // no inbox, only marked this one, or gave it in a row of its own.
+                if kept.as_ref().is_some_and(|kept| kept.to.is_none()) {
+                    let own = self.log().sent(&given_source(&request))?;
+                    let went = own.is_some_and(|own| {
+                        !matches!(own.state, Some(State::Waiting | State::Refused))
+                    });
+                    let to = if went {
+                        State::MayHaveArrived
+                    } else {
+                        State::Waiting
+                    };
+                    self.log().settle(&chat.id, row.key, to, None)?;
+                    continue;
+                }
+                let id = attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone());
+                let to = kept.as_ref().and_then(|kept| kept.to.clone());
                 open.push(Open {
-                    id: attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone()),
+                    name: message_of(&id),
+                    id,
                     request,
+                    kept: kept.is_some(),
+                    command: kept.is_some_and(|kept| kept.command),
+                    ran: None,
                     row: row.key,
                     at_ms: row.at_ms,
                     text: row.text,
-                    to: None,
+                    to: to.and_then(|(pid, start)| {
+                        Some((session_agent(&key.0, pid, &key.1)?, start))
+                    }),
                     send: Weak::new(),
                     waits: false,
                 });
@@ -336,7 +422,7 @@ impl Keeper {
         Ok(())
     }
 
-    /// Writes the messages given since.
+    /// Follows the messages given since.
     pub(super) fn take_given(&mut self) -> Result<(), Error> {
         let said = words().as_mut().map(std::mem::take).unwrap_or_default();
         for word in said {
@@ -346,10 +432,10 @@ impl Keeper {
                     start,
                     id,
                     text,
-                    origin,
                     at_ms,
                     send,
-                    written,
+                    row,
+                    kept,
                 } => {
                     let key = session_key(&agent);
                     if self.without.contains(&key.0) {
@@ -367,43 +453,28 @@ impl Keeper {
                     });
                     target.live = true;
                     let target = target.clone();
-                    let chat = self.chat(&key, &target, target.path.as_deref())?;
-                    let message = Message {
-                        request: message_of(&id),
-                        why: None,
-                        content: super::part::prompt(at_ms, text, origin),
+                    self.chat(&key, &target, target.path.as_deref())?;
+                    let name = message_of(&id);
+                    let (kept, command, request) = match kept {
+                        Some(message) => (true, message.kept.command, message.request),
+                        None => (false, false, name.clone()),
                     };
-                    let accepted = self.log().accept(&chat, &message);
-                    let row = match accepted {
-                        // Its row is read from the transcript once there is room.
-                        Err(Error::DiskFull) => continue,
-                        row => row?,
-                    };
-                    // The worker after this one asks for the attempt that counts.
-                    let again =
-                        (id != message.request).then(|| with_attempt(row.data.as_deref(), &id));
-                    match self.log().give(&chat, row.key, again.as_deref()) {
-                        // Its fate came first; a row of its own is still it.
-                        Ok(_) | Err(Error::Settled(_)) => {}
-                        Err(error) => return Err(error),
-                    }
-                    let Message {
-                        request, content, ..
-                    } = message;
-                    let Content { text, .. } = content;
                     let messages = self.given.entry(key).or_default();
                     messages.open.retain(|open| open.request != request);
                     messages.open.push(Open {
                         request,
+                        name,
+                        kept,
+                        command,
+                        ran: None,
                         id,
-                        row: row.key,
+                        row,
                         at_ms,
                         text,
                         to: Some((*agent, start)),
                         send,
                         waits: false,
                     });
-                    let _ = written.try_send(row.at_ms);
                 }
                 Word::Refused {
                     key,
@@ -411,12 +482,19 @@ impl Keeper {
                     waits: true,
                 } => self.wait_given(&key, &id)?,
                 Word::Refused { key, id, .. } => {
+                    // One of the inbox is settled by who gave it: it waits, and goes later.
+                    if let Some(messages) = self.given.get_mut(&key) {
+                        messages.open.retain(|open| !(open.kept && open.id == id));
+                    }
                     self.settle_given(&key, State::Refused, None, |open| open.id == id)?;
                 }
-                Word::GivenUp { key, id } => {
-                    self.settle_given(&key, State::Refused, None, |open| {
-                        open.id == id && open.waits
-                    })?;
+                Word::GivenUp(name) => {
+                    let keys: Vec<Key> = self.given.keys().cloned().collect();
+                    for key in keys {
+                        self.settle_given(&key, State::Refused, None, |open| {
+                            open.request == name && open.waits
+                        })?;
+                    }
                 }
             }
         }
@@ -454,7 +532,19 @@ impl Keeper {
             .open
             .extract_if(.., |open| is_over(open) && which(open))
         {
-            match copier::lock(&self.log).settle(&chat.id, open.row, to, why) {
+            let mut log = copier::lock(&self.log);
+            // One of the inbox may have been taken back meanwhile, or given again.
+            if open.kept {
+                let row = log.sent(&open.request)?;
+                if !row.is_some_and(|row| {
+                    row.state == Some(State::Given)
+                        && attempt_of(row.data.as_deref()).as_ref() == Some(&open.id)
+                }) {
+                    continue;
+                }
+                inbox::changed();
+            }
+            match log.settle(&chat.id, open.row, to, why) {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -476,7 +566,7 @@ impl Keeper {
     }
 
     /// Asks the bridge of the conversation's agent what became of its messages.
-    fn ask(&mut self, key: &Key) -> Result<(), Error> {
+    pub(super) fn ask(&mut self, key: &Key) -> Result<(), Error> {
         let Some(messages) = self.given.get(key) else {
             return Ok(());
         };
@@ -492,10 +582,12 @@ impl Keeper {
         else {
             return Ok(());
         };
+        // One given again since it was asked goes by its new id.
+        self.take_given()?;
         if let Some(messages) = self.given.get_mut(key) {
             // It keeps the newest alone, and a message may be read long after it was named.
             let mut told = std::mem::take(&mut messages.rows);
-            told.retain(|row| messages.open.iter().any(|open| open.request == row.id));
+            told.retain(|row| messages.open.iter().any(|open| open.name == row.id));
             for mut row in rows {
                 row.id = message_of(&row.id);
                 if !told.contains(&row) {
@@ -508,7 +600,16 @@ impl Keeper {
             let (to, why) = match fate {
                 Delivery::Dropped => (State::Refused, Some(DROPPED)),
                 Delivery::Cancelled => (State::Cancelled, None),
-                Delivery::Read | Delivery::Waiting => continue,
+                Delivery::Read => {
+                    let open = self.given.get_mut(key).into_iter();
+                    for open in open.flat_map(|messages| &mut messages.open) {
+                        if open.command && open.id == id {
+                            open.ran.get_or_insert_with(Instant::now);
+                        }
+                    }
+                    continue;
+                }
+                Delivery::Waiting => continue,
             };
             // One taken back for now is dropped there too.
             self.settle_given(key, to, why, |open| {
@@ -548,6 +649,7 @@ impl Keeper {
         let keys: Vec<Key> = self.given.keys().cloned().collect();
         for key in keys {
             self.ask(&key)?;
+            self.place_ran(&key)?;
             let Some(messages) = self.given.get(&key) else {
                 continue;
             };
@@ -599,6 +701,22 @@ impl Keeper {
         Ok(())
     }
 
+    /// A command that ran, and that its transcript has no word of, has a place of its own.
+    fn place_ran(&mut self, key: &Key) -> Result<(), Error> {
+        let (Some(messages), Some(chat)) = (self.given.get_mut(key), self.chats.get(key)) else {
+            return Ok(());
+        };
+        let is_over = |open: &mut Open| open.ran.is_some_and(|ran| ran.elapsed() >= WORD);
+        for open in messages.open.extract_if(.., is_over) {
+            inbox::ran(&mut copier::lock(&self.log), &chat.id, &open.request)?;
+            inbox::changed();
+        }
+        if messages.open.is_empty() {
+            self.given.remove(key);
+        }
+        Ok(())
+    }
+
     /// Which messages given the prompts of `part` are, or none when a row's word is to be waited
     /// for.
     pub(super) fn tied(
@@ -625,7 +743,7 @@ impl Keeper {
                 unnamed.push((record, text, *given));
             }
         }
-        let is_open = |row: &&StoredRow| messages.open.iter().any(|open| open.request == row.id);
+        let is_open = |row: &&StoredRow| messages.open.iter().any(|open| open.name == row.id);
         // One named before the transcript has it stays given.
         let is_here = |row: &&StoredRow| part.records.iter().any(|record| record.source == row.row);
         let named = messages.rows.iter().filter(is_open);
@@ -633,8 +751,8 @@ impl Keeper {
         let untied: Vec<&Open> = messages
             .open
             .iter()
-            .filter(|open| !open.waits)
-            .filter(|open| messages.rows.iter().all(|row| row.id != open.request))
+            .filter(|open| !open.command && !open.waits)
+            .filter(|open| messages.rows.iter().all(|row| row.id != open.name))
             .collect();
         let mut waits = false;
         let mut left = &untied[..];
@@ -651,12 +769,36 @@ impl Keeper {
                     (record.part..)
                         .zip(&left[at..at + count])
                         .map(|(part, open)| StoredRow {
-                            id: open.request.clone(),
+                            id: open.name.clone(),
                             row: record.source.clone(),
                             part,
                         }),
                 );
                 left = &left[at + count..];
+            }
+        }
+        // A bridge names no command: its record is the first given in those words.
+        let mut commands: Vec<&Open> = messages.open.iter().filter(|open| open.command).collect();
+        for record in &part.records {
+            if let LogSaid::Prompt {
+                text,
+                command: true,
+                ..
+            } = &record.said
+                && let Some(at) = commands
+                    .iter()
+                    .position(|open| open.at_ms <= record.ts_ms && open.text.trim() == text.trim())
+            {
+                tied.push(StoredRow {
+                    id: commands.remove(at).name.clone(),
+                    row: record.source.clone(),
+                    part: record.part,
+                });
+            }
+        }
+        for row in &mut tied {
+            if let Some(open) = messages.open.iter().find(|open| open.name == row.id) {
+                row.id.clone_from(&open.request);
             }
         }
         // A record already in the log keeps the row it has.
@@ -691,6 +833,9 @@ impl Keeper {
             return;
         };
         let is_read = |open: &Open| read.iter().any(|row| row.id == open.request);
+        if messages.open.iter().any(|open| open.kept && is_read(open)) {
+            inbox::changed();
+        }
         messages.open.retain(|open| !is_read(open));
         if messages.open.is_empty() {
             self.given.remove(key);
@@ -726,8 +871,7 @@ pub(super) fn split(
     tied: &[StoredRow],
 ) -> Vec<(LogRecord, Option<String>)> {
     let mut last: HashMap<String, usize> = HashMap::new();
-    let is_prompt =
-        |record: &LogRecord| matches!(record.said, LogSaid::Prompt { command: false, .. });
+    let is_prompt = |record: &LogRecord| matches!(record.said, LogSaid::Prompt { .. });
     for (at, record) in records
         .iter()
         .enumerate()

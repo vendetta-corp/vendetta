@@ -1,6 +1,7 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 mod files;
+pub(in crate::control) mod inbox;
 mod interaction;
 pub(in crate::control::methods) mod prompts;
 
@@ -41,6 +42,7 @@ pub(super) const METHODS: &[Method] = &[
     ("interrupt_agent", prompts::interrupt_agent),
     ("record_prompt", prompts::record_prompt),
     ("cancel_prompt", prompts::cancel_prompt),
+    ("edit_prompt", inbox::edit_prompt),
     ("notify_reply", prompts::notify_reply),
     ("acknowledge_members", prompts::acknowledge_members),
     ("caller_identity", prompts::caller_identity),

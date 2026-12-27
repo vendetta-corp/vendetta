@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -304,10 +305,14 @@ def main():
         # Each session reloads its Mod at its turn's end and takes prompts.
         settled = {'idle': 'idle', 'model': 'idle', 'tool': 'idle'}
         listed = wait(reads(settled), f'The sessions did not read idle: {states()}', timeout=30)
+        def send(agent, text):
+            # As the app does: saved first, so a helper replaced meanwhile only has it wait.
+            return rpc.call('send_message', {'id': agent, 'text': text, 'request': str(uuid.uuid4())})
+
         # Agent ids are the worker's own; this one names them anew.
         ids = {name: agent['id'] for name, agent in listed.items()}
         for name in names:
-            receipt = rpc.call('send_message', {'id': ids[name], 'text': f'{AFTER} {name}'})
+            receipt = send(ids[name], f'{AFTER} {name}')
             assert receipt.get('submitted') is True, (name, receipt)
             wait(lambda: f'SYNTHETIC AFTER REPLY {name}' in screen(name),
                  f'The prompt after the deploy did not run:\n{screen(name)}', timeout=60)
@@ -319,7 +324,7 @@ def main():
 
         # A Mod rewritten mid-turn reloads once the turn ends; the session takes input.
         agent = wait(idle, f'Claude was not idle before the reload turn: {states()}', timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': PROMPT})
+        receipt = send(agent['id'], PROMPT)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'turn' in kinds, f'The reload turn never ran:\n{screen("idle")}', timeout=60)
         before = own()
@@ -329,7 +334,7 @@ def main():
         wait(lambda: own() - before, f'The Mod did not reload at the turn\'s end:\n{screen("idle")}', timeout=60)
         agent = wait(idle, f'Claude did not take input after the Mod reloaded mid-turn:\n{screen("idle")}',
                      timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': SECOND})
+        receipt = send(agent['id'], SECOND)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: SECOND_REPLY in screen('idle'), f'The second prompt did not run:\n{screen("idle")}', timeout=60)
         print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
@@ -366,7 +371,7 @@ def main():
         # keeps the old Mod for the call in flight; the reloaded one reports regardless. Last, as
         # a helper replaced before it, or another view shown, must not keep Claude from it (#407).
         agent = wait(idle, f'Claude was not idle before the background turn:\n{screen("idle")}', timeout=30)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': BACKGROUND})
+        receipt = send(agent['id'], BACKGROUND)
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen("idle")}\n{kinds}',
              timeout=60)

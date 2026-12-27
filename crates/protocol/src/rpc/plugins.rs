@@ -633,7 +633,8 @@ request!(ListPrompts = "prompts" => Prompts);
 pub struct Prompts {
     #[serde(default)]
     pub prompts: Vec<PromptState>,
-    /// Those asked for by id whose worker or sandbox did not answer: ask again.
+    /// Those asked for by id whose worker or sandbox did not answer: ask again. The conversation
+    /// asked for, while a full disk hides what its worker saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<String>,
 }
@@ -650,6 +651,9 @@ pub struct PromptState {
     /// Whether `cancel_prompt` may still withdraw it.
     #[serde(default, skip_serializing_if = "off")]
     pub cancellable: bool,
+    /// Why a saved message is not given to its agent yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<crate::InputBlockReason>,
     pub changed_ms: i64,
     pub origin: super::conversation::Origin,
     /// Its text's hash, never the text.

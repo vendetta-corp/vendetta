@@ -71,7 +71,7 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
     host.create(NAME);
     let (one, kept) = agent(&host, "one", "buy the milk");
     let process = vendetta_protocol::process_key(
-        &vendetta_protocol_rt::process::boot_id(),
+        vendetta_protocol_rt::process::boot_id(),
         "fixture",
         one.pid,
         &one.start,
@@ -120,7 +120,7 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
         let plan = deletion::exited(&terminals.server_key().unwrap(), entry.unwrap()).unwrap();
         deletion::carry_out_removed(&plan, &terminals, std::process::id()).unwrap();
         // Told back by the coordinator, it goes no further.
-        deletion::carry_out_told(&plan, &terminals, std::process::id()).unwrap();
+        deletion::carry_out_told(&plan, &terminals, std::process::id(), false).unwrap();
     });
     // The log's keeper has nothing noted to delete.
     let notes = host
