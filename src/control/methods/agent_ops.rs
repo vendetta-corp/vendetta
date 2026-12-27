@@ -431,6 +431,7 @@ impl Control {
             terminate()?
         }
         .map(str::to_owned);
+        super::conversation::inbox::stopped(self, &keys.0);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
@@ -850,12 +851,15 @@ impl Control {
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            let before = std::mem::replace(&mut self.as_written, true);
+            let before = (
+                std::mem::replace(&mut self.as_written, true),
+                std::mem::replace(&mut self.past_inbox, true),
+            );
             let sent = self.call(
                 "send_message",
                 json!({"id": id, "text": prompt, "request": request}),
             );
-            self.as_written = before;
+            (self.as_written, self.past_inbox) = before;
             return sent;
         }
         let start = &self

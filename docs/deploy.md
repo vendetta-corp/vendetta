@@ -35,8 +35,18 @@ ssh = "me@coordinator.example"
   deployed there; the coordinator goes back first.
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
   install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
-- **A version whose files the one before cannot read:** `--repair PROGRAM` is copied along and run on going back,
-  with the services stopped. `PROGRAM --try` must change nothing; it is run before the install.
+- **Is going back free?** `deploy.py --back COMMIT --dry-run` says so and changes nothing. It names the chats with
+  messages on their way or not read by their agents yet: let them go out, or cancel them, first. It also counts the
+  updates that wait for a manager on another computer: once the coordinator is new they go out by themselves.
+- **What the version before cannot read** is taken out on going back, with the services stopped, by `scripts/deploy/repair.py`,
+  which every deploy copies along: messages on their way to their computer, the mark that a stop or deletion under way
+  was of a kept agent, open cards that stand for several computers (a change to `agents_may` then waits for `vendetta
+  owner confirm` on each, and shared launch settings are not known there), and the note that a computer was removed
+  for good, whose chats show again. It says which chats (of a person's, how many), and leaves each file as it was
+  beside it, `NAME.before-back-DATE`. The version before says in each chat that a message may not have arrived. A
+  repair that fails or takes over 2 minutes keeps nothing stopped: `deploy.py --look` says what failed, and `--back
+  COMMIT` does it again.
+  `--repair PROGRAM` takes its place; `PROGRAM --try`, run before the install, must change nothing.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.
 - **Chats** are never put back; a copy of before is in `~/.cache/vendetta-deploy/COMMIT/before/chats`, with the

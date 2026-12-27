@@ -22,10 +22,10 @@ The owner's rules: change them only when asked; add new ones here.
   `before_agent_start`; a task agent's gets neither.
 - A final reply with dead `vendetta://` links is sent back once per turn from `session_stop`
   (`vendetta agent check-links`, 3 s, failure passes) with `willContinue`; the reader skips
-  that final. A written `vendetta.toml` is checked (`vendetta project check`, 3 s, failure
-  silent); its error joins the tool's result.
-- Every async job (tasks, bash, eval) keeps a finished turn running until it ends, published
-  as `background`, but a server (`vendetta_harness::serving`). A shell job names the processes
+  that final. A written `vendetta.toml`'s error (`vendetta project check`, 3 s, failure silent)
+  joins the tool's result.
+- Every async job (tasks, bash, eval) but a server (`vendetta_harness::serving`) keeps a finished
+  turn running until it ends, published as `background`. A shell job names the processes
   of the commands it runs (`commands`, from omp's own `AsyncJobManager`, imported by a literal
   specifier: omp resolves no other); the worker judges them. One that names none counts.
   omp makes a job's id of its command: write only its hash.

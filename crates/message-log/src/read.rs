@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Params};
 use std::{
     fs,
     io::{self, Read as _, Seek as _, SeekFrom},
+    ops::RangeInclusive,
 };
 
 const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title, created_ms, \
@@ -27,6 +28,28 @@ impl Log {
         chat_no(&self.db, id)?;
         let found = chats(&self.db, "WHERE id = ?1", [id])?.pop();
         found.map(|(_, chat)| chat).ok_or(Error::NoChat)
+    }
+
+    /// The chat of this conversation of `harness`, when it has one.
+    pub fn chat_of(&self, harness: &str, conversation: &str) -> Result<Option<Chat>> {
+        let which = "WHERE harness = ?1 AND conversation = ?2 ORDER BY no DESC LIMIT 1";
+        let found = chats(&self.db, which, [harness, conversation])?.pop();
+        Ok(found.map(|(_, chat)| chat))
+    }
+
+    /// The message accepted under `request`, in whichever chat.
+    pub fn sent(&self, request: &str) -> Result<Option<Row>> {
+        Ok(rows(&self.db, "WHERE row.request = ?1", [request])?.pop())
+    }
+
+    /// The messages accepted under a request, of every chat, whose fate is still open, in the order
+    /// they came.
+    pub fn unsettled(&self) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.state IN ('waiting', 'given') AND row.request IS NOT NULL ORDER BY row.id",
+            [],
+        )
     }
 
     /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
@@ -84,6 +107,16 @@ impl Log {
             "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.at_ms > ?3
                  ORDER BY row.key",
             (harness, conversation, at_ms),
+        )
+    }
+
+    /// The messages of `chat` said within `at_ms`.
+    pub fn messages(&self, chat: &str, at_ms: RangeInclusive<i64>) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms BETWEEN ?2 AND ?3
+                 ORDER BY row.key",
+            (chat_no(&self.db, chat)?, at_ms.start(), at_ms.end()),
         )
     }
 

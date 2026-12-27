@@ -36,7 +36,8 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Millis>,
     /// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
-    /// another, and what was said before that is not in it.
+    /// another, and what was said before that is not in it. It comes with the first of them, in a
+    /// whole `edit` where they come later than the message: a `progress` event never changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_chat: Option<String>,
     /// The code changes a running turn's tool calls make, live and in
@@ -208,7 +209,7 @@ pub struct Spoken {
     /// The mark it is the note of; absent for the message's own text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<u32>,
-    /// The recording, live only: `fetch` serves it until the plugin restarts.
+    /// The recording, while the server keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blob: Option<BlobRef>,
     /// What it said, once transcribed and sent.
@@ -312,6 +313,9 @@ pub struct MessageReceipt {
     /// As the message's own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancellable: bool,
+    /// What a waiting one waits for, as the message's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The reply to `get_message`, to that connection alone and without `seq`:

@@ -37,6 +37,7 @@ mod project_files;
 mod proxies;
 mod reach;
 mod receipts;
+mod reopen_elsewhere;
 mod runs;
 mod schedules;
 mod tool_detail;

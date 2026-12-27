@@ -1,0 +1,473 @@
+//! Messages that the agent's worker saves before it gives them.
+
+use super::{question_menus::sent_prompts, *};
+
+/// Its worker saves messages, and answers one with `receipt`.
+fn saving(state: &str, receipt: Option<Value>) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture(state, true);
+    {
+        let mut h = harness.lock();
+        h.holds_behind_questions = true;
+        h.agents[0]["saves_messages"] = json!(true);
+        h.input_receipt = receipt;
+    }
+    router.tick().unwrap();
+    (directory, harness, router)
+}
+
+fn waits(why: Option<&str>) -> Option<Value> {
+    Some(
+        json!({"id":"live-a","submitted":true,"prompt":"request-1","delivery":"waiting","reason":why}),
+    )
+}
+
+fn say(harness: &Arc<Mutex<Harness>>, router: &Router, sequence: i64, text: &str) {
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut incoming = rich_update(sequence, destination);
+    incoming.message_id = Some(sequence.to_string());
+    incoming.text = Some(text.into());
+    incoming.request = Some(format!("request-{sequence}"));
+    harness.lock().rich_updates.push(incoming);
+}
+
+/// Ticks until `done`, as a saved message is sent beside the router.
+fn until(router: &mut Router, harness: &Arc<Mutex<Harness>>, done: impl Fn(&Harness) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        router.tick().unwrap();
+        if done(&harness.lock()) {
+            return;
+        }
+        assert!(Instant::now() < end, "{:?}", sent_text(harness));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whatever the agent does, its message goes to the worker at once, which says
+/// what it waits for; it shows that, and no longer once the worker says so.
+#[test]
+fn a_saved_message_goes_past_every_state_and_shows_what_it_waits_for() {
+    for (state, why, shown) in [
+        ("approval", "approval", "asks for approval"),
+        ("unknown", "unknown_state", "can't take it this moment"),
+        ("running", "busy", ""),
+    ] {
+        let (_directory, harness, mut router) = saving(state, waits(Some(why)));
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        assert_eq!(harness.lock().sent_as, ["request-1"], "{state}");
+        assert!(router.held_prompts.is_empty(), "{state}");
+        let (message, said) = harness.lock().waits.last().cloned().unwrap();
+        assert_eq!(message, "1");
+        assert!(
+            said.starts_with("Waiting: ") && said.ends_with(shown),
+            "{said}"
+        );
+        harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"read"})];
+        router.receipts.due = true;
+        until(&mut router, &harness, |h| {
+            h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Read)))
+        });
+        assert_eq!(sent_prompts(&harness).len(), 1, "{state}");
+    }
+}
+
+/// A try nobody answered is made again under the same request.
+#[test]
+fn an_unanswered_try_is_made_again_under_the_same_request() {
+    let (_directory, harness, mut router) = saving("running", waits(None));
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| {
+        h.calls.iter().any(|(name, _)| name == "send_message")
+    });
+    harness.lock().fail_input = false;
+    until(&mut router, &harness, |h| {
+        h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Waiting)))
+    });
+    let requests = harness.lock().sent_as.clone();
+    assert!(requests.len() >= 2, "{requests:?}");
+    assert!(requests.iter().all(|request| request == "request-1"));
+}
+
+/// `/stop` takes back what the worker still keeps, and counts it.
+#[test]
+fn a_stop_takes_back_what_the_worker_saved() {
+    let (_directory, harness, mut router) = saving("running", waits(Some("native_inspection")));
+    harness.lock().prompts =
+        vec![json!({"prompt":"request-1","delivery":"waiting","why":"native_inspection"})];
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    say(&harness, &router, 2, "/stop");
+    until(&mut router, &harness, |h| {
+        h.calls.iter().any(|(name, _)| name == "cancel_prompt")
+    });
+    until(&mut router, &harness, |h| {
+        h.input_deliveries.last() == Some(&("1".into(), Some(crate::app_wire::Receipt::Cancelled)))
+    });
+    assert_eq!(router.saved_waiting("conversation-a"), 0);
+    let dropped = "The message that waited for the agent was dropped.";
+    assert!(
+        sent_text(&harness)
+            .iter()
+            .any(|said| said.contains(dropped))
+    );
+}
+
+/// Where the worker saves nothing, or the message has no request, it is held
+/// here as ever.
+#[test]
+fn a_message_its_worker_does_not_save_is_held_here() {
+    for saves in [true, false] {
+        let (_directory, harness, mut router) = saving("approval", None);
+        harness.lock().agents[0]["saves_messages"] = json!(saves);
+        router.tick().unwrap();
+        say(&harness, &router, 1, "sentinel");
+        if saves {
+            harness.lock().rich_updates[0].request = None;
+        }
+        router.tick().unwrap();
+        assert_eq!(router.held_prompts["conversation-a"].len(), 1, "{saves}");
+        assert!(sent_prompts(&harness).is_empty(), "{saves}");
+    }
+}
+
+/// Another platform's message has a name from the router: the worker saves it
+/// too, and its chat, which marks no message, is told once that it waits.
+#[test]
+fn another_platforms_message_waits_in_the_worker_and_its_chat_is_told_once() {
+    let (_directory, harness, mut router) = saving("running", waits(Some("busy")));
+    harness.lock().holds_behind_questions = false;
+    harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    router.passing_wait = Duration::ZERO;
+    say(&harness, &router, 1, "sentinel");
+    harness.lock().rich_updates[0].request = None;
+    for _ in 0..4 {
+        router.receipts.due = true;
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().sent_as.len(), 1);
+    assert!(router.held_prompts.is_empty());
+    let sent = sent_text(&harness);
+    let told = sent.iter().filter(|said| said.contains("goes once it can"));
+    assert_eq!(told.count(), 1, "{sent:?}");
+}
+
+/// A router that stops while a message and one behind it are on their way: the
+/// next asks their worker, follows the one it has, and has the other's device
+/// send it again. Nothing is sent, refused or explained here.
+#[test]
+fn a_restart_while_messages_are_on_their_way_loses_none() {
+    let (directory, harness, mut router) = saving("running", waits(None));
+    router.send_timeout = Duration::from_millis(50);
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "second");
+    until(&mut router, &harness, |h| !h.sent_as.is_empty());
+    assert!(router.state.topics[0].pending.is_some());
+    let told = sent_text(&harness).len();
+    // Its last try ends with it.
+    if let Some(last) = router.sending[0].receiver.take() {
+        let _ = last.recv();
+    }
+    drop(router);
+    {
+        let mut h = harness.lock();
+        h.fail_input = false;
+        h.sent_as.clear();
+        h.rich_updates.clear();
+        h.prompts = vec![json!({"prompt":"request-1","delivery":"waiting","why":"busy"})];
+    }
+    let mut router = reopen(&directory, &harness);
+    until(&mut router, &harness, |h| !h.lost.is_empty());
+    assert_eq!(harness.lock().lost, ["request-2"]);
+    assert!(router.state.topics[0].pending.is_none());
+    router.receipts.due = true;
+    router.tick().unwrap();
+    let waits = |h: &Harness| h.waits.last().is_some_and(|(message, _)| message == "1");
+    assert!(
+        waits(&harness.lock()),
+        "{:?} {:?}",
+        harness.lock().waits,
+        harness.lock().input_deliveries
+    );
+    assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+    assert!(harness.lock().sent_as.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().lost.len(), 1, "asked for once");
+}
+
+/// A send nobody answered in time is asked for, and taken as its worker has it.
+#[test]
+fn a_send_that_timed_out_stands_as_its_worker_says() {
+    for has in [true, false] {
+        let (_directory, harness, mut router) = saving("running", None);
+        router.send_timeout = Duration::from_millis(50);
+        harness.lock().fail_input = true;
+        if has {
+            harness.lock().prompts = vec![json!({"prompt":"request-1","delivery":"waiting"})];
+        }
+        say(&harness, &router, 1, "sentinel");
+        let outcome = |h: &Harness| h.acknowledgments.last().map(|(_, _, outcome)| *outcome);
+        until(&mut router, &harness, |h| outcome(h).is_some());
+        let expected = if has {
+            InputOutcome::Accepted
+        } else {
+            InputOutcome::Rejected
+        };
+        assert_eq!(outcome(&harness.lock()), Some(expected));
+        let unsure = sent_text(&harness)
+            .iter()
+            .any(|said| said.contains("couldn't confirm"));
+        assert_eq!(unsure, !has);
+    }
+}
+
+/// An agent's computer behind a real connection.
+#[derive(Default)]
+struct Computer {
+    away: bool,
+    /// It takes a message, and goes away before it says so.
+    saves: bool,
+    /// The requests sent to it.
+    sent: Vec<Value>,
+    /// What it saved.
+    has: Vec<Value>,
+    /// How often it was asked in vain what it has.
+    asked: usize,
+}
+
+type There = Arc<std::sync::Mutex<Computer>>;
+
+fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result<Value, String> {
+    let gone = || Err("worker_unreachable: desk is not linked to the coordinator now".to_owned());
+    let mut computer = there.lock().unwrap();
+    match method {
+        "hello" => {
+            Ok(json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": "/tmp/tmux.sock"}))
+        }
+        "harnesses" => Ok(super::agy_sending::harnesses_reply()),
+        // Its agents are not in it, and nothing says so.
+        "list_agents" if computer.away => Ok(json!({"agents": []})),
+        "list_agents" => {
+            let id = format!("claude-{number}");
+            let mut agent = super::agy_sending::claude_agent(&id, "conv-claude", "proc-claude");
+            agent["saves_messages"] = json!(true);
+            Ok(json!({"agents": [agent]}))
+        }
+        "send_message" => {
+            let request = params["request"].clone();
+            computer.sent.push(request.clone());
+            if computer.away || computer.saves {
+                if computer.away {
+                    return gone();
+                }
+                computer.has.push(request);
+                computer.away = true;
+                return Err("Its link ended before it answered".into());
+            }
+            if !computer.has.contains(&request) {
+                computer.has.push(request.clone());
+            }
+            Ok(
+                json!({"id": params["id"], "submitted": true, "prompt": request,
+                "delivery": "waiting", "reason": "busy"}),
+            )
+        }
+        "prompts" if computer.away => {
+            computer.asked += usize::from(params["conversation_key"].is_string());
+            gone()
+        }
+        "prompts" => {
+            let has = computer.has.iter();
+            let has = has.map(|request| {
+                json!({"prompt": request, "conversation_key": "conv-claude",
+                    "delivery": "waiting", "why": "busy"})
+            });
+            Ok(json!({"prompts": has.collect::<Vec<_>>()}))
+        }
+        "process_gone" => Ok(json!({"gone": false, "project_removed": false})),
+        "list_history" => Ok(json!({"entries": []})),
+        "list_workers" => Err("Unknown method list_workers: this is a worker".into()),
+        _ => Ok(super::agy_sending::nothing_new(method, params)),
+    }
+}
+
+fn desk() -> (TempDir, There, Arc<Mutex<Harness>>) {
+    // SAFETY: each test runs in a process of its own, set before its threads.
+    unsafe { std::env::set_var("VENDETTA_TEST_OWED_AGAIN_MS", "50") };
+    let directory = TempDir::new().unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let there = There::default();
+    let computer = there.clone();
+    crate::line::tests::serve(
+        &directory.path().join("control.sock"),
+        Arc::new(move |number, method: &str, params: &Value| {
+            answers(&computer, number, method, params)
+        }),
+    );
+    let harness = Arc::new(Mutex::new(Harness::default()));
+    harness.lock().telegram = true;
+    harness.lock().holds_behind_questions = true;
+    (directory, there, harness)
+}
+
+fn at_desk(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
+    let socket = directory.path().join("control.sock");
+    let client = vendetta_protocol_rt::Client::connect(&socket, "test").unwrap();
+    let mut router = Router::open(
+        directory.path().join("state.json"),
+        Backend::client(Arc::new(client)),
+        Box::new(FakeTransport(harness.clone())),
+        false,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .unwrap();
+    let harnesses = super::agy_sending::harnesses_reply();
+    router.configure_harnesses(serde_json::from_value(harnesses["harnesses"].clone()).unwrap());
+    router.send_inline_wait = Duration::ZERO;
+    router.send_timeout = Duration::from_millis(200);
+    router.tick().unwrap();
+    router
+}
+
+const AWAY: &str = "Waiting: the agent's computer doesn't answer";
+
+/// A computer saves a message and goes away, its answer lost: the message is asked for under its
+/// request for as long as it takes. It and the one behind it show what they wait for, and nothing
+/// gives them up or says that they were not submitted.
+#[test]
+fn a_message_to_a_computer_that_went_away_waits_and_is_never_given_up() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    say(&harness, &router, 2, "behind it");
+    // Three rounds, each of which found nobody.
+    until(&mut router, &harness, |h| {
+        there.lock().unwrap().asked >= 3 && h.waits.len() == 2
+    });
+    let waits = harness.lock().waits.clone();
+    assert_eq!(
+        waits,
+        [("1".into(), AWAY.into()), ("2".into(), AWAY.into())]
+    );
+    super::expiry::backdate_fences(&mut router);
+    let asked = there.lock().unwrap().asked;
+    until(&mut router, &harness, |_| {
+        there.lock().unwrap().asked > asked
+    });
+    let said = sent_text(&harness);
+    let untrue = |said: &String| said.contains("submitted") || said.contains("cleared");
+    assert!(!said.iter().any(untrue), "{said:?}");
+    assert!(harness.lock().acknowledgments.is_empty(), "{said:?}");
+    {
+        let mut computer = there.lock().unwrap();
+        (computer.away, computer.saves) = (false, false);
+    }
+    until(&mut router, &harness, |h| h.acknowledgments.len() == 2);
+    let outcomes = harness.lock().acknowledgments.clone();
+    assert!(
+        outcomes
+            .iter()
+            .all(|(_, _, outcome)| *outcome == InputOutcome::Accepted)
+    );
+    assert_eq!(there.lock().unwrap().has, ["request-1", "request-2"]);
+    let said = sent_text(&harness);
+    assert!(!said.iter().any(untrue), "{said:?}");
+}
+
+/// The router starts anew while that computer is away: the message shows that it waits, and once
+/// the computer answers it is followed there, or sent again where it never came.
+#[test]
+fn a_restart_while_the_computer_is_away_shows_what_waits() {
+    for saved in [true, false] {
+        let (directory, there, harness) = desk();
+        let mut router = at_desk(&directory, &harness);
+        there.lock().unwrap().saves = true;
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |_| there.lock().unwrap().asked > 0);
+        drop(router);
+        {
+            let mut h = harness.lock();
+            h.rich_updates.clear();
+            h.input_deliveries.clear();
+            h.waits.clear();
+        }
+        if !saved {
+            there.lock().unwrap().has.clear();
+        }
+        let mut router = at_desk(&directory, &harness);
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        assert_eq!(harness.lock().waits, [("1".into(), AWAY.into())]);
+        assert!(harness.lock().lost.is_empty());
+        {
+            let mut computer = there.lock().unwrap();
+            (computer.away, computer.saves) = (false, false);
+        }
+        if saved {
+            until(&mut router, &harness, |h| h.waits.len() == 2);
+            assert!(harness.lock().lost.is_empty());
+        } else {
+            until(&mut router, &harness, |h| !h.lost.is_empty());
+            let last = harness.lock().input_deliveries.last().cloned();
+            assert_eq!(last, Some(("1".into(), None)), "its wait is over");
+        }
+    }
+}
+
+/// Once its computer is removed, the message ends: nothing will answer for it.
+#[test]
+fn a_message_to_a_computer_that_was_removed_ends() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    let end = Instant::now() + Duration::from_secs(20);
+    while harness.lock().acknowledgments.is_empty() {
+        assert!(Instant::now() < end);
+        // As its history says of a computer that was removed.
+        router.chats.deleted.insert("conv-claude".into());
+        router.poll_sending().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(router.sending.is_empty());
+    let last = harness.lock().input_deliveries.last().cloned();
+    assert_eq!(last, Some(("1".into(), None)));
+}
+
+/// Removed after a restart, that computer may still have run it: the message is told as
+/// unconfirmed, and no device sends it again.
+#[test]
+fn a_message_left_by_a_restart_on_a_removed_computer_is_unconfirmed() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |_| there.lock().unwrap().asked > 0);
+    drop(router);
+    harness.lock().rich_updates.clear();
+    let mut router = at_desk(&directory, &harness);
+    assert_eq!(router.state.owed.len(), 1);
+    // As its history says of a computer that was removed.
+    router.chats.deleted.insert("conv-claude".into());
+    router.settle_owed().unwrap();
+    assert!(router.state.owed.is_empty());
+    let h = harness.lock();
+    assert!(h.lost.is_empty());
+    assert_eq!(h.acknowledgments.last().unwrap().2, InputOutcome::Rejected);
+    drop(h);
+    let said = sent_text(&harness);
+    assert!(
+        said.iter().any(|said| said.contains("couldn't confirm")),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|said| said.contains("submitted")),
+        "{said:?}"
+    );
+}

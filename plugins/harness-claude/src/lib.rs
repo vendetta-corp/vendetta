@@ -31,12 +31,17 @@ use vendetta_harness::{
     OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
     TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
-    wire::{AccountLimits, Asks},
+    wire::{AccountLimits, Asks, Decided, DecidedBy},
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
     PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
 };
+
+/// How the Mod's refusals begin that say the owner's answer from Vendetta (`bridge.js`, `plans.js`).
+const APPROVED: &str = "The owner approved this call from Vendetta, but it has not run yet";
+const DECLINED: &str = "The owner declined this call from Vendetta.";
+const PLAN_REJECTED: &str = "The owner rejected this plan from Vendetta";
 
 /// Claude's native built-in tools, which a session profile may name.
 pub const PROFILE_TOOLS: &[&str] = &[
@@ -507,6 +512,23 @@ impl Plugin for Claude {
         .then_some(HiddenInput::Wake)
     }
 
+    fn command_typed(&self, value: &Value) -> Option<String> {
+        // `/rename`, `/context` and `/usage` are kept as lines of the system.
+        let system = value["type"] == "system" && value["subtype"] == "local_command";
+        let content = match system {
+            true => &value["content"],
+            false => reminder_content(value)?,
+        };
+        let text = content.as_str()?;
+        let tagged = |tag: &str| {
+            let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+            Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+        };
+        let name = tagged("command-name")?;
+        let typed = format!("{name} {}", tagged("command-args").unwrap_or_default());
+        Some(typed.trim().to_owned())
+    }
+
     /// Claude tags what is only context, or puts it in blocks.
     fn goes_on(&self, value: &Value) -> bool {
         root(value)
@@ -606,6 +628,59 @@ impl Plugin for Claude {
             "ExitPlanMode" => Some(Asks::Approval),
             _ => None,
         }
+    }
+
+    fn asked(&self, name: &str, input: &Value) -> Option<String> {
+        match self.asks(name)? {
+            Asks::Approval => input["plan"].as_str().map(str::to_owned),
+            Asks::Question => {
+                let questions = input["questions"].as_array()?.iter();
+                let asked = questions.filter_map(|question| {
+                    let mut asked = format!("**{}**", question["question"].as_str()?.trim());
+                    for (at, option) in question["options"]
+                        .as_array()
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .enumerate()
+                    {
+                        let break_ = if at == 0 { "\n\n" } else { "\n" };
+                        asked += &format!("{break_}- {}", option["label"].as_str()?);
+                        let more = option["description"].as_str().unwrap_or_default().trim();
+                        if !more.is_empty() {
+                            asked += &format!(": {more}");
+                        }
+                    }
+                    Some(asked)
+                });
+                Some(asked.collect::<Vec<_>>().join("\n\n"))
+            }
+        }
+        .filter(|asked| !asked.trim().is_empty())
+    }
+
+    /// Claude says why a call it did not run was refused. The owner's answer from Vendetta is one
+    /// of the Mod's refusals, told by its words. One that was stopped, or never answered, is no
+    /// decision, and neither is a kind not known here.
+    fn decided(&self, value: &Value, id: &str) -> Option<Decided> {
+        let by = match value["toolDenialKind"].as_str()? {
+            "user-rejected" if value["toolDenialUnanswered"] != true => DecidedBy::Owner,
+            "permission-rule"
+            | "automode-blocked"
+            | "automode-unavailable"
+            | "automode-parsing-error" => DecidedBy::Rule,
+            _ => return None,
+        };
+        let text = self.result_text(value, id)?;
+        let answers = [(APPROVED, true), (DECLINED, false), (PLAN_REJECTED, false)];
+        let answer = answers.iter().find(|(words, _)| text.contains(words));
+        Some(match answer {
+            Some((_, allowed)) => Decided {
+                allowed: *allowed,
+                by: DecidedBy::Owner,
+            },
+            None => Decided { allowed: false, by },
+        })
     }
 
     /// Claude keeps a question's answers beside the result's words.
@@ -1150,7 +1225,7 @@ fn other_form(value: &Value) -> Option<OtherForm> {
         if !queued_prompt(queued) {
             return None;
         }
-        let text = content_text(&queued["prompt"]);
+        let text = vendetta_harness::native::unmarked(&content_text(&queued["prompt"])).to_owned();
         let images = content_images(&queued["prompt"]);
         let meta = queued["isMeta"] == true || value["isMeta"] == true;
         let said = is_said(&text) || text.is_empty() && !images.is_empty();

@@ -516,6 +516,9 @@ impl Transport for FakeTransport {
         if !harness.holds_behind_questions {
             return Ok(false);
         }
+        if !harness.shows_waiting(message_id) {
+            return Ok(false);
+        }
         harness.cancellables.push(message_id.into());
         Ok(true)
     }
@@ -527,6 +530,10 @@ impl Transport for FakeTransport {
     ) -> Result<bool> {
         let mut harness = self.0.lock();
         if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        // As the apps: a reason only for a message that is marked waiting.
+        if !harness.shows_waiting(message_id) {
             return Ok(false);
         }
         harness.waits.push((message_id.into(), why.into()));
@@ -677,6 +684,10 @@ impl Transport for FakeTransport {
             .cloned()
             .context("Unknown fixture photo")?;
         vendetta_media::Image::from_bytes(bytes)
+    }
+    fn input_lost(&mut self, _: &Destination, _: &str, request: &str) -> Result<bool> {
+        self.0.lock().lost.push(request.into());
+        Ok(true)
     }
     fn download_voice(
         &mut self,

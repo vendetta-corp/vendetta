@@ -13,7 +13,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::Instant,
 };
-use vendetta_protocol::Destination;
+use vendetta_protocol::{Destination, InputBlockReason};
 
 /// Owner prompts followed at once; the oldest past this is forgotten.
 const MAX_TRACKED: usize = 256;
@@ -55,6 +55,11 @@ struct Tracked {
     shown: bool,
     /// Cancel is offered on its owner message.
     cancellable: bool,
+    /// Why it waits, saved, in the agent's worker; none once the agent has it.
+    why: Option<InputBlockReason>,
+    /// Since when its chat, which marks no message, was not told so; told once.
+    untold: Option<Instant>,
+    told: bool,
 }
 
 /// A waiting prompt as the state file keeps it, oldest first.
@@ -92,6 +97,9 @@ impl Receipts {
                     sent: receipts.sent,
                     shown: false,
                     cancellable: false,
+                    why: None,
+                    untold: None,
+                    told: false,
                 },
             );
         }
@@ -136,6 +144,9 @@ pub struct Listed {
     /// While it waits, the worker can still keep it from the agent.
     #[serde(default)]
     cancellable: bool,
+    /// Why it waits, saved, in the worker.
+    #[serde(default)]
+    why: Option<InputBlockReason>,
 }
 
 #[derive(Deserialize)]
@@ -248,6 +259,124 @@ impl Router {
         let _ = self.save();
     }
 
+    /// Shows on the owner's message what it waits for in its agent's worker, or
+    /// no longer.
+    pub(super) fn show_saved_why(
+        &mut self,
+        destination: &Destination,
+        message: &str,
+        why: Option<InputBlockReason>,
+    ) {
+        let mut tracked = self.receipts.tracked.values_mut();
+        let Some(tracked) = tracked
+            .find(|tracked| tracked.destination == *destination && tracked.message == message)
+            .filter(|tracked| tracked.why != why)
+        else {
+            return;
+        };
+        tracked.why = why;
+        let topics = &self.state.topics;
+        let topic = topics
+            .iter()
+            .find(|topic| topic.destination.as_ref() == Some(destination) && !topic.deleted);
+        let provider = topic
+            .map(|topic| topic.provider.clone())
+            .unwrap_or_default();
+        let name = self.harnesses().name(&provider).to_owned();
+        let Some(transport) = self.effect_or_skip() else {
+            return;
+        };
+        let marked = match why {
+            Some(why) => {
+                let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
+                transport.input_waits(destination, message, &why)
+            }
+            None => transport.input_delivery(destination, message, Some(Receipt::Waiting)),
+        };
+        let marked = marked.unwrap_or(true) || why.is_none();
+        let mut tracked = self.receipts.tracked.values_mut();
+        if let Some(tracked) = tracked
+            .find(|tracked| tracked.destination == *destination && tracked.message == message)
+        {
+            tracked.untold =
+                (!marked && !tracked.told).then(|| tracked.untold.unwrap_or_else(Instant::now));
+        }
+    }
+
+    /// Tells each chat that marks no message, once, of one that waits for long.
+    fn tell_saved_waits(&mut self) {
+        let wait = self.passing_wait;
+        let due = |tracked: &Tracked| tracked.untold.is_some_and(|since| since.elapsed() >= wait);
+        let mut told = Vec::new();
+        for tracked in self.receipts.tracked.values_mut() {
+            if due(tracked) {
+                (tracked.untold, tracked.told) = (None, true);
+                told.extend(tracked.why.map(|why| (tracked.destination.clone(), why)));
+            }
+        }
+        for (destination, why) in told {
+            let topics = &self.state.topics;
+            let topic = topics
+                .iter()
+                .find(|topic| topic.destination.as_ref() == Some(&destination) && !topic.deleted);
+            let provider = topic.map(|topic| topic.provider.clone());
+            let name = self
+                .harnesses()
+                .name(&provider.unwrap_or_default())
+                .to_owned();
+            let why = format!("Waiting: {}", super::waiting::words(&name, Some(why)));
+            let owner_chat = self.transport.capabilities().owner_chat;
+            let _ = self.notice(
+                &destination,
+                &super::waiting::wait_line(&why, 1, owner_chat),
+            );
+        }
+    }
+
+    /// How many of the owner's messages wait, saved, in the worker of the
+    /// conversation `key`, for its agent to take them.
+    pub(super) fn saved_waiting(&self, key: &str) -> usize {
+        self.saved_prompts(key).len()
+    }
+
+    fn saved_prompts(&self, key: &str) -> Vec<String> {
+        let topics = &self.state.topics;
+        let Some(topic) = topics.iter().find(|topic| topic.conversation_key == key) else {
+            return Vec::new();
+        };
+        let tracked = self.receipts.tracked.iter();
+        let waits = tracked.filter(|(_, tracked)| {
+            tracked.why.is_some() && topic.destination.as_ref() == Some(&tracked.destination)
+        });
+        waits.map(|(prompt, _)| prompt.clone()).collect()
+    }
+
+    /// Takes back what waits, saved, for the agent of `key`: how many went.
+    pub(super) fn cancel_saved(&mut self, key: &str) -> usize {
+        let mut cancelled = 0;
+        for prompt in self.saved_prompts(key) {
+            let reply = self.call("cancel_prompt", json!({"prompt": prompt}));
+            if !reply.is_ok_and(|reply| reply["cancelled"] == true) {
+                self.receipts.due = true;
+                continue;
+            }
+            cancelled += 1;
+            if let Some(tracked) = self.receipts.tracked.remove(&prompt)
+                && let Some(transport) = self.effect_or_skip()
+            {
+                let _ = transport.input_delivery(
+                    &tracked.destination,
+                    &tracked.message,
+                    Some(Receipt::Cancelled),
+                );
+            }
+        }
+        if cancelled > 0 {
+            self.keep_followed();
+        }
+        cancelled
+    }
+
     /// Whether the owner's message is being sent, or is held as a resumed
     /// agent's first prompt: `cancel_held` leaves only those.
     fn on_its_way(&self, destination: &Destination, message: &str) -> bool {
@@ -330,7 +459,6 @@ impl Router {
             );
             return Ok(());
         }
-        use vendetta_protocol::InputBlockReason;
         match self.interrupt_turn(index, update.sequence, &agent, Some(&prompt)) {
             Ok(()) => self.callback_notice(update, "Stopping the turn: your message goes next."),
             // It joined the turn between the press and the interrupt: stopping
@@ -446,15 +574,29 @@ impl Router {
         let Some(message) = update.message_id.as_deref() else {
             return Ok(false);
         };
+        self.show_waits_at(&update.destination, message)
+    }
+
+    fn show_waits_at(&mut self, destination: &Destination, message: &str) -> Result<bool> {
         let shown = self
             .effect()?
-            .input_delivery(&update.destination, message, Some(Receipt::Waiting))
+            .input_delivery(destination, message, Some(Receipt::Waiting))
             .unwrap_or(false);
-        let held = (update.destination.clone(), message.to_owned());
+        let held = (destination.clone(), message.to_owned());
         if shown && !self.receipts.held.contains(&held) {
             self.receipts.held.push(held);
         }
         Ok(shown)
+    }
+
+    /// Shows on the owner's message, once, that it waits for a computer that
+    /// does not answer.
+    pub(super) fn show_away(&mut self, destination: &Destination, message: &str) -> Result<()> {
+        if !self.shows_held(destination, message) && self.show_waits_at(destination, message)? {
+            let why = "Waiting: the agent's computer doesn't answer";
+            let _ = self.effect()?.input_waits(destination, message, why);
+        }
+        Ok(())
     }
 
     /// Ends the wait [`Self::show_held`] showed on a message this router no
@@ -558,6 +700,9 @@ impl Router {
                 sent: self.receipts.sent,
                 shown: true,
                 cancellable: false,
+                why: None,
+                untold: None,
+                told: false,
             },
         );
         self.keep_followed();
@@ -572,6 +717,7 @@ impl Router {
     /// that shows no delivery says so in its chat instead. A failed read is
     /// retried on the next tick; a display never is.
     pub(super) fn deliver_receipts(&mut self) {
+        self.tell_saved_waits();
         let again = self
             .receipts
             .unanswered
@@ -646,6 +792,20 @@ impl Router {
                     .input_cancellable(&tracked.destination, &tracked.message)
                     .unwrap_or(false);
             }
+        }
+        let waits: Vec<_> = listed
+            .iter()
+            .filter(|listed| listed.delivery == Some(Receipt::Waiting))
+            .filter_map(|listed| {
+                let tracked = self.receipts.tracked.get(&listed.prompt)?;
+                (tracked.why != listed.why).then(|| {
+                    let to = (tracked.destination.clone(), tracked.message.clone());
+                    (to, listed.why)
+                })
+            })
+            .collect();
+        for ((destination, message), why) in waits {
+            self.show_saved_why(&destination, &message, why);
         }
         let mut settled: Vec<(u64, String, Option<Receipt>)> = self
             .receipts

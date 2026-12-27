@@ -22,3 +22,27 @@ fn discord_sends_the_voice_retry_and_takes_its_press() {
     assert_eq!(mutations(&harness).len(), 1);
     assert_eq!(mutations(&harness)[0].1["text"], "heard on retry");
 }
+
+/// A dialog its terminal shows, answered by a press on its card here.
+#[test]
+fn a_press_answers_a_dialog_of_the_agents_terminal() {
+    let (_directory, harness, mut router) = fixture("input");
+    harness.lock().discord = true;
+    harness.lock().discord_callbacks = Some(crate::discord::callback_data);
+    harness.lock().dialog = Some(json!({
+        "id": "d".repeat(32), "question": "Allow this command?",
+        "options": [{"label": "Yes"}, {"label": "No"}], "answer": {"kind": "pick"},
+    }));
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "2");
+    click(&harness, 1, destination, &data);
+    router.tick().unwrap();
+    let harness = harness.lock();
+    let calls = harness.calls.iter();
+    let answers: Vec<_> = calls
+        .filter(|(name, _)| name == "answer_agent_dialog")
+        .map(|(_, args)| (&args["dialog_id"], &args["option"]))
+        .collect();
+    assert_eq!(answers, [(&json!("d".repeat(32)), &json!(1))]);
+}

@@ -935,6 +935,7 @@ impl Control {
             images,
             request,
         } = *first;
+        let before = std::mem::replace(&mut self.past_inbox, true);
         let sent = if images.is_empty()
             || vendetta_agents::agents::harness::capabilities(provider).native_images
         {
@@ -956,6 +957,7 @@ impl Control {
                 },
             )
         };
+        self.past_inbox = before;
         match sent {
             Ok(sent) if sent["submitted"] == true => {
                 Ok(serde_json::from_value(sent["row"].clone()).unwrap_or_default())

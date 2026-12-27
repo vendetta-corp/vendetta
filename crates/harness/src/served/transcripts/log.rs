@@ -23,7 +23,7 @@ const PART_BYTES: u64 = 1024 * 1024;
 const MARK_BYTES: u64 = 4096;
 /// Raised when this reader takes in a form it passed over before: what was read by an earlier one
 /// is then read again. Part of each mark.
-const READER: u64 = 2;
+const READER: u64 = 3;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -260,7 +260,7 @@ fn said(
     if !others.is_empty() {
         said.extend(others.into_iter().map(|other| match other {
             OtherForm::Command(text) => LogSaid::Prompt {
-                text,
+                text: provider.command_typed(value).unwrap_or(text),
                 images: Vec::new(),
                 command: true,
                 unshown: true,
@@ -290,7 +290,9 @@ fn said(
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
-                text: typed(provider, value),
+                text: provider
+                    .command_typed(value)
+                    .unwrap_or_else(|| typed(provider, value)),
                 images: Vec::new(),
                 command: true,
                 unshown: true,
@@ -359,6 +361,7 @@ fn said(
                 call: id.to_owned(),
                 failed: failed.contains(&id),
                 answer: provider.answer(value, id),
+                decided: provider.decided(value, id),
             },
         ));
     }
@@ -374,6 +377,7 @@ fn said(
             LogSaid::Call {
                 name: name.to_owned(),
                 asks: provider.asks(name),
+                asked: provider.asked(name, &input),
                 input: kept_input(&input),
                 line: agent_text(&line).into_owned(),
             },
