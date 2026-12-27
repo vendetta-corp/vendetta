@@ -1656,8 +1656,9 @@ export class NativeBridge {
     await this.restoreDraft(api);
   }
   // Takes the message out of the box again, the draft back in its place, with
-  // what the owner typed there meanwhile where they were in it. True only once it is out: gone from
-  // the box, Claude may have it. `over` gives up on it all the same.
+  // what the owner typed there meanwhile where they were in it. True only once
+  // it is out: gone from the box, Claude may have it. `over` gives up on it all
+  // the same.
   async untype(api, typing, over = false) {
     const box = await api.prompt.read();
     if (this.typing !== typing) return false;
