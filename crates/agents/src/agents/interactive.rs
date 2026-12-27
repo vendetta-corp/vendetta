@@ -781,17 +781,7 @@ pub fn withdraw(agent: &Agent, start: &str, command: &str) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native withdraw target is unavailable"))?;
-    // Never repeated: the next helper holds it no more than one that gave it.
-    let reached = client
-        .reach(Instant::now() + TIMEOUT)?
-        .context("Native withdraw outcome is unknown")?;
-    let withdraw = Operation::Withdraw { prompt: command };
-    let response = client.converse(reached, withdraw, MAX_RESPONSE_BYTES)?;
-    ensure!(
-        response.submitted == Some(true),
-        "Native withdraw was not acknowledged"
-    );
-    Ok(())
+    client.withdraw(command)
 }
 
 /// What a Send now interrupt is for.
@@ -1025,6 +1015,31 @@ impl Client {
     }
 
     /// Asks the bridge what changes nothing there: again when its helper goes meanwhile.
+    fn withdraw(&self, command: &str) -> Result<()> {
+        // Never repeated: the next helper holds it no more than one that gave it.
+        let withdrawn = || {
+            let reached = self
+                .reach(Instant::now() + TIMEOUT)?
+                .context("Native withdraw outcome is unknown")?;
+            let withdraw = Operation::Withdraw { prompt: command };
+            let response = self.converse(reached, withdraw, MAX_RESPONSE_BYTES)?;
+            ensure!(
+                response.submitted == Some(true),
+                "Native withdraw was not acknowledged"
+            );
+            Ok(())
+        };
+        withdrawn().or_else(|error| {
+            // Its answer was lost with its helper, or an earlier one took it back.
+            let told = self.exchange(Operation::Inspect).ok().flatten();
+            let mut fates = told.and_then(|told| told.deliveries).into_iter().flatten();
+            match fates.any(|fate| fate.id == command && fate.state == Delivery::Cancelled) {
+                true => Ok(()),
+                false => Err(error),
+            }
+        })
+    }
+
     fn exchange(&self, operation: Operation<'_>) -> Result<Option<Response>> {
         self.exchange_bounded(operation, MAX_RESPONSE_BYTES)
     }

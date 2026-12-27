@@ -786,6 +786,10 @@ pub struct HistoryListing {
     pub branch: Option<String>,
     /// Its process ended.
     pub exited: bool,
+    /// Its worker had its process among its running agents: not so what an agent ran in a turn of
+    /// its own.
+    #[serde(default, skip_serializing_if = "off")]
+    pub observed: bool,
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,

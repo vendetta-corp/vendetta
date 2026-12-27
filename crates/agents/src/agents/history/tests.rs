@@ -1751,3 +1751,16 @@ fn age_journals(dir: &std::path::Path) {
         }
     }
 }
+
+/// What the worker listed running is told from what its hooks alone reported, as a run an agent
+/// started in a turn of its own.
+#[test]
+fn only_what_ran_among_the_workers_agents_was_observed() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut entry = entry();
+    append(dir.path(), "hook", &entry).unwrap();
+    entry.exited = true;
+    assert!(!observed_in(dir.path(), &entry));
+    observe(dir.path(), &entry);
+    assert!(observed_in(dir.path(), &entry));
+}

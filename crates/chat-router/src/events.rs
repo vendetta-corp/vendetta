@@ -93,6 +93,8 @@ pub(super) struct History {
     listed: HashSet<String>,
     /// When each conversation last did something.
     pub(super) updated: Arc<HashMap<String, i64>>,
+    /// The newest entry of each that ended lately (`missed.rs`).
+    ended: Arc<HashMap<String, serde_json::Value>>,
     /// The early keys of each conversation that has some.
     early: Arc<EarlyKeys>,
     /// The process keys that name no conversation, or not their entry's.
@@ -245,6 +247,12 @@ impl Router {
     pub(super) fn history_updated(&mut self) -> Option<Arc<HashMap<String, i64>>> {
         self.observed.inbox.as_ref()?;
         Some(self.history()?.updated.clone())
+    }
+
+    /// The entries of those that ended lately, beside [`Self::history_updated`].
+    pub(super) fn history_ended(&mut self) -> Option<Arc<HashMap<String, serde_json::Value>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.ended.clone())
     }
 
     /// The name the owner gave a conversation, if any.
@@ -410,6 +418,15 @@ impl Router {
                     }
                     updated
                 })),
+                ended: Arc::new(
+                    // The newest come first.
+                    entries
+                        .iter()
+                        .rev()
+                        .filter(|entry| super::missed::ended_lately(entry))
+                        .filter_map(|entry| Some((key(entry)?, entry.clone())))
+                        .collect(),
+                ),
                 early: Arc::new(
                     entries
                         .iter()
