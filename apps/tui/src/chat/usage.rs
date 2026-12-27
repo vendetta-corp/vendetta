@@ -203,6 +203,53 @@ pub(crate) fn context_line(context: Option<(u64, Option<u64>)>) -> String {
     }
 }
 
+/// What an agent runs on and how full its context is, for its message box's rule: "Opus 5.6 ·
+/// high · 42%". In fewer cells than that takes the effort goes first, then the model.
+pub(crate) fn facts(info: &Info, room: usize) -> Option<Line<'static>> {
+    let muted = Style::default().fg(MUTED);
+    let model = info.model.as_ref().map(|model| {
+        let name = if model.name.is_empty() {
+            &model.id
+        } else {
+            &model.name
+        };
+        Span::styled(name.clone(), muted)
+    });
+    let effort = info.model.as_ref().and_then(|model| model.effort.clone());
+    let effort = effort.map(|effort| Span::styled(effort, muted));
+    let context = info
+        .context
+        .and_then(|(used, window)| Some(percent_of(used, window?) as u32));
+    let context = context.map(|percent| {
+        let tone = match vendetta_kit::live::usage_band(percent) {
+            0 => MUTED,
+            1 => YELLOW,
+            _ => RED,
+        };
+        let figure = vendetta_kit::live::context_figure(percent);
+        Span::styled(figure, Style::default().fg(tone))
+    });
+    [
+        vec![model.clone(), effort, context.clone()],
+        vec![model, context.clone()],
+        vec![context],
+    ]
+    .into_iter()
+    .map(|parts| {
+        let mut line = Line::default();
+        for part in parts.into_iter().flatten() {
+            line.push_span(Span::styled(
+                if line.spans.is_empty() { " " } else { " · " },
+                muted,
+            ));
+            line.push_span(part);
+        }
+        line.push_span(" ");
+        line
+    })
+    .find(|line| line.spans.len() > 1 && line.width() <= room)
+}
+
 /// How long ago something was recorded: "just now", "5 min ago", "3 hours ago".
 pub(crate) fn recorded_ago(at_ms: i64, now_ms: i64) -> String {
     let minutes = (now_ms - at_ms).max(0) / 60_000;

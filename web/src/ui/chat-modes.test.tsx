@@ -55,10 +55,22 @@ test("a running chat's queued message shows at once on the message box, with a w
   await waitFor(() => expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull());
 });
 
-test("the composer shows the model as text and the context as a percent", async () => {
-  await openApp("#/topic/t2");
-  await waitFor(() => expect(document.querySelector(".composer__context")).not.toBeNull());
-  expect(all(".composer__context")[0]).toHaveTextContent(/^\d+% context$/);
+test("the composer shows the model as text and how full the context is, which opens the agent's details", async () => {
+  const { user } = await openApp("#/topic/t2");
+  const figure = await screen.findByRole("button", { name: "67% of the context used" });
+  expect(figure).toHaveTextContent(/^67%$/);
+  expect(figure.previousElementSibling).toHaveTextContent(/^GPT-5\.5 Codex · high/);
+  await user.click(figure);
+  const details = await screen.findByRole("dialog", { name: /^About / });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(details).not.toBeInTheDocument());
+  expect(figure).toHaveFocus();
+});
+
+test("a harness that doesn't tell how much its model holds shows no figure", async () => {
+  await openApp("#/topic/t3");
+  await waitFor(() => expect(document.querySelector(".composer__setting")).toHaveTextContent(/^Sonnet 5 · medium/));
+  expect(document.querySelector(".composer__context")).toBeNull();
 });
 
 test("Ctrl+Enter answers the recommended option and opens the next chat that needs the owner", async () => {

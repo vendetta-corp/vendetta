@@ -96,8 +96,8 @@ final class ChatFacts {
     }
 }
 
-/// What the agent runs with, in the message box: "Opus 5.5 · xhigh · bypass". How full its context is
-/// takes the permission mode's place once that is much. A tap opens its info sheet, where they change.
+/// What the agent runs with, in the message box, and how full its context is: "Opus 5.6 · high · 42%",
+/// the permission mode before the figure where it fits. A tap opens its info sheet, where they change.
 struct ComposerSettings: View {
     let facts: ChatFacts
     /// The agent's permission mode as its harness names it.
@@ -116,36 +116,42 @@ struct ComposerSettings: View {
         return label
     }
 
-    /// The kit's words for how full a context is, asked once a percent: none until it is much.
-    @MainActor private static var contexts: [Int: String?] = [:]
+    /// How full a context is, as it shows and as VoiceOver says it, from the kit: asked once a percent.
+    struct Context: Equatable {
+        let figure: String
+        let label: String
+        let band: UsageBand
+    }
 
-    @MainActor static func words(context: Double?) -> String? {
-        guard let context else { return nil }
-        let percent = UsageBand.percent(context)
+    @MainActor private static var contexts: [Int: Context] = [:]
+
+    @MainActor static func context(_ used: Double?) -> Context? {
+        guard let used else { return nil }
+        let percent = max(0, UsageBand.percent(used))
         if let known = contexts[percent] { return known }
-        let words = contextWords(percent: UInt32(max(0, percent)))
-        contexts[percent] = .some(words)
-        return words
+        let context = Context(
+            figure: contextFigure(percent: UInt32(percent)), label: contextLabel(percent: UInt32(percent)), band: UsageBand(used))
+        contexts[percent] = context
+        return context
+    }
+
+    /// What it shows, widest first: the figure stays, the permission mode goes first, then the effort.
+    static func fits(name: String, effort: String?, mode: String?) -> [String] {
+        let all = [[name, effort, mode], [name, effort], [name]].map { $0.compactMap { $0 }.joined(separator: " · ") }
+        return all.enumerated().filter { $0.offset == 0 || all[$0.offset - 1] != $0.element }.map(\.element)
     }
 
     var body: some View {
         if let name = facts.modelName {
-            let context = Self.words(context: facts.context)
-            let settings = [name, facts.effort, context == nil ? Self.words(mode) : nil].compactMap { $0 }
+            let context = Self.context(facts.context)
+            let fits = Self.fits(name: name, effort: facts.effort, mode: Self.words(mode))
             Button {
                 Haptics.select()
                 open()
             } label: {
-                HStack(spacing: 0) {
-                    Text(settings.joined(separator: " · "))
-                        .foregroundStyle(Quiet.ink2)
-                        .lineLimit(1)
-                    if let context, let used = facts.context {
-                        // Whole: the names before it give way.
-                        (Text(" · ").foregroundColor(Quiet.ink2)
-                            + Text(context).foregroundColor(UsageBand(used) == .red ? Quiet.alarmInk : Quiet.askInk))
-                            .monospacedDigit().fixedSize()
-                    }
+                ViewThatFits(in: .horizontal) {
+                    ForEach(fits, id: \.self) { line($0, context).fixedSize() }
+                    line(name, context)
                 }
                 .font(.footnote)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -153,10 +159,30 @@ struct ComposerSettings: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([fits[0], context?.label].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Opens the agent's info, where they change")
             .accessibilityIdentifier("composer-settings")
+        }
+    }
+
+    private func line(_ settings: String, _ context: Context?) -> some View {
+        HStack(spacing: 0) {
+            Text(settings).foregroundStyle(Quiet.ink2).lineLimit(1)
+            if let context {
+                // Whole: the name before it gives way.
+                (Text(" · ").foregroundColor(Quiet.ink2) + Text(context.figure).foregroundColor(Self.ink(context.band)))
+                    .monospacedDigit().fixedSize()
+            }
+        }
+    }
+
+    private static func ink(_ band: UsageBand) -> Color {
+        switch band {
+        case .red: Quiet.alarmInk
+        case .amber: Quiet.askInk
+        case .calm: Quiet.muted
         }
     }
 }

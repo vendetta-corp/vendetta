@@ -121,10 +121,15 @@ pub fn usage(provider_name: &str, limits: &[Limit]) -> Vec<Usage> {
         .collect()
 }
 
-/// How full an agent's context window is, as its message box says it: "82% context"; none below
-/// the first of [`USAGE_BANDS`].
-pub fn context_words(percent: u32) -> Option<String> {
-    (percent >= USAGE_BANDS[0]).then(|| format!("{percent}% context"))
+/// How full an agent's context window is, as its message box shows it beside the model and
+/// effort: "42%", in the colour of its [`usage_band`].
+pub fn context_figure(percent: u32) -> String {
+    format!("{percent}%")
+}
+
+/// The same for a screen reader, which doesn't see what it stands beside.
+pub fn context_label(percent: u32) -> String {
+    format!("{percent}% of the context used")
 }
 
 /// How many of [`USAGE_BANDS`] a plan has reached.

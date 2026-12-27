@@ -28,6 +28,7 @@ impl UsageRecords for Usage {
             "\"type\":\"model_change\"",
             "\"type\":\"thinking_level_change\"",
             "\"type\":\"model_usage\"",
+            "\"type\":\"compaction\"",
         ]
     }
 
@@ -65,6 +66,8 @@ impl UsageRecords for Usage {
                 }
             }
             Some("thinking_level_change") => self.effort = info::label(&record["thinkingLevel"]),
+            // How much is left is known with the next response.
+            Some("compaction") => self.context = None,
             // Side models the session called, such as for memory.
             Some("model_usage") if record["usage"].is_object() => self.spend(&record["usage"]),
             _ => {}
@@ -93,13 +96,20 @@ impl UsageRecords for Usage {
                 )
             })
             .unwrap_or_default();
+        // OMP's sessions name no window; its extension lists each model's.
+        let window = self
+            .provider
+            .as_deref()
+            .zip(self.model.as_deref())
+            .and_then(|(provider, model)| {
+                crate::models::window(&crate::models::path(), &format!("{provider}/{model}"))
+            });
         Info {
             as_of_ms: self.at,
             model,
             plan,
             limits,
-            // OMP's model windows live only in its SQLite model cache.
-            context: self.context.map(|used| ContextUse { used, window: None }),
+            context: self.context.map(|used| ContextUse { used, window }),
             session: complete.then(|| self.totals.session(self.responses, self.cost)),
             ..Info::default()
         }

@@ -114,5 +114,13 @@ vendetta_harness::both_ways! {
         );
         assert_eq!(info.context.unwrap().used, 42);
         assert_eq!(info.session.unwrap().responses, 4);
+
+        // Compacted: none until the next response says.
+        append(&path, &[json!({"type":"compaction","summary":"never kept","tokensBefore":42})]);
+        let (info, _) = usage(OMP_ID, Some(&path)).unwrap();
+        assert_eq!(info.context, None);
+        append(&path, &[omp_response("stop", json!({"input":7,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":8}))]);
+        let (info, _) = usage(OMP_ID, Some(&path)).unwrap();
+        assert_eq!(info.context.unwrap().used, 8);
     }
 }

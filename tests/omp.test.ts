@@ -2026,6 +2026,14 @@ test("omp's models are kept by the login and source they run on", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("omp's models say how much they hold where omp knows", () => {
+  expect(offeredModels([
+    { provider: "anthropic", id: "opus", name: "Opus", contextWindow: 200_000 },
+    { provider: "anthropic", id: "odd", name: "Odd", contextWindow: Infinity },
+    { provider: "anthropic", id: "none", name: "None", contextWindow: 0 },
+  ])).toEqual([{ id: "anthropic/opus", name: "Opus", window: 200_000 }, { id: "anthropic/odd", name: "Odd" }, { id: "anthropic/none", name: "None" }]);
+});
+
 test("omp offers its session's models to Vendetta's picker", async () => {
   expect(offeredModels([
     { provider: "anthropic", id: "claude-x", name: "Claude X" },
@@ -2298,6 +2306,11 @@ test("a compaction omp starts by itself is told from its start to its end, and i
     expect(state().updated_ms).toBe(ended.updated_ms);
     await f.emit("auto_compaction_end", { aborted: true, willRetry: false });
     expect(state().compacting_ms).toBeUndefined();
+    expect(state().updated_ms).toBe(ended.updated_ms);
+    // Its session file has it: the context there is read again, and the turn's end stays the last news.
+    const before = state().choice_ms ?? 0;
+    await f.emit("session_compact", { fromExtension: false });
+    expect(state().choice_ms).toBeGreaterThan(before);
     expect(state().updated_ms).toBe(ended.updated_ms);
     // Another session's is not this one's.
     await f.emit("auto_compaction_start");

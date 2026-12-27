@@ -703,10 +703,13 @@ export function integrationReplaced(path: string, loaded: string, typed: unknown
   return !!current && current !== loaded;
 }
 
+/** `window`: how many tokens it holds, where omp knows. */
+export type OfferedModel = { id: string; name: string; window?: number };
+
 /** The models a session can run, as Vendetta's model picker offers them: at most
  * 512, each `provider/id` (what `--model` takes) and its name, one line each. */
-export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown }>): Array<{ id: string; name: string }> {
-  const offered: Array<{ id: string; name: string }> = [];
+export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>): OfferedModel[] {
+  const offered: OfferedModel[] = [];
   const seen = new Set<string>();
   for (const model of models) {
     if (typeof model?.provider !== "string" || typeof model.id !== "string") continue;
@@ -715,7 +718,8 @@ export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; 
     const name = typeof model.name === "string" && model.name.trim() && model.name.length <= 256 && !/\p{Cc}/u.test(model.name)
       ? model.name.trim() : id;
     seen.add(id);
-    offered.push({ id, name });
+    const window = model.contextWindow;
+    offered.push({ id, name, ...(Number.isSafeInteger(window) && (window as number) > 0 ? { window: window as number } : {}) });
     if (offered.length >= 512) break;
   }
   return offered;
@@ -751,14 +755,14 @@ export function sourceOf(provider: string, env: Record<string, string | undefine
 }
 
 /** `as_of_ms`: when omp last asked every provider for its models for this list. */
-export type LoginModels = { default?: string; as_of_ms?: number; models: Array<{ id: string; name: string }> };
+export type LoginModels = { default?: string; as_of_ms?: number; models: OfferedModel[] };
 export type ModelsByLogin = Partial<Record<LoginName, Partial<Record<LoginSourceName, LoginModels>>>>;
 
 /** This session's models by login and source (`omp-models.json`), each with
  * its default there (`defaults`, omp's per provider) when listed: a routed
  * provider's are the coordinator account's. Every login and source this
  * session has is written, an empty one too, so a stale list goes. */
-export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>, defaults: Record<string, string> = {},
+export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>, defaults: Record<string, string> = {},
   env: Record<string, string | undefined> = process.env): ModelsByLogin {
   const grouped: ModelsByLogin = {};
   const entry = (login: LoginName, source: LoginSourceName) =>
@@ -827,7 +831,7 @@ export function providersReached(listed: Array<{ provider?: unknown }>, registry
 /** Writes this session's models into `omp-models.json` in `dir`, by login
  * and source, beside what other sessions wrote there. `asOf` is given when omp
  * just asked every provider for them. */
-export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>,
+export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown; contextWindow?: unknown }>,
   env: Record<string, string | undefined> = process.env, defaults: Defaults = builtinDefaults, asOf?: number) {
   let known: Record<string, string> = {};
   try { known = await defaults(); } catch { /* No default first. */ }
@@ -958,6 +962,13 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   function readChoice(): string {
     try { return `${context?.model?.provider}/${context?.model?.id} ${pi.getThinkingLevel?.() ?? ""}`; } catch { return choice; }
   }
+  // A compaction the session file's next write may be of.
+  let compacted = false;
+  /** What `agent_info` reads of the session has changed. */
+  function choiceMoved(at?: number) {
+    choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
+    publish(at);
+  }
   /** Looks at each write of the session file, in memory alone; again after omp replaced it. */
   function watchChoice() {
     if (choiceWatch?.path === sessionFile) return;
@@ -968,10 +979,10 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       const watcher = watch(sessionFile, (event) => {
         if (event === "rename") { watcher.close(); if (choiceWatch?.watcher === watcher) { choiceWatch = undefined; watchChoice(); } }
         const now = readChoice();
-        if (now === choice || !session) return;
-        choice = now;
-        choiceMs = Math.max(Date.now(), (choiceMs ?? 0) + 1);
-        publish();
+        if (!session) return;
+        if (now !== choice) { choice = now; choiceMoved(); }
+        else if (compacted) choiceMoved(published || Date.now());
+        compacted = false;
       });
       watcher.on("error", () => { watcher.close(); if (choiceWatch?.watcher === watcher) choiceWatch = undefined; });
       watcher.unref?.();
@@ -1778,6 +1789,13 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   });
   pi.on("auto_compaction_start", (_event, ctx) => { if (root(ctx)) compacts(Date.now()); });
   pi.on("auto_compaction_end", (_event, ctx) => { if (root(ctx)) compacts(); });
+  // Compacted, by `/compact` too: what the session file says of the context is read again now,
+  // and once more should omp write it only later.
+  pi.on("session_compact", (_event, ctx) => {
+    if (!root(ctx)) return;
+    choiceMoved(published || Date.now());
+    compacted = true;
+  });
   pi.on("session_shutdown", async (_event, ctx) => {
     // Vendetta's `omp models refresh` ends without a session, its models just
     // asked for: none at all is its answer too. Unless a provider surely

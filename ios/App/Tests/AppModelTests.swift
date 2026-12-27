@@ -5018,13 +5018,21 @@ extension AppModelTests {
         for (at, wanted) in zip(next, [57.5, 58, 59, 60, 120, 180]) { XCTAssertEqual(at, wanted, accuracy: 0.01) }
     }
 
-    /// The message box names the mode that isn't the default, and how full a context is once it is much.
-    func testTheMessageBoxNamesTheModeAndAFullContext() {
+    /// The message box names the mode that isn't the default, and always how full a known context is.
+    func testTheMessageBoxNamesTheModeAndHowFullTheContextIs() {
         XCTAssertNil(ComposerSettings.words(nil))
         XCTAssertNil(ComposerSettings.words("default"))
         XCTAssertNotNil(ComposerSettings.words("bypassPermissions"))
-        XCTAssertNil(ComposerSettings.words(context: 0.79))
-        XCTAssertEqual(ComposerSettings.words(context: 0.82), "82% context")
+        XCTAssertNil(ComposerSettings.context(nil))
+        let some = ComposerSettings.context(0.42)
+        XCTAssertEqual(some?.figure, "42%")
+        XCTAssertEqual(some?.label, "42% of the context used")
+        XCTAssertEqual([0.42, 0.79, 0.8, 0.95].map { ComposerSettings.context($0)?.band }, [.calm, .calm, .amber, .red])
+        // Where it gets narrow the mode goes first, then the effort.
+        XCTAssertEqual(
+            ComposerSettings.fits(name: "Opus 5.6", effort: "high", mode: "bypass"),
+            ["Opus 5.6 · high · bypass", "Opus 5.6 · high", "Opus 5.6"])
+        XCTAssertEqual(ComposerSettings.fits(name: "Opus 5.6", effort: nil, mode: nil), ["Opus 5.6"])
     }
 
     /// A hunk of thousands of lines on one row each builds those near the screen, and is as tall and wide as all of them.

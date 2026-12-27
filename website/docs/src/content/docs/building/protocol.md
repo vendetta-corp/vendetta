@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -407,8 +407,9 @@ present only while it runs a turn: when the worker first saw that turn running, 
 approvals and questions, and after a worker restart when its status record last changed
 state; a harness that names its turns starts a new turn when the name changes, with no idle
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
-a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
-answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
+a turn (`/model`, `/effort`, `set_agent_choice`, its own picker) or its context was compacted:
+`agent_info` read once it moved answers with the new ones, and with no context until the next
+response counts it; only Claude and omp report it, Codex and Agy record a model at a turn
 alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
 present only while its harness says it does (Claude for `/compact` and one that starts by
 itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept

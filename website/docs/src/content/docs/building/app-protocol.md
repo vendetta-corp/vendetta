@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -180,8 +180,8 @@ Events (`type`):
   approvals and questions: its working line's elapsed time counts from it on every client and
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
   plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
-  when its model or effort last changed outside a turn: read `agents` `info` again once it
-  moves; `compacting_ms` (live, never history), since when its agent compacts its
+  when its model or effort last changed outside a turn, or its context was compacted: read
+  `agents` `info` again once it moves; `compacting_ms` (live, never history), since when its agent compacts its
   conversation, beside any `state` but `exited`: shown as "Compacting…" in place of what a
   working or idle chat says, its messages staying as they are; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'

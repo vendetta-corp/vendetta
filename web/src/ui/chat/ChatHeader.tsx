@@ -1,14 +1,13 @@
 // A chat's title bar. At its left the agent's state, name and where it runs: one button, which opens what there
 // is to know of the agent. At its right how much of the chat shows, search, the side panel and the chat's actions.
 import { ArrowUpRight, ChevronDown, MoreHorizontal, PanelRightClose, PanelRightOpen, Play, Search, TriangleAlert, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
-import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { usePhone } from "../viewport";
-import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
   topic,
@@ -27,9 +26,9 @@ export function ChatHeader({
   chatMode,
   finding,
   onToggleFinding,
-  onUsage,
-  onChanges,
-  onConfirm,
+  block,
+  details,
+  onDetails,
   menu,
   menuItems,
   barBadge,
@@ -51,11 +50,12 @@ export function ChatHeader({
   chatMode: ChatMode;
   finding: string | null;
   onToggleFinding: () => void;
-  /** Every figure of its usage, beside the chat or in a dialog. */
-  onUsage: () => void;
-  /** Its changes, where there is room beside the chat. */
-  onChanges?: () => void;
-  onConfirm: (c: Confirmation) => void;
+  /** The title's place, which its agent's details open under. */
+  block: RefObject<HTMLDivElement | null>;
+  /** Its agent's details are open. */
+  details: boolean;
+  /** Opens them, or closes them again. */
+  onDetails: () => void;
   menu: ReturnType<typeof useMenu>;
   menuItems: MenuItem[];
   barBadge: boolean;
@@ -64,15 +64,6 @@ export function ChatHeader({
   const place = usePlace(info);
   const phone = usePhone();
   const { state, dimmed } = useShown(info);
-  const title = useRef<HTMLButtonElement>(null);
-  const block = useRef<HTMLDivElement>(null);
-  const [about, setAbout] = useState<string>();
-  const open = !!topic && about === topic;
-  const close = useCallback((refocus: boolean) => {
-    setAbout(undefined);
-    if (refocus) title.current?.focus({ preventScroll: true });
-  }, []);
-
   const failed = failedStart(info);
 
   return (
@@ -86,7 +77,7 @@ export function ChatHeader({
                 <ChatPicture avatar={info.avatar} />
                 <h1>
                   {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says what the marks mean. */}
-                  <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="dialog" aria-expanded={open} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={() => (open ? close(false) : setAbout(topic))}>
+                  <button type="button" dir="auto" className="chat__about" aria-haspopup="dialog" aria-expanded={details} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={onDetails}>
                     {name}
                   </button>
                 </h1>
@@ -176,7 +167,6 @@ export function ChatHeader({
         </div>
       )}
       {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}
-      {open && info && <AgentInfoWindow topic={topic} info={info} name={name} provider={provider} away={away} under={block} onClose={close} onUsage={onUsage} onChanges={onChanges} onConfirm={onConfirm} />}
     </header>
   );
 }

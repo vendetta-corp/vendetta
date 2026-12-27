@@ -16,7 +16,7 @@ use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
-use vendetta_harness_claude::{EFFORTS, Switch, config_root, effort_of, switches};
+use vendetta_harness_claude::{EFFORTS, Switch, compacted_since, config_root, effort_of, switches};
 use vendetta_protocol::State;
 use vendetta_protocol::plan::TodoSnapshot;
 use vendetta_protocol::{Answer, Question};
@@ -244,6 +244,52 @@ impl Switching {
             lines.counted = end;
         }
         recorded
+    }
+}
+/// A compaction the Mod no longer reports, until the transcript, which `agent_info` reads, tells of
+/// it too: the context from before would be read until the next response else.
+pub(super) struct Compacted {
+    /// When it began.
+    since: i64,
+    /// The transcript's length when last read.
+    read: Option<u64>,
+    pub(super) look: Instant,
+    /// Told by then whatever the transcript says: nothing is written of one that failed.
+    pub(super) until: Instant,
+}
+impl Compacted {
+    pub(super) fn new(since: i64) -> Self {
+        let at = Instant::now();
+        Self {
+            since,
+            read: None,
+            look: at,
+            until: at + SWITCH_WAIT,
+        }
+    }
+    /// Whether to tell of it now.
+    pub(super) fn look(&mut self, lines: &mut SwitchLines, session_id: &str) -> bool {
+        let at = Instant::now();
+        if at < self.look {
+            return false;
+        }
+        if lines.transcript.is_none() {
+            lines.transcript = transcript(session_id);
+        }
+        // Finding it reads Claude's folders; looking at it is one `stat`.
+        self.look = at + SWITCH_LOOK * if lines.transcript.is_none() { 5 } else { 1 };
+        if at >= self.until {
+            return true;
+        }
+        let Some(path) = &lines.transcript else {
+            return false;
+        };
+        let length = fs::metadata(path).ok().map(|meta| meta.len());
+        if length.is_none() || length == self.read {
+            return false;
+        }
+        self.read = length;
+        compacted_since(path, session_id, self.since)
     }
 }
 /// The lines of the session's transcript that record a switch, each counted

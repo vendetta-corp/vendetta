@@ -535,15 +535,14 @@ impl ChatView {
         // Usage & context stays current while it shows, a model or effort that changed at once.
         if let Some(Dialog::Usage(view)) = &self.dialog {
             let topic = view.topic.clone();
-            let choice_ms = self.model.topic(&topic).and_then(|t| t.choice_ms);
+            let asked = self.model.infos.get(&topic).map_or(0, |i| i.asked_ms);
             if self.model.online()
-                && self.model.infos.get(&topic).is_none_or(|i| {
-                    i.choice_ms != choice_ms || now_ms() - i.asked_ms >= usage::REREAD_MS
-                })
+                && (self.model.info_moved(&topic) || now_ms() - asked >= usage::REREAD_MS)
             {
                 self.model.read_info(&topic);
             }
         }
+        self.model.keep_info();
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
         if self.model.live_due() {
