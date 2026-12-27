@@ -336,22 +336,26 @@ pub fn derive(message: &mut Message) {
         .collect();
 }
 
-/// A running turn's responses and which of them are thinking.
+/// A running turn's responses, which of them are thinking, and the log row each becomes, with
+/// when it was said.
 #[derive(Debug, Default, PartialEq)]
 pub struct Responses {
     pub responses: Vec<String>,
     pub thinking: Vec<u32>,
+    pub sources: Vec<String>,
+    pub said: Vec<i64>,
 }
 
-/// Splits running-turn text into its responses: U+2029 begins each one, and
-/// one beginning with the thinking marker is the agent's thinking.
+/// Splits running-turn text into its responses: U+2029 begins each one, then the marks that say
+/// it is the agent's thinking, and which record it is from.
 pub fn responses(text: &str) -> Responses {
-    use vendetta_protocol::THINKING;
     let mut out = Responses::default();
     for part in text.split('\u{2029}') {
-        let part = part.trim();
-        let thinking = part.starts_with(THINKING);
-        let part = part.replace(THINKING, "");
+        let (thinking, piece, part) = vendetta_protocol::response_of(part.trim());
+        let part = part.replace(
+            [vendetta_protocol::THINKING, vendetta_protocol::SOURCE_MARK],
+            "",
+        );
         let part = part.trim();
         if part.is_empty() {
             continue;
@@ -360,6 +364,13 @@ pub fn responses(text: &str) -> Responses {
             out.thinking.push(out.responses.len() as u32);
         }
         out.responses.push(part.to_owned());
+        let piece = piece.unwrap_or_default();
+        out.sources.push(piece.source);
+        out.said.push(piece.ts_ms);
+    }
+    if out.sources.iter().all(String::is_empty) {
+        out.sources.clear();
+        out.said.clear();
     }
     out
 }

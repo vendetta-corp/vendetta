@@ -159,7 +159,7 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
     Ok(false)
 }
 
-fn stamp_ms(value: &Value) -> Option<i64> {
+pub(super) fn stamp_ms(value: &Value) -> Option<i64> {
     let stamp = chrono::DateTime::parse_from_rfc3339(stamp(value)?).ok()?;
     Some(stamp.timestamp_millis())
 }
@@ -190,6 +190,24 @@ fn skip_line(reader: &mut impl BufRead) -> Result<Option<u64>> {
     }
 }
 
+/// What a record is called in the log: by its own id, else by its place.
+pub(super) fn record_source(provider: &Kit, value: &Value, context: &ParseContext<'_>) -> String {
+    provider
+        .record_id(value)
+        .filter(|id| !id.is_empty())
+        .map_or_else(
+            || provider.fallback_id(context.line_start, context.line_hash),
+            str::to_owned,
+        )
+}
+
+/// The part of its record the agent's words are, as [`said`] orders them: after its thinking, a
+/// part each, and what was said to it meanwhile.
+pub(super) fn words_part(provider: &Kit, value: &Value) -> u32 {
+    let before = history_thinking(provider, value).len() + provider.steered_prompts(value).len();
+    before as u32
+}
+
 /// Names what a record said by the record's own id, tool calls by theirs, so that reading it again
 /// names it the same.
 fn add(
@@ -202,13 +220,7 @@ fn add(
     if said.is_empty() {
         return;
     }
-    let source = provider
-        .record_id(value)
-        .filter(|id| !id.is_empty())
-        .map_or_else(
-            || provider.fallback_id(context.line_start, context.line_hash),
-            str::to_owned,
-        );
+    let source = record_source(provider, value, context);
     let ts_ms = stamp_ms(value).unwrap_or(0);
     for (part, (id, said)) in (0..).zip(said) {
         let (source, part) = match id {

@@ -139,7 +139,11 @@ impl Router {
             if batch.is_none() {
                 self.read_failed(&agent.process_key);
             }
-            batch.filter(|batch| batch.supported)
+            batch.filter(|batch| batch.supported).map(|mut batch| {
+                // They stand in the text from here on, as the other marks do.
+                vendetta_protocol::put_pieces(&mut batch.text, &batch.pieces);
+                batch
+            })
         } else {
             None
         };
@@ -756,7 +760,9 @@ impl Router {
                     self.transport
                         .unrecorded()
                         .set_flagged(agent.flagged && chunk == 0);
-                    self.transport.unrecorded().set_record(message.record);
+                    self.transport
+                        .unrecorded()
+                        .set_record(message.record.clone());
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
                     let delivery = (|| -> Result<()> {

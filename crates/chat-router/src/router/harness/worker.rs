@@ -701,7 +701,7 @@ pub fn open_with(
                 Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))
             }
             "read_agent_question" => Ok(json!({
-                "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
+                "id":args["id"],"call":harness.question_call,"question":harness.questions.get(args["id"].as_str().unwrap()),
                 "images_supported":harness.native_images.contains(args["id"].as_str().unwrap()),
             })),
             "answer_agent_question" => {

@@ -225,7 +225,7 @@ fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
             _ => None,
         };
         wire::LogRow {
-            source: None,
+            source: row.source,
             decision: None,
             line: None,
             message,

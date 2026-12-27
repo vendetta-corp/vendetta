@@ -126,6 +126,9 @@ pub struct Progress {
     /// (no `files`), when asked for (`ProgressContent::edits`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the responses of `text` are from, asked for with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<vendetta_protocol::Piece>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,6 +221,11 @@ pub struct LogRecord {
     pub part: u32,
     pub ts_ms: i64,
     pub said: LogSaid,
+}
+
+/// The name of what a record says in one of its parts, as a live message and its row share it.
+pub fn row_source(source: &str, part: impl std::fmt::Display) -> String {
+    format!("{source}/{part}")
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

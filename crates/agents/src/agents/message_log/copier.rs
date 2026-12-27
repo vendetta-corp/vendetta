@@ -17,8 +17,9 @@ use std::{
 use vendetta_base::link::{Link, ask, link};
 use vendetta_message_log::{Error, Gone, Log, Stands, Want};
 
-/// What comes shortly after a change goes with it.
+/// What comes shortly after a change goes with it: a big read's, and what is being said now.
 const GATHER: Duration = Duration::from_secs(2);
+const GATHER_SAID: Duration = Duration::from_millis(200);
 /// After a failure, doubled up to the longest; a new link is tried at once.
 const AGAIN: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(10 * 60);
@@ -34,6 +35,8 @@ const LONGEST_REST: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct Wake {
     changed: bool,
+    /// By what is said now, not by reading transcripts in.
+    said: bool,
     linked: bool,
 }
 
@@ -55,16 +58,19 @@ pub fn linked() {
     wake(|wake| wake.linked = true);
 }
 
-/// There is something to copy, or to hear from the coordinator.
-pub fn changed() {
-    wake(|wake| wake.changed = true);
+/// There is something to copy, or to hear from the coordinator; `said` just now, it goes sooner.
+pub fn changed(said: bool) {
+    wake(|wake| {
+        wake.changed = true;
+        wake.said |= said;
+    });
 }
 
 /// `log` is the one to copy from.
 pub(super) fn opened(log: &Arc<Mutex<Log>>) {
     *OPEN.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Arc::downgrade(log);
     OPEN.1.notify_all();
-    changed();
+    changed(false);
 }
 
 /// The log, waited for while a worker just started has yet to open it; none where none was ever
@@ -108,10 +114,14 @@ fn run() {
     let mut told = String::new();
     let mut told_gone = 0;
     while !vendetta_instance::ended() {
-        if rest(pause).linked {
+        let woken = rest(pause);
+        if woken.linked {
             told_gone = 0;
         }
-        std::thread::sleep(gather);
+        std::thread::sleep(match woken.said && pause.is_none() {
+            true => gather.min(GATHER_SAID),
+            false => gather,
+        });
         // The next link wakes it.
         let Some(link) = link() else {
             pause = None;

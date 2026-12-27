@@ -135,6 +135,9 @@ pub struct Message {
 pub(super) struct QuestionState {
     pub(super) id: String,
     pub(super) question: Option<vendetta_protocol::Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default)]
+    pub(super) call: Option<String>,
     pub(super) images_supported: bool,
     /// The agent's terminal could not be read: `question` is what it last
     /// showed, and none is not known to be none.
@@ -287,6 +290,8 @@ pub(super) struct Commentary {
     pub(super) subagents: Vec<crate::app_wire::Subagent>,
     #[serde(default)]
     pub(super) edits: Vec<crate::app_wire::LiveEdit>,
+    #[serde(default)]
+    pub(super) pieces: Vec<vendetta_protocol::Piece>,
 }
 
 #[derive(Deserialize)]

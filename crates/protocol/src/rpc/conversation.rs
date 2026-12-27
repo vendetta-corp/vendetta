@@ -56,6 +56,9 @@ pub struct AgentQuestion {
     pub id: String,
     pub question_pending: bool,
     pub question: Option<crate::Question>,
+    /// The key of the tool call that asks it, where the harness tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     /// Its answers may carry images.
     pub images_supported: bool,
 }
@@ -543,6 +546,10 @@ pub struct AgentProgress {
     /// status of earlier ones (no `files`). In memory only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<crate::relayed::LiveEdit>,
+    /// With `content.edits` and `separate_responses`: which record each response of `text` is
+    /// from, as the message log's rows name it (`chat_log_page`'s `source`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<crate::Piece>,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
     pub reset: bool,

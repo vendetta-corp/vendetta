@@ -95,7 +95,7 @@ fn a_page_ends_at_a_time_and_a_reply_names_its_entry() {
         Some(&cursor),
     );
     let live = live.unwrap().messages;
-    let records = live.iter().map(|message| message.record.unwrap());
+    let records = live.iter().map(|message| message.record.as_ref().unwrap());
     let named: Vec<_> = records.map(|record| (record.ts_ms, record.key)).collect();
     let entries: Vec<_> = all.iter().map(|entry| (entry.ts_ms, entry.key)).collect();
     assert_eq!(named, entries);
@@ -2140,4 +2140,94 @@ both! {
             assert_eq!(said.join(" + "), expected.trim_start_matches('-'), "{what}");
         }
     }
+}
+
+/// What a running turn shows, and the reply that ends it, name the very rows the message log keeps
+/// of them, with the rows' own time: the two readers count a record's parts alike.
+#[test]
+fn what_is_shown_live_names_its_row_in_the_log() {
+    use vendetta_harness::wire::{LogRead, LogSaid, SessionRef, row_source};
+    let dir = tempdir();
+    let (path, mut file) = claude_file(dir.path());
+    let mark = vendetta_protocol::SOURCE_MARK;
+    let content = ProgressContent {
+        separate_responses: true,
+        tool_calls: true,
+        edits: true,
+        ..ProgressContent::default()
+    };
+    let progress = |content| {
+        let hint = Some(path.as_path());
+        read_progress("claude", CLAUDE_SESSION, "chat", hint, None, true, content).unwrap()
+    };
+    let hint = Some(path.as_path());
+    let start = read("claude", CLAUDE_SESSION, "chat", hint, None).unwrap();
+    let mut second = 0;
+    let mut write = |id: &str, stop: &str, content| {
+        let mut record = claude_record(dir.path(), id, "assistant", stop, content);
+        second += 1;
+        record["timestamp"] = json!(format!("2026-10-13T18:00:0{second}.000Z"));
+        writeln!(file, "{record}").unwrap();
+    };
+    let thinking = |text: String| json!({"type": "thinking", "thinking": text});
+    let thoughts = [
+        " ".into(),
+        "First thought".into(),
+        format!("Second {mark}thought"),
+    ];
+    write("thinking", "tool_use", json!(thoughts.map(thinking)));
+    let both = json!([
+        {"type": "thinking", "thinking": "Before the words"},
+        {"type": "text", "text": "Same words"},
+        {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+    ]);
+    write("both", "tool_use", both);
+    write(
+        "again",
+        "tool_use",
+        json!([{"type": "text", "text": "Same words"}]),
+    );
+    let live = progress(content);
+    assert!(!live.text.contains(mark));
+    let words = |piece: &vendetta_protocol::Piece| {
+        let words = live.text[piece.at..].split('\u{2029}').next().unwrap();
+        words.split("\n\n").next().unwrap().to_owned()
+    };
+    let live_rows = live.pieces.iter();
+    let mut shown: Vec<_> = live_rows
+        .map(|piece| (piece.source.clone(), piece.ts_ms, words(piece)))
+        .collect();
+    // Every other reader asks without the edits, and is told no names.
+    let plain = ProgressContent {
+        edits: false,
+        ..content
+    };
+    assert!(progress(plain).pieces.is_empty());
+
+    write("end", "end_turn", json!([{"type": "text", "text": "Done"}]));
+    let end = read("claude", CLAUDE_SESSION, "chat", hint, Some(&start.cursor)).unwrap();
+    let end = end.messages.last().unwrap();
+    let record = end.record.clone().unwrap();
+    shown.push((record.source.unwrap(), record.ts_ms, end.text.clone()));
+
+    let session = SessionRef {
+        session_id: CLAUDE_SESSION.into(),
+        hint: Some(path.clone()),
+    };
+    let log = LogRead {
+        session,
+        offset: 0,
+        mark: 0,
+    };
+    let log = harness().log_part(&log).unwrap().unwrap();
+    let rows: Vec<_> = (log.records.into_iter())
+        .filter_map(|row| match row.said {
+            LogSaid::Thinking { text } | LogSaid::Reply { text, .. } => {
+                Some((row_source(&row.source, row.part), row.ts_ms, text))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, rows);
+    assert_eq!(rows.len(), 6);
 }

@@ -716,6 +716,7 @@ test('registered hooks cancel the visible question through native turn abort wit
     await harness.invoke('ui.render', { requestId: e.tool_use_id, props: { questions: e.questions } }, async () => null, { component: 'AskUserQuestion' });
     const wire = harness.states.at(-1).question;
     assert.ok(wire);
+    assert.equal(harness.states.at(-1).question_call, e.tool_use_id);
     harness.$.turn = { abort: async args => {
       aborts.push(args);
       abortSignal.abort();
@@ -951,6 +952,7 @@ test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, 
     const root = await harness.stateWhere(sent => sent.state === 'approval');
     assert.equal(root.approvals[0].input.command, 'make');
     assert.equal(root.approvals[0].terminal, undefined);
+    assert.equal(root.approvals[0].call, 'root-bash');
     // Another asked while Claude waits has its dialog behind this one.
     await ask('child-bash', 'child', 'ls');
     assert.deepEqual((await harness.stateWhere(sent => sent.approvals?.length === 2)).approvals.map(open => open.input.command), ['make', 'ls']);
@@ -958,6 +960,7 @@ test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, 
     await call;
     const child = await harness.stateWhere(sent => sent.approvals?.[0].agent);
     assert.equal(child.approvals[0].agent, 'Render the sheets');
+    assert.equal(child.approvals[0].call, 'child-bash');
   } finally {
     local.resolve({ result: 'built' });
     if (call) await call.catch(() => {});

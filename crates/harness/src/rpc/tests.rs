@@ -87,6 +87,7 @@ impl Harness for Echo {
     }
     fn progress(&self, read: &ProgressRead) -> Result<Progress> {
         Ok(Progress {
+            pieces: Vec::new(),
             cursor: cursor(&read.read),
             text: format!("tools: {}", read.content.tool_calls),
             tools: vec![ToolCall {

@@ -244,6 +244,12 @@ impl App {
         let record = self.record.as_ref();
         body.copy_of =
             record.map(|record| history::history_id(record.ts_ms, record.key).to_string());
+        if let Some(record) = record
+            && let Some(source) = &record.source
+        {
+            body.sources = vec![source.clone()];
+            body.said = vec![record.ts_ms];
+        }
         state.push_message(body);
         drop(state);
         self.hub.changed.notify_all();
@@ -274,6 +280,8 @@ pub(super) struct Content {
     bold: Vec<[u32; 2]>,
     responses: Vec<String>,
     thinking: Vec<u32>,
+    sources: Vec<String>,
+    said: Vec<i64>,
     edits: Vec<wire::LiveEdit>,
     edits_link: Option<String>,
     progress: Option<wire::Progress>,
@@ -283,6 +291,8 @@ pub(super) struct Content {
     answered: Option<wire::Answered>,
     approval: Option<wire::Approval>,
     secret: Option<wire::SecretCard>,
+    /// The tool call a card asks for, by its key.
+    call: Option<String>,
 }
 
 impl Content {
@@ -294,6 +304,14 @@ impl Content {
         message.bold = self.bold;
         message.responses = self.responses;
         message.thinking = self.thinking;
+        // Only a running turn's text names its rows itself; a reply's and a card's stay.
+        if message.format == TextFormat::Progress {
+            message.sources = self.sources;
+            message.said = self.said;
+        }
+        if self.call.is_some() {
+            message.call = self.call;
+        }
         message.edits = self.edits;
         message.edits_link = self.edits_link;
         message.progress = self.progress;
@@ -326,6 +344,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
         && text.contains([
             '\u{2029}',
             vendetta_protocol::THINKING,
+            vendetta_protocol::SOURCE_MARK,
             vendetta_chat_router::app_wire::EDIT_MARK,
         ]) {
         wire::responses(&std::mem::take(&mut text))
@@ -368,6 +387,8 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .unwrap_or_default(),
         responses: responses.responses,
         thinking: responses.thinking,
+        sources: responses.sources,
+        said: responses.said,
         edits: parse("edits")?
             .map(serde_json::from_value)
             .transpose()
@@ -399,6 +420,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid secret card")?,
+        call: payload["call"].as_str().map(str::to_owned),
     })
 }
 

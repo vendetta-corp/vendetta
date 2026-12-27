@@ -31,10 +31,13 @@ pub struct Message {
 }
 
 /// A transcript's record: the `ts_ms` and `key` its history entry has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Record {
     pub ts_ms: i64,
     pub key: u64,
+    /// What the message log calls the row of the reply it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// One user prompt or assistant reply from a transcript. Who sent a prompt
@@ -110,6 +113,9 @@ pub struct Approval {
     /// Only the agent's terminal can answer it: `answer_agent_approval` refuses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal: bool,
+    /// The key of the call that asks, as its tool line has it: a subagent's too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 /// Open approvals an agent's bridge tells of at most, its subagents' included.
@@ -186,6 +192,12 @@ impl Approval {
                 .as_deref()
                 .is_none_or(|agent| !agent.is_empty() && line(agent, 300)),
             "Invalid approval agent"
+        );
+        ensure!(
+            self.call
+                .as_deref()
+                .is_none_or(|call| !call.is_empty() && line(call, 64)),
+            "Invalid approval call"
         );
         Ok(())
     }

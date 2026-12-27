@@ -144,6 +144,7 @@ impl Router {
             return Ok(QuestionState {
                 id: agent.id.clone(),
                 question,
+                call: None,
                 images_supported: false,
                 unread,
             });
@@ -163,6 +164,7 @@ impl Router {
             return Ok(QuestionState {
                 id: agent.id.clone(),
                 question: None,
+                call: None,
                 images_supported: false,
                 unread: false,
             });
@@ -280,6 +282,7 @@ impl Router {
             .get(key)
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
+        let call = draft.call.clone();
         self.unannounced.remove(key);
         let card = if self.transport.capabilities().question_cards {
             Some(serde_json::to_value(draft.card()?)?)
@@ -291,6 +294,7 @@ impl Router {
         last.payload["reply_markup"] = markup;
         if let Some(card) = card {
             last.payload["question"] = card;
+            last.payload["call"] = json!(call);
         }
         self.notice_parts(destination, &parts)
     }
@@ -835,12 +839,13 @@ impl Router {
             {
                 let dialog = self.dialogs.get(key).map(|dialog| dialog.answer);
                 let harness = self.harnesses().get(agent.provider.as_str());
-                let draft = if let Some(answer) = dialog {
+                let mut draft = if let Some(answer) = dialog {
                     let one_line = answer == Some(vendetta_protocol::DialogAnswer::Text);
                     Draft::dialog(question, harness, one_line)?
                 } else {
                     Draft::new(question, harness)?
                 };
+                draft.call = state.call.filter(|call| bounded(call, 64));
                 self.questions.insert(key.clone(), draft);
             }
         } else {
@@ -1049,6 +1054,7 @@ impl Router {
         let mut parts = self.transport.render(&approval_text(open), Format::Plain)?;
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
+        last.payload["call"] = json!(open.call);
         if !open.terminal {
             // A plan's own names: what presses Allow beside a line of a call
             // never approves a plan that isn't shown there.
