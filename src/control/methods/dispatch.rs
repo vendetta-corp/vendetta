@@ -333,10 +333,6 @@ impl Control {
         if members.is_empty() {
             return;
         }
-        // Another worker does not say which of its agents asks.
-        if self.for_agent {
-            return vendetta_agents::agents::relay::acted(None, &members);
-        }
         match self.called_by() {
             Ok(CalledBy::Agent(caller)) => {
                 vendetta_agents::agents::relay::acted(Some(&caller), &members);

@@ -291,9 +291,6 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 .as_str()
                 .is_some_and(|key| sandbox_identity(key).is_some())
             {
-                if let Some(refused) = forward::first_quit(control, &mut args)? {
-                    return Ok(Some(refused));
-                }
                 write_words(control, &mut args, "prompt")?;
             }
             return teams::keys_call(control, &links, name, &args, &["agent"]);
@@ -407,11 +404,8 @@ fn by_reach(
     let named = needs_sandbox(control, args);
     match reach(name) {
         Some(Reach::Agent(names, asker)) => {
-            match asker {
-                Asker::Owner if named => control.require_owner(name)?,
-                Asker::OwnerOrWorker if named => control.require_owner_or_worker(name)?,
-                // Of a declared agent, `forward::declared_guard` refuses it.
-                _ => {}
+            if named && asker == Asker::Owner {
+                control.require_owner(name)?;
             }
             if names.contains(&"id") {
                 forward::by_id(control, links, name, args)

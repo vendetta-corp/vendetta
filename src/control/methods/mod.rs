@@ -21,7 +21,6 @@ pub(super) use vendetta_agents::terminals::terminal::{
 
 pub(super) use vendetta_agents::agents::handle::SharedScan;
 pub(super) use vendetta_agents::agents::listed::{MASTER, Stale};
-pub(super) use vendetta_agents::agents::prompts::quits;
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };

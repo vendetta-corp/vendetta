@@ -406,16 +406,9 @@ impl Control {
             })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
-        // A declared agent the owner stops is paused; nobody else stops one.
+        // A declared agent stopped is paused, whoever stops it.
         let keys = self.identity_keys(id)?;
         let continues = if vendetta_agents::agents::bindings::is_declared(&keys.0, &keys.1) {
-            // A schedule or a shell is no owner either.
-            if !self.is_owner()? {
-                return Ok(Closed {
-                    reason: Some(vendetta_agents::agents::bindings::OWNER_STOPS.into()),
-                    ..rejected()
-                });
-            }
             let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             terminate().inspect_err(|_| {
@@ -829,9 +822,6 @@ impl Control {
                 ..Default::default()
             })
         };
-        if let Some(quit) = super::conversation::prompts::declared_quit(self, id, text)? {
-            return Ok(serde_json::to_value(quit)?);
-        }
         let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
             Err(_) => return Ok(receipt(false)?),

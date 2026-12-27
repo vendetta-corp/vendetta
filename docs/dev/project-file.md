@@ -32,14 +32,13 @@ A watched worker thread, active while any trusted file declares something.
 ### Stopping while idle
 
 - With `spec.idle_stop`, once the same activity key held for the timeout while idle with no question (a manager also needs every live member `idle`), `Control::close_idle_declared` sets `idle_stopped` before the signal, cleared if the signal is refused. `close_idle_agent` itself still refuses every declared agent.
-- A pass never starts an idle-stopped binding. It wakes through: `resume_agent` (a non-owner may only claim the fence for an idle-stopped binding not paused or failed, `claim_wake`); a file schedule's run; a team update for a stopped manager, held in memory (16 at most, 5 min) until the start takes input, then sent once. The owner's `resume_agent` and `start_declared` clear it too.
+- A pass never starts an idle-stopped binding. It wakes through: `resume_agent` (the worker's own may only claim the fence for an idle-stopped binding not paused or failed, `claim_wake`); a file schedule's run; a team update for a stopped manager, held in memory (16 at most, 5 min) until the start takes input, then sent once. Anyone else's `resume_agent` and `start_declared` clear it too.
 
 ### Pause and refusals
 
-- The owner's `close_agent` and the chooser's confirmed close set `paused` before the signal (cleared if refused). The owner's deletion sets `paused` and drops `session_id` and both keys.
-- Refused for a declared agent: `close_agent` and `/exit`, `/quit`, `/q`, `/bye` sends from anyone but the owner and the apps (schedules included), `close_idle_agent`, a manager's `delete_agent`, and `rename_agent`.
-- `resume_agent` of a declared conversation is the owner's alone (idle-stop wakes aside): it clears pause or failure and holds the fence for that resume.
-- The same on each worker (`fleet::undeclared`). An agent a file placed on another worker is declared only where the file runs: the asking worker looks there first.
+- `close_agent`, whoever asks, and the chooser's confirmed close set `paused` before the signal (cleared if refused). The owner's deletion sets `paused` and drops `session_id` and both keys.
+- Refused for a declared agent: `close_idle_agent`, a manager's `delete_agent`, and `rename_agent`.
+- Any agent, on any connected worker, may close, quit (`/exit`, a picture's caption too), resume, and restart one. `resume_agent` clears pause or failure and holds the fence for that resume.
 
 ## File schedules
 

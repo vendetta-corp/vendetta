@@ -143,13 +143,10 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         },
     );
     let inner = agent["conversation_key"].as_str().unwrap().to_owned();
-    // Only A knows that its file declares it: nobody but the owner resumes it.
-    let caller = a.0.start_agent(&a.0.dir, "a-caller");
-    let refused =
-        a.0.as_agent(&caller, "resume_agent", json!({"id": bound}))
-            .unwrap_err();
-    assert!(refused.to_string().starts_with("declared: "), "{refused:#}");
-    // A third worker asks the others' project files.
+    // Any agent may quit it, in whatever call and on whichever worker: this one
+    // hears it and runs on.
+    let beside = b.0.start_agent(&b.0.dir, "beside");
+    let lead = a.0.start_agent(&a.0.dir, "a-caller");
     let c = Worker::start("c", "");
     c.join(&coordinator, "c");
     let caller = c.0.start_agent(&c.0.dir, "c-caller");
@@ -163,35 +160,40 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
                 .then_some(())
         },
     );
-    let refused =
-        c.0.as_agent(&caller, "resume_agent", json!({"id": bound}))
-            .unwrap_err();
-    assert!(refused.to_string().starts_with("declared: "), "{refused:#}");
-    let closed =
-        c.0.as_agent(&caller, "close_agent", json!({"id": bound}))
-            .unwrap();
-    assert_eq!(closed["rejected"], true, "{closed}");
-    let quit = json!({"agent": bound, "prompt": "/exit", "wait_ms": 10});
-    let quit = c.0.as_agent(&caller, "deliver_first", quit).unwrap();
-    assert_eq!(quit["outcome"], "refused", "{quit}");
-    // Nor by the terminal it is in, under a key nothing has, or with a picture.
-    let (id, _) = vendetta_protocol::worker_identity(&bound).unwrap();
-    let nobody = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "nobody");
-    let nobody = vendetta_protocol::worker_key(id, &nobody).unwrap();
-    assert!(
-        agent["pane"].as_str().is_some_and(|pane| !pane.is_empty()),
-        "{agent}"
-    );
-    let quit = json!({"agent": nobody, "prompt": "/exit", "wait_ms": 1_000,
-        "server_key": agent["server_key"], "pane": agent["pane"]});
-    let quit = c.0.as_agent(&caller, "deliver_first", quit).unwrap();
-    assert_eq!(quit["outcome"], "refused", "{quit}");
-    let mut picture = super::reach::naming("send_image", &["id"], &bound);
-    picture["text"] = json!("/exit");
-    let quit = c.0.as_agent(&caller, "send_image", picture).unwrap();
-    assert_eq!(quit["rejected"], true, "{quit}");
-    let took = running.received();
-    assert!(!took.iter().any(|text| text.contains("/exit")), "{took:?}");
+    for (worker, asks, key) in [
+        (&b, &beside, &inner),
+        (&a, &lead, &bound),
+        (&c, &caller, &bound),
+    ] {
+        let mut picture = super::reach::naming("send_image", &["id"], key);
+        picture["text"] = json!("/exit");
+        for (method, args) in [
+            ("send_message", json!({"id": key, "text": "/exit"})),
+            ("send_image", picture),
+            (
+                "deliver_first",
+                json!({"agent": key, "prompt": "/exit", "wait_ms": 10_000}),
+            ),
+        ] {
+            let quits = || {
+                running
+                    .received()
+                    .iter()
+                    .filter(|text| text.contains("/exit"))
+                    .count()
+            };
+            let before = quits();
+            let sent = worker.0.as_agent(asks, method, args).unwrap();
+            assert!(
+                sent["submitted"] == true || sent["outcome"] == "sent",
+                "{method}: {sent}"
+            );
+            wait(
+                || format!("{method} reaches it"),
+                || (quits() > before).then_some(()),
+            );
+        }
+    }
     super::coordinator::leave(&c);
     drop(c);
     // B's other agent, the one that filed the project, with its own record.

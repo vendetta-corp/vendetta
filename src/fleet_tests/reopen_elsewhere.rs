@@ -206,9 +206,10 @@ fn an_ended_member_on_another_worker_is_resumed_as_one_here() {
     );
 }
 
-/// The worker that has it decides, by its own project file: its owner paused it.
+/// An agent stops one, which pauses it, resumes and restarts it, from the worker
+/// that has it and from another.
 #[test]
-fn a_declared_agent_of_another_worker_is_resumed_by_the_owner_alone() {
+fn any_agent_stops_resumes_and_restarts_a_declared_agent_on_each_worker() {
     timers(&[
         ("AGENT_SCAN", "250"),
         ("PROJECT_READ", "500"),
@@ -228,20 +229,26 @@ fn a_declared_agent_of_another_worker_is_resumed_by_the_owner_alone() {
     let theirs = b.0.start_agent(&b.0.dir, "b-bystander");
     let folder = shop.to_str().unwrap();
     let key = declared(&b, folder);
-    b.owner("close_agent", json!({"id": key}));
-    writer(&b, folder, "paused");
     let known = vendetta_protocol::worker_key(&b_id, &key).unwrap();
-    gone(&[(&b, &key), (&a, &known)]);
-
-    let refused = |answer: Result<Value>| {
-        let error = format!("{:#}", answer.unwrap_err());
-        assert!(error.contains("declared: its project's"), "{error}");
-    };
-    let args = json!({"id": known});
-    refused(b.0.as_agent(&theirs, "resume_agent", json!({"id": key})));
-    refused(a.0.as_agent(&lead, "resume_agent", args.clone()));
-    refused(cli(&a, &["send", &known, TEXT]).map(|()| Value::Null));
-    assert!(live(&b, &key).is_none(), "a refused resume started it");
-    a.owner("resume_agent", args);
-    writer(&b, folder, "running");
+    for (worker, asks, id) in [(&b, &theirs, &key), (&a, &lead, &known)] {
+        let ask = |method: &str| {
+            wait(
+                || format!("{id} is listed"),
+                || live(worker, id).map(|_| ()),
+            );
+            worker.0.as_agent(asks, method, json!({"id": id})).unwrap()
+        };
+        let restarted = ask("restart_agent");
+        assert_eq!(restarted["restarted"], true, "{restarted}");
+        writer(&b, folder, "running");
+        let closed = ask("close_agent");
+        assert_eq!(closed["terminated"], true, "{closed}");
+        writer(&b, folder, "paused");
+        gone(&[(&b, &key), (&a, &known)]);
+        worker
+            .0
+            .as_agent(asks, "resume_agent", json!({"id": id}))
+            .unwrap();
+        writer(&b, folder, "running");
+    }
 }

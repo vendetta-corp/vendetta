@@ -2,7 +2,7 @@
 //! own worker or on another: every call the table says is an agent's
 //! (`vendetta_protocol::reach`) is asked on both, in both directions.
 
-use super::reopen_elsewhere::{agent, declared, writer};
+use super::reopen_elsewhere::{agent, declared, gone, writer};
 use super::*;
 use crate::world::Agent;
 use vendetta_protocol::reach::of_agents;
@@ -11,7 +11,6 @@ use vendetta_protocol::reach::of_agents;
 /// running agent is not resumed, declared or not.
 const REFUSALS: &[&str] = &[
     "owner_only",
-    "declared: ",
     "named_in_file",
     "is only available to",
     "for a sandbox",
@@ -206,58 +205,34 @@ fn an_agent_may_ask_the_same_on_each_worker() {
             asked(here, there, &plain, method, &args, &mut differ);
             asked(here, there, &there.declared, method, &args, &mut differ);
         }
-        // Only the owner ends or starts a declared one.
-        for method in ["close_agent", "restart_agent", "resume_agent"] {
-            let args = |named: &Named| named.args(method, &["id"]);
+        // A declared one too is any agent's to quit, stop, resume and restart. It
+        // hears a quit and runs on.
+        for (method, args) in [
+            ("send_message", &quit as &Asks),
+            ("deliver_first", &first_quit),
+            ("send_image", &caption),
+        ] {
             assert!(
-                !asked(here, there, &there.declared, method, &args, &mut differ),
+                asked(here, there, &there.declared, method, args, &mut differ),
                 "{method} of a declared agent"
             );
         }
-        assert!(!asked(
-            here,
-            there,
-            &there.declared,
-            "send_message",
-            &quit,
-            &mut differ
-        ));
-        assert!(!asked(
-            here,
-            there,
-            &there.declared,
-            "deliver_first",
-            &first_quit,
-            &mut differ
-        ));
-        assert!(!asked(
-            here,
-            there,
-            &there.declared,
-            "send_image",
-            &caption,
-            &mut differ
-        ));
-        // Nor by the terminal it is in, under a key nothing has.
-        let row = there.worker.call("list_agents", json!({}))["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|agent| agent["conversation_key"] == there.declared.conversation.as_str())
-            .cloned()
-            .unwrap();
-        assert!(
-            row["pane"].as_str().is_some_and(|pane| !pane.is_empty()),
-            "{row}"
-        );
-        let nobody = vendetta_protocol::conversation_key("b", "fixture", 1, "1", "nobody");
-        let far = vendetta_protocol::worker_key(&there.id, &nobody).unwrap();
-        for (side, key) in [(there, nobody), (here, far)] {
-            let quit = json!({"agent": key, "prompt": "/exit", "wait_ms": 1_000,
-                "server_key": row["server_key"], "pane": row["pane"]});
-            let quit = side.worker.0.as_agent(&side.caller, "deliver_first", quit);
-            let quit = quit.unwrap();
-            assert_eq!(quit["outcome"], "refused", "{quit}");
+        let elsewhere = there.declared.elsewhere(&there.id).conversation;
+        for (side, key) in [(there, &there.declared.conversation), (here, &elsewhere)] {
+            let ask = |method: &str| {
+                let args = json!({"id": key});
+                side.worker.0.as_agent(&side.caller, method, args).unwrap()
+            };
+            let closed = ask("close_agent");
+            assert_eq!(closed["terminated"], true, "{closed}");
+            writer(there.worker, &there.checkout, "paused");
+            gone(&[
+                (there.worker, &there.declared.conversation),
+                (here.worker, &elsewhere),
+            ]);
+            ask("resume_agent");
+            writer(there.worker, &there.checkout, "running");
+            Named::on(here.worker, &elsewhere);
         }
         // One of its own for each worker that asks.
         let mut ends = |method: &str, args: &Asks| {

@@ -5,7 +5,7 @@ use super::lifecycle::resume;
 use super::{Handle, Target, WRAPPING, id_target, link, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -187,9 +187,9 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
     keys
 }
 
-/// A project file's agents in a sandbox are kept as the host's are: only
-/// the owner stops, quits, or resumes one, idle closing and renaming never
-/// do, and an owner's stop pauses it. `Some` answers the call here.
+/// A project file's agents in a sandbox are kept as the host's are: a stop
+/// pauses one, a resume ends its pause, and idle closing and renaming never
+/// touch one. `Some` answers the call here.
 fn declared_guard(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -201,12 +201,7 @@ fn declared_guard(
     if control.worker_caller()
         || !matches!(
             method,
-            "close_agent"
-                | "close_idle_agent"
-                | "send_image"
-                | "send_message"
-                | "rename_agent"
-                | "resume_agent"
+            "close_agent" | "close_idle_agent" | "rename_agent" | "resume_agent"
         )
     {
         return Ok(None);
@@ -219,23 +214,13 @@ fn declared_guard(
     {
         return Ok(None);
     }
-    use vendetta_agents::agents::bindings::OWNER_STOPS;
     let id = text(args, "id").to_owned();
-    let owner = control.is_owner()?;
     match method {
         "close_idle_agent" => Ok(Some(serde_json::to_value(
             vendetta_protocol::rpc::agents::ClosedIdle {
                 id,
                 terminated: false,
                 rejected: true,
-            },
-        )?)),
-        "close_agent" if !owner => Ok(Some(serde_json::to_value(
-            vendetta_protocol::rpc::agents::Closed {
-                id,
-                rejected: true,
-                reason: Some(OWNER_STOPS.into()),
-                ..Default::default()
             },
         )?)),
         "close_agent" => {
@@ -251,58 +236,23 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_image" | "send_message"
-            if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) =>
-        {
-            use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
-            Ok(Some(serde_json::to_value(Sent {
-                reason: Some(SendRefusal::Other(OWNER_STOPS.into())),
-                ..Sent::refused(&id)
-            })?))
-        }
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            control
-                .require_owner(method)
-                .context(vendetta_agents::agents::bindings::OWNER_RESUMES)?;
-            let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
+            let claim = vendetta_agents::agents::bindings::claim_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
                 let failed = result
                     .as_ref()
                     .err()
-                    .map(|error| format!("the owner's resume may have started it ({error:#})"));
-                let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+                    .map(|error| format!("the resume may have started it ({error:#})"));
+                let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
             }
             result.map(Some)
         }
         _ => Ok(None),
     }
-}
-
-/// The refusal of a `deliver_first` that quits a declared agent, from anyone but
-/// the owner. Another agent's quit goes by its key alone: a pane may hold another.
-pub(super) fn first_quit(control: &mut dyn Handle, args: &mut Value) -> Result<Option<Value>> {
-    use vendetta_agents::agents::{bindings, prompts};
-    use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
-    if !prompts::quits(text(args, "prompt")) || control.worker_caller() || control.is_owner()? {
-        return Ok(None);
-    }
-    if bindings::is_declared(text(args, "agent"), "") {
-        return Ok(Some(serde_json::to_value(Delivered {
-            outcome: FirstOutcome::Refused,
-            reason: Some(bindings::OWNER_STOPS.into()),
-            conversation_key: None,
-            row: None,
-        })?));
-    }
-    if let Some(args) = args.as_object_mut() {
-        args.remove("pane");
-        args.remove("server_key");
-    }
-    Ok(None)
 }
 
 /// A prompt for a sandbox agent as the agent gets it: as `prompt_lines` writes

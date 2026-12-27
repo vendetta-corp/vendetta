@@ -67,8 +67,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   connection's first owner call and kept once granted; a refused connection is checked
   again at its next, so a chooser opened in a hidden window works once shown. A refusal
   starts `owner_only:` and says why and what to do. Changes to trust, deletions, teams,
-  keeping, schedules of the Master, `screen`, the owner's `close_agent`,
-  `resume_agent`, and quit commands of a declared agent, administration, sandboxes, and
+  keeping, schedules of the Master, `screen`, administration, sandboxes, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
   terminal-less callers; the apps reach it through the app plugin.
 - **Agents in the owner's place**: an agent of this worker's may call an owner-only
@@ -468,7 +467,7 @@ process alone and replies `{id, killed: true}` once it exited. It is refused, `{
 false, rejected: true, reason}`, for a process no Stop reached, a new run of the same
 conversation included; an exit it cannot confirm is an error, never retried.
 
-`restart_agent {id, force?}`, the owner's and the worker's, stops the agent's exact process
+`restart_agent {id, force?}` stops the agent's exact process
 and resumes its conversation in its project, as a resume does, on the harness build a launch
 starts now: chats, teams, mutes, its name, and a declared binding stay with the conversation.
 A declared agent is paused while it stops, so its project file starts none beside the resume.
@@ -975,12 +974,11 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, worke
 | `approve_project_item {folder, at?, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent, schedule, or workflow (`kind` `agent`, `schedule`, or `workflow`) a trusted file added since it was trusted, or in a shared sandbox project changed since it was approved: until then it is listed in the file's `pending`, an added agent `awaiting_approval`, a changed one running as last approved. Same callers. |
 | `adopt_declared {folder, at?, id, agent, hash}` | Binds declared agent `id` to `agent`, a running agent's handle, conversation key, or process key: of the declared provider, its conversation named, in the folder's sandbox or, for a host folder, in the folder, and no other declared agent. With `at`, one that worker runs. Allowed before trust, so trusting starts none beside it; `hash` as trusting takes it. A binding with another conversation keeps that one as superseded. `{folder, id, conversation_key}`. Same callers. |
 
-A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
-`delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
-through `send_message`, `send_image`, and `deliver_first` from anyone but the owner and supervised plugins; the owner's
-`close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
-One stopped while idle (`idle_stopped`) is the exception to `resume_agent`: anyone may
-resume it, unless it is also paused or failed.
+A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`, and a
+manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and restart one, as
+any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
+does, and after a quit its project file resumes it. Only the worker that runs the file
+keeps the pause: one closed from elsewhere, placed there by the file, is resumed.
 
 ## Workflows
 
@@ -2612,9 +2610,8 @@ it; one not linked, or every one while this worker's link is down, is refused
 
 A call by such a handle, or by a wrapped `conversation_key`, goes through the
 coordinator to that worker, which runs it as its owner's call; the worker it came from
-checked its caller's rights first. The same rule holds on each worker: `close_agent`,
-`resume_agent`, and quit commands, asked by anyone but the owner, are refused for a declared agent,
-and `restart_agent` is only the owner's and the worker's. `create_agent {place: "WORKER"}` (or
+checked its caller's rights first. The same rule holds on each worker: an agent may close, quit,
+resume, and restart any agent on it, declared ones too. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
 owner's only. Every call about one agent is routed so: `send_message`, `send_image`,
 `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`, `restart_agent`,
@@ -2674,7 +2671,7 @@ call: on this worker, for this agent, do this. It names one of:
 
 The coordinator sends it to that worker as a `fleet_call` too, in that worker's own keys and
 naming no worker, which runs it as its owner's: the asking worker checked its caller. One whose `params` hold
-`for_agent: true` is made for someone else, and runs with no more than an agent there may;
+`for_agent: true` is made for an agent in the owner's place, and runs with no more than an agent there may;
 a worker that does not know it refuses the call, `worker_unsupported` here. `origin`
 says who speaks, for `send_message`, `send_image`, `create_agent`, and `deliver_first`, as the
 asking worker decided it; without one the words are `unconfirmed`. The worker that runs the call

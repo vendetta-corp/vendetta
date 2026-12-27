@@ -109,7 +109,7 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
         };
         let args = naming(method, names, &wrapped);
         let before = remote.heard.lock().unwrap().len();
-        if matches!(asker, Asker::Owner | Asker::OwnerOrWorker) {
+        if asker != Asker::Anyone {
             let refused =
                 a.0.as_agent(&caller, method, args.clone())
                     .expect_err(method);
@@ -194,7 +194,9 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
 #[test]
 fn a_worker_that_does_not_know_who_asks_needs_the_update() {
     let coordinator = Coordinator::start("");
-    let a = Worker::start("a", "");
+    let may = json!({"agents_may": ["trust_project"]});
+    let a = Worker::start("a", "[owner]\nagents_may = [\"trust_project\"]\n");
+    a.owner("owner_agents_confirm", may);
     a.join(&coordinator, "a");
     let other = StandIn::join(&coordinator, "other");
     let remote = Remote::new(7);
@@ -220,14 +222,15 @@ fn a_worker_that_does_not_know_who_asks_needs_the_update() {
                 .then_some(())
         },
     );
+    let trust = json!({"at": "other", "folder": "/p", "trusted": true, "hash": "h"});
     let refused =
-        a.0.as_agent(&caller, "resume_agent", json!({"id": wrapped}))
+        a.0.as_agent(&caller, "trust_project", trust.clone())
             .unwrap_err();
     assert_eq!(
         format!("{refused:#}"),
         "worker_unsupported: that computer needs the update"
     );
-    a.owner("resume_agent", json!({"id": wrapped}));
+    a.owner("trust_project", trust);
 }
 
 /// Of another worker's jobs an agent reads those a launch starts there, which
