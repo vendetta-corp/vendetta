@@ -409,7 +409,10 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   await postPage(`<!doctype html><html><head><title>Link test</title></head><body>
 <a id="blank" href="https://example.com/a" target="_blank" rel="noopener">New tab</a>
 <a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a> <a id="percent" href="#100%">Percent</a>
+<svg width="80" height="20"><a id="drawn" href="https://example.com/d" target="_blank"><text y="15">Drawn</text></a></svg>
 <p id="x">here</p></body></html>`, "t4", "2026-10-31-link-test.html");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   const card = page.locator(".page-card", { hasText: "Link test" });
   const frame = card.frameLocator("iframe");
   // The card shows at the page's own height, never at the placeholder's first; a
@@ -418,13 +421,14 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   await expect(card.locator(".page-frame__loading")).toHaveCount(0);
   const shown = await card.locator("iframe").evaluate((f) => [(window as unknown as { firstShown: (f: Element) => number }).firstShown(f), f.getBoundingClientRect().height]);
   expect(shown[0]).toBe(shown[1]);
-  for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"]]) {
+  for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"], ["drawn", "/d"]]) {
     const opened = context.waitForEvent("page");
     await frame.locator(`#${id}`).click();
     const tab = await opened;
     await expect(tab).toHaveURL(`https://example.com${path}`);
     await tab.close();
   }
+  expect(errors).toEqual([]);
   // A link that isn't to the web opens nothing, and none moves the page.
   await expect(frame.locator("#x")).toHaveText("here");
   await frame.locator("#local").click();
