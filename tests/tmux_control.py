@@ -198,7 +198,9 @@ class Worker(owned_worker.Control):
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     # A stop waits this long for an exit it signalled (5 s for the owner).
-    env = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_CLOSE_EXIT_MS': str(int(CLOSE_EXIT * 1000))}
+    env = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_CLOSE_EXIT_MS': str(int(CLOSE_EXIT * 1000)),
+           # How long a start for a saved message has, before the next try.
+           'VENDETTA_TEST_INBOX_STARTED_MS': '1000'}
     for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE'):
         env.pop(key, None)
     master, slave = pty.openpty()
@@ -400,7 +402,7 @@ while True:
                 if result:
                     return result
                 time.sleep(.03)
-            raise AssertionError(message)
+            raise AssertionError(message() if callable(message) else message)
 
         def launches():
             if not launch_log.exists():
@@ -1499,6 +1501,8 @@ while True:
             restarted_public = rpc.call('list_agents')['agents']
             assert restarted_public == [], 'Reused native IDs resurrected stale handles'
             for previous in managed_before.values():
+                if previous['provider'] == 'claude':
+                    continue  # below
                 stale = rpc.call('send_message', {'id': previous['id'], 'text': 'stale'})
                 assert stale['rejected'] and not stale['submitted'], stale
             rpc.call('create_agent', {
@@ -1506,6 +1510,22 @@ while True:
                 'tmux_session': old_session['id'],
             }, error=True)
             assert tmux('list-windows', '-a', '-F', '#{session_name}:#{window_index}') == 'replacement-server:0'
+            # The worker saves a message to a Claude that ended and tries to start it. These wrote no
+            # conversation to go on with: each message ends as not sent, and says why.
+            saved = [{'id': previous['id'], 'text': 'saved', 'request': f'saved-{pid}'}
+                     for pid, previous in managed_before.items() if previous['provider'] == 'claude']
+            sent = [rpc.call('send_message', message) for message in saved]
+            assert sent and all(one['submitted'] and one['delivery'] == 'waiting' for one in sent), sent
+
+            def fates():
+                return rpc.call('prompts', {'prompts': [message['request'] for message in saved]})['prompts']
+            wait_for(lambda: [one['delivery'] for one in fates()] == ['dropped'] * len(saved),
+                     lambda: f'messages without an end: {fates()}', timeout=60)
+            # Asked again under its request, each says why.
+            for message in saved:
+                told = rpc.call('send_message', message)
+                assert told['rejected'] and not told['submitted'] and told['reason'] == 'not_started', told
+            print('PASS a message to a Claude gone with its server is saved, and told as not sent when it cannot start')
             rpc.close()
             rpc = None
             print('PASS removed physical placement field rejects after server restart without creating windows')

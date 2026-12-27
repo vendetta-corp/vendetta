@@ -479,7 +479,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_control.py"
 tier = "nightly"
-paths = ["src/control/methods/agents.rs", "crates/projects/src/projects/colors.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/**", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
+paths = ["src/control/methods/conversation/inbox.rs", "src/control/methods/agents.rs", "crates/projects/src/projects/colors.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/**", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
