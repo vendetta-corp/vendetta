@@ -201,13 +201,12 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         assert_eq!(deleted["topics"], 1, "{deleted}");
         // A's journal holds its chat's deletion, for its router alone.
         let requests = app.call("deletions_list", json!({})).unwrap();
-        let request = requests["requests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|request| request["conversation_key"] == conversation)
-            .unwrap_or_else(|| panic!("{requests}"))
-            .clone();
+        // One alone, though the coordinator asks A for the same meanwhile.
+        let mut of_it = requests["requests"].as_array().unwrap().clone();
+        of_it.retain(|request| request["conversation_key"] == conversation);
+        let [request] = &of_it[..] else {
+            panic!("{requests}")
+        };
         assert_eq!(request["topics"].as_array().unwrap().len(), 1, "{request}");
         let topic = &request["topics"][0];
         assert_eq!(topic["service"], "coordinator-app", "{request}");
