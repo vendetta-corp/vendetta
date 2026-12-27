@@ -66,6 +66,7 @@ struct TopicListView: View {
                 ConnectionBanner()
                 HomeHeader(
                     grouping: $grouping, selecting: $selecting, compose: { newAgent = .init() })
+                ComputerLine()
             }
             .background(Quiet.paper)
         }

@@ -87,17 +87,6 @@ pub fn parse(url: &str) -> Option<Reference> {
     })
 }
 
-/// The web client's deep link for a reference: `<web base>/?conversation=HASH`
-/// with `&reply=ANCHOR` for a reply, `<web base>` from the app's `public_url`
-/// as for pages.
-pub fn web_link(public_url: &str, reference: &Reference) -> Option<String> {
-    let base = crate::web_base(public_url)?;
-    Some(match &reference.anchor {
-        Some(anchor) => format!("{base}?conversation={}&reply={anchor}", reference.hash),
-        None => format!("{base}?conversation={}", reference.hash),
-    })
-}
-
 fn hex(digest: &[u8], digits: usize) -> String {
     digest[..digits / 2]
         .iter()
@@ -242,27 +231,5 @@ mod tests {
         ] {
             assert_eq!(parse(&bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn web_links_use_the_pages_base() {
-        let url = "wss://host.ts.net:8743/v1";
-        let chat = parse(&link("0123456789abcdef0123456789abcdef", None)).unwrap();
-        assert_eq!(
-            web_link(url, &chat).as_deref(),
-            Some("https://host.ts.net:8743/?conversation=0123456789abcdef0123456789abcdef")
-        );
-        let reply = Reference {
-            anchor: Some("fedcba9876543210".into()),
-            ..chat
-        };
-        assert_eq!(
-            web_link(url, &reply).as_deref(),
-            Some(
-                "https://host.ts.net:8743/?conversation=0123456789abcdef0123456789abcdef\
-                 &reply=fedcba9876543210"
-            )
-        );
-        assert_eq!(web_link("not a url", &reply), None);
     }
 }

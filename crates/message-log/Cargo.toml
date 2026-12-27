@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 [dependencies]
 rusqlite.workspace = true
 rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
 sha2.workspace = true
 vendetta-safe-fs = { path = "../safe-fs" }
 

@@ -438,7 +438,7 @@ fn forget(gone: &[String], processes: &[String]) {
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
     // Their rows in the message log; the harness's own files stay.
-    crate::agents::message_log::forget(gone);
+    let _ = crate::agents::message_log::forget(gone);
     // Their drawn pictures.
     crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.

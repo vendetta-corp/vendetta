@@ -103,6 +103,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         (ProcessInfo.processInfo.environment["MUX_CUT_SENDS"] ?? "").split(separator: ",").compactMap { Cut(rawValue: String($0)) }
     /// The cuts the next stops and interrupts meet, in turn.
     nonisolated(unsafe) static var cutRequests: [Cut] = []
+    /// It takes `live` frames, and each push token and `live` frame it had, by whether a worker did.
+    nonisolated(unsafe) static var showsLive = false
+    nonisolated(unsafe) static var tokens: [(worker: Bool, frame: JSON)] = []
     /// An older server: it refuses the `agents` actions named here.
     nonisolated(unsafe) static var unsupported: Set<String> = []
     /// Sends a restart lost, `{client_id, id, topic}`, told to the device after

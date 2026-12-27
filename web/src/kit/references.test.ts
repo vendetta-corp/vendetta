@@ -33,5 +33,6 @@ describe("references", () => {
     expect(withoutReferenceLink(`https://h:8743/?conversation=${hash}&reply=${anchor}&page=x#/topic/t1`)).toBe("/?page=x#/topic/t1");
     expect(webLink({ hash, anchor }, "https://h:8743/?page=x#/topic/t1")).toBe(`https://h:8743/?conversation=${hash}&reply=${anchor}`);
     expect(webLink({ hash }, "http://localhost:5180/")).toBe(`http://localhost:5180/?conversation=${hash}`);
+    expect(webLink({ hash, anchor }, "https://web/#/topic/t1", "h:8743")).toBe(`https://web/#/at/h:8743/conversation/${hash}/reply/${anchor}`);
   });
 });
