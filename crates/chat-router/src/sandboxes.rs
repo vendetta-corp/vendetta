@@ -19,6 +19,8 @@ pub(crate) struct SandboxRefused {
     reason: Option<Refusal>,
     /// The conversation it names can't continue: its record or transcript is gone.
     pub(super) gone: bool,
+    /// The place asked did not answer (`vendetta_protocol_rt::unanswered`).
+    pub(super) unanswered: bool,
 }
 
 impl SandboxRefused {
@@ -28,6 +30,7 @@ impl SandboxRefused {
             sentence: sentence.to_owned(),
             reason: None,
             gone: false,
+            unanswered: false,
         }
     }
 
@@ -51,6 +54,7 @@ impl SandboxRefused {
                 .take(300)
                 .collect(),
             gone: false,
+            unanswered: vendetta_protocol_rt::unanswered(error),
         })
     }
 

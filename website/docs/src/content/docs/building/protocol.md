@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -332,9 +332,9 @@ One sent without `request` is saved the same way under an id of the worker's, th
 sent twice, it is two messages. `require_idle: true` saves nothing: the message goes now or is refused.
 While it waits the receipt's `reason`, and `why` in `prompts`, say for what: any reason below that
 passes, or `ended` while the agent isn't running; behind another that waits, the receipt says that
-one's. One that may have reached the agent, when nothing
-can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
-it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
+one's, and behind one not read yet `approval` while the agent waits for one. One that may have
+reached the agent, when nothing can say whether it did, is never given again, and `prompts` no
+longer knows it. A full disk refuses it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
 `files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
 each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
 while the message waits and a day from when it is given, and go with one that is cancelled or
@@ -1458,12 +1458,15 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names.
+socket names. For a chat another worker shares, the app, Telegram, and Discord of the owner's
+other workers call them too, any other plugin being refused `owner_only`: they run on that worker,
+as its person, and that worker's `list_agents`, `list_history`, and `overview` entries there carry
+their `shares`. The worker of a host another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
-| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
-| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `chat_people {conversation_key}` | `{people: [{name, display_name, me?}]}`: the sharer, then each person the project is shared with; `me` on the person who asks, as the worker that keeps the notes knows them. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name, me?}, text, mentions: [{name, display_name, me?}]}]}`, oldest first; `id` increases. |
 | `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
@@ -2661,7 +2664,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
-`secret_decide` for an approval card, also `WORKER/<id>`.
+`secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
+people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. One that changes something, but for

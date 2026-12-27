@@ -81,10 +81,14 @@ impl Telling {
             if client.as_ref().is_none_or(Client::closed) {
                 client = Some(Client::over((hooks.connect)()?, "coordinator-link")?);
             }
-            let answer =
+            let mut answer =
                 (client.as_ref().unwrap()).call_timeout("list_agents", json!({}), LISTING_TIME);
-            if answer.is_err() {
-                client = None;
+            match &mut answer {
+                // Only the owner's workers read this list.
+                Ok(listing) => {
+                    vendetta_people::people::peers::route::mark_shared(listing, &["agents"]);
+                }
+                Err(_) => client = None,
             }
             answer
         };

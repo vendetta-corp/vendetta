@@ -933,7 +933,11 @@ fn what_is_no_markdown_stays_to_the_letter() {
         "^",
     ];
     for text in random_texts(PARTS) {
-        let text = format!("a{}", text.trim_end());
+        let mut text = format!("a{}", text.trim_end());
+        // At the very end it may be a picture still being typed.
+        if text.contains("![") {
+            text.push('.');
+        }
         assert_eq!(said(&text), text);
         assert_eq!(inline(&text), [TextRun::plain(text.as_str())]);
     }
@@ -1151,6 +1155,90 @@ fn a_refused_link_shows_as_written() {
             runs: vec![TextRun::plain(text)],
         };
         assert_eq!(blocks(text), [written], "{text:?}");
+    }
+}
+
+/// A picture an agent's reply is sent with comes as its own message: the reply has its words.
+#[test]
+fn a_local_picture_shows_as_its_description() {
+    for (text, shown) in [
+        ("![The new page](/tmp/x/live.png)", "The new page"),
+        ("![The new page](file:///tmp/x/live.webp)", "The new page"),
+        ("See ![a_b *c*](/tmp/live.JPG \"d\"), ok", "See a_b c, ok"),
+        ("![](/tmp/x/live.png)", "live.png"),
+        ("![ ](file:///tmp/the%20page.jpeg)", "the page.jpeg"),
+        ("![a](</tmp/the page.png>)", "a"),
+        ("![https://a.io](/tmp/a.png)", "https://a.io"),
+    ] {
+        assert_eq!(said(text).trim(), shown, "{text:?}");
+        assert!(
+            paragraph(text)
+                .iter()
+                .all(|run| run.link.is_none() && !run.image),
+            "{text:?}"
+        );
+    }
+    let linked = TextRun {
+        link: Some("https://a.io".into()),
+        ..TextRun::plain("a")
+    };
+    assert_eq!(paragraph("[![a](/b.png)](https://a.io)"), [linked]);
+    // Not sent with the reply, or code.
+    for text in [
+        "![a](/tmp/a.gif)",
+        "![a](/tmp/.png)",
+        "![a](//host/a.png)",
+        "![a](/tmp/a.png#b)",
+        "![a](/tmp/a.png?b)",
+        "![a](local://a.png)",
+        "![a](javascript:/a.png)",
+    ] {
+        assert_eq!(said(text), text);
+    }
+    let code = paragraph("`![a](/tmp/a.png)`");
+    assert_eq!(
+        (code[0].text.as_str(), code[0].code),
+        ("![a](/tmp/a.png)", true)
+    );
+}
+
+#[test]
+fn a_picture_being_typed_shows_no_marks() {
+    for address in [
+        "/tmp/x/live.png",
+        "file:///tmp/live.png",
+        "https://a.io/b.png",
+        "</tmp/a b.png>",
+    ] {
+        let text = format!("Done:\n\n- See ![The new page]({address})");
+        for at in text.find("![").unwrap() + 2..=text.len() {
+            let shown = said(&text[..at]);
+            let words = shown.strip_prefix("Done:See ").unwrap_or_default();
+            assert!(
+                "The new page".starts_with(words),
+                "{:?}: {shown:?}",
+                &text[..at]
+            );
+            assert!(at < text.len() || words == "The new page");
+        }
+    }
+    let unnamed = "![](/tmp/x/live.png)";
+    for at in 2..unnamed.len() {
+        assert_eq!(said(&unnamed[..at]), "", "{:?}", &unnamed[..at]);
+    }
+    for text in [
+        "a vec![1, 2",
+        "a `![b](/c",
+        "```\n![b](/c",
+        "a ![b] c",
+        "a ![b](c.p",
+        "a ![b](javas",
+        "a ![b](/c d",
+        "a ![b",
+    ] {
+        let raw = text.trim_start_matches("```\n");
+        let shown = format!("{:?}", blocks(text));
+        assert_eq!(shown.contains(raw), text != "a ![b", "{text:?}: {shown}");
     }
 }
 

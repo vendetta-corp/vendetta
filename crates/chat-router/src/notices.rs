@@ -41,13 +41,6 @@ pub(super) struct Unseen {
     at: Instant,
 }
 
-impl Unseen {
-    /// A secret request can be of no chat's agent.
-    pub(super) fn is_secret(&self) -> bool {
-        self.ask == Ask::Secret
-    }
-}
-
 /// How long after its first try and `tries` more it is shown again.
 pub(super) fn wait(tries: u32) -> Duration {
     FIRST.saturating_mul(1 << tries.min(16)).min(MOST)

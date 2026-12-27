@@ -268,6 +268,9 @@ impl ControlFailure {
 /// Whether a read of the router's failed for want of an answer
 /// (`vendetta_protocol_rt::unanswered`).
 pub(crate) fn unanswered(error: &anyhow::Error) -> bool {
+    if let Some(refused) = super::sandboxes::refused(error) {
+        return refused.unanswered;
+    }
     match error.downcast_ref::<ControlFailure>() {
         Some(failure) => failure.unanswered,
         None => vendetta_protocol_rt::unanswered(error),

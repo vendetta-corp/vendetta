@@ -43,7 +43,13 @@ def plan(conversation):
     call(1, "hello", {"plugin": "other", "protocol": 1})
     entries = call(2, "list_history", {"conversation_key": conversation})["result"]["entries"]
     entry = next(e for e in entries if e["conversation_key"] == conversation and e["exited"])
-    return call(3, "plan_history_deletion", {"id": entry["id"]})
+    # A worker just started is asked again, as Vendetta's own client does.
+    deadline = time.monotonic() + 30
+    while True:
+        answer = call(3, "plan_history_deletion", {"id": entry["id"]})
+        if not str(answer.get("error")).startswith("worker_starting:") or time.monotonic() > deadline:
+            return answer
+        time.sleep(.05)
 (folder / "ready").write_text(str(os.getpid()))
 while True:
     ask = folder / "ask.json"
