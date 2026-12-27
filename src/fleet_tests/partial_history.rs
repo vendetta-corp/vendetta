@@ -1,5 +1,6 @@
 //! `list_history` of a worker's own keys says when a worker that may hold one
-//! under the same key did not give all it has.
+//! under the same key did not give all it has; and what ran on a worker while its link was down is
+//! in it once the link is back.
 
 use super::*;
 
@@ -48,4 +49,50 @@ fn own_keys_no_worker_lists_are_incomplete_while_one_may_hold_them() {
         answering(|| Ok(json!({"entries": [], "incomplete": true}))),
     );
     says("with one that could not read all it has", true);
+}
+
+/// An app opens the chat of a conversation it never saw running by this entry
+/// (`crates/chat-router/src/missed.rs`): nobody asked its worker for anything meanwhile.
+#[test]
+fn a_conversation_that_ran_while_its_workers_link_was_down_is_listed_as_seen_there() {
+    timers(&[("COORDINATOR_POLL", "200")]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    // B dials through the relay the test cuts; A past it.
+    let id = b.join(&coordinator, "b");
+    a.0.enroll(
+        &coordinator.direct,
+        &coordinator.invite("a"),
+        Some("a"),
+        &[],
+    )
+    .unwrap();
+    a.0.linked_to(&coordinator.world, "a");
+    coordinator.cut();
+    let agent = b.0.start_agent(&b.0.dir, "meanwhile");
+    b.0.reply(&agent, "Done.");
+    b.0.status(&agent, json!({"state": "idle"}));
+    let own = vendetta_protocol::conversation_key("", "fixture", 0, "", "meanwhile");
+    wait(
+        || "b's worker lists it".into(),
+        || {
+            let created = b.0.run(vendetta_agents::agents::created::current);
+            created.contains_key(&own).then_some(())
+        },
+    );
+    agent.kill();
+    coordinator.restore();
+    b.0.linked_to(&coordinator.world, "b");
+    let key = vendetta_protocol::worker_key(&id, &own).unwrap();
+    let entry = wait(
+        || format!("{} has {key}, ended", a.call("list_history", json!({}))),
+        || {
+            let listed = a.call("list_history", json!({}));
+            let mut entries = listed["entries"].as_array()?.iter();
+            let ended = |entry: &&Value| entry["exited"] == true;
+            let entry = entries.find(|entry| entry["conversation_key"] == key.as_str());
+            entry.filter(ended).cloned()
+        },
+    );
+    assert_eq!(entry["observed"], true, "{entry}");
 }

@@ -179,6 +179,11 @@ impl Histories {
         }
     }
 
+    /// The router's first look around is over.
+    pub(super) fn begun(&self) -> bool {
+        self.quiet.is_some()
+    }
+
     /// Whether `key` is being read.
     pub(super) fn reads(&self, key: &str) -> bool {
         let lane = self.lanes.get(&lane_of(key));

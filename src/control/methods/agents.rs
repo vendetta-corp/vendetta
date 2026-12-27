@@ -415,7 +415,8 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
             agents.push(described);
         }
     }
-    for found in std::mem::take(&mut control.unplaced).iter() {
+    let unplaced = std::mem::take(&mut control.unplaced);
+    for found in unplaced.iter() {
         let identity = Control::identity_with(None, &found.agent, pid_info.as_deref());
         if identity.start.is_empty() {
             continue;
@@ -429,6 +430,10 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     }
     mark_master(&mut agents, master, moved);
     place_in_teams(&mut agents);
+    let process_keys = agents
+        .iter()
+        .filter_map(|agent| agent["process_key"].as_str());
+    history::sight(process_keys, &panes, &unplaced);
     mark_created(&mut agents, live_created);
     let working: std::collections::HashSet<String> = agents
         .iter()
@@ -1238,6 +1243,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 checkout: located.checkout,
                 branch: located.branch,
                 exited: entry.exited,
+                observed: history::observed(&entry),
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
@@ -1380,6 +1386,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             checkout: located.checkout,
             branch: located.branch,
             exited: entry.exited,
+            observed: history::observed(&entry),
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             // The title is a name the owner gave the conversation.
