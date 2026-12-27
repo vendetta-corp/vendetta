@@ -7,8 +7,8 @@
 //!   whether the agent is at work. It is asked whenever it is linked by a version
 //!   that keeps a chat started again (`DELETIONS_PROTOCOL`), by one
 //!   whole call under one request ID, which its ledger answers after a restart
-//!   too. The ID changes only when the first ask's end is unknown there, or
-//!   another Delete had the conversation's turn: asked anew, it is deleted, or
+//!   too. The ID changes only when the first ask's end is unknown there, another
+//!   Delete had the conversation's turn, or it changed meanwhile: asked anew, it is deleted, or
 //!   known to have been.
 //! - One is `sent` before it is sent, and can be taken back until then. It goes
 //!   back to `waits` only when nothing can have reached the worker, now or before.
@@ -43,7 +43,7 @@ use vendetta_protocol::{
         coordinator::{DELETIONS_PROTOCOL, FleetCall, WORKER_REMOVED},
         deletions::{
             DELETE_GOES_ON, DeletedConversation, DeletionAsked, DeletionTakenBack,
-            TakeBackDeletion, WaitingDeletion, WaitingState,
+            STOPPED_NOT_DELETED, TakeBackDeletion, WaitingDeletion, WaitingState,
         },
         teams::{AgentDeleted, DeleteAgent},
     },
@@ -139,7 +139,7 @@ enum Answer {
     Unknown,
     Refused(String),
     /// It began, and a restart left it unknown whether it ended; or another
-    /// Delete of it went on there.
+    /// Delete of it went on there; or it changed there meanwhile.
     Uncertain,
     /// It did not answer; whether it may be deleting it.
     None {
@@ -596,6 +596,8 @@ fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
         .and_then(|answer| Ok(serde_json::from_value::<AgentDeleted>(answer)?));
     match answer {
         Ok(answer) if answer.deleted => Answer::Deleted,
+        // What the owner would do: asked anew, one used or started again since is kept still.
+        Ok(answer) if answer.reason.as_deref() == Some(STOPPED_NOT_DELETED) => Answer::Uncertain,
         Ok(answer) => Answer::Refused(match answer.reason {
             Some(reason) => reason.chars().take(REASON).collect(),
             None => "It was refused".into(),
