@@ -195,7 +195,7 @@ export function Composer({
     if (replyTo || progressReply) field.current?.focus();
   }, [replyTo, progressReply]);
   /** What a send replies to: the message, else the Progress item. */
-  const reply: ReplyTarget | undefined = replyTo?.id ?? progressReply;
+  const reply: ReplyTarget | undefined = replyTo?.row ?? replyTo?.id ?? progressReply;
   const clearReply = useCallback(() => {
     setReplyTo(undefined);
     store.replyToProgressItem(undefined);

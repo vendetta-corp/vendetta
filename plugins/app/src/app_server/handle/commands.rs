@@ -242,6 +242,7 @@ pub(super) fn command_request(
                 return Err(error);
             }
         };
+        let shows_waiting = args["waits"] == true;
         spawn_request_as(
             shared,
             connection,
@@ -249,7 +250,7 @@ pub(super) fn command_request(
             kind,
             request,
             action,
-            move |worker| delete_agent(worker, &conversation),
+            move |worker| delete_agent(worker, &conversation, shows_waiting),
         )?;
         return Ok(None);
     }

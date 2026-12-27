@@ -22,6 +22,7 @@ export {
   withLists,
 } from "./chatState/engine";
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
+export { drawLogged, drawnAt, drawnMedia, drawnSizes, drawnSpan, drawsMessages } from "./chatState/logged";
 export {
   addOutgoing,
   asideSending,
@@ -41,6 +42,7 @@ export {
   wentTo,
 } from "./chatState/messages";
 export {
+  type ReadMark,
   hasOlder,
   loadOlder,
   loadingOlder,

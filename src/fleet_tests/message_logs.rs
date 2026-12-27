@@ -190,6 +190,7 @@ pub(super) fn gone(what: &str, holds: impl Fn() -> bool) {
 
 #[test]
 fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
+    timers(&[("MESSAGE_LOG_CONSTANT", "1000")]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "");
@@ -202,6 +203,14 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     );
     let id = a.join(&coordinator, "a");
     copies.same(&a, &id, &["before-any-coordinator"]);
+    wait(
+        || "the copy was compared with the log".into(),
+        || {
+            let found = std::fs::read(log.join("check.json")).ok()?;
+            let found: Value = serde_json::from_slice(&found).ok()?;
+            (found["copied"]["rev"].as_i64()? > 0).then_some(())
+        },
+    );
     a.0.reply(&one, "while-linked");
     copies.same(&a, &id, &["before-any-coordinator", "while-linked"]);
 

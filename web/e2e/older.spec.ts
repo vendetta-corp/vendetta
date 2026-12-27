@@ -49,3 +49,36 @@ test("scrolling up to a long chat's top loads its older messages a page at a tim
   expect(ids).toHaveLength(120);
   expect(new Set(ids).size).toBe(120);
 });
+
+test("a live chat drawn from the message log holds what shows as its earlier rows come", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/log/fail?worker=w-desk&older=1&on=1`);
+  await fetch(`${MOCK}/log/live?topic=t1&chat=c-long`);
+  await page.goto("/#/topic/t1");
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(chat.getByText("Migration step 120", { exact: true })).toBeVisible();
+  const scroller = chat.locator(".chat__scroll");
+  await scroller.hover();
+  await expect(async () => {
+    const top = await scroller.evaluate((el) => el.scrollTop);
+    if (top > 0) await page.mouse.wheel(0, -top);
+    expect(top).toBe(0);
+  }).toPass();
+  const again = chat.getByRole("button", { name: /Earlier messages couldn't be read/ });
+  await expect(again).toBeVisible();
+  await expect(page.locator(".toast")).toHaveCount(0);
+  const anchor = chat.getByText("Migration step 74", { exact: true });
+  const at = () => anchor.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await at();
+  await fetch(`${MOCK}/log/fail?worker=w-desk&older=1&on=0`);
+  await again.click();
+  await expect(chat.getByText("Migration step 40", { exact: true })).toBeAttached();
+  await settled(page);
+  expect(Math.abs((await at()) - before), "what showed stays where it was").toBeLessThanOrEqual(1);
+  // The rest as the reader goes up, each once.
+  for (let i = 0; i < 40; i++) await page.mouse.wheel(0, -900);
+  await expect(chat.getByText("Migration step 1", { exact: true })).toBeAttached();
+  const ids = (await laidOut(page)).filter((id) => id.startsWith("c-long."));
+  expect(ids).toHaveLength(120);
+  expect(new Set(ids).size).toBe(120);
+});

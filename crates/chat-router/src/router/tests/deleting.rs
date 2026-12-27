@@ -667,6 +667,15 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
         (Some(Ok(json!({"deleted": false}))), None, false),
         (Some(Ok(json!({}))), None, false),
         (Some(Err("worker_uncertain: b's link ended")), None, false),
+        // It went off once the agent had stopped.
+        (
+            Some(Ok(
+                json!({"deleted": false, "reason": "Its computer is off",
+                "deletion": {"asked_ms": 1, "state": "waits", "computer": "beta"}}),
+            )),
+            Some("Will be deleted when beta is back. Until then /undelete takes it back.".into()),
+            false,
+        ),
     ];
     for (reply, told, chat_goes) in cases {
         let what = format!("{reply:?}");

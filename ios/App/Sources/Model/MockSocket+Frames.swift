@@ -493,7 +493,7 @@ extension MockSocket {
                 let off = topic.flatMap { id in
                     MockFleet.on && !MockFleet.vmLinked && MockFleet.worker(of: ["id": .string(id)])["name"] == "vm" ? id : nil
                 }
-                if let off {
+                if let off, frame["args"]["waits"].bool == true {
                     push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
                           "value": ["conversation_key": .string(key), "waits": true, "computer": "vm"]])
                     setDeletion(off, ["state": "waits", "computer": "vm"])

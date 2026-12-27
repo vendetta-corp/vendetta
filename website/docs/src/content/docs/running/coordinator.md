@@ -752,6 +752,8 @@ computer or the coordinator has less than 20 GB of disk left, or a tenth of a sm
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
 Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
+About once an hour each computer checks that its chats are whole in its log, in the copy here and in its app.
+What stays missing for over 30 minutes is one alert, and its worker's log names the chats.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

@@ -304,7 +304,7 @@ fn send_prompt(
             text,
             require_idle: false,
             origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
-            request: None,
+            ..Default::default()
         },
     )
     .map_err(|error| uncertain(error, result.clone()))?;

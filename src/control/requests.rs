@@ -162,7 +162,9 @@ pub(crate) fn begin(
     Ok(Some(begun))
 }
 
-use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms, rpc::coordinator::STILL_RUNS};
+use vendetta_protocol::{
+    WORKER_STARTING, now_ms_i64 as now_ms, rpc::coordinator::STILL_RUNS, sandbox_not_ready,
+};
 
 /// An error that leaves the outcome unknown: a lost link's, one that says so, or
 /// that of a service call whose caller went, as the service may have begun.
@@ -322,7 +324,7 @@ impl Ticket {
     /// Records how the command ended: a result is kept, as is an uncertain
     /// error; a refusal (`rejected`) or any other error ran nothing, and is
     /// forgotten so the same command may run again. Of a whole call these are
-    /// kept too, but for a worker's that was only starting.
+    /// kept too, but for a worker's that was only starting, or its sandbox not ready.
     pub(crate) fn finish(mut self, result: &Result<Value>) {
         self.finished = true;
         let outcome = match result {
@@ -337,7 +339,9 @@ impl Ticket {
                 )),
             }),
             Err(error) => Some(format!("{error:#}"))
-                .filter(|said| self.whole && !said.starts_with(WORKER_STARTING))
+                .filter(|said| {
+                    self.whole && !said.starts_with(WORKER_STARTING) && !sandbox_not_ready(said)
+                })
                 .map(|said| Outcome::Failed {
                     error: bounded(said),
                 }),
@@ -555,8 +559,10 @@ mod tests {
         assert_eq!(again, "No file private.txt");
         let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
         assert!(!saved.contains("private"), "{saved}");
-        // One that only started ran nothing, and runs when asked again.
-        whole("b").finish(&Err(anyhow!("{WORKER_STARTING}: not yet")));
+        // One that only started, or whose sandbox did, ran nothing, and runs when asked again.
+        for code in [WORKER_STARTING, "sandbox_unreachable", "sandbox_updating"] {
+            whole("b").finish(&Err(anyhow!("{code}: not yet")));
+        }
         run(&ledger, "b");
     }
 

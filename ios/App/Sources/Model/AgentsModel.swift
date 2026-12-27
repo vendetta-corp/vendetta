@@ -960,7 +960,9 @@ extension AppModel {
         var stayed: [StayedChat] = []
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
-            switch await request("agents", "delete", .object(deletion.args), timeout: Self.runTimeout) {
+            // `waits`: this app shows a deletion that waits for its computer.
+            let args = deletion.args.merging(["waits": .bool(true)]) { $1 }
+            switch await request("agents", "delete", .object(args), timeout: Self.runTimeout) {
             case .done(let value) where value["waits"].bool == true:
                 // Its computer is off: the chat stays, and says so itself.
                 let kept = deletion.args["topic"]?.string.flatMap { state.topics[$0]?.kept } ?? false

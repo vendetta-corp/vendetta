@@ -687,7 +687,7 @@ export class AgentsSlice {
     const waiting: { title: string; computer?: string; kept: boolean }[] = [];
     const stayed: { title: string; why: string; uncertain: boolean }[] = [];
     for (const target of targets) {
-      const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, RUN_WAIT);
+      const outcome = await this.call("agents", "delete", { ...(target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }), waits: true }, RUN_WAIT);
       const rest = new Set(this.deleting);
       rest.delete(keyOf(target));
       this.deleting = rest;

@@ -543,3 +543,55 @@ fn files_follow_in_parts() {
     }
     assert!(pair.copy.take(&step).is_err());
 }
+
+#[test]
+fn sums_tell_a_copy_that_lacks_a_row_or_has_an_older_one() {
+    let mut pair = pair();
+    pair.home.put_chat(&named("b", "two")).unwrap();
+    for (n, chat) in ["a", "b", "a"].into_iter().enumerate() {
+        say(&mut pair.home, chat, &format!("MARKED {n}"));
+    }
+    let chats = ["a", "b", "never"].map(String::from);
+    pair.copy(100, 9);
+    let sums = pair.copy.sums(&chats).unwrap();
+    assert_eq!(sums.at, Some(pair.home.position().unwrap()));
+    assert_eq!(sums.chats["a"], pair.home.sum("a").unwrap());
+    assert_eq!(sums.chats["b"], pair.home.sum("b").unwrap());
+    assert_eq!(
+        (sums.chats["a"].rows, &sums.chats["never"]),
+        (2, &Sum::default())
+    );
+    assert!(!format!("{sums:?}").contains("MARKED"));
+
+    // Only what changed after it is asked about, and all of another log.
+    assert_eq!(pair.home.changed_after(sums.at.as_ref()).unwrap(), [""; 0]);
+    assert_eq!(pair.home.changed_after(None).unwrap(), ["a", "b"]);
+    say(&mut pair.home, "b", "more");
+    assert_eq!(pair.home.changed_after(sums.at.as_ref()).unwrap(), ["b"]);
+    let elsewhere = Position {
+        epoch: "another".into(),
+        ..sums.at.clone().unwrap()
+    };
+    assert_eq!(
+        pair.home.changed_after(Some(&elsewhere)).unwrap(),
+        ["a", "b"]
+    );
+    pair.copy(100, 9);
+
+    // What went wrong in the copy alone.
+    let db = &pair.copy.log().db;
+    db.execute("DELETE FROM row WHERE chat = 1 AND key = 2", [])
+        .unwrap();
+    db.execute("UPDATE row SET rev = -1 WHERE chat = 2 AND key = 1", [])
+        .unwrap();
+    let sums = pair.copy.sums(&chats).unwrap();
+    let home = |chat: &str| pair.home.sum(chat).unwrap();
+    assert_eq!((sums.chats["a"].rows, home("a").rows), (1, 2));
+    assert_eq!(sums.chats["b"].rows, home("b").rows);
+    assert_ne!(sums.chats["b"].hash, home("b").hash);
+
+    // A chat deleted there is not one that lacks rows.
+    pair.home.delete_conversation("echo", "one").unwrap();
+    pair.copy.delete(&pair.home.gone(0, 9).unwrap()).unwrap();
+    assert!(!pair.copy.sums(&chats).unwrap().chats.contains_key("a"));
+}

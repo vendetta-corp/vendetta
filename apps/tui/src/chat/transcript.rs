@@ -23,7 +23,9 @@ use vendetta_app_wire::{
 use vendetta_kit::approval::{self, GroupPlace};
 use vendetta_kit::log_view::{LogLine, LogLineKind};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
-use vendetta_kit::rows::{self, ChatRows, RowsOptions};
+#[cfg(test)]
+use vendetta_kit::rows::RowsOptions;
+use vendetta_kit::rows::{self, ChatRows};
 use vendetta_kit::transcript::line as run_line;
 use vendetta_kit::{question, row_look, team, words};
 
@@ -151,6 +153,7 @@ pub(crate) fn tool_part_key(id: &str) -> Option<&str> {
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
+#[cfg(test)]
 pub(crate) fn transcript(
     messages: &[Message],
     view: &TranscriptView,
@@ -241,6 +244,10 @@ pub(crate) fn drawn(
             .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
         {
             out.lines.push(Line::styled("■ Interrupted", dim()));
+        }
+        if (row.messages.iter()).any(|&at| rows.shown[at].unlogged) {
+            out.lines
+                .push(Line::styled("Not in the message log", dim()));
         }
         if !row_spanned {
             out.spans.push((row.id.clone(), start..out.lines.len()));

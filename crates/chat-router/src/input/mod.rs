@@ -47,8 +47,8 @@ pub(super) struct InFlightSend {
     pub(super) cut: Vec<(&'static str, Option<u32>, u32)>,
     pub(super) receiver: Option<std::sync::mpsc::Receiver<Sent>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
-    /// Its text, where the worker saves it under a request: sent again until that answers.
-    pub(super) again: Option<String>,
+    /// What it sends, where the worker saves it under a request: sent again until that answers.
+    pub(super) again: Option<crate::backend::Prompt>,
     /// How often the worker answered that it has no such message.
     pub(super) missed: u8,
     /// Why it waits, while its worker can't say how it stands.

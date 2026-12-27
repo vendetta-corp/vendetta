@@ -303,6 +303,10 @@ pub fn open_with(
             "take_back_deletion" => {
                 let sent = |one: &Value| one["state"] == "sent";
                 let its = |one: &Value| one["conversation_key"] == args["agent"];
+                if !harness.waiting_deletions.iter().any(its) {
+                    let why = "No deletion of it waits any more";
+                    return Ok(json!({"taken_back": false, "reason": why}));
+                }
                 harness
                     .waiting_deletions
                     .retain(|one| !its(one) || sent(one));

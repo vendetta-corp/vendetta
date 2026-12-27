@@ -298,6 +298,7 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
     assert!(matches!(view.dialog, Some(Dialog::Delete { .. })));
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.outbox[1]["action"], "delete");
+    assert_eq!(view.model.outbox[1]["args"]["waits"], true);
 }
 
 #[test]

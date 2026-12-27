@@ -2,7 +2,8 @@
 // reached, with changes, pages and a stored picture. `/log/…` moves it as a test asks.
 import type { J } from "./base";
 import { now, sockets } from "./base";
-import { out } from "./engine";
+import { emit, out } from "./engine";
+import { add, derive, messages, topics } from "./world";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -22,6 +23,8 @@ interface Computer {
   behind?: boolean;
   /** Its log can't be read. */
   failed?: boolean;
+  /** Only its older rows can't. */
+  olderFailed?: boolean;
   chats: Map<string, J>;
   rows: J[];
   gone: { rev: number; chat: string }[];
@@ -30,6 +33,8 @@ interface Computer {
 let computers: Computer[] = [];
 /** Connections that asked since they were last told. */
 const asked = new Set<unknown>();
+/** What the list says of each app chat drawn from the log (`/log/live`), whole. */
+const lines = new Map<string, J>();
 
 function chat(computer: Computer, id: string, fields: J) {
   computer.chats.set(id, { id, harness: "claude", created: now - 90 * day, n: 0, ts: 0, read_n: 0, ...fields, rev: ++computer.rev });
@@ -47,6 +52,7 @@ function row(computer: Computer, id: string, kind: string, ts: number, fields: J
 
 export function resetLog() {
   asked.clear();
+  lines.clear();
   const desk: Computer = { worker: DESK, name: "desk", epoch: "desk-1", rev: 0, chats: new Map(), rows: [], gone: [] };
   const attic: Computer = { worker: ATTIC, name: "attic", epoch: "attic-1", rev: 0, as_of: now - 3 * 60 * minute, chats: new Map(), rows: [], gone: [] };
   computers = [desk, attic];
@@ -81,6 +87,7 @@ export function handleLog(ws: unknown, frame: J) {
       return answer({ chats: [...computer.chats.values()].sort((a, b) => b.ts - a.ts).map(wireChat) });
     case "page": {
       if (!computer.chats.has(args.chat)) return refuse("No such chat");
+      if (computer.olderFailed && args.before !== undefined) return refuse("The log can't be read");
       const rows = computer.rows.filter((r) => r.chat === args.chat && (args.before === undefined || (r.n !== undefined && r.n < args.before)));
       const from = Math.max(0, rows.length - Math.min(args.limit ?? PAGE, PAGE));
       return answer({ rows: rows.slice(from), more: from > 0, at: place(computer) });
@@ -106,6 +113,22 @@ export function handleLog(ws: unknown, frame: J) {
   }
 }
 
+/** Every chat's line, for a snapshot. */
+export const chatLines = () => [...lines.values()];
+
+function line(topic: string, fields: J = {}): J {
+  const { chat: id } = topics[topic].log;
+  const held = computers.flatMap((c) => [...c.chats.values()]).find((c) => c.id === id)!;
+  const made: J = { topic, active_ms: held.ts, unread: 0, read_n: 0, preview: "", ...lines.get(topic), newest_n: held.n, log_chat: id, ...fields };
+  lines.set(topic, made);
+  return made;
+}
+
+/** `read` of a chat drawn from the log: both marks move. */
+export function readLine(read: J) {
+  if (read.topic && lines.has(read.topic) && read.log_chat === topics[read.topic]?.log?.chat) emit({ type: "chat_line", ...line(read.topic, { read_n: read.n, unread: 0 }) });
+}
+
 /** Tells each connection that asked, once until it asks again. */
 function tell(worker: string) {
   for (const ws of sockets) if (asked.delete(ws)) out(ws, JSON.stringify({ type: "log", worker }));
@@ -114,11 +137,36 @@ function tell(worker: string) {
 /**
  * `/log/say?chat=&text=&times=&anew=` a reply is written, or so many, with `anew` in a log read anew; `/log/calls?chat=&n=` rows are tool calls instead, by their places;
  * `/log/delete?chat=&anew=` a chat goes, with `anew` in a log read anew, which tells of none; `/log/behind?worker=&on=` a server
- * without the newest; `/log/fail?worker=&on=` a log that can't be read; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
+ * without the newest; `/log/live?topic=&chat=` the app's chat is drawn from this one, without `chat` from its messages; `/log/row?chat=&row=` a row is
+ * written, or with its `key` changed, `{kind, text, from, source, line, waits, …}`; `/log/message?message=` a live message, or with its `id` an edit;
+ * `/log/line?topic=&unread=&preview=` what the list says of it; `/log/fail?worker=&on=&older=` a log, or its older rows, that can't be read; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
  */
 export function logRoute(url: URL): Response | undefined {
   if (!url.pathname.startsWith("/log/")) return undefined;
   const of = url.searchParams.get("chat") ?? "";
+  const topic = url.searchParams.get("topic") ?? "";
+  if (url.pathname === "/log/message") {
+    const { id, ...fields } = JSON.parse(url.searchParams.get("message")!) as J;
+    const held = messages.findIndex((m) => m.id === id);
+    if (held < 0) {
+      const message = add({ from: "agent", ts: Date.now(), ...fields, ...(id ? { id } : {}) });
+      emit({ type: "message", message });
+      return new Response(String(message.id));
+    }
+    messages[held] = derive({ ...messages[held], ...fields });
+    emit({ type: "edit", message: messages[held] });
+    return new Response(String(id));
+  }
+  if (url.pathname === "/log/line") {
+    emit({ type: "chat_line", ...line(topic, { unread: Number(url.searchParams.get("unread") ?? 0), ...(url.searchParams.has("preview") ? { preview: url.searchParams.get("preview") } : {}) }) });
+    return new Response("ok");
+  }
+  if (url.pathname === "/log/live" && !of) {
+    delete topics[topic].log;
+    lines.delete(topic);
+    emit({ type: "topic", topic: topics[topic] });
+    return new Response("ok");
+  }
   const computer = computers.find((c) => c.worker === url.searchParams.get("worker") || c.chats.has(of));
   if (!computer) return new Response("no such computer or chat", { status: 404 });
   switch (url.pathname) {
@@ -126,6 +174,24 @@ export function logRoute(url: URL): Response | undefined {
       for (let n = Number(url.searchParams.get("times") ?? 1); n > 0; n--) row(computer, of, "reply", Date.now(), { text: url.searchParams.get("text") ?? "" });
       if (url.searchParams.has("anew")) computer.epoch += "+";
       break;
+    case "/log/live":
+      topics[topic].log = { worker: computer.worker, chat: of };
+      // What was sent before a server names rows comes as history.
+      for (const m of messages) if (m.topic === topic) m.history = true;
+      emit({ type: "topic", topic: topics[topic] });
+      emit({ type: "chat_line", ...line(topic) });
+      return new Response("ok");
+    case "/log/row": {
+      const { key, waits, ...fields } = JSON.parse(url.searchParams.get("row")!) as J;
+      const held = computer.rows.find((r) => r.chat === of && r.key === key);
+      if (held) Object.assign(held, fields, { rev: ++computer.rev, n: held.n ?? held.key });
+      else {
+        const { kind, ...rest } = fields;
+        const made = row(computer, of, kind, Date.now(), rest);
+        if (waits) delete made.n;
+      }
+      break;
+    }
     case "/log/delete":
       computer.chats.delete(of);
       computer.rows = computer.rows.filter((r) => r.chat !== of);
@@ -142,7 +208,8 @@ export function logRoute(url: URL): Response | undefined {
       computer.behind = url.searchParams.get("on") === "1";
       break;
     case "/log/fail":
-      computer.failed = url.searchParams.get("on") === "1";
+      if (url.searchParams.has("older")) computer.olderFailed = url.searchParams.get("on") === "1";
+      else computer.failed = url.searchParams.get("on") === "1";
       break;
     case "/log/reach":
       computer.as_of = Number(url.searchParams.get("as_of")) || undefined;

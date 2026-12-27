@@ -246,6 +246,9 @@ pub struct Topic {
     /// Its agent's change totals and pull request, where the worker knows them.
     #[serde(default)]
     pub git: Option<wire::TopicGit>,
+    /// The message log keeps it: it is drawn from there (`live_log`).
+    #[serde(default)]
+    pub log: Option<wire::ChatInLog>,
 }
 
 impl Topic {
@@ -324,6 +327,7 @@ impl Topic {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: topic.git,
+            log: topic.log,
         }
     }
 }
@@ -502,6 +506,24 @@ pub struct Message {
     pub entry: Option<Box<Message>>,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
+    /// The message log's rows it becomes, one for each of `responses` or one for all of it
+    /// (`live_log`), and when each was said, by its chat's own computer; 0 where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said_ms: Vec<i64>,
+    /// The chat in the log that `sources` and `call` are of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
+    /// The key of the tool call a card is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// The log's row it is drawn from, `CHAT.KEY`: what a reply to it names, whatever its `id`.
+    #[serde(skip)]
+    pub row: Option<String>,
+    /// It was said, but has no row and gets none.
+    #[serde(skip)]
+    pub unlogged: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -661,6 +683,12 @@ impl Message {
             copies: Copies::default(),
             entry: None,
             step: false,
+            sources: message.sources,
+            said_ms: message.said,
+            log_chat: message.log_chat,
+            call: message.call,
+            row: None,
+            unlogged: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,
@@ -790,7 +818,13 @@ impl Message {
         self.format == Format::Progress && self.text.is_empty()
     }
 
-    fn thought(&self, index: usize) -> bool {
+    /// A status that has no responses either.
+    pub fn is_bare_status(&self) -> bool {
+        self.is_status() && self.responses.as_ref().is_none_or(Vec::is_empty)
+    }
+
+    /// Whether a response is the agent's thinking.
+    pub fn is_thought(&self, index: usize) -> bool {
         self.thinking
             .as_ref()
             .is_some_and(|list| list.contains(&(index as u32)))
@@ -802,7 +836,7 @@ impl Message {
             .iter()
             .flatten()
             .enumerate()
-            .filter(|(index, _)| !self.thought(*index))
+            .filter(|(index, _)| !self.is_thought(*index))
             .map(|(_, text)| text.as_str())
             .collect()
     }
@@ -1082,21 +1116,35 @@ impl Message {
             response.format = Format::Markdown;
             response.responses = None;
             response.thinking = None;
-            response.is_thinking = self.thought(index);
+            response.is_thinking = self.is_thought(index);
             response.buttons = Vec::new();
             response.step = true;
             // An interrupted turn is marked once, after its last response.
             response.interrupted = index == responses.len() - 1 && self.interrupted;
             shown.push(response);
         }
-        let mut status = self.clone();
-        status.text = String::new();
-        status.responses = None;
-        status.edits = Vec::new();
-        status.tool_keys = Vec::new();
-        status.interrupted = false;
-        shown.push(status);
+        shown.push(self.without_responses());
         shown
+    }
+
+    fn without_responses(&self) -> Message {
+        Message {
+            text: String::new(),
+            responses: None,
+            edits: Vec::new(),
+            tool_keys: Vec::new(),
+            interrupted: false,
+            ..self.clone()
+        }
+    }
+
+    /// The last of `displayed`, if that is a status.
+    pub fn status(&self) -> Option<Message> {
+        let has_responses = self.responses.as_ref().is_some_and(|all| !all.is_empty());
+        match has_responses {
+            true => Some(self.without_responses()),
+            false => self.is_status().then(|| self.clone()),
+        }
     }
 }
 

@@ -74,6 +74,7 @@ fn a_host_lists_its_provisioners_state_and_its_workers_link() {
     };
     let info = HostInfo {
         status: Status::Running,
+        reason: None,
         cpus: 2,
         memory: 2 << 30,
         disk: 20 << 30,

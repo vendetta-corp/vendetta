@@ -1023,12 +1023,20 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
     ] {
         write(
             &mut socket,
-            json!({"type":"agents","request":format!("{action} {key}"),"action":action,"args":{"conversation_key":key}}),
+            json!({"type":"agents","request":format!("{action} {key}"),"action":action,"args":{"conversation_key":key,"waits":true}}),
         );
         let reply = next_of(&mut socket, "agents_result");
         assert_eq!(reply["ok"], ok, "{reply}");
         assert_eq!(reply[if ok { "value" } else { "message" }], said, "{reply}");
     }
+    // An app that does not say that it shows one hears that nothing was deleted yet.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"o","action":"delete","args":{"conversation_key":"conv-off"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["message"], "Its computer is off.");
     calls.lock().unwrap().truncate(3);
     // Another person's agent, an unbound chat, and nothing named never reach the worker.
     let peer = vendetta_protocol::peer_key(

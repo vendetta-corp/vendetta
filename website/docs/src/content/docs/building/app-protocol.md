@@ -1562,23 +1562,30 @@ than the topic's now is not drawn, but an open card.
   that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
   just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
-  held, is drawn in its place, with Cancel and Send now. A slash command that
+  held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
+  above every piece without a row that came after that. A slash command that
   is saved as a row names it like any message; one that is not names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
   that name it, while they are held: `routine`, `edits`, `edits_link`, `progress_item`, a tool's
   images, and, while a message waits, its files, marks and recordings. "Interrupted" is a row, the notice `interrupted`: with that row held, the
   flag on a live message draws nothing.
+- **A reply's files** come live as messages of their own, with no `sources`, and on the reply's row, which
+  may come again with them under the `rev` it had. Both have the file's key in `same`: the live one
+  goes once a row has it.
 - **What to leave out.** `messages` and events come for such a chat as for any other. Of them its
   `history` messages are never drawn: they have rows. What was sent live by a server that named no
-  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards.
+  rows comes as `history` too. Nothing is drawn before the chat's newest page is read, but open cards;
+  a chat that showed its `messages` as it got its `log` goes on with those until then.
 - **What is further up.** While there are older rows to load, a piece `said` no later than the `ts` of
   the oldest row held is not drawn. `said` has a time for each of `sources`: the row's `ts`, so both
   are by the clock of the chat's own computer. A message's `ts` is by the server's, and is never
   compared with a row's to leave anything out. A `said` of 0 is not known, and leaves nothing out.
 - **A row that never comes**, as of a record the harness dropped. Rows come in the order of the
-  records: a piece or tool line is passed once a row with an `n` is held of one after it. With nothing
-  after it, it is passed once the chat has not been running for a minute by the client's own clock,
-  with its rows read to the newest. Passed, a running turn's text or line goes. A final reply or the
+  records: a piece or tool line is passed once a row with an `n` is held of one after it: of what the
+  agent said, and from a final reply on also of what the owner sent. With nothing
+  after it, it is passed once it has been here, and the chat not running, for a minute by the client's
+  own clock, with its rows read to the newest. The minute starts again with each connection, once its
+  first `changes` are answered, and after the client slept. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
   owner's message stays where it was, marked "Not in the message log". A row that comes after all
   takes its place.
 - **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where
@@ -2102,14 +2109,15 @@ replies `{conversation_key, continues?}`, `continues` as `stop`'s; the entry lea
 follow once their routers run. It is refused, changing nothing, for the Master, a kept
 conversation, a manager whose team still has members, an agent working, asking, or
 awaiting an approval, and another person's agent; show the `message` where Delete was
-chosen. When the chat's computer is off it replies `{conversation_key, waits: true, computer?}`:
-the chat stays, with its `deletion`, until that computer is back. Typing `/delete` in a chat still
+chosen. When the chat's computer is off, an app that sent `waits: true` in the `args`, as it shows
+a chat's `deletion`, gets `{conversation_key, waits: true, computer?}`: the chat stays, with its
+`deletion`, until that computer is back; any other gets that as an error's `message`. Typing `/delete` in a chat still
 asks there; apps never send it. Auto-delete
 removes a conversation the same way, with the same `topic_deleted` event.
 
 `take_back_deletion {topic}` or `{conversation_key}` takes back a deletion that waits for a computer,
 or puts away one that was refused; the chat's `topic` event comes without its `deletion`. It is
-refused once that computer was asked to delete the chat.
+refused once that computer was asked to delete the chat, and when no deletion of it waits any more.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first

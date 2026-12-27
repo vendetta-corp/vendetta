@@ -242,7 +242,7 @@ impl WebChatEngine {
     /// The message a reply's anchor names in a chat (`references::reply`).
     #[wasm_bindgen(js_name = referenceReply)]
     pub fn reference_reply(&self, topic: Option<String>, anchor: &str) -> Option<String> {
-        crate::references::reply(&self.chat.state, topic.as_deref(), anchor)
+        self.chat.reference_reply(topic.as_deref(), anchor)
     }
 }
 

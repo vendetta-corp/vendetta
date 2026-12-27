@@ -117,7 +117,7 @@ impl Control {
         // more.
         let ago = asked.asked_ms_ago;
         let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
-        let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
+        let asked_ms = ago.into_iter().chain(asked.unused_since_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
             deleted: false,

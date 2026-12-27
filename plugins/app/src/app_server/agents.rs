@@ -285,8 +285,13 @@ pub(super) fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
 /// worker's `delete_agent` stops the agent, if live and idle, and deletes its
 /// conversation with every chat and topic, as `/delete` does; its files stay.
 /// A refusal changed nothing and comes back as the error. On a connection of
-/// its own, since waiting for the exit takes a while.
-pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+/// its own, since waiting for the exit takes a while. `shows_waiting`: the app shows a deletion
+/// that waits; one that does not would take any success as deleted.
+pub(super) fn delete_agent(
+    shared: &Shared,
+    conversation: &str,
+    shows_waiting: bool,
+) -> Result<Value> {
     // Another person's agent: only they delete it.
     ensure!(
         !shared_by_another(conversation),
@@ -303,6 +308,9 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
     }
     // Its computer is off: nothing is deleted yet, and the chat says so itself.
     if reply["deletion"].is_object() {
+        if !shows_waiting {
+            bail!("{}.", reply["reason"].as_str().unwrap_or("It waits"));
+        }
         return Ok(json!({"conversation_key": reply["agent"], "waits": true,
             "computer": reply["deletion"]["computer"]}));
     }

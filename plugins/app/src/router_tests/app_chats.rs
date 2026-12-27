@@ -787,3 +787,82 @@ fn a_chat_no_listing_binds_yet_keeps_its_fleet_key() {
     let restarted = crate::app::Hub::open(directory.path().to_path_buf()).unwrap();
     assert_eq!(key(&restarted), bound);
 }
+
+/// What the owner sent and pressed just before their chat changes project group is taken after it,
+/// in the same tick: each arrives, once.
+#[test]
+fn what_was_sent_as_its_chat_changes_group_arrives_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.tick().unwrap();
+    let topic = app_topic(&hub);
+    let (id, group) = (topic["id"].as_str().unwrap(), topic["group"].clone());
+    let send = |text: &str| {
+        hub.submit(crate::app::OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: format!("client-{text}"),
+            device: None,
+            topic: Some(id.into()),
+            text: Some(text.into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap()
+    };
+    let shown = |id: &str| {
+        let mut messages = app_messages(&hub).into_iter();
+        messages.find(|message| message["id"] == id).unwrap()
+    };
+    {
+        let mut harness = harness.lock();
+        harness.input_receipt =
+            Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+        harness.prompts = vec![json!({"prompt":"p1","delivery":"waiting","cancellable":true})];
+    }
+    let waiting = send("waits");
+    router.tick().unwrap();
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(shown(&waiting)["receipt"], "waiting");
+
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let sent = send("goes");
+    hub.press(
+        7,
+        Some(id.into()),
+        &waiting,
+        vendetta_chat_router::CANCEL_WAITING,
+        None,
+        None,
+    )
+    .unwrap();
+    {
+        let agent = &mut harness.lock().agents[0];
+        agent["project_id"] = json!("git:https://git.example.dev/a/api");
+        agent["project_name"] = json!("api");
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert_ne!(app_topic(&hub)["group"], group, "the chat moved");
+    let harness = harness.lock();
+    let texts: Vec<&Value> = harness
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| &args["text"])
+        .collect();
+    assert_eq!(texts, ["waits", "goes"]);
+    let cancels = harness
+        .calls
+        .iter()
+        .filter(|(name, args)| name == "cancel_prompt" && args["prompt"] == "p1");
+    assert_eq!(cancels.count(), 1);
+    drop(harness);
+    assert_eq!(shown(&sent)["outcome"], "accepted");
+    assert_eq!(shown(&waiting)["receipt"], "cancelled");
+}

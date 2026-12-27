@@ -927,6 +927,12 @@ impl Router {
             Conversation::Deleted => Ok(()),
             Conversation::Runs => self.kept_running(index),
             Conversation::Refused(why) => self.not_deleted(index, &why),
+            Conversation::Waits(says) => {
+                self.reread_waiting_deletions();
+                let said =
+                    format!("The agent has stopped. {says}. Until then /undelete takes it back.");
+                self.kept(index, &said)
+            }
             Conversation::Unrecorded => self.delete_bound_topic(index, sequence),
         }
     }
@@ -1050,8 +1056,10 @@ impl Router {
             }
             // Its computer went off meanwhile: nothing is deleted yet.
             Ok(reply) if reply["deletion"].is_object() => {
-                let why = reply["reason"].as_str().unwrap_or("It waits");
-                Ok(Conversation::Refused(why.to_owned()))
+                let waits = serde_json::from_value(reply["deletion"].clone())?;
+                Ok(Conversation::Waits(
+                    crate::app_wire::deletion_from_info(waits).says(),
+                ))
             }
             Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
@@ -1128,6 +1136,8 @@ enum Conversation {
     Runs,
     /// Its worker deleted nothing, and why.
     Refused(String),
+    /// Its computer went off: it waits for that, in the owner's words.
+    Waits(String),
     /// The history has no exit of it, or no plan to delete it: the topic
     /// goes alone.
     Unrecorded,

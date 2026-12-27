@@ -3,8 +3,8 @@
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. The main loop asks to run a shell command, which
-opens Claude's permission dialog. A plugin the owned worker supervises, standing in
-for the app's server, reads the dialog and answers it:
+opens Claude's permission dialog. A program in the owner's terminal, a window of that
+server the test looks at, reads the dialog and answers it:
 
 - Declined, the call is refused, the dialog closes, and the command never runs.
 - Approved, the call ends unrun and the model, told so, makes it again, which runs
@@ -14,7 +14,7 @@ for the app's server, reads the dialog and answers it:
   task, and answered on its own, in any order. An approved subagent makes its call again and
   it runs once; a declined one's never runs; the others stay open meanwhile.
 
-A client the worker does not supervise, as an agent's `vendetta agent`, is refused.
+A client with no terminal of the owner's, as an agent's `vendetta agent`, is refused.
 """
 import json
 import os
@@ -54,14 +54,13 @@ TEAM = {name: {'command': f'touch owned-{name}.txt && echo {name} >> owned-runs.
         for name in ('lead', 'clean', 'review')}
 TASKS = {'clean': 'Owned clean up', 'review': 'Owned review'}
 
-# Stands in for the app's server: a plugin the worker supervises answers the
-# dialog when the test asks, through the same control method.
+# Stands in for the chooser: a program in the owner's terminal answers the dialog when
+# the test asks. A plugin that is none of the owner's apps may not.
 APPROVER = r'''
-import json, os, pathlib, socket, sys, threading, time
+import json, pathlib, socket, sys, time
 directory = pathlib.Path(sys.argv[1])
-threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX)
-control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
+control.connect(sys.argv[2])
 reader = control.makefile("rb")
 sequence = 0
 def call(method, params=None):
@@ -73,7 +72,7 @@ def call(method, params=None):
         frame = json.loads(reader.readline())
         if frame.get("type") == "response" and frame.get("id") == sequence:
             return frame
-call("hello", {"plugin": "approver", "protocol": 1})
+call("hello", {"plugin": "owner", "protocol": 1})
 (directory / "ready").write_text("ready")
 while True:
     request = directory / "request.json"
@@ -141,7 +140,7 @@ def main():
     root = Path(tempfile.mkdtemp(prefix='vt-ca-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
-    rpc = None
+    rpc = owner = None
     try:
         config = root / 'claude-config'
         config.mkdir()
@@ -154,8 +153,7 @@ def main():
         approver.mkdir()
         (root / 'approver.py').write_text(APPROVER)
         worker_config = root / 'config.toml'
-        worker_config.write_text(
-            f'[plugins.approver]\ncommand = ["{sys.executable}", "{root / "approver.py"}", "{approver}"]\n')
+        worker_config.write_text('')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
@@ -178,7 +176,11 @@ def main():
         screen = lambda: tmux('capture-pane', '-p', '-t', 'approval')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
         rpc = tmux_control.Worker(socket, env, config=worker_config)
-        wait(lambda: (approver / 'ready').exists(), 'The supervised approver did not start')
+        # In a window the owner's terminal shows.
+        tmux('new-session', '-d', '-s', 'owner', '-x', '160', '-y', '45', sys.executable, str(root / 'approver.py'),
+             str(approver), str(owned_worker.control_socket(env)))
+        owner = owned_worker.attach(socket, 'owner', env)
+        wait(lambda: (approver / 'ready').exists(), "The owner's terminal did not connect")
 
         def claude():
             return next((agent for agent in rpc.call('list_agents')['agents']
@@ -209,20 +211,19 @@ def main():
         assert read['tool'] == 'Bash' and read['input']['command'] == DECLINE_CALL['command'], read
         # Every argument whole, for the app's approval card, and nothing missing.
         assert read['full'] == DECLINE_CALL and read['whole'] is True, read
-        # Only the owner and plugins the worker supervises answer; a caller
-        # with no terminal is neither.
+        # Only the owner and their own apps answer; a caller with no terminal is neither.
         refused = owned_worker.call_without_terminal(
             env, 'answer_agent_approval', {'approval_id': read['id'], 'allow': True},
             process_key=agent['process_key']).get('error') or ''
         assert 'owner_only' in refused and 'supervises' in refused, refused
-        assert DIALOG in screen(), 'An unsupervised answer touched the dialog'
+        assert DIALOG in screen(), 'An answer that is not the owner\'s touched the dialog'
         response = answered(DECLINE_CALL, False)
         assert response['answer']['result'] == {'id': response['answer']['result']['id'], 'answered': True,
                                                 'allow': False}, response
         wait(lambda: DECLINED_DONE in screen(), lambda: f'The declined turn did not end:\n{screen()}', timeout=60)
         assert DIALOG not in screen()
         assert not (project / 'owned-declined.txt').exists(), 'A declined call ran'
-        print('PASS a declined dialog closes from Vendetta and its call never runs; an unsupervised answer is refused')
+        print('PASS a declined dialog closes from Vendetta and its call never runs; an answer that is not the owner\'s is refused')
 
         agent = wait(lambda: state('idle'), lambda: f'The session did not read idle: {claude()}\n{screen()}')
         assert rpc.call('send_message', {'id': agent['id'], 'text': APPROVE_PROMPT}).get('submitted') is True
@@ -259,6 +260,8 @@ def main():
         assert DIALOG not in screen()
         print("PASS the main loop's and two subagents' dialogs are each answered from Vendetta, in any order")
     finally:
+        if owner is not None:
+            owner.close()
         if rpc is not None:
             rpc.close()
         tmux_end.kill_server(['tmux', '-S', socket])

@@ -487,6 +487,7 @@ export function handleAgents(ws: any, frame: J) {
       // Its computer is off: only that computer knows whether it is kept or at work, so the deletion waits for it.
       const off = offWorker(topic);
       if (topic && off) {
+        if (args.waits !== true) return fail("Its computer is off or can't be reached; it is deleted once that is back.");
         topic.deletion = { state: "waits", computer: off };
         emit({ type: "topic", topic });
         return ok({ conversation_key: entry.conversation_key, waits: true, computer: off });

@@ -1551,6 +1551,12 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         copies: Default::default(),
         entry: None,
         step: false,
+        sources: Vec::new(),
+        said_ms: Vec::new(),
+        log_chat: None,
+        call: None,
+        row: None,
+        unlogged: false,
         page: m.page,
         anchor: m.anchor,
         rev: m.rev,
@@ -1570,6 +1576,10 @@ impl ChatEngine {
                     message.copy_of = held.copy_of.clone();
                     message.copies = held.copies.clone();
                     message.entry = held.entry.clone();
+                    message.sources = held.sources.clone();
+                    message.said_ms = held.said_ms.clone();
+                    message.log_chat = held.log_chat.clone();
+                    message.call = held.call.clone();
                 }
             }
             chat.upsert_all(messages);

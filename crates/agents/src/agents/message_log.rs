@@ -7,9 +7,12 @@
 //! worked. How far a transcript was read is saved with its rows, so a restart goes on from there.
 //! Transcripts are only ever read. What it prints names chats by the log's own ids, never words.
 
+pub mod attached;
 mod check;
+mod constant;
 mod copier;
 mod files;
+mod findings;
 mod given;
 pub mod inbox;
 mod listed;
@@ -33,10 +36,10 @@ use std::{
 };
 use vendetta_harness::{
     Harness,
-    wire::{LogRead, LogRecord, SessionRef},
+    wire::{HistoryRead, LogRead, LogRecord, SessionRef},
 };
 use vendetta_message_log::{
-    Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, Watch,
+    Chat, Content, Entry, Error, Fill, Kind, Log, ReadTo, Room, Source, State, Watch,
 };
 use vendetta_protocol::{conversation_identity, logged_identity, sandbox_identity};
 
@@ -52,6 +55,9 @@ const CHECK: Duration = Duration::from_secs(60);
 const CHECK_WHOLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// After a failure of the log itself, such as a full disk.
 const AGAIN: Duration = Duration::from_secs(60);
+/// After a transcript could not be read, doubled up to the longest.
+const READ_AGAIN: Duration = Duration::from_secs(30);
+const READ_LONGEST: Duration = Duration::from_secs(10 * 60);
 /// The rest after work, in times as long as it took: at most a tenth of one core.
 const REST: u32 = 9;
 const LONGEST_REST: Duration = Duration::from_secs(5);
@@ -283,19 +289,24 @@ fn watch_disk() {
             _ => "Chats are kept there until you delete them.",
         };
         let free = free as f64 / 1e9;
-        let socket = vendetta_protocol_rt::socket_path()?;
-        let client = vendetta_protocol_rt::Client::connect(&socket, "message-log")?;
-        client.call_timeout(
-            "alert",
-            serde_json::json!({"text": format!("{name} has {free:.1} GB of disk left. {what}")}),
-            Duration::from_secs(10),
-        )?;
-        client.close();
+        alert(&format!("{name} has {free:.1} GB of disk left. {what}"))?;
         Ok(watch.told(fill)?)
     });
     if let Err(error) = told {
         eprintln!("Message log: a low disk could not be told: {error:#}");
     }
+}
+
+fn alert(text: &str) -> Result<()> {
+    let socket = vendetta_protocol_rt::socket_path()?;
+    let client = vendetta_protocol_rt::Client::connect(&socket, "message-log")?;
+    client.call_timeout(
+        "alert",
+        serde_json::json!({ "text": text }),
+        Duration::from_secs(10),
+    )?;
+    client.close();
+    Ok(())
 }
 
 /// A failure that lasts is told once.
@@ -358,8 +369,8 @@ struct Keeper {
     /// When those read on are to be compared, and when each last was.
     checks: BTreeMap<Key, Instant>,
     checked: HashMap<Key, Instant>,
-    /// Those told to differ, until they agree again.
-    differing: HashSet<Key>,
+    /// Those whose transcript could not be read: when it is tried again, and the pause before.
+    unread: HashMap<Key, (Instant, Duration)>,
     /// How many records without their words were told of.
     wordless: HashMap<Key, i64>,
     /// Those being read again from their start.
@@ -386,6 +397,7 @@ struct Keeper {
     next_list: Instant,
     next_list_all: Instant,
     next_whole: Instant,
+    next_constant: Instant,
 }
 
 impl Keeper {
@@ -407,7 +419,7 @@ impl Keeper {
             queue: VecDeque::new(),
             checks: BTreeMap::new(),
             checked: HashMap::new(),
-            differing: HashSet::new(),
+            unread: HashMap::new(),
             wordless: HashMap::new(),
             again: HashMap::new(),
             past: HashSet::new(),
@@ -425,6 +437,7 @@ impl Keeper {
             next_list: now,
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
+            next_constant: constant::first(now),
         };
         let chats = keeper.chats.iter();
         listed::opened(chats.map(|(key, chat)| (key.clone(), chat.id.clone())));
@@ -484,12 +497,12 @@ impl Keeper {
             match harness_link::link(&key.0) {
                 Ok(harness) => self.check(harness.get(), &key)?,
                 // Its plugin is not running.
-                Err(_) => {
-                    self.checks.insert(key, now + CHECK);
-                }
+                Err(_) => self.check_later(&key),
             }
         } else if self.reading && self.queue.is_empty() {
             self.read_in()?;
+        } else if now >= self.next_constant {
+            self.next_constant = constant::look(self, now);
         } else if now >= self.next_whole {
             self.next_whole = now + CHECK_WHOLE;
             self.log().check()?;
@@ -729,6 +742,10 @@ impl Keeper {
             if !which(key, target) || self.queue.contains(key) {
                 continue;
             }
+            let again = self.unread.get(key).map(|(at, _)| *at);
+            if again.is_some_and(|at| Instant::now() < at) {
+                continue;
+            }
             let now = target.path.as_deref().and_then(stamp);
             // Without a transcript it is looked for once.
             if self.read.get(key) != Some(&now.unwrap_or_default()) {
@@ -820,15 +837,20 @@ impl Keeper {
                 }
                 self.failed = true;
                 if !vendetta_harness::rpc::unavailable(&error) {
-                    // Not again until it changes.
-                    self.read_to_end(key, before);
-                    if sandboxes && let Some((path, (len, _))) = there {
-                        self.read_copy(key, path, len)?;
+                    if sandboxes {
+                        // Not again until it changes.
+                        self.read_to_end(key, before);
+                        if let Some((path, (len, _))) = there {
+                            self.read_copy(key, path, len)?;
+                        }
+                    } else {
+                        self.not_read(key);
                     }
                 }
                 return Ok(false);
             }
         };
+        self.unread.remove(key);
         let Some(tied) = self.tied(key, &part)? else {
             // The next look reads it again.
             if let Some(again) = again {
@@ -927,6 +949,21 @@ impl Keeper {
         Ok(more)
     }
 
+    /// A transcript could not be read: it is tried again, ever later, and compared meanwhile.
+    fn not_read(&mut self, key: &Key) {
+        let last = self.unread.get(key).map(|(_, last)| *last);
+        let pause = last.map_or(READ_AGAIN, |last| (last * 2).min(READ_LONGEST));
+        let now = Instant::now();
+        self.unread.insert(key.clone(), (now + pause, pause));
+        self.read.remove(key);
+        self.checks.entry(key.clone()).or_insert(now + CHECK);
+        if last.is_none() {
+            let chat = self.chats.get(key).map(|chat| chat.id.clone());
+            let chat = chat.unwrap_or_else(|| constant::hash(key));
+            eprintln!("Message log: chat {chat} could not be read; it is tried again");
+        }
+    }
+
     /// Writes a part's records; a sandbox's, which may be any number, a few at a time, and the log
     /// is free for others between them.
     fn keep(
@@ -946,6 +983,7 @@ impl Keeper {
     }
 
     fn read_to_end(&mut self, key: &Key, stamp: Option<Stamp>) {
+        self.unread.remove(key);
         self.read.insert(key.clone(), stamp.unwrap_or_default());
     }
 
@@ -1062,14 +1100,25 @@ impl Keeper {
         self.checks.remove(key);
         self.checked.remove(key);
         self.read.remove(key);
-        self.differing.remove(key);
+        self.unread.remove(key);
         files::forget(key);
         self.wordless.remove(key);
         self.again.remove(key);
         self.given.remove(key);
+        let chat = self.log().chat_of(&key.0, &key.1)?;
+        let unsettled = self.log().unsettled()?;
+        for waits in unsettled {
+            if chat.as_ref().is_some_and(|chat| chat.id == waits.chat)
+                && let Some(kept) = inbox::kept_in(waits.data.as_deref())
+            {
+                attached::follow(State::Cancelled, &kept.files);
+            }
+        }
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
-        self.chats.remove(key);
+        if let Some(chat) = self.chats.remove(key) {
+            constant::found(|found| found.forget(&chat.id));
+        }
         listed::kept(key, None);
         Ok(())
     }
@@ -1095,33 +1144,70 @@ impl Keeper {
                 chat.id
             );
         }
-        // Only while both have read the same: it is compared after the next change otherwise.
-        let same = |keeper: &Self| {
-            let now = stamp(path);
-            now.is_some() && now.as_ref() == keeper.read.get(key)
+        let looked = |kind, wrong| {
+            constant::found(|found| found.looked(kind, &chat.id, wrong, Instant::now()));
         };
-        if !same(self) {
+        looked(findings::Kind::Words, wordless > 0);
+        // Only while both have read the same: the log less than it, where it could not be read.
+        let Some(now) = stamp(path) else {
+            // Its harness removed it: the log alone has it now.
+            constant::found(|found| found.let_go(findings::Kind::History, &chat.id));
+            return Ok(());
+        };
+        let fails = self.unread.contains_key(key);
+        if !fails && self.read.get(key) != Some(&now) {
+            self.check_later(key);
             return Ok(());
         }
-        let Ok(Some(apps)) = harness.history(&check::whole(session(key, Some(path)))) else {
-            return Ok(());
-        };
-        if !same(self) {
+        let session = session(key, Some(path));
+        let apps = harness.history(&check::whole(session.clone()));
+        if stamp(path) != Some(now) {
+            self.check_later(key);
             return Ok(());
         }
+        let missed = || constant::found(|found| found.missed(findings::Kind::History, &chat.id));
+        let Ok(Some(apps)) = apps else {
+            missed();
+            return Ok(());
+        };
         self.checked.insert(key.clone(), Instant::now());
         let difference = check::compare(&self.log(), &chat.id, &apps)?;
-        match difference {
-            None => {
-                self.differing.remove(key);
-            }
-            Some(difference) => {
-                if self.differing.insert(key.clone()) {
-                    eprintln!("Message log: chat {} differs: {difference}", chat.id);
+        if let Some(before) = constant::found(|found| found.lost(&chat.id)) {
+            let same = (difference.as_ref()).is_some_and(|difference| difference.lost() == before);
+            let stays = match same {
+                true => Some(true),
+                false => {
+                    let ask = |read: &HistoryRead| harness.history(read).ok().flatten();
+                    before.stays(&self.log, &chat.id, &session, ask)?
                 }
+            };
+            match stays {
+                None => {
+                    missed();
+                    return Ok(());
+                }
+                Some(true) => {
+                    looked(findings::Kind::History, true);
+                    return Ok(());
+                }
+                // Another one is another finding.
+                Some(false) => looked(findings::Kind::History, false),
             }
         }
+        looked(findings::Kind::History, difference.is_some());
+        if let Some(difference) = difference {
+            eprintln!("Message log: chat {} differs: {difference}", chat.id);
+            constant::found(|found| found.loses(&chat.id, difference.lost()));
+        }
         Ok(())
+    }
+
+    /// A comparison that could not be made now has its turn again.
+    fn check_later(&mut self, key: &Key) {
+        self.checks.insert(key.clone(), Instant::now() + CHECK);
+        if let Some(chat) = self.chats.get(key) {
+            constant::found(|found| found.missed(findings::Kind::History, &chat.id));
+        }
     }
 }
 
