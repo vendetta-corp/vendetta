@@ -243,6 +243,8 @@ export function currentPath(): NetworkPath {
 
 /** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
+/** Why a send whose chat the server just started without did not go. */
+export const CHAT_AWAY = "Its chat was away. Not sent.";
 /** A send Vendetta lost in a restart, as `lost` names it. */
 export type LostSend = { client_id: string; id: string; topic?: string | null };
 
