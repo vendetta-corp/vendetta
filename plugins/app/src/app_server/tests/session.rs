@@ -36,7 +36,7 @@ fn unpaired_devices_see_nothing() {
             "{frame}: {said:?}"
         );
     }
-    // Nor does any path hold more than the web client's files.
+    // Nor does any path but the page's own answer.
     for path in ["/media/guess", "/v1", "/devices.json", "/state.json"] {
         use std::io::{Read, Write};
         let mut stream = TcpStream::connect(fixture.address).unwrap();

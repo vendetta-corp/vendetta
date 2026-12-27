@@ -168,8 +168,6 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     // Its chats' `fleet_key`s name this worker by its id; a
                     // status not read keeps the one known.
                     if let Some(status) = status {
-                        state.coordinator_page =
-                            crate::origin::Pages::at(status.app_url.as_deref());
                         // Its own chats name it once the coordinator has said
                         // its name, as the coordinator's app names them.
                         let named = status.worker_id.clone().zip(status.worker_name.clone());

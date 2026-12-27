@@ -14,7 +14,7 @@ use vendetta_chat_router::{
     name = "vendetta-app",
     bin_name = "vendetta app",
     version,
-    about = "The Vendetta app and web client's endpoint; started by the notification worker"
+    about = "The Vendetta apps' endpoint; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.

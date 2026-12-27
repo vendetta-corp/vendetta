@@ -433,8 +433,9 @@ def worker_scenario(fixture):
         first = ended['result']['connect']
         address = f'https://test.ts.net:{port}/'
         check(first and first['url'] == address and len(first['code']) >= 16, ended)
-        check(first['qr'] == f'{address}#pair={first["code"]}', first)
-        check(first['invite'] == f'Open {address} and enter {first["code"]}.', first)
+        check(first['qr'] == f'vendetta://pair?url=wss://test.ts.net:{port}/v1&code={first["code"]}', first)
+        invite = f'In the Vendetta app on your iPhone, enter test.ts.net:{port} and '
+        check(first['invite'] == f'{invite}{first["code"]}.', first)
         check('fallback_url' not in first, first)
         refused = admin.call('people_add', {'name': 'ana'}, error=True)
         check(refused.startswith('exists'), refused)
@@ -468,7 +469,7 @@ def worker_scenario(fixture):
         refused = ana.call('people_connect', {'name': ADMIN}, error=True)
         check(refused.startswith('admin_only'), refused)
         shown = fixture.vendetta('--config', str(fixture.config), 'people', 'connect', 'ana').stdout
-        check('Code: ' in shown and f'Open {address} and enter' in shown and '▀' in shown, shown)
+        check('Code: ' in shown and invite in shown and '▀' in shown, shown)
 
         # A host agent runs `vendetta people` as the owner does.
         renamed = owned_worker.call_without_terminal(

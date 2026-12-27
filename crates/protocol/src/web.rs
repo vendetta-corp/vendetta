@@ -1,7 +1,7 @@
-//! Web links to what a server has: a page an agent wrote, a chat, a change. They open in the server's
-//! own web client, `https://HOST/`, or with a `web_address` in the web app there, for every server:
-//! `<web address>/#/at/HOST/ROUTE`. What follows `#` stays in the browser, so no web server's log
-//! holds a pairing code.
+//! Web links to what a server has: a page an agent wrote, a chat, a change. With a `web_address` they
+//! open in the web app there: `<web address>/#/at/HOST/ROUTE`. What follows `#` stays in the browser,
+//! so no web server's log holds a pairing code. Without one they name the server's own address,
+//! `https://HOST/?page=NAME`: the apps open them, and a browser is told how to run the web app.
 use crate::pages::{encode, percent_decode, web_base};
 use crate::reference::Reference;
 
@@ -60,8 +60,12 @@ impl WebClient {
         self.link(&route, &format!("#/{route}"))
     }
 
-    /// Where a browser pairs with the server by `code`; none without a web app, as the server's own
-    /// client asks for the code.
+    /// Whether links open in the web app.
+    pub fn has_app(&self) -> bool {
+        self.app.is_some()
+    }
+
+    /// Where a browser pairs with the server by `code`; none without a web app.
     pub fn pair(&self, code: &str) -> Option<String> {
         self.app
             .as_ref()
@@ -87,7 +91,7 @@ impl WebClient {
 }
 
 /// A page a web link names, and the address of the server that has it (`https://HOST/`): of
-/// `https://HOST/?page=NAME`, or of the web app's own, wherever that is served. The name is one file name.
+/// `https://HOST/?page=NAME`, or of the web app's, wherever that is served. The name is one file name.
 pub fn linked_page(link: &str) -> Option<(String, String)> {
     let base = web_base(link)?;
     let rest = link.get(base.len()..)?;
@@ -127,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn links_open_the_servers_own_client_without_a_web_address() {
+    fn links_name_the_servers_own_address_without_a_web_address() {
         let web = WebClient::new(HOST, None).unwrap();
         let own = "https://desk.example.ts.net:8743/";
         assert_eq!(web.home(), own);
@@ -141,7 +145,7 @@ mod tests {
         );
         assert_eq!(web.change("change-7"), format!("{own}#/p/diff/change-7"));
         assert_eq!(web.pair("CODE"), None);
-        // Nor when the web app is the server's own, or can't reach it.
+        // Nor when the web app's address is the server's own, or can't reach it.
         assert_eq!(
             WebClient::new(HOST, Some("https://desk.example.ts.net:8743")),
             Some(web)
