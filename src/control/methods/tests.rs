@@ -456,6 +456,54 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// A permission dialog, a plan among them, is the owner's to answer: no agent's
+/// (a manager is one), no schedule's, and no ask of theirs puts it on a card.
+#[test]
+fn nobody_but_the_owner_answers_an_approval() {
+    use vendetta_agents::agents::owner::{Gate, Owner};
+    vendetta_layers_testing::serve();
+    let approve = json!({"id": "none", "approval_id": "a".repeat(32), "allow": true});
+    let reject =
+        json!({"id": "none", "approval_id": "a".repeat(32), "allow": false, "words": "No"});
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let control = || plugin_control(false).1;
+    let gate = |gate: Gate| control().peer(pid).owner(Owner::Gate(gate.into()));
+    let mut manager = gate(Gate::new(pid));
+    manager.speak_for(Some(vendetta_agents::agents::prompts::Origin::of(
+        vendetta_agents::agents::prompts::OriginKind::Agent,
+        Some("Lead".into()),
+    )));
+    for (who, mut caller) in [
+        ("an agent", control().peer(pid)),
+        ("a process of an agent's", gate(Gate::new(pid))),
+        ("a manager", manager),
+        ("a schedule's turn", control()),
+    ] {
+        for answer in [&approve, &reject] {
+            let refused = caller.call("answer_agent_approval", answer.clone());
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only:"), "{who}: {refused}");
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(crate::control::delegated::never_asked(
+        "answer_agent_approval"
+    ));
+    // The owner gets past the check; words go only with a plan's rejection.
+    let mut owner = control().owner(Owner::Always);
+    let gone = owner.call("answer_agent_approval", reject).unwrap();
+    assert_eq!(gone["rejected"], true, "{gone}");
+    let mut both = approve;
+    both["words"] = json!("Yes, but");
+    assert!(owner.call("answer_agent_approval", both).is_err());
+}
+
 /// A harness whose plugin is not installed waits for an install, not a declaration.
 #[test]
 fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
@@ -2638,6 +2686,42 @@ fn an_unread_screen_never_passes_for_what_a_command_waits_to_see() {
     for missed in [1, 2, 4, 5] {
         assert_eq!(types(missed..missed + 1), ("sent".into(), 2), "{missed}");
     }
+}
+
+/// The routers delete the chats it names, and the Changes page closes their changes.
+#[test]
+fn deletions_list_leaves_out_a_conversation_that_ran_again() {
+    vendetta_layers_testing::serve();
+    let (_dir, mut control) = plugin_control(true);
+    let entry = serde_json::from_value(json!({"boot": "earlier", "server": "", "pane": "",
+        "tmux_session": "", "provider": "fixture", "pid": 42, "process_start": "99",
+        "session_id": "used", "state": "idle", "detail": "", "updated_ms": 1, "title": "",
+        "project": "", "tab": "", "cwd": "", "session_file": ""}))
+    .unwrap();
+    let folder = vendetta_agents::agents::lifecycle::directory();
+    let made = vendetta_agents::agents::lifecycle::prepare(&folder, &[(entry, vec![])]).unwrap();
+    let mut listed = |id: &str| {
+        let requests = control.call_local("deletions_list", json!({})).unwrap()["requests"].clone();
+        requests
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|one| one["id"] == id)
+    };
+    let id = &made[0].id;
+    assert!(listed(id));
+    let path = folder.join(format!("lifecycle/{id}.json"));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["ran_again"] = json!(true);
+    let changed = path.with_extension("tmp");
+    std::fs::write(&changed, request.to_string()).unwrap();
+    std::fs::set_permissions(
+        &changed,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+    std::fs::rename(changed, path).unwrap();
+    assert!(!listed(id));
 }
 
 #[test]

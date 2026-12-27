@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn a_job_that_fails_still_names_the_agents_it_did_not_resume() {
         // More follows than the tail its record keeps.
-        let script = "echo 'Not resumed Notes (codex:1): it had no turn yet'; \
+        let script = "echo 'Not resumed Notes (codex:1): no transcript of it was found'; \
                       i=0; while [ $i -lt 400 ]; do echo \"Pulled layer $i of the image\"; i=$((i+1)); done; exit 1";
         let mut command = command(&["sh".into(), "-c".into(), script.into()]).unwrap();
         let tail = Arc::default();
@@ -371,7 +371,7 @@ mod tests {
         assert!(!tail.lock().unwrap().contains("Notes"));
         assert_eq!(
             left.iter().collect::<Vec<_>>(),
-            ["Not resumed Notes (codex:1): it had no turn yet"]
+            ["Not resumed Notes (codex:1): no transcript of it was found"]
         );
     }
 

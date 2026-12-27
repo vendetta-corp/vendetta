@@ -303,14 +303,22 @@ impl Router {
     /// ones to wait behind. One to an agent stopped since holds nothing back:
     /// what comes after the stop is not for that agent.
     pub(super) fn sending_ahead(&mut self, destination: &Destination) -> Result<Option<usize>> {
+        self.sending_first(|send| send.update.destination == *destination)
+    }
+
+    /// The first send under way that is `ahead`, as [`Self::sending_ahead`].
+    pub(super) fn sending_first(
+        &mut self,
+        ahead: impl Fn(&input::InFlightSend) -> bool,
+    ) -> Result<Option<usize>> {
         for index in 0..self.sending.len() {
             let send = &self.sending[index];
-            if send.update.destination != *destination {
+            if !ahead(send) {
                 continue;
             }
             let (key, sequence) = (send.key.clone(), send.update.sequence);
             let process = send.agent.process_key.clone();
-            if !self.stopped(&process) {
+            if send.after_stop || !self.stopped(&process) {
                 return Ok(Some(index));
             }
             // As this chat's own /stop does: its message still says how it went.
@@ -394,6 +402,7 @@ impl Router {
         }
         for send in self.sending.iter_mut().filter(|send| send.key == key) {
             dropped.extend(send.held.drain(..));
+            send.dropped = true;
         }
         if let Some(held) = self.held_prompts.remove(key) {
             dropped.extend(held.updates);
@@ -603,7 +612,12 @@ impl Router {
                 topic.conversation_key == key && !topic.deleted && !topic.superseded
             });
         let destination = self.waiting_destination(key);
-        let bound = index.filter(|index| self.state.topics[*index].destination == destination);
+        let bound = index.filter(|index| {
+            let topic = &self.state.topics[*index];
+            destination
+                .as_ref()
+                .is_some_and(|chat| self.chat_of(topic, chat))
+        });
         let Some(index) = bound else {
             // Its chat was deleted, or is another conversation's now.
             let dropped = self.drop_waiting(key)?;

@@ -226,7 +226,7 @@ export function derive(message: J): J {
   if (!out.responses) delete out.thinking;
   if (out.buttons) {
     out.buttons = out.buttons.map((row: J[]) =>
-      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^[ak]:.*:deny$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
+      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^(a:.*:reject|[ak]:.*:deny)$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
     );
   }
   const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];

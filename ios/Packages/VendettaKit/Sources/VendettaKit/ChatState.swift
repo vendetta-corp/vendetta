@@ -329,6 +329,11 @@ public struct ChatState: Codable, Equatable, Sendable {
         engine.engine.mayRunTwice(clientId: clientId, server: server)
     }
 
+    /// Whether another server than `server` was sent it, and may have it.
+    public func wentElsewhere(clientId: String, server: String?) -> Bool {
+        engine.engine.wentElsewhere(clientId: clientId, server: server)
+    }
+
     /// A local placeholder for a message being sent; `page` is the title of
     /// the page it is sent from.
     @discardableResult

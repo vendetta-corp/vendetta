@@ -566,6 +566,17 @@ impl Router {
     /// Shows an owner's message waiting while this router holds it, with
     /// Cancel; whether its chat can show that.
     pub(super) fn show_held(&mut self, update: &Incoming) -> Result<bool> {
+        let shown = self.show_waiting(update)?;
+        if let Some(message) = update.message_id.as_deref() {
+            let _ = self
+                .effect()?
+                .input_cancellable(&update.destination, message);
+        }
+        Ok(shown)
+    }
+
+    /// [`Self::show_held`] without Cancel.
+    pub(super) fn show_waiting(&mut self, update: &Incoming) -> Result<bool> {
         let Some(message) = update.message_id.as_deref() else {
             return Ok(false);
         };
@@ -573,9 +584,6 @@ impl Router {
             .effect()?
             .input_delivery(&update.destination, message, Some(Receipt::Waiting))
             .unwrap_or(false);
-        let _ = self
-            .effect()?
-            .input_cancellable(&update.destination, message);
         let held = (update.destination.clone(), message.to_owned());
         if shown && !self.receipts.held.contains(&held) {
             self.receipts.held.push(held);

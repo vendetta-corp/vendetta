@@ -204,6 +204,8 @@ enum Operation<'a> {
     Approve {
         approval_id: &'a str,
         allow: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<&'a str>,
     },
     Choice {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -272,6 +274,16 @@ impl std::fmt::Display for TerminalOnly {
 }
 
 impl std::error::Error for TerminalOnly {}
+
+/// A command that ran, and opened the dialog that now waits in the terminal.
+#[derive(Debug)]
+pub struct OpenedDialog;
+
+impl std::fmt::Display for OpenedDialog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The command ran, and its dialog waits in the terminal")
+    }
+}
 
 /// What a submission did: the prompt's id and delivery, when its fate is
 /// followed, and what a command its bridge answered itself says.
@@ -516,7 +528,9 @@ pub fn send_text(
         Operation::Text { text }
     };
     let response = client.exchange(operation).inspect_err(|error| {
-        if never_went(error) {
+        if error.is::<OpenedDialog>() {
+            message.opened();
+        } else if never_went(error) {
             message.refused();
         }
     })?;
@@ -648,9 +662,16 @@ pub fn read_approvals(
 
 /// The owner's answer to one of those dialogs, once: the Mod ends the call it asks
 /// about, refused, or, approved, unrun for the agent to make again; omp's
-/// extension closes its dialog as that answer. Accepted only once the bridge
-/// has.
-pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Result<()> {
+/// extension closes its dialog as that answer. A plan is approved for the agent
+/// to go on with, or rejected with the owner's `words`, which nothing else
+/// takes. Accepted only once the bridge has.
+pub fn approve(
+    agent: &Agent,
+    start: &str,
+    approval_id: &str,
+    allow: bool,
+    words: Option<&str>,
+) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native approval target is unavailable"))?;
@@ -664,8 +685,15 @@ pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Re
             "Only the agent's terminal can answer that permission dialog",
         ));
     }
+    if words.is_some() && current.plan.is_none() {
+        return Err(rejection("Only a plan is rejected with words"));
+    }
     let response = client
-        .exchange(Operation::Approve { approval_id, allow })?
+        .exchange(Operation::Approve {
+            approval_id,
+            allow,
+            words,
+        })?
         .context("Native approval outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
@@ -987,8 +1015,9 @@ impl Client {
             "Native response identity does not match"
         );
         if !response.ok {
+            let opened = response.error.as_deref() == Some("terminal_prompt");
             ensure!(
-                response.submitted != Some(true) && response.question.is_none(),
+                (opened || response.submitted != Some(true)) && response.question.is_none(),
                 "Contradictory native submission receipt"
             );
             let why = match response.error.as_deref() {
@@ -1030,9 +1059,13 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
                 return Err(InputBlockReason::Busy.into());
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
-                return Err(InputBlockReason::TerminalPrompt.into());
+            // A dialog waits in the terminal, before it or of its own.
+            if opened {
+                let error = anyhow::Error::from(InputBlockReason::TerminalPrompt);
+                return Err(match response.submitted {
+                    Some(true) => error.context(OpenedDialog),
+                    _ => error,
+                });
             }
             bail!("Native interaction outcome is unknown");
         }

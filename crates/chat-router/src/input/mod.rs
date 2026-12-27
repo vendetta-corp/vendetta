@@ -33,11 +33,19 @@ pub(super) struct InFlightSend {
     pub(super) update: Incoming,
     pub(super) key: String,
     pub(super) agent: Agent,
-    images_empty: bool,
-    voice_transcript: Option<String>,
-    cut: Vec<(&'static str, Option<u32>, u32)>,
+    pub(super) images_empty: bool,
+    pub(super) voice_transcript: Option<String>,
+    pub(super) cut: Vec<(&'static str, Option<u32>, u32)>,
     pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
+    /// What it sends, where the worker saves it under a request: sent again until that answers.
+    pub(super) again: Option<crate::backend::Prompt>,
+    /// How often the worker answered that it has no such message.
+    pub(super) missed: u8,
+    /// A stop took back what waits: it is not sent again.
+    pub(super) dropped: bool,
+    /// Its agent was stopped already as it was sent: it starts that again.
+    pub(super) after_stop: bool,
 }
 
 /// The conversation an input goes to.
@@ -88,6 +96,14 @@ impl Router {
             .is_some_and(|callback| callback.data == crate::CANCEL_WAITING)
         {
             return done(self.cancel_waiting(update));
+        }
+        // The app itself stops the agent.
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data == crate::STOP_WAITING)
+        {
+            return done(self.drop_waiting_at(&update.destination));
         }
         if update
             .callback

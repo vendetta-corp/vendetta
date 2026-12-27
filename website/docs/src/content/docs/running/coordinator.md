@@ -173,7 +173,7 @@ other the Linux one.
 
 ```sh
 vendetta coordinator workers           # name, id, linked or unreachable, version, build
-vendetta coordinator remove desk       # on the coordinator: its token is refused from now on
+vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 
@@ -182,11 +182,15 @@ changes has no commit, so its build is compared instead, and that differs on eve
 
 `leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
-tells you to run `remove` on the coordinator.
+tells you to run `remove` on the coordinator, unless the worker joins again.
+
+`remove` is for a computer you no longer use here: its chats go from every other app, a chat with
+an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
+its chats in the apps.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
-agents are its own again, never doubled. While it is gone, its chats are not listed.
+agents are its own again, never doubled. While it is gone, its agents are not listed.
 
 A worker a [host](/running/hosts/) runs is marked as made by its parent worker: that worker
 alone can invite it and remove it, and `vendetta host destroy` does both.
@@ -694,10 +698,8 @@ coordinator's `local://`.
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
-delete the chat, also when its computer is off. That computer deletes its own once it is back, if the
-chat is proved unused since; otherwise it stays, and an alert tells you: delete it again to remove
-it. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a usage
-limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
+delete the chat. While its computer is off a chat can't be deleted: delete it once the computer is
+back. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
 Other people's chats and those of hosts your workers made are not copied.

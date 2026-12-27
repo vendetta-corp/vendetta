@@ -2,7 +2,7 @@
 //! request, and giving each conversation's, one at a time and in their order, until its agent
 //! has it. What the log says is where it goes on after any crash.
 
-use super::prompts::{declared_quit, deliver, owners_own};
+use super::prompts::{close_shown, declared_quit, deliver, owners_own};
 use super::voice::{self, Unheard};
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -18,7 +18,7 @@ use vendetta_agents::agents::{
 };
 use vendetta_protocol::rpc::agents::EndedBy;
 use vendetta_protocol::rpc::conversation::{
-    Cancelled, EditPrompt, Edited, SendMessage, SendRefusal, Sent,
+    Cancelled, EditPrompt, Edited, OriginKind, SendMessage, SendRefusal, Sent,
 };
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
@@ -59,6 +59,8 @@ struct Asked {
 enum Now {
     /// Its harness has it.
     Has,
+    /// Its harness has this command, which holds what comes until it ends.
+    Runs,
     /// Nothing went, for a reason that may pass.
     Waits,
     Ended,
@@ -123,6 +125,7 @@ impl Asked {
         let waited = self.at.duration_since(self.since) / 8;
         let every = match self.now {
             Now::Has => LOOKS,
+            Now::Runs => soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
             Now::Waits => waited.clamp(
                 soon,
                 soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
@@ -355,6 +358,10 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     (control.sending_as, control.as_written, control.saved_owners) = before;
     let went = sending.went();
     drop(sending);
+    // Its panel in the terminal would hold the owner's next message until someone closed it there.
+    if again && message.kept.command && unread(control, message) && owner_waits_behind(message) {
+        close_shown(control, id);
+    }
     let now = match inbox::find(&message.request) {
         Ok(Some(now)) => now,
         // Its row has it as given: asked for again once it can be read.
@@ -366,6 +373,17 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
         return noted.unwrap_or_else(|| stands(control, id, &now));
     }
     noted.unwrap_or_else(|| stands(control, id, &now))
+}
+
+/// Whether another message of the owner's waits for the conversation of `message`.
+fn owner_waits_behind(message: &Message) -> bool {
+    inbox::unsettled().is_ok_and(|messages| {
+        messages.iter().any(|other| {
+            other.request != message.request
+                && other.kept.owners
+                && other.conversation_key() == message.conversation_key()
+        })
+    })
 }
 
 /// Notes what came of a try in the row of `message`; the receipt, when it says more than how the
@@ -383,9 +401,14 @@ fn came_of(
             eprintln!("Message log: what came of a message could not be noted: {error}");
         }
     };
+    let has = if message.kept.command {
+        Now::Runs
+    } else {
+        Now::Has
+    };
     let error = match sent {
         Ok(sent) if sent.submitted => {
-            asked(request, Now::Has);
+            asked(request, has);
             if sent.completed == Some(true) {
                 settled(message.ran().map(|()| true));
             }
@@ -429,7 +452,10 @@ fn came_of(
         }
     };
     if !surely_not {
-        if went == Went::Yes {
+        // Its own dialog waits: what became of it is told once that is closed.
+        if went == Went::Yes && reason == Some(InputBlockReason::TerminalPrompt) {
+            asked(request, has);
+        } else if went == Went::Yes {
             unsure(message);
         } else {
             asked(request, Now::Waits);
@@ -903,6 +929,10 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
     let Some(message) = inbox::find(&args.prompt)? else {
         return answer(false);
     };
+    ensure!(
+        message.kept.origin.kind == OriginKind::Owner,
+        "Only a message of the owner's can be changed: another's would keep its sender's name. Cancel it and send your own"
+    );
     let text = vendetta_protocol::prompt_lines::written(&message.kept.origin, &args.text);
     ensure!(
         vendetta_protocol::text_ok(&text, 64 * 1024),

@@ -26,6 +26,8 @@ use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 pub(crate) const CALL: Duration = Duration::from_secs(60);
 /// How soon a message the worker saves is sent again when no try was answered.
 const SEND_AGAIN: Duration = Duration::from_millis(500);
+/// How soon a send whose agent could not be looked for looks again.
+const LISTED_AGAIN: Duration = Duration::from_millis(500);
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -360,21 +362,50 @@ impl Backend {
         crate::trace::timed("send_message", || match &self.worker {
             Worker::Client(line) => {
                 let client = line.first();
-                let Some(fresh) = client.open_sibling()? else {
-                    let params = vendetta_protocol_rt::with_request_id(params(expected_id))?;
-                    return client.call_timeout("send_message", params, timeout);
-                };
-                let listed = fresh.call_timeout("list_agents", json!({}), timeout)?;
-                let fresh_id = listed["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|agent| {
+                let by = Instant::now() + timeout;
+                let listed_here = |listed: &Value| {
+                    let agents = listed["agents"].as_array()?;
+                    let agent = agents.iter().find(|agent| {
                         agent["conversation_key"] == conversation_key
                             && agent["process_key"] == process_key
-                    })
-                    .and_then(|agent| agent["id"].as_str())
-                    .map(str::to_owned)
+                    })?;
+                    agent["id"].as_str().map(str::to_owned)
+                };
+                let (fresh, listed) = loop {
+                    let asked = client.open_sibling().and_then(|fresh| {
+                        let Some(fresh) = fresh else { return Ok(None) };
+                        let left = by.saturating_duration_since(Instant::now());
+                        let listed = fresh.call_timeout("list_agents", json!({}), left)?;
+                        anyhow::ensure!(
+                            listed["partial"] != true || listed_here(&listed).is_some(),
+                            "The worker's agents are not all listed yet"
+                        );
+                        Ok(Some((fresh, listed)))
+                    });
+                    match asked {
+                        Ok(Some(asked)) => break asked,
+                        Ok(None) => {
+                            let params =
+                                vendetta_protocol_rt::with_request_id(params(expected_id))?;
+                            return client.call_timeout("send_message", params, timeout);
+                        }
+                        // Nothing was sent yet, and it passes: looked for again meanwhile.
+                        Err(_) if Instant::now() + LISTED_AGAIN < by => {
+                            std::thread::sleep(LISTED_AGAIN);
+                        }
+                        // The worker may have saved an earlier try.
+                        Err(error) if tried => return Err(error),
+                        Err(_) => {
+                            return Ok(json!({
+                                "id": expected_id,
+                                "submitted": false,
+                                "rejected": true,
+                                "reason": "unavailable",
+                            }));
+                        }
+                    }
+                };
+                let fresh_id = listed_here(&listed)
                     // One that is saved goes to the conversation, which it starts again.
                     .or_else(|| {
                         prompt.request.as_ref()?;

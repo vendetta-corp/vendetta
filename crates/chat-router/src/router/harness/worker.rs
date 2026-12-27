@@ -385,6 +385,9 @@ pub fn open_with(
             }
             "list_agents" => {
                 ensure!(!harness.fail_discovery, "discovery unavailable");
+                let left = harness.fail_listing_after.take();
+                ensure!(left != Some(0), "Control connection is closed");
+                harness.fail_listing_after = left.map(|left| left - 1);
                 if let Some(listing) = harness.listings.pop_front() {
                     if harness.listings.is_empty()
                         && let Some(stop) = &harness.stop_after_listings
@@ -392,6 +395,9 @@ pub fn open_with(
                         stop.store(true, Ordering::Release);
                     }
                     return Ok(json!({"agents":listing}));
+                }
+                if harness.partial_listing {
+                    return Ok(json!({"agents":[],"partial":true}));
                 }
                 Ok(json!({"agents":harness.agents}))
             }
@@ -410,10 +416,12 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                let named = args["conversation_keys"].as_array().into_iter().flatten();
+                let mut named = named
+                    .chain([&args["conversation_key"]])
+                    .filter_map(Value::as_str);
                 if let Some(refusal) = &harness.history_refusal
-                    && args["conversation_key"]
-                        .as_str()
-                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                    && named.any(|key| vendetta_protocol::worker_identity(key).is_some())
                 {
                     bail!("{refusal}");
                 }
@@ -426,6 +434,12 @@ pub fn open_with(
                     entries.retain(|entry| entry["conversation_key"] == key);
                 }
                 let mut listing = json!({"entries":entries});
+                if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
+                    let deleted = harness.deleted.iter();
+                    listing["deleted"] = deleted
+                        .map(|key| json!({"conversation_key": key}))
+                        .collect();
+                }
                 // A relay asked by a list says when a worker did not answer.
                 if args["conversation_keys"].is_array()
                     && harness
@@ -467,7 +481,8 @@ pub fn open_with(
                 let elsewhere = vendetta_protocol::worker_identity(key)
                     .is_some_and(|(worker, _)| harness.fleet_id.as_deref() != Some(worker));
                 let mut gone = json!({
-                    "gone": harness.gone.0 && !elsewhere,
+                    "gone": (harness.gone.0 || harness.gone_processes.iter().any(|gone| gone == key))
+                        && !elsewhere,
                     "project_removed": harness.gone.1 && !elsewhere,
                 });
                 if let Some(ended) = harness.ended.get(key) {

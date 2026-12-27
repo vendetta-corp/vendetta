@@ -45,6 +45,9 @@ impl Router {
                         let process = error.downcast::<idle_timeout::ResumeNotReady>().unwrap().0;
                         return done(self.hold_resume_prompt(update, &key, process));
                     }
+                    Err(error) if self.unlisted(&error) && !self.restores_for(index, update) => {
+                        return self.input_preflight(update, Err(error));
+                    }
                     Err(error) => return done(self.rejected_by(
                         update,
                         Refusal::ResumeFailed,
@@ -56,7 +59,10 @@ impl Router {
                 }
             } else {
                 let target = self.target(&key, root && initial.is_none());
-                if target.is_err() && update.media_group_id.is_some() {
+                if let Err(error) = &target
+                    && !self.unlisted(error)
+                    && update.media_group_id.is_some()
+                {
                     return done(self.rejected_input(
                         update,
                         Refusal::AgentChanged,
