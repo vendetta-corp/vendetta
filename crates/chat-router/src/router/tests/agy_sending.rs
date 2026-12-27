@@ -39,7 +39,7 @@ fn agy_agent(handle: &str, conversation: &str, process: &str) -> Value {
     })
 }
 
-fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
+pub(super) fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
     json!({
         "id": handle,
         "provider": "claude",
@@ -64,7 +64,7 @@ fn claude_agent(handle: &str, conversation: &str, process: &str) -> Value {
     })
 }
 
-fn harnesses_reply() -> Value {
+pub(super) fn harnesses_reply() -> Value {
     let mut value = serde_json::to_value(super::harness::fixture_harnesses()).unwrap();
     for entry in value.as_array_mut().unwrap() {
         if entry["id"] == "agy" {
@@ -101,6 +101,54 @@ fn agy_with_state(handle: &str, conversation: &str, process: &str, state: &str) 
     v
 }
 
+/// What a worker answers to a read when nothing is there.
+pub(super) fn nothing_new(method: &str, params: &Value) -> Value {
+    match method {
+        "read_agent_messages" | "prepare_agent_messages" => json!({
+            "id": params["id"],
+            "cursor": "cur",
+            "supported": true,
+            "has_more": false,
+            "reset": false,
+            "untrusted": true,
+            "messages": [],
+        }),
+        "read_agent_progress" => json!({
+            "id": params["id"],
+            "supported": false,
+            "cursor": "",
+            "text": "",
+            "turn_id": null,
+            "reset": false,
+        }),
+        "read_agent" => json!({
+            "id": params["id"],
+            "text": "UNTRUSTED TERMINAL DATA",
+            "untrusted": true,
+            "input_ready": true,
+            "input_blocked_reason": null,
+        }),
+        "read_agent_question" => json!({
+            "id": params["id"],
+            "question": null,
+            "images_supported": true,
+        }),
+        "read_agent_dialog" => json!({"id": params["id"], "dialog": null}),
+        "read_agent_approval" => json!({"id": params["id"], "approvals": []}),
+        "read_agent_todos" => json!({"id": params["id"], "supported": false, "todos": null}),
+        "prompts" => json!({"prompts": []}),
+        "alerts" => json!({"alerts": []}),
+        "live" => json!({"activities": []}),
+        "agent_notes" => json!({"notes": []}),
+        "people" => json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []}),
+        "secret_requests" => json!({"requests": []}),
+        "secret_grants" => json!({"grants": []}),
+        "deletions_list" => json!({"requests": []}),
+        "services" => json!({"services": []}),
+        _ => json!({}),
+    }
+}
+
 fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState>>) {
     let conn_id = {
         let mut s = shared.lock().unwrap();
@@ -135,49 +183,6 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 }
                 Ok(json!({"agents": agents}))
             }
-            "read_agent_messages" | "prepare_agent_messages" => Ok(json!({
-                "id": params["id"],
-                "cursor": "cur",
-                "supported": true,
-                "has_more": false,
-                "reset": false,
-                "untrusted": true,
-                "messages": [],
-            })),
-            "read_agent_progress" => Ok(json!({
-                "id": params["id"],
-                "supported": false,
-                "cursor": "",
-                "text": "",
-                "turn_id": null,
-                "reset": false,
-            })),
-            "read_agent" => Ok(json!({
-                "id": params["id"],
-                "text": "UNTRUSTED TERMINAL DATA",
-                "untrusted": true,
-                "input_ready": true,
-                "input_blocked_reason": null,
-            })),
-            "read_agent_question" => Ok(json!({
-                "id": params["id"],
-                "question": null,
-                "images_supported": true,
-            })),
-            "read_agent_dialog" => Ok(json!({"id": params["id"], "dialog": null})),
-            "read_agent_approval" => Ok(json!({"id": params["id"], "approvals": []})),
-            "read_agent_todos" => {
-                Ok(json!({"id": params["id"], "supported": false, "todos": null}))
-            }
-            "prompts" => Ok(json!({"prompts": []})),
-            "alerts" => Ok(json!({"alerts": []})),
-            "live" => Ok(json!({"activities": []})),
-            "agent_notes" => Ok(json!({"notes": []})),
-            "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
-            "secret_requests" => Ok(json!({"requests": []})),
-            "secret_grants" => Ok(json!({"grants": []})),
-            "deletions_list" => Ok(json!({"requests": []})),
-            "services" => Ok(json!({"services": []})),
             "list_history" => {
                 let s = shared.lock().unwrap();
                 let exited = json!({
@@ -270,7 +275,7 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                     Ok(json!({"id": target, "submitted": true, "completed": false}))
                 }
             }
-            _ => Ok(json!({})),
+            method => Ok(nothing_new(method, &params)),
         };
         let frame = match reply {
             Ok(result) => Frame::Response {

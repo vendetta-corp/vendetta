@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Agents in the owner's place, through an owned worker: `[owner] agents_may` names
 owner-only methods an agent may call, each only once the owner confirmed it. Before the
-confirm an agent's `workflow install` is refused owner_only, and an agent's `owner confirm`
-puts a card in its chat saying what each name lets agents do, which the agent cannot
-decide; the owner's decision on it confirms the list it showed. After it the install runs, the worker's log says so and the agent's chat gets a note; a
+confirm an agent's `workflow install` is refused owner_only, and the worker itself raises
+one card saying what each name lets agents do, which an agent's `owner confirm` waits on and
+the agent cannot decide; the owner's decision on it confirms the list it showed. After it the install runs, the worker's log says so and the agent's chat gets a note; a
 method the list leaves out stays refused; a name taken out of the config stops at once;
 and a name an agent adds to the config, or puts back after it was taken out, does nothing
 until the owner confirms it. An agent's `owner run METHOD JSON` for a method the list leaves
@@ -144,21 +144,25 @@ def main():
             assert ran['code'] != 0 and 'owner_only' in ran['stderr'], ran
             refused = rpc.call('owner_agents_confirm', {'agents_may': ['workflow_install']}, error=True)
             assert 'changed since it was shown' in refused, refused
+
+            def raised():
+                return [r for r in rpc.call('secret_requests')['requests']
+                        if r.get('confirm', {}).get('subject') == 'owner_agents']
+            before = wait_for(raised, 'the worker raised no card of its own')
             ran = as_agent('owner', 'confirm', '--wait', '0')
-            assert ran['code'] == 75 and 'card in your chat' in ran['stderr'], ran
+            assert ran['code'] == 75 and 'on their card' in ran['stderr'], ran
             assert 'install a workflow' in ran['stdout'] and 'never approve' in ran['stdout'], ran
-            cards = [r for r in rpc.call('secret_requests')['requests']
-                     if r.get('confirm', {}).get('subject') == 'owner_agents']
-            assert len(cards) == 1, cards
+            cards = raised()
+            assert len(cards) == 1 and cards[0]['id'] == before[0]['id'], (before, cards)
             card = cards[0]
-            assert card['requester']['conversation_key'] == key, card
+            assert card['requester']['kind'] == 'worker', card
             titles = [c['title'] for c in card['confirm']['changes']]
             assert titles == ['workflow_install (new)', 'workflow_remove (new)', 'Never'], titles
             ran = as_agent('secret', 'decide', card['id'], '--allow')
             assert ran['code'] != 0 and 'owner_only' in ran['stderr'], ran
             assert rpc.call('owner_agents')['effective'] == []
             assert 'careful' not in installed()
-            print('PASS agents_may applies nothing until the owner confirms it; an agent asks on a card it cannot decide')
+            print('PASS agents_may applies nothing until the owner confirms it; the worker asks on a card no agent can decide')
 
             # The owner confirms on the card; the agent picks the answer up.
             rpc.call('secret_decide', {'request': card['id'], 'allow': True})

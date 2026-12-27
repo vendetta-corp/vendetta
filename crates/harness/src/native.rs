@@ -223,6 +223,14 @@ impl Running {
 }
 /// The most subagents a session's state lists.
 pub const MAX_SUBAGENTS: usize = 16;
+
+/// Text without the sign a Mod puts before a message whose slash is no command, for a harness that
+/// takes no slash from it.
+pub fn unmarked(text: &str) -> &str {
+    text.strip_prefix('\u{2060}')
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(text)
+}
 /// How a prompt names its session: not at all (a manager's brief or team
 /// update), or from this text, the owner's request, rather than the prompt.
 /// Left out, the Mod names a fresh session from its first prompt.
@@ -607,6 +615,7 @@ mod tests {
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            call: None,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {

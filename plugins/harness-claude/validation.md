@@ -58,6 +58,9 @@ which checks Claude lists the `vendetta` skill and its system prompt points at i
 In a sandbox (`VENDETTA_SANDBOX` set) install also writes `vendetta-pages` and
 `vendetta-alerts` from the binary into the config's `skills`, beside the Mod's, leaving a link
 or a same-named skill that is not ours; `tests/sandbox_logic.py` checks a sandbox holds all three.
+Changes to how messages are saved and given also run `python3 tests/claude_saved.py 30`, which
+kills the worker, the helper, the Mod, and Claude at random moments and checks no message is
+lost and none runs twice.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
 second, and is read once, and `python3 tests/claude_slash.py`, which checks a slash command

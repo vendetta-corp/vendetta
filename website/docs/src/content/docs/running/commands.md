@@ -651,6 +651,7 @@ Options:
       --deny               Deny it
       --scope <SCOPE>      session (the default), once, project, or always [possible values: session, once, project, always]
       --minutes <MINUTES>  A project grant's minutes (480 by default, at most 7 days)
+      --also <ID>          Another computer's request the same card stands for, as `vendetta secret requests` prints it; can be repeated
 ```
 
 ### `vendetta secret grants`
@@ -902,7 +903,7 @@ Options:
 
 ### `vendetta owner confirm`
 
-Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
+Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, waits for the owner's answer on their card; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]
@@ -1037,7 +1038,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, saves_messages, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}], partial}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1202,7 +1203,7 @@ Options:
 
 ```text
 Prints the `read_agent_messages` answer as JSON:
-{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, ts_ms}, schedule_run, text}], reset, supported, untrusted}
+{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, source, ts_ms}, schedule_run, text}], reset, supported, untrusted}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1278,7 +1279,7 @@ Options:
 
 ```text
 Prints the `read_agent_progress` answer as JSON:
-{cursor, edits: [{files: [{added, lines, new_file, path, removed, truncated}], key, status}], id, reset, schedule_run, subagents: [{activity, description, id, kind, model, name, started_ms, status, tools: [{detail, done, name}]}], supported, text, tools: [{detail, done, name}], turn_id}
+{cursor, edits: [{files: [{added, lines, new_file, path, removed, truncated}], key, status}], id, pieces: [{at, source, ts_ms}], reset, schedule_run, subagents: [{activity, description, id, kind, model, name, started_ms, status, tools: [{detail, done, name}]}], supported, text, tools: [{detail, done, name}], turn_id}
 ```
 
 ### `vendetta agent todos`
@@ -1422,7 +1423,7 @@ Options:
 
 ```text
 Prints the `read_agent_question` answer as JSON:
-{id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}
+{call, id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}
 ```
 
 ### `vendetta agent answer`
@@ -1492,7 +1493,7 @@ Options:
 
 ```text
 Prints the `send_message` answer as JSON:
-{closed_panel, completed, delivery, id, message, output, prompt, reason, rejected, submitted}
+{closed_panel, completed, delivery, id, message, output, prompt, reason, rejected, row: {source, ts_ms}, submitted}
 ```
 
 ### `vendetta agent image`
@@ -1589,7 +1590,7 @@ Options:
 
 ```text
 Prints the `wait_for_agent` answer as JSON:
-{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, saves_messages, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`

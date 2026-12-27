@@ -91,14 +91,7 @@ pub fn note_images_left_out(text: &mut String, past_limit: usize, unreadable: us
 }
 
 /// The FNV-1a hash identifying one transcript record.
-pub fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
-}
+pub use vendetta_protocol::hash_bytes;
 
 /// The same unchanged regular file, by identity, owner, mode, links, size, and times.
 pub fn same_blob_metadata(before: &Metadata, after: &Metadata) -> bool {

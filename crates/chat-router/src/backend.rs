@@ -3,7 +3,7 @@
 //! error after a mutation was written is uncertain and never replayed, but
 //! for one re-ask under its request ID after a lost link, which the core
 //! answers with the first result, having run it at most once.
-use crate::line::Line;
+use crate::{line::Line, router::sandboxes::SandboxRefused};
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -24,8 +24,12 @@ use vendetta_protocol_rt::{Client, Heartbeat, Uncertain, deadline, unanswered};
 /// (`AGENTS.md`), and the worker gives another as long to answer
 /// (`vendetta_people::people::remote::FLEET`).
 pub(crate) const CALL: Duration = Duration::from_secs(60);
+/// How soon a message the worker saves is sent again when no try was answered.
+const SEND_AGAIN: Duration = Duration::from_millis(500);
 /// How soon a send whose agent could not be looked for looks again.
 const LISTED_AGAIN: Duration = Duration::from_millis(500);
+/// How long a worker has to say which messages of a conversation it has.
+const STANDING: Duration = Duration::from_secs(10);
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -279,11 +283,41 @@ impl Backend {
         Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }
 
-    pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
+    /// The messages the worker of the conversation `key` has of it, asked on a
+    /// connection of its own: a slow one holds up no other call. None while it
+    /// does not answer.
+    pub(crate) fn prompts_of(&self, key: &str) -> Option<Vec<Value>> {
+        let args = json!({"conversation_key": key});
+        let mut listed = deadline::by(Instant::now() + STANDING, || match &self.worker {
+            Worker::Client(line) => match line.beside()? {
+                Some(own) => line.on(&own, "prompts", args),
+                None => line.on(line.first(), "prompts", args),
+            },
+            #[cfg(any(test, feature = "testing"))]
+            Worker::Script(script) => play(script, "prompts", args),
+        })
+        .ok()?;
+        // It can't tell now which it has.
+        if listed["unanswered"]
+            .as_array()
+            .is_some_and(|silent| !silent.is_empty())
+        {
+            return None;
+        }
+        serde_json::from_value(listed["prompts"].take()).ok()
+    }
+
+    pub(crate) fn send_image(
+        &self,
+        id: &str,
+        images: &[Image],
+        text: &str,
+        request: &str,
+    ) -> Result<Value> {
         self.call(
             "send_image",
             json!({
-                "id":id,"text":text,"images":images.iter().map(|image|
+                "id":id,"text":text,"request":request,"images":images.iter().map(|image|
                     json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
                 ).collect::<Vec<_>>(),
             }),
@@ -293,37 +327,95 @@ impl Backend {
     /// Runs `send_message` on a fresh control connection within `timeout`, so
     /// slow screen confirmation or a pane typing lock never blocks the router's
     /// main control connection, and a hung worker settles as uncertain.
+    /// `tried` is whether it was sent before under its request: its worker may
+    /// have saved it, so only that can say it is not taken.
     pub(crate) fn send_message(
         &self,
         expected_id: &str,
         conversation_key: &str,
         process_key: &str,
-        text: &str,
-        timeout: Duration,
+        (text, request): (&str, Option<&str>),
+        (timeout, mut tried): (Duration, bool),
     ) -> Result<Value> {
+        let end = Instant::now() + timeout;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let sent = self.send_message_once(
+                (expected_id, conversation_key, process_key),
+                (text, request),
+                (left, tried),
+            );
+            let before = std::mem::replace(&mut tried, true);
+            let error = match sent {
+                Err(error) if request.is_some() => error,
+                sent => return sent,
+            };
+            // A computer that is away refuses this try, and may have saved an earlier one.
+            let refused = SandboxRefused::from_error(&error).is_some();
+            if refused && !(before && unanswered(&error)) {
+                return Err(error);
+            }
+            // One the worker saves under its request is asked for again: it
+            // is taken once, however often it is sent.
+            if Instant::now() + SEND_AGAIN < end {
+                std::thread::sleep(SEND_AGAIN);
+            } else if refused {
+                return Err(error.context("An earlier try may have reached the agent"));
+            } else {
+                return Err(error);
+            }
+        }
+    }
+
+    fn send_message_once(
+        &self,
+        (expected_id, conversation_key, process_key): (&str, &str, &str),
+        (text, request): (&str, Option<&str>),
+        (timeout, tried): (Duration, bool),
+    ) -> Result<Value> {
+        let params = |id: &str| {
+            let mut params = json!({"id": id, "text": text});
+            if let Some(request) = request {
+                params["request"] = json!(request);
+            }
+            params
+        };
         crate::trace::timed("send_message", || match &self.worker {
             Worker::Client(line) => {
                 let client = line.first();
                 let by = Instant::now() + timeout;
+                let listed_here = |listed: &Value| {
+                    let agents = listed["agents"].as_array()?;
+                    let agent = agents.iter().find(|agent| {
+                        agent["conversation_key"] == conversation_key
+                            && agent["process_key"] == process_key
+                    })?;
+                    agent["id"].as_str().map(str::to_owned)
+                };
                 let (fresh, listed) = loop {
                     let asked = client.open_sibling().and_then(|fresh| {
                         let Some(fresh) = fresh else { return Ok(None) };
                         let left = by.saturating_duration_since(Instant::now());
                         let listed = fresh.call_timeout("list_agents", json!({}), left)?;
+                        anyhow::ensure!(
+                            listed["partial"] != true || listed_here(&listed).is_some(),
+                            "The worker's agents are not all listed yet"
+                        );
                         Ok(Some((fresh, listed)))
                     });
                     match asked {
                         Ok(Some(asked)) => break asked,
                         Ok(None) => {
-                            let params = vendetta_protocol_rt::with_request_id(
-                                json!({"id": expected_id, "text": text}),
-                            )?;
+                            let params =
+                                vendetta_protocol_rt::with_request_id(params(expected_id))?;
                             return client.call_timeout("send_message", params, timeout);
                         }
                         // Nothing was sent yet, and it passes: looked for again meanwhile.
                         Err(_) if Instant::now() + LISTED_AGAIN < by => {
                             std::thread::sleep(LISTED_AGAIN);
                         }
+                        // The worker may have saved an earlier try.
+                        Err(error) if tried => return Err(error),
                         Err(_) => {
                             return Ok(json!({
                                 "id": expected_id,
@@ -334,16 +426,10 @@ impl Backend {
                         }
                     }
                 };
-                let fresh_id = listed["agents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|agent| {
-                        agent["conversation_key"] == conversation_key
-                            && agent["process_key"] == process_key
-                    })
-                    .and_then(|agent| agent["id"].as_str())
-                    .map(str::to_owned);
+                let fresh_id = listed_here(&listed)
+                    // Its agent may be gone since a try nobody answered, which
+                    // the worker may have saved: it says.
+                    .or_else(|| tried.then(|| expected_id.to_owned()));
                 let Some(fresh_id) = fresh_id else {
                     return Ok(json!({
                         "id": expected_id,
@@ -352,8 +438,7 @@ impl Backend {
                         "reason": "unavailable",
                     }));
                 };
-                let params =
-                    vendetta_protocol_rt::with_request_id(json!({"id": fresh_id, "text": text}))?;
+                let params = vendetta_protocol_rt::with_request_id(params(&fresh_id))?;
                 let mut receipt = fresh.call_timeout("send_message", params, timeout)?;
                 if receipt["id"] == fresh_id {
                     receipt["id"] = json!(expected_id);
@@ -362,7 +447,8 @@ impl Backend {
             }
             #[cfg(any(test, feature = "testing"))]
             Worker::Script(_) => {
-                self.call("send_message", json!({"id": expected_id, "text": text}))
+                let _ = tried;
+                self.call("send_message", params(expected_id))
             }
         })
     }

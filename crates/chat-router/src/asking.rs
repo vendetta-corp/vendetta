@@ -144,6 +144,7 @@ impl Router {
             return Ok(QuestionState {
                 id: agent.id.clone(),
                 question,
+                call: None,
                 images_supported: false,
                 unread,
             });
@@ -163,6 +164,7 @@ impl Router {
             return Ok(QuestionState {
                 id: agent.id.clone(),
                 question: None,
+                call: None,
                 images_supported: false,
                 unread: false,
             });
@@ -280,6 +282,7 @@ impl Router {
             .get(key)
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
+        let call = draft.call.clone();
         self.unannounced.remove(key);
         let card = if self.transport.capabilities().question_cards {
             Some(serde_json::to_value(draft.card()?)?)
@@ -291,6 +294,7 @@ impl Router {
         last.payload["reply_markup"] = markup;
         if let Some(card) = card {
             last.payload["question"] = card;
+            last.payload["call"] = json!(call);
         }
         self.notice_parts(destination, &parts)
     }
@@ -386,7 +390,7 @@ impl Router {
     /// tells: a card there may be answered or closed with no event, and what
     /// waits on it goes once it is.
     pub(super) fn terminal_due(&mut self, key: &str) -> bool {
-        let waits = self.held_prompts.contains_key(key);
+        let waits = self.held_prompts.contains_key(key) || self.saved_waiting(key) > 0;
         if !waits {
             self.retried.remove(key);
             if self.uncarded.remove(key).is_some() {
@@ -528,6 +532,46 @@ impl Router {
         Ok(true)
     }
 
+    /// Shows what a message saved in the worker of `agent` waits for: on the
+    /// message, and as the card of a dialog that holds its terminal.
+    pub(super) fn saved_waits(
+        &mut self,
+        key: &str,
+        agent: &Agent,
+        update: &Incoming,
+        why: Option<vendetta_protocol::InputBlockReason>,
+    ) -> Result<()> {
+        let Some(why) = why else {
+            return Ok(());
+        };
+        if let Some(message) = update.message_id.as_deref() {
+            self.show_saved_why(&update.destination, message, Some(why));
+        }
+        let index = self
+            .state
+            .topics
+            .iter()
+            .position(|topic| topic.conversation_key == key && !topic.deleted);
+        let Some(index) = index.filter(|_| why.holds_terminal()) else {
+            return Ok(());
+        };
+        self.left_dialogs.remove(key);
+        self.screen_held.insert(key.to_owned());
+        let fresh = self.discover().ok().and_then(|agents| {
+            agents.into_iter().find(|fresh| {
+                fresh.conversation_key == key && fresh.process_key == agent.process_key
+            })
+        });
+        if let Some(fresh) = fresh
+            && self.sync_question(index, &fresh, false).unwrap_or(false)
+            && self.questions.contains_key(key)
+        {
+            self.active()?;
+            self.show_question(key, &update.destination)?;
+        }
+        Ok(())
+    }
+
     /// Holds owner input sent while the agent waits on a question, shown
     /// waiting, until the question ends; `retry_held_prompts` sends it then,
     /// through every normal guard. Held only in memory, like a resume's.
@@ -605,28 +649,17 @@ impl Router {
         let lasts = since.is_some_and(|since| since.elapsed() >= self.passing_wait);
         let (what, passes) = match (agent.state, block) {
             _ if agent.question_pending => (format!("{name} asks a question"), false),
-            (AgentState::Approval, _) | (_, Some(Block::Reason(Some(Reason::Approval)))) => {
-                (format!("{name} asks for approval"), false)
-            }
-            (_, Some(Block::Reason(Some(Reason::QuestionPending)))) => {
-                (format!("{name} asks a question"), false)
-            }
+            (AgentState::Approval, _) => (waiting::words(&name, Some(Reason::Approval)), false),
             (AgentState::Limited, _) => (format!("{name} is at its usage limit"), false),
             (AgentState::Unknown, _) if lasts => {
                 (format!("{name} does not say what it is doing"), true)
             }
             (AgentState::Unknown, _) => (format!("{name} is between two steps"), true),
             (_, Some(Block::Unread)) => (format!("Vendetta can't reach {name}"), true),
-            (_, Some(Block::Reason(reason)))
-                if !waiting::passing(reason) && reason != Some(Reason::Unavailable) =>
-            {
-                let why = reason.map_or("", Reason::message);
-                (why.trim_end_matches('.').to_owned(), false)
+            (_, Some(Block::Reason(reason))) => {
+                (waiting::words(&name, reason), waiting::passing(reason))
             }
-            (_, block) => (
-                format!("{name} can't take it this moment"),
-                !matches!(block, Some(Block::Reason(Some(Reason::Unavailable)))),
-            ),
+            (_, None) => (waiting::words(&name, None), true),
         };
         let why = format!("Waiting: {what}");
         if held.wait.why.as_ref() != Some(&why) {
@@ -640,22 +673,15 @@ impl Router {
         if !lasts || std::mem::replace(told, true) {
             return Ok(());
         }
-        let goes = match held.len() {
-            1 => "Your message goes",
-            _ => "Your messages go",
-        };
+        let count = held.len();
         let first = held.updates.front().context("Empty held prompt queue")?;
         let (destination, message) = (first.destination.clone(), first.message_id.clone());
         // Its message says so already.
         if message.is_some_and(|message| self.shows_held(&destination, &message)) {
             return Ok(());
         }
-        let stop = if self.transport.capabilities().owner_chat {
-            "/stop drops what waits and ends the agent."
-        } else {
-            "/stop drops what waits."
-        };
-        self.notice(&destination, &format!("{why}. {goes} once it can. {stop}"))
+        let owner_chat = self.transport.capabilities().owner_chat;
+        self.notice(&destination, &waiting::wait_line(&why, count, owner_chat))
     }
 
     /// Shows on `update`, held for `key`, what it waits for.
@@ -835,12 +861,13 @@ impl Router {
             {
                 let dialog = self.dialogs.get(key).map(|dialog| dialog.answer);
                 let harness = self.harnesses().get(agent.provider.as_str());
-                let draft = if let Some(answer) = dialog {
+                let mut draft = if let Some(answer) = dialog {
                     let one_line = answer == Some(vendetta_protocol::DialogAnswer::Text);
                     Draft::dialog(question, harness, one_line)?
                 } else {
                     Draft::new(question, harness)?
                 };
+                draft.call = state.call.filter(|call| bounded(call, 64));
                 self.questions.insert(key.clone(), draft);
             }
         } else {
@@ -1049,6 +1076,7 @@ impl Router {
         let mut parts = self.transport.render(&approval_text(open), Format::Plain)?;
         let last = parts.last_mut().context("Approval has no visible text")?;
         last.payload["approval"] = serde_json::to_value(open.card())?;
+        last.payload["call"] = json!(open.call);
         if !open.terminal {
             // A plan's own names: what presses Allow beside a line of a call
             // never approves a plan that isn't shown there.
@@ -1553,6 +1581,7 @@ impl Router {
                 self.state.topics[index].pending = Some(Pending::Input {
                     sequence: update.sequence,
                 });
+                self.disown(update.sequence);
                 self.save()?;
                 delivery_event(DeliveryEvent::Dispatching, update, None);
                 if let Some(dialog) = self.dialogs.get(key).filter(|dialog| dialog.id == nonce) {
@@ -1635,6 +1664,7 @@ impl Router {
     ) -> Result<()> {
         let draft = self.questions.get(key);
         let answered = draft.map(|draft| draft.answered(cancel));
+        let call = draft.and_then(|draft| draft.call.clone());
         let summary = if cancel {
             "Question cancelled.".to_owned()
         } else {
@@ -1666,6 +1696,7 @@ impl Router {
             && let (Some(answered), Some(last)) = (answered, parts.last_mut())
         {
             last.payload["answered"] = serde_json::to_value(answered)?;
+            last.payload["call"] = json!(call);
         }
         self.notice_parts(&update.destination, &parts)
     }

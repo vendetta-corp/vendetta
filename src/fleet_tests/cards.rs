@@ -122,7 +122,7 @@ fn an_agents_ask_is_answered_from_another_worker() {
 
     // The owner's alone to see and answer.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
-    let answer = json!({"request": id, "allow": true, "value": CODE});
+    let answer = json!({"request": id, "allow": true, "value": CODE, "also": []});
     for (method, args) in [
         ("secret_requests", json!({})),
         ("secret_decide", answer.clone()),
@@ -149,8 +149,74 @@ fn an_agents_ask_is_answered_from_another_worker() {
     );
 }
 
+/// The launch arguments `worker` gives the fixture harness now.
+fn taken(worker: &Worker) -> Vec<String> {
+    worker.0.run(|| {
+        use vendetta_agents::agents::harnesses::Launch;
+        let config = vendetta_base::config::Config::load(Some(worker.0.config().to_owned()));
+        config
+            .unwrap()
+            .harnesses
+            .policy("fixture")
+            .unwrap()
+            .arguments
+    })
+}
+
+/// `vendetta secret decide ID --allow` answers an agent's ask with what is typed there,
+/// this worker's own agent's and another's.
+#[test]
+fn an_agents_ask_is_answered_from_the_terminal() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    for asked in [&a, &b] {
+        let agent = asked.0.start_agent(&asked.0.dir, "asks");
+        listed_agent(asked, agent.pid);
+        let ask = |args: Value| asked.0.as_agent(&agent, "secret_ask", args);
+        ask(json!({"label": "Code", "wait_ms": 0})).unwrap_err();
+        let id = shown(&a, 1).remove(0);
+        let args = json!({"request": id, "allow": true});
+        let said = vendetta_secrets::cli::decide(
+            &|method, params| a.try_owner(method, params),
+            serde_json::from_value(args).unwrap(),
+            |label| {
+                assert_eq!(label, "Code");
+                Ok(CODE.as_bytes().to_vec().into())
+            },
+        )
+        .unwrap();
+        assert_eq!(said.outcome, "Sent.");
+        let own = id.rsplit('/').next().unwrap();
+        let taken = ask(json!({"label": "Code", "wait_ms": 0, "request": own}));
+        assert_eq!(taken.unwrap(), json!({"value": CODE}));
+        shown(&a, 0);
+    }
+}
+
+/// The names of the workers a card stands for.
+fn raised_by(card: &Value) -> Vec<String> {
+    let requester = &card["requester"];
+    assert_eq!(requester["kind"], "worker", "{card}");
+    let also = requester["also"].as_array().into_iter().flatten();
+    let mut names: Vec<String> = std::iter::once(requester)
+        .chain(also)
+        .map(|one| one["name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The owner's yes to all that `card` stands for, as a surface sends it.
+fn allow(card: &Value) -> Value {
+    let also = card["requester"]["also"].as_array().into_iter().flatten();
+    let also: Vec<&Value> = also.map(|one| &one["request"]).collect();
+    json!({"request": card["id"], "allow": true, "scope": "once", "also": also})
+}
+
 /// The coordinator's changed launch settings, which wait on B, are confirmed on
-/// A from the card B's agent asks for: whole there, and B takes them.
+/// A from the card B raises with no agent asking: whole there, and B takes them.
 #[test]
 fn shared_launch_settings_are_confirmed_from_another_worker() {
     let long = "x".repeat(400);
@@ -160,22 +226,11 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
     ));
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
     a.join(&coordinator, "a");
-    b.join(&coordinator, "b");
-    let agent = b.0.start_agent(&b.0.dir, "asks");
-    listed_agent(&b, agent.pid);
-    wait(
-        || "the settings wait on B".into(),
-        || {
-            b.call("owner_agents", json!({}))["launch"]
-                .is_object()
-                .then_some(())
-        },
-    );
-    let ask = json!({"subject": "owner_agents", "wait_ms": 0});
-    let asked = b.0.as_agent(&agent, "secret_confirm", ask).unwrap();
-    assert_eq!(asked["state"], "pending", "{asked}");
+    let b_id = b.join(&coordinator, "b");
     let id = shown(&a, 1).remove(0);
+    assert_eq!(vendetta_protocol::prompt_worker(&id).unwrap().0, b_id);
     let card = cards(&a).0.remove(0);
+    assert_eq!(raised_by(&card), ["b"]);
     let details: Vec<&str> = card["confirm"]["changes"]
         .as_array()
         .unwrap()
@@ -185,21 +240,108 @@ fn shared_launch_settings_are_confirmed_from_another_worker() {
     assert!(details.contains(&"\"--one\""), "{details:?}");
     let whole: String = details.iter().map(|line| line.trim_matches('"')).collect();
     assert!(whole.contains(&format!("LONG={long}")), "{whole}");
-    let taken = || {
-        b.0.run(|| {
-            use vendetta_agents::agents::harnesses::Launch;
-            let config = vendetta_base::config::Config::load(Some(b.0.config().to_owned()));
-            let policy = config.unwrap().harnesses.policy("fixture").unwrap();
-            policy.arguments
-        })
-    };
-    assert!(taken().is_empty());
+    assert!(taken(&b).is_empty());
     a.owner(
         "secret_decide",
         json!({"request": id, "allow": true, "scope": "once"}),
     );
-    assert_eq!(taken(), ["--one"]);
+    assert_eq!(taken(&b), ["--one"]);
     assert!(b.call("owner_agents", json!({}))["launch"].is_null());
+    shown(&a, 0);
+}
+
+/// Workers that wait for the very same are one card, and one yes goes to each,
+/// which confirms what it holds itself; one that holds other values has its own.
+#[test]
+fn one_yes_confirms_the_same_change_on_every_worker() {
+    let coordinator = Coordinator::start(
+        "[[shared]]\nsettings.harnesses.fixture.args = ['--one']\n\
+         [[shared]]\non = { worker = 'd' }\nsettings.harnesses.fixture.env.MODE = 'd'\n",
+    );
+    let workers = ["a", "b", "d"].map(|name| {
+        let worker = Worker::start(name, "");
+        worker.join(&coordinator, name);
+        worker
+    });
+    let [a, b, d] = &workers;
+    // Another that shows the very same, and fails to take the yes.
+    let c = StandIn::join(&coordinator, "c");
+    let own = wait(
+        || "A raises its own".into(),
+        || {
+            let (cards, _) = cards(a);
+            cards
+                .into_iter()
+                .find(|card| card["id"].as_str().unwrap().starts_with("r-"))
+        },
+    );
+    let mut same = own.clone();
+    same["requester"] = json!({"kind": "worker"});
+    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let hears = heard.clone();
+    let link = c.link(
+        &coordinator,
+        asking(json!([same.clone()]), move |decision| {
+            hears.lock().unwrap().push(decision);
+            bail!("secrets_expired: no open request with that id")
+        }),
+    );
+    let both = wait(
+        || format!("two cards, one of three workers: {:?}", cards(a)),
+        || {
+            let (mut cards, _) = cards(a);
+            cards.sort_by_key(raised_by);
+            let names: Vec<_> = cards.iter().map(raised_by).collect();
+            (names == [vec!["a", "b", "c"], vec!["d"]]).then_some(cards)
+        },
+    );
+    let answer = a.owner("secret_decide", allow(&both[0]));
+    let missed = answer["missed"].as_array().unwrap();
+    assert_eq!(missed.len(), 1, "{answer}");
+    let theirs = missed[0]["request"].as_str().unwrap();
+    assert_eq!(vendetta_protocol::prompt_worker(theirs).unwrap().0, c.id);
+    assert!(
+        missed[0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("secrets_expired")
+    );
+    // Each is asked for its own alone.
+    assert!(heard.lock().unwrap()[0].get("also").is_none());
+    assert_eq!(
+        (taken(a), taken(b)),
+        (vec!["--one".into()], vec!["--one".into()])
+    );
+    assert!(taken(d).is_empty());
+    // A yes to what was decided or changed since counts for nothing.
+    let again = a.try_owner("secret_decide", allow(&both[0])).unwrap_err();
+    assert!(
+        format!("{again:#}").contains("secrets_expired"),
+        "{again:#}"
+    );
+    a.owner("secret_decide", allow(&both[1]));
+    assert_eq!(taken(d), ["--one"]);
+    // One that went, and is back with another value, asks anew, by a card that names it alone.
+    drop(link);
+    let mut other = same;
+    let confirm = &mut other["confirm"];
+    for change in confirm["changes"].as_array_mut().unwrap() {
+        change["detail"] = json!(change["detail"].as_str().unwrap().replace("--one", "--two"));
+    }
+    let rows: Vec<vendetta_protocol::secrets::ConfigChange> =
+        serde_json::from_value(confirm["changes"].clone()).unwrap();
+    let hash = vendetta_protocol::secrets::changes_hash(&rows);
+    confirm["hash"] = json!(hash);
+    other["id"] = json!(vendetta_protocol::secrets::raised_request_id(&hash));
+    let _link = c.link(&coordinator, asking(json!([other]), |_| Ok(json!({}))));
+    wait(
+        || format!("c asks anew: {:?}", cards(a)),
+        || {
+            let (cards, _) = cards(a);
+            let names: Vec<_> = cards.iter().map(raised_by).collect();
+            (names == [vec!["c"]] && cards[0].to_string().contains("--two")).then_some(())
+        },
+    );
 }
 
 /// Shown and decided on another worker, a card keeps the rules of the one whose

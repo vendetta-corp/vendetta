@@ -1,6 +1,6 @@
 //! `log`: chats read from the message log (docs/app-protocol.md, "The message log"), beside the
 //! chats the router shows. A computer's app reads that computer's log; the coordinator's the
-//! copies of every computer's. The web app lists and shows them to read, and draws its own
+//! copies of every computer's. The apps list and show them to read, and draw their own
 //! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
 
 use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
@@ -230,9 +230,9 @@ fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
             _ => None,
         };
         wire::LogRow {
-            source: None,
+            source: row.source,
             decision: None,
-            line: None,
+            line: data("line").and_then(|line| line.as_str().map(str::to_owned)),
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),

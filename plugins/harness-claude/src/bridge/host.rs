@@ -176,6 +176,10 @@ impl Host {
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
                 });
+                // Its own dialog: it ran.
+                if status == Settlement::Terminal && pending.submit && delivery.is_some() {
+                    response["submitted"] = json!(true);
+                }
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected
@@ -690,6 +694,8 @@ impl Host {
                     && session == &settle.session_id
                     && *status == Settlement::Accepted
                     && settle.status == Settlement::Accepted
+                    // Asked again under its id, it settles again.
+                    && self.pending.as_ref().is_none_or(|p| p.id != settle.id)
                 {
                     return Ok(json!({"v":1,"ok":true}));
                 }
@@ -848,6 +854,11 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh())
+                    && let Some(call) = &snapshot.question_call
+                {
+                    response["question_call"] = json!(call);
+                }
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),

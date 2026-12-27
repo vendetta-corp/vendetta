@@ -19,8 +19,8 @@ pub enum Command {
         json: bool,
     },
     /// Review and confirm [owner] agents_may as it stands, and changed launch settings the
-    /// coordinator shares (a harness's args and env). From an agent, asks the owner on
-    /// a card in its chat; exits 75 with the request while they have not answered.
+    /// coordinator shares (a harness's args and env). From an agent, waits for the owner's
+    /// answer on their card; exits 75 with the request while they have not answered.
     Confirm {
         /// Confirm without asking, after reviewing `vendetta owner status`.
         #[arg(long)]
@@ -195,7 +195,7 @@ pub fn run(command: Command) -> Result<()> {
             if !json && request.is_none() {
                 print!("{}", text(&state));
             }
-            // An agent: the owner confirms on a card in its chat. Anyone else
+            // An agent: the owner confirms on the worker's card. Anyone else
             // is refused `secret_confirm`, which is for agents alone.
             let probe = SecretConfirmArgs {
                 subject: ConfirmSubject::OwnerAgents,
