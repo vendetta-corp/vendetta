@@ -285,6 +285,13 @@ for it, up to 30 seconds.
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ```
 
+## When the agents can't be reached
+
+A message sent while Vendetta can't reach its agents, as when a computer's connection just
+dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
+the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
+A message to a deleted chat is refused.
+
 ## Stopping and deleting
 
 - `/stop`, crashes, and the [idle timeout](agents.md#idle-timeout) keep the conversation

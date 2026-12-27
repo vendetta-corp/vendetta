@@ -599,9 +599,17 @@ impl Router {
             Err(error) if sandboxes::refused(&error).is_some() => return Err(error),
             Err(error) => {
                 self.active()?;
+                // What waits must not go once the agents are listed again.
+                let dropped = if stop && self.unlisted(&error) {
+                    let key = self.state.topics[index].conversation_key.clone();
+                    self.drop_waiting(&key)?
+                } else {
+                    None
+                };
+                let dropped = dropped.map_or(String::new(), |dropped| format!(" {dropped}"));
                 self.notice(
                     &destination,
-                    &format!("The agent could not be checked, so it was not ended: {error}. Try again shortly."),
+                    &format!("The agent could not be checked, so it was not ended: {error}. Try again shortly.{dropped}"),
                 )?;
                 return Ok(Terminated::Refused);
             }
