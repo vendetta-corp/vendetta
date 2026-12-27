@@ -57,6 +57,8 @@ TOOL_REPLY = 'SYNTHETIC TOOL TURN DONE'
 GO = Path(tempfile.mkdtemp(prefix='vt-cdg-')) / 'go'
 SLEEP = f'python3 -c "import os, time; [time.sleep(.1) for _ in range(1200) if not os.path.exists(\'{GO}\')]"'
 IDLE = 'SYNTHETIC IDLE TURN'
+# Some agent scans long, so that the worker sees it run and tells its end.
+IDLE_TURN = 1
 AFTER = 'SYNTHETIC PROMPT AFTER THE DEPLOY to'
 release = threading.Event()
 # The reload turns, last, in the idle session.
@@ -121,6 +123,8 @@ def reply(text, request):
     if MODEL in text:
         release.wait(120)
         return MODEL_REPLY
+    if IDLE in text:
+        time.sleep(IDLE_TURN)
     return 'ok'
 
 
@@ -273,8 +277,15 @@ def main():
 
         # The worker restarts once it has seen the turns; the model's ends while it is down.
         kept = root / 'state/vendetta/notifications/running.json'
-        wait(lambda: kept.exists() and {keys['model'], keys['tool']} <= set(json.loads(kept.read_text())['processes']),
-             'The worker did not keep the running turns')
+
+        def settled():
+            now = json.loads(kept.read_text()) if kept.exists() else {'processes': (), 'untold': ()}
+            # The idle turn's end is told by now: were it not, telling it would be the next worker's.
+            return {keys['model'], keys['tool']} <= set(now['processes']) \
+                and keys['idle'] not in (*now['processes'], *now['untold']) and now
+
+        now = wait(settled, 'The worker did not keep the running turns')
+        assert old is not None or keys['idle'] in now['told'], f'The idle turn was not told: {now}'
         rpc.close()
         rpc = None
         tmux_control.stop_tmux_terminal(env)
@@ -299,8 +310,8 @@ def main():
         GO.write_text('')
         wait(lambda: TOOL_REPLY in screen('tool'), f'The tool turn did not end:\n{screen("tool")}', timeout=60)
         wait(lambda: told('tool'), f'The tool turn was not told: {rpc.call("notifications")}', timeout=30)
-        assert not told('idle'), rpc.call('notifications')
-        print('PASS turns that end while the worker is down and after it is back are told once each')
+        assert not told('idle'), f'A turn the last worker told is told again: {rpc.call("notifications")}'
+        print('PASS turns that end while the worker is down and after it is back are told, and none told before is again')
 
         # Each session reloads its Mod at its turn's end and takes prompts.
         settled = {'idle': 'idle', 'model': 'idle', 'tool': 'idle'}
