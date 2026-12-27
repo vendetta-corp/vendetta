@@ -1,6 +1,6 @@
 # Hosts
 
-Hosts a worker makes, as VMs or runs (`hosts`, docs/hosts.md). Read with `sandboxes.md` and `coordinator.md`; design: `plans/vms.md`.
+VMs or runs a worker makes (`hosts`, docs/hosts.md). Read with `sandboxes.md` and `coordinator.md`; design: `plans/vms.md`.
 
 ## Rules
 

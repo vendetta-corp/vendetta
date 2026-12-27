@@ -1,10 +1,10 @@
 # Teams and the manager relay
 
-Rules for managers, teams, mutes, and the relay of muted members' events (`agents::{teams,mutes,joining,relay,idle_members,command_feed}`, `src/worker/notifications.rs`, `workflows/default/manager.md`). The rest of the agents area: `agents.md`.
+Managers, teams, mutes, and the relay of muted members' events (`agents::{teams,mutes,joining,relay,idle_members,command_feed}`, `src/worker/notifications.rs`, `workflows/default/manager.md`).
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 ### Membership
 

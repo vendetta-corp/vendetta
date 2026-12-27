@@ -1,6 +1,6 @@
 # Sandboxes
 
-Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crates/link`. Rules: [people.md](people.md); tests: [people-tests.md](people-tests.md).
+`people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crates/link`. Rules: [people.md](people.md); tests: [people-tests.md](people-tests.md).
 
 ## Provisioners
 
