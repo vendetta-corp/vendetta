@@ -236,7 +236,7 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<Option<Pos
     };
     let mut stands = pass.call("log_at", json!({}))?;
     loop {
-        while !stands.gone.is_empty() || !stands.again.is_empty() {
+        while !stands.gone.is_empty() {
             stands = pass.settle(&stands)?;
         }
         pass.tell_gone(&stands)?;
@@ -339,18 +339,14 @@ impl Pass<'_> {
         serde_json::from_value(self.ask(method, params)?).map_err(failed)
     }
 
-    /// Deletes what was deleted at the coordinator, and sends again what is not to be deleted after
-    /// all.
+    /// Deletes what was deleted at the coordinator.
     fn settle(&self, stands: &Stands) -> std::result::Result<Stands, Stop> {
         let log = open()?;
         let known = known(&lock(&log), &stands.gone).map_err(failed)?;
         // Said to be heard only once it is noted.
         forget(&known).map_err(failed)?;
         let heard = stands.gone.last().map(|gone| gone.rev);
-        for (harness, session) in &stands.again {
-            lock(&log).resend(harness, session).map_err(failed)?;
-        }
-        self.call("log_at", json!({"again": stands.again, "heard": heard}))
+        self.call("log_at", json!({"heard": heard}))
     }
 
     /// Tells the deletions after the place the copy stands at.

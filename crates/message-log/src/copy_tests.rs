@@ -379,34 +379,6 @@ fn a_deleted_chat_goes_ahead_of_the_rest_and_on_a_full_disk() {
 }
 
 #[test]
-fn a_conversation_dropped_for_its_home_comes_back_only_whole() {
-    let mut pair = pair();
-    say(&mut pair.home, "a", "one");
-    say(&mut pair.home, "a", "two");
-    pair.copy(9, 1);
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // Its home does not know yet.
-    say(&mut pair.home, "a", "three");
-    pair.copy(9, 1);
-    assert_eq!(pair.unsaid(), ["a", "echo:one"]);
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // It would not.
-    pair.copy.take_again("echo", "one").unwrap();
-    pair.home.resend("echo", "one").unwrap();
-    pair.copy(2, usize::MAX);
-    pair.same();
-    assert_eq!(pair.unsaid(), [] as [&str; 0]);
-    // Now it would, and the owner's word came first again.
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    pair.home.delete_conversation("echo", "one").unwrap();
-    pair.copy(9, 1);
-    pair.same();
-    pair.copy.take_again("echo", "one").unwrap();
-    assert!(pair.copy.log().was_deleted("echo", "one").unwrap());
-}
-
-#[test]
 fn files_follow_in_parts() {
     let mut pair = pair();
     let bytes = b"0123456789".repeat(3);
@@ -505,6 +477,7 @@ fn sums_tell_a_copy_that_lacks_a_row_or_has_an_older_one() {
     assert_ne!(sums.chats["b"].hash, home("b").hash);
 
     // A chat deleted there is not one that lacks rows.
-    pair.copy.delete_conversation("echo", "one").unwrap();
+    pair.home.delete_conversation("echo", "one").unwrap();
+    pair.copy.delete(&pair.home.gone(0, 9).unwrap()).unwrap();
     assert!(!pair.copy.sums(&chats).unwrap().chats.contains_key("a"));
 }
