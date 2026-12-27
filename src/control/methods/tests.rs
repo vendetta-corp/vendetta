@@ -459,9 +459,10 @@ fn a_library_change_is_the_owners_decision() {
 /// The methods whose own handler asks for the owner, as [`reach::OF_THE_OWNER`]'s are asked for
 /// before they are routed: a plugin that does not speak for them is refused.
 const ASK_THEMSELVES: &str = "
-    chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page mcp_add mcp_login_begin
-    mcp_login_finish mcp_remove owner_agents_confirm skill_install skill_remove skill_update
-    skip_set workflow_install workflow_remove workflow_set workflow_update";
+    chat_log chat_log_changes chat_log_chats chat_log_file chat_log_page chat_log_row
+    mcp_add mcp_login_begin mcp_login_finish mcp_remove owner_agents_confirm skill_install
+    skill_remove skill_update skip_set workflow_install workflow_remove workflow_set
+    workflow_update";
 
 /// The owner's at their terminal alone: no plugin's, whatever it relays.
 const AT_THE_TERMINAL: &str = "mcp_import skill_import tools_harness_import";
