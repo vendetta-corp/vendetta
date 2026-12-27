@@ -10479,6 +10479,10 @@ public struct KitLogChanged {
     public var list: Bool
     public var chats: [KitLogName]
     /**
+     * The chat that was to be deleted and stays: the answer's `message` says why.
+     */
+    public var undeleted: KitLogName?
+    /**
      * Something was refused: call `again` after so long.
      */
     public var againMs: UInt32?
@@ -10487,10 +10491,14 @@ public struct KitLogChanged {
     // declare one manually.
     public init(list: Bool, chats: [KitLogName], 
         /**
+         * The chat that was to be deleted and stays: the answer's `message` says why.
+         */undeleted: KitLogName?, 
+        /**
          * Something was refused: call `again` after so long.
          */againMs: UInt32?) {
         self.list = list
         self.chats = chats
+        self.undeleted = undeleted
         self.againMs = againMs
     }
 }
@@ -10508,6 +10516,9 @@ extension KitLogChanged: Equatable, Hashable {
         if lhs.chats != rhs.chats {
             return false
         }
+        if lhs.undeleted != rhs.undeleted {
+            return false
+        }
         if lhs.againMs != rhs.againMs {
             return false
         }
@@ -10517,6 +10528,7 @@ extension KitLogChanged: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(list)
         hasher.combine(chats)
+        hasher.combine(undeleted)
         hasher.combine(againMs)
     }
 }
@@ -10532,6 +10544,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
             try KitLogChanged(
                 list: FfiConverterBool.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
+                undeleted: FfiConverterOptionTypeKitLogName.read(from: &buf), 
                 againMs: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
@@ -10539,6 +10552,7 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
     public static func write(_ value: KitLogChanged, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.list, into: &buf)
         FfiConverterSequenceTypeKitLogName.write(value.chats, into: &buf)
+        FfiConverterOptionTypeKitLogName.write(value.undeleted, into: &buf)
         FfiConverterOptionUInt32.write(value.againMs, into: &buf)
     }
 }
@@ -26328,6 +26342,30 @@ fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitHint.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitLogName: FfiConverterRustBuffer {
+    typealias SwiftType = KitLogName?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitLogName.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitLogName.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
