@@ -109,7 +109,7 @@ def main():
                  lambda: f'The idle prompt was not read: {listed(read)}')
             refused = cancel(read)
             assert refused == {'prompt': read, 'cancelled': False, 'reason': 'read'}, refused
-            assert cancel('nope') == {'prompt': 'nope', 'cancelled': False, 'reason': 'unknown'}
+            assert cancel('nope') == {'prompt': 'nope', 'cancelled': False, 'reason': 'never'}
             wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
 
             send(slash.TOOL)
