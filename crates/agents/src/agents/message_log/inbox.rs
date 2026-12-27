@@ -28,6 +28,8 @@ const OPENS: Duration = Duration::from_secs(5);
 const KEPT: &str = "kept";
 
 enum Open {
+    /// No log is kept in this process, as in a sandbox's.
+    Nowhere,
     /// Not yet, or not at this moment.
     Soon,
     Yes(Weak<Mutex<Log>>),
@@ -37,7 +39,7 @@ enum Open {
 }
 
 vendetta_instance::instance_local! {
-    static OPEN: (Mutex<Open>, Condvar) = (Mutex::new(Open::Soon), Condvar::new());
+    static OPEN: (Mutex<Open>, Condvar) = (Mutex::new(Open::Nowhere), Condvar::new());
 }
 vendetta_instance::instance_local! {
     static CHANGED: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
@@ -46,6 +48,11 @@ vendetta_instance::instance_local! {
 fn is(open: Open) {
     *OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) = open;
     OPEN.1.notify_all();
+}
+
+/// This process opens a log soon.
+pub(super) fn expected() {
+    is(Open::Soon);
 }
 
 /// `log` takes messages.
@@ -68,7 +75,7 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
     let wait = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
     let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
     let soon = |open: &mut Open| match open {
-        Open::Soon => true,
+        Open::Nowhere | Open::Soon => true,
         Open::Yes(log) => log.strong_count() == 0,
         Open::Full | Open::Never => false,
     };
@@ -78,7 +85,7 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
         Open::Yes(log) => log.upgrade().ok_or(Error::InUse),
         Open::Full => Err(Error::DiskFull),
         Open::Never => Err(Error::Damaged),
-        Open::Soon => Err(Error::InUse),
+        Open::Nowhere | Open::Soon => Err(Error::InUse),
     }
 }
 
@@ -212,7 +219,7 @@ pub fn find(request: &str) -> Result<Option<Message>, Error> {
 pub fn peek(request: &str) -> Result<Option<Message>, Error> {
     let soon = matches!(
         &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
-        Open::Soon
+        Open::Nowhere | Open::Soon
     );
     if soon {
         Err(Error::InUse)
@@ -221,12 +228,28 @@ pub fn peek(request: &str) -> Result<Option<Message>, Error> {
     }
 }
 
-/// Whether a full disk keeps the log closed: what it holds is not known.
+/// Whether the log is not open now, as after a start or on a full disk: what it holds is not known.
 pub fn hidden() -> bool {
-    matches!(
+    match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        Open::Yes(log) => log.strong_count() == 0,
+        Open::Soon | Open::Full => true,
+        Open::Nowhere | Open::Never => false,
+    }
+}
+
+/// [`log`] for a message that goes past the inbox: none where none is kept.
+fn log_to_note() -> Result<Option<Arc<Mutex<Log>>>, Error> {
+    let nowhere = matches!(
         &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
-        Open::Full
-    )
+        Open::Nowhere
+    );
+    if nowhere {
+        return Ok(None);
+    }
+    match log() {
+        Err(Error::DiskFull | Error::Damaged) => Ok(None),
+        log => log.map(Some),
+    }
 }
 
 /// The messages whose fate is still open, in the order they were taken.
@@ -362,16 +385,16 @@ pub(super) fn give(
 }
 
 /// What the message that goes past the inbox as `name` was last given to `key` under.
-pub(super) fn last_given(key: &super::Key, name: &str) -> Option<String> {
-    let log = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
-        Open::Yes(log) => log.upgrade(),
-        _ => None,
-    }?;
+pub(super) fn last_given(key: &super::Key, name: &str) -> Result<Option<String>, Error> {
+    let Some(log) = log_to_note()? else {
+        return Ok(None);
+    };
     let log = lock(&log);
-    let row = log.sent(name).ok()??;
-    let chat = log.chat_of(&key.0, &key.1).ok()??;
+    let (Some(row), Some(chat)) = (log.sent(name)?, log.chat_of(&key.0, &key.1)?) else {
+        return Ok(None);
+    };
     let last = attempt_of(row.data.as_deref()).unwrap_or_else(|| name.to_owned());
-    (row.chat == chat.id).then_some(last)
+    Ok((row.chat == chat.id).then_some(last))
 }
 
 /// Writes a message that goes past the inbox as about to be given under `id`: its row, or none where
@@ -382,11 +405,7 @@ pub(super) fn note_given(
     at_ms: i64,
     text: &str,
 ) -> Result<Option<Row>, Error> {
-    let log = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
-        Open::Yes(log) => log.upgrade(),
-        _ => None,
-    };
-    let Some(log) = log else {
+    let Some(log) = log_to_note()? else {
         return Ok(None);
     };
     let mut log = lock(&log);
@@ -401,7 +420,8 @@ pub(super) fn note_given(
         row => row?,
     };
     // The worker after this one asks for the attempt that counts.
-    let again = (id != message.request).then(|| data_with(row.data.as_deref(), ATTEMPT, id.into()));
+    let again = (id != message.request || attempt_of(row.data.as_deref()).is_some())
+        .then(|| data_with(row.data.as_deref(), ATTEMPT, id.into()));
     match log.give(&chat, row.key, again.as_deref()) {
         // Its fate came first; a row of its own is still it.
         Ok(_) | Err(Error::Settled(_)) => Ok(Some(row)),
