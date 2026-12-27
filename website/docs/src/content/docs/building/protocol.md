@@ -288,6 +288,8 @@ chats), and `incomplete: true` when one it leaves out may still be there: a jour
 sandbox does not run, or, for this worker's own keys named by `conversation_keys`, a worker of the
 fleet did not answer. An exited process of
 a harness declaring `idle_until_recorded` that never named a conversation is none.
+`observed: true` marks an entry whose process its worker had among its running agents, unlike what an
+agent ran in a turn of its own; one that ended while an app had no link to it gets its chat by that.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
