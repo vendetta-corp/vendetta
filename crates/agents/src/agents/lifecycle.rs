@@ -572,15 +572,17 @@ pub fn binds_chats(plugin: &str) -> bool {
     binders().iter().any(|(_, binder)| binder == plugin)
 }
 
-/// The topics a deletion already on its way deletes.
+/// The topics a deletion already on its way deletes; none does for one whose
+/// conversation ran again since.
 pub fn on_their_way() -> Result<Vec<TopicRef>> {
     Ok(list(&directory())?
         .iter()
         .filter(|request| {
-            matches!(
-                request.state,
-                State::Prepared | State::Ready | State::Uncertain
-            )
+            !request.ran_again
+                && matches!(
+                    request.state,
+                    State::Prepared | State::Ready | State::Uncertain
+                )
         })
         .flat_map(|request| request.topics.iter().cloned())
         .collect())
@@ -1110,14 +1112,20 @@ mod tests {
     fn a_router_does_not_take_up_a_deletion_whose_conversation_ran_again() {
         vendetta_layers_testing::serve();
         let first = entry();
-        let made = prepare(&directory(), &[(first.clone(), Vec::new())]).unwrap();
+        let bound = |_: &str, _: &str| Ok(vec![topic("55", "app", "Owned")]);
+        let topics = topics_from(&first, &bound).unwrap();
+        let plan = [(first.clone(), topics.clone())];
+        let made = prepare_from(&directory(), &plan, &bound).unwrap();
         let step = |from, to| transition(&directory(), &made[0].id, from, to);
         step(State::Prepared, State::Ready).unwrap();
+        assert_eq!(on_their_way().unwrap(), topics);
         let mut again = first;
         again.process_start = "200".into();
         again.updated_ms = chrono::Utc::now().timestamp_millis() + 1000;
         ran_again(&directory(), &again).unwrap();
         assert!(step(State::Ready, State::Uncertain).is_err());
+        // Deleted once more, its topic goes with that request, not with this one.
+        assert!(on_their_way().unwrap().is_empty());
     }
 
     /// Sets `path`'s times `seconds` back, as a folder last changed then.

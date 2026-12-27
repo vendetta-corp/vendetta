@@ -46,6 +46,7 @@ mod sandbox_stopped;
 mod sandbox_team_updates;
 mod secrets;
 mod secrets_people;
+mod shared_launch;
 mod sharing_store;
 mod team_create;
 mod team_relay;
@@ -67,15 +68,55 @@ pub(crate) fn own_program() -> PathBuf {
     PathBuf::from(format!("/proc/{}/exe", std::process::id()))
 }
 
-/// Puts this test binary at `program`, whose name its process then has. macOS
-/// names a process after what a symlink points to, and gives a hard link's path as
-/// any of its names, so there it is a copy.
-pub(crate) fn place_own_program(program: &Path) {
-    if cfg!(target_os = "macos") {
-        std::fs::copy(own_program(), program).unwrap();
-    } else {
-        std::os::unix::fs::symlink(own_program(), program).unwrap();
+/// This test binary as a program whose process is named `name`: a link in
+/// `dir`. macOS names a process after what a symlink points to, and gives a
+/// hard link's path as any of its names, so there it is a copy, beside the
+/// binary: one for every test of a build, as macOS reads a new program whole
+/// before it first starts, seconds for one this large.
+pub(crate) fn own_program_named(dir: &Path, name: &str) -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        let program = dir.join(name);
+        let _ = std::fs::remove_file(&program);
+        std::os::unix::fs::symlink(own_program(), &program).unwrap();
+        return program;
     }
+    use std::os::unix::fs::MetadataExt;
+    /// Of the folder of one build's copies, before its inode and time.
+    const COPIES: &str = "world-programs-";
+    let own = own_program();
+    let built = own.metadata().unwrap();
+    let beside = own.parent().unwrap();
+    let copies = beside.join(format!(
+        "{COPIES}{}-{}-{}",
+        built.ino(),
+        built.mtime(),
+        built.mtime_nsec()
+    ));
+    let program = copies.join(name);
+    if program.exists() {
+        return program;
+    }
+    // Those of builds no test runs from any more.
+    let old = |entry: &std::fs::DirEntry| {
+        let hour = std::time::Duration::from_secs(60 * 60);
+        let made = entry.metadata().and_then(|folder| folder.modified());
+        entry.file_name().to_string_lossy().starts_with(COPIES)
+            && entry.path() != copies
+            && made.is_ok_and(|made| made.elapsed().is_ok_and(|age| age > hour))
+    };
+    for entry in std::fs::read_dir(beside).unwrap().flatten().filter(old) {
+        let _ = std::fs::remove_dir_all(entry.path());
+    }
+    std::fs::create_dir_all(&copies).unwrap();
+    // One test makes it, whole once it has its name.
+    let making = std::fs::File::create(copies.join("making")).unwrap();
+    making.lock().unwrap();
+    if !program.exists() {
+        let part = copies.join(format!("{name}.part"));
+        std::fs::copy(own, &part).unwrap();
+        std::fs::rename(&part, &program).unwrap();
+    }
+    program
 }
 
 /// Writes `dir/launch-fixture`, the fixture harness's program for the calling
@@ -85,9 +126,7 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
     // and runs this binary as the agent, named as the harness detects it.
     let agent = dir.join("agent");
     std::fs::create_dir_all(&agent).unwrap();
-    let program = agent.join(vendetta_layers_testing::fixture::ID);
-    let _ = std::fs::remove_file(&program);
-    place_own_program(&program);
+    let program = own_program_named(&agent, vendetta_layers_testing::fixture::ID);
     let launcher = dir.join("launch-fixture");
     let state = PathBuf::from(vendetta_protocol_rt::dirs::var_os("XDG_STATE_HOME").unwrap());
     let quote = |path: &Path| format!("'{}'", path.display());
@@ -1052,7 +1091,16 @@ pub(crate) fn agent_main() {
             "text_supported": true,
         });
         match request["op"].as_str() {
-            Some("inspect") => {}
+            Some("inspect") => {
+                // The dialogs the test opened in it.
+                if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
+                    response["approvals"] = serde_json::from_str(&open).unwrap();
+                }
+            }
+            Some("approve") => {
+                std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
+                response["submitted"] = json!(true);
+            }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)

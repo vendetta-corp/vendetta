@@ -813,7 +813,7 @@ impl Router {
 
     /// Whether something of topic `index` is uncertain or waiting, or its chat
     /// would not delete just now: it is not given up for another.
-    fn busy(&self, index: usize) -> bool {
+    pub(super) fn busy(&self, index: usize) -> bool {
         let topic = &self.state.topics[index];
         let key = &topic.conversation_key;
         topic.pending.is_some()

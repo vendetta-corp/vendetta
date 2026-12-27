@@ -164,13 +164,10 @@ fn a_workers_host_is_its_own_and_contained() {
     assert!(unknown.contains("worker_unreachable"), "{unknown}");
     // The coordinator passes on host calls only.
     let other = error(link_c.call(
-        "fleet_host",
+        "fleet_call",
         json!({"worker": "e", "method": "list_agents", "params": {}}),
     ));
-    assert!(
-        other.contains("Not a call for a worker by its name"),
-        "{other}"
-    );
+    assert!(other.contains("Not a call for the one it names"), "{other}");
 
     // A removes the host it made.
     assert_eq!(

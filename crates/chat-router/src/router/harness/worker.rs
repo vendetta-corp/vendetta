@@ -412,10 +412,12 @@ pub fn open_with(
                     ensure!(*left > 0, "History is busy");
                     *left -= 1;
                 }
+                let named = args["conversation_keys"].as_array().into_iter().flatten();
+                let mut named = named
+                    .chain([&args["conversation_key"]])
+                    .filter_map(Value::as_str);
                 if let Some(refusal) = &harness.history_refusal
-                    && args["conversation_key"]
-                        .as_str()
-                        .is_some_and(|key| vendetta_protocol::worker_identity(key).is_some())
+                    && named.any(|key| vendetta_protocol::worker_identity(key).is_some())
                 {
                     bail!("{refusal}");
                 }
@@ -428,6 +430,12 @@ pub fn open_with(
                     entries.retain(|entry| entry["conversation_key"] == key);
                 }
                 let mut listing = json!({"entries":entries});
+                if args["conversation_keys"].is_array() && !harness.deleted.is_empty() {
+                    let deleted = harness.deleted.iter();
+                    listing["deleted"] = deleted
+                        .map(|key| json!({"conversation_key": key}))
+                        .collect();
+                }
                 // A relay asked by a list says when a worker did not answer.
                 if args["conversation_keys"].is_array()
                     && harness

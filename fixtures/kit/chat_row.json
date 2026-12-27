@@ -189,6 +189,7 @@
     {"name": "an ended one that is starting, or failed to, does not rest", "facts": {"state": "exited", "starting": true, "preview": "Done", "unread": true}, "words": {"ask": null, "team": null, "subagents": null}}
   ],
   "asks": [
+    {"name": "a plan, read in its chat", "approval": {"tool": "ExitPlanMode", "title": "Plan", "code": "# Move the shop", "plan": true}, "asks": "Wants you to approve its plan", "whole": false},
     {"name": "the command it holds, not the agent's title for it", "approval": {"tool": "Bash", "title": "Publish", "code": "git push origin main"}, "asks": "Wants to run git push origin main"},
     {"name": "a command over several lines, in one", "approval": {"tool": "Bash", "code": "cd site &&\n  npm run build"}, "asks": "Wants to run cd site && ↵ npm run build"},
     {"name": "its line breaks show: a comment hides no command", "approval": {"tool": "Bash", "code": "# tidy up\n\n  rm -rf dist\r\n"}, "asks": "Wants to run # tidy up ↵ rm -rf dist"},

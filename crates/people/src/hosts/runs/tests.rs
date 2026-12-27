@@ -133,7 +133,7 @@ impl World {
                 self.asked.lock().unwrap().push(cancel);
                 json!({})
             }
-            "fleet_create" => json!({"checked": true, "checkout": "/work"}),
+            "fleet_call" => json!({"checked": true, "checkout": "/work"}),
             other => bail!("Not asked of a coordinator here: {other}"),
         })
     }

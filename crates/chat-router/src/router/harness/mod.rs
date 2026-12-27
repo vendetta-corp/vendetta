@@ -307,6 +307,10 @@ pub struct Harness {
     pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// The conversations `list_history` says were deleted for good.
+    pub deleted: HashSet<String>,
+    /// Every chat has a reply the owner has not read, or a message of theirs waiting.
+    pub owner_not_done: bool,
     /// How `process_gone` says each process was ended, by its key.
     pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.
@@ -455,6 +459,8 @@ pub struct Harness {
     /// The transport's quiet switch, and its state at each send.
     pub quiet: bool,
     pub sent_quiet: Vec<bool>,
+    /// The chat of each send.
+    pub sent_chats: Vec<Destination>,
     /// The transport's routine switch, and its state at each send.
     pub routine: bool,
     pub sent_routine: Vec<bool>,

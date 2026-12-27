@@ -1,11 +1,14 @@
 //! What the owner lets agents do in their place (docs/protocol.md, "Who may
 //! call"): `[owner] agents_may` names owner-only methods agents may call,
 //! each applying once the owner confirmed it, so an agent that writes the
-//! config grants itself nothing. Approvals are never among them.
+//! config grants itself nothing. Approvals are never among them. The same
+//! confirm takes the coordinator's changed launch settings
+//! (`worker::shared_launch`).
 
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
 
+use crate::worker::shared_settings;
 use vendetta_base::settings::owner::DELEGABLE;
 use vendetta_protocol::rpc::owner::OwnerAgentsState;
 
@@ -101,6 +104,7 @@ fn state(configured: Vec<String>, confirmed: Vec<String>) -> OwnerAgentsState {
         effective,
         pending,
         delegable: DELEGABLE.iter().map(|name| (*name).to_owned()).collect(),
+        launch: None,
     }
 }
 
@@ -134,16 +138,21 @@ pub(crate) fn forget_removed(configured: &[String]) {
     confirmed_of(configured);
 }
 
-/// `owner_agents`: as configured, as confirmed, and what applies.
+/// `owner_agents`: as configured, as confirmed, and what applies; and the
+/// shared launch settings that wait.
 pub(crate) fn current() -> Result<OwnerAgentsState> {
     let configured = configured()?;
     let confirmed = confirmed_of(&configured);
-    Ok(state(configured, confirmed))
+    Ok(OwnerAgentsState {
+        launch: shared_settings::launch_waiting(),
+        ..state(configured, confirmed)
+    })
 }
 
 /// `owner_agents_confirm`: the owner confirms the list they were shown,
-/// which must be the config's now.
-pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
+/// which must be the config's now, and the shared launch settings `launch`
+/// names, which must be those that wait.
+pub(crate) fn confirm(shown: &[String], launch: Option<&str>) -> Result<OwnerAgentsState> {
     let configured = configured()?;
     ensure!(
         shown == configured.as_slice(),
@@ -154,39 +163,55 @@ pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
             configured.join(", ")
         }
     );
+    if let Some(hash) = launch {
+        shared_settings::confirm_launch(hash)?;
+    }
     vendetta_protocol_rt::write_private(
         &confirmed_path(),
         &serde_json::to_vec_pretty(&configured)?,
     )?;
-    Ok(state(configured.clone(), configured))
+    Ok(OwnerAgentsState {
+        launch: shared_settings::launch_waiting(),
+        ..state(configured.clone(), configured)
+    })
 }
 
 /// What the confirmation card shows of `state`: its hash, a line per name
-/// (marked new when it waits), and what stays the owner's; `None` when
-/// nothing waits.
+/// (marked new when it waits) and what stays the owner's, then the shared
+/// launch settings that wait; `None` when nothing does.
 fn waiting(state: &OwnerAgentsState) -> Option<vendetta_secrets::Waiting> {
-    if state.pending.is_empty() {
+    if state.pending.is_empty() && state.launch.is_none() {
         return None;
     }
-    let mut lines: Vec<(String, String)> = state
-        .configured
-        .iter()
-        .map(|name| {
+    let mut lines: Vec<(String, String)> = Vec::new();
+    if !state.pending.is_empty() {
+        lines.extend(state.configured.iter().map(|name| {
             let title = if state.pending.contains(name) {
                 format!("{name} (new)")
             } else {
                 name.clone()
             };
             (title, does(name).to_owned())
-        })
-        .collect();
-    lines.push(("Never".to_owned(), format!("agents never {NEVER}")));
-    Some((state.configured.join(","), lines))
+        }));
+        lines.push(("Never".to_owned(), format!("agents never {NEVER}")));
+    }
+    let mut hash = state.configured.join(",");
+    if let Some(launch) = &state.launch {
+        hash = format!("{hash};{}", launch.hash);
+        lines.extend(
+            launch
+                .changes
+                .iter()
+                .map(|change| (change.title.clone(), change.detail.clone())),
+        );
+    }
+    Some((hash, lines))
 }
 
-/// `[owner] agents_may` for the confirmation card in an agent's chat
-/// (`secret_confirm` with subject `owner_agents`): the owner's decision there
-/// reaches it only through the secrets crate's owner check.
+/// `[owner] agents_may` and the shared launch settings for the confirmation
+/// card in an agent's chat (`secret_confirm` with subject `owner_agents`): the
+/// owner's decision there reaches them only through the secrets crate's owner
+/// check.
 pub(crate) struct Card;
 
 impl vendetta_secrets::OwnerAgents for Card {
@@ -195,12 +220,16 @@ impl vendetta_secrets::OwnerAgents for Card {
     }
 
     fn confirm(&self, hash: &str) -> Result<()> {
-        let shown: Vec<String> = hash
+        let (names, launch) = match hash.split_once(';') {
+            Some((names, launch)) => (names, Some(launch)),
+            None => (hash, None),
+        };
+        let shown: Vec<String> = names
             .split(',')
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .collect();
-        confirm(&shown).map(drop)
+        confirm(&shown, launch).map(drop)
     }
 }
 
@@ -253,6 +282,20 @@ mod tests {
         assert_eq!(lines[1].0, "trust_project (new)");
         assert!(lines[1].1.contains("vendetta.toml"));
         assert_eq!(lines[2].0, "Never");
+        // Launch settings alone: their own lines, and a hash that names both.
+        let (hash, lines) = waiting(&OwnerAgentsState {
+            launch: Some(vendetta_protocol::rpc::owner::SharedLaunch {
+                hash: "one".into(),
+                changes: vec![vendetta_protocol::secrets::ConfigChange {
+                    title: "fixture args now".into(),
+                    detail: "none".into(),
+                }],
+            }),
+            ..none
+        })
+        .unwrap();
+        assert_eq!(hash, "trust_project;one");
+        assert_eq!(lines, [("fixture args now".into(), "none".into())]);
     }
 
     #[test]

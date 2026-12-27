@@ -961,7 +961,8 @@ pub enum ConfirmSubject {
     /// Config's `[secrets]`, its `{ secret }` references, and new providers.
     #[default]
     Secrets,
-    /// `[owner] agents_may`: what agents may do in the owner's place.
+    /// `[owner] agents_may`, what agents may do in the owner's place, and the
+    /// coordinator's changed launch settings.
     OwnerAgents,
     /// One owner-only method an agent asked to run (`secret_run`), with the
     /// arguments it asked for.
@@ -977,7 +978,7 @@ impl ConfirmSubject {
     pub fn title(self) -> &'static str {
         match self {
             Self::Secrets => "config's secrets",
-            Self::OwnerAgents => "what agents may do in your place",
+            Self::OwnerAgents => "what agents may do",
             Self::Command => "a command only you may run",
         }
     }

@@ -108,7 +108,8 @@
             "type": [
               "array",
               "null"
-            ]
+            ],
+            "x-shared": "yes"
           },
           "command": {
             "default": null,
@@ -123,14 +124,16 @@
           },
           "env": {
             "additionalProperties": {
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             },
             "default": null,
             "description": "Environment for the launched process only.",
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "x-shared": "yes"
           },
           "login": {
             "default": null,

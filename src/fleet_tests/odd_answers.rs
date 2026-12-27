@@ -219,7 +219,7 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
     type Says = Box<dyn Fn(&str) -> Option<Value> + Send>;
     let says: Arc<Mutex<Says>> = Arc::new(Mutex::new(Box::new(|_| None)));
     let asked: Arc<Mutex<HashSet<String>>> = Arc::default();
-    let _lab_link = lab.link(&coordinator, {
+    let lab_link = lab.link(&coordinator, {
         let (says, asked, good) = (says.clone(), asked.clone(), good.clone());
         Arc::new(move |method, _| {
             asked.lock().unwrap().insert(method.to_owned());
@@ -320,6 +320,7 @@ fn no_answer_of_another_workers_ends_this_one_or_hides_the_rest() {
             let odd = odd.clone();
             Box::new(move |method| Some(odd[method][round].1.clone()))
         };
+        lab_link.tells();
         // Its events say its answers changed.
         a.0.run(|| crate::worker::fleet::forget_kept(None));
         let read = all(&calls);
