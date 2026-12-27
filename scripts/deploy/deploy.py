@@ -37,7 +37,6 @@ TARGETS = {
     "Darwin arm64": "aarch64-apple-darwin",
 }
 # What two versions must agree on, by the file that says it.
-LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL\w*: u32 = \d+"  # worker and coordinator
 LOG = "crates/message-log/src/lib.rs", r"const FORMAT: i64 = \d+"  # the message log and its reader
 SILENT = "it did not answer"
 RUN = uuid.uuid4().hex  # this deploy, in each machine's state
@@ -132,7 +131,7 @@ def damaged(folder):
 
 
 def says(commit, what):
-    """The numbers COMMIT's source says of LINK or LOG; None when that cannot be read."""
+    """The numbers COMMIT's source says of LOG; None when that cannot be read."""
     path, wanted = what
     try:
         return re.findall(wanted, gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}"))
@@ -556,16 +555,9 @@ def deploy(args):
         return {}, off
 
     # The computers, their sandboxes, and the coordinator once none is old: an old worker refuses what a new
-    # coordinator sends. But an old coordinator refuses a computer that speaks a newer link: then it goes first.
+    # coordinator sends. A computer that speaks a newer link speaks an older one to an old coordinator.
     parts = [[host for host in hosts if not host.coordinator], [host for host in hosts if host.coordinator]]
-    spoken = says(commit, LINK)
-    changed = spoken and any(host.before["commit"] and says(host.before["commit"], LINK) not in (None, spoken) for host in hosts)
-    if changed:
-        say("deploy", "the link to the coordinator changed: " + ("it goes first" if parts[1] else "it is not among these machines"))
-        if off:
-            raise Failed("nothing changed anywhere: a changed link needs every machine, and one does not answer")
-        parts.reverse()
-    elif off and parts[1]:
+    if off and parts[1]:
         off |= {host.name: f"the coordinator goes last, and {', '.join(off)} did not answer" for host in parts[1]}
         hosts = parts[0]
         parts[1] = []
@@ -591,22 +583,15 @@ def deploy(args):
         host.step("done", commit, 420)
         done.append(host)
 
-    if changed or not parts[1]:
-        for part in parts:
-            if not failed:
-                _, failed = together(part, install)
-        _, late = together([host for host in done if not host.coordinator], lambda host: host.sandboxes(commit, True, False))
-        failed |= late
-    else:
-        _, failed = together(parts[0], install)
-        _, late = together([host for host in computers if host.name not in failed],
-                           lambda host: host.sandboxes(commit, host in done, not failed))
-        failed |= late
-        for host in parts[1]:
-            if why := ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit):
-                off[host.name] = f"the coordinator goes last: {why}"
-            else:
-                _, failed = together([host], install)
+    _, failed = together(parts[0], install)
+    _, late = together([host for host in (computers if parts[1] else done) if host.name not in failed],
+                       lambda host: host.sandboxes(commit, host in done, bool(parts[1]) and not failed))
+    failed |= late
+    for host in parts[1]:
+        if why := ", ".join(f"{name} is not done" for name in failed) or behind(host, computers, commit):
+            off[host.name] = f"the coordinator goes last: {why}"
+        else:
+            _, failed = together([host], install)
     together(hosts, Host.look)  # its own failure is said, and fails nothing
     if not (failed or off) and not args.archives:
         for old in CACHE.iterdir():

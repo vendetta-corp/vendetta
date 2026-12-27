@@ -145,7 +145,6 @@ if sys.argv[1] == "run":
     name = sys.argv[sys.argv.index("-n") + 1]; to = sys.argv[-1]
     open(t + "/downloads", "a").write(sys.argv[3] + " " + name + "\\n"); shutil.copytree(t + "/" + name, to, dirs_exist_ok=True)
 elif "/message-log/" in path: print(f"const FORMAT: i64 = {2 if path[-40:] in said['log2'] else 1};")
-elif "/contents/" in path: print(f"pub const LINK_PROTOCOL: u32 = {8 if path[-40:] in said['link8'] else 7};")
 elif "/compare/" in path: old, new = path.split("/")[-1].split("..."); print(json.dumps({"status": "ahead" if old < new else "behind"}))
 elif "head_sha=" in path: print(json.dumps({"workflow_runs": said["runs"][path.split("head_sha=")[1][:40]]}))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": path[-40:] in said["expired"]}]}))
@@ -249,11 +248,11 @@ def main() -> None:
         for commit in (OLD, NEW, BAD):
             archives(top, commit)
 
-        def said(link8=(), log2=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
+        def said(log2=(), checks="success", merged=((RED, 1), (NEW, 2)), image="success", expired=()):
             def runs(checks):
                 return [{"path": f".github/workflows/{name}.yml", "status": "completed", "conclusion": state, "id": 2}
                         for name, state in (("after-merge", checks), ("sandbox-image", image))]
-            (top / "gh.json").write_text(json.dumps({"link8": link8, "log2": log2, "expired": expired, "merged": merged, "runs": {
+            (top / "gh.json").write_text(json.dumps({"log2": log2, "expired": expired, "merged": merged, "runs": {
                 OLD: runs("success"), NEW: runs(checks), BAD: runs("success"), RED: runs("failure")}}))
 
         def deploy(*args, ok=True):
@@ -306,10 +305,6 @@ def main() -> None:
         said(expired=[NEW])
         assert "no commit of main has a green" in deploy(ok=False)
         assert "keeps no build" in deploy(NEW, ok=False)
-        said(link8=[NEW])
-        # An old coordinator refuses a computer that speaks a newer link: it goes first, and all of them or none.
-        assert f"{NEW[:9]}: edge, then me + " in deploy("--dry-run", *awake)
-        assert "a changed link needs every machine" in deploy(ok=False)
         all_run(OLD)
 
         # A damaged archive, or a full disk: nothing is installed anywhere.
@@ -568,13 +563,6 @@ def main() -> None:
         deploy("--host", "me")
         assert "which goes back first, is not among the rest" in deploy("--back", NEW, "--host", "me", "--host", "asleep", ok=False)
         deploy("--back", NEW, "--host", "me")
-        # The link changed: the coordinator goes first, whatever its computers run.
-        said(link8=[NEW])
-        out = deploy(*awake)
-        assert out.index("edge         runs bbb") < out.index("lap          runs bbb"), out
-        said()
-        back_to_old()
-
         # Nothing that --back could be asked beside.
         assert "--back has no --dry-run" in deploy("--back", NEW, "--dry-run", "--host", "lap", ok=False)
         # One that is asleep was not put back.
@@ -621,7 +609,8 @@ def main() -> None:
         # deploy.py ends before its checks, during the install or as they begin, on Linux and on a Mac: with no word
         # that all is well the machine goes back by itself, and a late one changes nothing.
         os.environ["VENDETTA_TEST_DEPLOY_WATCH_MS"] = "6000"
-        said(link8=[BAD])  # so that the coordinator installs whatever its computers run
+        # Its computers as if on BAD, so that the coordinator installs it.
+        write(top / "odd", json.dumps([{"id": name, "state": "linked", "revision": BAD} for name in names if name != "edge"]))
         for begins, those in ((False, (lap, air)), (True, (lap, air)), (True, (edge,))):
             if not begins:
                 (top / "began").unlink(missing_ok=True)
@@ -634,7 +623,7 @@ def main() -> None:
                 late = subprocess.run(["bash", str(ROOT / "scripts/deploy/host.sh"), "done", BAD, "any"],
                                       env={**os.environ, "HOME": str(home)}, capture_output=True, text=True)
                 assert late.returncode and "it did not stay" in late.stdout and running(home) == OLD, late.stdout
-        said()
+        (top / "odd").unlink()
         all_run(OLD)
         # One that deploy.py found good stays when that time is over.
         os.environ["VENDETTA_TEST_DEPLOY_WATCH_MS"] = "10000"
