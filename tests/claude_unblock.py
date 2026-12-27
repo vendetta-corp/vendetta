@@ -116,7 +116,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vt-unblock-'))
+    root = Path(tempfile.mkdtemp(prefix='vt-unbl-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')
@@ -198,16 +198,21 @@ def main():
             assert receipt.get('submitted') is True and receipt.get('closed_panel') == '/mcp', receipt
             assert 'MCP servers' not in screen(), screen()
             reached('SENT OVER THE MCP PANEL')
+            wait(lambda: any(p['prompt'] == receipt['prompt'] and p['delivery'] == 'read'
+                             for p in control.call('prompts')['prompts']),
+                 lambda: f'The message never read as read: {control.call("prompts")}')
             print('panel: /mcp closed, the message sent')
 
             # Another sender's message may not close it, but does not hold the owner's behind it.
             open_screen('/mcp', 'MCP servers')
             held = control.call('send_message', {'id': claude()['id'], 'text': 'A SCHEDULE AT THE PANEL',
                                                  'origin': {'kind': 'schedule', 'name': 'owned'}})
-            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', held
+            assert held.get('delivery') == 'waiting' and held.get('reason') == 'terminal_prompt', \
+                (held, control.call('prompts'), screen())
             assert 'MCP servers' in screen(), f'A schedule closed the panel:\n{screen()}'
             behind = send('THE OWNER BEHIND THE SCHEDULE')
-            assert behind.get('delivery') == 'waiting' and behind.get('reason') == 'terminal_prompt', behind
+            assert behind.get('delivery') == 'waiting' and behind.get('reason') == 'terminal_prompt', \
+                (behind, control.call('prompts'), screen())
             reached('A SCHEDULE AT THE PANEL')
             reached('THE OWNER BEHIND THE SCHEDULE')
             first = next(r for r in requests if 'A SCHEDULE AT THE PANEL' in r)

@@ -46,8 +46,8 @@ enum Now {
     Has,
     /// Its harness has this command, which holds what comes until it ends.
     Runs,
-    /// Nothing went, for a reason that may pass.
-    Waits,
+    /// Nothing went, for a reason that may pass, where it is known.
+    Waits(Option<InputBlockReason>),
     Ended,
     /// Asked this often without a clear answer.
     Unsure(u32),
@@ -97,7 +97,7 @@ impl Asked {
         let every = match self.now {
             Now::Has => LOOKS,
             Now::Runs => soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
-            Now::Waits => waited.clamp(
+            Now::Waits(_) => waited.clamp(
                 soon,
                 soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
             ),
@@ -165,17 +165,19 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
     }
 }
 
-/// Why the message waits that `message`, not tried yet, is behind.
+/// Why the message waits that `message`, not tried yet, is behind. While that one is tried again its
+/// row has no reason: the last try's stands.
 fn holds_up(message: &Message) -> Option<InputBlockReason> {
     let messages = inbox::unsettled().ok()?;
+    let last = |request: &str| match ASKED.lock().unwrap().get(request)?.now {
+        Now::Waits(reason) => reason,
+        _ => None,
+    };
     messages
         .iter()
         .take_while(|other| other.request != message.request)
-        .find(|other| {
-            other.state == inbox::State::Waiting
-                && other.conversation_key() == message.conversation_key()
-        })?
-        .reason()
+        .filter(|other| other.conversation_key() == message.conversation_key())
+        .find_map(|other| other.reason().or_else(|| last(&other.request)))
 }
 
 /// `sent` with the row of `message`, which is saved.
@@ -447,7 +449,7 @@ fn came_of(
         } else if went == Went::Yes {
             unsure(message);
         } else {
-            asked(request, Now::Waits);
+            asked(request, Now::Waits(reason));
         }
         return None;
     }
@@ -458,7 +460,7 @@ fn came_of(
         settled(message.settle(State::Refused, why.as_deref().or(Some("refused"))));
         return Some(sent);
     }
-    asked(request, Now::Waits);
+    asked(request, Now::Waits(Some(told)));
     settled(message.wait(told));
     None
 }
@@ -590,7 +592,7 @@ fn later(
     };
     // Whatever follows, it is not tried again at once.
     let before = ASKED.lock().unwrap().get(request).map(|asked| asked.now);
-    asked(request, before.unwrap_or(Now::Waits));
+    asked(request, before.unwrap_or(Now::Waits(None)));
     let Ok(terminals) = vendetta_agents::terminals::terminal::open(Some(tmux_socket.to_owned()))
     else {
         return;
