@@ -5,15 +5,17 @@ import hashlib
 import json
 import os
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NEW, GONE = "b" * 40, "c" * 40
+NEW, GONE, FORK = "b" * 40, "c" * 40, "d" * 40
 GH = """#!/usr/bin/env python3
 import json, os, shutil, sys
 t = os.environ["T"]; path = sys.argv[-1]; runs = json.load(open(t + "/runs.json"))
@@ -23,6 +25,9 @@ if sys.argv[1:3] == ["workflow", "run"]:
     json.dump(runs, open(t + "/runs.json", "w"))
 elif sys.argv[1:3] == ["run", "download"]: shutil.copytree(t + "/built", sys.argv[-1], dirs_exist_ok=True)
 elif "/ios-app.yml/runs" in path: print(json.dumps({"workflow_runs": runs}))
+elif "head_sha=" in path:
+    assert "event=push&branch=main" in path
+    print(json.dumps({"workflow_runs": [] if "head_sha=dddd" in path else [{"path": ".github/workflows/after-merge.yml", "status": "completed", "conclusion": "success"}]}))
 elif "/artifacts" in path: print(json.dumps({"artifacts": [{"expired": os.path.exists(t + "/expired")}]}))
 elif "/actions/runs/" in path:
     run = next(run for run in runs if run["id"] == int(path.split("/")[-1]))
@@ -42,7 +47,11 @@ UPLOAD = """import os, shutil, sys
 assert os.environ["ASC_KEY_ID"] == "id" and os.environ["ASC_ISSUER_ID"] == "issuer" and open(os.environ["ASC_KEY_FILE"]).read() == "p8"
 if sys.argv[1] == "--next": assert sys.argv[2] == "dev.app"; print(1181)
 elif os.path.exists(os.environ["T"] + "/refuses"): sys.exit("error: 90168: Invalid package at /Users/ann/x")
-else: assert sys.argv[1].endswith(".ipa"); shutil.copy(sys.argv[1], os.environ["T"] + "/uploaded.ipa"); print("build VALID")
+elif os.path.exists(os.environ["T"] + "/hangs"): 
+    import time
+    while os.path.exists(os.environ["T"] + "/hangs"): time.sleep(0.05)  # sleep-ok: until it is given up
+    open(os.environ["T"] + "/ended", "w")
+else: assert sys.argv[1].endswith(".ipa"); shutil.copy(sys.argv[1], os.environ["T"] + "/uploaded.ipa"); print("build VALID"); sys.exit(3 if os.path.exists(os.environ["T"] + "/slow") else 0)
 """
 
 
@@ -86,11 +95,11 @@ def main() -> None:
         env = {**os.environ, "T": str(top), "PATH": f"{top}/bin:{os.environ['PATH']}", "XDG_CONFIG_HOME": str(top / "config"),
                "VENDETTA_TEST_IPHONE_POLL_MS": "10"}
 
-        def iphone(*args: str, ok: bool = True) -> str:
+        def iphone(*args: str, ok: bool = True, left: bool = False) -> str:
             done = subprocess.run([sys.executable, str(top / "repo/scripts/deploy/iphone.py"), *args], env=env, capture_output=True, text=True, timeout=60)
             said = done.stdout + done.stderr
             assert (done.returncode == 0) == ok, said
-            assert not list((top / "signer/tmp").iterdir()), "something stayed on the signing machine"
+            assert left or not list((top / "signer/tmp").iterdir()), "something stayed on the signing machine"
             return said
 
         def asked() -> int:
@@ -124,6 +133,28 @@ def main() -> None:
         out = iphone(NEW, ok=False)
         assert "90168: Invalid package at ~" in out and "is in TestFlight" not in out, out
         (top / "refuses").unlink()
+        # A commit of a fork, or one without a green check on main is never built.
+        assert "ddddddddd is not green on main: after-merge.yml: did not run" in iphone(FORK, ok=False) and asked() == 2
+        # Uploaded, but Apple is not done with it: no failure, as another run would upload it again.
+        (top / "slow").touch()
+        out = iphone(NEW)
+        assert "build 1181 is uploaded; Apple still processes it" in out, out
+        (top / "slow").unlink()
+        (top / "uploaded.ipa").unlink()
+        # No answer: neither the machine's address nor the keys' paths are said, and that it may be uploaded is.
+        (top / "hangs").touch()
+        env["VENDETTA_TEST_IPHONE_UPLOAD_MS"] = "1500"
+        out = iphone(NEW, ok=False, left=True)
+        assert "upload: no answer in 1.5 s; whether it was uploaded is unknown" in out, out
+        assert "Traceback" not in out and "own/" not in out and "signer" not in out, out
+        del env["VENDETTA_TEST_IPHONE_UPLOAD_MS"]
+        (top / "hangs").unlink()
+        until = time.monotonic() + 30
+        while not (top / "ended").exists() or list((top / "signer/tmp").glob("*/Vendetta-signed.ipa")):
+            assert time.monotonic() < until, "waited 30 s"
+            for work in (top / "signer/tmp").glob("*") if (top / "ended").exists() else ():
+                shutil.rmtree(work, ignore_errors=True)  # its shell may have ended with the stand-in for ssh
+            time.sleep(0.05)  # sleep-ok: looks again
         (top / "ends").write_text("cancelled")
         assert "the build is cancelled: url" in iphone(GONE, ok=False)
         config.write_text(config.read_text().replace("signing_dir", "other"))

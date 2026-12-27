@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: 'The full commit to build; empty builds the branch''s newest'
+        description: 'The full commit of main to build; empty builds its newest'
         required: false
         default: ''
 permissions:
@@ -18,6 +18,15 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
+      # GitHub finds the commits of forks and open pull requests too.
+      - name: Only a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit"; exit 1; }
+          state="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
+          [[ "$state" == identical || "$state" == behind ]] || { echo "$COMMIT is not on main"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

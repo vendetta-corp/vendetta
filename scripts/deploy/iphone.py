@@ -3,7 +3,7 @@
 
     scripts/deploy/iphone.py [COMMIT] [--dry-run]
 
-COMMIT is the one deploy.py would take. GitHub builds the app unsigned, when it has not yet. The machine that holds the
+COMMIT is the one deploy.py would take, or a green one of main. GitHub builds the app unsigned, when it has not yet. The machine that holds the
 App Store files (`[deploy.testflight]` sign_ssh, else this one) says the next build number, signs the app and uploads it:
 those files never leave it. Two runs at once would take the same number, which Apple refuses."""
 
@@ -13,6 +13,7 @@ import os
 import plistlib
 import re
 import shlex
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -27,6 +28,8 @@ from deploy import Failed, api, gh, say
 SCRIPTS = deploy.ROOT / "ios" / "scripts"
 WAIT = 3 * 3600  # a Mac of GitHub's may be long in coming, and builds for up to an hour
 POLL = float(os.environ.get("VENDETTA_TEST_IPHONE_POLL_MS") or 30_000) / 1000
+LIMIT = int(os.environ.get("VENDETTA_TEST_IPHONE_UPLOAD_MS") or 3_600_000) / 1000
+PROCESSING = 3  # how testflight-upload.py ends when the app is uploaded and Apple is not done with it
 # On the signing machine: a folder of its own, gone at the end, with what came on stdin.
 THERE = """set -euo pipefail; umask 077
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; cd "$work"; tar -xf -
@@ -35,7 +38,7 @@ key="${2/#\\~/$HOME}"
 said() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$key" "$1"; }
 ASC_KEY_ID="$(said key_id)" ASC_ISSUER_ID="$(said issuer_id)"; export ASC_KEY_ID ASC_ISSUER_ID
 if [ "$4" = next ]; then python3 -I testflight-upload.py --next "$5"; exit; fi
-bash sign-ipa.sh Vendetta.ipa Vendetta-signed.ipa >&2
+bash sign-ipa.sh Vendetta.ipa Vendetta-signed.ipa >&2 || exit 1
 python3 -I testflight-upload.py Vendetta-signed.ipa
 """
 
@@ -103,7 +106,7 @@ def upload(args):
     signer = deploy.Host("signing", given.get("sign_ssh"), config.get("ssh_command", deploy.SSH))
 
     def there(limit, *words, **files):
-        """What the signing machine says when asked for WORDS, given FILES."""
+        """What the signing machine says when asked for WORDS, given FILES, and whether Apple still works on it."""
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
             for name in ("sign-ipa.sh", "testflight-upload.py"):
@@ -112,14 +115,25 @@ def upload(args):
                 entry = tarfile.TarInfo(f"{name}.ipa")
                 entry.size = len(data)
                 tar.addfile(entry, io.BytesIO(data))
-        done = signer.shell(shlex.join(["bash", "-c", THERE, "iphone", given["signing_dir"], given["asc_key_json"],
-                                        given["asc_key_file"], *words]), packed.getvalue(), limit)
+        unknown = "; whether it was uploaded is unknown: look in App Store Connect before running this again" if files else ""
+        command = shlex.join(["bash", "-c", THERE, "iphone", given["signing_dir"], given["asc_key_json"], given["asc_key_file"], *words])
+        try:
+            done = signer.shell(command, packed.getvalue(), limit)
+        except subprocess.TimeoutExpired:  # its own words hold the address and the paths
+            raise Failed(f"{words[0]}: no answer in {limit:g} s{unknown}") from None
         said = done.stdout.decode(errors="replace").strip()
-        if done.returncode:
-            raise Failed(f"{words[0]}: {(said + chr(10) + deploy.nameless(done.stderr.decode(errors='replace'))).strip()[-1500:]}")
-        return said
+        if done.returncode and not (files and done.returncode == PROCESSING):
+            error = deploy.nameless(f"{said}\n{done.stderr.decode(errors='replace')}".strip())
+            raise Failed(f"{words[0]}: {error[-1500:]}{unknown if done.returncode == 255 else ''}")
+        return said, done.returncode == PROCESSING
 
-    commit = api(f"commits/{args.commit}")["sha"] if args.commit else deploy.choose(None)[0]
+    if args.commit:
+        # GitHub finds the commits of forks and open pull requests too: only main's checks count.
+        commit = api(f"commits/{args.commit}")["sha"]
+        if red := deploy.missing(deploy.runs_of(commit)):
+            raise Failed(f"{commit[:9]} is not green on main: {red}")
+    else:
+        commit = deploy.choose(None)[0]
     version = gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{{owner}}/{{repo}}/contents/ios/VERSION?ref={commit}").strip()
     if args.dry_run:
         run = run_of(commit)
@@ -132,12 +146,13 @@ def upload(args):
         if bad := deploy.damaged(Path(folder)):
             raise Failed(f"{bad} does not match SHA256SUMS")
         ipa = Path(folder) / "Vendetta.ipa"
-        number = there(300, "next", bundle_of(ipa))
+        number, _ = there(300, "next", bundle_of(ipa))
         if not number.isdigit():
             raise Failed(f"no build number: {number[-300:]}")
         say("signing", f"{commit[:9]} as {version}.{number}")
-        say("signing", there(3600, "upload", Vendetta=numbered(ipa, version, number)))
-    say("signing", f"build {number} is in TestFlight")
+        said, processing = there(LIMIT, "upload", Vendetta=numbered(ipa, version, number))
+        say("signing", said)
+    say("signing", f"build {number} is " + ("uploaded; Apple still processes it, and it comes to TestFlight by itself" if processing else "in TestFlight"))
 
 
 def main():
