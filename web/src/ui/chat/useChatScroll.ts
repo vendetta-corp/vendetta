@@ -5,6 +5,7 @@ import type { ChatRows } from "../../kit/chatState";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { answersIn, glideOurselves, scrollOurselves, scrolledItself } from "../answerGuard";
 import { GROWING_TEXT, filling } from "../opening";
+import type { Logged } from "./useLogged";
 
 export const PAGE = 60;
 
@@ -12,8 +13,8 @@ export function useChatScroll({
   topic,
   known,
   list,
+  logged,
   unreadCount,
-  ready,
   drawn,
   shown,
   setShown,
@@ -32,9 +33,9 @@ export function useChatScroll({
   known: boolean;
   /** What the chat draws from: another object once that changed. */
   list: unknown;
+  /** How a chat drawn from the message log stands. */
+  logged?: Logged;
   unreadCount: number;
-  /** Its messages are here to look for one in. */
-  ready: boolean;
   drawn: ChatRows;
   shown: number;
   setShown: React.Dispatch<React.SetStateAction<number>>;
@@ -219,7 +220,7 @@ export function useChatScroll({
   // A row of the message log can take a message's place, and what is unread comes apart from both.
   useEffect(() => {
     if (store.isViewing(topic)) store.markRead(topic);
-  }, [lastId, topic, list, unreadCount]);
+  }, [lastId, topic, logged?.drawn, logged && unreadCount]);
 
   // The bars beneath and late content (images, code, fonts) change heights; keep the bottom in view.
   // A row the reader opens or closes grows in place, below what shows. A chat
@@ -272,6 +273,8 @@ export function useChatScroll({
     return () => timers.forEach(clearTimeout);
   }, [topic, follow]);
 
+  /** Its messages are here to look for one in. */
+  const ready = !logged || !!logged.stand?.read;
   // A reference opens its reply where it is, rendering older messages as needed, or else the chat's end.
   useEffect(() => {
     if (!focus || !topic || !known || !ready || focused.current === focus.token) return;

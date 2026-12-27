@@ -842,7 +842,8 @@ impl WebChatEngine {
     #[wasm_bindgen(js_name = drawnSizes)]
     pub fn drawn_sizes(&self, topic: Option<String>) -> Vec<u32> {
         let list = self.chat.drawn(&chat::key(topic.as_deref()));
-        list.iter().map(|m| m.text.len() as u32).collect()
+        let units = |text: &str| text.encode_utf16().count() as u32;
+        list.iter().map(|m| units(&m.text)).collect()
     }
 
     /// When the oldest and the newest of them were said; empty without any.
