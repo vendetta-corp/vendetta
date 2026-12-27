@@ -605,3 +605,42 @@ fn the_workers_own_word_is_posted_where_alerts_do_not_sound() {
     assert_eq!(posted("mac asks you"), [root]);
     assert!(posted("only sounds").is_empty());
 }
+
+/// What another worker's alert told is not told again when that worker was away.
+#[test]
+fn an_alert_of_a_worker_that_was_away_is_told_once() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    harness.lock().root = Some(Destination {
+        channel: "root".into(),
+        thread: None,
+        group: None,
+    });
+    let mut read = |alerts: Vec<Value>, fleet: &[&str]| {
+        let workers: Vec<_> = fleet.iter().map(|id| json!({"id": id})).collect();
+        harness.lock().alerts = alerts;
+        harness.lock().workers = Some(json!({"workers": workers}));
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+        let harness = harness.lock();
+        let sent = harness.sent.iter().map(|sent| sent.to_string());
+        sent.filter(|sent| sent.contains("mac asks you")).count()
+    };
+    let alert = |id: u64| {
+        json!({"id": id, "text": "mac asks you", "sound": "ping", "conversation_key": null,
+            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": 1,
+            "state": "fired", "posted": true, "worker": "mac"})
+    };
+    assert_eq!(read(vec![], &["mac"]), 0);
+    assert_eq!(read(vec![alert(1)], &["mac"]), 1);
+    for _ in 0..2 {
+        assert_eq!(read(vec![], &["mac"]), 1);
+        assert_eq!(read(vec![alert(1)], &["mac"]), 1);
+    }
+    // Another of its alerts is told as ever.
+    assert_eq!(read(vec![alert(2), alert(1)], &["mac"]), 2);
+    // Nothing is kept of a worker that left.
+    assert_eq!(read(vec![], &[]), 2);
+    assert_eq!(read(vec![alert(2)], &["mac"]), 3);
+}
