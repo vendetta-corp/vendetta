@@ -104,7 +104,7 @@ pub fn pairing(server: &str, code: &str, loopback_plain: bool) -> Option<Pairing
     (code.chars().count() == 20).then_some(Pairing { url, code })
 }
 
-fn percent_decoded(text: &str) -> String {
+pub(crate) fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
