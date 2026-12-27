@@ -191,7 +191,9 @@ final class AppModel {
     /// The By state sections as they are now, for the Inbox tab's number and a project's screen: worked out when
     /// the chats, their states, unread or newest messages change, never while drawing.
     var liveGroups: [StateGroup] = []
-    /// The same as the By state list shows them, held still while a chat covers it.
+    /// The open cards the owner's computers raised themselves, in no agent's chat: the top of the Inbox, counted with Needs you.
+    var ownCards: [Message] = []
+    /// `liveGroups` as the By state list shows them, held still while a chat covers it.
     var stateGroups: [StateGroup] = []
     /// The By project list as the kit orders it, worked out with the counts.
     var projectLayout = ProjectLayout()

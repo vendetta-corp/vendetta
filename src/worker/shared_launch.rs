@@ -26,6 +26,20 @@ const ROW: usize = 150;
 pub(super) struct Held {
     pub confirmed: Table,
     pub told: Table,
+    /// The confirmed ones could not be read back, so none are in force: the
+    /// card says so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+}
+
+/// The card's first row when the confirmed settings are lost.
+fn lost() -> ConfigChange {
+    ConfigChange {
+        title: "Confirmed before".to_owned(),
+        detail: "can no longer be read on this computer: agents start without shared launch \
+                 settings until you confirm"
+            .to_owned(),
+    }
 }
 
 fn path() -> PathBuf {
@@ -123,9 +137,9 @@ impl Held {
                 }
             }
         }
-        rows.into_iter()
-            .map(|(title, detail)| ConfigChange { title, detail })
-            .collect()
+        let rows = rows.into_iter();
+        let rows = rows.map(|(title, detail)| ConfigChange { title, detail });
+        self.lost.then(lost).into_iter().chain(rows).collect()
     }
 }
 
@@ -133,6 +147,9 @@ impl Held {
 /// when, and a value as [`push`] quotes it. Its value is all another worker
 /// chooses of the words.
 pub(crate) fn worded(row: &ConfigChange) -> bool {
+    if *row == lost() {
+        return true;
+    }
     let title = (row.title.strip_suffix(CONTINUED)).unwrap_or(&row.title);
     let when = title.split_once(' ').and_then(|(harness, rest)| {
         let named = (1..=64).contains(&harness.len())

@@ -297,12 +297,32 @@ pub fn command(command: Command) -> Result<()> {
             let listed: RequestsAnswer = serde_json::from_value(
                 client.call(wire::SECRET_REQUESTS, json!({"request": request}))?,
             )?;
-            let open = listed.requests.first();
-            let access = open.map(|found| found.access);
-            let mut params =
-                json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes});
+            let mut open = listed.requests.first().cloned();
+            // A worker's own card stands for every worker with the same change.
+            if open
+                .as_ref()
+                .is_some_and(|found| matches!(found.requester, Actor::Worker { .. }))
+            {
+                let all: RequestsAnswer =
+                    serde_json::from_value(client.call(wire::SECRET_REQUESTS, json!({}))?)?;
+                open = all
+                    .requests
+                    .into_iter()
+                    .find(|card| card.id == request || also(card).any(|other| other == request))
+                    .or(open);
+            }
+            let cards = open.as_ref();
+            let others: Vec<&str> = cards
+                .into_iter()
+                .flat_map(|card| std::iter::once(card.id.as_str()).chain(also(card)))
+                .filter(|id| *id != request)
+                .collect();
+            let access = open.as_ref().map(|found| found.access);
+            let mut params = json!({"request": request, "allow": allow, "scope": scope,
+                "minutes": minutes, "also": others});
             if allow && access == Some(wire::Access::Ask) {
                 let label = open
+                    .as_ref()
                     .and_then(|found| found.ask.as_ref())
                     .map(|ask| ask.label.clone())
                     .unwrap_or_default();
@@ -324,6 +344,13 @@ pub fn command(command: Command) -> Result<()> {
                 (true, _) if access == Some(wire::Access::Confirm) => println!("Confirmed."),
                 (true, Some(grant)) => println!("Allowed: grant {grant}."),
                 (true, None) => println!("Allowed always: added to the allow list."),
+            }
+            let answer: wire::DecideAnswer = serde_json::from_value(answer)?;
+            for missed in &answer.missed {
+                eprintln!(
+                    "{} did not take it, and still waits: {}",
+                    missed.request, missed.why
+                );
             }
         }
         Command::Grants { json } => {
@@ -673,6 +700,15 @@ fn undecided(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// The other workers' requests a worker's own card stands for.
+fn also(request: &SecretRequest) -> impl Iterator<Item = &str> {
+    let also = match &request.requester {
+        Actor::Worker { also, .. } => also.as_slice(),
+        _ => &[],
+    };
+    also.iter().map(|other| other.request.as_str())
+}
+
 fn request_text(request: &SecretRequest) -> String {
     let who = actor_text(&request.requester);
     if let Some(ask) = &request.ask {
@@ -694,8 +730,14 @@ fn request_text(request: &SecretRequest) -> String {
     }
     if let Some(confirm) = &request.confirm {
         let mut out = format!(
-            "{}  {who} asks you to confirm {}:\n",
-            request.id, confirm.title
+            "{}  {who} {} you to confirm {}:\n",
+            request.id,
+            if also(request).next().is_none() {
+                "asks"
+            } else {
+                "ask"
+            },
+            confirm.title
         );
         for change in &confirm.changes {
             out.push_str(&format!("    {}: {}\n", change.title, change.detail));

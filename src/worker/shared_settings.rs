@@ -81,6 +81,8 @@ fn apply((name, entries, placement): &Told) -> bool {
             return true;
         }
     };
+    // In force beside the config, and not among the confirmed.
+    let lost = held.lost || (held.confirmed.is_empty() && in_force(&config));
     match put(&config, &text) {
         Ok(true) => {
             eprintln!("Coordinator: shared settings updated");
@@ -92,10 +94,11 @@ fn apply((name, entries, placement): &Told) -> bool {
             return false;
         }
     }
-    if held.told == launch {
+    let lost = lost && !launch.is_empty();
+    if held.told == launch && held.lost == lost {
         return true;
     }
-    held.told = launch;
+    (held.told, held.lost) = (launch, lost);
     if let Err(error) = held.write() {
         eprintln!("Coordinator: shared launch settings not kept, tried again: {error:#}");
         return false;
@@ -107,6 +110,14 @@ fn apply((name, entries, placement): &Told) -> bool {
         );
     }
     true
+}
+
+/// Whether the layer beside `config` holds launch settings.
+fn in_force(config: &Path) -> bool {
+    std::fs::read_to_string(vendetta_protocol::config::shared_path(config))
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .is_some_and(|mut layer| !shared_launch::split(&mut layer).is_empty())
 }
 
 /// The shared launch settings that wait for the owner; `None` when none do.
@@ -124,6 +135,7 @@ pub(crate) fn confirm_launch(hash: &str) -> Result<()> {
         "The shared launch settings changed since they were shown: look again and confirm those"
     );
     held.confirmed = held.told.clone();
+    held.lost = false;
     let config = config();
     let path = vendetta_protocol::config::shared_path(&config);
     let mut layer: toml::Table = match std::fs::read_to_string(&path) {
@@ -511,6 +523,21 @@ mod tests {
         for path in [&layer, &state] {
             let mode = std::fs::metadata(path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+        }
+        // What was confirmed can't be read: none in force, and the card says why.
+        for broken in [Some("{"), None] {
+            match broken {
+                Some(text) => std::fs::write(&state, text).unwrap(),
+                None => std::fs::remove_file(&state).unwrap(),
+            }
+            tell("text", one);
+            assert_eq!(taken(), (Icons::Text, None));
+            assert!(rows()[0].contains("can no longer be read"), "{:?}", rows());
+            tell("text", one);
+            assert!(rows()[0].contains("can no longer be read"), "{:?}", rows());
+            assert!(crate::control::delegated::worded(&card.waiting().unwrap()));
+            confirm_launch(&launch_waiting().unwrap().hash).unwrap();
+            assert!(launch_waiting().is_none());
         }
         forget(&config).unwrap();
         assert!(!layer.exists() && !state.exists());

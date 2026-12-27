@@ -110,8 +110,8 @@ extension AppModel {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// How many chats the Needs you section holds: the number on the Inbox tab, and the same everywhere.
-    var needsYou: Int { liveGroups.first { $0.id == "needs_you" }?.topics.count ?? 0 }
+    /// How many chats the Needs you section holds, and the computers' own cards above it: the number on the Inbox tab, and the same everywhere.
+    var needsYou: Int { ownCards.count + (liveGroups.first { $0.id == "needs_you" }?.topics.count ?? 0) }
 
     /// Works the By state sections out again, keeping them when nothing changed, and again when the next snooze ends.
     func regroup() {

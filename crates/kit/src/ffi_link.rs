@@ -14,7 +14,7 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<SecretCardWords>
 }
 
 #[uniffi::export]
-pub fn secret_time_left(expires_ms: i64, now_ms: i64) -> String {
+pub fn secret_time_left(expires_ms: Option<i64>, now_ms: i64) -> String {
     secret_card::time_left(expires_ms, now_ms)
 }
 

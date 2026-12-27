@@ -1653,6 +1653,46 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
 }
 
 #[test]
+fn what_waits_in_the_workers_settings_is_listed_read_whole_and_confirmed() {
+    let (mut screen, sender, log) = screen();
+    let others = json!([{"request": "00112233aabbccdd.r-own", "name": "box"}]);
+    sender
+        .send(Read {
+            secrets: Some(asked(vec![crate::secrets_ui::tests::raised(others)])),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    assert!(draw(&screen, 140, 40).contains("1 secret request"));
+    screen.show(LOCAL, "requests");
+    draw(&screen, 140, 40);
+    screen.view.as_mut().unwrap().focus = Some("request:worker:r-own".into());
+    let shown = draw(&screen, 140, 40);
+    for words in [
+        "mac and box",
+        "Ask you to confirm what agents may do",
+        "waits until you decide",
+        "1 Read and confirm…",
+        "2 Deny",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    press(&mut screen, KeyCode::Char('1'));
+    let shown = draw(&screen, 140, 40);
+    assert!(
+        shown.contains("Confirm what agents may do on mac and box?") && shown.contains("--one"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r-own", "allow": true, "scope": "once",
+            "also": ["00112233aabbccdd.r-own"]})
+    );
+}
+
+#[test]
 fn a_silent_workers_card_stays_and_the_list_names_the_worker() {
     const STUDIO: &str = "00112233aabbccdd";
     let (mut screen, sender, _log) = screen();

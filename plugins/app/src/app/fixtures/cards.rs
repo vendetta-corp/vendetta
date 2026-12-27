@@ -371,6 +371,7 @@ pub(super) fn secrets() -> Value {
         sandbox: None,
         worker: None,
         person: None,
+        computers: None,
     };
     let card = |id: &str, text: &str, secret: wire::SecretCard| {
         let mut message = message(id, Some("t1"), Sender::Agent, text);
@@ -440,7 +441,7 @@ pub(super) fn secrets() -> Value {
                 confirm: None,
                 reason: Some("publish v1.2".into()),
                 command: Some("gh release create v1.2".into()),
-                expires_ms: 1_700_000_600_000,
+                expires_ms: Some(1_700_000_600_000),
                 choices,
                 deny: format!("k:{token}:deny"),
                 decision: None,
@@ -486,7 +487,7 @@ pub(super) fn secrets() -> Value {
             confirm: None,
             reason: Some("keep the deploy token".into()),
             command: None,
-            expires_ms: 1_700_000_600_000,
+            expires_ms: Some(1_700_000_600_000),
             choices: vec![
                 choice(
                     wire::SecretScope::Session,

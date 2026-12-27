@@ -4655,6 +4655,78 @@ fn an_answer_that_cannot_be_sealed_leaves_its_card_and_says_why() {
 }
 
 #[test]
+fn a_workers_own_card_waits_in_the_root_chat_and_a_press_decides_for_whom_it_named() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let raised = |others: &[&str]| {
+        let also: Vec<Value> = others
+            .iter()
+            .map(|name| json!({"request": format!("{name}-own"), "name": name}))
+            .collect();
+        json!({"id": "r-own", "access": "confirm", "at_ms": 0,
+            "expires_ms": vendetta_protocol::secrets::UNTIL_DECIDED_MS, "scopes": ["once"],
+            "requester": {"kind": "worker", "name": "mac", "also": also},
+            "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": "h",
+                "changes": [{"title": "fixture args once confirmed", "detail": "\"--one\""}]}})
+    };
+    let reread = |router: &mut Router| {
+        inbox.push(secrets_changed());
+        router.tick().unwrap();
+        secret_cards(&hub)
+    };
+    harness.lock().secret_requests = vec![raised(&[])];
+    let first = reread(&mut router);
+    assert_eq!(first.len(), 1);
+    assert!(first[0].get("topic").is_none(), "{}", first[0]);
+    assert_eq!(first[0]["secret"]["requester"]["computers"], json!(["mac"]));
+    assert!(first[0]["secret"].get("expires_ms").is_none());
+    assert_eq!(
+        first[0]["text"],
+        "mac asks you to confirm what agents may do\nfixture args once confirmed: \"--one\"\n\
+         It waits until you decide."
+    );
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes[0].body, "mac asks you to confirm what agents may do");
+
+    // Another worker waits for the very same: the card says so in place, its buttons anew.
+    harness.lock().secret_requests = vec![raised(&["box"])];
+    let cards = reread(&mut router);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["id"], first[0]["id"]);
+    assert_eq!(
+        cards[0]["secret"]["requester"]["computers"],
+        json!(["mac", "box"])
+    );
+    let button = |card: &Value| card["secret"]["choices"][0]["data"].clone();
+    let press = |card: &Value| {
+        let data = button(card);
+        let (id, data) = (card["id"].as_str().unwrap(), data.as_str().unwrap());
+        hub.press(7, None, id, data, None, None).is_ok()
+    };
+    assert_ne!(button(&cards[0]), button(&first[0]));
+    press(&first[0]);
+    router.tick().unwrap();
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // One that came since the card was read is not decided by its press.
+    harness.lock().secret_requests = vec![raised(&["box", "vm"])];
+    assert!(press(&cards[0]));
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": "r-own", "allow": true, "scope": "once", "also": ["box-own"]})]
+    );
+    let settled = &secret_cards(&hub)[0];
+    assert_eq!(settled["secret"]["decision"]["state"], "allowed");
+}
+
+#[test]
 fn an_app_secret_card_of_a_worker_out_of_reach_stays_until_it_answers() {
     const WORKER: &str = "00112233aabbccdd";
     let (_directory, harness, hub, mut router) = app_fixture("running");
