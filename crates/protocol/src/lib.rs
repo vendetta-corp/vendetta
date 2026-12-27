@@ -104,6 +104,13 @@ pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
 /// agents before it answers, and nothing was done yet.
 pub const WORKER_STARTING: &str = "worker_starting";
 
+/// Whether `said`, an error, passes by itself, nothing done yet: a sandbox that is not linked
+/// now, is being updated, or has every channel in use.
+pub fn sandbox_not_ready(said: &str) -> bool {
+    let code = said.split(':').next().unwrap_or_default();
+    ["sandbox_unreachable", "sandbox_updating", "sandbox_busy"].contains(&code)
+}
+
 /// How long after its start a worker may answer [`WORKER_STARTING`].
 pub fn starting_limit() -> std::time::Duration {
     deadline("WORKER_STARTING", std::time::Duration::from_secs(10))

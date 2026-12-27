@@ -3,6 +3,7 @@
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
 use vendetta_protocol::rpc::control::{TeamUpdate, Told};
+use vendetta_protocol::rpc::deletions::{ListWaitingDeletions, TakeBackDeletion, WaitingDeletions};
 use vendetta_protocol::rpc::teams::{
     AgentOrder, AssignAgents, Choices, DeleteAgent, EphemeralAgents, GetAgentOrder, GetPins,
     KeepAgents, MuteAgents, QuietSchedule, ReleaseAgents, SetAgentOrder, SetManagers, SetPin,
@@ -25,6 +26,8 @@ pub(super) const METHODS: &[Method] = &[
     ("quiet_schedule", quiet_schedule),
     ("list_order", list_order),
     ("delete_agent", delete_agent),
+    ("waiting_deletions", waiting_deletions),
+    ("take_back_deletion", take_back_deletion),
     ("keep_agents", keep_agents),
     ("ephemeral_agents", ephemeral_agents),
     ("team_update", team_update),
@@ -413,6 +416,19 @@ pub(crate) fn list_order_of(
 fn delete_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: DeleteAgent = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(control.delete_agent(&args)?)?)
+}
+
+fn waiting_deletions(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let _: ListWaitingDeletions = serde_json::from_value(arguments)?;
+    let deletions = vendetta_agents::agents::waiting_deletions::current();
+    Ok(serde_json::to_value(WaitingDeletions {
+        deletions: (*deletions).clone(),
+    })?)
+}
+
+fn take_back_deletion(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: TakeBackDeletion = serde_json::from_value(arguments)?;
+    control.take_back_deletion(&args.agent)
 }
 
 fn keep_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

@@ -5,7 +5,7 @@ use super::*;
 use std::path::Path;
 use vendetta_message_log::{Copied, Log, Room, Row};
 
-const ROOM: Room = Room {
+pub(super) const ROOM: Room = Room {
     accept: 0,
     delete: 0,
 };
@@ -112,7 +112,7 @@ impl Copies<'_> {
 
     /// Waits until the copy of `worker` has each transcript of its fixture agents, byte for byte,
     /// that `texts` are in.
-    fn transcripts(&self, worker: &Worker, id: &str, texts: &[&str]) {
+    pub(super) fn transcripts(&self, worker: &Worker, id: &str, texts: &[&str]) {
         let sessions = worker.0.run(|| {
             PathBuf::from(vendetta_instance::var_os("FIXTURE_AGENT_DIR").unwrap()).join("sessions")
         });
@@ -146,7 +146,7 @@ impl Copies<'_> {
     }
 
     /// Whether any session file there says `text`: packed, a search of the files finds none.
-    fn session_says(&self, id: &str, text: &str) -> bool {
+    pub(super) fn session_says(&self, id: &str, text: &str) -> bool {
         self.sessions(id)
             .is_none_or(|all| all.iter().any(|bytes| has(bytes, text)))
     }
@@ -358,80 +358,6 @@ fn two_workers_each_keep_and_copy_their_own_agents_words() {
             assert!(!holds(&worker.state().join("log"), other), "{other}");
         }
     }
-}
-
-/// It may be at work there, which only it can say: whoever asks, and however, the chat stays whole
-/// until the computer is back. Then both copies go.
-#[test]
-fn a_chat_of_a_computer_that_is_off_stays_until_it_is_back() {
-    // What is deleted and still has its transcript is not read again.
-    timers(&[("MESSAGE_LOG_LIST", "300")]);
-    let coordinator = Coordinator::start("");
-    let copies = Copies(&coordinator);
-    let a = Worker::start("a", "");
-    // A's link is not cut with B's.
-    let code = coordinator.invite("a");
-    a.0.enroll(&coordinator.direct, &code, Some("a"), &[])
-        .unwrap();
-    a.0.linked_to(&coordinator.world, "a");
-    let b = Worker::start("b", "");
-    let id = b.join(&coordinator, "b");
-    let (one, conversation) = agent(&b, "one", "before-the-delete");
-    let there = vendetta_protocol::worker_key(&id, &conversation).unwrap();
-    let listed = |state: &str| {
-        wait(
-            || format!("A lists it {state}"),
-            || {
-                let listed = a.call("list_agents", json!({}));
-                let mut agents = listed["agents"].as_array()?.iter();
-                let own = agents.find(|one| one["conversation_key"] == there.as_str())?;
-                (own["state"] == state).then(|| own["process_key"].clone())
-            },
-        )
-    };
-    b.0.prompt_record(&one, "a-long-task");
-    b.0.status(&one, json!({"state": "running"}));
-    let process = listed("running");
-    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
-    copies.transcripts(&b, &id, &["before-the-delete"]);
-    coordinator.cut();
-    wait(
-        || "B is off".into(),
-        || {
-            let workers = coordinator.world.workers().unwrap();
-            let b = workers.iter().find(|worker| worker.name == "b")?;
-            (b.state != vendetta_protocol::rpc::coordinator::WorkerState::Linked).then_some(())
-        },
-    );
-    for asked in [
-        json!({"agent": there}),
-        json!({"agent": there, "exited": true}),
-    ] {
-        let refused = format!("{:#}", a.try_owner("delete_agent", asked).unwrap_err());
-        assert!(
-            refused.contains("worker_unreachable: Its computer is off")
-                && refused.contains("its chat stays"),
-            "{refused}"
-        );
-    }
-    assert!(copies.holds("before-the-delete") && copies.session_says(&id, "before-the-delete"));
-
-    coordinator.restore();
-    assert_eq!(listed("running"), process);
-    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
-    let working = a.owner("delete_agent", json!({ "agent": there }));
-    assert_eq!(working["rejected"], true, "{working}");
-    b.0.answer_record(&one, "done");
-    b.0.status(&one, json!({"state": "idle"}));
-    listed("idle");
-    let deleted = a.owner("delete_agent", json!({ "agent": there }));
-    assert_eq!(deleted["deleted"], true, "{deleted}");
-    let log = b.state().join("log");
-    gone("the chat, on both", || {
-        holds(&log, "before-the-delete")
-            || copies.holds("before-the-delete")
-            || copies.session_says(&id, "before-the-delete")
-    });
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that

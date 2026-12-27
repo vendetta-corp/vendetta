@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
-use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link, settled};
 use vendetta_coordinator::coordinator::joins;
 pub(crate) use vendetta_coordinator::coordinator::joins::Unanswered;
 use vendetta_people::people::remote::{
@@ -30,7 +30,7 @@ use vendetta_people::people::remote::{
 use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::coordinator::FleetCall;
-use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::{Changed, SilentWorker};
@@ -945,6 +945,7 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     let master = vendetta_base::enrollment::told_master().is_some_and(|master| master.id == id);
     joins::entry(&mut entry, id, name, master);
     joins::managed(&mut entry, &vendetta_agents::agents::teams::current());
+    vendetta_agents::agents::waiting_deletions::mark([&mut entry]);
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -1717,6 +1718,28 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     send(&link, on_agent(key, method, params))
 }
 
+/// Leaves the owner's deletion of `key`, whose worker is off, with the
+/// coordinator, which has that worker delete it once it is back.
+pub fn delete_later(key: &str, exited: bool) -> Result<DeletionAsked> {
+    let link = link().context(UNLINKED)?;
+    let asked = json!({"agent": key, "exited": exited});
+    let kept = ask(&link, "fleet_delete_later", asked, LISTING_TIME)?;
+    Ok(serde_json::from_value(kept)?)
+}
+
+/// The owner takes the deletion of `key` back.
+pub fn take_back_deletion(key: &str) -> Result<DeletionTakenBack> {
+    use vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE;
+    let id = vendetta_base::enrollment::worker_id()
+        .context("This host has joined no coordinator, so no deletion waits")?;
+    let link = link().with_context(|| {
+        format!("{COORDINATOR_UNREACHABLE}: take it back once the coordinator is reached again")
+    })?;
+    let back = json!({"agent": vendetta_agents::agents::shared::up(&id, key)});
+    let answer = ask(&link, "fleet_take_back_deletion", back, LISTING_TIME)?;
+    Ok(serde_json::from_value(answer)?)
+}
+
 /// How long another worker has to tell its manager an update before it is asked
 /// again, under the same request ID: the relay's other notices wait meanwhile.
 const TELL_TIME: Duration = Duration::from_secs(5);
@@ -1751,9 +1774,9 @@ pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::age
             Some(why) => Told::Refused(why.to_owned()),
             None => Told::Taken,
         },
-        Err(error) if one_call::settles(&error) => Told::Refused(format!("{error:#}")),
+        Err(error) if settled::settles(&error) => Told::Refused(format!("{error:#}")),
         Err(error) => Told::Away {
-            may_have_run: one_call::cut_off(&error) || one_call::still_runs(&error),
+            may_have_run: settled::cut_off(&error) || settled::still_runs(&error),
             why: format!("{error:#}"),
         },
     }

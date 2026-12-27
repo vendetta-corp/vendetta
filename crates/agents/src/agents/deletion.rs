@@ -16,7 +16,7 @@ use std::{
 };
 use vendetta_harness::wire::Process;
 pub use vendetta_protocol::deletion::{Deletion, Kind};
-use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::rpc::deletions::{DELETE_GOES_ON, DeletedConversation};
 
 /// What the worker does once conversations are deleted, past their own
 /// chats: tells the fleet, so the coordinator's app deletes its chats of them.
@@ -74,10 +74,7 @@ impl Deleting {
         let (mut going, _) = ended
             .wait_timeout_while(going, limit, |going| taken(going))
             .unwrap_or_else(|poison| poison.into_inner());
-        anyhow::ensure!(
-            !taken(&going),
-            "Another Delete of this conversation is still going on; look again in a moment"
-        );
+        anyhow::ensure!(!taken(&going), "{DELETE_GOES_ON}; look again in a moment");
         going.extend(conversations.iter().cloned());
         Ok(Self(conversations))
     }

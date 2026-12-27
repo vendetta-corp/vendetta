@@ -516,7 +516,7 @@ const ANY_PLUGIN: &str = "
     stop_scheduler subscribe tailnet team team_update teams test_notification tools_caller
     tools_report tools_status tools_targets transcript_part trigger_schedule ui_call
     ui_contributions ui_page ui_page_keys ui_remove_page ui_reply ui_set_contributions
-    ui_set_page ui_take update_schedule wait_for_agent window_viewports worker_memory
+    ui_set_page ui_take update_schedule wait_for_agent waiting_deletions window_viewports worker_memory
     worker_status workflow_effective workflow_review workflows";
 
 /// Every method of the socket is on one list of who may call it, and the lists hold.
@@ -1492,7 +1492,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 182);
+    assert_eq!(seen.len(), 184);
 }
 
 #[test]

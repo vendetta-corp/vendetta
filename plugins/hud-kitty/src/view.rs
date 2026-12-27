@@ -269,6 +269,7 @@ mod tests {
             log_chat: None,
             picture: None,
             deletes_ms: None,
+            deletion: None,
             quiet: false,
             quiet_schedule: false,
             flagged: false,

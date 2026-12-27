@@ -584,10 +584,12 @@ impl Prompts {
         listed
     }
 
-    /// A waiting prompt has not changed since it was sent.
-    fn waits_since(&self, conversation: &str, at_ms: i64) -> bool {
+    /// A waiting prompt has not changed since it was sent, but for a message of the inbox, whose
+    /// row in the log says when that was.
+    pub(super) fn waits_since(&self, conversation: &str, at_ms: i64) -> bool {
         self.prompts.iter().any(|prompt| {
-            prompt.waiting() && prompt.conversation_key == conversation && prompt.changed_ms > at_ms
+            let since = prompt.waiting() && !prompt.kept && prompt.changed_ms > at_ms;
+            since && prompt.conversation_key == conversation
         })
     }
 

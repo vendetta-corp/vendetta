@@ -276,7 +276,7 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         .call("delete_agent", json!({"agent": conversation}))
         .unwrap();
     assert_ne!(refused["deleted"], true, "{refused}");
-    let told = "It was stopped but not deleted; delete it again";
+    let told = vendetta_protocol::rpc::deletions::STOPPED_NOT_DELETED;
     assert!(refused.to_string().contains(told), "{refused}");
     assert!(moving.lock().unwrap().is_none());
     let requests = app.call("deletions_list", json!({})).unwrap();

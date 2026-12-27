@@ -140,6 +140,8 @@ pub struct Coordinator {
     pub installs: Arc<super::installs::Installs>,
     /// Deleted agents whose chats its app may still hold.
     pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// The deletions that wait for a worker that is off.
+    pub deletions: super::waiting_deletions::WaitingDeletions,
     /// The workers' message logs, copied.
     pub message_logs: Arc<super::message_logs::MessageLogs>,
     /// Whether it runs an app of its own.
@@ -262,6 +264,9 @@ pub fn serve() -> Result<()> {
             state.join("installs.json"),
         )?),
         deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        deletions: super::waiting_deletions::WaitingDeletions::open(
+            state.join("waiting-deletions.json"),
+        )?,
         message_logs: Arc::new(super::message_logs::MessageLogs::open(
             state.join("message-logs"),
         )?),
@@ -348,6 +353,12 @@ pub fn serve() -> Result<()> {
                     .deleted_chats
                     .run(|keys| super::plugins::delete_chats(&coordinator, keys));
             })?;
+    }
+    {
+        let coordinator = coordinator.clone();
+        vendetta_instance::Builder::new()
+            .name("coordinator deletions".into())
+            .spawn(move || super::waiting_deletions::run(&coordinator))?;
     }
     {
         let registry = coordinator.registry.clone();
@@ -1021,6 +1032,13 @@ pub(super) fn worker_call(
     if method == "fleet_call" {
         return whole_call(coordinator, id, contained, params);
     }
+    if method == "fleet_delete_later" {
+        let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
+        return Ok(serde_json::to_value(asked)?);
+    }
+    if method == "fleet_take_back_deletion" {
+        return super::waiting_deletions::take_back(coordinator, params);
+    }
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
@@ -1316,13 +1334,15 @@ fn history_of_former(coordinator: &Coordinator, worker: &str, args: &Value) -> R
 }
 
 /// Removes an enrolled worker, `by_owner` for good: its token refused, its
-/// leases, projects' places, and sealed keys gone.
+/// leases, projects' places, and sealed keys gone. It confirms the deletions that
+/// waited for it.
 pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool) -> Result<()> {
     let made = coordinator.registry.provisioned(id);
     ensure!(
         coordinator.registry.remove(id, by_owner)?,
         "No worker {id} is enrolled"
     );
+    coordinator.deletions.worker_removed(id)?;
     coordinator.leases.drop_worker(id)?;
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;

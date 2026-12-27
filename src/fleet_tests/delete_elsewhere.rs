@@ -34,7 +34,7 @@ fn history(worker: &Worker, conversation: &str) -> Vec<Value> {
 }
 
 /// Ends `agent`, once `worker` records that.
-fn end(worker: &Worker, agent: &crate::world::Agent, conversation: &str) {
+pub(super) fn end(worker: &Worker, agent: &crate::world::Agent, conversation: &str) {
     agent.kill();
     wait(
         || "its exit is recorded".into(),

@@ -205,6 +205,25 @@ impl MessageLogs {
         Ok(serde_json::to_value(stands)?)
     }
 
+    /// Whether `worker`'s copy has a chat of this conversation.
+    pub(super) fn holds(&self, worker: &str, harness: &str, conversation: &str) -> Result<bool> {
+        // One without a copy is not to be given one.
+        Ok(self.folder.join(worker).is_dir()
+            && self.with(worker, |copied| copied.holds(harness, conversation))?)
+    }
+
+    /// Deletes `worker`'s chats of a conversation it has no more, or that went with it.
+    pub(super) fn forget(&self, worker: &str, harness: &str, conversation: &str) -> Result<()> {
+        // One without a copy is not to be given one.
+        if self.folder.join(worker).is_dir() {
+            self.with(worker, |copied| {
+                copied.delete_conversation(harness, conversation)
+            })?;
+            self.readers.tell(worker);
+        }
+        Ok(())
+    }
+
     /// Whether the disk is to be looked at now.
     fn look(&self) -> bool {
         let mut looked = lock(&self.looked);
@@ -291,7 +310,16 @@ pub(super) fn call(
     if coordinator.message_logs.look() {
         watch_disk(coordinator, id);
     }
-    coordinator.message_logs.call(id, method, params)
+    let gone = match method {
+        "log_delete" => read::<Delete>(params.clone(), method)?.gone,
+        _ => Vec::new(),
+    };
+    let answer = coordinator.message_logs.call(id, method, params)?;
+    super::waiting_deletions::copy_deleted(coordinator, id, &gone)?;
+    if matches!(method, "log_delete" | "log_copy") {
+        super::waiting_deletions::copy_changed(coordinator, id)?;
+    }
+    Ok(answer)
 }
 
 /// Tells the owner, through worker `id`, once when the coordinator's disk gets low and once when
