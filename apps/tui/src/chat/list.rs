@@ -196,6 +196,13 @@ pub(crate) fn shown(state: Option<AgentState>) -> Option<Shown> {
     })
 }
 
+/// Since when a chat's agent compacts its conversation, where that is what it shows.
+pub(crate) fn compacting(topic: &Topic) -> Option<i64> {
+    topic
+        .compacting_ms
+        .filter(|_| vendetta_kit::chat_row::compacts(topic.state))
+}
+
 /// What a chat's row says it is doing, in words; none when nothing.
 pub(crate) fn doing(topic: &Topic, unreachable: bool, now_ms: i64) -> Option<String> {
     use vendetta_kit::words;
@@ -207,6 +214,13 @@ pub(crate) fn doing(topic: &Topic, unreachable: bool, now_ms: i64) -> Option<Str
     }
     if topic.stopping_ms.is_some() {
         return Some(vendetta_kit::stop::stop_control(topic.stopping_ms, now_ms).label);
+    }
+    if let Some(since) = compacting(topic) {
+        let said = vendetta_kit::chat_row::COMPACTING;
+        return Some(match words::ago(since, now_ms) {
+            span if span.is_empty() || span == "now" => said.into(),
+            span => format!("{said} · {span}"),
+        });
     }
     match topic.state {
         AgentState::Running => {

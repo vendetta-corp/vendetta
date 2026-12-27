@@ -85,6 +85,8 @@ pub(super) struct WireSnapshot {
     pub(super) permission_mode: Option<Value>,
     #[serde(default)]
     pub(super) turn: Option<Value>,
+    #[serde(default)]
+    pub(super) compacting: Option<Value>,
 }
 /// What Claude's header says the next prompt runs with. With no `level`, the
 /// model runs at the `wanted` one, else its default, under `cap`, lowered to one
@@ -334,6 +336,8 @@ pub(super) struct Snapshot {
     pub(super) permission_mode: Option<String>,
     /// The main loop's current turn, which changes as each turn starts.
     pub(super) turn: Option<String>,
+    /// The main conversation is being compacted.
+    pub(super) compacting: bool,
 }
 impl Snapshot {
     pub(super) fn read(bytes: &[u8]) -> Result<Self> {
@@ -371,6 +375,7 @@ impl Snapshot {
             auth_failed: part::<bool>(wire.auth_failed).unwrap_or(false),
             permission_mode: token(wire.permission_mode),
             turn: token(wire.turn),
+            compacting: part::<bool>(wire.compacting).unwrap_or(false),
         })
     }
 }

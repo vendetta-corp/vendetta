@@ -280,9 +280,13 @@ export function navEntry(label: string) {
   return list.find((c) => "page" in (c.on as object) && c.label.includes(label) && (c as { slot?: string }).slot !== "chat_menu");
 }
 
-/** Opens the info window of the open chat, from its title: a window under it, on a phone a sheet. */
+/** The title of the open chat, `name`'s where several are: the button that opens the chat's menu. */
+export const chatTitle = (name?: string) => screen.getByRole("main", name === undefined ? {} : { name }).querySelector<HTMLElement>(".chat__about")!;
+
+/** Opens the info window of the open chat, from Details in its title's menu: a window under it, on a phone a sheet. */
 export async function openAbout(user: Opened["user"], name: string) {
-  await user.click(screen.getByRole("main", { name }).querySelector<HTMLElement>(".chat__about")!);
+  await user.click(chatTitle(name));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   return screen.findByRole("dialog", { name: (n) => n === `About ${name}` || n === name });
 }
 

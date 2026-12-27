@@ -146,14 +146,18 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
              case \" $* \" in *\" --resume \"*) ;; *) [ -e {dir}/vanish ] && \
              {{ printf x >> {dir}/vanished; exit 1; }} ;; esac\n\
+             program={program}\n\
+             case \" $* \" in *\" --resume \"*) [ -e {dir}/ends ] && program={unnamed} ;; esac\n\
              export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}{control}\n\
              unset TMUX TMUX_PANE\n\
-             exec {program} --exact world::tests::fixture_agent --nocapture\n",
+             exec \"$program\" --exact world::tests::fixture_agent --nocapture\n",
             dir = quote(dir),
             state = quote(&state),
             native = quote(&vendetta_agents::agents::interactive::directory().unwrap()),
             hooks = quote(&vendetta_agents::agents::hooks::directory()),
             program = quote(&program),
+            // Under its own name no listing takes it for an agent.
+            unnamed = quote(&own_program()),
             DIR = AGENT_DIR,
             NATIVE = AGENT_NATIVE,
             HOOKS = AGENT_HOOKS,
@@ -1057,6 +1061,11 @@ pub(crate) fn agent_main() {
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), &status).unwrap();
+    // With `ends`, a resume exits as soon as it has reported, before any
+    // listing had it.
+    if resumed.is_some() && dir.join("ends").exists() {
+        std::process::exit(1);
+    }
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
     if resumed.is_some() && dir.join("crash").exists() {
@@ -1140,6 +1149,10 @@ pub(crate) fn agent_main() {
                     for image in request["images"].as_array().into_iter().flatten() {
                         writeln!(photos, "{image}").unwrap();
                     }
+                }
+                // With `silent`, it goes with what it took and never answers.
+                if dir.join("silent").exists() {
+                    continue;
                 }
                 response["submitted"] = json!(true);
             }

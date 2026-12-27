@@ -11,7 +11,7 @@
 .chat--empty {
   justify-content: center;
 }
-/* The title bar: one block at its left opens what there is to know of the agent. */
+/* The title bar: one block at its left opens the chat's menu. */
 .chat__head {
   flex: none;
   display: flex;
@@ -95,8 +95,11 @@
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-.chat__chevron {
+.chat__arrow {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: -2px;
   color: var(--ink-3);
 }
@@ -1038,15 +1041,7 @@ button.thinking__label {
   padding: var(--space-md) var(--space-lg);
 }
 
-.chat__more-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
 .more-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
   min-width: 14px;
   height: 14px;
   padding: 0 3px;

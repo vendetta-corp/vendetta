@@ -2,10 +2,10 @@
 // A link replaced after the page was hidden, deflated frames, Stopping's clock, and the menu's
 // place at each size: e2e/agent-actions.spec.ts.
 import { expect, test } from "vitest";
-import { type Opened, all, mock, openApp, openRow, reloadApp, row, screen, sentFrames, waitFor, within } from "../test/app";
+import { all, chatTitle, mock, openApp, openRow, reloadApp, row, screen, sentFrames, waitFor, within, type Opened } from "../test/app";
 
 const rightClick = (user: Opened["user"], target: Element) => user.pointer({ keys: "[MouseRight]", target });
-const more = (user: Opened["user"], name: string) => user.click(within(screen.getByRole("main", { name })).getByRole("button", { name: "More" }));
+const more = (user: Opened["user"], name: string) => user.click(chatTitle(name));
 async function pick(user: Opened["user"], name: string | RegExp) {
   const item = await screen.findByRole("menuitem", { name });
   await waitFor(() => expect(item).toBeEnabled());
@@ -108,19 +108,20 @@ test("an agent on an older build says so and restarts; a busy one restarts after
   const { user } = await openApp("#/topic/t9");
   const label = "Claude 2.1.330 · update available";
   const head = () => document.querySelector<HTMLElement>(".chat__head")!;
-  // The More button carries a "1" badge, as iOS's: the build line is its hover, Restart its menu's item.
-  const moreButton = () => within(head()).queryByRole("button", { name: "More (1 update available)" });
-  await waitFor(() => expect(moreButton()).not.toBeNull());
-  expect(head().querySelector(".more-badge")).toHaveAttribute("title", label);
+  // The title's arrow carries a "1" badge, as iOS's: the build line is its hover, Restart its menu's item.
+  const waits = () => within(head()).queryByRole("button", { name: /1 update available$/ });
+  await waitFor(() => expect(waits()).not.toBeNull());
+  expect(head().querySelector(".chat__arrow .more-badge")).toHaveTextContent("1");
+  expect(waits()!.title.split("\n")).toContain(label);
   expect(row("Pantry sync")).not.toHaveTextContent("update available");
-  await user.click(moreButton()!);
-  // The waiting update leads the menu, with the button's count.
-  const first = (await screen.findAllByRole("menuitem"))[0];
+  await user.click(waits()!);
+  // The waiting update leads the chat's actions, after Details, with the title's count.
+  const first = (await screen.findAllByRole("menuitem"))[1];
   expect(first).toHaveAccessibleName(/^Restart · update available ?, 1$/);
   expect(first.querySelector(".menu__badge")).toHaveTextContent("1");
   await pick(user, /^Restart · update available/);
   await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(/^Restarted \S/));
-  await waitFor(() => expect(moreButton()).toBeNull());
+  await waitFor(() => expect(waits()).toBeNull());
   expect(head().querySelector(".more-badge")).toBeNull();
   expect(restarts.filter((f) => f.action === "restart").map((f) => f.args)).toEqual([{ topic: "t9" }]);
   // Working, it asks first, then restarts it anyway.
