@@ -11,6 +11,7 @@ runs:
       shell: bash
       env:
         ACTION_REF: ${{ github.action_ref }}
+        GH_TOKEN: ${{ github.token }}  # the job's own, to download Vendetta's build
       run: '"$GITHUB_ACTION_PATH/run.sh" install'
     - name: Agents
       shell: bash

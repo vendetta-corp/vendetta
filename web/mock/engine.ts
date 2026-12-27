@@ -9,6 +9,7 @@ import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
 import { pinnedField } from "./pins";
 import { listAfter, listField } from "./list";
+import { chatLines } from "./log";
 import { addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
@@ -172,6 +173,7 @@ export function snapshot(known: Set<string> = new Set()): J {
     messages: sent.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(`${conversation(m)}/${key}`)))),
     ...(older.length ? { older } : {}),
     waiting: [...messages.filter((m) => m.from === "owner" && m.receipt === "waiting"), ...followed].map(({ topic, id, receipt, cancellable }) => ({ topic, id, receipt, cancellable })),
+    lines: chatLines(),
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
     progress: Object.entries(progress).map(([topic, p]) => ({ topic, progress: p })),

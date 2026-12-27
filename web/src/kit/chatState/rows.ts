@@ -2,7 +2,9 @@
 import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import type * as Wire from "../wire";
-import { type ChatState, engineReading, key } from "./engine";
+import type { LogLine } from "../log";
+import { type ChatState, engineReading } from "./engine";
+import { drawnSpan } from "./logged";
 import { find } from "./messages";
 
 /** `read`, once per state and chat: every row asks on each change of the store, and the state rarely changes. */
@@ -227,6 +229,8 @@ export interface ChatRows {
   days: boolean[];
   /** Routine team update runs, each by the shown message it stands in for. */
   routine: Map<string, RoutineRun>;
+  /** The quiet lines between the rows of a chat of the message log. */
+  lines?: LogLine[];
 }
 
 /** A manager's routine team updates drawn as one collapsed row (`rows::RoutineRun`). */
@@ -304,7 +308,7 @@ const NO_ROWS: ChatRows = { start: 0, earlier: false, shown: [], rows: [], inter
 export function rows(state: ChatState, topic: string | undefined, options: RowsOptions): ChatRows {
   const engine = engineReading(state);
   if (!engine) return NO_ROWS;
-  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(state.messages[key(topic)] ?? [])))));
+  return chatRows(JSON.parse(engine.rows(topic, options.rows, options.showThinking, options.showToolCalls, options.showLiveDiffs ?? true, options.running, options.mode ?? "all", new Float64Array(dayStarts(drawnSpan(state, topic))))));
 }
 
 /** The kit's rows (`wasm_chat::rows_json`) as the views take them. */
@@ -318,6 +322,7 @@ export function chatRows(drawn: {
   threads: KitThread[];
   interrupted: string[];
   routine: (Omit<RoutineRun, "looks"> & { looks: MessageLook[] })[];
+  lines?: LogLine[];
 }): ChatRows {
   const shown = threaded(drawn.shown, drawn.threads);
   return {
@@ -330,6 +335,7 @@ export function chatRows(drawn: {
     looks: new Map(shown.map((m, i) => [m.id, drawn.looks[i]])),
     days: drawn.rows.map((row) => row.day),
     routine: new Map(drawn.routine.map((run) => [run.id, { ...run, looks: new Map(run.messages.map((m, i) => [m.id, run.looks[i]])) }])),
+    lines: drawn.lines,
   };
 }
 
@@ -348,9 +354,12 @@ export function questions(state: ChatState, topic: string | undefined, last: num
 
 /** When each chat was last active, while its messages are the same: every row asks on each change of the store. */
 const active = new WeakMap<Message[], number>();
+/** The same of chats of the message log, whose line changes too. */
+const activeOf = once((state, topic) => (topic === undefined ? undefined : (engineReading(state)?.activity(topic) ?? undefined)));
 
 /** When a chat was last active, as the kit says it: a manager's folded routine updates leave it as it was. */
 export function activity(state: ChatState, topic: Topic): number {
+  if (topic.log) return activeOf(state, topic.id, topic.state) ?? topic.createdMs;
   const list = state.messages[topic.id];
   if (!list?.length) return topic.createdMs;
   let at = active.get(list);
