@@ -800,7 +800,7 @@ describe("managers and their teams", () => {
       await vi.waitFor(() => expect(deletions().length).toBe(3));
       refuse(deletions()[2].request);
       await several;
-      expect(store.toast).toMatchObject({ text: "Deleted 1 of 2; It is kept. Alpha: Its turn may go on.", error: true });
+      expect(store.toast).toMatchObject({ text: "Deleted 1 of 2. Charlie was not deleted: It is kept. Alpha: Its turn may go on.", error: true });
       expect(store.toast?.warning).toBeUndefined();
       vi.advanceTimersByTime(8000);
       expect(store.toast).toBeDefined();
@@ -821,7 +821,7 @@ describe("managers and their teams", () => {
     await expect.poll(() => sent.length).toBe(2);
     receive({ type: "agents_result", request: sent[1].request, action: "delete", ok: false, uncertain: false, message: "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted." });
     await done;
-    expect(store.toast).toMatchObject({ text: "Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.", error: true });
+    expect(store.toast).toMatchObject({ text: "Deleted 1 of 2. Charlie was not deleted: It is working, asking, or waiting on an approval; wait for it, or interrupt it first.", error: true });
   });
 
   it("takes chats out of their teams and dissolves teams", async () => {
