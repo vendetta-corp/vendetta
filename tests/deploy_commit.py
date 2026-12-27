@@ -105,7 +105,7 @@ VENDETTA = """#!/bin/bash
 [ ! -e "$T/stuck" ] || exec sleep 60  # sleep-ok: a worker that answers nothing
 [ "$*" != "coordinator workers --json" ] || [ ! -e "$T/odd" ] || { cat "$T/odd"; exit; }
 case "$*" in
-    "coordinator status --json") [ ! -e "$T/alone" ] || { echo '{"state": "off"}'; exit; }; printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
+    "coordinator status --json") ! { [ -e "$T/no link" ] && [ "${HOME##*/}" = lap ]; } || exit 1; [ ! -e "$T/alone" ] || { echo '{"state": "off"}'; exit; }; printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
     "coordinator workers --json")
         ! { [ -e "$T/mute" ] && grep -q "built from $(cat "$T/mute")" "$0"; } || exit 1
         printf '['; for h in desk lap air me; do
@@ -501,6 +501,12 @@ def main() -> None:
         write(top / "odd", json.dumps([*listed, away]))
         out = deploy(*awake, ok=False)
         assert f"old one runs {OLD[:9]} and is not in this run: update it with the others, or remove it" in out, out
+        # One of this run whose worker does not answer is named as that, not as missing.
+        write(top / "odd", json.dumps(listed))
+        (top / "no link").touch()
+        out = deploy(*awake, ok=False)
+        assert "the worker of lap does not answer" in out and "not in this run" not in out, out
+        (top / "no link").unlink()
         write(top / "odd", json.dumps([*listed, {**away, "revision": NEW}]))
         assert f"{NEW[:9]}: me + desk + lap + air, then edge\n" in deploy(*awake, "--dry-run")
         write(top / "odd", "7")
@@ -620,8 +626,19 @@ def main() -> None:
         deploy("--host", "me")
         assert "which goes back first, is not among the rest" in deploy("--back", NEW, "--host", "me", "--host", "asleep", ok=False)
         deploy("--back", NEW, "--host", "me")
-        # Nothing that --back could be asked beside.
-        assert "--back has no --dry-run" in deploy("--back", NEW, "--dry-run", "--host", "lap", ok=False)
+        # Whether that is free is only looked at.
+        assert "going back is free" in deploy("--back", NEW, "--dry-run", "--host", "me", "--host", "desk")
+        write(edge / ".config/vendetta/coordinator.toml", "[[shared]]\n[shared.settings.harnesses.codex]\nargs = ['x']\n")
+        out = deploy("--back", NEW, "--dry-run", "--host", "edge", ok=False)
+        assert "harnesses.codex.args" in out and "failed on edge" in out, out
+        (edge / ".config/vendetta/coordinator.toml").unlink()
+        all_run(OLD)
+        # Going back takes out what the old version can't read, with no word of anyone's.
+        deploy(NEW, "--host", "lap")
+        chat = lap / ".local/state/vendetta/notifications/messaging-app-native-owner.json"
+        write(chat, '{"topics":[],"owed":[{"request":"r","sequence":1,"destination":{},"message":"m"}],"generation":1}')
+        deploy("--back", NEW, "--host", "lap")
+        assert chat.read_text() == '{"topics":[],"generation":1}' and len(list(chat.parent.glob(chat.name + ".before-back-*"))) == 1
         # One that is asleep was not put back.
         assert "NOT PUT BACK" in deploy("--back", NEW, "--host", "asleep", ok=False)
 

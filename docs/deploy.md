@@ -35,8 +35,12 @@ ssh = "me@coordinator.example"
   deployed there; the coordinator goes back first.
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
   install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
-- **A version whose files the one before cannot read:** `--repair PROGRAM` is copied along and run on going back,
-  with the services stopped. `PROGRAM --try` must change nothing; it is run before the install.
+- **Is going back free?** `deploy.py --back COMMIT --dry-run` says so and changes nothing. It names the chats whose saved
+  messages their agents did not read yet: the version before never gives those, so let them go out, or cancel them, first.
+- **What the version before cannot read** is taken out on going back, with the services stopped, by `scripts/deploy/repair.py`,
+  which every deploy copies along: messages on their way to their computer, and the note that a computer was removed for
+  good, whose chats show again. It says which chats, and leaves each file as it was beside it, `NAME.before-back-DATE`.
+  `--repair PROGRAM` takes its place; `PROGRAM --try`, run before the install, must change nothing.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.
 - **Chats** are never put back; a copy of before is in `~/.cache/vendetta-deploy/COMMIT/before/chats`, with the

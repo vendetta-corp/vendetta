@@ -28,6 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HOST_SH = Path(__file__).resolve().parent / "host.sh"
+REPAIR = Path(__file__).resolve().parent / "repair.py"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "vendetta" / "config.toml"
 CACHE = Path.home() / ".cache" / "vendetta-deploy-downloads"  # not in host.sh's folder, which it tidies
 SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
@@ -231,10 +232,17 @@ class Host:
     def coordinator(self):
         return bool(self.before["coordinator"])
 
+    def free(self):
+        """Says whether this machine can go back with nothing lost; raises when something has to be done first."""
+        looked = self.shell("python3 - --look", REPAIR.read_bytes(), 300)
+        self.say(looked.stdout.decode(errors="replace"))
+        if looked.returncode:
+            raise Failed(nameless(looked.stderr.decode(errors="replace").strip())[-500:] or "going back is not free")
+
     def step(self, name, commit, limit, *more):
         return self.host_sh(name, commit, limit, RUN, *more)
 
-    def take(self, commit, folder, repair=None):
+    def take(self, commit, folder, repair):
         """Copies the commit beside the install and checks it there."""
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
@@ -242,8 +250,7 @@ class Host:
                          f"vendetta-plugins-{self.target}.tar.gz"):
                 tar.add(folder / name, name)
             tar.add(HOST_SH, "host.sh")
-            # Always there, as an earlier try's would stay: empty for none.
-            text = Path(repair).read_bytes() if repair else b""
+            text = Path(repair).read_bytes()
             entry = tarfile.TarInfo("repair")
             entry.size, entry.mode = len(text), 0o755
             tar.addfile(entry, io.BytesIO(text))
@@ -517,13 +524,15 @@ def left_apart(hosts, off, commit):
         if host.after["workers"] is None:
             return "the coordinator does not say which computers it sees"
         if left := old_ones(host.after["workers"], commit, here):
+            if silent := [host.name for host in hosts if not host.coordinator and host.after["link"] is None]:
+                return f"the worker of {', '.join(silent)} does not answer, so which of the coordinator's computers it is is unknown: start it first"
             return f"{', '.join(left)} and is not in this run: update it with the others, or remove it from the coordinator"
     return ""
 
 
-def back(hosts, commit, off):
+def back(hosts, commit, off, look):
     """Puts back what ran before COMMIT, the coordinator first: beside older computers a newer one's messages are
-    refused."""
+    refused. With LOOK only says whether that is free."""
     def one(host):
         if len(commit) < 7 or not host.asked.startswith(commit):
             raise Failed(f"the last deploy here was {host.asked[:9] or 'none'}")
@@ -535,6 +544,8 @@ def back(hosts, commit, off):
         if left:
             raise Failed(f"it went back, but: {'; '.join(left)}")
 
+    if look:
+        return together(hosts, Host.free)[1], off
     computers = [host for host in hosts if not host.coordinator]
     # One that never got COMMIT has nothing to put back, and holds up no computer.
     first = [host for host in hosts if host.coordinator
@@ -566,7 +577,7 @@ def deploy(args):
         for name in off:
             say(name, "does not answer: left out")
         if args.back:
-            return back(hosts, args.back, off)
+            return back(hosts, args.back, off, args.dry_run)
         commit, run = chosen.result() if chosen else (args.commit, None)
     if not re.fullmatch("[0-9a-f]{40}", commit or ""):
         raise Failed("--archives needs the full COMMIT they were built from")
@@ -611,7 +622,7 @@ def deploy(args):
     asked = [host for host in parts[0] if apart or int(host.before["people"] or 0)]
     if together(asked, lambda host: host.rest(apart))[1]:
         raise Failed("nothing installed anywhere")
-    _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair))
+    _, failed = together(hosts, lambda host: host.take(commit, folder, args.repair or REPAIR))
     if failed:
         raise Failed("nothing installed anywhere")
     if together(asked, lambda host: host.rest(apart))[1]:  # once more, as copying takes its time
@@ -653,17 +664,15 @@ def main():
     parser.add_argument("commit", nargs="?")
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
     parser.add_argument("--ssh", metavar="COMMAND", help="in place of [deploy] ssh_command, as 'tailscale ssh'")
-    parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
+    parser.add_argument("--dry-run", action="store_true", help="say what would be installed where, or with --back whether going back is free; change nothing")
     parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
-    parser.add_argument("--repair", metavar="PROGRAM", help="makes what COMMIT saved readable for the version before: run "
-                        "by a machine that goes back, its services stopped; with --try it changes nothing")
+    parser.add_argument("--repair", metavar="PROGRAM", help="in place of repair.py, which makes what COMMIT saved readable for the "
+                        "version before: run by a machine that goes back, its services stopped; with --try it changes nothing")
     args = parser.parse_args()
     if args.look and (args.commit or args.back or args.archives or args.repair or args.dry_run):
         parser.error("--look only looks: it goes with --host and --ssh")
-    if args.back and args.dry_run:
-        parser.error("--back has no --dry-run: it goes back")
     if args.repair and not Path(args.repair).is_file():
         parser.error(f"no file {args.repair}")
     if sys.platform == "darwin":
@@ -673,10 +682,10 @@ def main():
     except Failed as error:
         sys.exit(f"deploy: {error}")
     for name, why in off.items():
-        say(name, ("NOT PUT BACK" if args.back else "NOT SEEN" if args.look else "NOT DEPLOYED") + f": {why}")
+        say(name, ("NOT SEEN" if args.look or args.back and args.dry_run else "NOT PUT BACK" if args.back else "NOT DEPLOYED") + f": {why}")
     if failed or off:
         sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed), off and "left out " + ", ".join(off)))))
-    say("deploy", "looked" if args.look else "all done")
+    say("deploy", "looked" if args.look or args.back and args.dry_run else "all done")
 
 
 if __name__ == "__main__":
