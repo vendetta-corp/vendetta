@@ -85,6 +85,9 @@ pub struct State {
     /// The owner's messages that wait for their agent: IDs, never text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) waiting: Vec<super::receipts::Followed>,
+    /// Until when, by its own clock, each computer's conversations have their chats (`missed.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) seen: BTreeMap<String, i64>,
     /// Which write of this file it is: its cursors file applies only to the
     /// write it names (`cursors.rs`).
     #[serde(default)]

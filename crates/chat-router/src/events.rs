@@ -90,6 +90,8 @@ pub(super) struct History {
     listed: HashSet<String>,
     /// When each conversation last did something.
     pub(super) updated: Arc<HashMap<String, i64>>,
+    /// Those that are over, which their worker had listed running.
+    ended: Arc<HashSet<String>>,
     /// The early keys of each conversation that has some.
     early: Arc<EarlyKeys>,
     /// The process keys that name no conversation, or not their entry's.
@@ -239,6 +241,12 @@ impl Router {
     pub(super) fn history_updated(&mut self) -> Option<Arc<HashMap<String, i64>>> {
         self.observed.inbox.as_ref()?;
         Some(self.history()?.updated.clone())
+    }
+
+    /// The conversations that are over, beside [`Self::history_updated`].
+    pub(super) fn history_ended(&mut self) -> Option<Arc<HashSet<String>>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.ended.clone())
     }
 
     /// The name the owner gave a conversation, if any.
@@ -404,6 +412,13 @@ impl Router {
                     }
                     updated
                 })),
+                ended: Arc::new(
+                    entries
+                        .iter()
+                        .filter(|entry| entry["exited"] == true && entry["observed"] == true)
+                        .filter_map(key)
+                        .collect(),
+                ),
                 early: Arc::new(
                     entries
                         .iter()

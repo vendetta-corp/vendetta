@@ -477,6 +477,7 @@ mod tests {
             }),
             branch: None,
             exited,
+            observed: true,
             starting: false,
             resumed: false,
             named: true,

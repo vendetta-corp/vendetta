@@ -107,6 +107,8 @@ mod idle_timeout;
 mod input;
 #[path = "../late_exit.rs"]
 mod late_exit;
+#[path = "../missed.rs"]
+mod missed;
 #[path = "../names.rs"]
 pub mod names;
 #[path = "../owed.rs"]
@@ -272,6 +274,7 @@ pub struct Router {
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
+    missed: missed::Missed,
     unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
@@ -512,6 +515,7 @@ impl Router {
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
             waiting: Vec::new(),
+            seen: BTreeMap::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -585,6 +589,7 @@ impl Router {
             recovered: Vec::new(),
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
+            missed: missed::Missed::default(),
             unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,

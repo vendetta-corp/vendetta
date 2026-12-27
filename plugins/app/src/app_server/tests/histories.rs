@@ -16,6 +16,8 @@ struct Chat {
     runs: usize,
     /// The coordinator's worker it is on, when not the one asked.
     worker: Option<&'static str>,
+    /// Its worker never listed it running, as what an agent runs in a turn of its own.
+    nested: bool,
 }
 
 /// A record of a transcript.
@@ -59,7 +61,7 @@ impl Chat {
                "session_id": format!("session-{}", self.number), "project": "vendetta",
                "updated_ms": self.turns.last().map_or(0, |turn| turn.ts_ms), "cwd": "/nowhere", "pane": "", "window": "",
                "tmux_session_id": "", "sessions": [], "server_key": "", "managed": true,
-               "exited": !self.live, "resumed": false, "named": false})
+               "exited": !self.live, "observed": !self.nested, "resumed": false, "named": false})
     }
 
     /// Its transcript's newest `limit` entries up to `before`, the newest last.
@@ -152,6 +154,8 @@ struct Fleet {
     unlisted: bool,
     /// It is, and keeps no transcripts.
     keeps_none: bool,
+    /// `WORKER`'s link is down: no list has its chats.
+    away: bool,
 }
 
 impl Fleet {
@@ -163,6 +167,7 @@ impl Fleet {
             bound: Duration::from_secs(3600),
             unlisted: false,
             keeps_none: false,
+            away: false,
         }))
     }
 
@@ -170,9 +175,11 @@ impl Fleet {
         let ok = Reply::Ok;
         let mut held = fleet.lock().unwrap();
         let named = |key: &str| held.chats.iter().find(|chat| chat.conversation() == key);
+        let away = held.away;
+        let there = |chat: &&Chat| !away || chat.worker.is_none();
         match method {
             "list_agents" => {
-                let live = held.chats.iter().filter(|chat| chat.live);
+                let live = held.chats.iter().filter(there).filter(|chat| chat.live);
                 ok(json!({"agents": live.map(Chat::entry).collect::<Vec<_>>()}))
             }
             "list_history" => {
@@ -192,7 +199,7 @@ impl Fleet {
                         chat.iter().map(Chat::entry).collect()
                     }
                     None if params["conversation_keys"].is_array() => Vec::new(),
-                    None => held.chats.iter().map(Chat::entry).collect(),
+                    None => held.chats.iter().filter(there).map(Chat::entry).collect(),
                 };
                 ok(json!({ "entries": entries }))
             }
@@ -499,6 +506,7 @@ fn chats(exited: usize, live: usize, messages: usize) -> Vec<Chat> {
             turns: (0..messages).map(|at| turn(number, at)).collect(),
             runs: 0,
             worker: None,
+            nested: false,
         })
         .collect()
 }
@@ -1763,4 +1771,91 @@ fn peak_mb() -> i64 {
         1 << 10
     };
     usage().ru_maxrss / unit
+}
+
+/// The messages of the chat of `chat`, once the app lists it over.
+fn over(app: &Restarted, chat: &Chat) -> Vec<String> {
+    let topic = wait_for("the conversation has its chat, over and read", || {
+        let snapshot = app.plugin.fixture.hub.lock().snapshot_json();
+        let topics = snapshot["topics"].as_array()?;
+        let topic = topics
+            .iter()
+            .find(|topic| topic["fleet_key"] == chat.fleet_key().as_str())?;
+        (topic["state"] == "exited" && topic.get("history").is_none())
+            .then(|| topic["id"].as_str().unwrap().to_owned())
+    });
+    let hub = app.plugin.fixture.hub.lock();
+    let messages = hub.messages.get(&Some(topic)).into_iter().flatten();
+    messages.map(|message| message.text.clone()).collect()
+}
+
+/// A conversation of two messages that ran and ended just now.
+fn ended(number: usize, worker: Option<&'static str>) -> Chat {
+    let mut chat = Chat {
+        worker,
+        ..chats(number + 1, 0, 0).pop().unwrap()
+    };
+    chat.say(true, &format!("Chat {number} asked"));
+    chat.say(false, &format!("Chat {number} answered"));
+    chat
+}
+
+/// Conversations that began and ended while the plugin had no link to their computer have their
+/// chats once it is back: its own worker's connection, or another worker's link. One no worker
+/// listed running gets none, nor one that was over before.
+#[test]
+fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
+    rest(Duration::from_millis(30));
+    let mut all = chats(2, 2, 2);
+    all[3].worker = Some(WORKER);
+    let fleet = Fleet::new(all.clone());
+    let app = restarted(&fleet, &[], active(&[0, 1]));
+    let count = || {
+        let snapshot = app.plugin.fixture.hub.lock().snapshot_json();
+        snapshot["topics"].as_array().unwrap().len()
+    };
+    // One from before anything of that worker was seen: its chat was never this app's.
+    let ticked = || {
+        let listed = app.worker.called("list_agents").len();
+        wait_for("the router goes on", || {
+            app.worker.emit("agents");
+            (app.worker.called("list_agents").len() > listed + 2).then_some(())
+        });
+    };
+    wait_for("the chats are read", || {
+        (0..4).all(|chat| app.history(chat).is_null()).then_some(())
+    });
+    let before = Chat {
+        turns: vec![turn(0, 0)],
+        ..ended(4, None)
+    };
+    fleet.lock().unwrap().chats.push(before);
+    app.worker.emit("history");
+    ticked();
+    assert_eq!(count(), 4);
+
+    // Nothing tells the router: its connection is cut first.
+    let own = ended(5, None);
+    let nested = Chat {
+        nested: true,
+        ..ended(6, None)
+    };
+    fleet.lock().unwrap().chats.extend([own.clone(), nested]);
+    app.worker.cut();
+    assert_eq!(over(&app, &own), ["Chat 5 asked", "Chat 5 answered"]);
+
+    // Another worker's link: the router goes on meanwhile.
+    fleet.lock().unwrap().away = true;
+    app.worker.emit("history");
+    ticked();
+    let theirs = ended(7, Some(WORKER));
+    fleet.lock().unwrap().chats.push(theirs.clone());
+    fleet.lock().unwrap().away = false;
+    app.worker.emit("history");
+    assert_eq!(over(&app, &theirs), ["Chat 7 asked", "Chat 7 answered"]);
+    ticked();
+    assert_eq!(count(), 6, "each once, and no other");
+    app.worker.cut();
+    ticked();
+    assert_eq!(count(), 6);
 }

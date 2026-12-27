@@ -1238,6 +1238,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 checkout: located.checkout,
                 branch: located.branch,
                 exited: entry.exited,
+                observed: history::observed(&entry),
                 starting: !entry.exited
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
@@ -1380,6 +1381,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             checkout: located.checkout,
             branch: located.branch,
             exited: entry.exited,
+            observed: history::observed(&entry),
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             // The title is a name the owner gave the conversation.

@@ -886,6 +886,24 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
     Ok(Appended::Written)
 }
 
+/// Whether the worker ever had `entry`'s process among its running agents: only those are observed,
+/// and what an agent runs in a turn of its own is known by its hooks alone.
+pub fn observed(entry: &Entry) -> bool {
+    observed_in(&directory(), entry)
+}
+
+fn observed_in(dir: &Path, entry: &Entry) -> bool {
+    !entry.exited || dir.join(format!("{}.json", observation(entry))).exists()
+}
+
+/// The name of the journal of what was observed of `entry`'s process.
+fn observation(entry: &Entry) -> String {
+    format!(
+        "observed-{}-{}-{}",
+        entry.provider, entry.pid, entry.process_start
+    )
+}
+
 /// Records a live agent's observation, as [`append`] does, unless its
 /// journal already holds this same observation: a listing reads, and only
 /// writes, locks, and parses journals when something changed.
@@ -894,10 +912,7 @@ fn observe(dir: &Path, observation: &Entry) {
         static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
             std::sync::Mutex::new(None);
     }
-    let name = format!(
-        "observed-{}-{}-{}",
-        observation.provider, observation.pid, observation.process_start
-    );
+    let name = self::observation(observation);
     let fingerprint = serde_json::to_string(observation).unwrap_or_default();
     let key = dir.join(&name).to_string_lossy().into_owned();
     {
