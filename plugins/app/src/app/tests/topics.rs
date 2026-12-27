@@ -663,7 +663,13 @@ fn a_chat_says_since_when_its_agent_compacts() {
     assert!(told(TopicState::Idle, Some(7)).is_empty());
     assert_eq!(told(TopicState::Idle, None), [(json!("idle"), None)]);
     told(TopicState::Running, Some(9));
-    assert_eq!(told(TopicState::Exited, Some(9)), [(json!("exited"), None)]);
+    // Stopped as it compacts, before a listing without it.
+    state.mark_stopped(&chat, "first");
+    let topic = state.wire_topic(state.topic(&chat).unwrap());
+    assert_eq!(
+        (topic.state, topic.compacting_ms),
+        (TopicState::Exited, None)
+    );
 }
 
 #[test]
