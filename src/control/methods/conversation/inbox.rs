@@ -1160,7 +1160,7 @@ fn started_for(control: &mut Control, conversation: &str, message: &Message) {
             return;
         }
         // Once it takes input: refused before.
-        let closed = control.close_agent(&id, true);
+        let closed = control.close_agent(&id, true, Some(conversation));
         if !closed.is_ok_and(|closed| closed.terminated) {
             std::thread::sleep(pause);
             continue;
