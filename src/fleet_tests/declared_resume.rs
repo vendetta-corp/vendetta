@@ -290,8 +290,8 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         assert_eq!(drawn, [true, true, true, false, false, false], "{left:?}");
     });
 
-    // B leaves, the only other worker: it holds none of them any more. Then A
-    // does, and has no fleet.
+    // B leaves, and may join again with all of them: nothing is known of any.
+    // Then A does, and has no fleet.
     let held = || {
         a.0.run(|| {
             let terminals =
@@ -304,14 +304,14 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
     };
     let kept = held().unwrap();
     assert!(both.iter().all(|key| kept.contains(key)), "{kept:?}");
-    for worker in [&b, &a] {
-        worker
-            .0
-            .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
-            .unwrap();
-        wait(
-            || "they are gone".into(),
-            || held()?.is_empty().then_some(()),
-        );
-    }
+    super::coordinator::leave(&b);
+    wait(
+        || "what B holds can't be told".into(),
+        || held().is_none().then_some(()),
+    );
+    super::coordinator::leave(&a);
+    wait(
+        || "they are gone".into(),
+        || held()?.is_empty().then_some(()),
+    );
 }
