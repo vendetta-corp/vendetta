@@ -46,6 +46,7 @@ mod sandbox_stopped;
 mod sandbox_team_updates;
 mod secrets;
 mod secrets_people;
+mod shared_launch;
 mod sharing_store;
 mod team_create;
 mod team_relay;
