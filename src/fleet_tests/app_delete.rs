@@ -45,7 +45,7 @@ os._exit(0)
 "#;
 
 /// The coordinator's app's chats: `(conversation_key, process_key, thread)`.
-type Chats = Arc<Mutex<Vec<(String, String, String)>>>;
+pub(super) type Chats = Arc<Mutex<Vec<(String, String, String)>>>;
 
 /// What the coordinator's app's chats are bound through.
 const APP: &str = "coordinator-app";
@@ -80,7 +80,7 @@ fn serve_bound_topics(socket: &std::path::Path, service: &str) -> vendetta_proto
 }
 
 /// The next question which chats are bound, unless none comes `within` this.
-fn asked(
+pub(super) fn asked(
     client: &vendetta_protocol_rt::Client,
     name: &str,
     within: Duration,
@@ -95,7 +95,11 @@ fn asked(
     Some((call, taken["args"].clone()))
 }
 
-fn answer(client: &vendetta_protocol_rt::Client, (call, args): (u64, Value), chats: &Chats) {
+pub(super) fn answer(
+    client: &vendetta_protocol_rt::Client,
+    (call, args): (u64, Value),
+    chats: &Chats,
+) {
     let topics: Vec<Value> = chats
         .lock()
         .unwrap()
@@ -120,7 +124,7 @@ fn answer(client: &vendetta_protocol_rt::Client, (call, args): (u64, Value), cha
         .unwrap();
 }
 
-fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
+pub(super) fn answer_calls(client: &vendetta_protocol_rt::Client, name: &str, chats: &Chats) {
     if let Some(question) = asked(client, name, Duration::from_millis(100)) {
         answer(client, question, chats);
     }
@@ -602,7 +606,7 @@ fn a_delete_from_another_worker_of_a_conversation_with_chats_alone_reaches_the_a
 }
 
 /// A worker with a plugin that has chats, for a test to answer as.
-fn with_chats() -> (Worker, vendetta_protocol_rt::Client, tempfile::TempDir) {
+pub(super) fn with_chats() -> (Worker, vendetta_protocol_rt::Client, tempfile::TempDir) {
     let scratch = vendetta_layers_testing::tempdir().unwrap();
     let path = |name: &str| scratch.path().join(name);
     let (bridge, socket) = (path("bridge.py"), path("chats.sock"));
@@ -650,7 +654,7 @@ fn idle_with_a_chat(worker: &Worker, chats: &Chats, name: &str) -> (crate::world
 }
 
 /// An exited conversation of the history, with a chat.
-fn exited_with_a_chat(worker: &Worker, chats: &Chats, name: &str) -> String {
+pub(super) fn exited_with_a_chat(worker: &Worker, chats: &Chats, name: &str) -> String {
     let (agent, key) = idle_with_a_chat(worker, chats, name);
     agent.kill();
     wait(
@@ -676,7 +680,7 @@ fn delete(worker: &Worker, terminal: &crate::world::Agent, key: &str) {
 }
 
 /// The deletions of `key`'s chats, as their plugin's router reads them.
-fn deletions_of(service: &vendetta_protocol_rt::Client, key: &str) -> Vec<Value> {
+pub(super) fn deletions_of(service: &vendetta_protocol_rt::Client, key: &str) -> Vec<Value> {
     let listed = service.call("deletions_list", json!({})).unwrap();
     let mut requests = listed["requests"].as_array().unwrap().clone();
     requests.retain(|request| request["conversation_key"] == key);

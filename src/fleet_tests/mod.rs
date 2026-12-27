@@ -17,6 +17,7 @@ mod coordinator;
 mod credentials;
 mod declared_resume;
 mod delete_elsewhere;
+mod delete_turns;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
