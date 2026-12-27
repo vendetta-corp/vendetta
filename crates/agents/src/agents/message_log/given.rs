@@ -39,7 +39,7 @@ enum Word {
         /// Its row, which says so already.
         row: i64,
         /// It is in the inbox.
-        kept: Option<inbox::Message>,
+        kept: Option<Box<inbox::Message>>,
     },
     /// Its harness surely never got it.
     Refused { key: Key, id: String },
@@ -183,7 +183,7 @@ impl Sending {
             at_ms: message.at_ms,
             send: Arc::downgrade(&self.going),
             row: message.key,
-            kept: Some(message.clone()),
+            kept: Some(Box::new(message.clone())),
         });
         self.given = Some((key, id.clone()));
         self.refused = false;
