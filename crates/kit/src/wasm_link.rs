@@ -130,12 +130,14 @@ pub fn launch_deletion_words(titles: &str) -> String {
 }
 
 /// The toast once deletions are done, as JSON `{text, tone, stays}`; `deleted` is a
-/// JSON list of `{title, continues?}`, `stayed` of `{title, why, uncertain?}`.
+/// JSON list of `{title, continues?}`, `waiting` of `{title, computer?, kept?}`, `stayed` of `{title, why, uncertain?}`.
 #[wasm_bindgen(js_name = launchDeletionOutcome)]
-pub fn launch_deletion_outcome(deleted: &str, stayed: &str) -> String {
+pub fn launch_deletion_outcome(deleted: &str, waiting: &str, stayed: &str) -> String {
     let deleted: Vec<launch::DeletedChat> = serde_json::from_str(deleted).unwrap_or_default();
+    let waiting: Vec<launch::WaitingChat> = serde_json::from_str(waiting).unwrap_or_default();
     let stayed: Vec<launch::StayedChat> = serde_json::from_str(stayed).unwrap_or_default();
-    serde_json::to_string(&launch::deletion_outcome(&deleted, &stayed)).unwrap_or_default()
+    serde_json::to_string(&launch::deletion_outcome(&deleted, &waiting, &stayed))
+        .unwrap_or_default()
 }
 
 /// The toast after an `agents` action, as JSON `{text, tone, stays}`; `subject` is JSON.

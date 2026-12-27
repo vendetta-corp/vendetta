@@ -303,7 +303,8 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
     }
     // Its computer is off: nothing is deleted yet, and the chat says so itself.
     if reply["deletion"].is_object() {
-        return Ok(json!({"conversation_key": reply["agent"], "waits": true}));
+        return Ok(json!({"conversation_key": reply["agent"], "waits": true,
+            "computer": reply["deletion"]["computer"]}));
     }
     ensure!(reply["deleted"] == true, "Invalid deletion receipt");
     let mut deleted = json!({"conversation_key": reply["agent"]});

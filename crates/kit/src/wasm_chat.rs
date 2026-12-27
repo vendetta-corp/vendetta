@@ -313,6 +313,7 @@ fn topic(t: &Topic) -> Value {
     set("choiceMs", json!(t.choice_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
+    set("deletion", json!(t.deletion_note()));
     set("history", json!(t.history));
     set("ended", json!(t.ended));
     set("sandbox", json!(t.sandbox));

@@ -404,6 +404,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("status", "vendetta"),
             ("stop", "vendetta"),
             ("todo", "builtin"),
+            ("undelete", "vendetta"),
             ("unkeep", "vendetta"),
             ("unmute", "vendetta"),
             ("usage", "vendetta"),
@@ -1005,7 +1006,7 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
             "delete",
             "conv-off",
             true,
-            json!({"conversation_key": "conv-off", "waits": true}),
+            json!({"conversation_key": "conv-off", "waits": true, "computer": "mini"}),
         ),
         (
             "take_back_deletion",
@@ -1022,7 +1023,7 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
     ] {
         write(
             &mut socket,
-            json!({"type":"agents","request":action,"action":action,"args":{"conversation_key":key}}),
+            json!({"type":"agents","request":format!("{action} {key}"),"action":action,"args":{"conversation_key":key}}),
         );
         let reply = next_of(&mut socket, "agents_result");
         assert_eq!(reply["ok"], ok, "{reply}");

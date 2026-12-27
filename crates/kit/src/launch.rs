@@ -662,6 +662,19 @@ pub struct DeletedChat {
     pub continues: Option<String>,
 }
 
+/// A chat whose deletion waits for its computer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct WaitingChat {
+    pub title: String,
+    /// Its computer's name (the answer's `computer`).
+    #[serde(default)]
+    pub computer: Option<String>,
+    /// The owner keeps it, as far as is known here.
+    #[serde(default)]
+    pub kept: bool,
+}
+
 /// A chat the owner chose to delete that was not, or may not have been.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -712,11 +725,64 @@ fn stayed_words(stayed: &[StayedChat]) -> Vec<String> {
         .collect()
 }
 
-/// The toast once deletions are done: how many went, which of several stayed
-/// and why, and whose work goes on, named among several.
-pub fn deletion_outcome(deleted: &[DeletedChat], stayed: &[StayedChat]) -> AgentToast {
-    let total = deleted.len() + stayed.len();
+/// Which chats go once their computers are back, those of one computer together.
+fn waiting_words(waiting: &[WaitingChat]) -> Vec<String> {
+    let mut computers: Vec<(&WaitingChat, Vec<&str>)> = Vec::new();
+    for chat in waiting {
+        let same = |of: &&mut (&WaitingChat, _)| {
+            (&of.0.computer, of.0.kept) == (&chat.computer, chat.kept)
+        };
+        match computers.iter_mut().find(same) {
+            Some((_, titles)) => titles.push(&chat.title),
+            None => computers.push((chat, vec![&chat.title])),
+        }
+    }
+    (computers.into_iter())
+        .map(|(chat, titles)| {
+            let one = titles.len() == 1;
+            let computer = chat.computer.as_deref();
+            let computer = computer.unwrap_or(if one {
+                "its computer"
+            } else {
+                "their computer"
+            });
+            let kept = match (chat.kept, one) {
+                (false, _) => "",
+                (true, true) => ", unless it is still kept",
+                (true, false) => ", unless they are still kept",
+            };
+            format!(
+                "{} will be deleted when {computer} is back{kept}",
+                named(&titles)
+            )
+        })
+        .collect()
+}
+
+/// The toast once deletions are done: how many went, which wait for their
+/// computers, which of several stayed and why, and whose work goes on, named
+/// among several.
+pub fn deletion_outcome(
+    deleted: &[DeletedChat],
+    waiting: &[WaitingChat],
+    stayed: &[StayedChat],
+) -> AgentToast {
+    let total = deleted.len() + waiting.len() + stayed.len();
     let mut text = match (stayed, deleted) {
+        _ if !waiting.is_empty() => {
+            let waits = waiting_words(waiting);
+            if let (1, [], []) = (waits.len(), stayed, deleted) {
+                waits.concat()
+            } else {
+                let gone =
+                    (!deleted.is_empty()).then(|| format!("Deleted {} of {total}.", deleted.len()));
+                let waits = waits.into_iter().map(|words| words + ".");
+                let said: Vec<_> = (gone.into_iter().chain(waits))
+                    .chain(stayed_words(stayed))
+                    .collect();
+                said.join(" ")
+            }
+        }
         ([], [one]) => format!("Deleted {}", one.title),
         ([], _) => format!("Deleted {} chats", deleted.len()),
         ([one], []) => one.why.clone(),
@@ -747,7 +813,7 @@ pub fn deletion_outcome(deleted: &[DeletedChat], stayed: &[StayedChat]) -> Agent
     AgentToast {
         text,
         tone: tone.into(),
-        stays: goes_on || (total > 1 && !stayed.is_empty()),
+        stays: goes_on || !waiting.is_empty() || (total > 1 && !stayed.is_empty()),
     }
 }
 
@@ -798,6 +864,8 @@ mod tests {
     #[derive(Deserialize)]
     struct DeletionCase {
         deleted: Vec<DeletedChat>,
+        #[serde(default)]
+        waiting: Vec<WaitingChat>,
         stayed: Vec<StayedChat>,
         toast: (String, String),
         /// It stays as long as a warning.
@@ -936,7 +1004,7 @@ mod tests {
     #[test]
     fn deletions_say_what_went() {
         for case in fixture().deletions {
-            let said = deletion_outcome(&case.deleted, &case.stayed);
+            let said = deletion_outcome(&case.deleted, &case.waiting, &case.stayed);
             assert_eq!(said.stays, case.stays, "{}", said.text);
             assert_eq!((said.text, said.tone), case.toast);
         }

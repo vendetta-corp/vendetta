@@ -240,6 +240,19 @@ impl Copied {
         self.delete(&[never_had(-1, harness, conversation)])
     }
 
+    /// Whether it has a chat of this conversation, in a copy before this one too.
+    pub fn holds(&self, harness: &str, conversation: &str) -> Result<bool> {
+        if !self.now.chats_of(harness, conversation)?.is_empty() {
+            return Ok(true);
+        }
+        for log in self.earlier()? {
+            if !log.chats_of(harness, conversation)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Begins a copy of another log of the same home. The ones before stay, and what was deleted
     /// stays so.
     pub fn begin_anew(&mut self) -> Result<()> {

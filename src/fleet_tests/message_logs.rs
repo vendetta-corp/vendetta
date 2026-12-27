@@ -5,7 +5,7 @@ use super::*;
 use std::path::Path;
 use vendetta_message_log::{Copied, Log, Room, Row};
 
-const ROOM: Room = Room {
+pub(super) const ROOM: Room = Room {
     accept: 0,
     delete: 0,
 };

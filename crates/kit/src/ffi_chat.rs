@@ -3,6 +3,7 @@
 //! chats, messages, and topics as records. Parts of a message few carry
 //! (a Progress card, a question, marks) travel as wire JSON, decoded only for those.
 use crate::chat::{self, Chat, ChatChange, Effect};
+use crate::ffi_chat_view::KitDeletionNote;
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
 use serde::Serialize;
@@ -336,6 +337,8 @@ pub struct KitTopic {
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
+    /// What it says of its deletion that waits for its computer.
+    pub deletion: Option<KitDeletionNote>,
     /// "failed" while its history could not be read, "retrying" until it is read, "missing"
     /// when it is found nowhere, "unconnected" when the chat has no agent.
     pub history: Option<String>,
@@ -417,6 +420,7 @@ fn topic(t: &Topic) -> KitTopic {
         choice_ms: t.choice_ms,
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
+        deletion: t.deletion_note().map(Into::into),
         history: t.history.map(|history| match history {
             wire::TopicHistory::Failed => "failed".to_owned(),
             wire::TopicHistory::Retrying => "retrying".to_owned(),

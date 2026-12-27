@@ -803,6 +803,7 @@ fn a_delete_waits_for_a_computer_that_is_off_and_is_taken_back() {
     update(&mut router, &harness, 3, "/undelete", false);
     router.tick().unwrap();
     assert_eq!(times(&harness, "This chat stays."), 1);
+    router.tick().unwrap();
     assert_eq!(waits(&harness), None);
     assert!(harness.lock().waiting_deletions.is_empty());
 }

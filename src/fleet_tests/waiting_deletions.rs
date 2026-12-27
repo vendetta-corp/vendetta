@@ -287,6 +287,56 @@ fn a_chat_used_again_before_its_computer_is_back_stays() {
     assert!(Copies(&pair.coordinator).holds("words-of-the-used"));
 }
 
+/// Somebody took up both again there without a word: one still runs, the other was
+/// closed.
+#[test]
+fn a_chat_started_again_before_its_computer_is_back_stays() {
+    let pair = Pair::start();
+    let (runs, first) = agent(&pair.b, "runs", "words-of-the-running");
+    let (closed, second) = agent(&pair.b, "closed", "words-of-the-closed");
+    let said = ["words-of-the-running", "words-of-the-closed"];
+    pair.copied(&said);
+    end(&pair.b, &runs, &first);
+    end(&pair.b, &closed, &second);
+    let [there, ended] = [&first, &second].map(|key| pair.there(key));
+    pair.cut();
+    pair.delete(&there);
+    pair.delete(&ended);
+    let again = |name: &str| {
+        let agent = pair.b.0.start_agent(&pair.b.0.dir.join(name), name);
+        pair.b.0.status(&agent, json!({"state": "idle"}));
+        agent
+    };
+    let (runs, closed) = (again("runs"), again("closed"));
+    wait(
+        || "both run again".into(),
+        || {
+            let listed = pair.b.call("list_agents", json!({}));
+            let agents = listed["agents"].as_array()?;
+            let run = |pid| agents.iter().any(|one| one["pid"] == pid);
+            (run(runs.pid) && run(closed.pid)).then_some(())
+        },
+    );
+    end(&pair.b, &closed, &second);
+    pair.coordinator.restore();
+    shows(&pair.a, &[(&there, "refused"), (&ended, "refused")]);
+    for (key, _, why) in waiting(&pair.a) {
+        assert_eq!(
+            why.as_deref(),
+            Some("It was started again after that"),
+            "{key}"
+        );
+    }
+    let alerts = wait(
+        || "the owner is alerted of both".into(),
+        || Some(alerts(&pair.b)).filter(|alerts| alerts.len() == 2),
+    );
+    let text = "Not deleted: it was started again after that.";
+    assert!(alerts[0]["text"].as_str().unwrap().starts_with(text));
+    pair.copied(&said);
+    assert!(runs.alive());
+}
+
 /// The owner's deletion of an ended chat takes a kept one too, but not one they
 /// keep on its computer after they asked, or may have.
 #[test]
@@ -353,6 +403,145 @@ fn a_chat_goes_as_its_computer_is_removed_for_good() {
     let refused = (pair.a).try_owner("delete_agent", json!({"agent": goes}));
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(waiting(&pair.a), []);
+}
+
+/// The coordinator ended as it removed the computer, before it knew that this
+/// confirmed the deletions: it settles that as it starts again.
+#[test]
+fn a_removal_cut_short_leaves_no_deletion_waiting() {
+    let pair = Pair::start();
+    let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
+    pair.copied(&["words-that-go"]);
+    pair.cut();
+    pair.delete(&pair.there(&goes));
+    let state = vendetta_coordinator::coordinator::state_directory;
+    let state = pair.coordinator.world.run(state);
+    let copy = |from: &std::path::Path, to: &std::path::Path| {
+        let done = std::process::Command::new("cp")
+            .arg("-R")
+            .args([from, to])
+            .status();
+        assert!(done.unwrap().success());
+    };
+    let before = tempfile::tempdir().unwrap();
+    let before = before.path().join("state");
+    copy(&state, &before);
+    (pair.coordinator).call("coordinator_remove", json!({"id": pair.b_id}));
+
+    // One that has the removal, and of the deletions what was before it.
+    let settles = |removed: bool| {
+        let world = crate::world::coordinator::Coordinator::start_on("again", "", &[], |to| {
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            assert!(!to.exists());
+            copy(&before, to);
+            if removed {
+                copy(&state.join("workers.json"), &to.join("workers.json"));
+            }
+        });
+        let state = world.run(vendetta_coordinator::coordinator::state_directory);
+        let list = move || {
+            let kept = std::fs::read(state.join("waiting-deletions.json")).unwrap();
+            let kept: Value = serde_json::from_slice(&kept).unwrap();
+            kept["value"].as_array().unwrap().len()
+        };
+        (Coordinator::of(world), list)
+    };
+    let (coordinator, waiting) = settles(true);
+    wait(|| "none waits".into(), || (waiting() == 0).then_some(()));
+    let copies = Copies(&coordinator);
+    gone("its copy", || copies.holds("words-that-go"));
+    // Without the removal it waits on.
+    let (coordinator, waiting) = settles(false);
+    assert_eq!(waiting(), 1);
+    assert!(Copies(&coordinator).holds("words-that-go"));
+}
+
+/// A worker that deleted it goes off before its copy on the coordinator went: that
+/// goes with the worker's own word, or with the worker.
+#[test]
+fn a_deletion_stays_until_the_copy_is_gone_too() {
+    use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Source};
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let folder = tempfile::tempdir().unwrap();
+    let mut log = Log::open(folder.path(), super::message_logs::ROOM).unwrap();
+    for (id, text) in [("one", "words-of-one"), ("two", "words-of-two")] {
+        log.put_chat(&Chat {
+            id: id.into(),
+            home: b.id.clone(),
+            term: 1,
+            harness: "fixture".into(),
+            conversation: Some(id.into()),
+            project: None,
+            title: None,
+            created_ms: 1,
+            read_n: 0,
+            muted: false,
+            moved_from: None,
+        })
+        .unwrap();
+        let said = Entry {
+            source: Source {
+                id: id.into(),
+                part: 0,
+            },
+            kind: Kind::Reply,
+            request: None,
+            content: Content {
+                text: text.into(),
+                ..Default::default()
+            },
+        };
+        log.append(id, &[said], None).unwrap();
+    }
+    let deletes: Answer = Arc::new(|method, params| match method {
+        "delete_agent" => Ok(json!({"agent": params["agent"], "deleted": true})),
+        _ => bail!("The stand-in serves no {method}"),
+    });
+    let copies = Copies(&coordinator);
+    let changes = log.changes(None, 99, usize::MAX).unwrap();
+    let link = b.link(&coordinator, deletes.clone());
+    link.call("log_copy", json!({"changes": changes})).unwrap();
+    drop(link);
+    off(&coordinator, "b");
+    assert!(copies.holds("words-of-one") && copies.holds("words-of-two"));
+
+    let [one, two] = ["one", "two"].map(|session| {
+        let key = vendetta_protocol::conversation_key("", "fixture", 0, "", session);
+        worker_key(&b.id, &key).unwrap()
+    });
+    for key in [&one, &two] {
+        a.owner("delete_agent", json!({"agent": key}));
+    }
+    let deleted = || {
+        let state = vendetta_coordinator::coordinator::state_directory;
+        let kept = coordinator.world.run(state).join("waiting-deletions.json");
+        let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+        let kept = kept["value"].as_array().unwrap();
+        kept.len() == 2 && kept.iter().all(|one| one["deleted"] == true)
+    };
+    let link = b.link(&coordinator, deletes);
+    wait(
+        || "both are deleted there".into(),
+        || deleted().then_some(()),
+    );
+    shows(&a, &[(&one, "sent"), (&two, "sent")]);
+    assert!(copies.holds("words-of-one") && copies.holds("words-of-two"));
+
+    log.delete_chat("one").unwrap();
+    let gone_there = log.gone(0, 99).unwrap();
+    link.call("log_delete", json!({"gone": gone_there}))
+        .unwrap();
+    shows(&a, &[(&two, "sent")]);
+    assert!(!copies.holds("words-of-one") && copies.holds("words-of-two"));
+    drop(link);
+    off(&coordinator, "b");
+    shows(&a, &[(&two, "sent")]);
+    coordinator.call("coordinator_remove", json!({"id": b.id}));
+    shows(&a, &[]);
+    gone("the copy", || copies.holds("words-of-two"));
 }
 
 /// Cut off while it deletes one, a worker is asked for it again under the same
