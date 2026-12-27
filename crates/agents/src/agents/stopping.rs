@@ -111,7 +111,8 @@ fn note_closed(
     vendetta_protocol_rt::private_state_directory(dir)?;
     let lock = vendetta_protocol_rt::open_state_file(dir, CLOSED_LOCK, true)?;
     lock.lock()?;
-    let mut runs: Vec<Closed> = super::bindings::load(dir, CLOSED)?;
+    // One that can't be read is begun anew, or no later close would last.
+    let mut runs: Vec<Closed> = super::bindings::load(dir, CLOSED).unwrap_or_default();
     runs.retain(|run| run.process != process && run.conversation != conversation);
     if closed {
         if runs.len() >= MOST_CLOSED {
