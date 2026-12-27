@@ -383,6 +383,12 @@ extension AppModel {
         openPush(PushTarget(info))
     }
 
+    /// The live chat of a saved one, by their conversation's name.
+    func liveChat(_ chat: LoggedChat) -> String? {
+        guard let key = chat.fleetKey else { return nil }
+        return listing.topics.first { $0.value.fleetKey == key }?.key
+    }
+
     /// Opens a push's chat, by its `fleet_key` first, since the push may come from
     /// another endpoint of the fleet. A chat not listed yet, as at launch or for a chat
     /// just started, opens once it is, unless the owner went elsewhere meanwhile.
