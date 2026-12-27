@@ -1338,8 +1338,8 @@ impl Transport for App {
         self.hub.lock().opened_histories()
     }
 
-    fn reply_unread(&self, destination: &Destination) -> bool {
-        self.hub.lock().reply_unread(destination)
+    fn owner_not_done(&self, destination: &Destination) -> bool {
+        self.hub.lock().owner_not_done(destination)
     }
 
     fn unread_histories(&self) -> (Vec<Destination>, usize) {

@@ -178,7 +178,7 @@ config. When the coordinator can't be reached, the worker still leaves, and `lea
 tells you to run `remove` on the coordinator, unless the worker joins again.
 
 `remove` is for a computer you no longer use here: its chats go from every other app, a chat with
-an unread reply once you read it. Its agents and conversations stay on it. A worker that left keeps
+an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
 its chats in the apps.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator

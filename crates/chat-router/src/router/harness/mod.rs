@@ -309,8 +309,8 @@ pub struct Harness {
     pub gone: (bool, bool),
     /// The conversations `list_history` says were deleted for good.
     pub deleted: HashSet<String>,
-    /// Every chat has a reply the owner has not read.
-    pub reply_unread: bool,
+    /// Every chat has a reply the owner has not read, or a message of theirs waiting.
+    pub owner_not_done: bool,
     /// How `process_gone` says each process was ended, by its key.
     pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.
