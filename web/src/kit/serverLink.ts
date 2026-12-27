@@ -19,11 +19,21 @@ export function hostOf(server: string): string | undefined {
   return URL.parse(server)?.host || undefined;
 }
 
+/** Whether an address's `#…` can be read: one cut within a `%…` can't. */
+export function readable(hash: string): boolean {
+  try {
+    decodeURIComponent(hash);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The server an address's `#…` names, and what it opens there; none for any other address. */
 export function serverLink(hash: string): ServerLink | undefined {
   const [, name, route = ""] = /^#\/at\/([^/?#@\\\s]+)(?:\/(.*))?$/.exec(hash) ?? [];
   const host = name && hostOf(`wss://${name}`);
-  if (!host) return undefined;
+  if (!host || !readable(hash)) return undefined;
   const code = /^pair\/([^/]+)$/.exec(route)?.[1];
   const open = route === "pair" || route.startsWith("pair/") ? "" : route;
   return { host, url: `wss://${host}/v1`, hash: `#/${open}`, at: `#/at/${host}/${open}`, ...(code ? { code } : {}) };

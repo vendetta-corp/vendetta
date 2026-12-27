@@ -476,7 +476,8 @@ export class ConnectionSlice {
     if (frame.type === "welcome") this.fetchAgain();
     if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
     this.settleHeld();
-    if (events.some((event) => event.type === "snapshot" || event.type === "topic_deleted")) this.forgetGone(stateBefore);
+    // A worker that stands in for the paired server may not know a chat just started.
+    if (events.some((event) => (event.type === "snapshot" && !this.direct) || event.type === "topic_deleted")) this.forgetGone(stateBefore);
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();

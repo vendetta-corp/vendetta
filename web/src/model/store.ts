@@ -505,6 +505,7 @@ export class AppStore {
       this.loaded = true;
       this.changed();
       this.start();
+      this.brokenLink();
       this.voiceLink();
       this.conversationLink();
       this.pushLink();

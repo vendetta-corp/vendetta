@@ -63,6 +63,21 @@ test("about this server, it opens in place", async () => {
   expect(reload).not.toHaveBeenCalled();
 }, 60_000);
 
+test("a broken link says so and leaves the page as it was", async () => {
+  const said = () => waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent("This link is broken"));
+  await open(`#/at/${TWO}/view/%ZZ`);
+  await said();
+  expect([location.hash, line()?.textContent]).toEqual(["#/", "127.0.0.1"]);
+  follow("#/topic/t4");
+  for (const hash of ["#/view/%ZZ", "#/voice/%ZZ", "#/push/%ZZ", `#/at/${ONE}/view/%C3`]) {
+    follow(hash);
+    await said();
+    expect(location.hash).toBe("#/topic/t4");
+  }
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
+  expect(reload).not.toHaveBeenCalled();
+}, 60_000);
+
 test("a server not paired with is named, and pairs only once the owner says so", async () => {
   const { user } = await open(`#/at/other.example/pair/${CODE}`);
   let ask = await screen.findByRole("dialog", { name: "Not paired with this server" });

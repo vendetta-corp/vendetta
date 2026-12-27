@@ -363,8 +363,8 @@ https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE
   server you chose.
 - When the browser isn't paired with that server, the page says so and offers to pair. It pairs only when
   you press **Pair**.
-- A server is known by the address it was paired at: one paired under another name or port reads as not
-  paired.
+- A server is known by the address it was paired at, and a coordinator's computer by the one it has now.
+  Paired under another name or port, it reads as not paired.
 - The iPhone app opens these page links, and pairs with these pairing links, from the version that came
   with them on: update it before you set `web_address`.
 

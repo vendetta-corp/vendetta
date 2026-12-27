@@ -113,6 +113,23 @@ describe("the servers a page at its own address keeps", () => {
     expect((await page({ hash: "#/at/hub.example/" })).visiting()).toBeUndefined();
   });
 
+  it("knows a computer paired by its port under the name it moved to", async () => {
+    const servers = await pair("wss://desk.example:8743/v1", "desk-token");
+    const listed = [{ id: "d", name: "desk", os: "linux", url: "wss://vendetta-desk.example/v1", state: "linked" }];
+    servers.writeHere("endpoints", JSON.stringify({ coordinator: "wss://desk.example:8743/v1", listed, paired_worker: "d" }));
+    const { key } = servers.placeHere()!;
+    await hub();
+    for (const host of ["desk.example:8743", "vendetta-desk.example"]) {
+      const linked = await page({ tab: true, hash: `#/at/${host}/view/plan` });
+      expect(linked.placeHere(), host).toMatchObject({ key, url: "wss://desk.example:8743/v1" });
+      expect(location.hash).toBe("#/view/plan");
+    }
+    // Paired again there, it is the same one.
+    const again = await pair("wss://vendetta-desk.example/v1", "new-token");
+    expect(again.placeHere()).toMatchObject({ key, url: "wss://vendetta-desk.example/v1" });
+    expect(again.places()).toHaveLength(2);
+  });
+
   it("neither pairs nor goes anywhere for a link that needs the owner's word", async () => {
     await pair("wss://attic.example/v1", "attic-token");
     await hub();

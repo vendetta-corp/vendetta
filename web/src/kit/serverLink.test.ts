@@ -11,5 +11,5 @@ it("reads which server a link is about and what it opens there, and never keeps 
 });
 
 it("takes nothing else for a server", () => {
-  for (const hash of ["", "#/", "#/at/", "#/at//view/x", "#/view/at/x", "#/at/me@evil.example/", "#/at/a b/", "#/at/desk.example:x/"]) expect(serverLink(hash), hash).toBeUndefined();
+  for (const hash of ["", "#/", "#/at/", "#/at//view/x", "#/view/at/x", "#/at/me@evil.example/", "#/at/a b/", "#/at/desk.example:x/", "#/at/desk.example/view/%ZZ"]) expect(serverLink(hash), hash).toBeUndefined();
 });

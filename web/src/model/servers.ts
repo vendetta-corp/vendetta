@@ -33,6 +33,8 @@ export interface Place {
   key: string;
   name: string;
   url: string;
+  /** The address a computer paired by itself gives as its own now: it may have moved from its port to a name. */
+  now?: string;
   coordinator: boolean;
   /** The pairing it is reached with. */
   pairing: Pairing;
@@ -87,14 +89,15 @@ export function places(): Place[] {
     const saved = readLocal<string | null>(named(pairing.key, "endpoints"), null);
     const { listed = [], paired_worker } = JSON.parse(saved ?? "{}") as { listed?: { id: string; name: string; url?: string }[]; paired_worker?: string };
     const coordinator = (listed.length > 0 || !!pairing.used?.length) && !paired_worker;
-    const name = coordinator ? "Coordinator" : (listed.find((worker) => worker.id === paired_worker)?.name ?? new URL(pairing.server).hostname);
+    const self = listed.find((worker) => worker.id === paired_worker);
+    const name = coordinator ? "Coordinator" : (self?.name ?? new URL(pairing.server).hostname);
     const now = listed.flatMap(({ id, name, url }): Computer[] => (url ? [{ key: id, name, url }] : []));
     const picked = pairing.used ?? [];
     const computers = coordinator ? [...now, ...picked.filter(({ key }) => !now.some((computer) => computer.key === key))] : [];
     // Of two coordinators, a computer is the one's that lists it now; listed by both, the one's it was chosen under.
     const rank = (key: string) => (now.some((computer) => computer.key === key) ? 2 : 0) + (picked.some((computer) => computer.key === key) ? 1 : 0);
     return [
-      { key: pairing.key, name, url: pairing.server, coordinator, pairing, rank: 3 },
+      { key: pairing.key, name, url: pairing.server, now: self?.url, coordinator, pairing, rank: 3 },
       ...computers.filter(({ key, url }) => !own.has(key) && !own.has(hrefOf(url))).map((computer) => ({ ...computer, coordinator: false, pairing, rank: rank(computer.key) })),
     ];
   });
@@ -103,8 +106,11 @@ export function places(): Place[] {
   return [...best.values()].map(({ rank: _, ...place }): Place => place).sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
 }
 
-/** The server at `host`, of those the owner can choose. */
-export const placeAt = (host: string): Place | undefined => places().find((place) => hostOf(place.url) === host);
+/** The server at `host`, of those the owner can choose: by the address it is reached at, else by the one it gives as its own. */
+export function placeAt(host: string): Place | undefined {
+  const all = places();
+  return all.find((place) => hostOf(place.url) === host) ?? all.find((place) => place.now && hostOf(place.now) === host);
+}
 
 function chosen(): string {
   const tab = tabs()?.getItem(CHOSEN);
@@ -249,7 +255,7 @@ export const credentials = {
   /** Keeps a new pairing, and chooses it. One with a server known here goes on with what was kept of it. */
   save(value: StoredCredentials) {
     if (!apart) return writeLocal("credentials", value);
-    const key = places().find((place) => hrefOf(place.url) === hrefOf(value.server))?.key ?? crypto.randomUUID();
+    const key = places().find((place) => hrefOf(place.url) === hrefOf(value.server))?.key ?? placeAt(hostOf(value.server) ?? "")?.key ?? crypto.randomUUID();
     const used = pairings().find((pairing) => pairing.key === key)?.used;
     writeLocal("servers", [...pairings().filter((pairing) => pairing.key !== key), { key, ...value, ...(used ? { used } : {}) }]);
     setChosen(key);
