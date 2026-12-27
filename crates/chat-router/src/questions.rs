@@ -65,6 +65,8 @@ pub struct Draft {
     cancellable: bool,
     /// Its field takes one line of a dialog's length.
     one_line: bool,
+    /// The key of the tool call that asks it.
+    pub(crate) call: Option<String>,
 }
 
 impl Draft {
@@ -96,6 +98,7 @@ impl Draft {
             reply: None,
             cancellable: true,
             one_line: false,
+            call: None,
         })
     }
 

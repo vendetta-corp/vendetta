@@ -16,6 +16,8 @@ use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
 use vendetta_kit::start::{KitStartPlace, start_place, start_view};
 use vendetta_ui_common::icons::IconSet;
 
+pub(crate) mod log;
+pub(crate) use log::Name;
 mod outgoing;
 pub(crate) use outgoing::Arrived;
 
@@ -44,17 +46,23 @@ pub(crate) struct Changed {
     pub open: bool,
     /// The link's state or endpoint.
     pub link: bool,
+    /// All chats: its list.
+    pub log: bool,
+    /// What the chat open there shows.
+    pub log_open: bool,
 }
 
 impl Changed {
     pub(crate) fn any(self) -> bool {
-        self.list || self.open || self.link
+        self.list || self.open || self.link || self.log || self.log_open
     }
 
     fn merge(&mut self, other: Changed) {
         self.list |= other.list;
         self.open |= other.open;
         self.link |= other.link;
+        self.log |= other.log;
+        self.log_open |= other.log_open;
     }
 }
 
@@ -142,6 +150,8 @@ pub(crate) struct Model {
     /// The chat shown, by topic.
     pub open: Option<String>,
     pub chats: HashMap<String, ChatUi>,
+    /// All chats.
+    pub log: log::Log,
     /// The open tasks the @ menu offers: ID, title, project.
     pub tasks: Vec<(String, String, String)>,
     /// The plugins' contributions, as the last `ui` frame listed them.
@@ -234,6 +244,7 @@ impl Model {
             workers: Vec::new(),
             open: None,
             chats: HashMap::new(),
+            log: log::Log::default(),
             commands: HashMap::new(),
             people: HashMap::new(),
             notes_sent: Vec::new(),
@@ -362,6 +373,7 @@ impl Model {
                     list: true,
                     open: true,
                     link: true,
+                    ..Changed::default()
                 }
             }
             Incoming::Paired { device, error } => {
@@ -385,6 +397,9 @@ impl Model {
             link: true,
             ..Changed::default()
         };
+        if (link == Link::Online) != self.online() {
+            changed.log = self.log_link(link == Link::Online);
+        }
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes
             // again once on the next; one that already did waits as failed.
@@ -570,10 +585,15 @@ impl Model {
             ) && let Some(workers) = event["workers"].as_array().filter(|w| !w.is_empty())
             {
                 // An empty list keeps the one known, as the kit's endpoints do.
-                self.workers = workers
+                let workers: Vec<_> = workers
                     .iter()
                     .filter_map(|worker| serde_json::from_value(worker.clone()).ok())
                     .collect();
+                if workers != self.workers {
+                    self.log.book.refresh();
+                    changed.log = true;
+                }
+                self.workers = workers;
                 changed.list = true;
                 changed.open = true;
             }
@@ -585,6 +605,9 @@ impl Model {
             if event["type"] == "lost" {
                 self.send_lost(event);
                 changed.open = true;
+            }
+            if event["type"] == "log" {
+                self.log.book.told(event["worker"].as_str());
             }
             if event["type"] == "upload_status" {
                 changed.merge(self.upload_status(event));
@@ -621,7 +644,7 @@ impl Model {
             // Titles, states, unread counts, and activity all show in the list.
             list: !changes.topics.is_empty() || changes.groups || !changes.messages.is_empty(),
             open: open_changed,
-            link: false,
+            ..Changed::default()
         }
     }
 
@@ -667,7 +690,7 @@ impl Model {
                 return Changed {
                     list: true,
                     open: true,
-                    link: false,
+                    ..Changed::default()
                 };
             }
             Effect::Toast { text, warning } => self.toast = Some((text, warning)),
@@ -706,6 +729,11 @@ impl Model {
             ..
         } = result;
         let message = message.unwrap_or_else(|| "Vendetta refused it".to_owned());
+        if let Some(changed) =
+            self.log_answered(&request, if ok { Ok(&value) } else { Err(&message) })
+        {
+            return changed;
+        }
         if self.tool_detail_requests.contains_key(&request) {
             return self.tool_detail_settled(&request, ok.then_some(&value), busy);
         }

@@ -217,6 +217,20 @@ pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
+/// Where a snapshot of a chat's `messages` begins: its newest, and in the root chat back to the
+/// oldest card that still waits for the owner, with nothing left out between.
+fn snapshot_from(messages: &VecDeque<wire::Message>) -> usize {
+    let newest = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+    let open = messages.iter().take(newest).position(undecided);
+    open.unwrap_or(newest)
+}
+
+/// Whether it is a root chat's card that still waits for the owner.
+fn undecided(message: &wire::Message) -> bool {
+    let card = message.secret.as_ref().filter(|_| message.topic.is_none());
+    card.is_some_and(|card| card.decision.is_none())
+}
+
 /// The owner's message as one that waits for its agent, while it does.
 fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
     let waits = message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting);
@@ -454,13 +468,14 @@ impl State {
         serde_json::to_string(&frame).expect("wire types serialize")
     }
 
-    /// The messages a snapshot carries, without the transcript history the device holds, and
-    /// the chats that go on before them where nothing between is missing on the device.
+    /// The messages a snapshot carries, without the transcript history the device holds but with
+    /// every card that waits, since a device ends one it lacks, and the chats that go on before
+    /// them where nothing between is missing on the device.
     fn snapshot_messages(&self, known: &Known) -> (Vec<Cow<'_, wire::Message>>, Vec<String>) {
         let mut sent = Vec::new();
         let mut joined = Vec::new();
         for (topic, messages) in &self.messages {
-            let skipped = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+            let skipped = snapshot_from(messages);
             let all = messages.iter();
             let messages = messages.iter().skip(skipped);
             // None of the live ones is an entry that shows beside them.
@@ -483,7 +498,7 @@ impl State {
             if joined_here && goes_on {
                 joined.push(topic.clone().unwrap_or_default());
             }
-            let lacking = messages.filter(|message| !overlap.holds(message));
+            let lacking = messages.filter(|message| undecided(message) || !overlap.holds(message));
             sent.extend(lacking.map(|message| {
                 let new = !overlap.any() && apart(message);
                 let trusted = overlap.joined || overlap.exact;
@@ -546,7 +561,7 @@ impl State {
             .messages
             .iter()
             .filter(|(topic, messages)| {
-                (messages.len() > SNAPSHOT_MESSAGES
+                (snapshot_from(messages) > 0
                     || topic.as_deref().is_some_and(|topic| self.goes_on(topic)))
                     && topic.as_ref().is_none_or(|topic| {
                         self.persisted
@@ -686,8 +701,9 @@ impl State {
         }
         let mut gone = Vec::new();
         while messages.len() > MAX_TOPIC_MESSAGES {
-            // One that still waits is followed on by its ID.
-            let oldest = messages.pop_front();
+            // An open card stays; a message that still waits is followed on by its ID.
+            let at = messages.iter().position(|message| !undecided(message));
+            let oldest = messages.remove(at.unwrap_or(0));
             self.followed
                 .extend(oldest.as_ref().and_then(waiting_receipt));
             gone.extend(oldest);

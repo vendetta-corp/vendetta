@@ -25,13 +25,14 @@ import { NewAgentDialog } from "./NewAgentDialog";
 import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { ProjectHeader } from "./ProjectHeader";
+import { WaitingCards, useWaitingCards } from "./SecretCard";
 import { ScreenKeys, useScreens } from "./screens";
 import { arrangeProjects, flatTopics, useSections } from "./sections";
 import { listsChats, revealList, useShortcut } from "./shortcuts";
 import { TabBar } from "./TabBar";
 import { TopicRow, highlight, siblingsOf, teamProps } from "./TopicRow";
 import { usePullToRefresh } from "./touch";
-import { covered, usePhone } from "./viewport";
+import { covered, useNarrow, usePhone } from "./viewport";
 
 type Tab = "chats" | "history";
 /** History's two lists: the agents to resume, and every chat to read. */
@@ -59,6 +60,8 @@ function useSummaries() {
 
 function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: ListBy; query: string; scope: SearchScope; onNewAgent: (p?: string) => void; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void }) {
   const s = useVersion();
+  const narrow = useNarrow();
+  const own = useWaitingCards();
   const state = s.view;
   const { all: home, summaries: allSummaries, history, files } = useSummaries();
   const route = s.route;
@@ -185,6 +188,12 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
             </a>
           ))}
         </>
+      )}
+      {/* A narrow window has no Home beside the list: what waits in no chat is answered here. */}
+      {narrow && !searching && own.length > 0 && (
+        <section className="list__cards" aria-label="Your computers">
+          <WaitingCards cards={own} />
+        </section>
       )}
       {titles && tree.master && (
         <TopicRow topic={tree.master} title="Master" selected={selected === tree.master.id} onConfirm={onConfirm} query={query} />

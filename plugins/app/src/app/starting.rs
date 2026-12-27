@@ -2,6 +2,7 @@
 //! phase as the chat shows it (`wire::Start`), the launch the router binds
 //! the agent by, and the first message shown at once.
 use super::*;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 /// Starts at once; Create is refused beyond this.
 pub(crate) const MAX_STARTS: usize = 8;
@@ -432,6 +433,32 @@ impl State {
             message.reason = reason;
         }
         self.emit_edit(&key, &id);
+    }
+
+    /// Which row of the message log an owner's message is, or that it is none.
+    pub(crate) fn input_row(&mut self, topic: &Option<String>, id: &str, row: Option<&GivenRow>) {
+        let Some(message) = self
+            .message_mut(topic, id)
+            .filter(|message| message.from == Sender::Owner)
+        else {
+            return;
+        };
+        let sources: Vec<String> = row.iter().map(|row| row.source.clone()).collect();
+        let said: Vec<i64> = row.iter().map(|row| row.ts_ms).collect();
+        // Named again for another try, it keeps the time it has.
+        let known = message.sources == sources && (message.said == said || said == [0]);
+        if !known {
+            message.sources = sources;
+            message.said = said;
+            self.emit_edit(topic, id);
+        }
+    }
+
+    /// The chat's first message, by what the message log is to call it.
+    pub(crate) fn first_row(&mut self, topic: &str, row: Option<&GivenRow>) {
+        if let Some(id) = self.run(topic).and_then(|run| run.message.clone()) {
+            self.input_row(&Some(topic.to_owned()), &id, row);
+        }
     }
 
     /// The server's own line in a chat, as an agent message.

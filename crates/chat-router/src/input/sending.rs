@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::InFlightSend;
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 pub(super) struct SendTarget<'a> {
     pub(super) update: &'a Incoming,
@@ -189,20 +190,10 @@ impl Router {
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
         if !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
-            // Kept with it if it has to wait, so the worker's log has it once
-            // however often it is tried.
-            let request = match &update.request {
-                Some(request) => request.clone(),
-                None => vendetta_protocol_rt::process::uuid()?,
-            };
             let receipt = self.call(
                 "send_message",
-                json!({"id": current.id, "text": prompt, "request": request}),
+                json!({"id": current.id, "text": prompt, "request": update.request}),
             );
-            let update = &Incoming {
-                request: Some(request),
-                ..update.clone()
-            };
             return self.finish_send_message(
                 SendTarget {
                     update,
@@ -288,6 +279,39 @@ impl Router {
         }
     }
 
+    /// Says which row of the message log the owner's message becomes, before its agent gets it. Only
+    /// a Mod tells the log of it then; a command is no message there.
+    pub(super) fn name_row(&mut self, update: &Incoming, agent: &Agent, prompt: &str) {
+        if let Some(request) = &update.request
+            && self.has(agent.provider.as_str(), Capability::ModBridge)
+            && !prompt.trim_start().starts_with('/')
+        {
+            let source = vendetta_protocol::given_source(request);
+            self.show_row(update, Some(&GivenRow { source, ts_ms: 0 }));
+        }
+    }
+
+    /// The row the send's answer names, or none where the log took no message it got.
+    fn row_named(&mut self, update: &Incoming, receipt: &Value) {
+        let row: Option<GivenRow> =
+            serde_json::from_value(receipt["row"].clone()).unwrap_or_default();
+        if row.is_some() || receipt["submitted"] == true {
+            self.show_row(update, row.as_ref());
+        }
+    }
+
+    fn show_row(&mut self, update: &Incoming, row: Option<&GivenRow>) {
+        if !self.commit_or_skip() {
+            return;
+        }
+        for member in std::iter::once(update).chain(&update.album) {
+            if let Some(message) = &member.message_id {
+                let transport = self.transport.unrecorded();
+                let _ = transport.input_row(&update.destination, message, row);
+            }
+        }
+    }
+
     fn clear_pending_input(&mut self, key: &str, sequence: i64) {
         if let Some(topic) = self
             .state
@@ -322,6 +346,9 @@ impl Router {
             .iter()
             .position(|topic| topic.conversation_key == key);
         let deleted = index.is_some_and(|i| self.state.topics[i].deleted);
+        if let Ok(receipt) = &receipt {
+            self.row_named(update, receipt);
+        }
         // A sandbox refusal reached nothing: the prompt is rejected, never
         // uncertain, and the topic stays open for the next one.
         let receipt = match receipt {

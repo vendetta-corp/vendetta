@@ -61,10 +61,7 @@ impl Router {
             self.state.topics[index].running = full;
             return Err(error);
         }
-        live.text = live.text[live.shown..].trim_start_matches('\n').to_owned();
-        live.shown = 0;
-        live.sent = None;
-        live.next_edit = None;
+        live.go_on_below();
         Ok(())
     }
 
@@ -139,7 +136,11 @@ impl Router {
             if batch.is_none() {
                 self.read_failed(&agent.process_key);
             }
-            batch.filter(|batch| batch.supported)
+            batch.filter(|batch| batch.supported).map(|mut batch| {
+                // They stand in the text from here on, as the other marks do.
+                vendetta_protocol::put_pieces(&mut batch.text, &batch.pieces);
+                batch
+            })
         } else {
             None
         };
@@ -155,12 +156,7 @@ impl Router {
                     .show_subagents(destination, &batch.subagents);
             }
             if batch.reset || live.turn_id != batch.turn_id {
-                live.text.clear();
-                live.edits.clear();
-                live.shown = 0;
-                live.sent = None;
-                live.next_edit = None;
-                live.schedule_run = None;
+                live.clear();
             }
             for edit in batch.edits {
                 merge_edit(&mut live.edits, edit);
@@ -180,11 +176,7 @@ impl Router {
             live.schedule_run = if master { batch.schedule_run } else { None };
             live.turn_id = batch.turn_id;
             if !batch.text.is_empty() && live.turn_id.is_some() {
-                live.text.push_str(if live.text.is_empty() {
-                    batch.text.trim_start_matches('\n')
-                } else {
-                    &batch.text
-                });
+                live.push(&batch.text);
                 self.turn_page(index, live)?;
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
                 let before = live.text.len();
@@ -756,7 +748,9 @@ impl Router {
                     self.transport
                         .unrecorded()
                         .set_flagged(agent.flagged && chunk == 0);
-                    self.transport.unrecorded().set_record(message.record);
+                    self.transport
+                        .unrecorded()
+                        .set_record(message.record.clone());
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
                     let delivery = (|| -> Result<()> {

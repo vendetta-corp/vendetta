@@ -407,6 +407,16 @@ pub(super) fn try_handle(
             let who = secrets_caller(&mut *control, peer, reporter)?;
             let secrets = vendetta_people::secrets::worker();
             let request = params["request"].as_str().map(str::to_owned);
+            let several = params["also"]
+                .as_array()
+                .is_some_and(|also| !also.is_empty());
+            if method == SECRET_DECIDE && several {
+                let who = methods::decider(secrets, method, &who)?;
+                let over_ssh = || control.over_ssh();
+                return cards::decide_each(arguments(params)?, &who, over_ssh, |args| {
+                    methods::serve_as(secrets, SECRET_DECIDE, json!(args), &who, stop)
+                });
+            }
             if method == SECRET_DECIDE && request.as_deref().is_some_and(cards::elsewhere) {
                 let who = methods::decider(secrets, method, &who)?;
                 return cards::decide(arguments(params)?, &who, || control.over_ssh());

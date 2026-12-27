@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Copied, Kept, Log, News, Page, Position, Row};
+use vendetta_message_log::{Copied, Kept, Kind, Log, News, Page, Position, Row};
 use vendetta_protocol::rpc::chat_log::{
     ChatLog, ChatLogChanges, ChatLogChats, ChatLogFile, ChatLogPage, ChatLogs, LogChanges, LogChat,
     LogChats, LogComputer, LogFile, LogFilePart, LogPage, LogPlace, LogRow,
@@ -235,6 +235,15 @@ fn row(row: Row) -> LogRow {
         key: row.key,
         n: row.n,
         rev: row.rev,
+        // One given to its agent is called by that from its start, whatever its record is.
+        source: row.request.clone().or_else(|| {
+            row.source.map(|source| match row.kind {
+                Kind::Tool | Kind::Question | Kind::Approval => {
+                    vendetta_harness::edits::key_of(&source.id)
+                }
+                _ => vendetta_harness::wire::row_source(&source.id, source.part),
+            })
+        }),
         kind: row.kind.as_str().into(),
         state: row.state.map(|state| state.as_str().into()),
         why: row.why,

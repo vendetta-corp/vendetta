@@ -78,7 +78,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -103,7 +103,7 @@ to its agent", and its state is `exited`. Retry sends
 reads it at once. Once read, it loses `history` and the messages arrive, without those
 the client's `known` said it holds.
 
-A snapshot's `older` lists the chats with older messages past those 20, in the server's memory
+A snapshot's `older` lists the chats with older messages past those, in the server's memory
 or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
 is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
@@ -1002,19 +1002,23 @@ topic state and a notice.
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
 `save`), for a value only the owner has (`vendetta secret ask`, or a browser tool's
 `type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
-[Secrets](protocol.md#secrets)) or what agents may do in the owner's place (`vendetta owner
-confirm`), its chat gets a card: a message with
-`secret` and buttons. One from an agent with no chat here goes to the root chat. It
+[Secrets](protocol.md#secrets)), its chat gets a card: a message with
+`secret` and buttons. One from an agent with no chat here goes to the root chat, as does
+[the card a computer raises itself](protocol.md#a-workers-own-card) for what agents may do in the owner's place and
+what they launch with. Clients show that one, while open, at the top of Needs you, in their list where they have no home page beside it, and count it there
+(`crates/kit/src/secret_card.rs` `waiting`). Computers that wait for the same share one card; as one comes or goes the card is
+edited, its buttons new. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
 Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
-asks you to confirm config's secrets"), the agent's title and an ask's label quoted as
+asks you to confirm config's secrets", "mac and box ask you to confirm what agents may do"), the agent's title and an ask's label quoted as
 its own words, never the reason or command. `secret`:
 
-- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
-  when it expires undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, sandbox?, worker?, person?}`: the agent, `name` its
-  title, `worker` the name of another worker it runs on.
+- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms?`,
+  when it expires undecided, 10 minutes after it was made; absent for one that waits until it is decided.
+- `requester` `{name, provider?, project?, sandbox?, worker?, person?, computers?}`: the agent, `name` its
+  title, `worker` the name of another worker it runs on; or `computers`, the names of those that raised
+  the card themselves, empty for one without a name.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
@@ -1058,7 +1062,8 @@ checkpoint. Telegram and Discord never show asks or confirmations. A `press` of 
 buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an
 `edit` settles the card the same way, `allowed` with its scope when a grant shows it,
-else `closed`; a `buttons_cleared` event for a card a client holds means `closed`. A
+else `closed`; a `buttons_cleared` event for a card a client holds means `closed`, and so does a
+snapshot without an open card with `computers` that it holds. A
 request still open whose card the plugin lost to a restart comes again as a new card.
 The message's `text` is the card in plain words.
 
@@ -1516,7 +1521,8 @@ once, until it asks again.
 
 #### A live chat from the log
 
-The server sends none of this yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
+The server fills `sources`, `said`, `call`, and a row's `source` and `line`; `log`, which all else
+hangs on, it doesn't set yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
 where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,

@@ -129,6 +129,11 @@ pub struct LogRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<i64>,
     pub rev: i64,
+    /// What names its record: a tool call's key, as its tool line has it; of a message given to its
+    /// agent, its `request`, as the send's answer names it; of anything else, what
+    /// `read_agent_progress`'s `pieces` and a reply's `record` call it. None for what no record says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// `message`, `reply`, `thinking`, `tool`, `question`, `approval`, `answer`, `file`, `notice`
     /// or `place`.
     pub kind: String,

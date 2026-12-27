@@ -651,6 +651,7 @@ Options:
       --deny               Deny it
       --scope <SCOPE>      session (the default), once, project, or always [possible values: session, once, project, always]
       --minutes <MINUTES>  A project grant's minutes (480 by default, at most 7 days)
+      --also <ID>          Another computer's request the same card stands for, as `vendetta secret requests` prints it; can be repeated
 ```
 
 ### `vendetta secret grants`
@@ -902,7 +903,7 @@ Options:
 
 ### `vendetta owner confirm`
 
-Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
+Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, waits for the owner's answer on their card; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]
@@ -1202,7 +1203,7 @@ Options:
 
 ```text
 Prints the `read_agent_messages` answer as JSON:
-{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, ts_ms}, schedule_run, text}], reset, supported, untrusted}
+{cursor, has_more, held_until_ms, id, local_root, messages: [{error, final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, record: {key, source, ts_ms}, schedule_run, text}], reset, supported, untrusted}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1278,7 +1279,7 @@ Options:
 
 ```text
 Prints the `read_agent_progress` answer as JSON:
-{cursor, edits: [{files: [{added, lines, new_file, path, removed, truncated}], key, status}], id, reset, schedule_run, subagents: [{activity, description, id, kind, model, name, started_ms, status, tools: [{detail, done, name}]}], supported, text, tools: [{detail, done, name}], turn_id}
+{cursor, edits: [{files: [{added, lines, new_file, path, removed, truncated}], key, status}], id, pieces: [{at, source, ts_ms}], reset, schedule_run, subagents: [{activity, description, id, kind, model, name, started_ms, status, tools: [{detail, done, name}]}], supported, text, tools: [{detail, done, name}], turn_id}
 ```
 
 ### `vendetta agent todos`
@@ -1422,7 +1423,7 @@ Options:
 
 ```text
 Prints the `read_agent_question` answer as JSON:
-{id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}
+{call, id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}
 ```
 
 ### `vendetta agent answer`
@@ -1492,7 +1493,7 @@ Options:
 
 ```text
 Prints the `send_message` answer as JSON:
-{closed_panel, completed, delivery, id, message, output, prompt, reason, rejected, submitted}
+{closed_panel, completed, delivery, id, message, output, prompt, reason, rejected, row: {source, ts_ms}, submitted}
 ```
 
 ### `vendetta agent image`

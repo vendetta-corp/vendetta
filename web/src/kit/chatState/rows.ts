@@ -3,6 +3,7 @@ import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, engineReading, key } from "./engine";
+import { find } from "./messages";
 
 /** `read`, once per state and chat: every row asks on each change of the store, and the state rarely changes. */
 function once<T>(read: (state: ChatState, topic: string | undefined, agent: AgentState) => T) {
@@ -128,6 +129,12 @@ export function priorityCardsJson(state: ChatState, away: string[]): string {
 /** The same for every agent, a team's members too. */
 export function openCardsJson(state: ChatState, away: string[]): string {
   return engineReading(state)?.openCards(away) ?? "[]";
+}
+
+/** The open cards a computer raised itself (docs/app-protocol.md, "Secret requests"): they wait outside every agent's chat, so Needs you holds them. */
+export function waitingCards(state: ChatState): Message[] {
+  const ids = engineReading(state)?.waitingCards() ?? [];
+  return ids.flatMap((id) => find(state, undefined, id) ?? []);
 }
 
 /** What the server's voice reads of a message: a turn's responses without its thinking, else its text. */
