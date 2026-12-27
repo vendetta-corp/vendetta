@@ -613,7 +613,14 @@ fn drain_and_handover(
         let mut active = BTreeMap::new();
         // We are accepting new requests again until a late successor connects.
         shared.draining.store(false, Ordering::Release);
-        for (target, used) in std::mem::take(&mut target_info) {
+        for (mut target, used) in std::mem::take(&mut target_info) {
+            // What was bound at a path meanwhile stays: another serves it.
+            let stands =
+                |socket: &str| resume_adopted.contains_key(&(target.id.clone(), socket.to_owned()));
+            let [claude, codex, agy] = [SOCKET, CODEX_SOCKET, AGY_SOCKET].map(stands);
+            target.claude &= claude;
+            target.codex &= codex;
+            target.agy &= agy;
             let live = start(target, shared, used, &mut resume_adopted);
             if live.claude.is_some() || live.codex.is_some() || live.agy.is_some() {
                 active.insert(live.target.id.clone(), live);
@@ -1306,6 +1313,61 @@ mod tests {
             }),
             draining: Arc::new(AtomicBool::new(true)),
         })
+    }
+
+    /// With no successor in time, what this proxy serves on meanwhile
+    /// is what is still its own.
+    #[test]
+    fn a_socket_the_worker_bound_stays_when_no_successor_comes() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        // SAFETY: set before this test starts any thread.
+        unsafe {
+            std::env::set_var("XDG_STATE_HOME", &state);
+            std::env::set_var("VENDETTA_TEST_HANDOVER_MS", "50");
+            std::env::remove_var(vendetta_protocol::SOCKET_ENV);
+        }
+        let shared = test_shared();
+        let [moved, kept] = ["moved", "kept"].map(|id| Target {
+            id: id.into(),
+            kind: "sandbox".into(),
+            instance: None,
+            sandbox: Some(id.into()),
+            dir: directory.path().join(id),
+            inside: "/run/vendetta-claude".into(),
+            claude: true,
+            codex: false,
+            agy: false,
+            reserve: false,
+        });
+        let targets = [&moved, &kept].map(|target| {
+            let live = start(target.clone(), &shared, 0, &mut Adopted::new());
+            (target.id.clone(), live)
+        });
+        let (_workers, theirs) = bind(&moved.spot(), SOCKET).unwrap();
+        let resumed = shared.draining.clone();
+        let proxy = std::thread::spawn(move || {
+            drain_and_handover(targets.into(), BTreeMap::new(), &shared, false);
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Serving again, after the grace.
+        while resumed.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "it never served again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (meta, fds) = loop {
+            if let Ok(Some(loaded)) = handover::connect_handover(&handover_path()) {
+                break loaded;
+            }
+            assert!(Instant::now() < deadline, "no handover");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        proxy.join().unwrap();
+        let meta: HandoverMeta = serde_json::from_slice(&meta).unwrap();
+        let handed: Vec<_> = meta.sockets.iter().map(|it| it.target.as_str()).collect();
+        assert_eq!((handed, fds.len()), (vec!["kept"], 1));
+        assert_eq!(handover::socket_inode(&moved.dir.join(SOCKET)), theirs);
     }
 
     /// The worker binds `claude.sock` itself once the target's login is the
