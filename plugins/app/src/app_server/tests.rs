@@ -65,6 +65,21 @@ fn fixture_of(control: Option<&str>, idle: Duration, coordinator: bool) -> Fixtu
 fn fixture_in(control: Option<&str>, with: impl FnOnce(Options) -> Options) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     fs_private(directory.path());
+    fixture_at(directory, control, with)
+}
+
+/// The app's next process, over what `fixture` left.
+fn restarted(mut fixture: Fixture, control: Option<&str>) -> Fixture {
+    fixture.stop.store(true, Ordering::Release);
+    let directory = std::mem::replace(&mut fixture._directory, tempfile::tempdir().unwrap());
+    fixture_at(directory, control, |options| options)
+}
+
+fn fixture_at(
+    directory: tempfile::TempDir,
+    control: Option<&str>,
+    with: impl FnOnce(Options) -> Options,
+) -> Fixture {
     let state = directory.path().to_path_buf();
     let hub = Arc::new(Hub::open(state.clone()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));

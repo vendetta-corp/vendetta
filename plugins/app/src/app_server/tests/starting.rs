@@ -630,6 +630,7 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
             Gate::default().pass();
             None
         }
+        "prompts" => Some(Ok(json!({"prompts":[]}))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -684,10 +685,12 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
     let chat = carried(&fixture, &topic);
     // The plugin restarts: the start is failed with Retry, and
     // an agent the launch did start still joins its chat.
-    let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
-    let state = hub.lock();
+    let fixture = restarted(fixture, Some(socket_path.to_str().unwrap()));
+    wait_until("the failed start", || {
+        start(&fixture, &topic).unwrap()["phase"] == "failed"
+    });
+    let state = fixture.hub.lock();
     let start = state.start_of(&topic).unwrap();
-    assert_eq!(start.phase, crate::app_wire::StartPhase::Failed);
     assert!(start.retry);
     assert!(start.reason.as_deref().unwrap().contains("restarted"));
     assert!(matches!(
@@ -1569,7 +1572,7 @@ fn a_retry_starts_its_agent_on_the_run_already_made() {
 fn while_its_run_is_made(
     place: &'static str,
     jobs: impl Fn() -> Result<Value, String> + Send + Sync + 'static,
-    then: impl FnOnce(&Fixture, &mut Client, &str, &dyn Fn() -> Vec<Value>),
+    then: impl FnOnce(Fixture, &mut Client, &str, &dyn Fn() -> Vec<Value>),
 ) {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -1580,6 +1583,7 @@ fn while_its_run_is_made(
         "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp"}))),
         "jobs" => Some(jobs()),
         "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        "prompts" => Some(Ok(json!({"prompts":[]}))),
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -1592,7 +1596,7 @@ fn while_its_run_is_made(
     );
     let topic = next_of(&mut socket, "agents_result")["value"]["topic"].take();
     let places = || creates(&calls).iter().map(|c| c["place"].clone()).collect();
-    then(&fixture, &mut socket, topic.as_str().unwrap(), &places);
+    then(fixture, &mut socket, topic.as_str().unwrap(), &places);
 }
 
 #[test]
@@ -1601,7 +1605,7 @@ fn a_retry_asks_for_the_run_whose_making_could_not_be_followed() {
         let lost = || Err("The worker is restarting".to_owned());
         while_its_run_is_made(place, lost, |fixture, socket, topic, places| {
             wait_until("the failed start", || {
-                start(fixture, topic).is_some_and(|start| start["retry"] == true)
+                start(&fixture, topic).is_some_and(|start| start["retry"] == true)
             });
             write(
                 socket,
@@ -1625,13 +1629,16 @@ fn a_restart_while_a_run_is_made_keeps_its_name_for_retry() {
         };
         while_its_run_is_made(place, making, |fixture, _, topic, _| {
             wait_until("its job's step", || {
-                start(fixture, topic).is_some_and(|start| start["step"] == "create")
+                start(&fixture, topic).is_some_and(|start| start["step"] == "create")
             });
-            let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
-            let state = hub.lock();
+            let control = fixture.directory.join("no-control.sock");
+            let fixture = restarted(fixture, control.to_str());
+            wait_until("the failed start", || {
+                start(&fixture, topic).is_some_and(|start| start["retry"] == true)
+            });
+            let state = fixture.hub.lock();
             let kept = state.start_of(topic).unwrap();
             assert_eq!(kept.choices["place"], named);
-            assert_eq!(json!(kept.wire())["retry"], true);
         });
     }
 }
@@ -1948,4 +1955,186 @@ fn a_create_on_an_older_vendetta_says_so_and_opens_no_chat() {
         .iter()
         .filter(|(method, _)| method == "create_agent");
     assert_eq!(created.count(), 1, "only the check");
+}
+
+/// The conversation of a Claude started for `chat`.
+fn begun_for(chat: &Value) -> String {
+    vendetta_protocol::conversation_key("", "claude", 0, "", chat.as_str().unwrap())
+}
+
+/// A worker that saves first messages: `listed` are its agents, `went` what `deliver_first` says.
+fn saving(
+    path: PathBuf,
+    launch: impl Fn(&Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
+    listed: impl Fn(&str) -> Value + Send + Sync + 'static,
+    went: impl Fn() -> Value + Send + Sync + 'static,
+) -> Arc<Mutex<Vec<(String, Value)>>> {
+    let saved = Mutex::new(String::new());
+    fake_control(path, move |method, params| {
+        let mut saved = saved.lock().unwrap();
+        match method {
+            "create_agent" if params["check_only"] == true => {
+                assert_eq!(params["save_first"], json!({"files":[]}));
+                *saved = params["chat"].as_str().unwrap().to_owned();
+                Some(Ok(
+                    json!({"checked":true,"conversation_key":begun_for(&params["chat"])}),
+                ))
+            }
+            "create_agent" => {
+                drop(saved);
+                launch(params)
+            }
+            "list_agents" => Some(Ok(json!({"agents":listed(&saved)}))),
+            "prompts" => {
+                let asked = params["prompts"][0].as_str().unwrap();
+                assert_eq!(asked, *saved);
+                Some(Ok(
+                    json!({"prompts":[{"prompt":asked,"conversation_key":"c",
+                    "delivery":"waiting","changed_ms":1,"origin":{"kind":"owner"},
+                    "text_hash":""}]}),
+                ))
+            }
+            "cancel_prompt" => Some(Ok(json!({"prompt":params["prompt"],"cancelled":true}))),
+            "delete_agent" => Some(Ok(json!({}))),
+            "process_gone" => Some(Ok(json!({"gone":false}))),
+            "deliver_first" => Some(Ok(went())),
+            _ => None,
+        }
+    })
+}
+
+fn create_saved(socket: &mut Client) -> String {
+    write(
+        socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Fix the test"}}),
+    );
+    let reply = next_of(socket, "agents_result");
+    reply["value"]["topic"]
+        .as_str()
+        .expect("created")
+        .to_owned()
+}
+
+fn started(_: &Value) -> Option<Result<Value, String>> {
+    Some(Ok(json!({"process_key":"proc-1","provider":"claude"})))
+}
+
+fn of<'a>(calls: &'a [(String, Value)], method: &str) -> Vec<&'a Value> {
+    let calls = calls.iter().filter(|(name, _)| name == method);
+    calls.map(|(_, params)| params).collect()
+}
+
+#[test]
+fn a_saved_first_message_goes_from_its_computer_and_outlasts_a_long_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let taken = Arc::new(AtomicBool::new(false));
+    let takes = taken.clone();
+    let calls = saving(
+        socket_path.clone(),
+        started,
+        |_| json!([]),
+        move || match takes.load(Ordering::SeqCst) {
+            true => json!({"outcome":"sent","row":{"source":"r","ts_ms":42}}),
+            false => {
+                thread::sleep(Duration::from_millis(100));
+                json!({"outcome":"waiting","reason":"starting"})
+            }
+        },
+    );
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let topic = create_saved(&mut socket);
+    // Its agent runs: the start is over, and its message still waits there.
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    assert_eq!(
+        first(&fixture, &topic).receipt,
+        Some(wire::Receipt::Waiting)
+    );
+    taken.store(true, Ordering::SeqCst);
+    wait_until("the message taken", || {
+        first(&fixture, &topic).receipt == Some(wire::Receipt::Read)
+    });
+    let chat = carried(&fixture, &topic);
+    let calls = calls.lock().unwrap().clone();
+    let creates = of(&calls, "create_agent");
+    assert_eq!(creates.len(), 2);
+    assert_eq!(creates[0]["prompt"], "Fix the test");
+    assert!(creates[1]["prompt"].is_null() && creates[1]["save_first"].is_null());
+    assert_eq!(creates[1]["chat"], chat.as_str());
+    for given in of(&calls, "deliver_first") {
+        assert!(given["prompt"].is_null());
+        assert_eq!(given["request"], chat.as_str());
+    }
+}
+
+/// The app's process ends while the launch it asked for runs: the next one waits on the agent that
+/// began, or starts it where none did, and never says that the message is lost.
+#[test]
+fn a_restart_goes_on_with_a_start_whose_first_message_is_saved() {
+    for began in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let socket_path = directory.path().join("control.sock");
+        let launches = AtomicUsize::new(0);
+        let calls = saving(
+            socket_path.clone(),
+            move |params| match launches.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    thread::sleep(Duration::from_secs(1));
+                    None
+                }
+                _ => started(params),
+            },
+            move |chat| match began {
+                true => json!([{"id":"a","chat":chat,"process_key":"proc-1",
+                    "conversation_key":begun_for(&json!(chat))}]),
+                false => json!([]),
+            },
+            || json!({"outcome":"sent"}),
+        );
+        let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+        let (mut socket, _, _) = pair(&fixture);
+        let topic = create_saved(&mut socket);
+        wait_until("the launch", || {
+            of(&calls.lock().unwrap(), "create_agent").len() == 2
+        });
+        let fixture = restarted(fixture, Some(socket_path.to_str().unwrap()));
+        wait_until("the start's end", || start(&fixture, &topic).is_none());
+        let calls = calls.lock().unwrap().clone();
+        let creates = of(&calls, "create_agent");
+        assert_eq!(creates.len(), if began { 2 } else { 3 });
+        assert!(creates.last().unwrap()["prompt"].is_null());
+        let chat = carried(&fixture, &topic);
+        assert_eq!(of(&calls, "deliver_first")[0]["request"], chat.as_str());
+    }
+}
+
+#[test]
+fn deleting_a_starting_chat_takes_its_saved_message_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = saving(
+        socket_path.clone(),
+        started,
+        |_| json!([]),
+        || {
+            thread::sleep(Duration::from_millis(100));
+            json!({"outcome":"waiting"})
+        },
+    );
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let topic = create_saved(&mut socket);
+    let chat = carried(&fixture, &topic);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"d","action":"delete","args":{"topic":topic}}),
+    );
+    wait_until("the cancel", || {
+        let calls = calls.lock().unwrap();
+        of(&calls, "cancel_prompt")
+            .iter()
+            .any(|cancel| cancel["prompt"] == chat.as_str())
+    });
 }

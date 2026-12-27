@@ -560,7 +560,6 @@ impl Hub {
 
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         let mut persisted = read_persisted(&directory)?;
-        starting::restarted_starts(&mut persisted.topics);
         starting::misplaced_starts(&mut persisted);
         ledger::restarted(&mut persisted.commands);
         sweep_avatars(&directory, &persisted);

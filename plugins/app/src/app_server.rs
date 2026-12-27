@@ -362,6 +362,7 @@ pub(crate) fn start(
     // The service's `starts` and `delete_start` act on this endpoint's chats.
     let _ = SERVED.set(shared.clone());
     start_hub(&shared, options.voice_calls.clone())?;
+    starting::resume(&shared);
     if options.watch_worker {
         people::watch(shared.clone())?;
         ui::watch(shared.clone())?;
