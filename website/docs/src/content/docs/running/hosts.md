@@ -168,11 +168,11 @@ jobs:
 The runner has 10 minutes from the start to join, and the queue, your setup and Tailscale all count.
 Keep the setup short, and leave a long build to the agent.
 
-A Vendetta built from main is no release: write `main` for VERSION, or in Vendetta's own repository use
-`./integrations/github-action`. The runner then installs GitHub's build of the commit your worker runs.
-GitHub keeps one for 5 days, and only of a commit whose `after-merge` run on main is green. Without one
-the run fails and says what to do. A computer on a build GitHub no longer keeps has to be updated before
-it can start a run.
+If yours is no release, such as a build of main, write `main` for VERSION, or in Vendetta's own repository
+use `./integrations/github-action`. The runner then installs GitHub's build of the commit your worker runs,
+which GitHub keeps for 30 days when that commit's `after-merge` run on main is green. Without one, as for a
+build of your own, it takes the newest such build of main, which also works with an older coordinator. The
+run's log says which it took and why.
 
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the
