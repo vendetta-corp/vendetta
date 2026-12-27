@@ -230,9 +230,9 @@ fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
             _ => None,
         };
         wire::LogRow {
-            source: None,
+            source: row.source,
             decision: None,
-            line: None,
+            line: data("line").and_then(|line| line.as_str().map(str::to_owned)),
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),

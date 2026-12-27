@@ -12,11 +12,13 @@ use std::{
 };
 
 use super::super::Kit;
+use super::log::{record_source, words_part};
 use super::{
     Cursor, MAX_BATCH_IMAGE_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES, Scan,
     complete_end, record_digest, stamp,
 };
 use crate::Message;
+use crate::wire::row_source;
 use crate::{MAX_SCAN_BYTES, ParseContext, hash_bytes};
 use vendetta_protocol::{FinalReference, deadline};
 
@@ -449,6 +451,16 @@ pub(super) fn scan(
             } else {
                 None
             };
+            let source = value.as_ref().filter(|_| is_final).map(|value| {
+                let context = ParseContext {
+                    line_start: result.offset,
+                    line_hash,
+                    blob_root: None,
+                    text_end: usize::MAX,
+                };
+                let source = record_source(provider, value, &context);
+                row_source(&source, words_part(provider, value))
+            });
             let fragmented = result.text_offset != 0 || end < message_len;
             let id = if fragmented {
                 format!(
@@ -479,6 +491,7 @@ pub(super) fn scan(
                     Some(vendetta_protocol::relayed::Record {
                         ts_ms: at.timestamp_millis(),
                         key: line_hash,
+                        source,
                     })
                 }),
             });
