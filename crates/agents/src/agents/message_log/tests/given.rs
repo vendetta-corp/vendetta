@@ -962,3 +962,75 @@ fn a_message_of_the_inbox_whose_agent_ended_may_have_arrived() {
     assert_eq!(state("lost").0, State::MayHaveArrived);
     assert_eq!(state("waits").0, State::Waiting);
 }
+
+/// Going back and forward, and just after an update, Claude still runs the older Mod.
+#[test]
+fn a_saved_message_goes_to_no_bridge_that_would_run_it_twice() {
+    use crate::agents::interactive::{Inspection, runs_once};
+    let desk = Desk::new("log-inbox-older-mod");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, _) = agent(true);
+    let taken = inbox::accept(&agent, "one", "words", &kept(false)).unwrap();
+    let mut bridge = json!({"question": null, "images_supported": false});
+    let older: Inspection = serde_json::from_value(bridge.clone()).unwrap();
+    bridge["keeps_ids"] = json!(true);
+    let now: Inspection = serde_json::from_value(bridge).unwrap();
+    for again in [false, true] {
+        let saved = Sending::kept(taken.clone(), again);
+        assert!(!runs_once(&saved, &older));
+        assert!(runs_once(&saved, &now));
+    }
+    // Any other is given once, whoever takes it.
+    assert!(runs_once(&Sending::of(Some("two".into())), &older));
+}
+
+/// An older worker knows no inbox: what the agent then reads it writes as a row of its own.
+#[test]
+fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have_arrived() {
+    let desk = Desk::new("log-inbox-back");
+    let _entered = desk.instance.enter();
+    for runs in [true, false] {
+        let name = |request: &str| format!("{request}-{runs}");
+        let mut keeper = desk.giving();
+        let (agent, start) = agent(runs);
+        for request in ["read", "unseen"] {
+            let words = name(request);
+            let taken = inbox::accept(&agent, &words, &words, &kept(false)).unwrap();
+            Sending::kept(taken, false)
+                .give(&agent, &start, "")
+                .unwrap();
+        }
+        keeper.take_given().unwrap();
+        // The older one reads without a tie.
+        keeper.given.clear();
+        let row = format!("row-{runs}");
+        desk.write(&[desk.prompt(&row, &name("read"), false)]);
+        desk.read(&mut keeper);
+        let own = (Some((row.clone(), 0)), None, State::Read);
+        assert!(messages(&keeper).contains(&own));
+        assert_eq!(state(&name("read")).0, State::Given);
+        drop(keeper);
+
+        let mut keeper = desk.giving();
+        if runs {
+            // Its Mod can't say what became of either.
+            let was_read = |request: &str| {
+                let message = inbox::find(&name(request)).unwrap().unwrap();
+                message.was_read().unwrap()
+            };
+            assert!(was_read("read"));
+            assert!(!was_read("read"));
+            assert!(!was_read("unseen"));
+            assert_eq!(state(&name("unseen")).0, State::Given);
+        } else {
+            keeper.targets = desk.targets_of(false);
+            desk.read(&mut keeper);
+            keeper.follow_given().unwrap();
+            assert_eq!(state(&name("unseen")).0, State::MayHaveArrived);
+        }
+        assert_eq!(state(&name("read")).0, State::Read);
+        assert!(messages(&keeper).contains(&read(&row, 0, &name("read"))));
+        keeper.given.clear();
+    }
+}

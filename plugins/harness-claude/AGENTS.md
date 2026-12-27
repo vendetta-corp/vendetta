@@ -85,6 +85,7 @@ The owner's rules: change them only when asked; add new ones here.
 - Each prompt is reported read once it joins or enters input, dropped when refused; never sent
   again. `withdraw` only while held, through the same versioned write a join races with.
 - The Mod keeps the ids it took (`taken`): one that comes again is told how it stands, never run.
+  It says so (`keeps_ids`): a saved message goes to no Mod that doesn't, and waits for its reload.
 - Reject remote `/new` and `/clear` before input or durable reset intent; never forward them
   as model text. Keep observing local `/clear`.
 - A built-in that opens a panel never runs from Vendetta: an info-only one run bare is

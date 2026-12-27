@@ -110,6 +110,63 @@ impl Log {
         Ok(row)
     }
 
+    /// Makes one of two rows, when a reader that knew no requests wrote the given message `key` as
+    /// a row of its own: that row stays, with the message's request and data, and the other is left
+    /// empty. None when no row has its words since it was sent.
+    pub fn join(&mut self, chat: &str, key: i64) -> Result<Option<Row>> {
+        let no = chat_no(&self.db, chat)?;
+        let sent = by_key(&self.db, no, key)?;
+        if sent.state != Some(State::Given) || sent.request.is_none() {
+            return Ok(None);
+        }
+        let since = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.at_ms >= ?2 AND row.kind = 'message'
+                 AND row.state = 'read' AND row.source IS NOT NULL AND row.request IS NULL
+                 AND NOT row.erased ORDER BY row.n",
+            (no, sent.at_ms),
+        )?;
+        let is_it = |row: &Row| row.text.trim() == sent.text.trim();
+        let Some(read) = since.into_iter().find(is_it) else {
+            return Ok(None);
+        };
+        let writing = self.begin()?;
+        let n = place(&writing, no, sent.n, State::Cancelled)?;
+        // First: a copy, which takes the rows in this order, has a request once too.
+        writing
+            .prepare_cached(
+                "UPDATE row SET state = ?3, why = NULL, n = ?4, rev = ?5, request = NULL,
+                     erased = 1, text = '', data = NULL
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![
+                no,
+                key,
+                State::Cancelled.as_str(),
+                n,
+                next_rev(&writing)?
+            ])?;
+        writing
+            .prepare_cached(
+                "UPDATE row SET sender = ?3, at_ms = ?4, request = ?5, text = ?6, data = ?7,
+                     rev = ?8
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![
+                no,
+                read.key,
+                sent.sender,
+                sent.at_ms,
+                sent.request,
+                sent.text,
+                sent.data,
+                next_rev(&writing)?,
+            ])?;
+        let row = by_key(&writing, no, read.key)?;
+        writing.commit()?;
+        Ok(Some(row))
+    }
+
     /// Changes the words of a message that still waits.
     pub fn edit(&mut self, chat: &str, key: i64, text: &str) -> Result<Row> {
         self.disk.accepts()?;

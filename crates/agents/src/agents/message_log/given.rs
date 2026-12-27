@@ -183,6 +183,11 @@ impl Sending {
         send
     }
 
+    /// Whether it may be given again under one id: only a bridge that knows it by that may have it.
+    pub(crate) fn comes_again(&self) -> bool {
+        self.kept.is_some()
+    }
+
     pub fn went(&self) -> Went {
         match &self.given {
             None => Went::No,
@@ -554,6 +559,10 @@ impl Keeper {
             }
             if open.kept {
                 inbox::changed();
+            }
+            // An older worker may have read it, and wrote it as a row of its own.
+            if open.kept && to == State::MayHaveArrived && log.join(&chat.id, open.row)?.is_some() {
+                continue;
             }
             match log.settle(&chat.id, open.row, to, why) {
                 Ok(_) | Err(Error::Settled(_)) => {}

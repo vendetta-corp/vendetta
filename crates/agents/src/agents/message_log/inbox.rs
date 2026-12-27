@@ -335,6 +335,22 @@ impl Message {
         Ok(true)
     }
 
+    /// Whether its agent read it under an older worker, which wrote it as a row of its own: then
+    /// that row is it.
+    pub fn was_read(&self) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let is_last = log.sent(&self.request)?.is_some_and(|row| {
+            row.key == self.key && attempt_of(row.data.as_deref()) == self.attempt
+        });
+        let read = is_last && log.join(&self.chat, self.key)?.is_some();
+        drop(log);
+        if read {
+            changed();
+        }
+        Ok(read)
+    }
+
     /// It surely did not reach its agent, and goes once `why` is over.
     pub fn wait(&self, why: InputBlockReason) -> Result<bool, Error> {
         self.settle(State::Waiting, Some(&code(why)))
