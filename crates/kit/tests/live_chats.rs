@@ -585,6 +585,154 @@ fn what_never_gets_a_row_shows_beside_what_an_older_version_saved() {
     }
 }
 
+/// Reply `n` as a server that names rows sends it live.
+fn sourced(n: u64) -> Value {
+    let more = json!({"format": "markdown", "sources": [format!("a/{n}")], "said": [n * 1000]});
+    one(n, "agent", &format!("Reply {n}"), more)
+}
+
+/// An alert as message 31, and as 32 a message that its agent never got.
+fn without_a_row() -> [Value; 2] {
+    [
+        one(31, "agent", "Alert", json!({"alert": "bell"})),
+        one(32, "owner", "Dropped", json!({"receipt": "dropped"})),
+    ]
+}
+
+/// Draws the chat, also as after a start: the first `to` replies once, and `more` after them.
+#[track_caller]
+fn shows_once(chat: &mut Chat, to: u64, more: &[&str]) {
+    let mut all = replies(to);
+    all.extend(more.iter().map(|text| (*text).to_owned()));
+    chat.draw_logged("t1", &mut logged(to), 1);
+    assert_eq!(drawn(chat), all);
+    let mut again = restarted(chat);
+    again.draw_logged("t1", &mut logged(to), 2);
+    assert_eq!(drawn(&again), all, "after a start");
+}
+
+/// Replies 11 to 30 as an older app saved them, what never gets a row among them, and the older
+/// ones, which the server named as the owner scrolled up to them.
+fn scrolled_up() -> Chat {
+    let mut before = plain(11, 30, false);
+    before.as_array_mut().unwrap().extend(without_a_row());
+    let mut first = snapshot(None, json!([]), before);
+    first["older"] = json!(["t1"]);
+    let mut old = Chat::new();
+    old.apply(&first);
+    let mut chat = restarted(&old);
+    chat.apply(
+        &json!({"type": "older_result", "request": "r", "topic": "t1", "before": "11",
+        "messages": (1..=10).map(sourced).collect::<Vec<_>>(), "more": false}),
+    );
+    assert_eq!(chat.list("t1").len(), 32);
+    chat
+}
+
+#[test]
+fn what_an_older_version_saved_shows_once_below_older_pages_that_name_their_rows() {
+    // By the snapshot of the updated server, or by a `topic` event that names the log.
+    for update in [updated(plain(11, 30, true)), named(2, Some("c"))] {
+        let mut chat = scrolled_up();
+        chat.apply(&update);
+        shows_once(&mut chat, 30, &["Alert", "Dropped"]);
+        // What comes since is new, also with no row named.
+        let since = one(33, "agent", "Since", json!({"format": "markdown"}));
+        chat.apply(&event(3, "message", json!({"message": since})));
+        shows_once(&mut chat, 30, &["Alert", "Dropped", "Since"]);
+        // So it is as the `log` goes and comes back.
+        chat.apply(&named(4, None));
+        assert_eq!(chat.drawn("t1").len(), 33);
+        let mut chat = restarted(&chat);
+        chat.apply(&named(5, Some("c")));
+        shows_once(&mut chat, 30, &["Alert", "Dropped", "Since"]);
+    }
+}
+
+#[test]
+fn a_snapshot_that_names_the_rows_of_some_messages_shows_each_once() {
+    let some = |history: bool| {
+        let mut messages = plain(1, 30, history);
+        for n in (3..=30).step_by(3) {
+            messages[n as usize - 1] = sourced(n);
+        }
+        messages.as_array_mut().unwrap().extend(without_a_row());
+        messages
+    };
+    // It is held so as the chat gets its `log`, and told so again with it.
+    let mut held = Chat::new();
+    held.apply(&snapshot(None, json!([]), some(false)));
+    for update in [updated(some(true)), updated(json!([])), named(2, Some("c"))] {
+        let mut chat = restarted(&held);
+        chat.apply(&update);
+        shows_once(&mut chat, 30, &["Alert", "Dropped"]);
+    }
+    // To a phone that holds nothing yet.
+    let mut chat = Chat::new();
+    chat.apply(&updated(some(true)));
+    shows_once(&mut chat, 30, &["Alert", "Dropped"]);
+}
+
+#[test]
+fn a_running_turn_that_says_a_part_has_no_row_goes_on_as_its_chat_gets_a_log() {
+    let mut messages = plain(1, 3, false);
+    let running = turn(json!(["", ""]), json!([6000, 6500]));
+    messages.as_array_mut().unwrap().push(running);
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(None, json!([]), messages));
+    chat.apply(&event(
+        2,
+        "topic",
+        json!({"topic": snapshot(Some("c"), json!([]), json!([]))["topics"][0]}),
+    ));
+    shows_once(&mut chat, 3, &["One", "Two"]);
+}
+
+/// A chat that moves to another endpoint, under another ID there, keeps which messages are from before.
+#[test]
+fn what_came_since_stays_new_as_the_chat_moves_to_another_endpoint() {
+    let frame = |epoch: &str, id: &str, key: Option<&str>, log: Option<&str>| {
+        let mut frame = snapshot(log, json!([]), json!([]));
+        frame["epoch"] = epoch.into();
+        let topic = &mut frame["topics"][0];
+        (topic["id"], topic["state"]) = (id.into(), "idle".into());
+        if let Some(key) = key {
+            topic["fleet_key"] = key.into();
+        }
+        frame
+    };
+    let key = Some("conversation");
+    let start = || {
+        let mut chat = scrolled_up();
+        chat.apply(&frame("e", "t1", key, Some("c")));
+        let since = one(33, "agent", "Since", json!({"format": "markdown"}));
+        chat.apply(&event(2, "message", json!({"message": since})));
+        chat
+    };
+    let all = ["Alert", "Dropped", "Since"];
+    // The other endpoint has the chat's log at once, or first none, and back again.
+    for log in [Some("c"), None] {
+        let mut chat = start();
+        chat.apply(&frame("desk", "t9", key, log));
+        assert_eq!(chat.list("t9").len(), 33);
+        chat.apply(&frame("e", "t1", key, Some("c")));
+        shows_once(&mut chat, 30, &all);
+    }
+    // The other names its key only later, by an event or a snapshot; until then it is set aside.
+    let late = frame("desk", "t1", key, Some("c"));
+    let by_event = event(2, "topic", json!({"topic": late["topics"][0]}));
+    for claims in [by_event, late] {
+        for log in [Some("c"), None] {
+            let mut chat = start();
+            chat.apply(&frame("other", "t9", key, Some("c")));
+            chat.apply(&frame("desk", "t1", None, log));
+            assert!(chat.list("t1").is_empty());
+            chat.apply(&claims);
+            shows_once(&mut chat, 30, &all);
+        }
+    }
+}
+
 #[test]
 fn a_message_that_waited_over_the_update_and_was_read_is_its_row() {
     let mut before = plain(1, 3, false);
