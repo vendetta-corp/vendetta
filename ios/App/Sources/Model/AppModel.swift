@@ -218,7 +218,7 @@ final class AppModel {
         set { stacks[.more] = newValue.isEmpty ? nil : newValue }
     }
     /// The plugins' pages the bar can hold, in their order: the last known until the server lists its plugins (`navKnown`).
-    var navPages = NavPage.kept()
+    var navPages: [NavPage]
     var navKnown = false
     /// The page of a plugin that went while the owner was on its tab.
     var leftPage: NavPage?
@@ -257,6 +257,8 @@ final class AppModel {
     /// History's coming reread after chats changed state, once for a burst.
     @ObservationIgnored var historyRereading: Task<Void, Never>?
     var link: LinkState = .idle
+    /// Why the server can't be reached, empty for no answer, until it can: it stands while each try connects.
+    var missed: String?
     /// The worker serving directly while the coordinator does not answer; nil on the paired server.
     var direct: KitWorker? {
         didSet {
@@ -282,7 +284,7 @@ final class AppModel {
     var workersAway: Set<String> = [] { didSet { if workersAway != oldValue { refreshLooks(feeds.keys) } } }
     /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
     /// between runs so icons draw before the first snapshot; empty off a coordinator.
-    var workers: [WireWorkerAddress] = AppModel.savedWorkers() { didSet { if workers != oldValue { refreshWords(feeds.keys) } } }
+    var workers: [WireWorkerAddress] { didSet { if workers != oldValue { refreshWords(feeds.keys) } } }
     /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
     /// back.
     var pairedWorker: String? {
@@ -386,7 +388,7 @@ final class AppModel {
     @ObservationIgnored var searchQuery = ""
 
     /// When this device last showed each chat and project, by its search visit key.
-    var visits: [String: Int64] = AppModel.readVisits()
+    var visits: [String: Int64]
     static let visitsKey = "searchVisits"
 
     var toast: Toast? {
@@ -412,6 +414,8 @@ final class AppModel {
     var sharedProject: String?
     /// The shares it came in, whole on disk until the form that takes them is done with them.
     @ObservationIgnored var sharedTaken: [(queue: ShareQueue, share: TakenShare)] = []
+    /// The sessions made so far: only the last one's frames count, and only until it is stopped.
+    @ObservationIgnored var sessions = 0
     /// What an earlier run of the app left unsent was put back.
     @ObservationIgnored var sharesRestored = false
     var tasks: TaskList? {
@@ -463,7 +467,7 @@ final class AppModel {
     /// What this device narrowed each page to, search included.
     var uiFilters: [String: UiFilter] = [:]
     /// The team trees opened on this device, by `plugin/page` and node key; kept across launches.
-    var uiOpenTrees: Set<String> = Set(UserDefaults.standard.object(forKey: "ui-open-trees") as? [String] ?? [])
+    var uiOpenTrees: Set<String>
     /// The owner's marks drafted on each page and the words to send them with,
     /// by `plugin/page`, kept on this device until Vendetta takes them.
     var uiMarks: [String: PageMarkDrafts] = [:]
@@ -586,6 +590,12 @@ final class AppModel {
     @ObservationIgnored var networkPath: NetworkPath?
     @ObservationIgnored let keychain: CredentialStore
     @ObservationIgnored let persistence: StatePersistence
+    /// What this device keeps for the computer the model is of; its own settings are `UserDefaults.standard`.
+    @ObservationIgnored let defaults: UserDefaults
+    /// The computer the owner chose, which the app stays with; nil lets it move by itself.
+    var chosen: Computer?
+    /// The computers this device can choose from.
+    @ObservationIgnored weak var computers: Computers?
     @ObservationIgnored var session: Session?
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var blobWaiters: [String: [CheckedContinuation<URL?, Never>]] = [:]
@@ -618,9 +628,9 @@ final class AppModel {
     /// Marked sends the agent hasn't accepted yet, by client ID, kept across
     /// launches with their pictures and recordings, so one rejected or failed
     /// goes again whole, and a restart still settles one accepted meanwhile.
-    @ObservationIgnored var markSends: [String: MarkSend] = AppModel.loadMarkSends()
+    @ObservationIgnored var markSends: [String: MarkSend]
     /// Sends whose files went in pieces, by client ID, until accepted.
-    @ObservationIgnored var uploadSends: [String: UploadSend] = AppModel.loadUploadSends()
+    @ObservationIgnored var uploadSends: [String: UploadSend]
     /// How far each message's files have uploaded, 0 to 1, by client ID, while they do.
     var uploadProgress: [String: Double] = [:]
     /// Files being prepared to attach: a video converting, a file copying.
@@ -634,7 +644,7 @@ final class AppModel {
     @ObservationIgnored var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored var pushToken: (token: String, sandbox: Bool)?
     /// The Live Activities this phone shows, reported to the server.
-    @ObservationIgnored let liveActivities = LiveActivities()
+    @ObservationIgnored var liveActivities = LiveActivities()
     /// `features.live_activities`, from this connection's snapshot, welcome, or features event.
     var liveSupported = false
     /// What the server holds for this device after its last `live` frame:
@@ -669,10 +679,16 @@ final class AppModel {
     @ObservationIgnored var unansweredRequests: [String: Unanswered] = [:]
     /// Sends whose attachments this device keeps until Vendetta passes them
     /// on, by client ID, kept across launches: one a restart lost goes again.
-    @ObservationIgnored var heldSends: [String: HeldSend] = AppModel.loadHeldSends()
+    @ObservationIgnored var heldSends: [String: HeldSend]
+    /// The first write of each message not answered yet, by client ID.
+    @ObservationIgnored var attempts: [String: Attempt]
+    /// When the owner chose another computer; nil once this one is connected again.
+    @ObservationIgnored var left: Date?
     /// Lost sends this device could not send again, said once: the server
     /// lists them on every connection until they arrive.
     @ObservationIgnored var lostUnsendable: Set<String> = []
+    /// Lost sends whose files were going up as the server said so: the copy their chat shows is the lost one.
+    @ObservationIgnored var lostUploading: Set<String> = []
     /// Sends whose outcome someone will ask for, and outcomes that came before they did.
     @ObservationIgnored var awaitedSends: Set<String> = []
     @ObservationIgnored var sendOutcomes: [String: SendOutcome] = [:]
@@ -715,19 +731,18 @@ final class AppModel {
 
     /// The worker each chat runs on as the coordinator named it, by `fleet_key`: a worker
     /// serving directly names none for another worker's chat, which is still that worker's.
-    var fleetWorkers: [String: WireTopicWorker] = AppModel.savedFleetWorkers()
+    var fleetWorkers: [String: WireTopicWorker]
     /// An endpoint switch waiting for the new endpoint's snapshot.
     @ObservationIgnored let carry = EndpointCarry()
     @ObservationIgnored var carryWait: Task<Void, Never>?
-    var collapsed: [String] = UserDefaults.standard.array(forKey: AppModel.collapsedKey) as? [String] ?? []
+    var collapsed: [String]
     /// Unsent marks per message, kept on this device until sent or discarded.
-    var markDrafts: [String: MarkDraft] = AppModel.loadMarkDrafts()
+    var markDrafts: [String: MarkDraft]
     /// Unsent text per chat, kept on this device across navigation and relaunches.
-    var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: AppModel.draftsKey) as? [String: String] ?? [:]
+    var drafts: [String: String]
     /// How many attachments each chat's draft keeps on this device, for the chat list.
-    var draftAttached: [String: Int] =
-        UserDefaults.standard.dictionary(forKey: AppModel.draftAttachedKey) as? [String: Int] ?? [:]
-    @ObservationIgnored var draftStore = DraftAttachments.shared
+    var draftAttached: [String: Int]
+    @ObservationIgnored var draftStore: DraftAttachments
     /// What each chat's kept attachments were last, so an unchanged set is not written again.
     @ObservationIgnored var draftKept: [String: [String]] = [:]
     /// An agent's alert over a screen that hides its chat.
@@ -759,8 +774,25 @@ final class AppModel {
 
     init(
         factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache,
-        paths: PathSource? = SystemPathSource()
+        paths: PathSource? = SystemPathSource(), defaults: UserDefaults = .standard, drafts: DraftAttachments = .shared,
+        chosen: Computer? = nil
     ) {
+        self.defaults = defaults
+        self.chosen = chosen
+        draftStore = drafts
+        navPages = NavPage.kept(defaults)
+        workers = Self.savedWorkers(defaults)
+        visits = Self.readVisits(defaults)
+        uiOpenTrees = Set(defaults.stringArray(forKey: "ui-open-trees") ?? [])
+        markSends = Self.loadMarkSends(defaults)
+        uploadSends = Self.loadUploadSends(defaults)
+        heldSends = Self.loadHeldSends(defaults)
+        attempts = Self.loadAttempts(defaults)
+        fleetWorkers = Self.savedFleetWorkers(defaults)
+        collapsed = defaults.stringArray(forKey: Self.collapsedKey) ?? []
+        markDrafts = Self.loadMarkDrafts(defaults)
+        self.drafts = defaults.dictionary(forKey: Self.draftsKey) as? [String: String] ?? [:]
+        draftAttached = defaults.dictionary(forKey: Self.draftAttachedKey) as? [String: Int] ?? [:]
         self.paths = paths
         self.factory = factory
         self.keychain = keychain
@@ -777,7 +809,7 @@ final class AppModel {
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
         logos = HarnessLogos(cache: blobs) { [weak self] in await self?.blobURL($0) }
         if let credentials = keychain.load() {
-            server = credentials.server
+            server = address(credentials)
             hasCredentials = true
         }
         projectAll()

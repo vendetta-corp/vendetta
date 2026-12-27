@@ -123,7 +123,7 @@ impl KitLogBook {
         format!(r#"{{"drawn":{drawn},"lines":{lines}}}"#)
     }
 
-    /// `{read, more, catching_up, as_of?, failed, gone}`, as JSON.
+    /// `{read, more, catching_up, as_of?, failed, gone, jumped}`, as JSON.
     pub fn stand(&self, worker: &str, chat: &str) -> String {
         json(&self.0.stand(worker, chat))
     }

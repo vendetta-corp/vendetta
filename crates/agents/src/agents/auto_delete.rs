@@ -226,6 +226,16 @@ fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Acti
     (if idle { Activity::Idle } else { Activity::Busy }, since)
 }
 
+/// The conversations with a deletion request, but for those that ran again
+/// after their deletion: they are like any other.
+pub(super) fn requested() -> anyhow::Result<HashSet<String>> {
+    let requests = crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    Ok(standing
+        .map(|request| request.conversation_key.clone())
+        .collect())
+}
+
 /// Everything a verdict needs, read once for a listing or a pass.
 pub(super) struct Judge {
     pub(super) policy: Arc<Policy>,
@@ -285,14 +295,7 @@ impl Judge {
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
-            requested: crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())
-                .map(|requests| {
-                    requests
-                        .iter()
-                        .map(|request| request.conversation_key.clone())
-                        .collect()
-                })
-                .map_err(|error| format!("Deletion requests: {error:#}")),
+            requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
         }

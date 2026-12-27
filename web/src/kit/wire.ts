@@ -214,6 +214,11 @@ export interface Approval {
 	args?: string;
 	/** Some of the call is not here: too long, or its harness can't say all of it. */
 	partial?: boolean;
+	/**
+	 * `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+	 * rejection may carry the owner's words.
+	 */
+	plan?: boolean;
 	/** Why the provider asks. */
 	reason?: string;
 	/** The subagent whose call asks, by its task; absent for the agent's own. */
@@ -2227,6 +2232,8 @@ export interface LogComputer {
 	at?: LogPlace;
 	/** It can't be reached: its chats are as they were then. */
 	as_of?: number;
+	/** Its log can't be read now; the others can. */
+	failed?: boolean;
 }
 
 /** `computers`' answer. */

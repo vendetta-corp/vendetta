@@ -111,6 +111,12 @@ impl Control {
             use crate::control::load;
             load::count(load::Count::Answered(load::method(name)));
         }
+        if self.depth == 0
+            && name == "answer_agent_approval"
+            && let Some(refused) = self.plan_for_owner(name, &arguments)?
+        {
+            return Ok(Reply::Value(refused));
+        }
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && !self.local_only && !self.coordinator_link {
             match crate::worker::fleet::route(self, name, &arguments) {

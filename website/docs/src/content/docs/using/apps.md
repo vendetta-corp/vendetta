@@ -26,6 +26,27 @@ Elsewhere: [voice notes, Listen, voice mode, and calls](https://docs.vendetta.sh
 [keys and search](https://docs.vendetta.sh/using/search-keyboard/), and
 [muting, unread, alerts, and Live Activities](/using/notifications/).
 
+## Which computer the iPhone app is on
+
+Paired with a [coordinator](/running/coordinator/), the iPhone app shows under the list's title what it is
+connected to: the coordinator, or one of its computers. Tap it, or **Settings → Computer**, to choose
+another, the coordinator first. One without an address (`public_url` in its `[plugins.app]`) can't be
+chosen.
+
+Once you chose, the app stays there, across relaunches too. When that one can't be reached, a banner
+says so and offers the others, and the app keeps trying the chosen one. Before a choice it falls back to
+a worker [by itself](/running/coordinator/#when-the-coordinator-is-down).
+
+Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
+Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
+twice. One held for a day, left when the app closed, or sent before you paired the iPhone again shows
+as not confirmed, with **Send again**.
+Notifications and Live Activities come from the coordinator wherever the app is connected: the app
+connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
+reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is
+registered. Tapping a notification opens its chat where you are, if that computer lists it too; else the
+app switches to the computer that sent it, and says so. Before a choice, a tap never switches.
+
 ## Chats
 
 Each chat's row says:
@@ -221,6 +242,13 @@ no buttons. Other providers' approvals, and omp's while it has more than one ope
 terminal. A card that can no longer be answered loses its buttons and says why: the agent
 exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
 session.
+
+When Claude Code finishes a plan, its card shows the whole plan, with **Approve** and **Reject**.
+Approved, Claude goes on with it in the permission mode it had before planning. **Reject** asks what
+should change; what you write, if anything, reaches Claude, which goes on planning. A plan that
+changes gets a new card. Answer it in its chat or in the terminal; everywhere else it only opens its
+chat. A plan over 48 KB, a subagent's, and one under a company's managed Claude settings or a Claude
+Team or Enterprise login wait in the terminal.
 
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in
