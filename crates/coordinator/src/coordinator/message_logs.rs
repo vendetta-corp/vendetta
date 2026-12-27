@@ -295,7 +295,12 @@ pub(super) fn call(
     if coordinator.message_logs.look() {
         watch_disk(coordinator, id);
     }
+    let gone = match method {
+        "log_delete" => read::<Delete>(params.clone(), method)?.gone,
+        _ => Vec::new(),
+    };
     let answer = coordinator.message_logs.call(id, method, params)?;
+    super::waiting_deletions::copy_deleted(coordinator, id, &gone)?;
     if matches!(method, "log_delete" | "log_copy") {
         super::waiting_deletions::copy_changed(coordinator, id)?;
     }

@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::settled::{cut_off, settles, still_runs};
+use vendetta_message_log::Gone;
 use vendetta_protocol::{
     conversation_identity,
     rpc::{
@@ -64,6 +65,9 @@ struct Deletion {
     /// worker's own word, as the chat may run there again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
+    /// Its worker took it out of the copy here, once asked: what is there now came later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    copy_gone: bool,
 }
 
 impl Deletion {
@@ -190,7 +194,8 @@ impl WaitingDeletions {
     }
 
     /// Keeps the owner's deletion of `agent`, asked for at `now`. One that waits
-    /// already is that one; one that was refused is asked anew. `enrolled`: whether
+    /// already is that one; one that was refused is asked anew, as is one its
+    /// worker deleted, as the chat may have run there again. `enrolled`: whether
     /// its worker is one, looked at as it is kept, or [`Self::worker_removed`]
     /// could pass between.
     fn ask(
@@ -204,8 +209,10 @@ impl WaitingDeletions {
         self.change(|list| {
             ensure!(enrolled(), "Its worker is not one of the owner's");
             if let Some(at) = list.iter().position(|one| one.agent == agent) {
-                if list[at].state != WaitingState::Refused {
-                    return Ok(list[at].shown());
+                let one = &list[at];
+                let over = one.state == WaitingState::Refused || one.deleted;
+                if one.only_here || !over {
+                    return Ok(one.shown());
                 }
                 list.remove(at);
             }
@@ -224,6 +231,7 @@ impl WaitingDeletions {
                 untold: false,
                 only_here: false,
                 deleted: false,
+                copy_gone: false,
             };
             let shown = one.shown();
             list.push(one);
@@ -264,6 +272,15 @@ impl WaitingDeletions {
         let state = self.lock();
         let list = state.saved.value.iter();
         list.filter(|one| one.deleted && id.is_none_or(|id| one.worker() == id))
+            .cloned()
+            .collect()
+    }
+
+    /// Worker `id`'s that it was asked for, and has not said how it went.
+    fn sent_to(&self, id: &str) -> Vec<Deletion> {
+        let state = self.lock();
+        let list = state.saved.value.iter();
+        list.filter(|one| one.worker() == id && one.state == WaitingState::Sent && !one.deleted)
             .cloned()
             .collect()
     }
@@ -377,6 +394,9 @@ impl WaitingDeletions {
             match answer {
                 // Its worker was removed meanwhile, which confirmed it.
                 _ if kept.only_here => {}
+                Answer::Deleted if kept.copy_gone => {
+                    list.remove(at);
+                }
                 Answer::Deleted => kept.deleted = true,
                 Answer::Unknown => kept.only_here = true,
                 Answer::Refused(reason) => {
@@ -389,6 +409,7 @@ impl WaitingDeletions {
                 // Nothing of it was sent, now or before: it can be taken back again.
                 Answer::None { may_run: false } if one.state == WaitingState::Waits => {
                     kept.state = WaitingState::Waits;
+                    kept.copy_gone = false;
                 }
                 Answer::None { .. } => {}
             }
@@ -435,6 +456,22 @@ fn settle(coordinator: &Coordinator) -> Result<()> {
 pub(super) fn copy_changed(coordinator: &Coordinator, id: &str) -> Result<()> {
     let deleted = coordinator.deletions.deleted(Some(id));
     deleted.iter().try_for_each(|one| copied(coordinator, one))
+}
+
+/// Worker `id` took `gone` out of its copy: noted for those it was asked for, as the chat may run
+/// there again, and be copied here, before the worker's answer is heard.
+pub(super) fn copy_deleted(coordinator: &Coordinator, id: &str, gone: &[Gone]) -> Result<()> {
+    for one in coordinator.deletions.sent_to(id) {
+        let (worker, harness, session) = named(&one.agent)?;
+        let its = |gone: &Gone| {
+            (gone.harness.as_deref(), gone.conversation.as_deref())
+                == (Some(harness), Some(session))
+        };
+        if gone.iter().any(its) && !coordinator.message_logs.holds(worker, harness, session)? {
+            (coordinator.deletions).change_one(&one, |kept| kept.copy_gone = true)?;
+        }
+    }
+    Ok(())
 }
 
 /// Ends `one`, which its worker deleted, unless the copy here still has it.
@@ -696,6 +733,23 @@ mod tests {
         };
         deletions.done(deleted, false).unwrap();
         assert!(kept(&deletions).is_empty());
+
+        // Its copy went before the answer was heard: nothing is left to wait for.
+        deletions.ask(&one, false, 3, || true).unwrap();
+        let asked = kept(&deletions)[0].clone();
+        deletions.sent(&asked).unwrap();
+        (deletions.change_one(&asked, |kept| kept.copy_gone = true)).unwrap();
+        deletions.answered(&asked, Answer::Deleted).unwrap();
+        assert!(kept(&deletions).is_empty());
+
+        // Deleted there, it ran again: the owner's next Delete is another.
+        deletions.ask(&one, false, 4, || true).unwrap();
+        let asked = kept(&deletions)[0].clone();
+        deletions.sent(&asked).unwrap();
+        deletions.answered(&asked, Answer::Deleted).unwrap();
+        let next = deletions.ask(&one, false, 5, || true).unwrap();
+        assert_eq!((next.asked_ms, next.state), (5, WaitingState::Waits));
+        assert!(kept(&deletions).len() == 1 && kept(&deletions)[0].id != asked.id);
     }
 
     #[test]
@@ -799,6 +853,7 @@ mod tests {
             untold: false,
             only_here: false,
             deleted: false,
+            copy_gone: false,
         };
         let all = deletions.change(|list| {
             list.extend((0..LIMIT).map(waiting));
