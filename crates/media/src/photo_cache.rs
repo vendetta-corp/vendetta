@@ -143,7 +143,7 @@ impl Cache {
         let (count, bytes) = self.clean(&directory, SystemTime::now())?;
         ensure!(
             count < self.max_files && size <= self.max_bytes.saturating_sub(bytes),
-            "Photo cache is full; retained attachments cannot be evicted before 24 hours"
+            "Photo cache is full; attachments stay for 24 hours, or while their message waits"
         );
         for _ in 0..8 {
             let name = random_name(prefix, extension)?;
@@ -276,7 +276,12 @@ impl Cache {
                 "Photo cache directory contains an unexpected entry"
             );
             let path = directory.anchored.join(entry.file_name());
-            let metadata = fs::symlink_metadata(&path).context("Cannot inspect cached image")?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                // Its message was cancelled meanwhile.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error).context("Cannot inspect cached image"),
+            };
             validate_file(&metadata, self.owner)?;
             let expired = now
                 .duration_since(

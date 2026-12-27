@@ -605,7 +605,7 @@ impl<'a> Composer<'a> {
                     .waits
                     .all
                     .get(key)
-                    .map_or(drawing, |waited| waited.first);
+                    .map_or(taken, |waited| waited.first);
                 // Both by the clock of the chat's own computer.
                 match piece_ms != 0 && said_ms != 0 {
                     true => piece_ms > said_ms && first >= taken,

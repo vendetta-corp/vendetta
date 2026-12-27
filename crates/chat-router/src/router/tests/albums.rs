@@ -110,7 +110,7 @@ fn album_collection_capacity_rejection_stays_closed_to_late_members() {
     assert_eq!(h.document_downloads, 0);
 }
 
-fn photo_album_member(sequence: i64, destination: Destination) -> Incoming {
+pub(super) fn photo_album_member(sequence: i64, destination: Destination) -> Incoming {
     let mut member = album_member(sequence, destination);
     member.document = None;
     member.photo = Some(vendetta_media::RemotePhoto {
