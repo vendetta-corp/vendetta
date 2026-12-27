@@ -395,7 +395,13 @@ impl Router {
     /// none for one that is sent as any other.
     pub(super) fn request_of<'a>(update: &'a Incoming, agent: &Agent) -> Option<&'a str> {
         let request = update.request.as_deref()?;
-        (agent.saves_messages && agent.sandbox.is_none()).then_some(request)
+        let words = || {
+            !std::iter::once(update)
+                .chain(&update.album)
+                .any(Incoming::has_file)
+        };
+        // Files reach a sandbox as bytes with the call, which nothing keeps.
+        (agent.saves_messages && (agent.sandbox.is_none() || words())).then_some(request)
     }
 
     /// Whether `update` goes to the worker of `agent` whatever that agent does,

@@ -30,7 +30,7 @@ pub struct Chat {
 /// Whether the messages to `entry`, an agent or a conversation as its sandbox lists it, are saved
 /// here. An attached sandbox's own host keeps its log, and what several people write to goes as it
 /// always did.
-pub(super) fn saves(link: &Link, entry: &Value) -> bool {
+pub(in crate::people::sandboxes) fn saves(link: &Link, entry: &Value) -> bool {
     let name = &link.sandbox.name;
     let inner = text(entry, "conversation_key");
     let Some((provider, _)) = conversation_identity(inner) else {

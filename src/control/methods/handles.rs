@@ -290,6 +290,9 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
     }
 
     fn first_for_sandbox(&mut self, args: &Value) -> Result<Option<Value>> {
+        if args["request"].is_null() {
+            return Ok(None);
+        }
         let args = serde_json::from_value(args.clone())?;
         let delivered = conversation::inbox::first_for_sandbox(&args);
         Ok(delivered.map(serde_json::to_value).transpose()?)

@@ -102,6 +102,12 @@ pub fn links() -> Option<Arc<Links>> {
     LINKS.get().cloned()
 }
 
+/// Links a test made stand for the worker's.
+#[cfg(test)]
+pub(super) fn install(links: Arc<Links>) {
+    assert!(LINKS.set(links).is_ok());
+}
+
 /// Starts linking sandboxes; the worker calls this once.
 pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     let links = Arc::new(Links {

@@ -1101,6 +1101,47 @@ fn a_message_of_a_sandboxs_host_goes_under_its_id_and_never_to_a_bridge_that_wou
     assert!(inbox::host_saves(bridged) && !inbox::saves(bridged));
 }
 
+/// Its worker says what became of a message that this host gave to a sandbox's agent. With the agent
+/// gone, and no more of its transcript to come, one nobody told of may have arrived.
+#[test]
+fn a_message_to_a_sandboxs_agent_ends_as_the_sandbox_says_or_with_its_agent() {
+    use crate::agents::message_log::sandboxes;
+    let desk = Desk::new("log-sandbox-given");
+    let _entered = desk.instance.enter();
+    static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    sandboxes::ends_by(|_, _, _| ENDED.load(std::sync::atomic::Ordering::Relaxed));
+    desk.instance
+        .set_var("VENDETTA_TEST_SANDBOX_COPIED_MS", "0");
+    let mut keeper = desk.giving();
+    let inner = vendetta_protocol::conversation_key("", "claude", 0, "", SESSION);
+    let whole = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+    let agent = crate::agents::prompts::session_agent("claude", 7, &whole).unwrap();
+    let mut give = |keeper: &mut Keeper, request: &str| {
+        let message = inbox::accept(&session_key(&agent), request, request, &kept(false)).unwrap();
+        let id = Sending::kept(message, false)
+            .give(&agent, "11", "")
+            .unwrap();
+        keeper.take_given().unwrap();
+        id.unwrap()
+    };
+    for (request, says, stands) in [
+        ("waiting", Delivery::Waiting, State::Given),
+        // Not by its owner: its sandbox was restarted, and it goes to the next agent.
+        ("back", Delivery::Cancelled, State::Waiting),
+        ("dropped", Delivery::Dropped, State::Refused),
+    ] {
+        let id = give(&mut keeper, request);
+        given::told(vec![("another".into(), Delivery::Cancelled), (id, says)]);
+        keeper.take_given().unwrap();
+        keeper.follow_given().unwrap();
+        assert_eq!(state(request).0, stands, "{request}");
+    }
+    ENDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    keeper.follow_given().unwrap();
+    keeper.follow_given().unwrap();
+    assert_eq!(state("waiting").0, State::MayHaveArrived);
+}
+
 /// An older worker knows no inbox: what the agent then reads it writes as a row of its own.
 #[test]
 fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have_arrived() {

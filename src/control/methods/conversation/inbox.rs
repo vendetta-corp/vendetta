@@ -258,7 +258,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 entry.pid,
                 &entry.process_start,
             ),
-            ended: true,
+            // Not where the listing that calls it over is old.
+            ended: control.agent_ended(&args.id),
         })),
         None => {
             let held = control.agents.get(&args.id);
@@ -1823,6 +1824,60 @@ mod tests {
         control.archives.insert(id.clone(), Arc::new(entry));
         control.saved_owners = Some(true);
         id
+    }
+
+    /// The agent runs in a sandbox: its owner's message is saved here, by the sandbox's key, and
+    /// starts the agent when it was sent after that ended.
+    #[test]
+    fn a_message_to_an_agent_in_a_sandbox_is_saved_here() {
+        let desk = Desk::new("sandbox-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        owner.saved_owners = Some(true);
+        let inner = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let conversation = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let inner = vendetta_protocol::process_key("boot", BRIDGED, 7, "11");
+        let process = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+        let chat = |ended| sandboxes::Chat {
+            provider: BRIDGED.into(),
+            conversation: conversation.clone(),
+            process: process.clone(),
+            ended,
+        };
+        let args = |request: &str, files: &[&str]| -> SendMessage {
+            let args =
+                json!({"id": "agent-1", "text": "words", "request": request, "files": files});
+            serde_json::from_value(args).unwrap()
+        };
+        for (request, ended) in [("runs", false), ("ended", true)] {
+            for _ in 0..2 {
+                let sent = take_for_sandbox(&mut owner, Some(chat(ended)), &args(request, &[]));
+                let sent = sent.unwrap().unwrap();
+                assert!(sent.submitted, "{request}");
+                assert_eq!(sent.prompt.as_deref(), Some(request));
+            }
+            let saved = inbox::find(request).unwrap().unwrap();
+            assert_eq!(saved.state, State::Waiting);
+            assert!(saved.in_sandbox());
+            assert_eq!(saved.conversation_key(), conversation);
+            assert_eq!(
+                saved.kept.starts.map(|starts| starts.after),
+                ended.then(|| process.clone())
+            );
+        }
+        assert_eq!(inbox::unsettled().unwrap().len(), 2);
+        // A chat of an older sandbox, and a file, go as they always did.
+        for (chat, args) in [
+            (None, args("older", &[])),
+            (Some(chat(false)), args("file", &["/tmp/file"])),
+        ] {
+            assert!(take_for_sandbox(&mut owner, chat, &args).unwrap().is_none());
+        }
+        // Only its owner starts an agent by writing to it.
+        owner.saved_owners = Some(false);
+        let sent = take_for_sandbox(&mut owner, Some(chat(true)), &args("another", &[]));
+        assert!(sent.unwrap().is_none());
+        assert_eq!(inbox::unsettled().unwrap().len(), 2);
     }
 
     #[test]
