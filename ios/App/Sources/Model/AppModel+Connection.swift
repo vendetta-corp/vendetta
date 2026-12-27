@@ -746,6 +746,7 @@ extension AppModel {
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
         if !heldSends.isEmpty, !changes.isEmpty { settleHeldSends() }
+        if !attempts.isEmpty, !changes.isEmpty { settleAttempts() }
         for event in events {
             guard event["type"] == "message", event["message"]["from"] == "owner",
                 let client = event["message"]["client_id"].string,

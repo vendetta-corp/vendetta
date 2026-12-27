@@ -386,6 +386,7 @@ struct Unanswered {
 /// the owner discards it. Vendetta knows a repeat by its device and ID, for a day: any other would run twice.
 struct Attempt: Codable, Equatable {
     var device: String?
+    var topic: String?
     var at: Date
 }
 
@@ -417,12 +418,20 @@ extension AppModel {
     /// Kept before the message is written: its first time is the one Vendetta may hold, whatever comes after.
     func attempted(_ client: String) {
         guard attempts[client] == nil else { return }
-        attempts[client] = Attempt(device: device, at: Date())
+        attempts[client] = Attempt(device: device, topic: unanswered[client]?.frame["topic"].string, at: Date())
         saveAttempts()
     }
 
     func forgetAttempt(_ client: String) {
         if attempts.removeValue(forKey: client) != nil { saveAttempts() }
+    }
+
+    /// Forgets those the chat itself shows Vendetta has, once none is on its way.
+    func settleAttempts() {
+        for (client, first) in attempts where unanswered[client] == nil && uploadTasks[client] == nil {
+            guard let sent = state.sent(clientId: client, in: first.topic), ![.sending, .failed].contains(sent.delivery) else { continue }
+            forgetAttempt(client)
+        }
     }
 
     /// Whether Vendetta would know the message for the one it may have: the same device, within the day it keeps its ID.
@@ -508,12 +517,14 @@ extension AppModel {
     }
 
     /// Uploads a send's files, showing how far in its bubble, then sends it.
-    /// A failed upload fails the message, which Send again resumes.
+    /// A failed upload fails the message, which Send again resumes. One Vendetta would have known for the one it may
+    /// have when this began, and no longer would, waits for the owner instead.
     func sendAfterUploading(_ frame: JSON, clientId: String, files: [OutgoingAttachment], topic: String?) {
         let ids = files.compactMap(\.upload)
         uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
         saveUploadSends()
         uploadProgress[clientId] = 0
+        let known = knownAgain(clientId)
         uploadTasks[clientId] = Task { [weak self] in
             guard let self else { return }
             let failure = await self.upload(files) { [weak self] fraction in
@@ -526,6 +537,8 @@ extension AppModel {
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
+            } else if known, !self.knownAgain(clientId) {
+                self.failLocal(clientId: clientId, message: ChatState.unconfirmed)
             } else {
                 self.sendOwned(frame, clientId: clientId, files: files)
             }
