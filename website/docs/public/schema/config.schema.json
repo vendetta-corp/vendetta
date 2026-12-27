@@ -4361,7 +4361,7 @@
             }
           },
           "type": "object",
-          "x-docs": "running/plugins#skills-and-mcp-tools-you-share",
+          "x-docs": "using/skills-and-tools",
           "x-needs": [],
           "x-shared": "some"
         },
