@@ -2,7 +2,7 @@
 //! goes only when all that came after that are, so what may be somebody's is not listed: no kind
 //! nobody looked at, and no text that quotes the user.
 
-use super::{interrupted, log_only, tool_block};
+use super::{given, interrupted, log_only, tool_block};
 use serde_json::Value;
 use vendetta_harness::LogOnly;
 
@@ -90,10 +90,16 @@ fn attachment(value: &Value) -> bool {
 }
 
 fn user(value: &Value) -> bool {
+    if matches!(log_only(value), Some(LogOnly::Reload)) {
+        return true;
+    }
+    // What the owner sent through Vendetta is theirs, whatever it looks like.
+    if given(value) {
+        return false;
+    }
     if value["isCompactSummary"] == true
         || value["origin"]["handback"] == true
         || interrupted(value)
-        || matches!(log_only(value), Some(LogOnly::Reload))
     {
         return true;
     }

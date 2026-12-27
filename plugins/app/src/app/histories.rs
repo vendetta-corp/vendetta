@@ -27,6 +27,8 @@ pub(crate) struct Histories {
     unread: HashMap<String, wire::TopicHistory>,
     /// Chats whose conversation no worker has any more.
     missing: HashSet<String>,
+    /// Those of them this router has not looked for yet: opened, one goes first.
+    missing_before: HashSet<String>,
     /// Chats whose history was read since this process started, and shows.
     read: HashSet<String>,
     /// Until when each chat shows everything, by its conversation's history entry; before it
@@ -90,6 +92,7 @@ impl Histories {
 
     fn forget(&mut self, topic: &str) {
         self.missing.remove(topic);
+        self.missing_before.remove(topic);
         self.unread.remove(topic);
         self.read.remove(topic);
         self.whole.remove(topic);
@@ -121,6 +124,7 @@ impl State {
     /// No worker has a chat's conversation any more.
     pub(crate) fn set_history_missing(&mut self, topic: &str) -> bool {
         self.histories.read.remove(topic);
+        self.histories.missing_before.remove(topic);
         let said = self.show_history_state(topic, None);
         if !self.histories.missing.insert(topic.to_owned()) {
             return said;
@@ -134,9 +138,13 @@ impl State {
 
     /// A chat's history was read and shows.
     pub(crate) fn set_history_read(&mut self, topic: &str) -> bool {
-        self.histories.missing.remove(topic);
+        let missed = self.histories.missing.remove(topic);
         self.histories.read.insert(topic.to_owned());
-        self.show_history_state(topic, None)
+        let said = self.show_history_state(topic, None);
+        if let Some(meta) = self.persisted.topics.get(topic).cloned().filter(|_| missed) {
+            self.emit_topic(&meta);
+        }
+        said || missed
     }
 
     /// Something may be missing in a chat: its history is to be read again.
@@ -199,7 +207,7 @@ impl State {
     }
 
     /// Lets go of a deleted chat's messages.
-    pub(super) fn drop_messages(&mut self, topic: &str) {
+    pub(crate) fn drop_messages(&mut self, topic: &str) {
         let gone = self.messages.remove(&Some(topic.to_owned()));
         for message in gone.into_iter().flatten() {
             self.copies.remove(&message.id);
@@ -302,14 +310,23 @@ impl State {
             .is_some_and(|messages| !messages.is_empty());
         !shows
             && self.histories.state(topic).is_none()
+            && !self.histories.missing(topic)
             && self.show_history_state(topic, Some(wire::TopicHistory::Retrying))
     }
 
-    /// Only the chats `waiting` have a history still to be read, and each of them has: one last
-    /// said to have none, or to be gone, is looked for again.
+    /// As a router starts: only the chats `waiting` have a history still to be read, and each of
+    /// them has. One last said to have none is looked for again, and one said to be gone keeps
+    /// saying so meanwhile.
     pub(crate) fn set_histories_waiting(&mut self, waiting: &HashSet<&str>) {
+        let missing = self.histories.missing.iter();
+        let missing = missing.filter(|topic| waiting.contains(topic.as_str()));
+        self.histories.missing_before = missing.cloned().collect();
         for topic in waiting {
-            if self.histories.state(topic).is_none() {
+            let there = self.persisted.topics.get(*topic);
+            if there.is_some_and(|topic| !topic.deleted)
+                && self.histories.state(topic).is_none()
+                && !self.histories.missing(topic)
+            {
                 self.show_history_state(topic, Some(wire::TopicHistory::Retrying));
             }
         }
@@ -366,9 +383,10 @@ impl State {
     }
 
     /// An app shows `topic`: its history is read before any other's, whole. Whether it waits
-    /// for it.
+    /// for it. One said to be gone is looked for once by each router: it may be back.
     pub(crate) fn open_history(&mut self, topic: &str) -> bool {
-        if self.histories.tails.remove(topic) {
+        let gone = self.histories.missing_before.remove(topic) && self.histories.missing(topic);
+        if self.histories.tails.remove(topic) || gone {
             self.set_history_lacking(topic);
         }
         if self.histories.state(topic).is_none() {
@@ -407,6 +425,7 @@ impl State {
             .histories
             .unread
             .keys()
+            .chain(&self.histories.missing)
             .filter_map(|topic| self.persisted.topics.get(topic))
             .filter_map(|topic| {
                 let destination = self.destination(Some(&topic.id))?;
