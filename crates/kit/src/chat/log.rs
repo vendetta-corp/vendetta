@@ -4,7 +4,7 @@
 use super::Chat;
 use crate::live_log::Composed;
 use crate::log::LogBook;
-use crate::models::{AgentState, Format, Message, Sender};
+use crate::models::{AgentState, Format, Message, Sender, Topic};
 use vendetta_app_wire as wire;
 
 /// A chat of the log as it is drawn.
@@ -22,13 +22,18 @@ impl Chat {
     }
 
     /// Draws a chat of the log anew, from what `book` has of it and what came live: the app calls it
-    /// when either changed, and again after `Composed::again_ms`. Nothing for any other chat.
+    /// when either changed, and again after `Composed::again_ms`. Nothing for any other chat, nor for
+    /// one that still draws its messages (`draws_messages`) before its rows are read.
     pub fn draw_logged(&mut self, topic: &str, book: &mut LogBook, now_ms: i64) -> Option<i64> {
         let log = self.log_of(Some(topic)).cloned();
         let Some(log) = log else {
             self.logged.remove(topic);
             return None;
         };
+        if self.unswitched.contains(topic) && !book.stand(&log.worker, &log.chat).read {
+            return None;
+        }
+        self.unswitched.remove(topic);
         let running = self.state.topics[topic].state == AgentState::Running;
         let mut drawn = self.logged.remove(topic).unwrap_or_default().drawn;
         book.live(&log, topic, self.list(topic), running, now_ms, &mut drawn);
@@ -36,6 +41,23 @@ impl Chat {
         let newest = drawn.newest().map(|n| (n, log.chat));
         (self.logged).insert(topic.to_owned(), Logged { drawn, newest });
         again_ms
+    }
+
+    /// Whether a chat is drawn from its messages: one with no `log`, or that showed them as it got it
+    /// and whose rows are not read yet, so nothing it shows goes while they are on their way.
+    pub fn draws_messages(&self, topic: &str) -> bool {
+        self.log_of(Some(topic)).is_none() || self.unswitched.contains(topic)
+    }
+
+    /// Before `topic` takes the place of the one known by its ID.
+    pub(super) fn switches(&mut self, topic: &Topic) {
+        let known = self.state.topics.get(&topic.id);
+        if topic.log.is_none() {
+            self.unswitched.remove(&topic.id);
+        } else if known.is_some_and(|known| known.log.is_none()) && !self.list(&topic.id).is_empty()
+        {
+            self.unswitched.insert(topic.id.clone());
+        }
     }
 
     /// What is drawn of a chat of the log now.
@@ -103,8 +125,10 @@ impl Chat {
     /// The messages a chat shows: those drawn from the log for one of its chats.
     pub fn drawn(&self, k: &str) -> &[Message] {
         match self.log_of(Some(k)) {
-            Some(_) => self.logged(Some(k)).map_or(&[], |drawn| &drawn.messages),
-            None => self.list(k),
+            Some(_) if !self.unswitched.contains(k) => {
+                self.logged(Some(k)).map_or(&[], |drawn| &drawn.messages)
+            }
+            _ => self.list(k),
         }
     }
 }

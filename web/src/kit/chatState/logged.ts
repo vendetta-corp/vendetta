@@ -9,6 +9,11 @@ export function drawLogged(state: ChatState, topic: string, book: LogBook): numb
   return engineReading(state)?.drawLogged(topic, book, Date.now()) ?? undefined;
 }
 
+/** Whether a chat is drawn from its messages: one without a `log`, or that showed them as it got it, until its rows are read. */
+export function drawsMessages(state: ChatState, topic: string): boolean {
+  return engineReading(state)?.drawsMessages(topic) ?? false;
+}
+
 /** How much text each message a chat draws has, oldest first. */
 export function drawnSizes(state: ChatState, topic: string | undefined): ArrayLike<number> {
   return engineReading(state)?.drawnSizes(topic) ?? [];

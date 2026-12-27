@@ -136,6 +136,10 @@ impl Chat {
                 moved.extend(retopic(held, to));
             }
         }
+        self.unswitched.retain(|k| topics.contains_key(k));
+        for topic in topics.values() {
+            self.switches(topic);
+        }
         self.state.topics = topics;
         let topics = &self.state.topics;
         (self.logged).retain(|k, _| topics.get(k).is_some_and(|topic| topic.log.is_some()));
@@ -723,6 +727,7 @@ impl Chat {
                         .and_then(|fleet_key| self.state.unclaimed.remove(fleet_key))
                         .map(|held| retopic(held, &topic.id).collect::<Vec<_>>());
                     let is_logged = topic.log.is_some();
+                    self.switches(&topic);
                     self.state.topics.insert(topic.id.clone(), topic);
                     // Drawn from its messages again: what was missing among them is wanted.
                     let unlogged = !is_logged && self.logged.remove(&k).is_some();
@@ -758,6 +763,7 @@ impl Chat {
                 let gone = self.state.topics.remove(&id);
                 self.state.lines.remove(&id);
                 self.logged.remove(&id);
+                self.unswitched.remove(&id);
                 self.changes.topics.insert(id.clone());
                 if self.state.progress.remove(&id).is_some() {
                     self.changes.progress = true;

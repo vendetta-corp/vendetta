@@ -142,6 +142,30 @@ fn a_chat_is_drawn_from_the_log_while_its_topic_says_so() {
 }
 
 #[test]
+fn a_chat_that_gets_its_log_draws_its_messages_until_its_rows_are_read() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let mut message = turn(json!(["a/0", "a/1"]), json!([6000, 6500]));
+    chat.apply(&snapshot(None, json!([]), json!([message])));
+    let logged = snapshot(Some("c"), json!([]), json!([]));
+    chat.apply(&event(2, "topic", json!({"topic": logged["topics"][0]})));
+    chat.draw_logged("t1", &mut book, 1);
+    assert!(chat.draws_messages("t1"));
+    assert_eq!(chat.drawn("t1").len(), 1);
+    (message["rev"], message["log_chat"]) = (2.into(), "c".into());
+    chat.apply(&event(3, "edit", json!({"message": message})));
+    assert_eq!(chat.drawn("t1").len(), 1);
+    read(&mut book, &json!([row(3, "a/0", "One")]));
+    chat.draw_logged("t1", &mut book, 2);
+    assert!(!chat.draws_messages("t1"));
+    assert_eq!(drawn(&chat), ["One", "Two"]);
+    // One that has its log as it comes shows nothing before its rows.
+    let mut other = Chat::new();
+    other.apply(&logged);
+    assert!(!other.draws_messages("t1") && other.drawn("t1").is_empty());
+}
+
+#[test]
 fn the_list_says_the_servers_line_and_what_is_live() {
     let mut chat = Chat::new();
     let live = json!([turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);

@@ -838,6 +838,12 @@ impl WebChatEngine {
         again_ms.map(|ms| ms as f64)
     }
 
+    /// Whether a chat is drawn from its messages, with a `log` or without (`Chat::draws_messages`).
+    #[wasm_bindgen(js_name = drawsMessages)]
+    pub fn draws_messages(&self, topic: &str) -> bool {
+        self.chat.draws_messages(topic)
+    }
+
     /// How much text each message a chat draws has, oldest first.
     #[wasm_bindgen(js_name = drawnSizes)]
     pub fn drawn_sizes(&self, topic: Option<String>) -> Vec<u32> {

@@ -22,7 +22,7 @@ export {
   withLists,
 } from "./chatState/engine";
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
-export { drawLogged, drawnAt, drawnMedia, drawnSizes, drawnSpan } from "./chatState/logged";
+export { drawLogged, drawnAt, drawnMedia, drawnSizes, drawnSpan, drawsMessages } from "./chatState/logged";
 export {
   addOutgoing,
   asideSending,

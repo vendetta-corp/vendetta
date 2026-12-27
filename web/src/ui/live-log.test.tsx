@@ -47,6 +47,9 @@ test("a chat that gets its log while it is open keeps its messages until its row
   await live();
   await waitFor(() => expect(sentFrames(["log"]).some((frame) => frame.action === "page")).toBe(true));
   expect(shown()).toEqual(before);
+  await say({ text: "Said meanwhile.", sources: ["a/9"], said: [Date.now()] });
+  await waitFor(() => expect(shown()).toContain("Said meanwhile."));
+  expect(shown().length).toBeGreaterThan(before.length);
   await waitFor(() => expect(main().querySelector(`[data-message="${CHAT}.5"]`)).toBeInTheDocument());
   watch.disconnect();
   expect(fewest).toBeGreaterThan(0);
