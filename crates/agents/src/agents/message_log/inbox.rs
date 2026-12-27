@@ -55,7 +55,7 @@ pub(super) fn opened(log: &Arc<Mutex<Log>>) {
 }
 
 /// It takes none for now, as `error` says.
-pub(super) fn closed(error: &Error) {
+pub fn closed(error: &Error) {
     is(match error {
         Error::DiskFull => Open::Full,
         Error::Damaged | Error::Newer(_) => Open::Never,
@@ -95,7 +95,7 @@ pub fn saves(provider: &str) -> bool {
 
 /// A message changed, or may go now.
 pub fn changed() {
-    copier::changed();
+    copier::changed(true);
     *CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     CHANGED.1.notify_all();
 }
@@ -225,6 +225,14 @@ pub fn peek(request: &str) -> Result<Option<Message>, Error> {
     } else {
         find(request)
     }
+}
+
+/// Whether a full disk keeps the log closed: what it holds is not known.
+pub fn hidden() -> bool {
+    matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Full
+    )
 }
 
 /// The messages whose fate is still open, in the order they were taken.
@@ -359,6 +367,19 @@ pub(super) fn give(
     Ok(())
 }
 
+/// What the message that goes past the inbox as `name` was last given to `key` under.
+pub(super) fn last_given(key: &super::Key, name: &str) -> Option<String> {
+    let log = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        Open::Yes(log) => log.upgrade(),
+        _ => None,
+    }?;
+    let log = lock(&log);
+    let row = log.sent(name).ok()??;
+    let chat = log.chat_of(&key.0, &key.1).ok()??;
+    let last = attempt_of(row.data.as_deref()).unwrap_or_else(|| name.to_owned());
+    (row.chat == chat.id).then_some(last)
+}
+
 /// Writes a message that goes past the inbox as about to be given under `id`: its row, or none where
 /// no log is open or it has no room.
 pub(super) fn note_given(
@@ -366,7 +387,7 @@ pub(super) fn note_given(
     id: &str,
     at_ms: i64,
     text: &str,
-) -> Result<Option<i64>, Error> {
+) -> Result<Option<Row>, Error> {
     let log = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
         Open::Yes(log) => log.upgrade(),
         _ => None,
@@ -389,7 +410,7 @@ pub(super) fn note_given(
     let again = (id != message.request).then(|| data_with(row.data.as_deref(), ATTEMPT, id.into()));
     match log.give(&chat, row.key, again.as_deref()) {
         // Its fate came first; a row of its own is still it.
-        Ok(_) | Err(Error::Settled(_)) => Ok(Some(row.key)),
+        Ok(_) | Err(Error::Settled(_)) => Ok(Some(row)),
         Err(error) => Err(error),
     }
 }

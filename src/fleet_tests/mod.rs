@@ -10,6 +10,7 @@ mod agents;
 mod app_delete;
 mod app_relay;
 mod cards;
+mod chat_log;
 mod contained;
 mod contained_limits;
 mod coordinator;
@@ -39,6 +40,7 @@ mod receipts;
 mod runs;
 mod schedules;
 mod tool_detail;
+mod waiting_updates;
 mod workers;
 
 use crate::worker::fleet_agents::{Wake, tell};

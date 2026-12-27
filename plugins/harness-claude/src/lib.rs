@@ -593,6 +593,20 @@ impl Plugin for Claude {
         true
     }
 
+    /// What Claude Code keeps by the conversation's id: its folder beside the transcript
+    /// (subagents, large tool outputs, MCP tasks), the edit snapshots `/rewind` goes back to, its
+    /// task list, and files sent to it from the phone. What hooks saved of its environment stays
+    /// here, since that may hold secrets, and so does what a project's conversations share.
+    fn session_files(&self, transcript: &Path, id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let own = transcript.with_extension("");
+        let Some(root) = usage::config_root(transcript) else {
+            let folder = transcript.parent().unwrap_or(transcript);
+            return (folder.to_owned(), vec![own]);
+        };
+        let kept = ["file-history", "tasks", "uploads"].map(|folder| root.join(folder).join(id));
+        (root, std::iter::once(own).chain(kept).collect())
+    }
+
     fn quiet(&self, value: &Value) -> bool {
         quiet::quiet(value)
     }

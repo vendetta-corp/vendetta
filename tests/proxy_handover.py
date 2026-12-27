@@ -745,7 +745,9 @@ def test_v7_worker_to_v6_coordinator(temp: Path):
             sock_path = state / 'vendetta/coordinator/proxies/claude.sock'
             waiting.wait(lambda: sock_path.exists() and count_tokens(sock_path) == 200,
                          'v7 worker did not relay through v6 coordinator', 20)
-            assert seen_protocols[:2] == [7, 6], seen_protocols
+            # From its own protocol down, one at a time, to the coordinator's.
+            newest = seen_protocols[0]
+            assert newest > 6 and seen_protocols[:newest - 5] == list(range(newest, 5, -1)), seen_protocols
             assert seen_connects, 'no plain connect seen on v6 coordinator'
             print('PASS mixed 6/7: v7 worker falls back cleanly to old v6 coordinator without resuming fields')
     finally:

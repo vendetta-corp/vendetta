@@ -278,9 +278,6 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
         }
         "prompts" if computer.away => {
             computer.asked += usize::from(params["conversation_key"].is_string());
-            drop(computer);
-            // A link that is being given up takes its time.
-            std::thread::sleep(Duration::from_millis(300));
             gone()
         }
         "prompts" => {
@@ -441,4 +438,36 @@ fn a_message_to_a_computer_that_was_removed_ends() {
     assert!(router.sending.is_empty());
     let last = harness.lock().input_deliveries.last().cloned();
     assert_eq!(last, Some(("1".into(), None)));
+}
+
+/// Removed after a restart, that computer may still have run it: the message is told as
+/// unconfirmed, and no device sends it again.
+#[test]
+fn a_message_left_by_a_restart_on_a_removed_computer_is_unconfirmed() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |_| there.lock().unwrap().asked > 0);
+    drop(router);
+    harness.lock().rich_updates.clear();
+    let mut router = at_desk(&directory, &harness);
+    assert_eq!(router.state.owed.len(), 1);
+    // As its history says of a computer that was removed.
+    router.chats.deleted.insert("conv-claude".into());
+    router.settle_owed().unwrap();
+    assert!(router.state.owed.is_empty());
+    let h = harness.lock();
+    assert!(h.lost.is_empty());
+    assert_eq!(h.acknowledgments.last().unwrap().2, InputOutcome::Rejected);
+    drop(h);
+    let said = sent_text(&harness);
+    assert!(
+        said.iter().any(|said| said.contains("couldn't confirm")),
+        "{said:?}"
+    );
+    assert!(
+        !said.iter().any(|said| said.contains("submitted")),
+        "{said:?}"
+    );
 }

@@ -297,14 +297,27 @@ impl Backend {
             Worker::Script(script) => play(script, "prompts", args),
         })
         .ok()?;
+        // It can't tell now which it has.
+        if listed["unanswered"]
+            .as_array()
+            .is_some_and(|silent| !silent.is_empty())
+        {
+            return None;
+        }
         serde_json::from_value(listed["prompts"].take()).ok()
     }
 
-    pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
+    pub(crate) fn send_image(
+        &self,
+        id: &str,
+        images: &[Image],
+        text: &str,
+        request: &str,
+    ) -> Result<Value> {
         self.call(
             "send_image",
             json!({
-                "id":id,"text":text,"images":images.iter().map(|image|
+                "id":id,"text":text,"request":request,"images":images.iter().map(|image|
                     json!({"mime_type":image.mime(),"data":STANDARD.encode(image.bytes())})
                 ).collect::<Vec<_>>(),
             }),

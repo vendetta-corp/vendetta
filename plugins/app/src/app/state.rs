@@ -120,6 +120,8 @@ pub(super) fn progress_delta(
         message.responses.clear();
         message.same.clear();
         message.thinking.clear();
+        message.sources.clear();
+        message.said.clear();
         message.links.clear();
         message.refs.clear();
         message.edits.clear();
@@ -160,7 +162,13 @@ pub(super) fn progress_delta(
         .responses
         .iter()
         .zip(&after.responses)
-        .take_while(|(old, new)| old == new)
+        .enumerate()
+        // A response's row can be known only later: that alone changes it too.
+        .take_while(|(at, (old, new))| {
+            old == new
+                && before.sources.get(*at) == after.sources.get(*at)
+                && before.said.get(*at) == after.said.get(*at)
+        })
         .count();
     if from == 0 && !before.responses.is_empty() {
         return None;
@@ -173,6 +181,8 @@ pub(super) fn progress_delta(
         from: u32::try_from(from).ok()?,
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
+        sources: after.sources.get(from..).unwrap_or_default().to_vec(),
+        said: after.said.get(from..).unwrap_or_default().to_vec(),
         thinking: after.thinking.clone(),
         links: after.links.clone(),
         refs: after.refs.clone(),
@@ -215,6 +225,7 @@ fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
         id: message.id.clone(),
         receipt: message.receipt,
         cancellable: message.cancellable,
+        reason: message.reason.clone(),
     })
 }
 
@@ -347,6 +358,7 @@ impl State {
     ) -> wire::Snapshot {
         let (messages, joined) = self.snapshot_messages(known);
         wire::Snapshot {
+            lines: Vec::new(),
             epoch: self.epoch.clone(),
             seq: self.seq,
             device: device.to_owned(),

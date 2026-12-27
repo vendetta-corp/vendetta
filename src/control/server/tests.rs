@@ -2421,3 +2421,34 @@ fn over_the_coordinators_link_no_secret_is_served_and_hosts_only_to_the_owners_w
     let own = Control::new(host.clone());
     assert!(!refused(&own, "secret_reveal") && !refused(&own, "host_list"));
 }
+
+/// The log of a full disk is closed, and may hold a message sent before: neither a later try of it
+/// nor the question how it stands is told that there is none.
+#[test]
+fn a_message_that_a_full_disk_hides_is_neither_refused_nor_unknown() {
+    use vendetta_agents::agents::message_log::inbox;
+    vendetta_layers_testing::serve();
+    inbox::closed(&inbox::Error::DiskFull);
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut owner = crate::control::methods::Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always);
+    let again = json!({"id": "gone", "text": "words", "request": "device-1"});
+    let error = owner.call("send_message", again).unwrap_err();
+    assert_eq!(error.to_string(), "the disk is full");
+    // A photo's words and a first message are not saved, so they don't ask for it.
+    owner.past_inbox = true;
+    let past = json!({"id": "gone", "text": "words", "request": "device-1"});
+    let past = owner.call("send_message", past);
+    assert_ne!(
+        past.err().map(|error| error.to_string()),
+        Some("the disk is full".into())
+    );
+    let args = serde_json::from_value(json!({"prompts": ["device-1"]})).unwrap();
+    let stands = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(stands.unanswered, ["device-1"]);
+    let args = serde_json::from_value(json!({"conversation_key": "c1"})).unwrap();
+    let all = hub::prompts(&Mutex::new(Hub::default()), &args);
+    assert_eq!(all.unanswered, ["c1"]);
+}

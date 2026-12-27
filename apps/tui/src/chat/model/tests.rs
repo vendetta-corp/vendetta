@@ -263,6 +263,176 @@ fn a_message_sent_again_whose_file_goes_up_elsewhere_waits_for_the_owner() {
     assert_eq!(sends(&mut model), 1);
 }
 
+/// The first one's answer comes as its file goes up again, and another server serves by the end.
+#[test]
+fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_it() {
+    for lost in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+        let mut model = online(&fixture("sync.json")[..1]);
+        let client = model.send("t1", "see", None, &clip, &[]).unwrap();
+        let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+        model.apply(status(&upload, 8, 8, true));
+        assert_eq!(sends(&mut model), 1);
+        for _ in 0..2 {
+            model.apply(Incoming::Link(Link::Waiting(0.5)));
+            model.apply(Incoming::Link(Link::Online));
+        }
+        let message = model.chat.find_local(&client).unwrap().clone();
+        model.send_again(&message);
+        sent(&mut model);
+        let taken = json!({"type": "message", "seq": 40, "message": {
+            "id": "700", "topic": "t1", "from": "owner", "ts": 2, "kind": "video", "format": "markdown",
+            "text": "see", "client_id": client,
+            "blobs": [{"id": "b700", "mime": "video/mp4", "size": 8, "file_name": "clip.mp4"}]}});
+        model.apply(Incoming::Frame(taken.clone()));
+        if lost {
+            model.apply(Incoming::Frame(
+                json!({"type": "lost", "seq": 41, "sends": [
+                {"client_id": client, "id": "700", "topic": "t1"}]}),
+            ));
+            let mut stale = taken;
+            stale["seq"] = json!(42);
+            model.apply(Incoming::Frame(stale));
+        }
+        model.apply(Incoming::Link(Link::Waiting(0.5)));
+        serve_directly(&mut model);
+        model.apply(Incoming::Link(Link::Online));
+        model.apply(status(&upload, 8, 8, true));
+        assert_eq!(sends(&mut model), usize::from(lost));
+        let message = model.chat.find_local(&client).unwrap();
+        assert_ne!(message.delivery, Some(Delivery::Failed));
+        assert!(model.sending.is_empty());
+    }
+}
+
+/// A just-started coordinator names the chat by another ID and no key yet, which sets its messages
+/// aside, and refuses the ID it had: the file's last piece is taken then, or once the chat is back.
+#[test]
+fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_not_at_all() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Case {
+        Back,
+        Away,
+        SentAgain,
+        SentAgainElsewhere,
+        TakenElsewhere,
+    }
+    use Case::*;
+    for (case, error) in [
+        (Back, None),
+        (Away, Some("Its chat was away. Not sent.")),
+        (SentAgain, Some("Not confirmed")),
+        (SentAgainElsewhere, Some("Not confirmed")),
+        (TakenElsewhere, None),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+        let mut first = fixture("sync.json")[0].clone();
+        let topics = first["topics"].as_array().unwrap();
+        let at = topics.iter().position(|t| t["id"] == "t1").unwrap();
+        let mut renamed = first.clone();
+        first["topics"][at]["fleet_key"] = json!("conversation-a");
+        renamed["epoch"] = json!("b");
+        renamed["messages"] = json!([]);
+        renamed["topics"][at]["id"] = json!("t9");
+        let mut model = online(&[first]);
+        let client = model.send("t1", "see", None, &clip, &[]).unwrap();
+        let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+        if !matches!(case, Back | Away) {
+            model.apply(status(&upload, 8, 8, true));
+            for _ in 0..2 {
+                model.apply(Incoming::Link(Link::Waiting(0.5)));
+                model.apply(Incoming::Link(Link::Online));
+            }
+            let message = model.chat.find_local(&client).unwrap().clone();
+            model.send_again(&message);
+            sent(&mut model);
+        }
+        if case == TakenElsewhere {
+            model.apply(Incoming::Frame(
+                json!({"type": "sent", "client_id": client, "id": "700"}),
+            ));
+        }
+        model.apply(Incoming::Link(Link::Waiting(0.5)));
+        if matches!(case, SentAgainElsewhere | TakenElsewhere) {
+            serve_directly(&mut model);
+        }
+        model.apply(Incoming::Link(Link::Online));
+        model.apply(Incoming::Frame(renamed.clone()));
+        assert!(model.chat.find_local(&client).is_none(), "set aside");
+        sent(&mut model);
+        let mut topic = renamed["topics"][at].clone();
+        topic["fleet_key"] = json!("conversation-a");
+        let back = Incoming::Frame(json!({"type": "topic", "seq": 60, "topic": topic}));
+        let went = |model: &mut Model| -> Vec<Value> {
+            let sends = sent(model).into_iter().filter(|f| f["type"] == "send");
+            sends.map(|frame| frame["topic"].clone()).collect()
+        };
+        if case == Back {
+            model.apply(back);
+            model.apply(status(&upload, 8, 8, true));
+            assert_eq!(went(&mut model), ["t9"]);
+        } else {
+            model.apply(status(&upload, 8, 8, true));
+            model.apply(back);
+            assert_eq!(went(&mut model), [""; 0]);
+        }
+        assert!(model.sending.is_empty());
+        let message = model.chat.find_local(&client).expect("back in its chat");
+        let message = message.clone();
+        assert_eq!(message.error.as_deref(), error);
+        assert_eq!(message.delivery == Some(Delivery::Failed), error.is_some());
+        if error.is_some() {
+            assert_eq!(model.may_run_twice(&message), case == SentAgainElsewhere);
+            model.send_again(&message);
+            model.apply(status(&upload, 8, 8, true));
+            assert_eq!(went(&mut model), ["t9"], "Send again goes to its chat");
+        }
+    }
+}
+
+/// Sent again by itself after the first restart, then by the owner: a second restart loses what the
+/// chat shows as taken while the file goes up.
+#[test]
+fn a_message_a_second_restart_loses_as_its_file_goes_up_again_still_goes() {
+    let folder = tempfile::tempdir().unwrap();
+    let clip = [file(folder.path(), "clip.mp4", b"12345678")];
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model.send("t1", "see", None, &clip, &[]).unwrap();
+    let upload = sent(&mut model)[0]["upload"].as_str().unwrap().to_owned();
+    let taken = |seq: u64, id: &str| {
+        Incoming::Frame(json!({"type": "message", "seq": seq, "message": {
+            "id": id, "topic": "t1", "from": "owner", "ts": 2, "kind": "video", "format": "markdown",
+            "text": "see", "client_id": client,
+            "blobs": [{"id": format!("b{id}"), "mime": "video/mp4", "size": 8, "file_name": "clip.mp4"}]}}))
+    };
+    let lost = |seq: u64, id: &str| {
+        Incoming::Frame(json!({"type": "lost", "seq": seq, "sends": [
+            {"client_id": client, "id": id, "topic": "t1"}]}))
+    };
+    model.apply(status(&upload, 8, 8, true));
+    model.apply(Incoming::Frame(
+        json!({"type": "sent", "client_id": client, "id": "700"}),
+    ));
+    model.apply(taken(40, "700"));
+    model.apply(lost(41, "700"));
+    model.apply(status(&upload, 8, 8, true));
+    assert_eq!(sends(&mut model), 2, "after the first restart");
+    for _ in 0..2 {
+        model.apply(Incoming::Link(Link::Waiting(0.5)));
+        model.apply(Incoming::Link(Link::Online));
+    }
+    let message = model.chat.find_local(&client).unwrap().clone();
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+    model.send_again(&message);
+    sent(&mut model);
+    model.apply(taken(50, "701"));
+    model.apply(lost(51, "701"));
+    model.apply(status(&upload, 8, 8, true));
+    assert_eq!(sends(&mut model), 1, "after the second");
+}
+
 /// Only the server a send or a stop went to knows its ID: another one would
 /// run it a second time.
 #[test]

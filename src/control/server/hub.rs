@@ -656,6 +656,8 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
         }
     } else {
         prompts.extend(sandbox_prompts());
+        // Those of its log are missing.
+        unanswered.extend(args.conversation_key.clone().filter(|_| inbox::hidden()));
     }
     prompts.retain(|prompt| conversation.is_none_or(|key| prompt.conversation_key == key));
     rpc_plugins::Prompts {

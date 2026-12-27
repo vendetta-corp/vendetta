@@ -139,6 +139,9 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             .iter()
             .map(|message| vendetta_protocol::reference::reply_anchor(&message.text)),
     );
+    if !result.messages.is_empty() {
+        vendetta_agents::agents::message_log::said(&provider, &session_id);
+    }
     let mut messages: Vec<AgentMessage> = result
         .messages
         .iter()
@@ -151,7 +154,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             final_reference: message.final_reference.clone(),
             images_error: None,
             error: message.error,
-            record: message.record,
+            record: message.record.clone(),
         })
         .collect();
     let local_root = result.local_root.clone();
@@ -233,6 +236,9 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     if let Some(path) = result.path {
         control.transcript_paths.insert(args.id.clone(), path);
     }
+    if result.supported && args.cursor.as_ref() != Some(&result.cursor) {
+        vendetta_agents::agents::message_log::said(&provider, &session_id);
+    }
     let mut tools = result.tools;
     // Codex's sub-agents are in its own records, which its harness reads.
     let mut subagents = result.subagents;
@@ -262,6 +268,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         tools,
         subagents,
         edits: result.edits,
+        pieces: result.pieces,
         turn_id: result.turn_id,
         schedule_run: result.schedule_run,
         reset: result.reset,

@@ -9,7 +9,7 @@ mod events;
 mod messages;
 mod state;
 
-pub use messages::{Asking, last_active};
+pub use messages::{Asking, last_active, named};
 pub(crate) use state::strip_nulls;
 pub use state::{
     Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, PAIRED,
@@ -199,6 +199,7 @@ impl Chat {
             | "media_result"
             | "tool_detail_result"
             | "transcribe_result"
+            | "log_result"
             | "push_registered"
             | "web_push_registered"
             | "web_push_unregistered" => pass,

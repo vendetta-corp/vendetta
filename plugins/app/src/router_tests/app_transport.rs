@@ -90,6 +90,69 @@ fn app_owner_text_reaches_the_exact_agent_and_is_acknowledged() {
     assert!(hub.lock().incoming.is_empty());
 }
 
+/// The owner's message names its row in the message log before its agent has it, where the log is
+/// told then, and says no more than the send's answer.
+#[test]
+fn the_owners_message_names_its_row_before_it_is_sent() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().agents[0]["provider"] = json!("claude");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let told = |id: &str| -> Vec<Value> {
+        let state = hub.lock();
+        let events = state.events_after(&state.epoch.clone(), 0).unwrap();
+        events
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "edit" && event["message"]["id"] == id)
+            .map(|event| json!([event["message"]["sources"], event["message"]["said"]]))
+            .collect()
+    };
+    let named = |harness: &Arc<Mutex<Harness>>| {
+        let request = harness.lock().sent_as.last().unwrap().clone();
+        vendetta_protocol::given_source(&request)
+    };
+    // The answer's name need not be guessed from the test's: only its time is new.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true,
+        "row":{"source":"taken","ts_ms":42}}));
+    let taken = app_text(&hub, &topic, "the log has this");
+    router.tick().unwrap();
+    let source = named(&harness);
+    let told_of_it = told(&taken);
+    assert_eq!(told_of_it[0], json!([[source], [0]]), "{told_of_it:?}");
+    assert_eq!(told_of_it.last().unwrap(), &json!([["taken"], [42]]));
+
+    // Its log took nothing: no row will come.
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true}));
+    let bare = app_text(&hub, &topic, "the log has not");
+    router.tick().unwrap();
+    let source = named(&harness);
+    assert_eq!(told(&bare)[0], json!([[source], [0]]));
+    assert_eq!(told(&bare).last().unwrap(), &json!([null, null]));
+
+    // A command is no message there, and no other harness tells the log beforehand.
+    let command = app_text(&hub, &topic, "/compact");
+    router.tick().unwrap();
+    assert!(
+        told(&command)
+            .iter()
+            .all(|edit| edit == &json!([null, null]))
+    );
+
+    // One saved before its agent gets it is there under its own id, a command too.
+    harness.lock().agents[0]["saves_messages"] = json!(true);
+    harness.lock().input_receipt = None;
+    let saved = app_text(&hub, &topic, "/compact");
+    let before = harness.lock().sent_as.len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while harness.lock().sent_as.len() == before {
+        assert!(Instant::now() < end);
+        router.tick().unwrap();
+    }
+    let request = harness.lock().sent_as.last().unwrap().clone();
+    assert_eq!(told(&saved)[0], json!([[request], [0]]));
+}
+
 #[test]
 fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
@@ -360,7 +423,8 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         harness.agents[0]["state"] = json!("approval");
         harness.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
             "input": {"command": "rm -f /tmp/scratch/archive.zip"},
-            "full": {"command": "rm -f /tmp/scratch/archive.zip"}, "whole": true, "reason": null})];
+            "full": {"command": "rm -f /tmp/scratch/archive.zip"}, "whole": true, "reason": null,
+            "call": "k0123456789ab"})];
     }
     router.tick().unwrap();
     let messages = app_messages(&hub);
@@ -368,6 +432,8 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         .iter()
         .find(|message| message.get("buttons").is_some())
         .expect("an approval menu");
+    // Beside the card, which older apps read whole or not at all.
+    assert_eq!(menu["call"], "k0123456789ab");
     assert!(
         menu["text"]
             .as_str()
@@ -1509,6 +1575,75 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
             "{needle}"
         );
     }
+}
+
+/// Each response of a running turn, and the reply that ends it, says which row of the message log
+/// it becomes and when that was said, however it came and was cut.
+#[test]
+fn what_runs_and_the_reply_name_their_rows_in_the_log() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_progress(vendetta_protocol::ProgressContent {
+        commentary: true,
+        reasoning: true,
+        tool_calls: true,
+        separate_responses: true,
+        edits: true,
+    });
+    let said = |text: &str, pieces: &[(&str, &str, i64)]| {
+        thinking(&harness, "turn-1", text);
+        let pieces = pieces.iter().map(|(words, source, ts_ms)| {
+            json!({"at": text.find(words).unwrap(), "source": source, "ts_ms": ts_ms})
+        });
+        harness.lock().commentary.back_mut().unwrap()["pieces"] = pieces.collect();
+    };
+    said("", &[]);
+    router.tick().unwrap();
+    said(
+        "\n\n\u{2029}\u{FDD0}Plan\u{2029}\n\n\u{2029}Same words\n\n⏺ Bash(ls)",
+        &[("Plan", "a/0", 5), ("Same", "a/1", 5)],
+    );
+    router.tick().unwrap();
+    said(
+        "\n\n\u{2029}Same words\n\n\u{2029}Of no record",
+        &[("Same", "b/0", 7)],
+    );
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let shown = &app_progress(&hub)[0];
+    let words = [
+        "Plan",
+        "Same words\n\n⏺ Bash(ls)",
+        "Same words",
+        "Of no record",
+    ];
+    assert_eq!(shown["responses"], json!(words));
+    assert_eq!(shown["thinking"], json!([0]));
+    assert_eq!(shown["sources"], json!(["a/0", "a/1", "b/0", ""]));
+    // One of no record was said after the one before it, at the earliest.
+    assert_eq!(shown["said"], json!([5, 5, 7, 7]));
+
+    // One too long for a message is cut, and keeps its name.
+    let long = format!("\n\n\u{2029}{}", "many words ".repeat(900));
+    said(&long, &[("many", "c/0", 9)]);
+    allow_progress_edit(&mut router);
+    router.tick().unwrap();
+    let shown = app_progress(&hub);
+    let last = shown.last().unwrap();
+    assert!(last["responses"][0].as_str().unwrap().starts_with("…\n"));
+    assert_eq!(last["sources"], json!(["c/0"]));
+    assert_eq!(last["said"], json!([9]));
+
+    harness.lock().agents[0]["state"] = json!("idle");
+    let mut end = batch("finished", &[("final", "Final answer")], false);
+    end["messages"][0]["record"] = json!({"ts_ms": 11, "key": 3, "source": "d/0"});
+    harness.lock().batches.insert(Some("baseline".into()), end);
+    router.tick().unwrap();
+    let messages = app_messages(&hub);
+    let reply = messages
+        .iter()
+        .find(|message| message["text"] == "Final answer");
+    assert_eq!(reply.unwrap()["sources"], json!(["d/0"]));
+    assert_eq!(reply.unwrap()["said"], json!([11]));
 }
 
 #[test]
@@ -3960,10 +4095,12 @@ fn question_cards(hub: &crate::app::Hub, topic: &str) -> Vec<Value> {
 fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
     let (_, topic) = open_two_questions(&harness, &router, far);
+    harness.lock().question_call = Some("k0123456789ab".into());
     inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     let cards = question_cards(&hub, &topic);
     assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["call"], "k0123456789ab");
     assert_eq!(
         (
             cards[0]["question"]["step"].clone(),

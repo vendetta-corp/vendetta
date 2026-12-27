@@ -895,12 +895,27 @@ struct MoreSheet: View {
     }
 }
 
-/// Every conversation, live and exited, from More: the History list on its own screen.
+/// Every conversation from More, on its own screen: the agents, live and exited, to resume, or all chats, to read.
 struct HistoryScreen: View {
+    @Environment(AppModel.self) private var model
     @State private var query = ""
 
     var body: some View {
-        HistoryList(query: query)
+        @Bindable var log = model.log
+        Group {
+            if log.inHistory { LogListView(query: query) } else { HistoryList(query: query) }
+        }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Show", selection: $log.inHistory) {
+                    Text("Agents").tag(false)
+                    Text("All chats").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("history-of")
+                .padding(.horizontal, Quiet.Metrics.side)
+                .padding(.vertical, 8)
+                .background(Quiet.paper)
+            }
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "History")

@@ -1039,6 +1039,18 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let responses: [String]?
 	/// Which `responses` are the agent's thinking, by index, ascending.
 	public let thinking: [UInt32]?
+	/// The log rows this becomes, by their `source`: the row takes its place, and nothing is matched
+	/// by words. A running turn has one for each of `responses`, `""` where there is none; that is
+	/// the row of its text, and each tool line's own row has the line's key ([`EDIT_MARK`]). Each
+	/// message of a final reply names the reply's one row. An owner's message names its own from before
+	/// the agent gets it where the harness's bridge tells the log, else once it was read. Empty on what never becomes a row, as a notice.
+	public let sources: [String]?
+	/// When each of `sources` was said, as the row will have it in `ts`: by the clock of the
+	/// computer the chat runs on, unlike this message's own `ts`. 0 where that is not known.
+	public let said: [Int64]?
+	/// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
+	/// another, and what was said before that is not in it.
+	public let log_chat: String?
 	/// The code changes a running turn's tool calls make, live and in
 	/// memory only: each `key` is the one the tool line of a `responses`
 	/// entry carries ([`EDIT_MARK`]). Never sent to a device that turned live
@@ -1061,6 +1073,12 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let approval: WireApproval?
 	/// A request for a secret, on the message holding its buttons.
 	public let secret: WireSecretCard?
+	/// The tool call a question or a permission dialog is about, by its key, on their message (not
+	/// in `approval`, which an older app would refuse whole) and on the `answered` one. The card
+	/// stands after the row with that `source`, or last while there is none, and is always drawn
+	/// while it is open. Once closed it goes with that row's `failed` or a `decision` row with this
+	/// `call`. Absent where the harness names no call.
+	public let call: String?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
 	public let reply_to: String?
@@ -1134,7 +1152,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, sources: [String]?, said: [Int64]?, log_chat: String?, edits: [WireLiveEdit]?, edits_link: String?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, call: String?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, cancellable: Bool?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, quiet: Bool?, routine: Bool?, links: [String]?, same: [String]?, copy_of: String?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -1145,6 +1163,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.bold = bold
 		self.responses = responses
 		self.thinking = thinking
+		self.sources = sources
+		self.said = said
+		self.log_chat = log_chat
 		self.edits = edits
 		self.edits_link = edits_link
 		self.progress = progress
@@ -1155,6 +1176,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.answered = answered
 		self.approval = approval
 		self.secret = secret
+		self.call = call
 		self.reply_prompt = reply_prompt
 		self.reply_to = reply_to
 		self.blobs = blobs
@@ -1203,6 +1225,10 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	public let responses: [String]
 	/// The content keys of `responses`, one each.
 	public let same: [String]
+	/// The `sources` of `responses`, one each; empty where none has one.
+	public let sources: [String]?
+	/// The `said` of `responses`, one each, as `sources`.
+	public let said: [Int64]?
 	/// Every response that is thinking, by index, ascending.
 	public let thinking: [UInt32]?
 	/// The message's web links and references after the change, in full.
@@ -1214,7 +1240,7 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	public let edits_link: String?
 	public let edited: Int64
 
-	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], thinking: [UInt32]?, links: [String]?, refs: [WireRef]?, edits: [WireLiveEdit]?, edits_link: String?, edited: Int64) {
+	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], sources: [String]?, said: [Int64]?, thinking: [UInt32]?, links: [String]?, refs: [WireRef]?, edits: [WireLiveEdit]?, edits_link: String?, edited: Int64) {
 		self.topic = topic
 		self.id = id
 		self.base = base
@@ -1222,6 +1248,8 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 		self.from = from
 		self.responses = responses
 		self.same = same
+		self.sources = sources
+		self.said = said
 		self.thinking = thinking
 		self.links = links
 		self.refs = refs
@@ -1265,12 +1293,15 @@ public struct WireMessageReceipt: Codable, Equatable, Sendable {
 	public let receipt: WireReceipt?
 	/// As the message's own.
 	public let cancellable: Bool?
+	/// What a waiting one waits for, as the message's own.
+	public let reason: String?
 
-	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?) {
+	public init(topic: String?, id: String, receipt: WireReceipt?, cancellable: Bool?, reason: String?) {
 		self.topic = topic
 		self.id = id
 		self.receipt = receipt
 		self.cancellable = cancellable
+		self.reason = reason
 	}
 }
 
@@ -1766,6 +1797,19 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 	}
 }
 
+/// A chat's place in the log.
+public struct WireChatInLog: Codable, Equatable, Sendable {
+	/// Its computer, as `computers` names it; empty for one with no coordinator.
+	public let worker: String
+	/// `LogChat::id`.
+	public let chat: String
+
+	public init(worker: String, chat: String) {
+		self.worker = worker
+		self.chat = chat
+	}
+}
+
 /// Why a chat may lack messages (`Topic::history`).
 public enum WireTopicHistory: String, Codable, Equatable, Sendable {
 	/// The read failed; the server reads it again later, or now at `retry_history`.
@@ -2002,6 +2046,11 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// clients show "update available" with Restart (`agents restart`); live
 	/// state, never history.
 	public let stale_build: WireStaleBuild?
+	/// The chat is kept in the message log: an app draws it from there, and of what comes live only
+	/// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
+	/// keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
+	/// it may do at any time.
+	public let log: WireChatInLog?
 	/// Its conversation's history could not be read from its transcript
 	/// (`failed`), or is not read yet, as after a restart or `retry_history`
 	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
@@ -2057,7 +2106,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2084,6 +2133,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.choice_ms = choice_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
+		self.log = log
 		self.history = history
 		self.ended = ended
 		self.deletes_ms = deletes_ms
@@ -2543,6 +2593,33 @@ public struct WireHarnesses: Codable, Equatable, Sendable {
 	}
 }
 
+/// What a list says of a chat with a `log`, which an app may never have opened: in the snapshot's
+/// `lines` and the `chat_line` event, whole each time. What is live is not in it, as an app has
+/// that of every chat: it says a running turn's newest words and an open card in place of `preview`.
+public struct WireChatLine: Codable, Equatable, Sendable {
+	public let topic: String
+	/// The newest message outside a folded routine run, in one line; absent while there is none.
+	public let preview: String?
+	/// When that was said, else when the chat was made.
+	public let active_ms: Int64
+	/// Messages past what was read that count, in a muted chat only what sounds despite that. All
+	/// of them, live ones too: an app adds none.
+	public let unread: UInt32
+	/// Rows are read up to this place of `log_chat`; `Topic::read` still marks what is no row.
+	public let read_n: UInt64
+	/// The chat in the log all this is of, its `LogChat::id`.
+	public let log_chat: String
+
+	public init(topic: String, preview: String?, active_ms: Int64, unread: UInt32, read_n: UInt64, log_chat: String) {
+		self.topic = topic
+		self.preview = preview
+		self.active_ms = active_ms
+		self.unread = unread
+		self.read_n = read_n
+		self.log_chat = log_chat
+	}
+}
+
 /// Whether the coordinator hears a worker, as its registry says.
 public enum WireWorkerState: String, Codable, Equatable, Sendable {
 	case linked
@@ -2674,6 +2751,8 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	public let queues: [WireQueue]
 	/// The Progress of each chat that has one.
 	public let progress: [WireAgentProgress]?
+	/// What the list says of each chat with a `log`.
+	public let lines: [WireChatLine]?
 	/// The chats whose older messages the server holds past the snapshot's
 	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
 	/// request reads them.
@@ -2700,7 +2779,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// The owner's pins (`pinned` event).
 	public let pinned: WirePinned?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, joined: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, lines: [WireChatLine]?, older: [String]?, joined: [String]?, waiting: [WireMessageReceipt]?, workers: [WireWorkerAddress]?, self_worker: String?, list: WireChatList?, pinned: WirePinned?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2712,6 +2791,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.root_read = root_read
 		self.queues = queues
 		self.progress = progress
+		self.lines = lines
 		self.older = older
 		self.joined = joined
 		self.waiting = waiting
@@ -2792,11 +2872,15 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 public struct WireLinkedChat: Codable, Equatable, Sendable {
 	/// The app chat of the conversation the link names.
 	public let topic: String?
-	/// Without one, why, in words to show.
+	/// The conversation in the message log, also where no app chat has it. The reply a link names
+	/// is the row whose message has its `anchor`.
+	public let log: WireChatInLog?
+	/// Without either, why, in words to show.
 	public let reason: String?
 
-	public init(topic: String?, reason: String?) {
+	public init(topic: String?, log: WireChatInLog?, reason: String?) {
 		self.topic = topic
+		self.log = log
 		self.reason = reason
 	}
 }
@@ -3350,6 +3434,250 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 
 	public init(colors: [WireProjectColor]) {
 		self.colors = colors
+	}
+}
+
+/// An earlier epoch of a log, and its last change.
+public struct WireLogEpoch: Codable, Equatable, Sendable {
+	public let epoch: String
+	public let until: UInt64
+
+	public init(epoch: String, until: UInt64) {
+		self.epoch = epoch
+		self.until = until
+	}
+}
+
+/// A place in one computer's log. An app gives it back as it got it.
+public struct WireLogPlace: Codable, Equatable, Sendable {
+	public let epoch: String
+	public let rev: UInt64
+	public let seen: UInt64
+	public let before: [WireLogEpoch]?
+
+	public init(epoch: String, rev: UInt64, seen: UInt64, before: [WireLogEpoch]?) {
+		self.epoch = epoch
+		self.rev = rev
+		self.seen = seen
+		self.before = before
+	}
+}
+
+/// A computer whose chats can be read here: `computers`' answer lists them.
+public struct WireLogComputer: Codable, Equatable, Sendable {
+	/// Its worker's ID, empty for one with no coordinator.
+	public let worker: String
+	public let name: String?
+	/// Where its log stands; absent while there is nothing of it yet.
+	public let at: WireLogPlace?
+	/// It can't be reached: its chats are as they were then.
+	public let as_of: Int64?
+	/// Its log can't be read now; the others can.
+	public let failed: Bool?
+	/// How many logs it lost are read here with it: with another number than before its chats are
+	/// listed again.
+	public let earlier: UInt32?
+
+	public init(worker: String, name: String?, at: WireLogPlace?, as_of: Int64?, failed: Bool?, earlier: UInt32?) {
+		self.worker = worker
+		self.name = name
+		self.at = at
+		self.as_of = as_of
+		self.failed = failed
+		self.earlier = earlier
+	}
+}
+
+/// `computers`' answer.
+public struct WireLogComputers: Codable, Equatable, Sendable {
+	public let computers: [WireLogComputer]
+
+	public init(computers: [WireLogComputer]) {
+		self.computers = computers
+	}
+}
+
+/// A kept chat, whatever its age.
+public struct WireLogChat: Codable, Equatable, Sendable {
+	public let id: String
+	public let harness: String
+	/// The app chat of its conversation, when there is one.
+	public let topic: String?
+	public let project: String?
+	public let title: String?
+	public let created: Int64
+	/// Its newest row's place, and when that was said.
+	public let n: UInt64
+	public let ts: Int64
+	/// Read up to this place.
+	public let read_n: UInt64
+
+	public init(id: String, harness: String, topic: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
+		self.id = id
+		self.harness = harness
+		self.topic = topic
+		self.project = project
+		self.title = title
+		self.created = created
+		self.n = n
+		self.ts = ts
+		self.read_n = read_n
+	}
+}
+
+/// `chats`' answer: the last active first.
+public struct WireLogChats: Codable, Equatable, Sendable {
+	public let chats: [WireLogChat]
+	/// There are more: ask again with `after`, the last one's `ts` and `id`.
+	public let more: Bool?
+
+	public init(chats: [WireLogChat], more: Bool?) {
+		self.chats = chats
+		self.more = more
+	}
+}
+
+/// How a permission dialog ended. What the call was given is on the call's own row alone, which
+/// `about` names. A subagent's call has no row in the chat: then `about` is absent, and the row's
+/// `name` is the tool. A dialog nobody is known to have answered has no row.
+public struct WireLogDecision: Codable, Equatable, Sendable {
+	/// The call's key: its row's `source`, and the card's `call`. Absent where it is not known.
+	public let call: String?
+	public let allowed: Bool
+	/// `owner`, here or in the agent's terminal, or `rule`, one the owner or the harness set, with
+	/// nobody asked. Of any other, say only what was decided.
+	public let by: String
+
+	public init(call: String?, allowed: Bool, by: String) {
+		self.call = call
+		self.allowed = allowed
+		self.by = by
+	}
+}
+
+/// A stored picture or file, read with `file`.
+public struct WireLogFile: Codable, Equatable, Sendable {
+	public let hash: String
+	public let size: UInt64
+	public let mime: String
+
+	public init(hash: String, size: UInt64, mime: String) {
+		self.hash = hash
+		self.size = size
+		self.mime = mime
+	}
+}
+
+/// One row of a chat, whole, as it is now.
+public struct WireLogRow: Codable, Equatable, Sendable {
+	public let chat: String
+	/// Its name in the chat, which never changes.
+	public let key: UInt64
+	/// Its place, from 1 on without holes; absent while a message waits.
+	public let n: UInt64?
+	public let rev: UInt64
+	/// What the harness's record of it is called, the same however often it is read: a tool call's
+	/// key, as its line in a running turn has it and `tool_detail` takes it; of anything else, an
+	/// ID only compared with a live message's `sources`. A message given to the agent has its own
+	/// from the start, also while it waits. Absent on what neither says.
+	public let source: String?
+	/// `message`, `reply`, `thinking`, `tool`, `question`, `approval` (a plan), `answer`, `file`,
+	/// `decision`, `notice` or `place`.
+	public let kind: String
+	/// Of a message: `waiting`, `given`, `read`, `cancelled`, `refused` or `may_have_arrived`.
+	public let state: String?
+	public let why: String?
+	/// The key of the row it replies to or answers, or whose call it decides.
+	public let about: UInt64?
+	/// What a message was sent under: the `client_id` of one an app sent and that was saved before its
+	/// agent got it, else an ID of the log's own.
+	public let request: String?
+	public let ts: Int64
+	/// What it said was deleted.
+	public let erased: Bool?
+	/// What to draw, its ID `CHAT.KEY`; absent for a row that draws no message.
+	public let message: WireMessage?
+	/// The tool's name, or what a notice says.
+	public let name: String?
+	/// A tool call's whole line, `⏺ Bash(cargo test)`, as a running turn shows it but without its
+	/// key, which is the row's `source`. Absent where only the tool's name is known.
+	public let line: String?
+	/// How a tool call ended; absent while it runs.
+	public let failed: Bool?
+	/// Of a `decision`: how a permission dialog ended; `ts` says when.
+	public let decision: WireLogDecision?
+	public let files: [WireLogFile]?
+
+	public init(chat: String, key: UInt64, n: UInt64?, rev: UInt64, source: String?, kind: String, state: String?, why: String?, about: UInt64?, request: String?, ts: Int64, erased: Bool?, message: WireMessage?, name: String?, line: String?, failed: Bool?, decision: WireLogDecision?, files: [WireLogFile]?) {
+		self.chat = chat
+		self.key = key
+		self.n = n
+		self.rev = rev
+		self.source = source
+		self.kind = kind
+		self.state = state
+		self.why = why
+		self.about = about
+		self.request = request
+		self.ts = ts
+		self.erased = erased
+		self.message = message
+		self.name = name
+		self.line = line
+		self.failed = failed
+		self.decision = decision
+		self.files = files
+	}
+}
+
+/// `page`'s answer.
+public struct WireLogPage: Codable, Equatable, Sendable {
+	/// Oldest first; on the newest page those still waiting for a place come last.
+	public let rows: [WireLogRow]
+	/// There are older rows.
+	public let more: Bool?
+	public let at: WireLogPlace
+
+	public init(rows: [WireLogRow], more: Bool?, at: WireLogPlace) {
+		self.rows = rows
+		self.more = more
+		self.at = at
+	}
+}
+
+/// `changes`' answer.
+public struct WireLogChanges: Codable, Equatable, Sendable {
+	/// The log asked has not come as far as the app has: keep what is there.
+	public let behind: Bool?
+	/// The place is not one of this log: read its chats anew.
+	public let anew: Bool?
+	public let rows: [WireLogRow]?
+	/// Every chat described anew or with new rows.
+	public let chats: [WireLogChat]?
+	/// The deleted chats' IDs.
+	public let gone: [String]?
+	/// Ask after this next; at once with `more`.
+	public let at: WireLogPlace?
+	public let more: Bool?
+
+	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?) {
+		self.behind = behind
+		self.anew = anew
+		self.rows = rows
+		self.chats = chats
+		self.gone = gone
+		self.at = at
+		self.more = more
+	}
+}
+
+/// `file`'s answer.
+public struct WireLogFilePart: Codable, Equatable, Sendable {
+	/// Base64, 512 KB at most; empty past its end, absent when it is not here (yet).
+	public let data: String?
+
+	public init(data: String?) {
+		self.data = data
 	}
 }
 

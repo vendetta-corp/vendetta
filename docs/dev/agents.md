@@ -32,7 +32,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - An agent sets only its own plan; the newer of it and the harness's list shows, in memory while its process runs that conversation.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place while live, resumed once exited, replaced only after the owner deleted it or its provider lost it.
 - Webhooks listen only on loopback, answer before the run, run a schedule only while enabled, pass a body only as fenced untrusted data for that run, never store or log it, never retry.
-- A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). Its row alone says where it stands: note a give before it, and what came of it after. One that may have arrived is never given under another id.
+- A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). Its row alone says where it stands: note a give before it, the outcome after. What may have arrived keeps its id.
 
 ## Validation
 

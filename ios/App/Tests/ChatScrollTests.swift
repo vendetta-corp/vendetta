@@ -104,6 +104,11 @@ final class ChatScrollTests: XCTestCase {
             update(settling: settling)
         }
 
+        func replaceTop(with entries: [(id: String, height: CGFloat)], removing ids: Set<String>) {
+            heights = entries + heights.filter { !ids.contains($0.id) }
+            update()
+        }
+
         func resize(_ id: String, to height: CGFloat, settling: Bool = true) {
             guard let index = heights.firstIndex(where: { $0.id == id }) else { return XCTFail("no \(id)") }
             heights[index].height = height
@@ -398,6 +403,19 @@ final class ChatScrollTests: XCTestCase {
         chat.append(2)
         chat.resize("m\(index + 1)", to: 420)
         XCTAssertEqual(chat.screenY(shown)!, place, accuracy: 0.5)
+        XCTAssertTrue(chat.covered)
+    }
+
+    /// The entry at the top gone as older ones load, as a line of tool calls that counts those before it too: the next
+    /// one holds the place. What says that they load never holds it.
+    func testOlderEntriesThatReplaceTheTopOneLeaveWhatShowsInPlace() {
+        let chat = Chat(rows: 60)
+        chat.replaceTop(with: [(ChatScroll.older, 44), ("calls-1", 60)], removing: [])
+        chat.drag(to: -chat.view.adjustedContentInset.top)
+        XCTAssertEqual(chat.firstShown, ChatScroll.older)
+        let place = chat.screenY("m0")!
+        chat.replaceTop(with: [(ChatScroll.older, 44)] + (0..<40).map { ("o\($0)", 140) } + [("calls-0", 90)], removing: [ChatScroll.older, "calls-1"])
+        XCTAssertEqual(chat.screenY("m0")!, place, accuracy: 0.5)
         XCTAssertTrue(chat.covered)
     }
 

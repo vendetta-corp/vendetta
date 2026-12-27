@@ -24,6 +24,7 @@ export {
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
 export {
   addOutgoing,
+  asideSending,
   discard,
   displayName,
   failLocal,

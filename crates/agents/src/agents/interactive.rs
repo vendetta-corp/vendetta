@@ -39,6 +39,9 @@ const REPLACED: Duration = Duration::from_secs(2);
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
     pub question: Option<Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_call: Option<String>,
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
@@ -91,6 +94,8 @@ struct Response {
     error: Option<String>,
     #[serde(default)]
     question: Option<Question>,
+    #[serde(default)]
+    question_call: Option<String>,
     images_supported: bool,
     #[serde(default)]
     text_supported: bool,
@@ -861,6 +866,7 @@ impl Client {
         );
         Ok(Some(Inspection {
             question: response.question,
+            question_call: response.question_call,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,

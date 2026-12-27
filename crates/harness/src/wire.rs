@@ -126,6 +126,9 @@ pub struct Progress {
     /// (no `files`), when asked for (`ProgressContent::edits`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<vendetta_protocol::relayed::LiveEdit>,
+    /// Which records the responses of `text` are from, asked for with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<vendetta_protocol::Piece>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +189,28 @@ pub struct LogRead {
     pub mark: u64,
 }
 
+/// The files a conversation needs to go on elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFiles {
+    pub files: Vec<SessionFile>,
+    /// How many are not among them, as they cannot be read or are too many; a folder that cannot be
+    /// read is one.
+    pub left_out: u64,
+}
+
+/// A file of a conversation's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFile {
+    /// Its path within the harness's folder.
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it was written last, in nanoseconds.
+    pub modified: i64,
+}
+
 /// The transcript at exactly `path`, and a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -218,6 +243,11 @@ pub struct LogRecord {
     pub part: u32,
     pub ts_ms: i64,
     pub said: LogSaid,
+}
+
+/// The name of what a record says in one of its parts, as a live message and its row share it.
+pub fn row_source(source: &str, part: impl std::fmt::Display) -> String {
+    format!("{source}/{part}")
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -255,6 +285,8 @@ pub enum LogSaid {
         asks: Option<Asks>,
         /// A string holds the beginning of one too long to keep.
         input: serde_json::Value,
+        /// The whole line of it a running turn shows, without its key.
+        line: String,
     },
     /// The call named `call` ended.
     Result {

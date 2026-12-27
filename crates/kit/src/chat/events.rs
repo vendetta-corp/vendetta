@@ -204,6 +204,7 @@ impl Chat {
             id: m.id.clone(),
             receipt: m.receipt,
             cancellable: m.cancellable,
+            reason: m.reason.clone(),
         }));
         self.came_early(&messages);
         // Read whole, revisions included.
@@ -241,14 +242,9 @@ impl Chat {
     /// stays in its chat without a word on its delivery. `unsaid` names the
     /// chats it says nothing of before a message, which stay as they are.
     fn settle_waiting(&mut self, listed: &[wire::MessageReceipt], unsaid: &HashMap<String, u64>) {
-        let still: HashMap<(&str, &str), bool> = listed
+        let still: HashMap<(&str, &str), &wire::MessageReceipt> = listed
             .iter()
-            .map(|w| {
-                (
-                    (w.topic.as_deref().unwrap_or(ROOT), w.id.as_str()),
-                    w.cancellable,
-                )
-            })
+            .map(|w| ((w.topic.as_deref().unwrap_or(ROOT), w.id.as_str()), w))
             .collect();
         for (k, list) in &mut self.state.messages {
             let from = unsaid.get(k).copied().unwrap_or(0);
@@ -795,8 +791,12 @@ impl Chat {
             "receipt" => {
                 if let Ok(told) = wire::MessageReceipt::deserialize(frame) {
                     self.update(told.topic.as_deref(), &told.id, |m| {
+                        let waited = waits(m);
                         m.receipt = told.receipt;
                         m.cancellable = told.cancellable;
+                        if waited || waits(m) {
+                            waits_for(m, told.reason);
+                        }
                     });
                 }
             }
@@ -962,19 +962,28 @@ fn waits(message: &Message) -> bool {
     message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting)
 }
 
-/// Sets whether an owner's message waits, and with Cancel (`waits`): one that
-/// doesn't loses a waiting receipt alone. True when that changed it.
-fn settle(message: &mut Message, waits: Option<bool>) -> bool {
-    let waiting = Some(wire::Receipt::Waiting);
-    let receipt = match waits {
-        Some(_) => waiting,
-        None if message.receipt == waiting => None,
-        None => message.receipt,
-    };
-    let next = (receipt, waits.unwrap_or(false));
-    if (message.receipt, message.cancellable) == next {
-        return false;
+/// Sets what a waiting owner's message waits for; why one was refused stays.
+fn waits_for(message: &mut Message, reason: Option<String>) {
+    if message.delivery != Some(Delivery::Rejected) {
+        message.reason = reason;
     }
-    (message.receipt, message.cancellable) = next;
-    true
+}
+
+/// Sets whether an owner's message waits, with Cancel and for what (`listed`): one that
+/// doesn't loses a waiting receipt alone. True when that changed it.
+fn settle(message: &mut Message, listed: Option<&wire::MessageReceipt>) -> bool {
+    let before = (message.receipt, message.cancellable, message.reason.clone());
+    match listed {
+        Some(listed) => {
+            message.receipt = Some(wire::Receipt::Waiting);
+            waits_for(message, listed.reason.clone());
+        }
+        None if waits(message) => {
+            message.receipt = None;
+            waits_for(message, None);
+        }
+        None => {}
+    }
+    message.cancellable = listed.is_some_and(|listed| listed.cancellable);
+    before != (message.receipt, message.cancellable, message.reason.clone())
 }

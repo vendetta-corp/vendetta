@@ -615,6 +615,7 @@ mod tests {
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            call: None,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {
