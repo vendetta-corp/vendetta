@@ -1,10 +1,12 @@
 //! The owner's own message to an agent stopped with Escape in its terminal,
 //! entered there as if they had typed it.
 use super::discovery::Agent;
+use super::message_log::Sending;
 use super::screen_input::{self, TypingLock};
 use super::{dialogs, interactive};
 use crate::terminals::terminal::{KeyPress, Pane, Terminal};
 use anyhow::Result;
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use vendetta_harness::native::Delivery;
 use vendetta_protocol::InputBlockReason;
@@ -29,21 +31,25 @@ trait Prompt {
 struct Mod<'a> {
     agent: &'a Agent,
     start: &'a str,
+    message: RefCell<&'a mut Sending>,
 }
 
 impl Prompt for Mod<'_> {
     fn put(&self, text: &str) -> Result<String> {
-        interactive::type_text(self.agent, self.start, text)
+        interactive::type_text(self.agent, self.start, text, &mut self.message.borrow_mut())
     }
     fn alone(&self, id: &str) -> Result<bool> {
         interactive::typed_alone(self.agent, self.start, id)
     }
     fn take_back(&self, id: &str) -> Result<()> {
-        interactive::withdraw(self.agent, self.start, id)
+        interactive::withdraw(self.agent, self.start, id)?;
+        self.message.borrow_mut().refused();
+        Ok(())
     }
     fn fate(&self, id: &str) -> Option<Delivery> {
-        interactive::deliveries(self.agent, self.start)
+        interactive::told(self.agent, self.start)
             .ok()?
+            .fates
             .into_iter()
             .find_map(|(fate, state)| (fate == id).then_some(state))
     }
@@ -62,8 +68,14 @@ pub fn enter(
     host: &dyn Terminal,
     typing_lock: &mut Option<TypingLock>,
     text: &str,
+    message: &mut Sending,
 ) -> std::result::Result<(String, Delivery), InputBlockReason> {
-    enter_with(&Mod { agent, start }, agent, pane, host, typing_lock, text)
+    let prompt = Mod {
+        agent,
+        start,
+        message: RefCell::new(message),
+    };
+    enter_with(&prompt, agent, pane, host, typing_lock, text)
 }
 
 fn enter_with(

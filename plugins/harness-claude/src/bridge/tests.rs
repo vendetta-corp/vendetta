@@ -84,6 +84,7 @@ fn host() -> Host {
         working: Default::default(),
         commands: None,
         deliveries: VecDeque::new(),
+        rows: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
@@ -484,6 +485,7 @@ fn unknown_state_and_idle_guard_fail_closed() {
             text: "synthetic".into(),
             require_idle: true,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());
@@ -1556,6 +1558,53 @@ fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
     );
 }
 #[test]
+fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
+    let mut host = host();
+    let id = "0123456789abcdef0123456789abcdef";
+    let submit = |request: &str| {
+        let request = json!({"v":1,"identity":host.identity,"op":"submit","text":"synthetic",
+            "require_idle":false,"request":request});
+        let request = serde_json::from_value(request).unwrap();
+        host.operation(request, &mut host.response())
+    };
+    assert_eq!(submit(id).unwrap().unwrap()["id"], id);
+    assert!(submit("ABC").is_err());
+
+    let stored = |id: &str, row: &str| {
+        json!({"v":1,"session_id":"session","row":row,"prompts":[{"id":id,"part":1}]}).to_string()
+    };
+    let (mut mod_side, mut server) = UnixStream::pair().unwrap();
+    let body = stored(id, "row");
+    write!(
+        mod_side,
+        "POST /row HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let (path, body) = http(&mut server).unwrap();
+    host.control(&path, &body).unwrap();
+    // Told again, as after a reload.
+    host.control(&path, &body).unwrap();
+    let other = stored(id, "row").replace("\"session\"", "\"other\"");
+    for refused in [stored("ABC", "row"), stored(id, ""), other] {
+        assert!(host.control("/row", refused.as_bytes()).is_err());
+    }
+    let rows = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["rows"].clone()
+    };
+    assert_eq!(rows(&host), json!([{"id": id, "row": "row", "part": 1}]));
+    for n in 0..MAX_FATES {
+        let new = stored(&format!("{n:032x}"), "row");
+        host.control("/row", new.as_bytes()).unwrap();
+    }
+    assert_eq!(rows(&host).as_array().unwrap().len(), MAX_FATES);
+    assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
+}
+#[test]
 fn expired_dispatch_cannot_be_accepted() {
     let mut host = host();
     let (stream, _client) = UnixStream::pair().unwrap();
@@ -1588,6 +1637,7 @@ fn stale_identity_and_sequence_do_not_mutate() {
             text: "synthetic".into(),
             require_idle: false,
             naming: None,
+            request: None,
         },
     };
     assert!(host.operation(request, &mut host.response()).is_err());

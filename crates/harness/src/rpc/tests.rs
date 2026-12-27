@@ -129,6 +129,7 @@ impl Harness for Echo {
                     text: "do it".into(),
                     images: Vec::new(),
                     command: false,
+                    given: false,
                 }),
                 record(LogSaid::Call {
                     name: "Ask".into(),

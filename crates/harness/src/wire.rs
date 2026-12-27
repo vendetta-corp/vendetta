@@ -220,6 +220,9 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
+        /// Vendetta's Mod gave it, by the record's mark.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        given: bool,
     },
     Reply {
         text: String,
