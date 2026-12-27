@@ -234,7 +234,13 @@ fn any_agent_stops_resumes_and_restarts_a_declared_agent_on_each_worker() {
         let ask = |method: &str| {
             wait(
                 || format!("{id} is listed"),
-                || live(worker, id).map(|_| ()),
+                || {
+                    worker.call("list_agents", json!({}))["agents"]
+                        .as_array()?
+                        .iter()
+                        .any(|agent| agent["conversation_key"] == id.as_str())
+                        .then_some(())
+                },
             );
             worker.0.as_agent(asks, method, json!({"id": id})).unwrap()
         };

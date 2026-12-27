@@ -175,25 +175,21 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
                 json!({"agent": key, "prompt": "/exit", "wait_ms": 10_000}),
             ),
         ] {
-            let quits = || {
-                running
-                    .received()
-                    .iter()
-                    .filter(|text| text.contains("/exit"))
-                    .count()
-            };
-            let before = quits();
             let sent = worker.0.as_agent(asks, method, args).unwrap();
             assert!(
                 sent["submitted"] == true || sent["outcome"] == "sent",
                 "{method}: {sent}"
             );
-            wait(
-                || format!("{method} reaches it"),
-                || (quits() > before).then_some(()),
-            );
         }
     }
+    // The messages are typed in its terminal; its bridge takes the pictures.
+    wait(
+        || format!("it hears each caption: {:?}", running.received()),
+        || {
+            let heard = running.received();
+            (heard.iter().filter(|text| *text == "/exit").count() == 3).then_some(())
+        },
+    );
     super::coordinator::leave(&c);
     drop(c);
     // B's other agent, the one that filed the project, with its own record.
