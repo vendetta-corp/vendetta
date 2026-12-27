@@ -43,6 +43,7 @@ case "$1" in
     is-enabled) [ -e "$2" ];;
     show) cut -d' ' -f1 "$2";;
     stop) rm "$2";;
+    disable) rm "$3";;
     restart) [ ! -e "$T/cut" ] || { rm "$T/cut"; kill -9 -- "-$(ps -o pgid= -p $$ | tr -d ' ')"; }
         rm -f "$2"; [ ! -e "$T/dead" ] || exit 1; [[ "$2" == *schedule* ]] && grep -q CRASHES ../.local/bin/vendetta || echo "$RANDOM$RANDOM $(ls -i ../.local/bin/vendetta | awk '{ print $1 }')" > "$2";;
 esac
@@ -62,9 +63,15 @@ READLINK = """#!/bin/bash
 pid="${1#/proc/}"; now="$(ls -i "$HOME/.local/bin/vendetta" | awk '{ print $1 }')"
 grep -h "^${pid%/exe} " "$HOME"/units/* | while read -r _ from; do [ "$from" = "$now" ] || echo "$HOME/.local/bin/vendetta (deleted)"; done
 """
+# launchd forgets a job at `bootout`: nothing but `bootstrap` with its plist brings it back.
 LAUNCHCTL = """#!/bin/bash
 echo "$*" >> "$HOME/calls"; job="$HOME/units/${2##*.}"
-case "$1" in print) [ -e "$job" ] && printf '\\tstate = running\\n\\tpid = %s\\n' "$(cut -d' ' -f1 "$job")";; bootout) rm "$job";; esac
+case "$1" in
+    print) [ -e "$job" ] && printf '\\tstate = running\\n\\tpid = %s\\n' "$(cut -d' ' -f1 "$job")";;
+    bootout) rm "$job";;
+    bootstrap) job="${3%.plist}"; job="$HOME/units/${job##*.}"; [ -e "$3" ] && [ ! -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
+    kickstart) job="$HOME/units/${3##*.}"; [ -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
+esac
 """
 DF = """#!/bin/bash
 echo head; echo "disk 0 0 $([ -e "$T/full" ] && echo 100 || echo 99999999) 0 /"
@@ -162,7 +169,10 @@ def machine(top: Path, name: str) -> Path:
         return home
     if name == "desk":  # it was the coordinator once
         (home / ".local/state/vendetta-coordinator").mkdir(parents=True)
-    for pid, unit in enumerate(("notify", "schedule") if name == "air" else (NOTIFY, SCHEDULE), 21):
+    if name == "air":  # a Mac with the web app
+        write(home / ".local/bin/vendetta-web", OLD)
+        write(home / "Library/LaunchAgents/dev.vendetta.web.plist", "")
+    for pid, unit in enumerate(("notify", "schedule", "web") if name == "air" else (NOTIFY, SCHEDULE), 21):
         write(home / "units" / unit, started.format(pid))
     write(home / ".config/vendetta/install.toml", f'plugins = "app"\nsource = "/none"\nrevision = "{OLD}"\n')
     write(home / ".config/systemd/user/vendetta-notify.service", f'Environment="PATH={os.environ["PATH"]}"\n')
@@ -231,7 +241,7 @@ def main() -> None:
         def all_run(commit):
             assert {name: running(home) for name, home in homes.items()} == dict.fromkeys(homes, commit)
             assert all((home / ".local/share/vendetta/web/index.html").read_text() == commit for home in homes.values())
-            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 2}
+            assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 3}
 
         def state(home):
             return (home / ".cache/vendetta-deploy/state").read_text()
@@ -325,7 +335,11 @@ def main() -> None:
         db.close()
         assert f"stop {NOTIFY}" in (lap / "calls").read_text()
         said()
+        # The web app came after it: going back takes its program, and the service that would look for it.
+        write(lap / ".local/bin/vendetta-web", NEW)
+        write(lap / "units" / WEB, "41 1\n")
         deploy("--back", NEW, "--host", "lap")
+        assert f"--user disable --now {WEB}" in (lap / "calls").read_text() and not (lap / ".local/bin/vendetta-web").exists()
         all_run(OLD)
 
         # The copy fails with no deploy.py left to go back: the services stopped for it run again.
@@ -385,7 +399,7 @@ def main() -> None:
         taken = subprocess.run(["bash", str(ROOT / "scripts/deploy/host.sh"), "take", NEW, "again"],
                                env={**os.environ, "HOME": str(air)}, capture_output=True, text=True)
         assert taken.returncode and (there / "kit/install.sh").exists(), taken.stdout + taken.stderr
-        assert running(air) == NEW and len(list((air / "units").iterdir())) == 2
+        assert running(air) == NEW and len(list((air / "units").iterdir())) == 3
         assert "it is done again, and checked" in deploy("--host", "air")
         assert "open=''" in state(air) and "nothing to do" in deploy("--host", "air")
         deploy("--back", NEW, "--host", "air")
