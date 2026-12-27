@@ -72,6 +72,8 @@ const drawn = text => (typeof text === 'string' ? text : '').normalize('NFC')
   .replace(/\s+/g, ' ').replace(/[\p{C}\p{Variation_Selector}]/gu, '').trim();
 // Rows told that the next helper hears again.
 const MAX_ROWS = 16;
+// The prompts a session was given last, kept to know one that comes again.
+const MAX_TAKEN = 64;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
 const COMMAND_SOURCES = new Set(['builtin', 'plugin', 'user', 'mcp']);
@@ -676,6 +678,8 @@ export class NativeBridge {
     // Enter over, and the draft it took the place of, still to be put back.
     this.typing = null;
     this.draft = null;
+    // The prompts this Mod itself was given, whose fates it tells.
+    this.live = new Set();
     // The turn Vendetta interrupts keeps its held prompts out of the refused
     // tools' results: they run as the next turn, right after it ends.
     this.keepHeld = null;
@@ -1152,6 +1156,10 @@ export class NativeBridge {
   // once, and the state the helper holds must already take it. Not a new session's:
   // the helper drops the old one's command on it, its fate unknown.
   async settle(api, command, status, socket = this.socket, delivery = undefined, output = undefined) {
+    if (command.took) {
+      if (status === 'accepted') { if (delivery === 'read') void this.fated(api, [command.id], 'read'); }
+      else if (status !== 'uncertain') await this.forgetTaken(api, command.id);
+    }
     if (!socket) return;
     if (command.session_id === this.session) await this.publish(api);
     // Never retry even if the transport loses a settlement reply.
@@ -1161,10 +1169,63 @@ export class NativeBridge {
   // What became of accepted prompts after their settlement: read once in
   // Claude's input, dropped when Claude refused them. Told once, never retried.
   delivered(api, ids, state) {
+    void this.fated(api, ids, state);
     const socket = this.socket;
     if (!socket || !this.session || !ids.length) return Promise.resolve();
     return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
       .catch(() => {}))).then(() => {});
+  }
+  // Changes what the session keeps of the prompts it was given; whether it did.
+  async keepTaken(api, change) {
+    for (let tries = 0; tries < 5; tries++) {
+      const { value = [], version } = await api.taken.get();
+      const next = change(value);
+      if (!next) return false;
+      if ((await api.taken.set(next.slice(-MAX_TAKEN), version)).isSet) return true;
+    }
+    throw new Error('what was given could not be kept');
+  }
+  async fated(api, ids, fate) {
+    try {
+      await this.keepTaken(api, value => value.some(({ id }) => ids.includes(id)) ? value.map(one => ids.includes(one.id) ? { id: one.id, fate } : one) : null);
+    } catch { /* One that comes again is not known to have gone, and does nothing. */ }
+  }
+  async forgetTaken(api, id) {
+    this.live.delete(id);
+    try { await this.keepTaken(api, value => value.some(one => one.id === id) ? value.filter(one => one.id !== id) : null); } catch { /* As above. */ }
+  }
+  // Notes a prompt before anything is done with it. One that comes again, as
+  // the worker asks after a crash or a lost answer, is only told how it stands.
+  // Whether it is new.
+  async takes(api, command, socket) {
+    this.pending = command;
+    let had = null;
+    let failed = false;
+    let held = [];
+    try {
+      const isNew = await this.keepTaken(api, value => {
+        had = value.find(({ id }) => id === command.id) ?? null;
+        return had ? null : [...value, { id: command.id }];
+      });
+      if (!isNew) ({ value: held = [] } = await api.held.get());
+    } catch { failed = true; }
+    if (this.pending === command) this.pending = null;
+    if (!had) {
+      if (failed) {
+        await this.settle(api, command, 'rejected', socket);
+        return false;
+      }
+      command.took = true;
+      this.live.add(command.id);
+      if (this.live.size > MAX_TAKEN) this.live.delete(this.live.values().next().value);
+      return true;
+    }
+    const { fate } = had;
+    // Given by a Mod that was replaced before it heard what came of it, only the transcript tells.
+    const known = fate || this.live.has(command.id) || held.some(prompt => prompt?.id === command.id);
+    await this.settle(api, command, known ? 'accepted' : 'uncertain', socket, known ? (fate === 'read' ? 'read' : 'waiting') : undefined);
+    if (fate) await this.delivered(api, [command.id], fate);
+    return false;
   }
   // Claude stored these messages as this row, each its `part`. Kept for the next
   // helper too: one a reload replaces may not have been asked yet.
@@ -1454,6 +1515,10 @@ export class NativeBridge {
   async dispatch(api, command, socket) {
     if (!/^[a-f0-9]{32}$/.test(command.id ?? '')) return;
     if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
+    if ((command.op === 'submit' || command.op === 'type') && !command.took) {
+      if (!await this.takes(api, command, socket)) return;
+      return this.dispatch(api, command, socket);
+    }
     if (command.op === 'interrupt') return this.interrupt(api, command, socket);
     if (command.op === 'approve') return this.approve(api, command, socket);
     if (command.op === 'type') return this.type(api, command, socket);

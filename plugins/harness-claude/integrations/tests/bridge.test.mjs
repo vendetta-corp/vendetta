@@ -20,7 +20,9 @@ const fixture = () => {
   const bridge = new NativeBridge();
   bridge.session = 'session'; bridge.cwd = '/project'; bridge.socket = '/private/control'; bridge.state = 'idle';
   const calls = [];
-  const $ = { session: { id: async () => 'session', cwd: async () => '/project' }, http: { fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: '{"v":1,"ok":true}' }; } }, prompt: { submit: async ({ text }) => ({ text }) } };
+  const $ = { session: { id: async () => 'session', cwd: async () => '/project' }, http: { fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: '{"v":1,"ok":true}' }; } }, prompt: { submit: async ({ text }) => ({ text }) },
+    // Remembers none: most tests send each of theirs under one id.
+    taken: { get: async () => ({ value: [], version: 0 }), set: async () => ({ isSet: true }) } };
   return { bridge, $, calls };
 };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -4713,4 +4715,54 @@ test('the helper starts from /, so a session whose folder was deleted still gets
   assert.equal(started.length, 1);
   assert.equal(started[0].cwd, '/');
   assert.equal(JSON.parse(started[0].input).cwd, '/project');
+});
+
+test('a prompt that comes again under its id is only told how it stands', { timeout: 4000 }, async () => {
+  const { bridge, $, calls } = fixture();
+  $.taken = heldStore();
+  $.held = heldStore();
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  const send = (n, text, by = bridge) => by.dispatch($, { id: String(n).repeat(32), session_id: 'session', op: 'submit', text }, by.socket);
+  const last = async () => {
+    for (let i = 0; i < 5; i++) await settle();
+    const { status, delivery } = calls.filter(({ url }) => url.endsWith('/settle')).at(-1).body;
+    return [status, delivery];
+  };
+  await send(1, 'one');
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  await send(1, 'one');
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  assert.deepEqual(submitted, ['one']);
+  // Held behind a turn, it is held once.
+  bridge.currentTurn = 'turn'; bridge.state = 'running';
+  await send(2, 'two');
+  await send(2, 'two');
+  assert.deepEqual(await last(), ['accepted', 'waiting']);
+  assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['two']);
+  // Refused, it is new when it comes again.
+  bridge.suspended = false; bridge.currentTurn = null; bridge.state = 'idle';
+  await $.held.set([], (await $.held.get()).version);
+  $.prompt.submit = async () => ({ drop: 'no' });
+  await send(3, 'three');
+  assert.deepEqual(await last(), ['rejected', undefined]);
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  await send(3, 'three');
+  assert.deepEqual(submitted, ['one', 'three']);
+  // The Mod that gave it was replaced before it heard: nobody here can say.
+  $.prompt.submit = () => { submitted.push('four'); return new Promise(() => {}); };
+  void send(4, 'four');
+  for (let i = 0; i < 5; i++) await settle();
+  const next = new NativeBridge();
+  Object.assign(next, { session: 'session', cwd: '/project', socket: bridge.socket, state: 'idle' });
+  await send(4, 'four', next);
+  assert.deepEqual(await last(), ['uncertain', undefined]);
+  await send(1, 'one', next);
+  assert.deepEqual(await last(), ['accepted', 'read']);
+  assert.deepEqual(submitted, ['one', 'three', 'four']);
+  // What cannot be noted is not given.
+  $.taken.set = async () => ({ isSet: false });
+  await send(5, 'five', next);
+  assert.deepEqual(await last(), ['rejected', undefined]);
+  assert.deepEqual(submitted, ['one', 'three', 'four']);
 });
