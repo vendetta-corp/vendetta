@@ -1088,3 +1088,145 @@ pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_agents::agents::history::Entry;
+    use vendetta_agents::agents::owner::Owner;
+
+    const CHAT: &str = "0b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c11";
+
+    /// A worker of its own with an open log, and its owner.
+    struct Desk {
+        directory: tempfile::TempDir,
+        instance: std::sync::Arc<vendetta_instance::Instance>,
+    }
+
+    impl Desk {
+        fn new(name: &str) -> Self {
+            vendetta_layers_testing::serve();
+            let directory = vendetta_layers_testing::tempdir().unwrap();
+            let instance = vendetta_instance::Instance::new(name);
+            for (variable, folder) in [("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache")] {
+                instance.set_var(variable, directory.path().join(folder));
+            }
+            instance.set_var("CLAUDE_CONFIG_DIR", directory.path().join("claude"));
+            instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+            Self {
+                directory,
+                instance,
+            }
+        }
+
+        fn owner(&self) -> Control {
+            let socket = self.directory.path().join("no-tmux");
+            let host = vendetta_agents::terminals::terminal::open(Some(socket)).unwrap();
+            Control::new(host).owner(Owner::Always)
+        }
+
+        fn begin(&self) -> Control {
+            vendetta_agents::agents::message_log::start().unwrap();
+            vendetta_agents::agents::prompts::install(Default::default());
+            self.owner()
+        }
+    }
+
+    fn save(control: &mut Control, provider: &str) -> Result<bool> {
+        save_first(control, provider, CHAT, ("words", &[], &[]))
+    }
+
+    fn stands(request: &str) -> (inbox::State, Option<InputBlockReason>) {
+        let message = inbox::find(request).unwrap().expect("saved");
+        (message.state, message.reason())
+    }
+
+    /// A past conversation of a Claude, by the handle of a history listing.
+    fn past(control: &mut Control, session: &str) -> String {
+        let entry: Entry = serde_json::from_value(json!({
+            "provider": "claude", "session_id": session, "pid": 1, "process_start": "1",
+            "boot": "b", "server": "", "pane": "", "session": "p", "project": "p", "title": "t", "cwd": "/",
+            "first_ms": 1, "updated_ms": 1, "exited": true,
+        }))
+        .unwrap();
+        control
+            .archives
+            .insert("history-1".into(), std::sync::Arc::new(entry));
+        "history-1".into()
+    }
+
+    #[test]
+    fn a_first_message_is_saved_once_and_refused_when_nothing_starts() {
+        let desk = Desk::new("first-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", "claude", 0, "", CHAT);
+        for _ in 0..2 {
+            assert!(save(&mut owner, "claude").unwrap());
+        }
+        let saved = inbox::unsettled().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "words");
+        assert_eq!(saved[0].conversation_key(), conversation);
+        assert!(matches!(first(CHAT), First::Waits));
+        drop_first(CHAT);
+        let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
+        assert_eq!(stands(CHAT), refused);
+    }
+
+    #[test]
+    fn a_full_disk_refuses_a_first_message_before_anything_starts() {
+        let desk = Desk::new("first-full");
+        let _entered = desk.instance.enter();
+        inbox::closed(&inbox::Error::DiskFull);
+        let refused = save(&mut desk.owner(), "claude").unwrap_err();
+        assert_eq!(
+            InputBlockReason::from_error(refused),
+            InputBlockReason::DiskFull
+        );
+    }
+
+    #[test]
+    fn a_harness_that_names_its_own_conversations_saves_no_first_message() {
+        let desk = Desk::new("first-other");
+        let _entered = desk.instance.enter();
+        assert!(!save(&mut desk.begin(), "codex").unwrap());
+        assert!(inbox::find(CHAT).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_message_to_a_stopped_claude_is_saved_and_says_why_it_cannot_start() {
+        let desk = Desk::new("stopped-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let id = past(&mut owner, CHAT);
+        let sent = owner
+            .call(
+                "send_message",
+                json!({"id": id, "text": "go on", "request": "device-1"}),
+            )
+            .unwrap();
+        assert_eq!(sent["delivery"], "waiting", "{sent}");
+        let message = inbox::find("device-1").unwrap().unwrap();
+        assert!(message.kept.starts);
+        // No transcript is left of it, so there is nothing to start again.
+        assert!(!start_again(&mut owner, &message));
+        let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
+        assert_eq!(stands("device-1"), refused);
+    }
+
+    #[test]
+    fn an_agent_is_started_for_a_message_three_times_and_not_while_one_is_on_its_way() {
+        let desk = Desk::new("starts-due");
+        let _entered = desk.instance.enter();
+        assert_eq!(due("m", "first"), Some(1));
+        assert_eq!(due("m", "first"), None, "it is on its way");
+        // Each ended before it took the message.
+        assert_eq!(due("m", "second"), Some(2));
+        assert_eq!(due("m", "third"), Some(3));
+        assert!(due("m", "fourth") > Some(STARTS));
+        desk.instance.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+        assert_eq!(due("other", "first"), Some(1));
+        assert_eq!(due("other", "first"), Some(2), "nothing came of it");
+    }
+}
