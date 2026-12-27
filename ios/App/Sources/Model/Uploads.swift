@@ -358,8 +358,11 @@ enum MovieBoxes {
 /// again names the same uploads, and they are cancelled once it is accepted.
 struct UploadSend: Codable, Equatable {
     var topic: String?
+    /// None once a cancelled one was discarded.
     var uploads: [String]
     var at: Date
+    /// The owner stopped it: it goes only if they send it again, though Vendetta lists it as lost.
+    var cancelled: Bool?
 }
 
 /// A command handed to the connection and not yet answered: sent once more,
@@ -671,6 +674,8 @@ extension AppModel {
     /// again (going on from where it stopped) or discard.
     func cancelUpload(_ message: Message) {
         guard let client = message.clientId, stopUploading(client), !takenMeanwhile(client, in: message.topic) else { return }
+        uploadSends[client]?.cancelled = true
+        saveUploadSends()
         failLocal(clientId: client, message: Self.uploadCancelled)
     }
 
@@ -689,12 +694,12 @@ extension AppModel {
     }
 
     /// Lets go of uploads whose message was accepted, and of sends kept past
-    /// the day Vendetta keeps an upload.
+    /// the day Vendetta keeps an upload; a cancelled one is known for longer than Vendetta may list it as lost.
     func settleAcceptedUploads(now: Date = Date()) {
         var changed = false
         for (client, send) in uploadSends where uploadSends[client] != nil && uploadTasks[client] == nil {
             let accepted = state.sent(clientId: client, in: send.topic)?.delivery == .accepted
-            guard accepted || now.timeIntervalSince(send.at) > 86_400 else { continue }
+            guard accepted || now.timeIntervalSince(send.at) > (send.cancelled == true ? 7 : 1) * 86_400 else { continue }
             if accepted { cancelUploads(send.uploads) }
             // Others naming the same uploads, as a message sent again, go with it.
             for (other, kept) in uploadSends where !Set(kept.uploads).isDisjoint(with: send.uploads) || other == client {
