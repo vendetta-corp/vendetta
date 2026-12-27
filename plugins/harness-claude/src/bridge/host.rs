@@ -168,6 +168,7 @@ impl Host {
                     Settlement::Invalid => "invalid_answer",
                     Settlement::Terminal => "terminal_prompt",
                     Settlement::Stopped => "stopped",
+                    Settlement::Busy => "typing",
                     Settlement::Taken => "taken",
                     Settlement::AfterTurn => "after_turn",
                     _ => "uncertain",
@@ -176,6 +177,7 @@ impl Host {
                     status,
                     Settlement::Rejected
                         | Settlement::Stopped
+                        | Settlement::Busy
                         | Settlement::Invalid
                         | Settlement::Taken
                         | Settlement::AfterTurn

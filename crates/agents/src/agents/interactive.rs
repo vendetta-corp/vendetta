@@ -979,6 +979,10 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("stopped") {
                 return Err(InputBlockReason::Stopped.into());
             }
+            // Someone types in its prompt.
+            if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
+                return Err(InputBlockReason::Busy.into());
+            }
             // Run, and a dialog it opened waits in the terminal.
             if response.error.as_deref() == Some("terminal_prompt") {
                 return Err(InputBlockReason::TerminalPrompt.into());

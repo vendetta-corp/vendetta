@@ -1294,7 +1294,12 @@ fn http_rejects_ambiguous_framing() {
 }
 #[test]
 fn what_was_left_unsent_is_refused_with_why() {
-    for status in ["taken", "after_turn", "stopped"] {
+    for (status, error) in [
+        ("taken", "taken"),
+        ("after_turn", "after_turn"),
+        ("stopped", "stopped"),
+        ("busy", "typing"),
+    ] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1318,7 +1323,7 @@ fn what_was_left_unsent_is_refused_with_why() {
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["rejected"], true, "nothing was sent");
-        assert_eq!(reply["error"], status);
+        assert_eq!(reply["error"], error);
     }
 }
 #[test]
