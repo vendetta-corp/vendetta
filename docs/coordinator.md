@@ -570,9 +570,8 @@ one of its workers directly once the coordinator has been silent for 10 seconds,
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
 moves back once it answers. The iPhone app stays where it is once you
-[chose a computer](apps.md#which-computer-the-iphone-app-is-on) in it. The web app
-[at an address of its own](apps.md#at-an-address-of-its-own) says the coordinator can't be reached, and
-you choose a worker.
+[chose a computer](apps.md#which-computer-the-iphone-app-is-on) in it. The
+[web app](apps.md#web-app) says the coordinator can't be reached, and you choose a worker.
 
 Everything else keeps working on each worker:
 
