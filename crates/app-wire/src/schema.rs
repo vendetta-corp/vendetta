@@ -33,7 +33,7 @@ wire_types! {
     Timer, TimerState, AlertSound, Group, PeerState, SharedFrom, ShareTo,
     LoginSource, LoginProvider, AgentLogin, LaunchLogin, PlacementVerdict, DeniedLogin,
     SandboxState, Declared, ProjectFile, PendingItem, FileSchedule, ProjectFileState,
-    DeclaredAgent, DeclaredState, TopicWorker, AgentSandbox, Refusal, Topic, PullState, TopicPull, TopicGit, SettledWhy, Settled, TopicBackground, Pin,
+    DeclaredAgent, DeclaredState, TopicWorker, AgentSandbox, Refusal, Topic, DeletionState, TopicDeletion, PullState, TopicPull, TopicGit, SettledWhy, Settled, TopicBackground, Pin,
     ToolCall, EditStatus, EditFile, LiveEdit, ToolStatus, ToolDetailRequest, FieldStyle, ToolField, ToolDetail,
     ToolDetailResult, PartKind, Part, WorkKind, WorkCount, ToolRun, Subagent, SubagentStatus, Avatar, QueueItem, Queue, Features, VoiceCallPhase,
     VoiceCallEnd, VoiceCallStart, VoiceCallStarted, VoiceCall, VoiceCallFocus, VoiceCallProvider,

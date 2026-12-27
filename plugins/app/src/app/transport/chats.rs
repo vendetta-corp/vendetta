@@ -272,6 +272,7 @@ impl App {
                     turn_started_ms: chat.turn_started_ms,
                     stopping_ms: chat.stopping_ms,
                     stale_build: chat.stale_build.clone(),
+                    deletion: chat.deletion.clone(),
                     master: chat.master,
                     managers: chat.managers.clone(),
                     ended: chat.ended.clone(),

@@ -142,6 +142,22 @@ pub(crate) fn worker_from_info(worker: &vendetta_protocol::AgentWorker) -> Optio
         })
 }
 
+/// A deletion that waits for its computer, as the worker lists it.
+pub(crate) fn deletion_from_info(
+    deletion: vendetta_protocol::rpc::deletions::DeletionAsked,
+) -> TopicDeletion {
+    use vendetta_protocol::rpc::deletions::WaitingState;
+    TopicDeletion {
+        state: match deletion.state {
+            WaitingState::Waits => DeletionState::Waits,
+            WaitingState::Sent => DeletionState::Sent,
+            WaitingState::Refused => DeletionState::Refused,
+        },
+        computer: deletion.computer,
+        reason: deletion.reason,
+    }
+}
+
 pub(crate) fn sandbox_from_info(sandbox: &vendetta_protocol::Sandbox) -> Option<AgentSandbox> {
     vendetta_protocol::valid_sandbox_name(&sandbox.name).then(|| AgentSandbox {
         name: sandbox.name.clone(),

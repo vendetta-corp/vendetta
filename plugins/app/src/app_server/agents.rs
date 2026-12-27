@@ -301,9 +301,9 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         let reason = reply["reason"].as_str().unwrap_or("It was refused");
         bail!("{reason}. Nothing was deleted.");
     }
-    // Its computer is off: nothing is deleted yet.
+    // Its computer is off: nothing is deleted yet, and the chat says so itself.
     if reply["deletion"].is_object() {
-        bail!("{}.", reply["reason"].as_str().unwrap_or("It waits"));
+        return Ok(json!({"conversation_key": reply["agent"], "waits": true}));
     }
     ensure!(reply["deleted"] == true, "Invalid deletion receipt");
     let mut deleted = json!({"conversation_key": reply["agent"]});
@@ -312,6 +312,17 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         deleted["continues"] = reply["continues"].clone();
     }
     Ok(deleted)
+}
+
+/// The owner takes back a deletion that waits, or puts away one that was refused.
+pub(super) fn take_back_deletion(shared: &Shared, conversation: &str) -> Result<Value> {
+    let asked = json!({"agent": conversation});
+    let answer = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?
+        .call("take_back_deletion", asked)?;
+    if answer["taken_back"] != true {
+        bail!("{}.", answer["reason"].as_str().unwrap_or("It was refused"));
+    }
+    Ok(json!({"conversation_key": conversation}))
 }
 
 /// A new agent's first message, checked: its caption, its photos (also in

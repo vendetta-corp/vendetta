@@ -784,6 +784,8 @@ pub struct Chat {
     /// Its agent runs an older build of its harness than a launch starts
     /// now: Restart moves it.
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
+    /// The owner deleted it while its computer was off.
+    pub deletion: Option<crate::app_wire::TopicDeletion>,
     /// It is the Master's chat, by the worker's `master` flag.
     pub master: bool,
     /// Its managers' conversations, oldest first, as the worker lists them.

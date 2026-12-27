@@ -96,6 +96,11 @@ pub struct Topic {
     /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_build: Option<StaleBuild>,
+    /// The owner deleted it while its computer was off, and it stays until that computer is back:
+    /// clients say so (`TopicDeletion::says`) and take it back (`agents take_back_deletion`);
+    /// live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<TopicDeletion>,
     /// The chat is kept in the message log: an app draws it from there, and of what comes live only
     /// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
     /// keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
@@ -265,4 +270,79 @@ pub struct ToolCall {
     /// Its result arrived: no call is open, and this was the turn's newest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub done: bool,
+}
+
+/// How far the deletion of a chat is that waits for its computer.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeletionState {
+    /// Its computer is off: it can be taken back.
+    Waits,
+    /// Its computer was asked, and is deleting it.
+    Sent,
+    /// Its computer kept it, and nothing was deleted.
+    Refused,
+}
+
+/// The owner's deletion of a chat whose computer was off.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TopicDeletion {
+    pub state: DeletionState,
+    /// Its computer's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    /// Why its computer kept it, once `refused`: a sentence without its full stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl TopicDeletion {
+    /// What every client says of it.
+    pub fn says(&self) -> String {
+        let computer = self.computer.as_deref();
+        match self.state {
+            DeletionState::Waits => format!(
+                "Will be deleted when {} is back",
+                computer.unwrap_or("its computer")
+            ),
+            DeletionState::Sent => {
+                format!("{} is deleting it", computer.unwrap_or("Its computer"))
+            }
+            DeletionState::Refused => {
+                let why = self.reason.as_deref().unwrap_or("It was refused");
+                match why.strip_prefix("It ") {
+                    Some(rest) => format!("Not deleted: it {rest}"),
+                    None => format!("Not deleted: {why}"),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deletion_says_what_it_waits_for_and_why_it_was_refused() {
+        let says = |state, reason: Option<&str>, computer: Option<&str>| {
+            let [reason, computer] = [reason, computer].map(|text| text.map(str::to_owned));
+            let deletion = TopicDeletion {
+                state,
+                computer,
+                reason,
+            };
+            deletion.says()
+        };
+        let waits = says(DeletionState::Waits, None, Some("mini"));
+        assert_eq!(waits, "Will be deleted when mini is back");
+        let unnamed = says(DeletionState::Sent, None, None);
+        assert_eq!(unnamed, "Its computer is deleting it");
+        let working = says(DeletionState::Refused, Some("It is working"), Some("mini"));
+        assert_eq!(working, "Not deleted: it is working");
+        let other = says(DeletionState::Refused, Some("Its project is gone"), None);
+        assert_eq!(other, "Not deleted: Its project is gone");
+    }
 }

@@ -299,6 +299,10 @@ pub struct Harness {
     pub refuse_history_plan: bool,
     /// Another worker's answer to `delete_agent`; it deletes when none.
     pub delete_agent_reply: Option<std::result::Result<Value, &'static str>>,
+    /// The computer of another worker's conversations is off: their deletion waits.
+    pub away: bool,
+    /// The deletions that wait, as the worker lists them.
+    pub waiting_deletions: Vec<Value>,
     /// `delete_history` fails, once its caller's state file shows the intent handed over.
     pub fail_history_deletion: Option<PathBuf>,
     /// `list_history` fails after this many answers.

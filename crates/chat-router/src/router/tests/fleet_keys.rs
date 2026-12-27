@@ -766,3 +766,43 @@ fn two_saved_chats_of_one_conversation_become_one_once_nothing_waits() {
         );
     }
 }
+
+/// Its computer is off: a delete waits, the chat stays and says so, and it is taken back there.
+#[test]
+fn a_delete_waits_for_a_computer_that_is_off_and_is_taken_back() {
+    let (_directory, harness, mut router) = chat_of_b("idle");
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.away = true;
+        h.workers = Some(json!({"workers": [{"id": B, "name": "beta", "state": "unreachable"}]}));
+    }
+    router.tick().unwrap();
+    let waits = |harness: &Arc<Mutex<Harness>>| {
+        let chats = harness.lock().chats.clone().unwrap();
+        chats[0]
+            .deletion
+            .as_ref()
+            .map(crate::app_wire::TopicDeletion::says)
+    };
+    assert_eq!(waits(&harness), None);
+    // None waits yet.
+    update(&mut router, &harness, 1, "/undelete", false);
+    router.tick().unwrap();
+    assert_eq!(times(&harness, "No deletion of this chat waits."), 1);
+    update(&mut router, &harness, 2, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    let said = "Will be deleted when beta is back. Until then /undelete takes it back.";
+    assert_eq!(times(&harness, said), 1, "{:?}", sent_text(&harness));
+    router.tick().unwrap();
+    let says = waits(&harness);
+    assert_eq!(says.as_deref(), Some("Will be deleted when beta is back"));
+    assert!(!router.state.topics[0].deleted);
+
+    update(&mut router, &harness, 3, "/undelete", false);
+    router.tick().unwrap();
+    assert_eq!(times(&harness, "This chat stays."), 1);
+    assert_eq!(waits(&harness), None);
+    assert!(harness.lock().waiting_deletions.is_empty());
+}

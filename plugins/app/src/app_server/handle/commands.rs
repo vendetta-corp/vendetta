@@ -44,7 +44,7 @@ pub(super) fn lane(device: &str, kind: &str, action: &str, args: &Value) -> Opti
         ("agents", "create" | "resume" | "stop" | "force_stop" | "interrupt") => None,
         // With what the owner last wrote in it.
         ("schedule", "run") => Some(Lane::behind(device)),
-        ("agents", "restart" | "delete" | "set_choice") => {
+        ("agents", "restart" | "delete" | "take_back_deletion" | "set_choice") => {
             let chat = args["topic"].as_str().or(args["conversation_key"].as_str());
             Some(Lane::of(format!("{device} {}", chat.unwrap_or_default())))
         }
@@ -250,6 +250,19 @@ pub(super) fn command_request(
             request,
             action,
             move |worker| delete_agent(worker, &conversation),
+        )?;
+        return Ok(None);
+    }
+    if kind == "agents" && action == "take_back_deletion" {
+        let conversation = chat_or_key(shared, args, "take back the deletion of")?;
+        spawn_request_as(
+            shared,
+            connection,
+            recorded,
+            kind,
+            request,
+            action,
+            move |worker| take_back_deletion(worker, &conversation),
         )?;
         return Ok(None);
     }

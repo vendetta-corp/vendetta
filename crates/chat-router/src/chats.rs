@@ -229,6 +229,7 @@ impl Router {
         };
         self.follow_early_keys(agents, !exited.is_empty());
         let ended = self.ended_chats(agents, &exited);
+        let deletions = self.waiting_deletions();
         let now = Instant::now();
         let (mut settled_mutes, mut settled_keeps) = (Vec::new(), Vec::new());
         let mut chats = Vec::new();
@@ -310,6 +311,7 @@ impl Router {
                 permission_mode: listed.permission_mode,
                 stopping_ms: listed.stopping_ms,
                 stale_build: listed.stale_build,
+                deletion: deletions.get(key).cloned(),
                 master: listed.master,
                 managers: listed.managers,
                 ended: ended.get(key).map(|why| (*why).to_owned()),

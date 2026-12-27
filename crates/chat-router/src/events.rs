@@ -3,14 +3,14 @@
 //! every read happens on every tick, as before.
 
 use super::{Agent, Router, chats::Flags};
-use crate::inbox::Inbox;
+use crate::{app_wire::TopicDeletion, inbox::Inbox};
 use anyhow::Result;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Event;
+use vendetta_protocol::{Event, rpc::deletions::WaitingDeletions};
 
 #[derive(Default)]
 pub(super) struct Observed {
@@ -34,6 +34,9 @@ pub(super) struct Observed {
     /// Deletion requests were read under the creation lock since the last
     /// agents event.
     bindings_checked: bool,
+    /// The deletions that wait for their computers, by conversation, as last
+    /// listed; valid until a deletions event.
+    waiting: Option<HashMap<String, TopicDeletion>>,
     /// What `list_history` last listed; valid until a history event.
     history: Option<History>,
     /// Process keys whose transcripts grew since their chats last synced:
@@ -122,6 +125,7 @@ impl Router {
                     let written = std::mem::take(&mut self.observed.written);
                     let current = std::mem::take(&mut self.observed.current);
                     let history = self.observed.history.take();
+                    let waiting = self.observed.waiting.take();
                     let mut idle = std::mem::take(&mut self.observed.idle);
                     let previous = self
                         .observed
@@ -139,6 +143,7 @@ impl Router {
                         self.observed.current = current;
                         self.observed.previous = previous;
                         self.observed.history = history;
+                        self.observed.waiting = waiting;
                         for entry in idle.values_mut() {
                             entry.carried = true;
                         }
@@ -182,6 +187,7 @@ impl Router {
                 Event::History | Event::Deletions => {
                     self.observed.deletions_settled = false;
                     self.observed.history = None;
+                    self.observed.waiting = None;
                 }
                 Event::Tasks
                 | Event::Schedules
@@ -538,6 +544,35 @@ impl Router {
                 },
             );
         }
+    }
+
+    /// The owner's deletions that wait for their computers, by conversation;
+    /// none while they can't be read.
+    pub(super) fn waiting_deletions(&mut self) -> HashMap<String, TopicDeletion> {
+        if let (Some(_), Some(waiting)) = (&self.observed.inbox, &self.observed.waiting) {
+            return waiting.clone();
+        }
+        let listed = self
+            .call("waiting_deletions", serde_json::json!({}))
+            .and_then(|listed| Ok(serde_json::from_value::<WaitingDeletions>(listed)?));
+        let Ok(listed) = listed else {
+            return HashMap::new();
+        };
+        let waiting: HashMap<_, _> = listed
+            .deletions
+            .into_iter()
+            .map(|one| {
+                let told = crate::app_wire::deletion_from_info(one.deletion);
+                (one.conversation_key, told)
+            })
+            .collect();
+        self.observed.waiting = Some(waiting.clone());
+        waiting
+    }
+
+    /// They changed by a call made here.
+    pub(super) fn reread_waiting_deletions(&mut self) {
+        self.observed.waiting = None;
     }
 
     pub(super) fn deletions_due(&mut self) -> bool {
