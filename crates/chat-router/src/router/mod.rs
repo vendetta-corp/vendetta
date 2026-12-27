@@ -492,6 +492,7 @@ impl Router {
         let media_path = vendetta_protocol::media_folder(&path);
         let (store, loaded) = StateFile::open(path)?;
         let media = Cache::new(media_path)?;
+        let missed = missed::Missed::of(&store, loaded.is_some());
         let state = loaded.unwrap_or_else(|| State {
             version: 1,
             platform: transport.platform().into(),
@@ -515,7 +516,6 @@ impl Router {
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
             waiting: Vec::new(),
-            seen: BTreeMap::new(),
             generation: 0,
         });
         let state = state.repaired(transport.as_ref())?;
@@ -589,7 +589,7 @@ impl Router {
             recovered: Vec::new(),
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
-            missed: missed::Missed::default(),
+            missed,
             unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,

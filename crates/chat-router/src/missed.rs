@@ -1,11 +1,14 @@
 //! Conversations that began and ended while the router had no link to their computer. No list of
 //! running agents has them any more, only the history: each gets its chat from there, as any that
 //! ended has, and its messages as every chat's history is read (`histories.rs`).
+//!
+//! Until when each computer was seen is in a file beside the state file, `<state>.seen`, which an
+//! older build does not look at; without it, or with one that can't be read, a chat may be missed.
 
 use super::*;
 use std::collections::VecDeque;
 
-/// How far behind what is saved of a computer may be: each save writes the whole state.
+/// How far behind what is saved of a computer may be: its conversations go on all the time.
 const BEHIND_MS: i64 = 10 * 60 * 1000;
 
 /// Each conversation's last activity, as the history has it.
@@ -13,12 +16,34 @@ type Updated = Arc<HashMap<String, i64>>;
 
 #[derive(Default)]
 pub(super) struct Missed {
+    /// Until when, by its own clock, each computer's conversations have their chats.
+    seen: BTreeMap<String, i64>,
     /// The history last looked through.
     looked: Option<Updated>,
     /// Those found in it whose chats are still to be opened.
     left: VecDeque<String>,
     /// Computers with one that could not be opened: it is found again when the history changes.
     failed: HashSet<String>,
+}
+
+impl Missed {
+    /// As saved beside `store`, whose state is `known`: a new one has seen nothing yet.
+    pub(super) fn of(store: &StateFile, known: bool) -> Self {
+        let saved = private_file(&seen_path(store)).ok().flatten();
+        let seen = saved
+            .filter(|_| known)
+            .and_then(|file| serde_json::from_reader(std::io::BufReader::new(file)).ok());
+        Self {
+            seen: seen.unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+}
+
+fn seen_path(store: &StateFile) -> PathBuf {
+    let mut name = store.path.as_os_str().to_owned();
+    name.push(".seen");
+    PathBuf::from(name)
 }
 
 impl Router {
@@ -42,7 +67,7 @@ impl Router {
             .filter_map(|key| Some((*updated.get(key)?, key)))
             // Of a computer seen for the first time, nothing was missed.
             .filter(|(at, key)| {
-                let seen = self.state.seen.get(&computer_of(key));
+                let seen = self.missed.seen.get(&computer_of(key));
                 seen.is_some_and(|seen| at > seen)
             })
             .filter(|(_, key)| !self.has_topic(key))
@@ -93,15 +118,19 @@ impl Router {
             *last = (*last).max(*at);
         }
         for (computer, at) in newest {
-            let seen = self.state.seen.get(&computer);
+            let seen = self.missed.seen.get(&computer);
             if !self.missed.failed.contains(&computer)
                 && seen.is_none_or(|seen| at - seen >= BEHIND_MS)
             {
-                self.state.seen.insert(computer, at);
+                self.missed.seen.insert(computer, at);
                 changed = true;
             }
         }
-        if changed { self.save() } else { Ok(()) }
+        if !changed {
+            return Ok(());
+        }
+        let raw = serde_json::to_vec(&self.missed.seen)?;
+        self.store.write(&seen_path(&self.store), &raw, false)
     }
 
     /// Whether the conversation `key` has a chat, or had one that was deleted.

@@ -1864,4 +1864,49 @@ fn a_conversation_that_began_and_ended_while_the_link_was_down_has_its_chat() {
     app.worker.cut();
     ticked();
     assert_eq!(count(), 6);
+
+    // An older build reads the state, and does not look at the file beside it.
+    let folder = &app.plugin.fixture.directory;
+    let file = |end: &str| folder.join(format!("messaging-app-native-owner.json{end}"));
+    let read = |end| serde_json::from_slice::<Value>(&std::fs::read(file(end)).unwrap()).unwrap();
+    let saved = read("");
+    assert_eq!(unknown_to_older(&saved, OLDER_STATE), [""; 0]);
+    for topic in saved["topics"].as_array().unwrap() {
+        assert_eq!(unknown_to_older(topic, OLDER_TOPIC), [""; 0]);
+    }
+    assert_eq!(read(".seen").as_object().unwrap().len(), 2);
+
+    // Without it only what ended before the next look is missed.
+    std::fs::write(file(".seen"), "{").unwrap();
+    fleet.lock().unwrap().chats.push(ended(8, None));
+    app.worker.cut();
+    wait_for("what is seen is saved again", || {
+        let raw = std::fs::read(file(".seen")).ok()?;
+        serde_json::from_slice::<Value>(&raw).ok().map(drop)
+    });
+    ticked();
+    assert_eq!(count(), 6);
+    let next = ended(9, None);
+    fleet.lock().unwrap().chats.push(next.clone());
+    app.worker.cut();
+    assert_eq!(over(&app, &next), ["Chat 9 asked", "Chat 9 answered"]);
+    assert_eq!(count(), 7);
 }
+
+/// The fields of `value` that a build which knows only `fields` refuses the whole state for.
+fn unknown_to_older<'a>(value: &'a Value, fields: &str) -> Vec<&'a str> {
+    let known: Vec<&str> = fields.split_whitespace().collect();
+    let saved = value.as_object().unwrap().keys().map(String::as_str);
+    saved.filter(|field| !known.contains(field)).collect()
+}
+
+/// What 61424b3d8, to which a deploy may go back, reads of the router's state.
+const OLDER_STATE: &str = "account albums dashboard generation held_inputs history \
+    idle_observations idle_stops notices offset owed owner platform projects secret_cards \
+    session_draft session_launches session_receipts spoken topics update version waiting";
+/// The same of each of its chats.
+const OLDER_TOPIC: &str = "_approval _speech_intent approvals card closed closing control \
+    conversation_key cursor deleted destination dialog early_keys final_reference latest_reply \
+    name observed_ms pending process_key process_key_spent progress project provider question_id \
+    question_menus question_pending rename rename_after_ms replies retired_input \
+    retired_operations running session_known state superseded supported title worker";
