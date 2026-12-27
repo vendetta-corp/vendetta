@@ -1176,6 +1176,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_saved.py 30"
+tier = "nightly"
+paths = ["src/control/methods/conversation/inbox.rs", "crates/agents/src/agents/message_log/**", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_saved.py"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_panels.py"
 tier = "nightly"
 paths = ["plugins/harness-claude/integrations/hooks/answers.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/claude_panels.py"]
@@ -2536,6 +2543,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_continue.py",
   "python3 tests/claude_subagent.py",
   "python3 tests/claude_held.py",
+  "python3 tests/claude_saved.py 30",
   "python3 tests/claude_slash.py",
   "python3 tests/claude_usage.py",
 ]
