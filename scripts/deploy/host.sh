@@ -2,6 +2,7 @@
 # One machine's side of deploy.py, which copies it there: host.sh STEP COMMIT RUN [log].
 #   `log`, to take and install: the message logs are kept too
 #   facts    what runs there now, for deploy.py to compare; changes nothing
+#   look     what a deploy is at here, and the faults its services told of; changes nothing
 #   was      the facts from before COMMIT was installed
 #   take     checks what was copied to ~/.cache/vendetta-deploy/COMMIT and unpacks it beside the install
 #   install  keeps what is installed in before/, installs COMMIT, restarts what ran
@@ -9,7 +10,7 @@
 #   done     the commit stays: older copies go
 #   people   brings people's workers and sandboxes to the install
 #   watch-now, overdue   the machine's own watch: an install that `done` does not end in time goes back
-# Each step but the first two holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
+# Each step but the first three holds the machine's one lock. What a deploy is at is in ~/.cache/vendetta-deploy/state:
 #   asked    the commit, and `by` which RUN of deploy.py: another run's steps refuse (`any`: --back, by hand)
 #   was      the commit that ran before
 #   ran      the services that ran before, all of which must run after
@@ -110,12 +111,17 @@ bring_up() {
 
 record() { sed -n "s/^$1 = \"\\(.*\\)\"\$/\\1/p" "$config/install.toml" 2>/dev/null | head -n 1 || true; }
 
+running() {
+    local commit
+    commit="$(cat "$bin/.vendetta-commit" 2>/dev/null || true)"
+    [[ -n "$coordinator" || -z "$(record revision)" ]] || commit="$(record revision)"
+    echo "$commit"
+}
+
 facts() {
-    local running name
-    running="$(cat "$bin/.vendetta-commit" 2>/dev/null || true)"
-    [[ -n "$coordinator" || -z "$(record revision)" ]] || running="$(record revision)"
+    local name
     echo "@@system"; uname -sm
-    echo "@@commit"; echo "$running"
+    echo "@@commit"; running
     echo "@@state"; (load; echo "$asked $open")
     echo "@@services"; services
     echo "@@coordinator"; echo "$coordinator"
@@ -138,6 +144,36 @@ facts() {
         echo; echo "@@pids"; ps -axo pid= | tr -d ' '
     fi
     echo; echo "@@end"
+}
+
+# Vendetta's programs, less `vendetta-`: a plugin's name in a log line is said only when it is one of these.
+known="app apps claude-proxy dashboard desktop-alerts dictation dictation-hyprland diff discord forges git-proxy github \
+guest harness-agy harness-claude harness-codex harness-omp harness-opencode hud hud-kitty local-secrets \
+master-autostart ntfy personal-hub pictures proton-pass provision-docker provision-github provision-microvm \
+provision-podman provision-ssh provision-vm resources scopes shortcuts speech tailscale telegram telegram-group \
+terminal-kitty terminal-tmux tools tui usage voice-brain voice-elevenlabs web webhooks"
+
+look() {  # asks no worker: one that hangs answers nothing, and its faults are what is looked for
+    local told commit names
+    commit="$(running)" names="$(services | sed 's/=.*//' | sort | tr '\n' ' ')"
+    commit="${commit:0:9}"; echo "runs ${commit:-an unknown commit}: ${names:-nothing}"
+    load
+    if [[ -n "$open" ]]; then echo "the deploy of ${asked:0:9} is STILL OPEN ($reached): it goes back by itself at $(perl -MPOSIX -e 'print strftime("%H:%M", localtime shift)' "$limit") unless it is deployed again"
+    else echo "no deploy is open${asked:+; the last, ${asked:0:9}: $reached}"; fi
+    [[ -z "$mac" ]] || return 0  # launchd keeps no log of them
+    # By the unit's name in the system's journal: `--user` shows nothing where that journal is not kept apart.
+    told="$(brief journalctl _SYSTEMD_USER_UNIT=vendetta-coordinator.service + _SYSTEMD_USER_UNIT=vendetta-notify.service \
+        --since '-30 min' --no-pager -o cat 2>/dev/null)" || echo "its journal could not be read: whether there are faults is unknown"
+    # A line may hold a chat's title or an error's text: only words listed here are said, and how often.
+    known="$known" perl -ne '
+        BEGIN { $known = join "|", split " ", $ENV{known} }
+        next unless /error|fail|could|can.?.?t |cannot|panic|refuse|unavailable|unreachable|incompatible|invalid|message log|not resumed/i;
+        my ($who) = /^(Not resumed|Owner|Coordinator(?: link| handover| proxies)?|Plugin (?:$known)(?= exited)|vendetta-(?:$known)(?=:)|app (?:messaging|connection)|An? (?:exited )?chat\x27s history|Conversation history|Agent prompts|messaging_delivery|Error)\b/;
+        my ($why) = /(message log|panic|incompatible|secrets_locked|coordinator_unreachable|unreachable|unavailable|refused?|invalid|could not (?:be read|be reached|reconcile|start)|couldn\x27t start|failed|error)/i;
+        $why = "failed" if ($who // "") =~ /^(Not resumed|Owner)$/;  # their lines hold a title
+        $told{($who // "another line") . ": " . lc($why // "a fault")}++;
+        END { my @told = sort { $told{$b} <=> $told{$a} || $a cmp $b } keys %told; print "  $told{$_} $_\n" for splice @told, 0, 15 }
+    ' <<<"$told"
 }
 
 take() {
@@ -376,6 +412,7 @@ echo_end() { local code=$?; echo; echo "@@ended $code"; }  # deploy.py knows a l
 case "$step" in *-now) ;; *) trap echo_end EXIT ;; esac
 case "$step" in
     facts) facts ;;
+    look) look ;;
     was) cat "$here/before/facts" 2>/dev/null || true ;;
     take) lock 60 || { echo "another deploy is at work here: ${asked:0:9}, $reached"; exit 1; }
         # Going back was cut short: before/ has only the rest of what was there.

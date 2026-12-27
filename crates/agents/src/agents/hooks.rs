@@ -166,6 +166,21 @@ pub(super) fn shown(records: &HashMap<u32, Vec<HookRecord>>, adopted: Vec<HookRe
     }
 }
 
+/// Removes the status record in `directory` of the conversation `left`, which its
+/// running process left.
+pub(super) fn forget(directory: &std::path::Path, left: &vendetta_protocol::history::Entry) {
+    let path = directory.join(format!("{}-{}.json", left.pid, left.session_id));
+    if parsed(&path).is_some_and(|record| {
+        !record.shared
+            && record.provider == left.provider
+            && record.pid == left.pid
+            && record.process_start == left.process_start
+            && record.session_id == left.session_id
+    }) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// The running agents' own records of conversation `session_id`; none that a
 /// shared server keeps, which says nothing of who shows it.
 pub(super) fn of_conversation(session_id: &str) -> Vec<HookRecord> {
