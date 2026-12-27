@@ -3,7 +3,7 @@
 A and B, each with its own folders and tmux server. The coordinator's untargeted
 [[shared]] reaches both workers' shared.toml and `config show` marks it `coordinator`;
 an `os` selector matching Linux applies and one naming macOS does not, as does a
-`worker` selector; A's own config.toml wins over a shared value; a key removed from
+`worker` selector, a harness's `args` and `env` among its settings; A's own config.toml wins over a shared value; a key removed from
 coordinator.toml leaves both workers; with the coordinator down each keeps its
 shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches
 both; a plugin the coordinator does not ship reaches A, which installed it, with only the
@@ -40,6 +40,8 @@ settings.icons = "text"
 [[shared]]
 on = { worker = "b" }
 settings.harnesses.resume_after_limit = true
+settings.harnesses.claude.args = ["--shared-flag"]
+settings.harnesses.claude.env.SHARED_SWITCH = "1"
 
 [[shared]]
 settings.plugins.terminal-tmux.tab_label_width = 30
@@ -162,6 +164,10 @@ def main():
         assert 'resume_after_limit = true' in shared(b) and 'resume_after_limit' not in shared(a), \
             (shared(a), shared(b))
         assert '"auto"' in show(a, 'icons') and '# default' in show(a, 'icons'), show(a, 'icons')
+        launch = {'harnesses.claude.args': '["--shared-flag"]', 'harnesses.claude.env.SHARED_SWITCH': '"1"'}
+        for key, value in launch.items():
+            assert show(b, key) == f'{key} = {value}  # coordinator', show(b, key)
+        assert '--shared-flag' not in shared(a) and 'SHARED_SWITCH' not in shared(a), shared(a)
         print('PASS the untargeted entry reaches both workers, the Linux entry applies, the macOS one does not, '
               'and a worker selector picks B alone')
 
@@ -230,6 +236,15 @@ def main():
             assert show(workers[name], 'notifications.include_title').endswith('# default'), \
                 show(workers[name], 'notifications.include_title')
         print('PASS a key removed from coordinator.toml leaves both workers')
+
+        # So do B's launch settings.
+        coordinator_config.write_text(''.join(line for line in coordinator_config.read_text().splitlines(True)
+                                              if not line.startswith('settings.harnesses.claude.')))
+        waiting.wait(lambda: '--shared-flag' not in shared(b) and 'SHARED_SWITCH' not in shared(b),
+                     lambda: f'b kept removed launch settings: {shared(b)!r}', 30)
+        for key in launch:
+            assert show(b, key) == f'{key} is unset', show(b, key)
+        print('PASS a harness\'s shared args and env reach B alone, and leave it once removed')
 
         # The coordinator down: each worker keeps its shared.toml and its values.
         kept = {name: shared(worker) for name, worker in workers.items()}
