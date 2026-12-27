@@ -1108,9 +1108,10 @@ export class NativeBridge {
   inputEntered(e, result) {
     if (result?.drop === undefined) this.typed(e);
   }
-  // A prompt or command typed at the prompt lifts a stop.
+  // A prompt or command of the person's lifts a stop, typed at the prompt or
+  // sent from Claude's own apps; a task's notification or a schedule does not.
   typed(e) {
-    if (e.origin === undefined || e.origin.kind === 'composer') this.stopped = false;
+    if (e.origin === undefined || ['composer', 'bridge'].includes(e.origin.kind)) this.stopped = false;
   }
   shownState() {
     if (this.suspended) return 'unknown';

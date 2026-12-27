@@ -71,6 +71,11 @@ fn serve(stream: UnixStream, home: &Path) -> Result<()> {
         let mut known: Vec<Value> = serde_json::from_slice(&fs::read(home.join(THREADS))?)?;
         let asked = request["params"]["threadId"].clone();
         let method = request["method"].as_str().unwrap();
+        // It ends with the call taken, unanswered.
+        let cuts = |thread: &Value| thread["id"] == asked && thread["cuts"] == method;
+        if known.iter().any(cuts) {
+            return Ok(());
+        }
         if matches!(
             method,
             "turn/interrupt" | "thread/backgroundTerminals/clean"
@@ -501,6 +506,27 @@ fn a_turn_that_does_not_end_is_an_error() {
     assert!(error.to_string().contains("did not end"), "{error}");
     server.process.start.push('0');
     assert!(end(&server, "a", true).is_err());
+}
+
+/// A server that ends once it has a prompt may have taken it; one that is gone before has not.
+#[test]
+fn a_prompt_the_server_had_when_it_ended_is_uncertain() {
+    let home = Home::new();
+    let mut server = home.start("server");
+    let mut one = thread("a", None, &home.rollout("a"));
+    one["cuts"] = "turn/start".into();
+    home.load(&[one]);
+    let asked = |server: &Process| {
+        prompt(&SharedPrompt {
+            server: server.clone(),
+            session_id: "a".into(),
+            text: "Fix it".into(),
+        })
+    };
+    let error = asked(&server.process).unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    server.process.start.push('0');
+    assert!(matches!(asked(&server.process), Ok(Took::Refused(_))));
 }
 
 /// A prompt goes to its conversation alone, naming nothing of its settings, and

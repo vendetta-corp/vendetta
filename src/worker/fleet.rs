@@ -117,9 +117,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         // Another worker's conversation is unknown here, never gone, while
         // this host is of the fleet.
         let elsewhere = match reach(name) {
-            Some(Reach::Agent(..) | Reach::Here(_) | Reach::Gap(_)) => {
-                names_elsewhere(control, args)
-            }
+            Some(Reach::Agent(..) | Reach::Here(_) | Reach::Kept) => names_elsewhere(control, args),
             Some(Reach::Given(_)) => giver(args).is_some(),
             _ => {
                 name == "list_history"
@@ -194,8 +192,10 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Some(Reach::Here(why)) if names_elsewhere(control, args) => {
                 bail!("worker_unsupported: {name} is for this worker's own agents: {why}")
             }
-            Some(Reach::Gap(_)) if names_elsewhere(control, args) => {
-                bail!("worker_unsupported: {name} does not reach another worker's agents yet")
+            Some(Reach::Kept) if names_elsewhere(control, args) => {
+                control.require_supervised(name)?;
+                control.require_owner_decision(name)?;
+                by_keys(control, &link, name, args, &["conversation_key"])
             }
             _ => Ok(None),
         },
