@@ -10,11 +10,15 @@
 mod check;
 mod copier;
 mod files;
+mod given;
 mod part;
 #[cfg(test)]
 mod tests;
+mod used;
 
-use crate::agents::{harness_link, history, history::Recorded as _};
+use crate::agents::{
+    discovery::Agent, harness_link, history, history::Recorded as _, interactive, interactive::Told,
+};
 use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -50,10 +54,13 @@ const LONGEST_REST: Duration = Duration::from_secs(5);
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
+pub use given::Sending;
+
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
 
 pub use copier::{changed, linked};
+pub use used::told_since;
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory().join("log")
@@ -85,12 +92,31 @@ pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
             done = Err(error);
         }
     }
-    *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
-    NOTED.1.notify_all();
+    wake();
     done
 }
 
-/// Rests, or until a deletion is noted.
+/// Ends the thread's rest.
+fn wake() {
+    *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
+    NOTED.1.notify_all();
+}
+
+/// Whether the log has a chat of `conversation`.
+pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
+    let Some((harness, session)) = conversation_identity(conversation) else {
+        return Ok(false);
+    };
+    let Some(log) = copier::await_log()? else {
+        return Ok(false);
+    };
+    let chats = copier::lock(&log).chats()?;
+    Ok(chats
+        .iter()
+        .any(|chat| chat.harness == harness && chat.conversation.as_deref() == Some(session)))
+}
+
+/// Rests, or until a deletion is noted or a message given.
 fn rest(time: Duration) {
     let noted = NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner());
     drop(NOTED.1.wait_timeout_while(noted, time, |noted| !*noted));
@@ -123,6 +149,7 @@ pub fn start() -> std::io::Result<()> {
                         continue;
                     }
                 };
+                given::open(true);
                 let error = loop {
                     if vendetta_instance::ended() {
                         return;
@@ -132,6 +159,7 @@ pub fn start() -> std::io::Result<()> {
                         Err(error) => break error,
                     }
                 };
+                given::open(false);
                 tell_once(&mut told, &error);
                 // Opened again, it is as its last whole write left it.
                 drop(keeper);
@@ -206,6 +234,8 @@ struct Target {
     title: String,
     updated_ms: i64,
     live: bool,
+    /// Its agent's process, by pid and start.
+    process: Option<(u32, String)>,
 }
 
 /// A transcript's length and time.
@@ -214,6 +244,15 @@ type Stamp = (u64, Option<SystemTime>);
 fn stamp(path: &Path) -> Option<Stamp> {
     let metadata = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
     Some((metadata.len(), metadata.modified().ok()))
+}
+
+/// A transcript being read again, by a reader that knows more forms than the one before. Only its
+/// end is saved, with the rows in their order: cut short, it starts over.
+struct Again {
+    path: PathBuf,
+    to: ReadTo,
+    /// Its records so far.
+    order: Vec<Source>,
 }
 
 struct Keeper {
@@ -231,8 +270,15 @@ struct Keeper {
     checked: HashMap<Key, Instant>,
     /// Those told to differ, until they agree again.
     differing: HashSet<Key>,
+    /// How many records without their words were told of.
+    wordless: HashMap<Key, i64>,
+    /// Those being read again from their start.
+    again: HashMap<Key, Again>,
     /// Harnesses with no log yet.
     without: HashSet<String>,
+    /// Messages given and not read yet, and how a harness's bridge is asked for them.
+    given: BTreeMap<Key, given::Messages>,
+    asks: fn(&Agent, &str) -> Option<Told>,
     /// Until every transcript was read to its end once; whether one could not be, and how much was.
     reading: bool,
     failed: bool,
@@ -254,7 +300,7 @@ impl Keeper {
         });
         let log = Arc::new(Mutex::new(log));
         copier::opened(&log);
-        Ok(Self {
+        let mut keeper = Self {
             chats: named.collect(),
             log,
             told: 0,
@@ -264,7 +310,11 @@ impl Keeper {
             checks: BTreeMap::new(),
             checked: HashMap::new(),
             differing: HashSet::new(),
+            wordless: HashMap::new(),
+            again: HashMap::new(),
             without: HashSet::new(),
+            given: BTreeMap::new(),
+            asks: |agent, start| interactive::told(agent, start).ok(),
             reading: true,
             failed: false,
             bytes: 0,
@@ -273,7 +323,9 @@ impl Keeper {
             next_list: now,
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
-        })
+        };
+        keeper.find_given()?;
+        Ok(keeper)
     }
 
     fn log(&self) -> MutexGuard<'_, Log> {
@@ -293,11 +345,13 @@ impl Keeper {
     fn work(&mut self) -> Result<Duration, Error> {
         let now = Instant::now();
         self.delete_noted()?;
+        self.take_given()?;
         if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
             self.next_look = now + vendetta_protocol::timer("MESSAGE_LOG_LOOK", LOOK);
             self.look(|target| target.live);
+            self.follow_given()?;
         }
         // Too little room: the transcripts wait, and deletions keep theirs.
         let next = self.queue.front().cloned();
@@ -368,7 +422,10 @@ impl Keeper {
         } else if all {
             self.failed = true;
         }
+        // Newest first: one its process left by `/clear` or `/resume` comes after what it runs.
+        let mut run = HashSet::new();
         for entry in entries {
+            let runs = run.insert(entry.agent_key());
             if entry.elsewhere() || self.without.contains(&entry.provider) {
                 continue;
             }
@@ -382,7 +439,8 @@ impl Keeper {
             let path = named.or(known);
             let target = Target {
                 path,
-                live: !entry.process_exited(),
+                live: runs && !entry.process_exited(),
+                process: Some((entry.pid, entry.process_start)),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
                 title: entry.title,
@@ -444,10 +502,25 @@ impl Keeper {
         let known = self.chats.get(key);
         if known.is_none() && !target.live && self.log().was_deleted(&key.0, &key.1)? {
             // Its transcript is still there. Only one its owner resumed is kept again.
-            self.read_to_end(key, before);
-            return Ok(false);
+            match used::ran_again(key) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.read_to_end(key, before);
+                    return Ok(false);
+                }
+                Err(error) => {
+                    eprintln!(
+                        "Message log: whether a deleted chat ran again is not known: {error:#}"
+                    );
+                    self.failed = true;
+                    return Ok(false);
+                }
+            }
         }
+        let mut again = self.again.remove(key);
+        again.take_if(|again| there.is_none_or(|(path, _)| path != again.path));
         let last = match (known, there) {
+            _ if let Some(again) = &again => again.to,
             (Some(chat), Some((path, _))) => {
                 self.log().read_to(&chat.id, &path.to_string_lossy())?
             }
@@ -459,7 +532,7 @@ impl Keeper {
             offset,
             mark: last.mark.cast_unsigned(),
         };
-        let part = match harness.log_part(&read) {
+        let mut part = match harness.log_part(&read) {
             Ok(Some(part)) => part,
             Ok(None) => {
                 self.read_to_end(key, before);
@@ -484,13 +557,57 @@ impl Keeper {
                 return Ok(false);
             }
         };
+        let Some(tied) = self.tied(key, &part)? else {
+            // The next look reads it again.
+            if let Some(again) = again {
+                self.again.insert(key.clone(), again);
+            }
+            return Ok(false);
+        };
+        // From its start, whyever: what the log lacks has its place among what it has.
+        let restarted = part.from == 0 && self.chats.contains_key(key);
         let chat = self.chat(key, &target, Some(&part.path))?;
+        if !self.wordless.contains_key(key) {
+            // What it lacked before this start was said then.
+            let wordless = check::wordless(&self.log(), &chat)?;
+            self.wordless.insert(key.clone(), wordless);
+        }
         let (more, to) = (part.more, part.to);
         let new = to > part.from;
         self.bytes += to - part.from;
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
-        part::keep(&mut self.log(), &chat, &path, part)?;
+        let read_to = ReadTo {
+            offset: to.cast_signed(),
+            mark: part.mark.cast_signed(),
+        };
+        let records = std::mem::take(&mut part.records);
+        if restarted || again.is_some() {
+            let mut order = again.map(|again| again.order).unwrap_or_default();
+            if part.from == 0 {
+                order.clear();
+            }
+            order.extend(records.iter().map(|record| Source {
+                id: record.source.clone(),
+                part: record.part.into(),
+            }));
+            part::keep(&mut self.log(), &chat, records, &tied, None)?;
+            if more {
+                let again = Again {
+                    path: path.clone(),
+                    to: read_to,
+                    order,
+                };
+                self.again.insert(key.clone(), again);
+            } else {
+                let read_to = (&*path.to_string_lossy(), read_to);
+                self.log().put_in_order(&chat, &order, read_to)?;
+            }
+        } else {
+            let read_to = (&*path.to_string_lossy(), read_to);
+            part::keep(&mut self.log(), &chat, records, &tied, Some(read_to))?;
+        }
+        self.given_read(key, &tied);
         if there.is_none()
             && let Some(target) = self.targets.get_mut(key)
         {
@@ -639,6 +756,9 @@ impl Keeper {
         self.read.remove(key);
         self.differing.remove(key);
         files::forget(key);
+        self.wordless.remove(key);
+        self.again.remove(key);
+        self.given.remove(key);
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);
@@ -659,6 +779,13 @@ impl Keeper {
         let Some(path) = &target.path else {
             return Ok(());
         };
+        let wordless = check::wordless(&self.log(), &chat.id)?;
+        if self.wordless.insert(key.clone(), wordless) != Some(wordless) {
+            eprintln!(
+                "Message log: chat {} lacks the words of {wordless} records",
+                chat.id
+            );
+        }
         // Only while both have read the same: it is compared after the next change otherwise.
         let same = |keeper: &Self| {
             let now = stamp(path);
@@ -687,6 +814,10 @@ impl Keeper {
         }
         Ok(())
     }
+}
+
+fn session_key(agent: &Agent) -> Key {
+    (agent.provider.as_str().to_owned(), agent.session_id.clone())
 }
 
 fn session(key: &Key, hint: Option<&Path>) -> SessionRef {

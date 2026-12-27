@@ -69,6 +69,14 @@ pub(super) enum Told {
 
 const KEPT: &str = "It is kept; stop keeping it first";
 
+/// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
+/// it can't be told.
+fn told_since(conversation: &str, asked_ms: i64) -> Result<bool> {
+    use vendetta_agents::agents::{message_log, prompts};
+    Ok(prompts::waits_since(conversation, asked_ms)
+        || message_log::told_since(conversation, asked_ms)?)
+}
+
 impl Control {
     /// Deletes an agent: the owner any but the Master, a manager a member of
     /// its own team it no longer needs. Stops it, if live, with one SIGTERM
@@ -78,15 +86,17 @@ impl Control {
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
     /// may be another: it refuses only one a process runs. With `asked_ms_ago`
-    /// one used since the owner asked is refused too.
+    /// one not proved unused since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
-        key: &str,
-        exited: bool,
-        asked_ms_ago: Option<i64>,
+        asked: &vendetta_protocol::rpc::teams::DeleteAgent,
     ) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
-        // Before anything that takes a while: it would seem asked later.
-        let asked_ms = asked_ms_ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let (key, exited) = (asked.agent.as_str(), asked.exited);
+        // Before anything that takes a while: it would seem asked later. An earlier time only keeps
+        // more.
+        let ago = asked.asked_ms_ago;
+        let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
             deleted: false,
@@ -133,10 +143,8 @@ impl Control {
                 key,
                 "delete_agent",
                 serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
-                    agent: key.to_owned(),
                     caller: None,
-                    exited,
-                    asked_ms_ago,
+                    ..asked.clone()
                 })?,
             );
             let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {
@@ -186,20 +194,24 @@ impl Control {
         }
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
-        // its chats.
+        // its chats; one its process left by `/clear` or `/resume`, in no listing.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
-            .transpose()?
-            .or_else(|| {
-                (teams.is_manager(key) || !teams.managers_of(key).is_empty())
-                    .then(|| key.to_owned())
-            });
+            .transpose()?;
         let conversation = match conversation {
             Some(conversation) => conversation,
-            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty() => {
+            None if teams.is_manager(key)
+                || !teams.managers_of(key).is_empty()
+                || !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
+                || !history::recorded_of(&[key]).is_empty() =>
+            {
                 key.to_owned()
             }
-            None => bail!("unknown_agent: Unknown agent {key}"),
+            None => match vendetta_agents::agents::message_log::keeps(key) {
+                Ok(true) => key.to_owned(),
+                Ok(false) => bail!("unknown_agent: Unknown agent {key}"),
+                Err(error) => return Err(error.context("Whether it has a chat here can't be told")),
+            },
         };
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
@@ -251,16 +263,16 @@ impl Control {
             .cloned()
             .collect();
         if let Some(asked_ms) = asked_ms {
-            let prompted = (vendetta_agents::agents::prompts::activity().get(&conversation))
-                .is_some_and(|(changed_ms, waiting)| *waiting || *changed_ms > asked_ms);
-            let mut entries = (live["agents"].as_array().into_iter())
-                .chain(history["entries"].as_array())
-                .flatten()
-                .filter(|entry| entry["conversation_key"] == conversation.as_str());
-            if prompted
-                || entries.any(|entry| entry["updated_ms"].as_i64().is_some_and(|at| at > asked_ms))
-            {
-                return Ok(rejected("It was used again after that"));
+            match told_since(&conversation, asked_ms) {
+                Ok(false) => {}
+                Ok(true) => return Ok(rejected("It was used after that")),
+                // Why may name files, and stays here.
+                Err(error) => {
+                    eprintln!("Whether {conversation} was used can't be told: {error:#}");
+                    return Ok(rejected(
+                        "Vendetta could not tell whether it was used after that",
+                    ));
+                }
             }
         }
         if exited && !running.is_empty() {

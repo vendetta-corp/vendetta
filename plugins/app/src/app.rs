@@ -96,7 +96,11 @@ pub(crate) struct TopicMeta {
     /// A new agent's start, until it is ready.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<StartRecord>,
-    /// The launch the router binds a new agent here by, until it is bound.
+    /// Its permanent id, made at Create: its agent carries it, and the router
+    /// binds the agent here by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// What Create started here, until the router bound it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchRecord>,
     /// The conversation it was last bound to, as every endpoint of the fleet
@@ -384,6 +388,8 @@ pub(crate) struct State {
     self_worker: Option<wire::TopicWorker>,
     /// The bound chats listed with no worker's name: this endpoint's worker's own.
     locals: HashSet<String>,
+    /// Which chats have their agent (`connected.rs`).
+    connections: connected::Connections,
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
@@ -650,6 +656,7 @@ impl Hub {
                 own_worker: None,
                 self_worker: None,
                 locals: HashSet::new(),
+                connections: Default::default(),
                 conversation_keys: HashMap::new(),
                 link_keys: HashMap::new(),
                 live_states: HashMap::new(),
@@ -811,8 +818,8 @@ pub(crate) struct App {
     inbox: Option<Arc<Inbox>>,
     /// Where pages a reply links must live to travel with it.
     pages: PathBuf,
-    /// The endpoint's `public_url`, whose web links to pages attach them too.
-    public_url: Option<String>,
+    /// Where the endpoint's web links open; those to pages attach them too.
+    web: Option<vendetta_protocol::WebClient>,
     /// What is delivered now belongs to a quiet turn: no push.
     quiet: bool,
     /// What is delivered now answers a team update: its final reply is routine.
@@ -893,6 +900,7 @@ impl State {
 }
 
 mod command;
+mod connected;
 mod convert;
 pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;

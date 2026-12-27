@@ -14,6 +14,7 @@ import { relative } from "../kit/time";
 import { routePath, store, useApp, useVersion, voiceModeOn } from "../model/store";
 import { AddToManagerDialog } from "./AddToManagerDialog";
 import { ConnectionBanner } from "./Bars";
+import { ServerLine } from "./Servers";
 import { Button, type Confirmation, ConfirmDialog, Empty, Segmented, SkeletonRows, cx, useBoardColors } from "./common";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
 import { useFlip } from "./flip";
@@ -497,6 +498,7 @@ export function Sidebar() {
         onSearch={startSearch}
         onNewAgent={() => setNewAgent({})}
       />
+      <ServerLine />
       {field && (
         <div className="sidebar__search">
           <span className="search">

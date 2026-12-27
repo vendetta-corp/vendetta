@@ -137,6 +137,15 @@ impl Plugin for Fixture {
         true
     }
 
+    fn quiet(&self, value: &Value) -> bool {
+        matches!(value["type"].as_str(), Some("session" | "title"))
+            || value["type"] == "message"
+                && matches!(
+                    value["message"]["role"].as_str(),
+                    Some("assistant" | "toolResult")
+                )
+    }
+
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         if let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) {

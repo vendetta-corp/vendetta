@@ -43,6 +43,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'held' }, value, { ifVersion: version }),
     },
+    rows: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'rows' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'rows' }, value, { ifVersion: version }),
+    },
     titled: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'titled' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'titled' }, value, { ifVersion: version }),
@@ -50,6 +54,10 @@ function nativeApi($) {
     skills: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'skills' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'skills' }, value, { ifVersion: version }),
+    },
+    stop: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'stopped' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'stopped' }, value, { ifVersion: version }),
     },
     loop: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'loop' }),
@@ -162,6 +170,7 @@ export const register = on => {
     if (!isContinuation(e.origin)) { continuation.reset(); bridge.approved.leftOver(); }
     readiness.activity();
     const generation = readiness.generation;
+    const entered = bridge.takeTyped(e);
     bridge.activePrompts++;
     bridge.state = 'running';
     await bind(api);
@@ -170,6 +179,7 @@ export const register = on => {
     try {
       const result = await next(e);
       bridge.inputEntered(e, result);
+      if (entered) void bridge.typedOver(api, entered, result.drop === undefined ? 'read' : 'dropped');
       if (result.drop !== undefined) {
         if (before.epoch === bridge.epoch && bridge.activePrompts === 1 &&
             readiness.rejected(generation, before.waiting)) bridge.state = before.state;
@@ -179,7 +189,13 @@ export const register = on => {
         void bridge.goalTitle(api, e, before.epoch);
       }
       return result;
-    } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+    } catch (error) {
+      bridge.activity++;
+      bridge.state = 'unknown';
+      if (entered) void bridge.typedOver(api, entered, null);
+      void bridge.publish(api);
+      throw error;
+    }
     // What was sent meanwhile is held: it goes now, unless a turn took it over or
     // the session is still being named from it. Never awaited: Claude takes no
     // prompt of the Mod's until this hook is over.
@@ -188,6 +204,12 @@ export const register = on => {
       if (!bridge.naming) void bridge.flushHeld(api);
       void bridge.publish(api);
     }
+  });
+  // Observed: the owner types in the box, which a message of ours then leaves alone.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e);
+    void bridge.edited(nativeApi($), e, box.text);
+    return box;
   });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
@@ -273,8 +295,17 @@ export const register = on => {
 
   // Observed: Escape over a turn or a command, never Vendetta's own interrupt;
   // noted before Claude drops what it had queued. A command typed since lifts it.
-  on('session.stop', ($, e, next) => { bridge.stopped = true; return next(e); });
-  on('command.run', ($, e, next) => { bridge.typed(e); return next(e); });
+  on('session.stop', ($, e, next) => {
+    bridge.stopped = true;
+    void bridge.rememberStop(nativeApi($));
+    return next(e);
+  });
+  on('command.run', ($, e, next) => {
+    const entered = bridge.takeTyped(e);
+    bridge.typed(e);
+    if (entered) void bridge.typedOver(nativeApi($), entered, 'read');
+    return next(e);
+  });
 
   // Observed: whether Claude waits on the person, and on what.
   on('session.state', ($, e, next) => {
@@ -352,11 +383,14 @@ export const register = on => {
   // Observed: the row of the prompt a main-loop turn starts with, before it does.
   // Claude's reminder of a rename Vendetta made carries the same origin and
   // starts no turn: it changes nothing.
-  on('session.append', { door: 'prompt' }, ($, e, next) => {
+  // Stored, it may be a message of Vendetta's: the helper is told which.
+  on('session.append', { door: 'prompt' }, async ($, e, next) => {
     const own = isContinuation(e.origin);
     const continuation = own && continues(e.message.content[0]?.text);
     if (e.agentId === undefined && (continuation || !own)) bridge.approved.row(continuation);
-    return next(e);
+    const result = await next(e);
+    bridge.rowStored(nativeApi($), e, result?.uuid);
+    return result;
   });
 
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));

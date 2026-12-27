@@ -119,6 +119,36 @@ fn a_copy_goes_on_from_where_it_stands() {
 }
 
 #[test]
+fn rows_put_in_order_move_in_the_copy_too() {
+    let mut pair = pair();
+    for what in ["one", "two", "four", "other", "three"] {
+        say(&mut pair.home, "a", what);
+    }
+    pair.copy(100, 9);
+    let order = ["one", "two", "three", "four"].map(|what| entry(what, Kind::Reply).source);
+    let read_to = ReadTo { offset: 9, mark: 9 };
+    pair.home
+        .put_in_order("a", &order, ("file", read_to))
+        .unwrap();
+    let rows = whole(&pair.home).remove(0).1;
+    let places: Vec<_> = rows.iter().map(|row| (row.n, row.key)).collect();
+    // One the file does not name stays behind the one it followed.
+    let expected = [(1, 1), (2, 2), (3, 5), (4, 3), (5, 4)];
+    assert_eq!(places, expected.map(|(n, key)| (Some(n), key)));
+    assert_eq!(pair.home.read_to("a", "file").unwrap(), read_to);
+    // One change at a time, and cut short between them.
+    pair.copy(1, 1);
+    pair.reopen();
+    pair.copy(1, 99);
+    pair.same();
+    let at = pair.home.position().unwrap();
+    pair.home
+        .put_in_order("a", &order, ("file", read_to))
+        .unwrap();
+    assert_eq!(pair.home.position().unwrap(), at);
+}
+
+#[test]
 fn a_batch_ends_where_its_rows_say_enough() {
     let mut pair = pair();
     for n in 0..5 {
@@ -242,6 +272,38 @@ fn a_resumed_chat_outlives_a_backup_put_back() {
     };
     assert!(resumed(&pair));
     pair.home.put_chat(&named("a3", "one")).unwrap();
+    pair.home.delete_conversation("echo", "one").unwrap();
+    pair.copy(9, usize::MAX);
+    assert!(!resumed(&pair));
+}
+
+/// Deleted, resumed, and deleted again on a log put back from between: that log knows the
+/// conversation as deleted and has no chat of it, and the earlier copy has the resumed one.
+#[test]
+fn a_second_deletion_reaches_what_a_backup_put_back_has_not() {
+    let mut pair = pair();
+    pair.home.delete_conversation("echo", "one").unwrap();
+    let (home, aside) = (
+        pair.folder.path().join("home"),
+        pair.folder.path().join("aside"),
+    );
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    let old = fs::read(home.join("log.db")).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.home.put_chat(&named("a2", "one")).unwrap();
+    say(&mut pair.home, "a2", "resumed");
+    pair.copy(9, usize::MAX);
+
+    pair.home = Log::open(&aside, SMALL).unwrap();
+    fs::write(home.join("log.db"), old).unwrap();
+    pair.home = Log::open(&home, SMALL).unwrap();
+    pair.copy.begin_anew().unwrap();
+    pair.copy(9, usize::MAX);
+    let resumed = |pair: &Pair| {
+        let earlier = Log::open(&pair.folder.path().join("copy/1"), SMALL).unwrap();
+        earlier.chat("a2").is_ok()
+    };
+    assert!(resumed(&pair));
     pair.home.delete_conversation("echo", "one").unwrap();
     pair.copy(9, usize::MAX);
     assert!(!resumed(&pair));

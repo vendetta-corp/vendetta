@@ -319,6 +319,8 @@ fn worker() -> (
                 "list_projects" => json!({"projects": [{"id": "git:h.dev/o/shop", "name": "shop",
                     "color": 0, "default_place": "host", "created_ms": 0, "checkouts": [],
                     "agents": 0, "places": []}]}),
+                "list_agents" => json!({"agents": [{"id": "1", "process_key": "p",
+                    "conversation_key": "claude:live"}]}),
                 "create_agent" => {
                     let _ = asked.send(params);
                     json!({"process_key": "p"})
@@ -332,6 +334,20 @@ fn worker() -> (
     });
     let client = vendetta_protocol_rt::Client::over(near, "cli").unwrap();
     (client, creates)
+}
+
+/// A sandbox's update resumes agents that may have come back by themselves.
+#[test]
+fn resuming_a_live_conversation_says_it_is_already_running() {
+    use super::resolve::{Scope, resolve_id};
+    let (client, _creates) = worker();
+    let refused = |key| {
+        resolve_id(&client, key, Scope::Exited)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(refused("claude:live"), "Conversation is already running");
+    assert!(refused("claude:gone").contains("No exited conversation has that key"));
 }
 
 /// Another place knows a project by its id, never by this machine's folder.

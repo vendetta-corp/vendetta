@@ -1,20 +1,24 @@
 //! One part of a transcript as rows of the log.
 
+use super::given::split;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
-use std::path::Path;
-use vendetta_harness::wire::{Asks, LogPart, LogSaid};
+use vendetta_harness::native::StoredRow;
+use vendetta_harness::wire::{Asks, LogRecord, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
 
-/// Writes what `part` says into `chat`, and with it how far the transcript was read.
-pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Result<()> {
-    let to = ReadTo {
-        offset: part.to.cast_signed(),
-        mark: part.mark.cast_signed(),
-    };
-    let mut entries: Vec<Entry> = Vec::with_capacity(part.records.len());
-    for record in part.records {
+/// Writes `records` into `chat`, and with them how far the transcript was read. `tied` are the
+/// messages given that they are.
+pub(super) fn keep(
+    log: &mut Log,
+    chat: &str,
+    records: Vec<LogRecord>,
+    tied: &[StoredRow],
+    read_to: Option<(&str, ReadTo)>,
+) -> Result<()> {
+    let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
+    for (record, request) in split(records, tied) {
         let source = Source {
             id: record.source,
             part: record.part.into(),
@@ -54,25 +58,49 @@ pub(super) fn keep(log: &mut Log, chat: &str, path: &Path, part: LogPart) -> Res
                     });
                 }
             }
-            said => entries.push(entry(source, record.ts_ms, said)),
+            said => {
+                let mut entry = Entry {
+                    request,
+                    ..entry(source, record.ts_ms, said)
+                };
+                // Read again, a call keeps its end: its result may come in a later part, or never.
+                if read_to.is_none()
+                    && matches!(entry.kind, Kind::Tool | Kind::Question | Kind::Approval)
+                {
+                    let known = log.find(chat, &entry.source)?.and_then(|row| row.data);
+                    keep_end(&mut entry.content.data, known.as_deref());
+                }
+                entries.push(entry);
+            }
         }
     }
-    log.append(chat, &entries, Some((&path.to_string_lossy(), to)))
+    log.append(chat, &entries, read_to)
+}
+
+/// The end that `known`, a call's data in the log, has.
+fn keep_end(data: &mut Option<String>, known: Option<&str>) {
+    let known: Option<Value> = known.and_then(|known| serde_json::from_str(known).ok());
+    let known = known.unwrap_or_default();
+    if let (Some(failed), Some(at_ms)) = (known["failed"].as_bool(), known["ended_ms"].as_i64()) {
+        end(data, failed, at_ms);
+    }
+}
+
+fn told(data: Option<String>) -> Map<String, Value> {
+    let data = data.and_then(|data| serde_json::from_str(&data).ok());
+    data.unwrap_or_default()
 }
 
 /// A tool call's data once it ended.
 fn end(data: &mut Option<String>, failed: bool, at_ms: i64) {
-    let known = data
-        .as_deref()
-        .and_then(|data| serde_json::from_str(data).ok());
-    let mut ended: Map<String, Value> = known.unwrap_or_default();
+    let mut ended = told(data.take());
     ended.insert("failed".into(), failed.into());
     ended.insert("ended_ms".into(), at_ms.into());
     *data = Some(Value::Object(ended).to_string());
 }
 
 /// A tool call's row, to be written again with its end.
-fn again(row: Row) -> Entry {
+pub(super) fn again(row: Row) -> Entry {
     Entry {
         source: row.source.expect("it was found by its source"),
         kind: row.kind,
@@ -88,6 +116,21 @@ fn again(row: Row) -> Entry {
     }
 }
 
+/// A message to the agent, and who sent it as its first line says.
+pub(super) fn prompt(at_ms: i64, text: String) -> Content {
+    let origin = vendetta_protocol::prompt_lines::read(&text).map(|origin| json!(origin));
+    Content {
+        at_ms,
+        sender: origin
+            .as_ref()
+            .and_then(|origin| origin["kind"].as_str())
+            .map(str::to_owned),
+        data: origin.map(|origin| json!({ "origin": origin }).to_string()),
+        text,
+        ..Content::default()
+    }
+}
+
 fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
     let mut content = Content {
         at_ms,
@@ -99,15 +142,19 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             text,
             images,
             command,
+            unshown,
+            given: _,
         } => {
             if command {
                 data.insert("command".into(), true.into());
-            } else if let Some(origin) = vendetta_protocol::prompt_lines::read(&text) {
-                let origin = json!(origin);
-                content.sender = origin["kind"].as_str().map(str::to_owned);
-                data.insert("origin".into(), origin);
+                content.text = text;
+            } else {
+                content = prompt(at_ms, text);
+                data = told(content.data.take());
             }
-            content.text = text;
+            if unshown {
+                data.insert("unshown".into(), true.into());
+            }
             content.files = files(images);
             Kind::Message
         }
@@ -139,7 +186,8 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
                 None => Kind::Tool,
             }
         }
-        LogSaid::Notice { what } => {
+        LogSaid::Notice { what, text } => {
+            content.text = text;
             data.insert("what".into(), json!(what));
             Kind::Notice
         }

@@ -139,6 +139,8 @@ pub mod status;
 mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
+#[path = "../unnamed.rs"]
+mod unnamed;
 #[path = "../usage.rs"]
 mod usage;
 #[path = "../voice.rs"]
@@ -266,6 +268,7 @@ pub struct Router {
     /// Conversations whose transcript history this process already showed, or reads now.
     history_shown: HashSet<String>,
     histories: histories::Histories,
+    unnamed: unnamed::Unnamed,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
     harnesses: vendetta_protocol::Harnesses,
@@ -458,8 +461,8 @@ pub struct Router {
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
     chats: chats::Chats,
-    /// The app endpoint's `public_url`, for web links to references.
-    web_url: Option<String>,
+    /// Where web links to the app endpoint open, for references and changes.
+    web: Option<vendetta_protocol::WebClient>,
 }
 
 impl Router {
@@ -567,6 +570,7 @@ impl Router {
             recovered: Vec::new(),
             history_shown: HashSet::new(),
             histories: histories::Histories::default(),
+            unnamed: unnamed::Unnamed::default(),
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,
@@ -651,14 +655,14 @@ impl Router {
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
-            web_url: None,
+            web: None,
         })
     }
 
-    /// The app endpoint's `public_url`: references that open nowhere else
+    /// Where the app endpoint's web links open: references that open nowhere else
     /// link to the web client there.
-    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
-        self.web_url = public_url;
+    pub(crate) fn configure_web_links(&mut self, web: Option<vendetta_protocol::WebClient>) {
+        self.web = web;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat

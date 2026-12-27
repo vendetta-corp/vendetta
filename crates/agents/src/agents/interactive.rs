@@ -1,6 +1,6 @@
 //! Exact-process native question and image IPC (with `crates/harness/integrations/interactive.ts`).
 
-use crate::agents::prompts::Delivery;
+use crate::agents::{message_log::Sending, prompts::Delivery};
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
 };
@@ -17,6 +17,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
 use vendetta_media::Image;
 use vendetta_protocol::{
@@ -137,6 +138,9 @@ struct Response {
     /// The fates the Mod reported of the prompts it accepted.
     #[serde(default)]
     deliveries: Option<Vec<Fate>>,
+    /// The rows it saw them stored as.
+    #[serde(default)]
+    rows: Vec<StoredRow>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +176,9 @@ enum Operation<'a> {
         require_idle: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         naming: Option<&'a vendetta_harness::native::Naming>,
+        /// The command id to run it under.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<&'a str>,
     },
     Answer {
         question_id: &'a str,
@@ -205,6 +212,14 @@ enum Operation<'a> {
         effort: Option<&'a str>,
     },
     Withdraw {
+        prompt: &'a str,
+    },
+    Type {
+        text: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<&'a str>,
+    },
+    Alone {
         prompt: &'a str,
     },
 }
@@ -448,13 +463,15 @@ pub fn answer(
 }
 
 /// Sends text through the agent's native bridge. A Mod bridge's submission
-/// answers its command id and whether the harness has read it yet.
+/// answers its command id and whether the harness has read it yet. `message` is the send this is an
+/// attempt of.
 pub fn send_text(
     agent: &Agent,
     process_start: &str,
     text: &str,
     require_idle: bool,
     naming: Option<&vendetta_harness::native::Naming>,
+    message: &mut Sending,
 ) -> Result<Submitted> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
@@ -481,18 +498,26 @@ pub fn send_text(
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
-    let operation = if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let request = has_mod
+        .then(|| message.give(agent, process_start, text))
+        .flatten();
+    let operation = if has_mod {
         Operation::Submit {
             text,
             require_idle,
             naming,
+            request: request.as_deref(),
         }
     } else {
         Operation::Text { text }
     };
-    let response = client
-        .exchange(operation)?
-        .context("Native text outcome is unknown")?;
+    let response = client.exchange(operation).inspect_err(|error| {
+        if never_went(error) {
+            message.refused();
+        }
+    })?;
+    let response = response.context("Native text outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
         "Native text was not acknowledged"
@@ -508,8 +533,68 @@ pub fn send_text(
     })
 }
 
-/// The fates the Mod reported of the prompts it accepted, newest last.
-pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
+/// Whether a message failed so that its harness surely never took it.
+fn never_went(error: &anyhow::Error) -> bool {
+    rejected(error) || error.is::<InputBlockReason>() || error.is::<TerminalOnly>()
+}
+
+/// Has a Mod put `text` in its harness's own prompt, where only the owner's
+/// input goes on after Escape, for Enter to be pressed there: the command id
+/// its fate and its [`withdraw`] go by. An error leaves nothing to enter.
+pub(super) fn type_text(
+    agent: &Agent,
+    start: &str,
+    text: &str,
+    message: &mut Sending,
+) -> Result<String> {
+    ensure!(
+        crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
+        "Only a harness with a Mod is typed into through it"
+    );
+    let client = Client::new(agent, start, directory()?)?;
+    let request = message.give(agent, start, text);
+    let response = client
+        .exchange(Operation::Type {
+            text,
+            request: request.as_deref(),
+        })
+        .inspect_err(|error| {
+            if never_went(error) {
+                message.refused();
+            }
+        })?
+        .context("Native typing outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native typing was not acknowledged"
+    );
+    response
+        .prompt
+        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("Native typing names no prompt")
+}
+
+/// Whether what [`type_text`] put there as `command` stands in the prompt
+/// alone, with nothing typed beside it since; an error when that is not known.
+pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<bool> {
+    match Client::new(agent, start, directory()?)?.exchange(Operation::Alone { prompt: command }) {
+        Ok(response) => Ok(response
+            .context("Native prompt state is unknown")?
+            .submitted
+            == Some(true)),
+        Err(error) if rejected(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// What a Mod said became of the prompts it accepted, by command id, newest last.
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    pub(super) fates: Vec<(String, Delivery)>,
+    pub(super) rows: Vec<StoredRow>,
+}
+
+pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     ensure!(
         crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
         "Only a harness with a Mod reports prompt fates"
@@ -518,12 +603,11 @@ pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Deli
     let response = client
         .exchange(Operation::Inspect)?
         .context("Native inspection is unavailable")?;
-    Ok(response
-        .deliveries
-        .unwrap_or_default()
-        .into_iter()
-        .map(|fate| (fate.id, fate.state))
-        .collect())
+    let fates = response.deliveries.unwrap_or_default().into_iter();
+    Ok(Told {
+        fates: fates.map(|fate| (fate.id, fate.state)).collect(),
+        rows: response.rows,
+    })
 }
 
 pub fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> Result<()> {
@@ -938,6 +1022,10 @@ impl Client {
             // Escape in its terminal: the harness takes nothing until someone types there.
             if response.rejected == Some(true) && response.error.as_deref() == Some("stopped") {
                 return Err(InputBlockReason::Stopped.into());
+            }
+            // Someone types in its prompt.
+            if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
+                return Err(InputBlockReason::Busy.into());
             }
             // Run, and a dialog it opened waits in the terminal.
             if response.error.as_deref() == Some("terminal_prompt") {

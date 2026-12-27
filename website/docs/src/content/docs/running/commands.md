@@ -48,6 +48,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.3.
 | [`vendetta host`](#vendetta-host) | Hosts made as VMs, each with a worker that joins your coordinator |
 | [`vendetta vm`](#vendetta-vm) | The VM folder that VM sandboxes and hosts share |
 | [`vendetta coordinator`](#vendetta-coordinator) | Link the workers on your hosts, and run what they share |
+| [`vendetta web`](#vendetta-web) | The web app at an address of its own |
 | [`vendetta alert`](#vendetta-alert) | Sound an alert on the owner's devices, now or up to a day ahead |
 | [`vendetta timer`](#vendetta-timer) | Start a timer the owner's app counts down, sounding when it ends |
 | [`vendetta live`](#vendetta-live) | Show what an agent is doing as a Live Activity on the owner's iPhone |
@@ -1036,7 +1037,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, early_keys, ephemeral, flagged, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, permission_mode, picture, pid, process_key, process_key_spent, project, project_id, project_name, provider, question_pending, quiet, quiet_schedule, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_updates, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -1588,7 +1589,7 @@ Options:
 
 ```text
 Prints the `wait_for_agent` answer as JSON:
-{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, chat, checkout: {path, place}, choice_ms, conversation_key, created_ms, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, permission_mode, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`
@@ -4118,6 +4119,34 @@ Options:
       --json             Print JSON
 ```
 
+## `vendetta web`
+
+The web app at an address of its own
+
+```text
+vendetta web [OPTIONS] <COMMAND>
+```
+
+### `vendetta web setup`
+
+Run `vendetta-web`, the web app at an address of its own, on this host from login on.
+
+For one host: `vendetta plugin install web` brings the program.
+
+```text
+vendetta web setup [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## `vendetta alert`
 
 Sound an alert on the owner's devices, now or up to a day ahead.
@@ -5081,6 +5110,7 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
 ```
 
 ### `vendetta tui popup`
@@ -5099,6 +5129,7 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
 ```
 
 ### `vendetta tui check`
@@ -5117,4 +5148,5 @@ Options:
       --chats              Open on the Chats view (overrides [tui] start)
       --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
+      --host <NAME>        Open Chats connected to this computer of yours, by its name, or to `coordinator`; without it, to this one
 ```

@@ -69,6 +69,16 @@ pub fn activity() -> HashMap<String, (i64, bool)> {
         .unwrap_or_default()
 }
 
+/// Whether a prompt sent to `conversation` after `at_ms` still waits; none outside the worker.
+pub fn waits_since(conversation: &str, at_ms: i64) -> bool {
+    installed().is_some_and(|prompts| {
+        let prompts = prompts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        prompts.waits_since(conversation, at_ms)
+    })
+}
+
 /// Tells the worker who sent a prompt this process submitted outside it
 /// (the scheduler's runs), by its text's hash. Shown only: never retried.
 pub fn record_elsewhere(conversation_key: &str, text: &str, origin: &Origin) {
@@ -327,7 +337,10 @@ impl Prompts {
         if self.epoch == 0 {
             self.epoch = prompt.changed_ms;
         }
-        if prompt.origin.kind != OriginKind::Owner {
+        if !matches!(
+            prompt.origin.kind,
+            OriginKind::Owner | OriginKind::Unconfirmed
+        ) {
             self.remember(Remembered {
                 conversation_key: prompt.conversation_key.clone(),
                 text_hash: prompt.text_hash.clone(),
@@ -433,6 +446,13 @@ impl Prompts {
         }
         listed.sort_by_key(|prompt| std::cmp::Reverse(prompt.changed_ms));
         listed
+    }
+
+    /// A waiting prompt has not changed since it was sent.
+    fn waits_since(&self, conversation: &str, at_ms: i64) -> bool {
+        self.prompts.iter().any(|prompt| {
+            prompt.waiting() && prompt.conversation_key == conversation && prompt.changed_ms > at_ms
+        })
     }
 
     /// Each conversation's newest prompt change and whether a prompt still
@@ -774,13 +794,26 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
 }
 
 fn bridge_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
-    crate::agents::interactive::deliveries(&bridged(target), &target.start)
+    let told = crate::agents::interactive::told(&bridged(target), &target.start)?;
+    Ok(told.fates)
 }
 
 /// Withdraws a prompt its bridge holds as `command`, as
 /// [`crate::agents::interactive::withdraw`] says.
 pub fn withdraw(target: &Target, command: &str) -> Result<()> {
     crate::agents::interactive::withdraw(&bridged(target), &target.start, command)
+}
+
+/// The agent process `pid` with this session, as the bridge's client names it.
+pub(super) fn session_agent(provider: &str, pid: u32, session_id: &str) -> Option<Agent> {
+    Some(bridged(&Target {
+        boot: String::new(),
+        provider: provider.parse().ok()?,
+        pid,
+        start: String::new(),
+        session_id: session_id.to_owned(),
+        conversation_key: String::new(),
+    }))
 }
 
 /// The exact process a prompt went to, as the bridge's client names it.
@@ -1211,6 +1244,31 @@ mod tests {
         // Withdrawn: no longer held.
         assert!(prompts.cancel(&held, 40));
         assert!(prompts.held(&process).is_empty());
+    }
+
+    /// An old one still waiting is no newer for another that changed since.
+    #[test]
+    fn a_waiting_prompt_counts_by_its_own_time() {
+        let mut prompts = Prompts::default();
+        let (pid, start) = own();
+        let process = target(pid, &start, "claude");
+        let mut sent = |delivery, now| {
+            let bridge = Some(Watch::Bridge {
+                command: format!("c{now}"),
+            });
+            prompts.track(
+                process.clone(),
+                Some(delivery),
+                bridge,
+                Origin::owner(),
+                "text",
+                now,
+            );
+            prompts.waits_since(&process.conversation_key, 20)
+        };
+        assert!(!sent(Delivery::Waiting, 10));
+        assert!(!sent(Delivery::Read, 30));
+        assert!(sent(Delivery::Waiting, 40));
     }
 
     #[test]

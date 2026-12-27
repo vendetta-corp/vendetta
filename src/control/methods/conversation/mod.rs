@@ -2,7 +2,7 @@
 
 mod files;
 mod interaction;
-mod prompts;
+pub(in crate::control::methods) mod prompts;
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{

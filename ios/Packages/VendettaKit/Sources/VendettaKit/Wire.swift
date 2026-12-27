@@ -1762,12 +1762,16 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 	}
 }
 
-/// Whether a chat's history could be read (`Topic::history`).
+/// Why a chat may lack messages (`Topic::history`).
 public enum WireTopicHistory: String, Codable, Equatable, Sendable {
 	/// The read failed; the server reads it again later, or now at `retry_history`.
 	case failed
 	/// Not read yet, or being read again; it ends read (absent) or `failed`.
 	case retrying
+	/// The chat had messages, and no worker has its conversation any more.
+	case missing
+	/// The chat has no agent: the one started for it is gone, or was never joined to it.
+	case unconnected
 }
 
 /// The checkout a chat's agent works in: its project's chats are grouped

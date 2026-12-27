@@ -289,14 +289,16 @@ impl Client {
                 .unwrap_or_default()
         };
         let fleet = ask("coordinator_status");
-        if let (Some(app), Some(worker)) =
-            (fleet["app_url"].as_str(), fleet["worker_name"].as_str())
-            && let Some(link) =
-                vendetta_protocol::page_link(app, &vendetta_protocol::fleet_page(worker, page))
+        let web = |url: &Value, web_address: &Value| {
+            vendetta_protocol::WebClient::new(url.as_str()?, web_address.as_str())
+        };
+        if let Some(worker) = fleet["worker_name"].as_str()
+            && let Some(web) = web(&fleet["app_url"], &fleet["web_address"])
         {
-            return Some(link);
+            return Some(web.page(&vendetta_protocol::fleet_page(worker, page)));
         }
-        vendetta_protocol::page_link(ask("app_address")["url"].as_str()?, page)
+        let own = ask("app_address");
+        Some(web(&own["url"], &own["web_address"])?.page(page))
     }
 
     /// Calls a typed worker method ([`vendetta_protocol::rpc`]).
@@ -625,6 +627,17 @@ mod tests {
                 Some("https://desk.ts.net:8743/?page=plan%20b"),
             ),
             (json!({"state": "off"}), json!({}), None),
+            // In the web app at an address of its own, once that is set.
+            (
+                json!({"state": "linked", "app_url": hub, "worker_name": "desk", "web_address": "https://web.ts.net"}),
+                json!({}),
+                Some("https://web.ts.net/#/at/hub.ts.net/view/desk~plan%20b"),
+            ),
+            (
+                json!({"state": "off"}),
+                json!({"url": "wss://desk.ts.net:8743/v1", "port": 8743, "web_address": "https://web.ts.net"}),
+                Some("https://web.ts.net/#/at/desk.ts.net:8743/view/plan%20b"),
+            ),
         ] {
             let said = fleet.to_string();
             let (_directory, path, server) = serve(move |reader, writer| {

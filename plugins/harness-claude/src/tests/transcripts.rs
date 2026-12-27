@@ -1719,6 +1719,8 @@ both! {
 both! {
     fn a_turn_is_over_only_where_nothing_after_its_end_goes_on() {
         type Told<'a> = dyn Fn(&Path) -> Vec<Value> + 'a;
+        // Five seconds into the minute, when what an earlier process ran is gone.
+        const STARTED: i64 = 1_798_279_205_000;
         let at = |mut record: Value, second: u32| {
             record["timestamp"] = json!(format!("2026-12-26T10:00:{second:02}.000Z"));
             record
@@ -1741,10 +1743,10 @@ both! {
             user(cwd, "<task-notification>\n<tool-use-id>own</tool-use-id>\n</task-notification>")
         };
         let hook = |cwd: &Path| meta(cwd, "Stop hook feedback:\nPRIVATE");
-        let over = |then: &Told| {
+        let over_from = |from: u32, work: &[&str], then: &Told| {
             let dir = tempdir();
             let (path, mut file) = claude_file(dir.path());
-            let mut second = 0;
+            let mut second = from;
             for record in then(dir.path()) {
                 second += 1;
                 writeln!(file, "{}", at(record, second)).unwrap();
@@ -1753,21 +1755,29 @@ both! {
                 session_id: CLAUDE_SESSION.into(),
                 hint: Some(path.clone()),
             };
+            let work = work.iter().map(|id| (*id).to_owned()).collect();
+            let session = vendetta_harness::wire::TurnOverRead {
+                session,
+                work,
+                started_ms: Some(STARTED),
+            };
             let over = harness().turn_over(&session).unwrap();
             // While a record is being written, nothing is certain.
             write!(file, "{{\"type\":").unwrap();
             assert_eq!(harness().turn_over(&session).unwrap(), None);
             over.map(|at| at / 1000 % 60)
         };
+        let over_with = |work: &[&str], then: &Told| over_from(10, work, then);
+        let over = |then: &Told| over_with(&[], then);
         let stopped = |cwd: &Path| {
             let text = json!([{"type": "text", "text": "[Request interrupted by user]"}]);
             claude_record(cwd, "stop", "user", "", text)
         };
         let ended: [(&str, i64, &Told); 4] = [
-            ("answered", 2, &|cwd| vec![call(cwd), done(cwd)]),
-            ("stopped", 2, &|cwd| vec![call(cwd), stopped(cwd)]),
-            ("woken and answered", 4, &|cwd| vec![done(cwd), task(cwd), call(cwd), done(cwd)]),
-            ("answered, then a note", 2, &|cwd| {
+            ("answered", 12, &|cwd| vec![call(cwd), done(cwd)]),
+            ("stopped", 12, &|cwd| vec![call(cwd), stopped(cwd)]),
+            ("woken and answered", 14, &|cwd| vec![done(cwd), task(cwd), call(cwd), done(cwd)]),
+            ("answered, then a note", 12, &|cwd| {
                 vec![done(cwd), meta(cwd, "<system-reminder>PRIVATE</system-reminder>")]
             }),
         ];
@@ -1787,6 +1797,166 @@ both! {
         for (what, records) in open {
             assert_eq!(over(records), None, "{what}");
         }
+
+        // Work the session's status last named: over once it ended, and a turn since.
+        let told = |status: &str| {
+            format!("<task-notification>\n<task-id>sub</task-id>\n{status}\n</task-notification>")
+        };
+        let ends = |cwd: &Path| user(cwd, &told("<status>completed</status>"));
+        let within = |cwd: &Path| {
+            let mut record = user(cwd, "");
+            record["type"] = json!("attachment");
+            record.as_object_mut().unwrap().remove("message");
+            record["attachment"] =
+                json!({"type": "queued_command", "prompt": told("<status>failed</status>")});
+            record
+        };
+        let event = |cwd: &Path| user(cwd, &told("<event>PRIVATE</event>"));
+        let resumed = |cwd: &Path| {
+            let result = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "Resuming agent sub"}]);
+            claude_record(cwd, "resumed", "user", "", result)
+        };
+        let works: [(&str, bool, &Told); 6] = [
+            ("not told of", false, &|cwd| vec![done(cwd)]),
+            ("ended, no turn since", false, &|cwd| vec![done(cwd), ends(cwd)]),
+            ("ended, then answered", true, &|cwd| vec![done(cwd), ends(cwd), done(cwd)]),
+            ("ended within a turn", true, &|cwd| vec![call(cwd), within(cwd), done(cwd)]),
+            ("an event of it", false, &|cwd| vec![done(cwd), event(cwd), done(cwd)]),
+            ("resumed since", false, &|cwd| {
+                vec![done(cwd), ends(cwd), call(cwd), resumed(cwd), done(cwd)]
+            }),
+        ];
+        for (what, is_over, records) in works {
+            assert_eq!(over_with(&["sub"], records).is_some(), is_over, "{what}");
+            assert_eq!(over_with(&["sub", "other"], records), None, "{what}, with another");
+        }
+
+        // Work no status named, as the transcript alone shows it started.
+        let asks = |cwd: &Path| {
+            let call = json!([{"type": "tool_use", "id": "own", "name": "Agent",
+                "input": {"run_in_background": true}}]);
+            claude_record(cwd, "asks", "assistant", "tool_use", call)
+        };
+        let result = |cwd: &Path, result: Value| {
+            let content = json!([{"type": "tool_result", "tool_use_id": "own", "content": "PRIVATE",
+                "is_error": result.is_string()}]);
+            let mut record = claude_record(cwd, "result", "user", "", content);
+            record["toolUseResult"] = result;
+            record
+        };
+        let expired = "<event>[Monitor expired after 30m with no events delivered.]</event>";
+        for started in [
+            json!({"status": "async_launched", "isAsync": true, "agentId": "sub"}),
+            json!({"status": "async_launched", "taskId": "sub", "runId": "run"}),
+            json!({"status": "remote_launched", "taskId": "sub"}),
+            json!({"stdout": "", "backgroundTaskId": "sub"}),
+            json!({"taskId": "sub", "timeoutMs": 1000, "persistent": false}),
+            json!({"success": true, "resumedAgentId": "sub"}),
+            json!({"subscription": {"taskId": "sub"}}),
+        ] {
+            let starts = |cwd: &Path| vec![asks(cwd), result(cwd, started.clone()), done(cwd)];
+            let then = |last: &dyn Fn(&Path) -> Value| {
+                over(&|cwd| [starts(cwd), vec![last(cwd), done(cwd)]].concat()).is_some()
+            };
+            assert_eq!(over(&starts), None, "{started}");
+            assert!(then(&ends), "{started}");
+            assert!(then(&within), "{started}");
+            assert!(then(&|cwd| user(cwd, &told(expired))), "{started}");
+            assert!(then(&|cwd| result(cwd, json!({"task_id": "sub", "task_type": "local_bash"}))));
+            assert!(!then(&event), "{started}");
+            assert_eq!(over(&|cwd| [starts(cwd), vec![ends(cwd)]].concat()), None, "{started}");
+            let again = |cwd: &Path| [starts(cwd), vec![ends(cwd), done(cwd)], starts(cwd)].concat();
+            assert_eq!(over(&again), None, "{started}, again");
+            // By a process before this one.
+            assert!(over_from(0, &[], &|cwd| [starts(cwd), vec![done(cwd); 3]].concat()).is_some());
+        }
+        for (answered, is_over) in [
+            (json!({"status": "teammate_spawned", "agent_id": "sub"}), false),
+            (json!({"status": "other_launched"}), false),
+            (json!({"something": "new"}), false),
+            (json!({"status": "completed", "agentId": "sub"}), true),
+            (json!("Error: refused"), true),
+        ] {
+            let records = |cwd: &Path| {
+                vec![asks(cwd), result(cwd, answered.clone()), done(cwd), ends(cwd), done(cwd)]
+            };
+            assert_eq!(over(&records).is_some(), is_over, "{answered}");
+        }
+        // A long call to an MCP server, moved there by Claude, says so in words alone.
+        let said = |text: &str, call: Value| {
+            let text = text.to_owned();
+            move |cwd: &Path| {
+                let mut record = result(cwd, call.clone());
+                record["message"]["content"][0]["content"] = json!([{"type": "text", "text": text}]);
+                record
+            }
+        };
+        let blocks = json!([{"type": "text", "text": "PRIVATE"}]);
+        for text in [
+            "MCP tool \"PRIVATE\" was moved to the background as task sub. You can keep working",
+            "MCP tool \"PRIVATE\" has run for 120s. It was moved to the background as task sub. Reply to that message now",
+            "This call did not run. The same call is still running in the background as task sub.",
+        ] {
+            for shape in [blocks.clone(), json!("PRIVATE"), json!({"content": blocks})] {
+                let moved = said(text, shape);
+                assert_eq!(over(&|cwd| vec![call(cwd), moved(cwd), done(cwd)]), None, "{text}");
+                let ended = |cwd: &Path| vec![call(cwd), moved(cwd), done(cwd), ends(cwd), done(cwd)];
+                assert!(over(&ended).is_some(), "{text}");
+            }
+        }
+        let unread = said("MCP tool \"PRIVATE\" was moved to the background as task . Reply", blocks.clone());
+        let ended = |cwd: &Path| vec![call(cwd), unread(cwd), done(cwd), ends(cwd), done(cwd)];
+        assert_eq!(over(&ended), None);
+        // Those a script left there: which, nothing here follows.
+        let left = "MCP calls that moved to the background and keep running: PRIVATE (task_id \"sub\")";
+        for text in [left.to_owned(), format!("PRIVATE\n<log>[stderr] {left}")] {
+            let scripts = said(&text, json!({"stdout": "PRIVATE"}));
+            let ended = |cwd: &Path| vec![call(cwd), scripts(cwd), done(cwd), ends(cwd), done(cwd)];
+            assert_eq!(over(&ended), None, "{text}");
+        }
+        // The same words quoted, printed by a command or reported by a subagent moved nothing.
+        let moved = "MCP tool \"PRIVATE\" was moved to the background as task sub.";
+        let quoted = format!("The log says: {moved} And: {left}");
+        let printed = json!({"stdout": "PRIVATE", "isImage": false});
+        let reported = json!({"status": "completed", "agentId": "own", "content": blocks});
+        for (text, shape) in [
+            (quoted.as_str(), blocks.clone()),
+            (quoted.as_str(), reported.clone()),
+            (left, reported),
+            (moved, printed.clone()),
+            (left, printed),
+        ] {
+            let nothing = said(text, shape);
+            assert!(over(&|cwd| vec![call(cwd), nothing(cwd), done(cwd)]).is_some(), "{text}");
+        }
+        // Its todo list counts tasks too.
+        let todo = |cwd: &Path| {
+            vec![call(cwd), result(cwd, json!({"taskId": "1", "updatedFields": []})), done(cwd)]
+        };
+        assert!(over(&todo).is_some());
+        // Started before the part of the file that is read first.
+        let long = |cwd: &Path| {
+            let filler = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "x".repeat(5 * 1024 * 1024)}]);
+            vec![
+                asks(cwd),
+                result(cwd, json!({"backgroundTaskId": "sub"})),
+                claude_record(cwd, "long", "user", "", filler),
+                done(cwd),
+                done(cwd),
+            ]
+        };
+        assert_eq!(over(&long), None);
+        // More written than is read, by this process, and by one before it.
+        let longer = |cwd: &Path| {
+            let filler = json!([{"type": "tool_result", "tool_use_id": "own",
+                "content": "x".repeat(33 * 1024 * 1024)}]);
+            let filler = claude_record(cwd, "long", "user", "", filler);
+            [vec![filler], vec![done(cwd); 9]].concat()
+        };
+        assert_eq!(over(&longer), None);
+        assert!(over_from(0, &[], &longer).is_some());
     }
 }
 
@@ -1909,7 +2079,7 @@ both! {
         assert_eq!((call.source.as_str(), call.part), ("plan-call", 0));
         assert!(matches!(&call.said, LogSaid::Call { asks: Some(Asks::Approval), input: Value::String(begins), .. }
             if begins.len() < 70_000 && begins.ends_with('…')));
-        assert!(matches!(stop.said, LogSaid::Notice { what: Noted::Interrupted }));
+        assert!(matches!(stop.said, LogSaid::Notice { what: Noted::Interrupted, .. }));
 
         file.write_all(&last.as_bytes()[40..]).unwrap();
         file.write_all(b"\n").unwrap();
@@ -1919,5 +2089,92 @@ both! {
         // Another file by the same name, as long: what was there before is not there now.
         assert_eq!(read(first.to, first.mark ^ 1).from, 0);
         assert_eq!(read(u64::MAX, 0).from, 0);
+        // What an earlier reader read, which knew fewer forms, is read again.
+        assert_eq!(read(first.to, first.mark.wrapping_sub(1)).from, 0);
+    }
+}
+
+both! {
+    fn the_log_takes_the_words_of_every_form_and_notes_one_it_does_not_know() {
+        use vendetta_harness::wire::{LogRead, LogSaid, Noted, SessionRef};
+        let steered = |text: &str| json!([
+            {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
+            {"type": "text", "text": format!("The user sent a new message while you were working:\n{text}")},
+        ]);
+        let queued = |prompt: Value, origin: Value| json!({"type": "attachment", "message": null,
+            "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, "origin": origin}});
+        let user = |content: Value| json!({"message": {"role": "user", "content": content}});
+        let with = |mut record: Value, more: Value| {
+            record.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            record
+        };
+        let picture = json!({"type": "image", "source":
+            {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let human = json!({"kind": "human"});
+        // P: a prompt, with how many pictures, S: one history shows, G: given by the Mod; T: told; ?: an unknown form; -: nothing.
+        let cases = [
+            ("typed while it worked", queued(json!("words"), human.clone()), "P0 words"),
+            ("with a picture", queued(json!([{"type": "text", "text": "words"}, picture]), human.clone()), "P1 words"),
+            ("another session's, then", queued(json!("words"), json!({"kind": "peer"})), "T words"),
+            ("the owner's through Vendetta, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta", "asUser": true})), "GP0 words"),
+            ("the owner's through Vendetta with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta", "asUser": true}})), "GS0 <div>words"),
+            ("the owner's through Vendetta in a turn", user(steered("<div>words\n")), "GS0 <div>words"),
+            ("Vendetta's own, then", queued(json!("words"), json!({"kind": "plugin", "name": "vendetta"})), "T words"),
+            ("Vendetta's own with a tag", with(user(json!("<div>words")), json!({"origin": {"kind": "plugin", "name": "vendetta"}})), "T <div>words"),
+            ("nobody named, then", queued(json!("words"), json!(null)), "P0 words"),
+            ("a picture alone, then", queued(json!([picture]), human.clone()), "P1 "),
+            ("another plugin's, then", queued(json!("words"), json!({"kind": "plugin", "name": "other"})), "T words"),
+            ("a channel's, then", queued(json!("words"), json!({"kind": "channel"})), "T words"),
+            ("a channel's tag", with(user(json!("<channel>words")), json!({"origin": {"kind": "channel"}})), "T <channel>words"),
+            ("a task's end, then", queued(json!("words"), json!({"kind": "task-notification"})), "-"),
+            ("a tag of a task's end", with(user(json!("<div>words")), json!({"origin": {"kind": "task-notification"}})), "-"),
+            ("a reminder, then", queued(json!("<system-reminder>words"), human.clone()), "-"),
+            ("Claude's own, then", with(queued(json!("words"), human.clone()), json!({"isMeta": true})), "-"),
+            ("a subagent's report", queued(json!("words"), json!({"kind": "peer", "handback": true})), "-"),
+            ("pasted", user(json!("<pasted_content id=\"1\">words")), "P0 <pasted_content id=\"1\">words"),
+            ("pasted, with a reminder", user(json!([{"type": "text", "text": "<pasted_content>words\n<system-reminder>x</system-reminder>"},
+                {"type": "text", "text": "<system-reminder>x</system-reminder>"}])), "P0 <pasted_content>words"),
+            ("any other tag", user(json!([{"type": "text", "text": "<div> words"}])), "P0 <div> words"),
+            ("pasted in a turn", user(steered("<pasted_content>words")), "P0 <pasted_content>words"),
+            ("another tag in a turn", user(steered("<div>words")), "P0 <div>words"),
+            ("another session's in a turn", user(steered("<agent-message from=\"a\">words")), "T <agent-message from=\"a\">words"),
+            ("a task's end in a turn", user(steered("<task-notification>words")), "-"),
+            ("Claude's own", user(json!("<local-command-stdout>words")), "-"),
+            ("a new kind of block", user(json!([{"type": "voice", "words": "words"}])), "?"),
+            ("a new text beside a result", user(json!([
+                {"type": "tool_result", "tool_use_id": "t", "content": "ok"},
+                {"type": "text", "text": "words"}])), "?"),
+            ("a new kind of record", json!({"type": "spoken", "origin": human, "words": "words"}), "?"),
+            ("a new kind of attachment", json!({"type": "attachment", "message": null,
+                "attachment": {"type": "spoken", "origin": {"kind": "human"}}}), "?"),
+            ("an attachment nobody sent", json!({"type": "attachment", "message": null,
+                "attachment": {"type": "todo_reminder", "content": []}}), "-"),
+        ];
+        for (what, more, expected) in cases {
+            let dir = tempdir();
+            let (path, mut file) = claude_file(dir.path());
+            let offset = std::fs::metadata(&path).unwrap().len();
+            let mut record = claude_record(dir.path(), "said", "user", "", json!(""));
+            record.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            writeln!(file, "{record}").unwrap();
+            let session = SessionRef { session_id: CLAUDE_SESSION.into(), hint: Some(path) };
+            let part = harness().log_part(&LogRead { session, offset: 0, mark: 0 }).unwrap().unwrap();
+            assert_eq!((part.from, part.to > offset), (0, true));
+            let said = part.records.iter().filter(|record| record.source == "said");
+            let said: Vec<_> = said.filter_map(|record| match &record.said {
+                LogSaid::Prompt { text, images, command: false, unshown, given } => Some(format!(
+                    "{}{}{} {text}",
+                    if *given { "G" } else { "" },
+                    if *unshown { "P" } else { "S" },
+                    images.len()
+                )),
+                LogSaid::Notice { what: Noted::Told, text } => Some(format!("T {text}")),
+                LogSaid::Notice { what: Noted::UnknownForm, .. } => Some("?".into()),
+                LogSaid::Result { .. } => None,
+                _ => Some("another".into()),
+            }).collect();
+            let expected = if expected == "-" { vec![] } else { vec![expected] };
+            assert_eq!(said, expected, "{what}");
+        }
     }
 }

@@ -18,7 +18,7 @@ const PROMPT: &str = "ready\n";
 /// A terminal of one pane showing `screen`, `None` when it cannot be read; a
 /// key makes it show `then`: its prompt, as when the key closed its dialog.
 #[derive(Clone)]
-struct Stub(Arc<Mutex<Shown>>);
+pub(super) struct Stub(Arc<Mutex<Shown>>);
 
 struct Shown {
     screen: Option<&'static str>,
@@ -34,7 +34,7 @@ struct Shown {
 }
 
 impl Stub {
-    fn new(screen: Option<&'static str>) -> Self {
+    pub(super) fn new(screen: Option<&'static str>) -> Self {
         Self(Arc::new(Mutex::new(Shown {
             screen,
             then: Some(PROMPT),
@@ -53,7 +53,7 @@ impl Stub {
         self.0.lock().unwrap().title = Some(title);
         self
     }
-    fn typed(&self) -> Vec<String> {
+    pub(super) fn typed(&self) -> Vec<String> {
         self.0.lock().unwrap().typed.clone()
     }
     fn captures(&self) -> usize {
@@ -136,7 +136,7 @@ impl Terminal for Stub {
 
 /// An agent of the harness that reads its screen, in pane `id` of a terminal
 /// that is not tmux.
-fn shown_in(id: &str, state: &str) -> Pane {
+pub(super) fn shown_in(id: &str, state: &str) -> Pane {
     shown_of(vendetta_layers_testing::SCREENED, id, state)
 }
 

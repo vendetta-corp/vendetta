@@ -315,7 +315,7 @@ fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("control.sock");
     let key = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session-a");
-    let copy = json!({"id": "agent-1", "conversation_key": key, "state": "idle",
+    let copy = json!({"id": "agent-1", "conversation_key": key.clone(), "state": "idle",
                       "process_key": "process-1"});
     let calls = fake_control(path.clone(), move |method, _| {
         Some(Ok(match method {
@@ -419,6 +419,23 @@ fn no_button_of_a_chat_without_a_computer_reaches_a_worker() {
         let sentence = action == "reorder" || said.contains("vm can't be asked");
         assert!(sentence, "{action}: {refused}");
     }
+    // Over, its Delete goes to the router, which deletes the chat alone.
+    let ended = crate::app::BoundChat {
+        topic: topic.clone(),
+        conversation_key: key.clone(),
+        ended: Some("This conversation can't continue".into()),
+        ..Default::default()
+    };
+    fixture.hub.lock().set_chats(vec![ended]);
+    write(
+        &mut socket,
+        json!({"type": "agents", "request": "over", "action": "delete", "args": {"topic": topic}}),
+    );
+    let done = next_of(&mut socket, "agents_result");
+    assert_eq!(done["ok"], true, "{done}");
+    let pressed = fixture.hub.lock().incoming.back().cloned().unwrap();
+    assert_eq!(pressed.callback.unwrap().data, crate::DELETE_OVER);
+    assert_eq!(pressed.destination.thread, Some(topic));
     let calls = calls.lock().unwrap();
     let named = calls.iter().filter(|(method, params)| {
         params.to_string().contains("session-a") || method == "close_agent"

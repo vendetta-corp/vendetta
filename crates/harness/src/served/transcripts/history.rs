@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use super::progress::agent_text;
 use super::scan::{attach_images, continued, links_continued, sent_back_maybe};
 use super::{complete_end, stamp};
 use crate::wire::{HistoryContent, HistoryEntry};
-use crate::{HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
+use crate::{Background, HiddenInput, NotYet, ParseContext, ProgressItem, TurnEvent, hash_bytes};
 
 const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
 /// How far back a page before a time is looked for.
@@ -79,8 +80,9 @@ fn history_within(
             blob_root: blob_root.as_deref(),
             started_ms,
             before_ms,
+            work: None,
         };
-        (entries, _) = scan_history(&mut file, provider, session_id, window, limit, content)?;
+        (entries, ..) = scan_history(&mut file, provider, session_id, window, limit, content)?;
         if entries.len() >= limit || start == 0 {
             break;
         }
@@ -113,12 +115,16 @@ fn opened(provider: &Kit, session_id: &str, path: &Path) -> Result<(File, Option
 }
 
 /// When a transcript was last written, if its newest turn is over by it: ended,
-/// with nothing given to the agent since that it goes on with. `None` with no
-/// turn, or one whose end the newest part of the file does not show.
+/// with nothing given to the agent since that it goes on with, and all of `work`
+/// and of what the process started at `started_ms` runs in the background ended
+/// before that. `None` with no turn, one whose end the newest part of the file does not show, or
+/// more written since the process started than is read.
 pub(crate) fn turn_over(
     provider: &Kit,
     session_id: &str,
     hint: Option<&Path>,
+    work: &[String],
+    started_ms: Option<i64>,
 ) -> Result<Option<i64>> {
     if !provider.capabilities.transcripts || session_id.is_empty() {
         return Ok(None);
@@ -133,20 +139,28 @@ pub(crate) fn turn_over(
         // A record is being written.
         return Ok(None);
     }
-    let window = Window {
-        start: end.saturating_sub(HISTORY_SCAN_BYTES[0]),
-        end,
-        blob_root: blob_root.as_deref(),
-        started_ms: None,
-        before_ms: None,
-    };
     let content = HistoryContent {
         responses: false,
         reasoning: false,
         hidden: true,
     };
-    let (_, over) = scan_history(&mut file, provider, session_id, window, 1, content)?;
-    Ok(over)
+    // Asked further back until all that this process wrote is read, for work started there.
+    for bytes in HISTORY_SCAN_BYTES {
+        let window = Window {
+            start: end.saturating_sub(bytes),
+            end,
+            blob_root: blob_root.as_deref(),
+            started_ms,
+            before_ms: None,
+            work: Some(work),
+        };
+        let (_, over, all) = scan_history(&mut file, provider, session_id, window, 1, content)?;
+        if over.is_none() || all {
+            return Ok(over);
+        }
+    }
+    // What it started before that part is unknown.
+    Ok(None)
 }
 
 /// How many of a conversation's newest messages the overview shows, and how
@@ -205,6 +219,85 @@ struct Window<'a> {
     started_ms: Option<i64>,
     /// Nothing recorded after it is read.
     before_ms: Option<i64>,
+    /// The background work that keeps its turn from being over until it ended, besides what
+    /// the records say was started. `None` where that isn't asked.
+    work: Option<&'a [String]>,
+}
+
+/// The background work of a scan, by its ids.
+struct Work<'a> {
+    named: &'a [String],
+    started: HashSet<String>,
+    /// Calls that asked for some, until their results say what became of it.
+    asked: HashSet<String>,
+    /// What ended, and whether a turn ended since.
+    ended: HashMap<String, bool>,
+    /// Some was started that no end can be told of.
+    unknown: bool,
+}
+
+impl<'a> Work<'a> {
+    fn new(named: &'a [String]) -> Self {
+        Self {
+            named,
+            started: HashSet::new(),
+            asked: HashSet::new(),
+            ended: HashMap::new(),
+            unknown: false,
+        }
+    }
+
+    /// The process that started it is gone, and it with it.
+    fn left(&mut self) {
+        self.started.clear();
+        self.asked.clear();
+        self.unknown = false;
+    }
+
+    fn read(&mut self, provider: &Kit, value: &Value, line: &[u8]) {
+        for work in provider.background(value) {
+            let answered = provider.result_ids(value);
+            match work {
+                Background::Asked(call) => {
+                    self.asked.insert(call.to_owned());
+                    continue;
+                }
+                Background::Started(id) => {
+                    self.ended.remove(id);
+                    self.started.insert(id.to_owned());
+                }
+                Background::Unknown => self.unknown = true,
+                Background::Nothing => {}
+            }
+            self.asked.retain(|call| !answered.contains(&call.as_str()));
+        }
+        if let Some(id) = provider.ended_work(value) {
+            if self.started.contains(id) || self.named.iter().any(|named| named == id) {
+                self.ended.insert(id.to_owned(), false);
+            }
+        } else if self.ended.keys().any(|id| self.named.contains(id))
+            && !provider.result_ids(value).is_empty()
+        {
+            // A call that names it after its end may have started it again.
+            let line = String::from_utf8_lossy(line);
+            self.ended
+                .retain(|id, _| !(self.named.contains(id) && line.contains(id.as_str())));
+        }
+    }
+
+    fn turn_ended(&mut self) {
+        self.ended.values_mut().for_each(|since| *since = true);
+    }
+
+    fn over(&self) -> bool {
+        !self.unknown
+            && self.asked.is_empty()
+            && self
+                .named
+                .iter()
+                .chain(&self.started)
+                .all(|id| self.ended.get(id) == Some(&true))
+    }
 }
 
 /// Where the turn a transcript shows is.
@@ -218,7 +311,8 @@ enum Stage {
 }
 
 /// The newest entries of the window, oldest first, and when its last record was
-/// written if the turn it shows is over ([`turn_over`]).
+/// written if the turn it shows is over ([`turn_over`]), and whether the window holds all that the
+/// agent's process wrote.
 fn scan_history(
     file: &mut File,
     provider: &Kit,
@@ -226,13 +320,14 @@ fn scan_history(
     window: Window<'_>,
     limit: usize,
     content: HistoryContent,
-) -> Result<(Vec<HistoryEntry>, Option<i64>)> {
+) -> Result<(Vec<HistoryEntry>, Option<i64>, bool)> {
     let Window {
         mut start,
         end,
         blob_root,
         mut started_ms,
         before_ms,
+        work,
     } = window;
     file.seek(SeekFrom::Start(start))?;
     let mut reader = BufReader::new(file.take(end - start));
@@ -260,11 +355,14 @@ fn scan_history(
     // A turn was seen to end, and when the newest record was written.
     let mut any_ended = false;
     let mut newest_ms = 0;
+    let process_ms = started_ms;
+    let mut all = start == 0;
+    let mut work = work.map(Work::new);
     // Its process ended, and nothing came since: it stopped its work itself.
     let mut exited = false;
     // Tool calls made since the last prompt shown, and their jobs: a follow-up of one continues
     // its turn.
-    let mut calls_since_prompt = std::collections::HashSet::new();
+    let mut calls_since_prompt = HashSet::new();
     let mut line = Vec::new();
     let mut offset = start;
     loop {
@@ -288,6 +386,7 @@ fn scan_history(
             break;
         }
         newest_ms = newest_ms.max(ts_ms);
+        all |= ts_ms > 0 && process_ms.is_some_and(|started| ts_ms < started);
         let key = hash_bytes(&line);
         // The first record of the agent's process, or the last of one before it.
         let starts = started_ms.take_if(|started| ts_ms >= *started).is_some();
@@ -297,6 +396,10 @@ fn scan_history(
             goes_on = false;
             calls_since_prompt.clear();
             exited = exits;
+            work.iter_mut().for_each(Work::left);
+        }
+        if let Some(work) = &mut work {
+            work.read(provider, &value, &line);
         }
         let works = works_on(provider, &value);
         let mut input = content
@@ -347,7 +450,7 @@ fn scan_history(
             }
         }
         // Prompts delivered mid-turn, inside a tool result, as typed ones are.
-        for (index, text) in provider.steered_prompts(&value).into_iter().enumerate() {
+        for (index, (text, _)) in provider.steered_prompts(&value).into_iter().enumerate() {
             shown.push(HistoryEntry {
                 owner: true,
                 text,
@@ -480,6 +583,7 @@ fn scan_history(
         if ends || closes || provider.is_final_record(&value) {
             stage = Stage::Over;
             any_ended = true;
+            work.iter_mut().for_each(Work::turn_ended);
         } else if works {
             stage = Stage::Working;
         } else if prompted && !is_command {
@@ -504,7 +608,12 @@ fn scan_history(
     let excess = entries.len().saturating_sub(limit);
     entries.drain(..excess);
     let over = any_ended && stage == Stage::Over && !goes_on && !woken_goes_on;
-    Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0)))
+    if started_ms.is_some() {
+        // Its process has recorded nothing yet.
+        work.iter_mut().for_each(Work::left);
+    }
+    let over = over && work.is_none_or(|work| work.over());
+    Ok((entries, over.then_some(newest_ms).filter(|at| *at > 0), all))
 }
 
 /// Whether a record is the agent's own work, not the stopping or failing of it.
@@ -569,7 +678,8 @@ pub(super) fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
         _ => return None,
     };
     let text = text.trim();
-    (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
+    let context = text.starts_with('<') && !provider.is_given(value);
+    (!text.is_empty() && !context).then(|| text.to_owned())
 }
 
 fn truncate_history(text: &mut String) {

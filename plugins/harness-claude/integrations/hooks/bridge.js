@@ -4,6 +4,7 @@ import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 import { localCommand, answerCommand, refusal } from './answers.js';
+import { Rows, joinedParts, steering } from './rows.js';
 
 const MAX_HELD = 16;
 // A command still running this long with no dialog (/compact compacting) is
@@ -61,7 +62,25 @@ const MAX_ARGUMENT_NAME = 64;
 // out as well: how long a command may take, and a flag that is off.
 const unsaid = (tool, name, value) => (tool === 'Bash' && name === 'timeout') ||
   ((tool === 'Bash' || tool === 'Edit') && value === false);
-const steering = text => `The user sent a new message while you were working:\n${text}`;
+// How long the owner's message may stand in Claude's prompt before the draft
+// it took the place of is put back: past any terminal's time for a key.
+const TYPING_MS = 30000;
+// How long after the owner's last edit of the box it is still theirs alone.
+const EDITING_MS = 5000;
+// What a pasted image or text leaves in a draft.
+const ATTACHED = /\[[^\]\n]+ #\d+[^\]\n]*\]/;
+// Text as told apart in the prompt, which drops what a terminal draws as nothing.
+const drawn = text => (typeof text === 'string' ? text : '').normalize('NFC')
+  .replace(/\s+/g, ' ').replace(/[\p{C}\p{Variation_Selector}]/gu, '').trim();
+// What a box that holds the message put there holds beside it, which goes in
+// front of it: the cursor stands there. Null when it no longer holds it.
+const beside = (text, { drawn: message, placed }) => {
+  if (drawn(text) === message) return '';
+  const at = text.endsWith(placed) ? text.length - placed.length : text.indexOf(placed);
+  return at < 0 ? null : text.slice(0, at) + text.slice(at + placed.length);
+};
+// Rows told that the next helper hears again.
+const MAX_ROWS = 16;
 const MAX_COMMANDS = 512;
 const MAX_COMMAND_BYTES = 200000;
 const COMMAND_SOURCES = new Set(['builtin', 'plugin', 'user', 'mcp']);
@@ -542,6 +561,7 @@ export class NativeBridge {
     this.taking = null;
     /** Held prompts sent to Claude and not in yet: it may raise no hook of the Mod's for them. */
     this.sending = new Set();
+    this.rows = new Rows();
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
@@ -656,8 +676,18 @@ export class NativeBridge {
     this.respondedAt = null;
     // The person pressed Escape in the terminal over a turn or a command: Claude
     // refuses prompts and commands from Mods, Vendetta's too, until they send
-    // input there. Told as why it refused one, never worked around.
+    // input there. Told as why it refused one; only the owner's own message
+    // goes on from there (type). Kept in the session across a reload.
     this.stopped = false;
+    this.stopSaved = false;
+    this.stopRestored = false;
+    // The owner's message standing in Claude's prompt for the worker to press
+    // Enter over, and the draft it took the place of, still to be put back.
+    this.typing = null;
+    this.draft = null;
+    // The owner's edits of the box, counted, and when the last was.
+    this.edits = 0;
+    this.editedAt = null;
     // The turn Vendetta interrupts keeps its held prompts out of the refused
     // tools' results: they run as the next turn, right after it ends.
     this.keepHeld = null;
@@ -1148,6 +1178,37 @@ export class NativeBridge {
     return Promise.all(ids.map(id => this.post(api, socket, 'delivery', { v: 1, session_id: this.session, id, state })
       .catch(() => {}))).then(() => {});
   }
+  // Claude stored these messages as this row, each its `part`. Kept for the next
+  // helper too: one a reload replaces may not have been asked yet.
+  tellRow(api, row, prompts) {
+    if (!this.session || typeof row !== 'string' || !prompts.length) return;
+    const told = { session: this.session, row, prompts };
+    void this.postRow(api, this.socket, told);
+    void this.keepRow(api, told);
+  }
+  async postRow(api, socket, { session, row, prompts }) {
+    try { if (socket) await this.post(api, socket, 'row', { v: 1, session_id: session, row, prompts }); } catch { /* The next helper hears it. */ }
+  }
+  async keepRow(api, told) {
+    try {
+      for (let tries = 0; tries < 5; tries++) {
+        const { value = [], version } = await api.rows.get();
+        if ((await api.rows.set([...value, told].slice(-MAX_ROWS), version)).isSet) return;
+      }
+    } catch { /* Told once. */ }
+  }
+  // The helper takes one it has already for the same.
+  async tellRows(api) {
+    const { socket, session } = this;
+    try {
+      const { value = [] } = await api.rows.get();
+      for (const told of value.filter(told => told.session === session)) await this.postRow(api, socket, told);
+    } catch { /* None is kept. */ }
+  }
+  rowStored(api, e, row) {
+    const ids = this.rows.stored(e);
+    if (ids) this.tellRow(api, row, ids.map((id, part) => ({ id, part })));
+  }
   start(api) {
     if (this.enabled) return;
     this.enabled = true;
@@ -1186,6 +1247,7 @@ export class NativeBridge {
       this.tools.size === 0 && this.asks.size === 0 && this.calls.size === 0 &&
       this.working.size === 0 && this.ending.size === 0 && this.child !== null &&
       this.loopSaved !== null && this.loopSaved === this.loopKey('idle', null) &&
+      this.draft === null && this.stopSaved === this.stopped &&
       !this.commandsStale && this.commandsFor === `${this.socket}\n${this.session}`;
   }
   async heartbeat(api) {
@@ -1217,6 +1279,8 @@ export class NativeBridge {
       }
       if (!this.child && this.session && !this.suspended) this.spawn(api);
       await this.restoreLoop(api);
+      await this.restoreStop(api);
+      await this.restoreDraft(api);
       await this.askState(api);
       await this.watchDialog(api);
       // With no poll held, this is what tells the helper the Mod is there.
@@ -1270,6 +1334,32 @@ export class NativeBridge {
         this.openDialog(api, `covered:${id}`, { ...shown, options: [] }, id);
       }
     } catch { /* Unknown stays unknown until the prompt is drawn. */ }
+  }
+  // Escape's stop outlives a reload of the Mod, as Claude's own does: kept for
+  // this session in this process. Never lifted by a write that failed.
+  async rememberStop(api) {
+    if (this.stopSaved === this.stopped || !this.session || !this.root) return;
+    const stopped = this.stopSaved = this.stopped;
+    try {
+      const { version } = await api.stop.get();
+      const value = stopped ? { session: this.session, root: this.root } : { session: '', root: '' };
+      if (!(await api.stop.set(value, version)).isSet) throw new Error('Raced');
+    } catch { this.stopSaved = null; }
+  }
+  // Once, unless something was sent or typed since this instance started.
+  async restoreStop(api) {
+    if (!this.stopRestored && this.session && this.root) {
+      this.stopRestored = true;
+      const activity = this.activity;
+      try {
+        const { value } = await api.stop.get();
+        if (value?.session === this.session && value.root === this.root) {
+          this.stopSaved = true;
+          if (activity === 0 && this.activity === 0) this.stopped = true;
+        }
+      } catch { /* Unknown is told as any refusal. */ }
+    }
+    await this.rememberStop(api);
   }
   // Nothing this instance saw says what the main loop does: a Mod reloaded
   // with nothing kept, or an error since.
@@ -1337,6 +1427,7 @@ export class NativeBridge {
           this.root = `${hello.identity.pid}:${hello.identity.process_start}`;
           if (hello.named === true) this.named = bootstrapSession;
           await this.publish(api);
+          void this.tellRows(api);
           void this.poll(api);
         }
       } catch { /* Integration failures never break native input. */ }
@@ -1377,6 +1468,8 @@ export class NativeBridge {
     if (this.pending || command.session_id !== this.session || this.suspended || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
     if (command.op === 'interrupt') return this.interrupt(api, command, socket);
     if (command.op === 'approve') return this.approve(api, command, socket);
+    if (command.op === 'type') return this.type(api, command, socket);
+    if (command.op === 'alone') return this.alone(api, command, socket);
     if (command.op === 'withdraw') return this.withdraw(api, command, socket);
     if (command.op === 'answer') {
       const wire = this.question();
@@ -1467,9 +1560,11 @@ export class NativeBridge {
     void this.publish(api);
     let status = 'uncertain';
     let submitted = null;
+    const given = this.rows.give([command], command.text);
     try {
       this.approved.leftOver();
       const result = await api.prompt.submit({ text: command.text, asUser: true });
+      if (typeof result?.drop === 'string') this.rows.forget(given);
       status = typeof result?.drop === 'string' ? 'rejected' : typeof result?.text === 'string' ? 'accepted' : 'uncertain';
       // Past the helper's deadline its settlement is lost and Claude's own queue
       // held it, accepted as waiting: its fate follows.
@@ -1477,11 +1572,171 @@ export class NativeBridge {
       if (status === 'accepted') this.stopped = false;
       if (status === 'rejected' && before.epoch === this.epoch && before.activity === this.activity &&
           this.activePrompts === 0 && this.tools.size === 0 && !this.suspended) this.state = before.state;
-    } catch { this.state = 'unknown'; }
+    } catch { this.rows.forget(given); this.state = 'unknown'; }
     if (this.pending === command) this.pending = null;
     if (status === 'rejected' && this.stopped) status = 'stopped';
     await this.settle(api, command, status, socket, status === 'accepted' ? 'read' : undefined);
     if (submitted) await this.delivered(api, [command.id], submitted);
+  }
+  // After Escape, Claude goes on only for what is entered at its prompt: the
+  // owner's own message is put there, for the worker to press Enter over in the
+  // terminal. Accepted once it stands in the box alone; its fate follows from
+  // Claude's own word that it came from the prompt. What was in the box goes
+  // back once it is empty again. Never for anyone but the owner: the worker's
+  // to know (`send_message`).
+  async type(api, command, socket) {
+    const text = typeof command.text === 'string' ? command.text.trim() : '';
+    const slash = slashCommand(text);
+    const may = () => command.session_id === this.session && !this.suspended && socket === this.socket &&
+      this.stopped && !this.typing && !this.draft && this.canSubmit() && this.shownState() === 'idle' &&
+      !this.holds() && !this.command && !this.flushing && !this.taking && !this.naming;
+    if (!text || new TextEncoder().encode(text).length > 65536 || !may() ||
+        (slash && (slash.name === 'clear' || slash.name === 'new' || localCommand(slash.name, slash.args))))
+      return this.settle(api, command, 'rejected', socket);
+    // Typed, these run a shell line or leave the session; a model switch asks there.
+    if (/^[!&]/.test(text) || slash?.name === 'model') return this.settle(api, command, 'stopped', socket);
+    this.pending = command;
+    let status = 'stopped';
+    let placing = false;
+    try {
+      const { edits } = this;
+      const editing = await this.editing(api);
+      const { text: draft, cursor } = await api.prompt.read();
+      if (this.pending === command) this.pending = null;
+      if (editing || edits !== this.edits) status = 'busy';
+      // One with an attachment in it would come back without it.
+      else if (may() && !ATTACHED.test(draft)) {
+        this.pending = command;
+        const typing = this.typing = { id: command.id, slash, drawn: drawn(text), placed: text, at: 0, box: text, draft: { text: draft, cursor }, timer: null };
+        // Whatever becomes of the worker, no message of ours is left there.
+        typing.timer = api.clock.after(TYPING_MS, () => void this.untype(api, typing, true)
+          .then(back => back && this.delivered(api, [typing.id], 'dropped')).catch(() => {}));
+        // From its start, a long one shows Claude's `❯`, which the worker looks for, and no
+        // list under the prompt opens for Enter to pick from.
+        placing = true;
+        const box = await api.prompt.fill({ text, mode: 'replace', ...(slash ? {} : { cursor: 0 }) });
+        if (box?.isFilled) {
+          if (typing.box === typing.placed) typing.box = box.text;
+          typing.placed = box.text;
+        }
+        if (box?.refusal === 'dialog') {
+          this.forgetTyping(typing);
+          status = 'terminal';
+        // Entered already, its fate follows; not whole there, it is taken back out.
+        } else if (this.typing !== typing || (box?.isFilled && drawn(box.text) === typing.drawn) ||
+          !await this.untype(api, typing, true)) status = 'accepted';
+      }
+    // The timer takes back what may stand there.
+    } catch { if (placing) status = 'uncertain'; }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket, status === 'accepted' ? 'waiting' : undefined);
+  }
+  // The owner edited the box: `e` as Claude tells it, `text` what it holds since.
+  // With the message in it, where that stands follows from the edit, until one
+  // reaches into it or the box changed some other way.
+  async edited(api, e, text) {
+    this.edits++;
+    const { typing } = this;
+    if (typing && typing.at !== null) {
+      if (e.text !== typing.box || (e.end > typing.at && e.start < typing.at + typing.placed.length)) typing.at = null;
+      else {
+        if (e.end <= typing.at) typing.at += e.inputText.length - (e.end - e.start);
+        typing.box = text;
+        if (!text.startsWith(typing.placed, typing.at)) typing.at = null;
+      }
+    }
+    try { this.editedAt = await api.clock.now(); } catch { /* The count tells of it. */ }
+  }
+  async editing(api) {
+    if (this.editedAt === null) return false;
+    try { return Math.abs(await api.clock.now() - this.editedAt) < EDITING_MS; } catch { return false; }
+  }
+  forgetTyping(typing) {
+    typing.timer?.cancel();
+    if (this.typing === typing) this.typing = null;
+  }
+  // Just before Enter: whether the box holds the message and nothing the owner
+  // typed since. Once the box no longer holds it, sent by them or cleared, it
+  // is forgotten: their next prompt is not it.
+  async alone(api, command, socket) {
+    this.pending = command;
+    const { typing } = this;
+    let status = 'rejected';
+    try {
+      const box = await api.prompt.read();
+      if (typing && typing.id === command.prompt && this.typing === typing) {
+        const rest = beside(box.text, typing);
+        if (rest === '') { typing.due = true; status = 'accepted'; }
+        else if (rest === null) {
+          this.forgetTyping(typing);
+          await this.typedOver(api, typing, null);
+        }
+      }
+    } catch { status = 'uncertain'; }
+    if (this.pending === command) this.pending = null;
+    await this.settle(api, command, status, socket);
+  }
+  // The owner's message entered at the prompt, with whatever they typed around
+  // it, as their edits show or once Enter was due: Claude has it now.
+  takeTyped(e) {
+    const { typing } = this;
+    if (!typing || e.origin?.kind !== 'composer') return null;
+    // A command is told by its name, which an alias is not.
+    if (typeof e.command === 'string' ? !typing.slash
+      : drawn(e.text) !== typing.drawn && !(typing.at !== null && drawn(e.text) === drawn(typing.box)) &&
+        !(typing.due && drawn(e.text).includes(typing.drawn))) return null;
+    this.forgetTyping(typing);
+    typing.entered = typeof e.command === 'string' ? typing.drawn : drawn(e.text);
+    if (typeof e.command !== 'string') typing.given = this.rows.give([typing], e.text, 'composer');
+    return typing;
+  }
+  async typedOver(api, typing, state) {
+    // Refused, or not known to be in: the same words typed again are no message of ours.
+    if (state !== 'read' && typing.given) this.rows.forget(typing.given);
+    // Escape puts back the prompt it stopped: sent again, it is no draft.
+    this.draft = typing.draft.text && drawn(typing.draft.text) !== typing.drawn ? { ...typing.draft, over: typing.entered ?? typing.drawn } : null;
+    if (state) void this.delivered(api, [typing.id], state);
+    await this.restoreDraft(api);
+  }
+  // Takes the message out of the box again, the draft back in its place, with
+  // what the owner typed there meanwhile where they were in it. True only once
+  // it is out: gone from the box, Claude may have it. `over` gives up on it all
+  // the same.
+  async untype(api, typing, over = false) {
+    const box = await api.prompt.read();
+    if (this.typing !== typing) return false;
+    const { draft } = typing;
+    const rest = beside(box.text, typing);
+    // An attachment pasted beside it would come back without itself.
+    if (rest !== null && !ATTACHED.test(rest)) {
+      const at = Math.min(draft.cursor ?? draft.text.length, draft.text.length);
+      const put = await api.prompt.fill({ text: draft.text.slice(0, at) + rest + draft.text.slice(at), mode: 'replace',
+        cursor: at + Math.min(box.cursor, rest.length) });
+      // Entered in between, its fate is told by `takeTyped`.
+      if (this.typing !== typing) return false;
+      if (put?.isFilled) { this.forgetTyping(typing); return true; }
+    }
+    if (over) {
+      this.forgetTyping(typing);
+      await this.typedOver(api, typing, null);
+    }
+    return false;
+  }
+  // The draft goes back once the message has left the box, after whatever was
+  // typed there since; each heartbeat tries again.
+  async restoreDraft(api) {
+    const { draft } = this;
+    if (!draft) return;
+    try {
+      const box = await api.prompt.read();
+      if (this.draft !== draft || drawn(box.text) === draft.over) return;
+      this.draft = null;
+      // Put back already, as the message was entered.
+      if (box.text === draft.text) return;
+      const put = await api.prompt.fill(box.text ? { text: `\n${draft.text}`, mode: 'append', cursor: box.cursor }
+        : { text: draft.text, mode: 'replace', cursor: draft.cursor });
+      if (put?.refusal === 'dialog') this.draft = draft;
+    } catch { /* Tried again while it is kept. */ }
   }
   // The owner's interrupt, as local Escape, of the main loop's running turn;
   // never while a question or permission dialog is open. Aborting the turn
@@ -1833,7 +2088,9 @@ export class NativeBridge {
     this.pending = command;
     let status = 'rejected';
     let taken = [];
-    if (/^[a-f0-9]{32}$/.test(command.prompt ?? '')) {
+    if (this.typing && this.typing.id === command.prompt) {
+      try { status = await this.untype(api, this.typing) ? 'accepted' : 'rejected'; } catch { status = 'uncertain'; }
+    } else if (/^[a-f0-9]{32}$/.test(command.prompt ?? '')) {
       try {
         taken = await this.takeHeld(api, prompt => prompt.id === command.prompt);
         status = taken.length ? 'accepted' : 'rejected';
@@ -1870,6 +2127,7 @@ export class NativeBridge {
     if (!held.length) return next(e);
     const result = await next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(({ text }) => ({ type: 'text', text: steering(text) }))] } });
     void this.delivered(api, held.map(({ id }) => id), 'read');
+    this.tellRow(api, result?.uuid, joinedParts(e.message.content, held));
     return result;
   }
   // Prompts still held when no tool result came (the turn ended, or the mod
@@ -1910,10 +2168,13 @@ export class NativeBridge {
     this.approved.leftOver();
     const sending = this.sending;
     sending.add(prompts);
-    void api.prompt.submit({ text: prompts.map(({ text }) => text).join('\n\n'), asUser: true }).then(
+    const text = prompts.map(prompt => prompt.text).join('\n\n');
+    const given = this.rows.give(prompts, text);
+    void api.prompt.submit({ text, asUser: true }).then(
       result => typeof result?.text === 'string' ? 'read' : typeof result?.drop === 'string' ? 'dropped' : null, () => null)
       .then(async state => {
         sending.delete(prompts);
+        if (state !== 'read') this.rows.forget(given);
         // What came meanwhile: its turn takes it, or it goes now that none comes.
         if (!flushing) await this.flushHeld(api);
         if (flushing && this.flushing === flushing) {

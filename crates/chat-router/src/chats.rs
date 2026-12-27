@@ -41,6 +41,8 @@ pub(super) struct Chats {
     /// Exited conversations no listing names: why each can't continue
     /// (`None`: it can, or that is not known), and when to read it again.
     pub(super) ended: HashMap<String, (Option<&'static str>, Instant)>,
+    /// Those a pass had no room to read yet ([`MAX_ENDED_READ`]).
+    pub(super) unread: HashSet<String>,
 }
 
 /// What a listing says of a conversation's chat.
@@ -453,6 +455,12 @@ impl Router {
                 self.chats.ended.insert(key.clone(), (why, now + after));
             }
         }
+        let ended = &self.chats.ended;
+        let unread = unlisted
+            .into_keys()
+            .filter(|key| !ended.contains_key(key))
+            .collect();
+        self.chats.unread = unread;
         self.chats
             .ended
             .iter()
@@ -612,12 +620,8 @@ impl Router {
                 return here;
             }
         }
-        if let Some(link) = self
-            .web_url
-            .as_deref()
-            .and_then(|url| reference::web_link(url, wanted))
-        {
-            return Some(link);
+        if let Some(web) = &self.web {
+            return Some(web.conversation(wanted));
         }
         destination.and_then(|destination| self.transport.status_link(destination, None))
     }

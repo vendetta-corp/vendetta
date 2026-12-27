@@ -17088,7 +17088,8 @@ public struct KitTopic {
      */
     public var staleBuild: String?
     /**
-     * "failed" while its history could not be read, "retrying" until it is read.
+     * "failed" while its history could not be read, "retrying" until it is read, "missing"
+     * when it is found nowhere, "unconnected" when the chat has no agent.
      */
     public var history: String?
     /**
@@ -17148,7 +17149,8 @@ public struct KitTopic {
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
          */staleBuild: String?, 
         /**
-         * "failed" while its history could not be read, "retrying" until it is read.
+         * "failed" while its history could not be read, "retrying" until it is read, "missing"
+         * when it is found nowhere, "unconnected" when the chat has no agent.
          */history: String?, 
         /**
          * Why its exited conversation can't continue.

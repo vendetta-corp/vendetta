@@ -285,6 +285,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if let Some(profile) = &args.session_profile {
         vendetta_agents::agents::session_profiles::validate(profile)?;
     }
+    if let Some(chat) = &args.chat {
+        vendetta_agents::agents::session_profiles::check_chat(chat)?;
+    }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
     // An agent another starts joins its team, muted: the caller becomes a
@@ -465,13 +468,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             "Terminal placement takes its project from cwd; omit project"
         );
         let launch_token = vendetta_agents::agents::logins::with(logins, || {
-            vendetta_agents::agents::terminal::launch(
-                provider,
-                &args.cwd,
-                args.session_profile.as_ref(),
-                &choice,
-                &named,
-            )
+            vendetta_agents::agents::session_profiles::for_chat(args.chat.take(), || {
+                vendetta_agents::agents::terminal::launch(
+                    provider,
+                    &args.cwd,
+                    args.session_profile.as_ref(),
+                    &choice,
+                    &named,
+                )
+            })
         })?;
         return Ok(serde_json::to_value(Created::Launched(Box::new(
             Launched::Terminal(InTerminal {
@@ -521,11 +526,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let joining = manager
         .as_deref()
         .map(|manager| vendetta_agents::agents::joining::begin(manager, true));
-    let receipt = vendetta_agents::agents::logins::with(logins, || match &args.session_profile {
-        Some(profile) => {
-            terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
-        }
-        None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+    let chat = args.chat.take();
+    let receipt = vendetta_agents::agents::logins::with(logins, || {
+        vendetta_agents::agents::session_profiles::for_chat(chat, || match &args.session_profile {
+            Some(profile) => {
+                terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
+            }
+            None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+        })
     })?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {

@@ -1076,7 +1076,7 @@
             },
             "web_address": {
               "default": null,
-              "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused.",
+              "description": "The `https://` address of the web app when it is served apart from this\nendpoint. Its page may use this endpoint, beside the endpoint's own page and\nits coordinator's; browsers' pages from anywhere else are refused. Links to\nchats, pages, and changes, and those that pair a browser, open there.",
               "type": "string",
               "x-shared": "yes"
             },
@@ -3733,6 +3733,14 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "web": {
+              "default": null,
+              "description": "The Service name of this host's `vendetta-web`, the web app at an address of its\nown (port 8742), served only while this is set; empty serves it by port only.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "type": "object",

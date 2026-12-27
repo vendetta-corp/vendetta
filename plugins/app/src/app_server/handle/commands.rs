@@ -218,7 +218,24 @@ pub(super) fn command_request(
         return Ok(Some(agents_answer(request, &action, json!(deleted))));
     }
     if kind == "agents" && action == "delete" {
-        let conversation = chat_or_key(shared, args, "delete")?;
+        let conversation = match chat_or_key(shared, args, "delete") {
+            Ok(conversation) => conversation,
+            Err(error) => {
+                // One that is over has no computer to ask: the router deletes it.
+                let topic = args["topic"].as_str();
+                let topic = topic.filter(|topic| unnamed_chat(shared, topic));
+                if let Some(topic) = topic
+                    && shared.hub.delete_over(connection, topic)?
+                {
+                    return Ok(Some(agents_answer(
+                        request,
+                        &action,
+                        json!({"topic": topic}),
+                    )));
+                }
+                return Err(error);
+            }
+        };
         spawn_request_as(
             shared,
             connection,

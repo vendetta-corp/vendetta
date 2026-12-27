@@ -38,6 +38,9 @@ fn agents(worker: &Worker) -> Vec<Value> {
         .collect()
 }
 
+/// The id of the chat an app started an agent for.
+const CHAT: &str = "0b4f6a1e-3c1d-4d53-9a58-0d5f2c7e9b11";
+
 #[test]
 fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
     timers(&[
@@ -122,7 +125,7 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
     assert!(into.join(".git").is_dir());
     let launched = a.owner(
         "create_agent",
-        json!({"provider": "fixture", "project_id": ID, "place": "mac"}),
+        json!({"provider": "fixture", "project_id": ID, "place": "mac", "chat": CHAT}),
     );
     assert!(!launched["pane"].is_null(), "{launched}");
     assert!(
@@ -139,6 +142,24 @@ fn every_worker_is_a_place_that_clones_first_and_one_gone_is_refused() {
                 .iter()
                 .any(|agent| agent["cwd"] == into.to_str().unwrap())
                 .then_some(())
+        },
+    );
+    // It carries the id of the chat it was started for, whoever lists it.
+    wait(
+        || {
+            format!(
+                "A lists the chat's id: {}",
+                a.call("list_agents", json!({}))
+            )
+        },
+        || {
+            let listed = a.call("list_agents", json!({}));
+            let mut carry = listed["agents"]
+                .as_array()?
+                .iter()
+                .filter(|agent| agent["chat"] == CHAT);
+            let named = carry.next()?["process_key"] == launched["process_key"];
+            (named && carry.next().is_none()).then_some(())
         },
     );
     wait(

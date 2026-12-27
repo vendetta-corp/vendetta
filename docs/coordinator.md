@@ -143,9 +143,13 @@ A worker that lacks the plugin [installs it](#installing-plugins-on-every-worker
 confirm, and so does each one that joins later. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
 
-An app connects to the host it was paired with. Paired with the coordinator, it shows
+An app connects to the host it was paired with; the [chooser](chooser.md#chats) to this
+computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+returns once it answers; in the iPhone app you can
+[choose the computer](apps.md#which-computer-the-iphone-app-is-on) instead, and the web app
+[at an address of its own](apps.md#at-an-address-of-its-own) stays where you put it.
+Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -565,7 +569,10 @@ Agents keep running on their workers. An app paired through the coordinator conn
 one of its workers directly once the coordinator has been silent for 10 seconds, with
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers.
+moves back once it answers. The iPhone app stays where it is once you
+[chose a computer](apps.md#which-computer-the-iphone-app-is-on) in it. The web app
+[at an address of its own](apps.md#at-an-address-of-its-own) says the coordinator can't be reached, and
+you choose a worker.
 
 Everything else keeps working on each worker:
 
@@ -683,8 +690,10 @@ with Claude, with their pictures, readable by the coordinator's user alone. Clau
 copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
 versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
 its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
-delete the chat, also when its computer is off: the computer deletes its own once it is back, and an
-alert tells you if it kept the agent, as when you used it there since. Claude's own files are never touched. You are alerted once when a
+delete the chat, also when its computer is off. That computer deletes its own once it is back, if the
+chat is proved unused since; otherwise it stays, and an alert tells you: delete it again to remove
+it. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a usage
+limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.

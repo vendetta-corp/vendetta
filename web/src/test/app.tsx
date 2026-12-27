@@ -32,13 +32,18 @@ export interface OpenOptions {
   before?: () => Promise<unknown>;
   /** How long a request's answers hold still (`KIT.answerGuardMs`), in ms: they take a press at once unless given. */
   answersHold?: number;
+  /** The page has an address of its own (`vendetta-web`), paired with the servers `prefs` names. */
+  apart?: boolean;
 }
+
+/** Whether the open page has an address of its own, which a reload keeps. */
+let apart = false;
 
 /**
  * Opens the app at `route` on fresh fixtures, as `options` say, and waits for the link and the
  * open chat's first page.
  */
-export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1600, height = 1000, before, answersHold = 0 }: OpenOptions = {}) {
+export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1600, height = 1000, before, answersHold = 0, apart: own = false }: OpenOptions = {}) {
   // The last test's page goes, link and all, and with it what the browser kept.
   cleanup();
   (last as { session?: { stop(): void } } | undefined)?.session?.stop();
@@ -49,6 +54,8 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
   await before?.();
   (globalThis as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
   localStorage.clear();
+  sessionStorage.clear();
+  apart = own;
   localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `${MOCK.replace(/^http/, "ws")}/v1`, token: "mock-token" }));
   // The tests of the project tree start there; By state, the default, is a pref away (`listBy`).
   localStorage.setItem("vendetta.listBy", JSON.stringify("project"));
@@ -58,11 +65,11 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
   return load(answersHold);
 }
 
-/** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). */
-export async function reloadApp() {
+/** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). Without `link`, on a server that does not answer. */
+export async function reloadApp({ link = true } = {}) {
   cleanup();
   (last as { session?: { stop(): void } } | undefined)?.session?.stop();
-  return load();
+  return load(0, link);
 }
 
 /** The listeners the open page's modules put on the window and document as they loaded. */
@@ -84,9 +91,11 @@ async function recordingListeners<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-async function load(answersHold = 0) {
+async function load(answersHold = 0, link = true) {
   // A fresh document root, as a page load has: what the last page set on <html> goes.
   for (const attribute of [...document.documentElement.attributes]) document.documentElement.removeAttribute(attribute.name);
+  if (apart) document.documentElement.dataset.apart = "";
+  document.body.inert = false;
   document.title = "";
   // A fresh store, as a page load makes: the store is the module's. The last page's store goes
   // with its page: its listeners on the window and document (a route change, visibility) too.
@@ -100,7 +109,7 @@ async function load(answersHold = 0) {
   const user = userEvent.setup({ delay: null });
   last = model.store;
   const view = render(<App />);
-  await online();
+  if (link) await online();
   await waitFor(() => expectNone(".chat__scroll[data-growing]"));
   return { ...view, user, store: model.store };
 }

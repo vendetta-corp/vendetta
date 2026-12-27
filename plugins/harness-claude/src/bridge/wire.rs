@@ -476,6 +476,8 @@ pub(super) enum Settlement {
     /// Unsent: Escape in the terminal stopped the session, and Claude takes
     /// nothing from the Mod until someone types there.
     Stopped,
+    /// Unsent: the owner types in Claude's prompt just now.
+    Busy,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,
     /// A Send now interrupt left unsent: the prompts it was for already
@@ -509,6 +511,23 @@ pub(super) struct Fate {
     pub(super) id: String,
     pub(super) state: Delivery,
 }
+/// The row Claude stored messages as, each its `part` of it (`rows.js`).
+#[derive(Deserialize)]
+pub(super) struct Stored {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) row: String,
+    pub(super) prompts: Vec<StoredPrompt>,
+}
+#[derive(Deserialize)]
+pub(super) struct StoredPrompt {
+    pub(super) id: String,
+    pub(super) part: u32,
+}
+/// Whether `id` is a command's, as the helper or the worker makes one.
+pub(super) fn command_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 #[derive(Deserialize)]
 pub(super) struct External {
     pub(super) v: u8,
@@ -529,6 +548,9 @@ pub(super) enum Operation {
         require_idle: bool,
         #[serde(default)]
         naming: Option<Naming>,
+        /// The command's id, when the worker names it itself.
+        #[serde(default)]
+        request: Option<String>,
     },
     Answer {
         question_id: String,
@@ -551,6 +573,17 @@ pub(super) enum Operation {
     Withdraw {
         prompt: String,
     },
+    /// The owner's own message after Escape, put in Claude's prompt for the
+    /// worker to enter there.
+    Type {
+        text: String,
+        #[serde(default)]
+        request: Option<String>,
+    },
+    /// Whether that message, by its command id, stands in the prompt alone.
+    Alone {
+        prompt: String,
+    },
     /// The Mod's posts are refused until Claude loads its organization policy:
     /// told by a process the Mod starts (`bridge-note`), which is not refused.
     PolicyWait,
@@ -563,7 +596,7 @@ pub(super) struct Pending {
     pub(super) deadline: Instant,
     pub(super) dispatched: bool,
     pub(super) queued: Option<Queued>,
-    /// A text submission, whose acceptance names its fate by this command's id.
+    /// A text submission or a typed message, whose acceptance names its fate by this command's id.
     pub(super) submit: bool,
     /// The approval this answers, gone once it is accepted.
     pub(super) approval: Option<String>,

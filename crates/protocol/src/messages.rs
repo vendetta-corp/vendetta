@@ -290,7 +290,7 @@ impl InputBlockReason {
                 "This command opens a panel in the agent's terminal; run it there."
             }
             Self::Stopped => {
-                "A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent takes messages from Vendetta again once something is typed there."
+                "A turn or command was stopped with Escape in this agent's terminal, so this was not sent. The agent waits for its owner: a message typed there continues it."
             }
             Self::ConversationUnknown => {
                 "Its terminal may show another conversation than this one; look at the terminal, or try again in a moment."
@@ -325,6 +325,17 @@ impl InputBlockReason {
             self,
             Self::TerminalPrompt | Self::TerminalDraft | Self::TerminalUnknown
         )
+    }
+
+    /// Whether the message, nothing of it typed, may go at a later try: the
+    /// state is not known this moment, the harness's bridge settles, someone
+    /// types there just now, or something is in front of the message box.
+    pub fn may_pass(self) -> bool {
+        self.holds_terminal()
+            || matches!(
+                self,
+                Self::Busy | Self::NativeInspection | Self::UnknownState | Self::Approval
+            )
     }
 
     /// The reason a receipt's code names; `None` for a code that is none of them.

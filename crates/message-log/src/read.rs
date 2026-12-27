@@ -62,6 +62,52 @@ impl Log {
         })
     }
 
+    /// The rows of a conversation of `harness` from after `at_ms`.
+    pub fn rows_after(&self, harness: &str, conversation: &str, at_ms: i64) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.at_ms > ?3
+                 ORDER BY row.key",
+            (harness, conversation, at_ms),
+        )
+    }
+
+    /// How many rows of `chat` should have words and have none: messages and answers with neither
+    /// text nor files, and notices of the kinds `notices` (`what` in their data).
+    pub fn wordless(&self, chat: &str, notices: &[&str]) -> Result<i64> {
+        let no = chat_no(&self.db, chat)?;
+        let notices = notices.join(" ");
+        let mut count = self.db.prepare_cached(
+            "SELECT count(*) FROM row WHERE chat = ?1 AND NOT erased AND text = '' AND CASE kind
+                 WHEN 'notice' THEN
+                     instr(' ' || ?2 || ' ', ' ' || json_extract(data, '$.what') || ' ') > 0
+                 WHEN 'message' THEN NOT EXISTS
+                     (SELECT 1 FROM row_file WHERE chat = row.chat AND key = row.key)
+                 ELSE kind = 'answer' END",
+        )?;
+        Ok(count.query_row((no, notices), |row| row.get(0))?)
+    }
+
+    /// The session files read into the chats of a conversation of `harness`, and how far.
+    pub fn session_files(
+        &self,
+        harness: &str,
+        conversation: &str,
+    ) -> Result<Vec<(String, ReadTo)>> {
+        let mut files = self.db.prepare_cached(
+            "SELECT path, read_to, mark FROM session_file JOIN chat ON chat.no = chat
+             WHERE harness = ?1 AND conversation = ?2",
+        )?;
+        let files = files.query_map([harness, conversation], |row| {
+            let to = ReadTo {
+                offset: row.get(1)?,
+                mark: row.get(2)?,
+            };
+            Ok((row.get(0)?, to))
+        })?;
+        Ok(files.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The row the harness knows as `source`.
     pub fn find(&self, chat: &str, source: &Source) -> Result<Option<Row>> {
         let no = chat_no(&self.db, chat)?;
