@@ -36,7 +36,8 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Millis>,
     /// The chat in the log that `sources` and `call` are of, its `LogChat::id`: a chat can get
-    /// another, and what was said before that is not in it.
+    /// another, and what was said before that is not in it. It comes with the first of them, in a
+    /// whole `edit` where they come later than the message: a `progress` event never changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_chat: Option<String>,
     /// The code changes a running turn's tool calls make, live and in

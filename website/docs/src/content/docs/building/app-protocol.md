@@ -1528,7 +1528,8 @@ hangs on, it doesn't set yet. A chat whose topic has `log` `{worker, chat}` is d
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
 where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
-and on a live message beside `sources` or `call`, says which `chat` it is of. A live message of another
+and on a live message beside `sources` or `call`, says which `chat` it is of. An `edit`
+that brings a message its first `sources` brings its `log_chat` too; no `progress` event does. A live message of another
 than the topic's now is not drawn, but an open card.
 
 - **What is said.** A row has a `source`, which never changes. A live message names in `sources` the
@@ -1574,10 +1575,11 @@ than the topic's now is not drawn, but an open card.
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.
 - **The list.** `snapshot.lines` and the event `chat_line` `{topic, preview?, active_ms, unread, read_n,
-  log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
+  newest_n, log_chat}`, whole each time, for each chat with `log`, whether or not its rows are held. A running turn's
   words and open cards come live for every chat, and show in place of `preview`.
 - **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
-  newest live message that is no row. The `read` event has all three. An `n` of another `log_chat` than
+  newest live message that is no row. "Mark as read" from a list sends the line's `newest_n` as `n`, also
+  for a chat this device never opened. The `read` event has all three. An `n` of another `log_chat` than
   the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
   that was read is not unread again as a row, nor a row's live message.
 - **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
