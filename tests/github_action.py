@@ -205,12 +205,13 @@ def installs_githubs_build_of_the_commit_asked_for(job):
 
 
 def says_what_to_do_without_a_build(job):
-    def says(*words, ref=""):
+    def says(*words, ref="", later=False):
         said = job.step("install", success=False, ACTION_REF=ref)
         errors = [line for line in said.splitlines() if line.startswith("::error::")]
         assert len(errors) == 1 and len(errors[0]) <= 309, said  # what the worker shows of it
         assert all(word in errors[0] for word in words), said
-        assert ("after @" in errors[0]) == bool(ref), "a workflow that uses its own checkout's has no @"
+        assert ("after @" in errors[0]) == (bool(ref) and not later), "a workflow that uses its own checkout's has no @"
+        assert errors[0].endswith("): start it again in a while") == later, said
         assert not job.log(), "nothing is installed"
 
     for ref in ("", "main"):
@@ -221,7 +222,11 @@ def says_what_to_do_without_a_build(job):
         says("GitHub's build of 1e041af52", "GitHub keeps no build of 1e041af52", "update Vendetta there", ref=ref)
         (job.root / "artifacts").write_text('{"artifacts": [{"expired": false}]}')
         (job.root / "build/SHA256SUMS").write_text("0" * 64 + "  vendetta-kit.tar.gz\n")
-        says("vendetta-kit.tar.gz does not match SHA256SUMS", ref=ref)
+        says("vendetta-kit.tar.gz does not match SHA256SUMS", ref=ref, later=True)
+        for down in ("gh: Bad Gateway (HTTP 502)", "gh: API rate limit exceeded for installation. (HTTP 403)",
+                     "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"):
+            (job.root / "gh-fails").write_text(down)
+            says(down.splitlines()[-1].removeprefix("gh: "), ref=ref, later=True)
         (job.root / "gh-fails").write_text("gh: one\ngh: Resource not accessible by integration (HTTP 403) " + "x" * 300)
         says("not accessible by integration (HTTP 403)", ref=ref)
         (job.root / "gh-fails").write_text(f"gh: No commit found for SHA: {COMMIT} (HTTP 422)")

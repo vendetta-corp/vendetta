@@ -209,10 +209,12 @@ impl GitHub {
         let mut jobs = jobs["jobs"].as_array()?.iter();
         let job = jobs.find(|job| job["conclusion"] == "failure")?["id"].as_u64()?;
         let api = run.repository.api();
-        let told = ask(&format!("{api}/check-runs/{job}/annotations"))?;
+        let told = ask(&format!("{api}/check-runs/{job}/annotations?per_page=100"))?;
+        // GitHub lists the newest first.
         let mut errors = told
             .as_array()?
             .iter()
+            .rev()
             .filter(|one| one["annotation_level"] == "failure")
             .filter_map(|one| one["message"].as_str());
         // What GitHub adds itself to each step that failed.

@@ -82,7 +82,7 @@ build_of() {
 }
 
 install_all() {
-    local version commit build="" or="" claude
+    local version commit build="" or="" todo claude
     version="$(spec '.version // ""')" || true
     version="${version:-${ACTION_REF:-}}"
     if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
@@ -93,10 +93,13 @@ install_all() {
             || fail "The Vendetta that started this run names neither a release nor a commit GitHub built: install a release or a newer build there$or"
         version="main-${commit:0:9}"
         build="$(build_of "$commit")" || {
+            todo="update Vendetta there$or"
+            # GitHub is down, limits the rate or cut the download short: a newer build would not help.
+            [[ ! "$build" =~ HTTP\ (429|5[0-9][0-9])|rate\ limit|connect|time(d\ )?out|EOF|SHA256SUMS ]] || todo='start it again in a while'
             build="${build##*$'\n'}"
             build="${build#deploy: }"
             build="${build##*gh: }"  # GitHub's own words, not what was asked
-            fail "This run could not get GitHub's build of ${commit:0:9}, which the Vendetta that started it runs (${build:0:120}): update Vendetta there$or"
+            fail "This run could not get GitHub's build of ${commit:0:9}, which the Vendetta that started it runs (${build:0:120}): $todo"
         }
     fi
     export PATH="$HOME/.local/bin:$PATH"

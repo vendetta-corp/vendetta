@@ -283,9 +283,12 @@ fn a_run_that_failed_says_what_its_job_told_first() {
     let path = format!("GET {API}/check-runs/9/annotations");
     stand.answers(&path, 200, json!(annotations));
     assert_eq!(stand.hosts().unwrap(), plain);
-    annotations.push(told("failure", "Update Vendetta there"));
+    // As GitHub lists them: the newest first.
+    let first = "fatal: Authentication failed for 'https://github.com/acme/shop/'";
+    let next = "The process '/usr/bin/git' failed with exit code 128";
+    annotations.extend([told("failure", next), told("failure", first)]);
     stand.answers(&path, 200, json!(annotations));
-    let why = json!({"github-a": {"status": "stopped", "reason": "Update Vendetta there"}});
+    let why = json!({"github-a": {"status": "stopped", "reason": first}});
     assert_eq!(stand.hosts().unwrap(), why);
 
     // Whoever waited for it has asked by then.
