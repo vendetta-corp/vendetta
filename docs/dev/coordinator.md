@@ -68,10 +68,6 @@ The owner's rules: change only when asked.
 - Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
 
-## Joined lists
-
-`joined.rs`, read by `vendetta coordinator compare` alone, decides nothing: an agent's worker does.
-
 ## Stopping
 
 SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its

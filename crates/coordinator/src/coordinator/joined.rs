@@ -1,7 +1,8 @@
 //! The coordinator's own lists of what its workers have, joined from a copy of
-//! each worker's last answer (docs/dev/coordinator.md, "Joined lists"). A read
-//! never asks a worker, so one that is slow or off holds up no other's rows:
-//! its own show as they last were, with the time. The live agents' copies are
+//! each worker's last answer, in memory only. A read never asks a worker, so one
+//! that is slow or off holds up no other's rows: its own show as they last were,
+//! with the time. They decide nothing: a call about an agent goes to its worker,
+//! which refuses or takes it. The live agents' copies are
 //! `agents.rs`'s, told as they change; the other lists are asked for here, by
 //! one reader a worker.
 //!
