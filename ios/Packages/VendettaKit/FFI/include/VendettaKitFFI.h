@@ -959,6 +959,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_stand(void*_Nonnull ptr, Rus
 void uniffi_vendetta_kit_fn_method_kitlogbook_told(void*_Nonnull ptr, RustBuffer worker, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_UNREADABLE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITLOGBOOK_UNREADABLE
+RustBuffer uniffi_vendetta_kit_fn_method_kitlogbook_unreadable(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITMEDIAGRANTS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITMEDIAGRANTS
 void*_Nonnull uniffi_vendetta_kit_fn_clone_kitmediagrants(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -5763,6 +5768,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_stand(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_TOLD
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_TOLD
 uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_told(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_UNREADABLE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITLOGBOOK_UNREADABLE
+uint16_t uniffi_vendetta_kit_checksum_method_kitlogbook_unreadable(void
     
 );
 #endif

@@ -15,6 +15,7 @@ export function LogList({ query }: { query: string }) {
   const chats = useApp((s) => s.log.chats);
   const listed = useApp((s) => s.log.listed);
   const error = useApp((s) => s.log.error);
+  const unreadable = useApp((s) => s.log.unreadable);
   const online = useApp((s) => s.isOnline);
   const route = useApp((s) => s.route);
   const [shown, setShown] = useState(PAGE);
@@ -25,7 +26,9 @@ export function LogList({ query }: { query: string }) {
       Try again
     </Button>
   );
+  const names = new Intl.ListFormat("en").format(unreadable.map(({ name }) => name ?? "an unknown computer"));
   if (!chats?.length) {
+    if (unreadable.length) return <Empty title="Chats unavailable" action={again}>The chats on {names} can't be read right now.</Empty>;
     if (error) return <Empty title="Chats unavailable" action={again}>{error}</Empty>;
     if (listed) return <Empty title="No chats yet">Every chat with an agent appears here, and stays after the agent is gone.</Empty>;
     if (chats && !online) return <Empty title="No chats on this device">They show once you're connected.</Empty>;
@@ -38,6 +41,11 @@ export function LogList({ query }: { query: string }) {
         <div className="log-list__error" role="alert">
           <span>Some chats couldn't be listed: {error}</span>
           {again}
+        </div>
+      )}
+      {!!unreadable.length && (
+        <div className="log-list__error" role="status">
+          The chats on {names} can't be read right now. Newer ones may be missing here.
         </div>
       )}
       {!found.length && <Empty title="No matches">No chat's title, project or computer matches "{query}".</Empty>}

@@ -25,7 +25,14 @@ pub struct KitLogName {
     pub chat: String,
 }
 
-/// What an answer changed: the list of chats, and the rows or standing of these.
+/// A computer whose log the server can't read now.
+#[derive(uniffi::Record)]
+pub struct KitLogUnreadable {
+    pub worker: String,
+    pub name: Option<String>,
+}
+
+/// What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
 #[derive(uniffi::Record)]
 pub struct KitLogChanged {
     pub list: bool,
@@ -154,6 +161,17 @@ impl KitLogBook {
     /// Every kept chat, the last active first, as JSON.
     pub fn kept(&self) -> String {
         json(&self.book().kept())
+    }
+
+    /// The computers whose log can't be read now.
+    pub fn unreadable(&self) -> Vec<KitLogUnreadable> {
+        let unreadable = self.book().unreadable().into_iter();
+        unreadable
+            .map(|of| KitLogUnreadable {
+                worker: of.worker,
+                name: of.name,
+            })
+            .collect()
     }
 
     /// A chat's rows in order, as JSON wire `LogRow`s.

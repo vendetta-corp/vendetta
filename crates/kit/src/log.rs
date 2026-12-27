@@ -320,10 +320,18 @@ pub struct Kept {
     pub chat: LogChat,
 }
 
+/// A computer whose log the server can't read now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unreadable {
+    pub worker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// What an answer changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Changed {
-    /// The list of chats.
+    /// The list of chats, or the computers whose log can't be read.
     pub list: bool,
     /// Chats held here whose rows or standing changed, as `[worker, chat]`.
     pub chats: BTreeSet<(String, String)>,
@@ -706,6 +714,12 @@ impl LogBook {
         match taken {
             Some(mut changed) => {
                 self.under_way.remove(id);
+                if !matches!(about, About::Delete(..))
+                    && let Some(worker) = about.worker()
+                    && let Some(computer) = self.computers.get_mut(worker)
+                {
+                    changed.list |= std::mem::take(&mut computer.failed);
+                }
                 let unread = |of: &Computer| of.failed && of.at.is_none();
                 if about == About::Computers && self.computers.values().any(unread) {
                     self.listed = false;
@@ -730,7 +744,10 @@ impl LogBook {
         // One the server does not have keeps what is here: another may.
         for listed in answer.computers {
             let computer = self.computers.entry(listed.worker.clone()).or_default();
+            changed.list |= computer.failed != listed.failed;
             computer.failed = listed.failed;
+            // The changes say when it can be read again.
+            computer.news |= listed.failed && computer.at.is_some();
             if (&computer.name, computer.as_of) != (&listed.name, listed.as_of) {
                 (computer.name, computer.as_of) = (listed.name, listed.as_of);
                 changed.list = true;
@@ -961,6 +978,17 @@ impl LogBook {
             order(other).cmp(&order(one))
         });
         kept
+    }
+
+    /// The computers whose log can't be read now: what is new there is not here.
+    pub fn unreadable(&self) -> Vec<Unreadable> {
+        let failed = self.computers.iter().filter(|(_, of)| of.failed);
+        failed
+            .map(|(worker, computer)| Unreadable {
+                worker: worker.clone(),
+                name: computer.name.clone(),
+            })
+            .collect()
     }
 
     /// A chat's rows, oldest first: by their place, then those still waiting for one.

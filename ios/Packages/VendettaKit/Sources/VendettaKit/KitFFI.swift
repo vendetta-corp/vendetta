@@ -2974,6 +2974,11 @@ public protocol KitLogBookProtocol: AnyObject, Sendable {
      */
     func told(worker: String?) 
     
+    /**
+     * The computers whose log can't be read now.
+     */
+    func unreadable()  -> [KitLogUnreadable]
+    
 }
 /**
  * The chats read from the message log (`log::LogBook`).
@@ -3182,6 +3187,16 @@ open func told(worker: String?)  {try! rustCall() {
         FfiConverterOptionString.lower(worker),$0
     )
 }
+}
+    
+    /**
+     * The computers whose log can't be read now.
+     */
+open func unreadable() -> [KitLogUnreadable]  {
+    return try!  FfiConverterSequenceTypeKitLogUnreadable.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitlogbook_unreadable(self.uniffiClonePointer(),$0
+    )
+})
 }
     
 
@@ -10473,7 +10488,7 @@ public func FfiConverterTypeKitLogAsk_lower(_ value: KitLogAsk) -> RustBuffer {
 
 
 /**
- * What an answer changed: the list of chats, and the rows or standing of these.
+ * What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
  */
 public struct KitLogChanged {
     public var list: Bool
@@ -10756,6 +10771,79 @@ public func FfiConverterTypeKitLogStand_lift(_ buf: RustBuffer) throws -> KitLog
 #endif
 public func FfiConverterTypeKitLogStand_lower(_ value: KitLogStand) -> RustBuffer {
     return FfiConverterTypeKitLogStand.lower(value)
+}
+
+
+/**
+ * A computer whose log the server can't read now.
+ */
+public struct KitLogUnreadable {
+    public var worker: String
+    public var name: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(worker: String, name: String?) {
+        self.worker = worker
+        self.name = name
+    }
+}
+
+#if compiler(>=6)
+extension KitLogUnreadable: Sendable {}
+#endif
+
+
+extension KitLogUnreadable: Equatable, Hashable {
+    public static func ==(lhs: KitLogUnreadable, rhs: KitLogUnreadable) -> Bool {
+        if lhs.worker != rhs.worker {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(worker)
+        hasher.combine(name)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLogUnreadable: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLogUnreadable {
+        return
+            try KitLogUnreadable(
+                worker: FfiConverterString.read(from: &buf), 
+                name: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLogUnreadable, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.worker, into: &buf)
+        FfiConverterOptionString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogUnreadable_lift(_ buf: RustBuffer) throws -> KitLogUnreadable {
+    return try FfiConverterTypeKitLogUnreadable.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLogUnreadable_lower(_ value: KitLogUnreadable) -> RustBuffer {
+    return FfiConverterTypeKitLogUnreadable.lower(value)
 }
 
 
@@ -27976,6 +28064,31 @@ fileprivate struct FfiConverterSequenceTypeKitLogName: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeKitLogUnreadable: FfiConverterRustBuffer {
+    typealias SwiftType = [KitLogUnreadable]
+
+    public static func write(_ value: [KitLogUnreadable], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitLogUnreadable.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitLogUnreadable] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitLogUnreadable]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitLogUnreadable.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKitLoginEntry: FfiConverterRustBuffer {
     typealias SwiftType = [KitLoginEntry]
 
@@ -33748,6 +33861,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_told() != 27829) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_unreadable() != 47841) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitmediagrants_clear() != 5416) {

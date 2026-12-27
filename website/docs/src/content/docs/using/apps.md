@@ -70,7 +70,8 @@ On the web, **History → All chats** lists every chat with an agent on any of y
 age, also one whose agent is gone or left with `/clear`; search it by title, project or computer. A
 chat opens to read, and new messages come in while it is open; **Open chat** goes to the live one.
 What you opened stays on this device. While a computer can't be reached, its chats say as of when they
-are shown.
+are shown; one whose chats can't be read is named above the list. Far behind, a chat opens at its
+newest messages and says so.
 
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and

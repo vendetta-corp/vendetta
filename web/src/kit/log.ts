@@ -32,6 +32,14 @@ export interface LogStand {
   as_of?: number;
   failed: boolean;
   gone: boolean;
+  /** So much was new that what was shown is let go: these are its newest rows. */
+  jumped: boolean;
+}
+
+/** A computer whose log the server can't read now (`log::Unreadable`). */
+export interface LogUnreadable {
+  worker: string;
+  name?: string;
 }
 
 /** A quiet line between a chat's rows (`log_view::Line`). */

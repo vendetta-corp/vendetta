@@ -1,6 +1,6 @@
 // The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
 // while a screen shows them, hands it each answer, and keeps it on this device, so they open at once and offline.
-import { type LogAsk, type LogBook, type LogDrawn, type LogStand, type LoggedChat, drawLog, logBlobs, logKey, newBook } from "../kit/log";
+import { type LogAsk, type LogBook, type LogDrawn, type LogStand, type LogUnreadable, type LoggedChat, drawLog, logBlobs, logKey, newBook } from "../kit/log";
 import type * as Wire from "../kit/wire";
 import { base64ToBlob, keptLog } from "./storage";
 import type { AppStore } from "./store";
@@ -30,6 +30,8 @@ export class LogReader {
   chats?: LoggedChat[];
   /** Every computer's chats were listed since the page loaded. */
   listed = false;
+  /** The computers whose log can't be read now: what is new there is not in the list. */
+  unreadable: LogUnreadable[] = [];
   /** Why the last listing failed. */
   error?: string;
   private book?: LogBook;
@@ -154,7 +156,10 @@ export class LogReader {
         if (!done && this.app.isOnline && ask.args.before !== undefined) this.app.showToast("Earlier messages couldn't be read", true);
         if (changed.gone.length) this.forgetFiles(changed.gone.map(([worker, chat]) => logBlobs(worker, chat)));
         if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
-        if (changed.list) this.chats = JSON.parse(book.kept()) as LoggedChat[];
+        if (changed.list) {
+          this.chats = JSON.parse(book.kept()) as LoggedChat[];
+          this.unreadable = JSON.parse(book.unreadable()) as LogUnreadable[];
+        }
         if (changed.list || changed.chats.length) {
           this.unsaved = true;
           this.app.scheduleSave(SAVE_MS, SAVE_BY_MS);
@@ -254,6 +259,7 @@ export class LogReader {
     this.again = undefined;
     this.book = undefined;
     this.chats = undefined;
+    this.unreadable = [];
     this.views.clear();
     this.files.clear();
     this.listed = false;

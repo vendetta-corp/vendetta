@@ -762,6 +762,36 @@ fn a_computer_that_cannot_be_read_hides_no_other_and_is_asked_about_again() {
         changed.again_ms
     });
     assert_eq!(pauses, [Some(2_000), Some(4_000)]);
+    assert_eq!(app.book.unreadable()[0].worker, "broken");
+}
+
+/// What was read of it before stays, and the changes say when it can be read again.
+#[test]
+fn a_computer_that_can_no_longer_be_read_says_so_until_it_can() {
+    let mut log = Log::new(2);
+    let mut app = App::open(&mut log);
+    app.book.connected();
+    let mut asks = app.book.asks();
+    app.answer(&mut log, &asks.remove(1));
+    let listed = json!({"computers": [{"worker": HERE, "name": "Here", "failed": true}]});
+    let changed = app.book.answered(&asks[0].id, &listed.to_string());
+    assert!(changed.list);
+    let here = Unreadable {
+        worker: HERE.into(),
+        name: Some("Here".into()),
+    };
+    assert_eq!(app.book.unreadable(), [here]);
+    let refused = app.book.asks().remove(0);
+    assert_eq!(refused.action, "changes");
+    assert!(app.book.failed(&refused.id).again_ms.is_some());
+    assert!(app.book.stand(HERE, CHAT).failed);
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 2);
+    log.say(CHAT);
+    app.book.again();
+    let ask = app.book.asks().remove(0);
+    assert!(app.answer(&mut log, &ask).list);
+    assert!(app.book.unreadable().is_empty());
+    app.shows(&log, 3);
 }
 
 /// Someone reading far up in a chat stays there while it is read again: what is shown goes at once,

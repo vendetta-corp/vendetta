@@ -82,6 +82,11 @@ impl KitLogBook {
         json(&self.0.kept())
     }
 
+    /// The computers whose log can't be read now, as JSON: `[{worker, name?}]`.
+    pub fn unreadable(&self) -> String {
+        json(&self.0.unreadable())
+    }
+
     /// A chat's rows in order, as JSON wire `LogRow`s.
     pub fn rows(&self, worker: &str, chat: &str) -> String {
         json(&self.0.rows(worker, chat))
