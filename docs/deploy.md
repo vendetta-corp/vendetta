@@ -9,8 +9,9 @@ scripts/deploy/deploy.py COMMIT --host desk
 
 Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose
 `after-merge` run on main is green, downloads the programs it built (kept 5 days), and checks them.
-Every machine gets them beside its install, which nothing touches until all of them are ready; then all
-install at the same time. Running agents are not waited for: they go on through the worker's restart.
+Every machine gets them beside its install, which nothing touches until all of them are ready. Then the
+computers install at the same time, their sandboxes move to the new image, and the coordinator comes last. Running agents
+are not waited for, except people's: they go on through the worker's restart.
 
 ```toml
 # ~/.config/vendetta/config.toml
@@ -28,10 +29,10 @@ ssh = "me@coordinator.example"
 - **Only forward:** without COMMIT, a machine whose version did not come before the chosen one is left alone.
 - **Checked after the install:** the programs and what runs are the commit's, the worker, the scheduler, the
   coordinator and people's workers run if they did before, plugins run and the worker is linked as before, its
-  agents are listed, and the coordinator sees each worker on the commit.
+  agents are listed, the coordinator sees each worker it saw before, and the web app at an address of its own answers.
 - **What restarts:** those services alone. Agents go on, those in micro VMs too.
 - **A check fails:** that machine goes back to what it ran. By hand: `deploy.py --back COMMIT`, the last one
-  deployed there.
+  deployed there; the coordinator goes back first.
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
   install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
 - **A version whose files the one before cannot read:** `--repair PROGRAM` is copied along and run on going back,
@@ -41,9 +42,12 @@ ssh = "me@coordinator.example"
 - **Chats** are never put back; a copy of before is in `~/.cache/vendetta-deploy/COMMIT/before/chats`, with the
   message log's database only when the new version may use another format: that copy stops the worker for a moment.
 - **A machine is off:** it is left out and named, and the deploy ends with an error; run it again later.
-- **The coordinator** is found by itself, and goes first only when the link between it and the workers changed.
+- **The coordinator** is found by itself. It stays as it is, and is named, while a computer it knows is older or off, or a
+  sandbox still runs the old image because its agents are at work: those would refuse the messages a newer one sends.
+  Run the deploy again later. Only when the link between it and the workers changed does it go first, and then no
+  machine may be off.
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
-  run has ended.
+  run has ended. While one of their agents is at work, nothing is installed anywhere.
 - **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the
   [web client](apps.md#at-an-address-of-its-own) there, copy `vendetta-web` in once, then `vendetta web setup`.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
