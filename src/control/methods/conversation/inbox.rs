@@ -989,7 +989,7 @@ const TRIES: u8 = 3;
 const STOPPING: Duration = Duration::from_secs(15 * 60);
 
 /// Whether a Stop of `process` is under way.
-fn is_stopping(process: &str) -> bool {
+pub(super) fn is_stopping(process: &str) -> bool {
     let since = vendetta_agents::agents::stopping::since(process);
     since.is_some_and(|since| {
         vendetta_protocol::now_ms_i64().saturating_sub(since) < STOPPING.as_millis() as i64

@@ -1044,6 +1044,12 @@ fn saves_messages(entry: &history::Entry) -> bool {
         && vendetta_agents::agents::message_log::inbox::saves(&entry.provider)
 }
 
+/// Whether its sandbox's host may save them.
+fn takes_given(entry: &history::Entry) -> bool {
+    !entry.session_id.is_empty()
+        && vendetta_agents::agents::message_log::inbox::host_saves(&entry.provider)
+}
+
 /// Each row's `created_ms`, by its conversation: the time kept for it, else
 /// `first`, what this sight makes it, saved for the next. Unknown, absent.
 pub(super) fn mark_created(rows: &mut [Value], first: impl Fn(&Value) -> Option<i64>) {
@@ -1256,6 +1262,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     && discovery::starting(entry.updated_ms, &entry.process_start),
                 resumed: control.resumed.contains(&id),
                 saves_messages: saves_messages(&entry),
+                takes_given: takes_given(&entry),
                 named: names.contains_key(&conversation),
                 conversation_key: conversation,
                 process_key: process_key(
@@ -1403,6 +1410,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             starting: !entry.exited && discovery::starting(entry.updated_ms, &entry.process_start),
             resumed: control.resumed.contains(&id),
             saves_messages: saves_messages(&entry),
+            takes_given: takes_given(&entry),
             // The title is a name the owner gave the conversation.
             named: names.contains_key(&conversation),
             conversation_key: conversation,

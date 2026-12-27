@@ -272,6 +272,10 @@ pub struct SendMessage {
     /// nothing and answers what became of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given: Option<String>,
+    /// With `given`: a message of the owner's waits behind this one, so a panel that only shows and
+    /// holds this one up is closed.
+    #[serde(default, skip_serializing_if = "off")]
+    pub owner_waits: bool,
 }
 
 impl SendMessage {

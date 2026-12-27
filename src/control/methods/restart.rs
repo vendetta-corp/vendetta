@@ -427,6 +427,16 @@ impl Control {
         };
         // First, as these can fail: nothing kept in memory alone is withdrawn yet.
         let (kept, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|held| held.kept);
+        // A sandbox's host has these in its log, hears that they were taken back, and gives them.
+        let (hosts, held): (Vec<_>, Vec<_>) = { held.into_iter() }
+            .partition(|held| vendetta_protocol::rpc::conversation::SendMessage::is_given(&held.id));
+        for held in hosts {
+            if withdrawn(&held) {
+                let now = chrono::Utc::now().timestamp_millis();
+                prompts.lock().unwrap().cancel(&held.id, now);
+                waiting += 1;
+            }
+        }
         for held in kept {
             if withdrawn(&held) {
                 waiting += usize::from(inbox::waits_for_restart(self, &held.id)?);

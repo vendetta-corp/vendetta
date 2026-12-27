@@ -49,15 +49,24 @@ fn give_under(control: &mut Control, name: &str, arguments: Value, given: String
             && SendMessage::is_given(&given),
         "Only a sandbox's host gives a message under an id"
     );
+    let args: SendMessage = serde_json::from_value(arguments.clone())?;
+    if control
+        .identity_keys(&args.id)
+        .is_ok_and(|(_, process)| super::inbox::is_stopping(&process))
+    {
+        return Ok(serde_json::to_value(Sent {
+            reason: Some(SendRefusal::Blocked(InputBlockReason::Ended)),
+            ..Sent::refused(&args.id)
+        })?);
+    }
     let mut message = Sending::under(given.clone());
-    let id = arguments["id"].clone();
     let before = control.given_as.replace(given);
     let sent = deliver(control, name, arguments, &mut message);
     control.given_as = before;
     let went = message.went();
     let mut sent = match sent {
         Err(error) if went != Went::Yes => {
-            let mut sent = Sent::refused(id.as_str().unwrap_or_default());
+            let mut sent = Sent::refused(&args.id);
             sent.reason = Some(match error.downcast_ref::<InputBlockReason>() {
                 Some(reason) => SendRefusal::Blocked(*reason),
                 None => SendRefusal::Blocked(InputBlockReason::NativeInspection),
@@ -68,6 +77,12 @@ fn give_under(control: &mut Control, name: &str, arguments: Value, given: String
     };
     if went == Went::Refused {
         sent["asked"] = true.into();
+    }
+    let command = args.text.trim_start().starts_with('/') && sent["submitted"] == true;
+    if args.owner_waits
+        && (command || sent["reason"] == serde_json::json!(InputBlockReason::TerminalPrompt))
+    {
+        close_shown(control, &args.id);
     }
     Ok(sent)
 }

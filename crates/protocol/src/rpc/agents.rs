@@ -799,6 +799,9 @@ pub struct HistoryListing {
     /// Its worker saves a message its owner sends to this handle, and starts it for that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saves_messages: bool,
+    /// Once it runs, a message is given to it under the id its sandbox's host has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_given: bool,
     /// Its title is a name the owner gave it.
     pub named: bool,
     pub conversation_key: String,
