@@ -64,8 +64,10 @@ struct Deletion {
     /// Its conversation, as its worker names it.
     agent: String,
     exited: bool,
-    /// When the owner deleted it.
+    /// When the owner deleted it, by this clock, and by that of the computer they did it on.
     at_ms: i64,
+    #[serde(default)]
+    asked_at_ms: Option<i64>,
     /// The worker kept it, and has not sent its chat again yet.
     #[serde(default)]
     refused: bool,
@@ -75,6 +77,16 @@ impl Deletion {
     fn conversation(&self) -> Option<(String, String)> {
         let (harness, session) = conversation_identity(&self.agent)?;
         Some((harness.to_owned(), session.to_owned()))
+    }
+
+    /// What its worker is asked at `now_ms`; none when this clock says it was not deleted yet, and so
+    /// can't tell how long ago that was.
+    fn asked(&self, now_ms: i64) -> Option<Value> {
+        let ago = now_ms.checked_sub(self.at_ms).filter(|ago| *ago >= 0)?;
+        let at = self.asked_at_ms.map_or(self.at_ms, |at| at.min(self.at_ms));
+        Some(json!({
+            "agent": self.agent, "exited": self.exited, "asked_ms_ago": ago, "asked_at_ms": at,
+        }))
     }
 
     fn names(&self, gone: &Gone) -> bool {
@@ -372,6 +384,7 @@ pub(super) fn delete_later(coordinator: &Coordinator, params: &Value) -> Result<
         agent: agent.to_owned(),
         exited: params["exited"] == true,
         at_ms: now_ms(),
+        asked_at_ms: params["asked_at_ms"].as_i64(),
         refused: false,
     };
     logs.change(|waiting| {
@@ -427,11 +440,16 @@ fn ask(link: &Arc<Link>, deletion: &Deletion) -> Result<Result<Value>> {
                 // Its clock may differ, and so may this one from what it was then.
                 let behind = vendetta_protocol::deadline("DELETION_CLOCK_BEHIND", Duration::ZERO);
                 let now = now_ms() - behind.as_millis() as i64;
-                let ago = now.saturating_sub(deletion.at_ms);
-                let asked = json!({
-                    "agent": deletion.agent, "exited": deletion.exited, "asked_ms_ago": ago,
-                    "asked_at_ms": deletion.at_ms,
-                });
+                let Some(asked) = deletion.asked(now) else {
+                    return Ok(Ok(serde_json::to_value(AgentDeleted {
+                        agent: deletion.agent.clone(),
+                        rejected: true,
+                        reason: Some(
+                            "Vendetta could not tell whether it was used after that".into(),
+                        ),
+                        ..Default::default()
+                    })?));
+                };
                 let timeout = vendetta_protocol::deadline("DELETION", DELETE);
                 match lease.call("delete_agent", asked, timeout) {
                     Err(error)
@@ -494,4 +512,32 @@ fn delete_there(logs: &MessageLogs, link: &Arc<Link>, deletion: &Deletion) -> Re
     );
     alert(link.clone(), text, || {});
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_earlier_time_counts_and_a_clock_set_back_says_nothing() {
+        let deletion = |asked_at_ms| Deletion {
+            worker: "w".into(),
+            agent: "a".into(),
+            exited: false,
+            at_ms: 100,
+            asked_at_ms,
+            refused: false,
+        };
+        let asked = |own, now| {
+            let asked = deletion(own).asked(now)?;
+            Some((
+                asked["asked_ms_ago"].as_i64()?,
+                asked["asked_at_ms"].as_i64()?,
+            ))
+        };
+        assert_eq!(asked(None, 130), Some((30, 100)));
+        assert_eq!(asked(Some(90), 130), Some((30, 90)));
+        assert_eq!(asked(Some(110), 130), Some((30, 100)));
+        assert_eq!(asked(Some(90), 99), None);
+    }
 }

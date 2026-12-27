@@ -38,6 +38,11 @@ impl KitLogBook {
         self.0.refresh();
     }
 
+    /// `again_ms` after a refusal: what was refused goes again.
+    pub fn again(&mut self) {
+        self.0.again();
+    }
+
     pub fn open(&mut self, worker: &str, chat: &str) {
         self.0.open(worker, chat);
     }
@@ -61,7 +66,8 @@ impl KitLogBook {
         json(&self.0.asks())
     }
 
-    /// Takes a `log_result`'s `value`; what changed, as JSON: `{list, chats: [[worker, chat]]}`.
+    /// Takes a `log_result`'s `value`; what changed, as JSON: `{list, chats: [[worker, chat]],
+    /// again_ms?}`.
     pub fn answered(&mut self, id: &str, value: &str) -> String {
         json(&self.0.answered(id, value))
     }

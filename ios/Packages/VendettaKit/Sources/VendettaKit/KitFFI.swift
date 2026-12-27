@@ -2898,6 +2898,11 @@ public func FfiConverterTypeKitLink_lower(_ value: KitLink) -> UnsafeMutableRawP
 public protocol KitLogBookProtocol: AnyObject, Sendable {
     
     /**
+     * `again_ms` after a refusal: what was refused goes again.
+     */
+    func again() 
+    
+    /**
      * Takes a `log_result`'s `value`.
      */
     func answered(id: String, value: String)  -> KitLogChanged
@@ -3018,6 +3023,15 @@ public convenience init(saved: String) {
 
     
 
+    
+    /**
+     * `again_ms` after a refusal: what was refused goes again.
+     */
+open func again()  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitlogbook_again(self.uniffiClonePointer(),$0
+    )
+}
+}
     
     /**
      * Takes a `log_result`'s `value`.
@@ -10431,12 +10445,20 @@ public func FfiConverterTypeKitLogAsk_lower(_ value: KitLogAsk) -> RustBuffer {
 public struct KitLogChanged {
     public var list: Bool
     public var chats: [KitLogName]
+    /**
+     * Something was refused: call `again` after so long.
+     */
+    public var againMs: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(list: Bool, chats: [KitLogName]) {
+    public init(list: Bool, chats: [KitLogName], 
+        /**
+         * Something was refused: call `again` after so long.
+         */againMs: UInt32?) {
         self.list = list
         self.chats = chats
+        self.againMs = againMs
     }
 }
 
@@ -10453,12 +10475,16 @@ extension KitLogChanged: Equatable, Hashable {
         if lhs.chats != rhs.chats {
             return false
         }
+        if lhs.againMs != rhs.againMs {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(list)
         hasher.combine(chats)
+        hasher.combine(againMs)
     }
 }
 
@@ -10472,13 +10498,15 @@ public struct FfiConverterTypeKitLogChanged: FfiConverterRustBuffer {
         return
             try KitLogChanged(
                 list: FfiConverterBool.read(from: &buf), 
-                chats: FfiConverterSequenceTypeKitLogName.read(from: &buf)
+                chats: FfiConverterSequenceTypeKitLogName.read(from: &buf), 
+                againMs: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitLogChanged, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.list, into: &buf)
         FfiConverterSequenceTypeKitLogName.write(value.chats, into: &buf)
+        FfiConverterOptionUInt32.write(value.againMs, into: &buf)
     }
 }
 
@@ -33603,6 +33631,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlink_welcomed() != 42574) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_again() != 20287) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_answered() != 18708) {

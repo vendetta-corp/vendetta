@@ -415,7 +415,7 @@ fn a_used_chat_stays_though_the_coordinator_s_clock_is_behind() {
         || {
             let alerts = b.call("alerts", json!({})).to_string();
             alerts
-                .contains("Not deleted: it was used after that;")
+                .contains("Not deleted: Vendetta could not tell whether it was used after that;")
                 .then_some(())
         },
     );
@@ -470,19 +470,18 @@ fn a_deletion_that_fails_there_waits_for_no_other_link() {
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that
-/// ended; the first is the owner's to keep, and stays on the computer and in the copy.
+/// ended; the first stays on the computer and in the copy until the owner deletes it.
 #[test]
-fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
+fn auto_delete_leaves_the_chat_its_process_ran_before() {
     timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "[auto_delete]\nephemeral_after = \"1m\"\n");
     let id = a.join(&coordinator, "a");
-    let (mut one, before) = agent(&a, "before", "kept-before-clear");
-    a.owner("keep_agents", json!({"agents": [before], "kept": true}));
+    let (mut one, before) = agent(&a, "before", "stays-from-before");
 
     let after = clear(&a, &mut one, "after", "goes-after-clear");
-    copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
+    copies.same(&a, &id, &["stays-from-before", "goes-after-clear"]);
     a.owner(
         "ephemeral_agents",
         json!({"agents": [after], "ephemeral": true}),
@@ -515,7 +514,12 @@ fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
     gone("the chat after /clear", || {
         holds(&log, "goes-after-clear") || copies.holds("goes-after-clear")
     });
-    copies.same(&a, &id, &["kept-before-clear"]);
+    copies.same(&a, &id, &["stays-from-before"]);
+    let deleted = a.owner("delete_agent", json!({ "agent": before }));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    gone("the chat before /clear", || {
+        holds(&log, "stays-from-before") || copies.holds("stays-from-before")
+    });
 }
 
 #[test]

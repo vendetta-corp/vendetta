@@ -95,6 +95,7 @@ INSTALL = """#!/bin/bash
 install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
 install_launch_agent() { echo "$RANDOM$RANDOM" > "$HOME/units/$1"; }
+record_value() { ! grep -q '#' "$1" || { echo "cannot read plugins" >&2; return 1; }; }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -e; from="${VENDETTA_RELEASE_URL#file://}"; new="$HOME/.local/new"; mkdir "$new"
     tar -xzf "$from"/vendetta-core-*.tar.gz -C "$new"; mv "$new/vendetta" "$HOME/.local/bin/vendetta"; rmdir "$new"
@@ -274,6 +275,11 @@ def main() -> None:
         (top / "full").touch()
         assert "the disk is too full" in deploy(ok=False)
         (top / "full").unlink()
+        record = lap / ".config/vendetta/install.toml"
+        text = record.read_text()
+        record.write_text(text.replace('"app"', '"app" # note'))
+        assert "cannot read plugins" in deploy(ok=False)
+        record.write_text(text)
         all_run(OLD)
 
         # A version whose plugin fails: every machine goes back, and what it installed is gone.
