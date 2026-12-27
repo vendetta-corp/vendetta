@@ -286,9 +286,12 @@ export async function shown(page: Page, selector: string): Promise<string[]> {
 /** A mock project's record id, which `agents create` names it by (mock/projects.ts). */
 export const recordId = (name: string): string => `git:https://forge.example/me/${name}`;
 
-/** Runs an action from the palette: Ctrl+K, `>` and the action's name, then its row. */
+/** How the app writes a key where the tests run: a Mac has its own signs. */
+export const keyShown = (elsewhere: string, mac: string) => (process.platform === "darwin" ? mac : elsewhere);
+
+/** Runs an action from the palette: Ctrl+K (⌘K on a Mac), `>` and the action's name, then its row. */
 export async function action(page: Page, name: string) {
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search" });
   await palette.getByRole("combobox").fill(`>${name}`);
   await palette.getByRole("option", { name: new RegExp(`^${name}`, "i") }).first().click();
@@ -314,7 +317,7 @@ export const screenButton = (page: Page, name: string | RegExp) => page.getByRol
 
 /** Opens the palette on `>name` and returns the action's option, to read its status or click it. */
 export async function actionOption(page: Page, name: string) {
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search" });
   await palette.getByRole("combobox").fill(`>${name}`);
   return palette.getByRole("option", { name: new RegExp(`^${name}`, "i") }).first();
