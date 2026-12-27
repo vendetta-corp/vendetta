@@ -4843,11 +4843,56 @@ fn a_new_devices_snapshot_holds_a_buried_open_card() {
     let shown = carried(&hub);
     assert_eq!(shown.len(), 31);
     assert_eq!(shown[0], card["id"]);
+    // Nor does the chat's limit take it.
+    for n in 0..400 {
+        let note = vendetta_chat_router::Rendered {
+            payload: json!({"text": format!("later {n}")}),
+        };
+        app.send_tracked(&root, &note).unwrap();
+    }
+    let shown = carried(&hub);
+    assert_eq!(shown.len(), 400);
+    assert_eq!(shown[0], card["id"]);
     // Decided, it takes no more room there.
     harness.lock().secret_requests.clear();
     inbox.push(secrets_changed());
     router.tick().unwrap();
     assert_eq!(carried(&hub).len(), 20);
+}
+
+/// A device that names the open card among what it holds keeps it open.
+#[test]
+fn a_device_that_holds_an_open_card_keeps_it_when_it_reconnects() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    harness.lock().secret_requests = vec![own_card(&[])];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let mut phone = vendetta_kit::chat::Chat::new();
+    phone.apply(&hub.lock().snapshot_json());
+    let mut reconnect = || {
+        let keys = phone.known_keys(100);
+        let held = keys.len();
+        let known = crate::app::Known::new(keys, crate::app_devices::now_ms());
+        let features = crate::app_wire::Features::default();
+        let snapshot = hub.lock().snapshot("d", features, &known);
+        phone.apply(&crate::app_wire::frame("snapshot", &snapshot));
+        let root = phone.state.messages.get("").map_or(&[][..], Vec::as_slice);
+        (held, vendetta_kit::secret_card::waiting(root).len())
+    };
+    for _ in 0..2 {
+        let (held, open) = reconnect();
+        assert!(held > 0);
+        assert_eq!(open, 1);
+    }
+    // Decided while it was away, it ends there.
+    harness.lock().secret_requests.clear();
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(reconnect().1, 0);
 }
 
 /// The card `mac` raised itself, which stands for `others` too, each a name and its request.
