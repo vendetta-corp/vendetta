@@ -1118,10 +1118,6 @@ pub(crate) fn agent_main() {
                     .open(&log)
                     .unwrap();
                 writeln!(file, "{}", request["text"]).unwrap();
-                // With `silent`, it goes with what it took and never answers.
-                if dir.join("silent").exists() {
-                    continue;
-                }
                 // It works on a text naming the test's `busy` cue, as an
                 // agent works on its brief.
                 let text = request["text"].as_str().unwrap_or_default();
@@ -1144,6 +1140,10 @@ pub(crate) fn agent_main() {
                     for image in request["images"].as_array().into_iter().flatten() {
                         writeln!(photos, "{image}").unwrap();
                     }
+                }
+                // With `silent`, it goes with what it took and never answers.
+                if dir.join("silent").exists() {
+                    continue;
                 }
                 response["submitted"] = json!(true);
             }

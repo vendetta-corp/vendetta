@@ -157,6 +157,21 @@ fn a_text_the_bridge_had_when_it_went_is_uncertain() {
 }
 
 #[test]
+fn a_picture_the_bridge_had_when_it_went_is_uncertain() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "silent");
+    id_of(&world, &agent);
+    std::fs::write(world.dir.path().join("silent"), "").unwrap();
+    let mut owner = Control::new(world.terminals.clone()).owner(Owner::Always);
+    let listed = owner.call("list_agents", json!({})).unwrap();
+    let id = listed["agents"][0]["id"].as_str().unwrap();
+    let image = crate::control::methods::decode_image("image/png", create_photos::PNG).unwrap();
+    let error = owner.send_image(id, &[image], "once", None).unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert_eq!((agent.received().len(), agent.photos().len()), (1, 1));
+}
+
+#[test]
 #[cfg_attr(
     target_os = "macos",
     ignore = "macOS names a script's process after its shell, so no harness detects it"
