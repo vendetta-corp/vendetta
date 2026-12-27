@@ -226,8 +226,8 @@ fn an_overview_is_old_when_a_workers_project_files_are() {
 fn a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too() {
     timers(&[
         ("COORDINATOR_POLL", "200"),
-        ("JOINED_SLOW", "500"),
-        ("JOINED_RELIEF", "300"),
+        ("JOINED_SLOW", "60"),
+        ("JOINED_RELIEF", "100"),
         ("JOINED_EVERY", "200"),
         ("COMPARE_APART", "300"),
     ]);
@@ -237,7 +237,7 @@ fn a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too() {
     let (answer, asked) = counting("one", move |method| {
         if method != "list_agents" && first.swap(false, Ordering::SeqCst) {
             // sleep-ok: a worker that takes longer than JOINED_SLOW.
-            thread::sleep(Duration::from_millis(700));
+            thread::sleep(Duration::from_millis(80));
         }
     });
     let _one = one.link(&coordinator, answer);

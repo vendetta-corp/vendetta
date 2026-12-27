@@ -70,30 +70,7 @@ The owner's rules: change only when asked.
 
 ## Joined lists
 
-`joined.rs` joins the workers' agents, history, overview, projects, project files, alerts, notes, and
-Live Activities in the coordinator. Only `vendetta coordinator compare` (`compare.rs`) reads them.
-
-- A read joins copies and never asks a worker. One that is off, silent, or not read keeps its last
-  rows, and `computers` says since when and why; it holds up no other's.
-- A worker older than the calls between workers (`registry.current`) is asked nothing, and named as
-  one that needs the update.
-- The joined list decides nothing: a call about an agent goes to its worker, which refuses or takes it.
-- Copies are in memory only. The coordinator keeps no second store of titles: what a worker that is
-  off had before the coordinator restarted is in its message log, which follows deletions.
-- One reader a worker asks one list at a time: after the worker's event for it, else every 30 s, and
-  resting nine times what the last answer took. Live agents are never asked for.
-- Readers run for 10 minutes after the last `compare`, then the coordinator's regular pass (`tick`)
-  drops every copy. Until then a worker that joins later is read too. One that takes 3 s for an
-  answer is asked nothing for a minute, or nine times what it took; so is every worker for a minute
-  when the coordinator uses half a core or its host's load reaches its cores: `compare` is refused then.
-  After a rest a list counts as old until it is read again.
-- `compare` puts each joined list beside what the plugins' worker answers for the fleet, up to three
-  times, and tells what differed each time: counts, keys, and field names, never a value. Rows of a
-  worker that is behind, and of people who share with the plugins' worker, are counted apart: no
-  worker tells the coordinator of a person's agents. The order of rows is not compared.
-- The plugins' worker's own alerts and Live Activities have plain numbers today, and others in the
-  joined list; `compare` names them. An app that changes over must still take the old ones.
-- How rows are marked and places named is `joins.rs`, for a worker's own listing of the fleet too.
+`joined.rs`, read by `vendetta coordinator compare` alone, decides nothing: an agent's worker does.
 
 ## Stopping
 
