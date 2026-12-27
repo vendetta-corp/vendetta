@@ -172,6 +172,9 @@ pub struct LogChanges {
     pub at: Option<LogPlace>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// As a computer's `earlier`, with `at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<u32>,
 }
 
 /// `file`'s answer.

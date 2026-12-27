@@ -3544,8 +3544,10 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 	/// Ask after this next; at once with `more`.
 	public let at: WireLogPlace?
 	public let more: Bool?
+	/// As a computer's `earlier`, with `at`.
+	public let earlier: UInt32?
 
-	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?) {
+	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?, earlier: UInt32?) {
 		self.behind = behind
 		self.anew = anew
 		self.rows = rows
@@ -3553,6 +3555,7 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 		self.gone = gone
 		self.at = at
 		self.more = more
+		self.earlier = earlier
 	}
 }
 

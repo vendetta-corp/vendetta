@@ -120,6 +120,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
                 gone: changes.gone,
                 at: changes.at.map(place),
                 more: changes.more,
+                earlier: changes.earlier,
             })
         }
         "file" => {

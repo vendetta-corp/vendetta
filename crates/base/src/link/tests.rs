@@ -508,7 +508,7 @@ fn a_call_that_never_went_says_the_coordinator_is_unreachable() {
     let instance = vendetta_instance::Instance::new("unsent");
     let _entered = instance.enter();
     let asked = |link: &Arc<Link>| {
-        let error = ask(link, "fleet_host", json!({}), Duration::from_secs(10)).unwrap_err();
+        let error = ask(link, "fleet_call", json!({}), Duration::from_secs(10)).unwrap_err();
         assert!(error.is::<Unsent>(), "{error:#}");
         format!("{error:#}")
     };
@@ -700,7 +700,7 @@ fn overflow_with_resumable_pipes_suspends_instead_of_closing() {
 fn protocol_6_peer_gets_plain_connect_and_no_resume_lines() {
     let (to_worker, _) = mpsc::sync_channel(8);
     let (worker, out) = end(Side::Dialer, "worker-6", to_worker);
-    worker.set_resumable_pipes(false);
+    worker.agreed(6);
     let (_client, near) = UnixStream::pair().unwrap();
     worker.open_pipe("host", "claude.sock", near).unwrap();
     let line = String::from_utf8(out.recv().unwrap()).unwrap();

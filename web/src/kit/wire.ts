@@ -2334,6 +2334,8 @@ export interface LogChanges {
 	/** Ask after this next; at once with `more`. */
 	at?: LogPlace;
 	more?: boolean;
+	/** As a computer's `earlier`, with `at`. */
+	earlier?: number;
 }
 
 /** `file`'s answer. */

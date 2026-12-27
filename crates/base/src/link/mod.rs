@@ -28,13 +28,16 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     time::{Duration, Instant},
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Frame, rpc::coordinator::COORDINATOR_UNREACHABLE};
+use vendetta_protocol::{
+    Event, Frame,
+    rpc::coordinator::{COORDINATOR_UNREACHABLE, LINK_PROTOCOL},
+};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -122,7 +125,8 @@ pub struct Link {
     next_id: AtomicU64,
     closed: AtomicBool,
     suspending: AtomicBool,
-    resumable_pipes: AtomicBool,
+    /// The link protocol both ends speak.
+    protocol: AtomicU32,
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
     /// Channels this end opened as streams ([`Link::open_stream`]): the far
@@ -180,7 +184,7 @@ impl Link {
                 next_id: AtomicU64::new(1),
                 closed: AtomicBool::new(false),
                 suspending: AtomicBool::new(false),
-                resumable_pipes: AtomicBool::new(true),
+                protocol: AtomicU32::new(LINK_PROTOCOL),
                 served: Mutex::default(),
                 streams: Mutex::default(),
                 accept,
@@ -210,12 +214,17 @@ impl Link {
         )
     }
 
-    pub fn set_resumable_pipes(&self, resumable: bool) {
-        self.resumable_pipes.store(resumable, Ordering::Release);
+    /// Its ends agreed on link protocol `protocol`: the newest until told.
+    pub fn agreed(&self, protocol: u32) {
+        self.protocol.store(protocol, Ordering::Release);
+    }
+
+    pub fn protocol(&self) -> u32 {
+        self.protocol.load(Ordering::Acquire)
     }
 
     pub fn resumable_pipes(&self) -> bool {
-        self.resumable_pipes.load(Ordering::Acquire)
+        self.protocol() >= 7
     }
 
     /// Readable whenever a line is queued, until the next [`Driver::pass`].

@@ -223,6 +223,7 @@ impl Log {
                         .collect(),
                     at: Some(self.place(to)),
                     more,
+                    earlier: Some(self.lost.len() as u32),
                     ..LogChanges::default()
                 })
             }
@@ -516,6 +517,37 @@ fn a_chat_only_a_lost_log_had_is_listed_where_that_is_read() {
     app.settle(&mut log);
     assert_eq!(app.kept(), ["newer", CHAT]);
     assert!(!app.told(&mut log).contains(&"chats"));
+}
+
+/// Which lost logs are read there is as of the changes, not of when the computers were listed.
+#[test]
+fn a_lost_logs_chats_are_listed_once_whenever_they_come() {
+    let mut log = Log::new(1);
+    let mut app = App::open(&mut log);
+    let mut copy = log.copied();
+    app.book.connected();
+    app.asked.clear();
+    for ask in app.book.asks() {
+        app.answer(&mut copy, &ask);
+        // The coordinator begins a new copy after the first answer.
+        copy.lost = vec![LogChat {
+            id: "lost".into(),
+            ..LogChat::default()
+        }];
+    }
+    assert_eq!(app.asked, ["computers", "changes"]);
+    app.settle(&mut copy);
+    assert_eq!(app.kept(), [CHAT, "lost"]);
+    // Opened again, it hears of the changes first.
+    app.book = LogBook::restored(&app.book.saved());
+    app.book.connected();
+    app.asked.clear();
+    for ask in app.book.asks().iter().rev() {
+        app.answer(&mut copy, ask);
+    }
+    assert_eq!(app.asked, ["changes", "computers"]);
+    assert!(!app.settle(&mut copy).contains(&"chats"));
+    assert_eq!(app.kept(), [CHAT, "lost"]);
 }
 
 /// A page of the list that was read before the changes that came first is older than those.
