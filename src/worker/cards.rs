@@ -4,6 +4,7 @@
 //! keeps its own requests, rules, and audit; what another one writes is cleaned
 //! here before anyone reads it.
 use super::fleet::{UNLINKED, listed};
+use super::one_call::send_once;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -11,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::link;
-use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN};
+use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, FleetCall, WORKER_UNCERTAIN};
 use vendetta_protocol::secrets::{
     Actor, DecideArgs, ErrorCode, MAX_VALUE, Passed, PassedPlugin, RequestsAnswer, SECRET_DECIDE,
     SECRET_REQUESTS, SealedAnswer, SecretRequest, SilentWorker, valid_request_id,
@@ -204,11 +205,14 @@ fn decide_there(
         .transpose()?;
     let mut params = serde_json::to_value(&args)?;
     params["passed"] = json!(passed(who, sealed)?);
-    let asked = json!({"worker": worker, "method": SECRET_DECIDE, "params": params});
-    let mut lease = link
-        .lease()
-        .map_err(|error| anyhow!("worker_unreachable: {error:#}"))?;
-    let mut answer = lease.call("fleet_call", asked, most).map_err(|error| {
+    let call = FleetCall {
+        method: SECRET_DECIDE.to_owned(),
+        params,
+        worker: Some(worker.to_owned()),
+        ..Default::default()
+    };
+    // Never asked again by itself: a second decision is the owner's second tap.
+    let mut answer = send_once(&link, &call, most).map_err(|error| {
         let said = plain(&format!("{error:#}"));
         if uncertain(&error) {
             anyhow!("{WORKER_UNCERTAIN}: {said}; it may have been decided")
