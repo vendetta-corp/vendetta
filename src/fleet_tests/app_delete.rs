@@ -601,9 +601,6 @@ fn a_delete_from_another_worker_of_a_conversation_with_chats_alone_reaches_the_a
     );
 }
 
-/// The same chats are deleted by two at once, as by a Delete and by the
-/// coordinator that hears of it: the second waits for the first, then sees
-/// that they go.
 /// A worker with a plugin that has chats, for a test to answer as.
 fn with_chats() -> (Worker, vendetta_protocol_rt::Client, tempfile::TempDir) {
     let scratch = vendetta_layers_testing::tempdir().unwrap();
@@ -686,6 +683,9 @@ fn deletions_of(service: &vendetta_protocol_rt::Client, key: &str) -> Vec<Value>
     requests
 }
 
+/// The same chats are deleted by two at once, as by a Delete and by the
+/// coordinator that hears of it: the second waits for the first, then sees
+/// that they go.
 #[test]
 fn two_deletions_of_the_same_chats_at_once_are_one() {
     let chats: Chats = Arc::default();
