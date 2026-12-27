@@ -19,8 +19,9 @@ export interface LogView {
 
 const SAVE_MS = 3000;
 const SAVE_BY_MS = 15_000;
-/** A save this browser had no room for is tried again after this. */
+/** A save this browser had no room for is tried again after this, twice as long each time. */
 const SAVE_AGAIN_MS = 60_000;
+const SAVE_AGAIN_MOST_MS = 3_600_000;
 
 export class LogReader {
   /** Every chat of every computer, the last active first; none until what this device keeps is read. */
@@ -40,6 +41,9 @@ export class LogReader {
   private refused?: string;
   private again?: { at: number; timer: ReturnType<typeof setTimeout> };
   private unsaved = false;
+  /** The pause after a save there was no room for, and when it is over: each try writes the whole book. */
+  private savePause = 0;
+  private saveFrom = 0;
   /** The pairing ended while the book was being read from storage. */
   private forgetting = false;
   private files = new Map<string, Promise<string | undefined>>();
@@ -220,10 +224,16 @@ export class LogReader {
   async save() {
     const book = this.book;
     if (!this.unsaved || !book) return;
+    const wait = this.saveFrom - Date.now();
+    if (wait > 0) return this.app.scheduleSave(wait);
     this.unsaved = false;
-    if ((await keptLog.save(book.saved())) || this.book !== book) return;
+    const kept = await keptLog.save(book.saved());
+    if (this.book !== book) return;
+    this.savePause = kept ? 0 : Math.min(Math.max(this.savePause * 2, SAVE_AGAIN_MS), SAVE_AGAIN_MOST_MS);
+    this.saveFrom = Date.now() + this.savePause;
+    if (kept) return;
     this.unsaved = true;
-    this.app.scheduleSave(SAVE_AGAIN_MS);
+    this.app.scheduleSave(this.savePause);
   }
 
   /** Forgets every chat, as the pairing ends. */
@@ -237,6 +247,7 @@ export class LogReader {
     this.listed = false;
     this.error = undefined;
     this.unsaved = false;
+    this.savePause = this.saveFrom = 0;
     await this.loading;
     this.loading = undefined;
     this.forgetting = false;
