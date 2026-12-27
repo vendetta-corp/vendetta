@@ -629,6 +629,7 @@ fn kept(command: bool) -> inbox::Kept {
         to: None,
         given_ms: None,
         starts_by: None,
+        starts: None,
         cancelled: false,
         files: Vec::new(),
     }

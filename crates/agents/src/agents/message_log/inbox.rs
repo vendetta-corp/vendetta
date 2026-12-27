@@ -144,6 +144,19 @@ pub fn rest(time: Duration) {
     *rested.unwrap_or_else(PoisonError::into_inner).0 = false;
 }
 
+/// For which run a message starts its agent again, and how often it did: with the message, so that a
+/// restart forgets no try.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Starts {
+    /// The process key of the last run there was, as it was sent or last started: it had ended, or
+    /// was being stopped.
+    pub after: String,
+    #[serde(default)]
+    pub times: u8,
+    #[serde(default)]
+    pub at_ms: i64,
+}
+
 /// What giving a message needs besides its words.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Kept {
@@ -168,6 +181,10 @@ pub struct Kept {
     /// Of the first of its conversation: until when its agent may be started for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starts_by: Option<i64>,
+    /// Its agent did not run as its owner sent it, so it starts that. None for one that waited
+    /// before: nothing is started for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<Starts>,
     /// Its owner took it back from the harness it was given to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancelled: bool,
@@ -467,6 +484,28 @@ impl Message {
             Some(&data_with(data, KEPT, json!(kept))),
         )?;
         Ok(true)
+    }
+
+    /// Notes that its agent is about to be started for it. Whether it still waits, as it was read.
+    pub fn starts(&self, starts: Starts) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(false);
+        };
+        let data = row.data.as_deref();
+        let Some(kept) = kept_in(data).filter(|kept| kept.starts == self.kept.starts) else {
+            return Ok(false);
+        };
+        let kept = Kept {
+            starts: Some(starts),
+            ..kept
+        };
+        match log.note(&self.chat, self.key, &data_with(data, KEPT, json!(kept))) {
+            Ok(_) => Ok(true),
+            Err(Error::Settled(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// It surely did not reach its agent, and goes once `why` is over; not when its owner took it

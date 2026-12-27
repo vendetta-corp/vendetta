@@ -2554,6 +2554,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         to: None,
         given_ms: None,
         starts_by: None,
+        starts: None,
         cancelled: false,
         files: Vec::new(),
     };
