@@ -289,7 +289,9 @@ publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
 
-`send_message {id, text, require_idle?, origin?}`'s receipt for an accepted prompt adds
+`send_message {id, text, require_idle?, origin?, request?}` takes the sender's own id of
+the message as `request` (1 to 64 letters, digits, `-` or `_`), the same with every try of
+one that was refused, so the message log has it once. Its receipt for an accepted prompt adds
 `prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
 input, then `read`, or `dropped` when the agent will never read it, as when
 Claude refuses a held prompt after Escape in its terminal, Codex's turn is stopped
@@ -1088,7 +1090,7 @@ Supervised plugins only:
 | `notification_delivered {id, delivered}` | Whether that alert reached the plugin's service. Report each once; an uncertain report is not repeated. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
-| `deletions_list {since?}`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own: a topic's `service` names the plugin's, so a worker's app and its coordinator's never take each other's. `deletions_list` returns `{requests, generation?}` and, when `since` matches the current `generation`, `{generation, unchanged: true}` without `requests`. |
+| `deletions_list {since?}`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own: a topic's `service` names the plugin's, so a worker's app and its coordinator's never take each other's. One whose conversation ran again since is not listed, and is not carried out any more. `deletions_list` returns `{requests, generation?}` and, when `since` matches the current `generation`, `{generation, unchanged: true}` without `requests`. |
 | `annotate_agents {set: [{conversation_key, key, value}]}` | [Annotations](#annotations-and-notes) on agents' conversations, held while this connection lasts. |
 | `agent_note {conversation_key, text}` | A one-line [note](#annotations-and-notes) for the conversation's chat. |
 

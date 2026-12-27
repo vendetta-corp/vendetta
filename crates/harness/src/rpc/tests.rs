@@ -108,8 +108,8 @@ impl Harness for Echo {
         }
         Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
     }
-    fn turn_over(&self, session: &SessionRef) -> Result<Option<i64>> {
-        Ok((session.session_id == "s1").then_some(8))
+    fn turn_over(&self, read: &TurnOverRead) -> Result<Option<i64>> {
+        Ok(read.work.is_empty().then_some(8))
     }
     fn said_since(&self, since: &SaidSince) -> Result<bool> {
         Ok(since.at_ms == 7)
@@ -547,8 +547,15 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.history(&history).unwrap(),
             local.history(&history).unwrap()
         );
-        assert_eq!(harness.turn_over(&session("s1")).unwrap(), Some(8));
-        assert_eq!(harness.turn_over(&session("s2")).unwrap(), None);
+        for (work, over) in [(vec![], Some(8)), (vec!["w".to_owned()], None)] {
+            let session = session("s1");
+            let read = TurnOverRead {
+                session,
+                work,
+                started_ms: Some(7),
+            };
+            assert_eq!(harness.turn_over(&read).unwrap(), over);
+        }
         let log = LogRead {
             session: session("s1"),
             offset: 7,
