@@ -243,6 +243,9 @@ pub struct Topic {
     /// Its agent's change totals and pull request, where the worker knows them.
     #[serde(default)]
     pub git: Option<wire::TopicGit>,
+    /// The message log keeps it: it is drawn from there (`live_log`).
+    #[serde(default)]
+    pub log: Option<wire::ChatInLog>,
 }
 
 impl Topic {
@@ -314,6 +317,7 @@ impl Topic {
             snoozed_until_ms: topic.snoozed_until_ms,
             settled: topic.settled,
             git: topic.git,
+            log: topic.log,
         }
     }
 }
@@ -492,6 +496,24 @@ pub struct Message {
     pub entry: Option<Box<Message>>,
     /// One response of a running turn, as `displayed` shows it.
     pub step: bool,
+    /// The message log's rows it becomes, one for each of `responses` or one for all of it
+    /// (`live_log`), and when each was said, by its chat's own computer; 0 where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said_ms: Vec<i64>,
+    /// The chat in the log that `sources` and `call` are of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
+    /// The key of the tool call a card is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// The log's row it is drawn from, `CHAT.KEY`: what a reply to it names, whatever its `id`.
+    #[serde(skip)]
+    pub row: Option<String>,
+    /// It was said, but has no row and gets none.
+    #[serde(skip)]
+    pub unlogged: bool,
     pub alert: Option<wire::AlertSound>,
     pub page: Option<String>,
     pub timer: Option<wire::Timer>,
@@ -651,6 +673,12 @@ impl Message {
             copies: Copies::default(),
             entry: None,
             step: false,
+            sources: message.sources,
+            said_ms: message.said,
+            log_chat: message.log_chat,
+            call: message.call,
+            row: None,
+            unlogged: false,
             alert: message.alert,
             page: message.page,
             timer: message.timer,

@@ -1,0 +1,193 @@
+//! A chat drawn from the message log: what the engine holds and says of it, as frames come and the
+//! log answers.
+mod common;
+
+use serde_json::{Value, json};
+use vendetta_kit::{chat::Chat, log::LogBook, models::AgentState};
+
+const TOPIC: Option<&str> = Some("t1");
+
+fn snapshot(log: Option<&str>, lines: Value, messages: Value) -> Value {
+    let mut topic = json!({"id": "t1", "title": "t", "state": "running", "group": "g",
+        "master": false, "manager": false, "read": "0", "created_ms": 1, "muted": false,
+        "kept": false, "ephemeral": false, "reload_pending": false});
+    if let Some(chat) = log {
+        topic["log"] = json!({"worker": "w", "chat": chat});
+    }
+    json!({"type": "snapshot", "epoch": "e", "seq": 1, "device": "d", "features": {}, "groups": [],
+        "topics": [topic], "messages": messages, "lines": lines, "root_read": "0", "queues": []})
+}
+
+fn line(unread: u32, read_n: u64) -> Value {
+    json!({"topic": "t1", "preview": "The last row", "active_ms": 5000, "unread": unread,
+        "read_n": read_n, "log_chat": "c"})
+}
+
+fn event(seq: u64, kind: &str, mut fields: Value) -> Value {
+    (fields["type"], fields["seq"]) = (kind.into(), seq.into());
+    fields
+}
+
+fn turn(sources: Value, said: Value) -> Value {
+    json!({"id": "40", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text", "text": "",
+        "format": "progress", "responses": ["One", "Two"], "same": ["x", "y"], "rev": 1,
+        "sources": sources, "said": said, "log_chat": "c"})
+}
+
+/// The chat's newest page, as the log gives it, read by `book`.
+fn read(book: &mut LogBook, rows: &Value) {
+    book.connected();
+    book.open("w", "c");
+    for _ in 0..10 {
+        for ask in book.asks() {
+            let at = json!({"epoch": "l", "rev": 9, "seen": 9});
+            let answer = match ask.action {
+                "computers" => json!({"computers": [{"worker": "w", "name": "W", "at": at}]}),
+                "chats" => json!({"chats": []}),
+                "page" => json!({"rows": rows, "at": at}),
+                "changes" => json!({"at": at}),
+                other => panic!("{other}"),
+            };
+            book.answered(&ask.id, &answer.to_string());
+        }
+    }
+    assert!(book.stand("w", "c").read);
+}
+
+fn row(n: u64, source: &str, text: &str) -> Value {
+    json!({"chat": "c", "key": n, "rev": n, "n": n, "kind": "reply", "ts": n * 1000, "source": source,
+        "message": {"id": format!("c.{n}"), "topic": "c", "from": "agent", "ts": n * 1000,
+            "kind": "text", "text": text, "format": "markdown"}})
+}
+
+fn drawn(chat: &Chat) -> Vec<&str> {
+    let drawn = chat.drawn("t1").iter().filter(|m| !m.is_status());
+    drawn.map(|m| m.text.as_str()).collect()
+}
+
+#[test]
+fn a_change_of_a_running_turn_keeps_which_rows_its_parts_become() {
+    let mut chat = Chat::new();
+    chat.apply(&snapshot(
+        Some("c"),
+        json!([line(0, 1)]),
+        json!([turn(json!(["a/0", ""]), json!([6000, 0]))]),
+    ));
+    let change = |seq: u64, from: u32, responses: Value, sources: Value, said: Value| {
+        event(
+            seq,
+            "progress",
+            json!({"topic": "t1", "id": "40", "base": seq - 1, "rev": seq, "from": from,
+                "responses": responses, "same": responses, "sources": sources, "said": said,
+                "edited": 6000 + seq}),
+        )
+    };
+    let held = |chat: &Chat| {
+        let message = &chat.list("t1")[0];
+        assert_eq!(
+            message.responses.as_ref().map(Vec::len),
+            Some(message.sources.len())
+        );
+        (message.sources.clone(), message.said_ms.clone())
+    };
+    chat.apply(&change(
+        2,
+        1,
+        json!(["Two!", "Three"]),
+        json!(["a/1", "a/2"]),
+        json!([6500, 7000]),
+    ));
+    assert_eq!(
+        held(&chat),
+        (
+            vec!["a/0".into(), "a/1".into(), "a/2".into()],
+            vec![6000, 6500, 7000]
+        )
+    );
+    // Its last goes.
+    chat.apply(&change(3, 2, json!([]), json!([]), json!([])));
+    assert_eq!(
+        held(&chat),
+        (vec!["a/0".into(), "a/1".into()], vec![6000, 6500])
+    );
+}
+
+#[test]
+fn a_chat_is_drawn_from_the_log_while_its_topic_says_so() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let messages = json!([turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([line(1, 1)]), messages.clone()));
+    // Nothing before its rows are read.
+    chat.draw_logged("t1", &mut book, 1);
+    assert!(drawn(&chat).is_empty());
+    read(
+        &mut book,
+        &json!([row(2, "z", "Before"), row(3, "a/0", "One")]),
+    );
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(drawn(&chat), ["Before", "One", "Two"]);
+    // A reply's quote, or what is read aloud, is of what is drawn.
+    assert_eq!(chat.shown(TOPIC, "c.2").unwrap().text, "Before");
+    assert_eq!(chat.spoken_text(TOPIC, "c.2", false), "Before.");
+    // The server can't answer for it any more: from its messages.
+    chat.apply(&snapshot(None, json!([]), messages));
+    chat.draw_logged("t1", &mut book, 3);
+    assert!(chat.logged(TOPIC).is_none());
+    assert_eq!(chat.drawn("t1").len(), 1);
+}
+
+#[test]
+fn the_list_says_the_servers_line_and_what_is_live() {
+    let mut chat = Chat::new();
+    let live = json!([turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([line(3, 1)]), live));
+    let active = |chat: &Chat| chat.activity(&chat.state.topics["t1"]);
+    assert_eq!(chat.unread(TOPIC), 3);
+    assert_eq!(chat.markable(None), ["t1"]);
+    assert_eq!(
+        chat.row_preview(TOPIC, AgentState::Idle).unwrap(),
+        "The last row"
+    );
+    assert_eq!(active(&chat), 6000);
+    let running = chat.row_preview(TOPIC, AgentState::Running).unwrap();
+    assert!(running.contains("Two"), "{running}");
+    // A line of a chat it had before says nothing.
+    let mut old = line(7, 1);
+    old["log_chat"] = "old".into();
+    chat.apply(&event(2, "chat_line", old));
+    assert_eq!(chat.unread(TOPIC), 0);
+    chat.apply(&event(3, "chat_line", line(2, 1)));
+    assert_eq!(chat.unread(TOPIC), 2);
+    chat.apply(&event(4, "topic_deleted", json!({"topic": "t1"})));
+    assert!(chat.state.lines.is_empty());
+}
+
+#[test]
+fn reading_moves_the_rows_mark_of_the_chat_it_has_now() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    chat.apply(&snapshot(Some("c"), json!([line(2, 1)]), json!([])));
+    assert_eq!(chat.mark_rows_read(TOPIC), None);
+    read(
+        &mut book,
+        &json!([row(2, "z", "Before"), row(3, "a/0", "One")]),
+    );
+    chat.draw_logged("t1", &mut book, 2);
+    assert_eq!(chat.mark_rows_read(TOPIC), Some((3, "c".into())));
+    assert_eq!(chat.unread(TOPIC), 0);
+    assert_eq!(chat.mark_rows_read(TOPIC), None);
+    // Another device's.
+    let read_n = |chat: &Chat| chat.state.lines["t1"].read_n;
+    let told = |seq, n, of: &str| {
+        event(
+            seq,
+            "read",
+            json!({"topic": "t1", "upto": "0", "n": n, "log_chat": of}),
+        )
+    };
+    chat.apply(&told(2, 9, "old"));
+    assert_eq!(read_n(&chat), 3);
+    chat.apply(&told(3, 5, "c"));
+    assert_eq!(read_n(&chat), 5);
+}

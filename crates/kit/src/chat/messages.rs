@@ -66,6 +66,7 @@ impl Chat {
             .find(|m| m.id == id)
     }
 
+    /// A chat's messages as they came, whatever it is drawn from.
     pub fn list(&self, k: &str) -> &[Message] {
         self.state.messages.get(k).map_or(&[], Vec::as_slice)
     }
@@ -142,6 +143,10 @@ impl Chat {
     /// When a chat was last active, as every screen says it: by its messages (`last_active`),
     /// else when it was made.
     pub fn activity(&self, topic: &Topic) -> i64 {
+        if let Some(line) = self.line(Some(&topic.id)) {
+            let live = self.newest_live(&topic.id, topic.state);
+            return live.map_or(line.active_ms, |live| live.ts.max(line.active_ms));
+        }
         last_active(self.list(&topic.id)).unwrap_or(topic.created_ms)
     }
 
@@ -212,6 +217,13 @@ impl Chat {
     /// `state`, from its newest message outside a folded routine run (its
     /// newest at all when it holds only those); none while it has none.
     pub fn row_preview(&self, topic: Option<&str>, state: AgentState) -> Option<String> {
+        if let (Some(line), Some(id)) = (self.line(topic), topic) {
+            let live = self
+                .newest_live(id, state)
+                .map(|live| live.row_preview(state));
+            let live = live.filter(|said| !said.is_empty());
+            return live.or_else(|| line.preview.clone());
+        }
         let list = self.list(&key(topic));
         latest(list).or(list.last()).map(|m| m.row_preview(state))
     }
@@ -252,7 +264,8 @@ impl Chat {
     /// A message as the chat shows it: a held one, or by `id~index` one of
     /// a running turn's responses (`Message::displayed`).
     pub fn shown(&self, topic: Option<&str>, id: &str) -> Option<Message> {
-        if let Some(message) = self.find(topic, id) {
+        let drawn = self.drawn(&key(topic)).iter().find(|m| m.id == id);
+        if let Some(message) = drawn.or_else(|| self.find(topic, id)) {
             return Some(message.clone());
         }
         let (held, index) = id.rsplit_once('~')?;
@@ -649,6 +662,12 @@ impl Chat {
     pub fn mark_all_read(&mut self, topic: Option<&str>) -> Option<u64> {
         let upto = self.unread_upto(topic)?;
         self.mark_read(topic, upto);
+        // The server says how many are left; none, as far as this device knows.
+        if self.line(topic).is_some()
+            && let Some(line) = topic.and_then(|topic| self.state.lines.get_mut(topic))
+        {
+            line.unread = 0;
+        }
         Some(upto)
     }
 
@@ -657,6 +676,9 @@ impl Chat {
     }
 
     pub fn unread(&self, topic: Option<&str>) -> usize {
+        if let Some(line) = self.line(topic) {
+            return line.unread as usize;
+        }
         let muted = self.is_muted(topic);
         let read = self.read_marker(topic);
         let mut count = 0;
