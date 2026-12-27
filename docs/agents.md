@@ -168,7 +168,8 @@ Claude's own APIs, and bridges its questions and permission dialogs.
 - **Approvals.** Each permission dialog reaches the iPhone and web apps and the chooser as
   a card with **Allow once** and **Deny**; a subagent's names the subagent. Several open at
   once are answered one by one, in any order. One that only the terminal can answer says so
-  and has no buttons. What you send while a dialog is open waits until its call is done.
+  and has no buttons. A [plan](apps.md#questions-and-approvals) shows whole, with **Approve**
+  and **Reject**. What you send while a dialog is open waits until its call is done.
 - **Titles.** A session started by a Vendetta prompt is titled at once with a short
   Haiku title, as is the first prompt after `/clear`, and a `/goal` session from its
   goal. A manager is titled from your request. A session started with `--name`, or

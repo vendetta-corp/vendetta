@@ -2,7 +2,7 @@
 //! computer was off go; whatever is missing or not known leaves it.
 
 use super::{Key, copier, session};
-use crate::agents::{harness_link, history};
+use crate::agents::{harness_link, history, lifecycle};
 use anyhow::{Context, Result};
 use std::{
     collections::BTreeSet,
@@ -22,6 +22,17 @@ pub fn told_since(conversation: &str, at_ms: i64) -> Result<bool> {
     // The worker links before its plugins run.
     let link = harness_link::held(harness)?;
     told(link.get(), &(harness.into(), session.into()), at_ms)
+}
+
+/// Whether a deleted conversation ran again after that: its receipt no longer stands. One whose
+/// rows alone went has none and did not.
+pub(super) fn ran_again(key: &Key) -> Result<bool> {
+    let conversation = vendetta_protocol::conversation_key("", &key.0, 0, "", &key.1);
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    Ok(lifecycle::carried_out(&requests, &conversation)
+        .next()
+        .is_some()
+        && history::deleted_for_good(&[&conversation])?.is_empty())
 }
 
 pub(super) fn told(harness: &dyn Harness, key: &Key, at_ms: i64) -> Result<bool> {

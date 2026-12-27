@@ -99,6 +99,10 @@ pub struct Approval {
     /// that can't tell.
     #[serde(default)]
     pub whole: bool,
+    /// The plan it asks to go on with, whole, in Markdown, which `input` and
+    /// `full` leave out: allowed, the agent goes on with exactly this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
     pub reason: Option<String>,
     /// The subagent whose call asks, by its task; absent for the main loop's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +118,10 @@ pub const MAX_APPROVALS: usize = 16;
 pub const MAX_APPROVAL_ARGUMENTS: usize = 32;
 /// Bytes their names and texts take together at most.
 pub const MAX_APPROVAL_BYTES: usize = DETAIL_INPUT_BYTES;
+/// Bytes a [plan](Approval::plan) takes at most.
+pub const MAX_PLAN_BYTES: usize = 48 * 1024;
+/// Characters of the owner's words for why they reject one, at most.
+pub const MAX_PLAN_WORDS: usize = 4000;
 
 impl Approval {
     pub fn validate(&self) -> Result<()> {
@@ -158,6 +166,16 @@ impl Approval {
             "Invalid approval text"
         );
         ensure!(
+            self.plan.as_deref().is_none_or(|plan| {
+                !plan.trim().is_empty()
+                    && plan.len() <= MAX_PLAN_BYTES
+                    && !plan
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }),
+            "Invalid plan"
+        );
+        ensure!(
             self.reason
                 .as_deref()
                 .is_none_or(|reason| line(reason, 300)),
@@ -176,6 +194,18 @@ impl Approval {
     /// on, what it is for, its file with an edit's text and replacement, and
     /// each argument left by its name.
     pub fn card(&self) -> vendetta_app_wire::Approval {
+        if let Some(plan) = &self.plan {
+            return vendetta_app_wire::Approval {
+                tool: self.tool.clone(),
+                title: Some("Plan".into()),
+                code: Some(plan.clone()),
+                plan: true,
+                agent: self.agent.clone(),
+                terminal: self.terminal,
+                answerable: (!self.terminal).then_some(vendetta_app_wire::Answerable::NOW),
+                ..vendetta_app_wire::Approval::default()
+            };
+        }
         let mut left: BTreeMap<&str, &str> = self
             .input
             .iter()
@@ -222,6 +252,7 @@ impl Approval {
             new,
             args: (!args.is_empty()).then(|| args.join("\n")),
             partial: !self.whole,
+            plan: false,
             reason: self.reason.clone().filter(|reason| !reason.is_empty()),
             decision: None,
             agent: self.agent.clone(),

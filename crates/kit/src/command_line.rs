@@ -623,6 +623,9 @@ fn show(card: &PriorityCard) -> CommandAction {
 }
 
 fn no_button(card: &PriorityCard, allow: bool) -> String {
+    if card.allow.is_none() && card.deny.is_none() && card.call.is_none() {
+        return format!("Open {}'s chat to answer its plan.", card.title);
+    }
     if allow {
         return format!(
             "Not all of {}'s request shows here. Open its chat to allow it.",

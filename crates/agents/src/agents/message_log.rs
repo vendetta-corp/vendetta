@@ -137,6 +137,9 @@ pub fn start() -> std::io::Result<()> {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
             std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
+            if let Err(error) = history::void_earlier_receipts() {
+                eprintln!("Which deleted conversations ran again can't be told: {error:#}");
+            }
             let mut told = String::new();
             while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
@@ -485,8 +488,20 @@ impl Keeper {
         let known = self.chats.get(key);
         if known.is_none() && !target.live && self.log().was_deleted(&key.0, &key.1)? {
             // Its transcript is still there. Only one its owner resumed is kept again.
-            self.read_to_end(key, before);
-            return Ok(false);
+            match used::ran_again(key) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.read_to_end(key, before);
+                    return Ok(false);
+                }
+                Err(error) => {
+                    eprintln!(
+                        "Message log: whether a deleted chat ran again is not known: {error:#}"
+                    );
+                    self.failed = true;
+                    return Ok(false);
+                }
+            }
         }
         let mut again = self.again.remove(key);
         again.take_if(|again| there.is_none_or(|(path, _)| path != again.path));

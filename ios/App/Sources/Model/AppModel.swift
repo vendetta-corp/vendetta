@@ -689,6 +689,8 @@ final class AppModel {
     /// Lost sends this device could not send again, said once: the server
     /// lists them on every connection until they arrive.
     @ObservationIgnored var lostUnsendable: Set<String> = []
+    /// Lost sends whose files were going up as the server said so: the copy their chat shows is the lost one.
+    @ObservationIgnored var lostUploading: Set<String> = []
     /// Sends whose outcome someone will ask for, and outcomes that came before they did.
     @ObservationIgnored var awaitedSends: Set<String> = []
     @ObservationIgnored var sendOutcomes: [String: SendOutcome] = [:]

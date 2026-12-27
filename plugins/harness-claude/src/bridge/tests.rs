@@ -657,19 +657,21 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
-    let approve = |host: &Host, approval_id: &str| {
+    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
                 identity: host.identity.clone(),
                 op: Operation::Approve {
                     approval_id: approval_id.into(),
-                    allow: true,
+                    allow,
+                    words: words.map(Into::into),
                 },
             },
             &mut host.response(),
         )
     };
+    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -677,10 +679,20 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             Some(json!({"op":"approve","approval_id":id,"allow":true}))
         );
     }
+    assert!(answer(&host, &id, false, Some("Why")).is_err(), "no plan");
+    // A plan is told whole, and rejected with the owner's words.
+    let plan =
+        json!([{"id":id,"tool":"ExitPlanMode","input":{},"plan":"# Ship it\n","reason":null}]);
+    host.control("/state", &state(3, plan)).unwrap();
+    assert_eq!(
+        answer(&host, &id, false, Some("Smaller")).unwrap(),
+        Some(json!({"op":"approve","approval_id":id,"allow":false,"words":"Smaller"}))
+    );
+    assert!(answer(&host, &id, true, Some("Smaller")).is_err());
     // One only the terminal answers is told, never answered from here.
     let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
         "agent":"Review","terminal":true}]);
-    host.control("/state", &state(3, told)).unwrap();
+    host.control("/state", &state(4, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
@@ -698,7 +710,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .enumerate()
     {
         let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
-        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+        host.control("/state", &state(seq + 5, json!([invalid, beside])))
             .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
         assert!(snapshot.state == State::Approval);
@@ -714,11 +726,11 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                 "whole":true,"reason":null})
         })
         .collect();
-    host.control("/state", &state(8, json!(many))).unwrap();
+    host.control("/state", &state(9, json!(many))).unwrap();
     let held = &host.snapshot.as_ref().unwrap().approvals;
     assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
     assert_eq!(held[0].id, format!("{:032x}", 0));
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
+    let idle = br#"{"v":1,"seq":10,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
 }
 #[test]
@@ -1296,7 +1308,12 @@ fn http_rejects_ambiguous_framing() {
 }
 #[test]
 fn what_was_left_unsent_is_refused_with_why() {
-    for status in ["taken", "after_turn", "stopped"] {
+    for (status, error) in [
+        ("taken", "taken"),
+        ("after_turn", "after_turn"),
+        ("stopped", "stopped"),
+        ("busy", "typing"),
+    ] {
         let mut host = host();
         let (stream, client) = UnixStream::pair().unwrap();
         host.pending = Some(Pending {
@@ -1320,7 +1337,7 @@ fn what_was_left_unsent_is_refused_with_why() {
         let reply: Value = serde_json::from_str(&reply).unwrap();
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["rejected"], true, "nothing was sent");
-        assert_eq!(reply["error"], status);
+        assert_eq!(reply["error"], error);
     }
 }
 #[test]

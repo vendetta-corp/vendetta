@@ -2,9 +2,9 @@
 //! goes only when all that came after that are, so what may be somebody's is not listed: no kind
 //! nobody looked at, and no text that quotes the user.
 
-use super::{given, interrupted, log_only, tool_block};
+use super::{given, interrupted, other_form, tool_block};
 use serde_json::Value;
-use vendetta_harness::LogOnly;
+use vendetta_harness::OtherForm;
 
 /// What Claude tells itself in tags of its own.
 const TAGS: &[&str] = &[
@@ -90,7 +90,7 @@ fn attachment(value: &Value) -> bool {
 }
 
 fn user(value: &Value) -> bool {
-    if matches!(log_only(value), Some(LogOnly::Reload)) {
+    if matches!(other_form(value), Some(OtherForm::Reload)) {
         return true;
     }
     // What the owner sent through Vendetta is theirs, whatever it looks like.

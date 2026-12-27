@@ -155,15 +155,29 @@ pub enum HiddenInput {
     StepStop,
 }
 
-/// What the log takes from a record that history passes over.
+/// What a record says of [background work](Plugin::background).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background<'v> {
+    /// The call of this ID asks for some: its result is to say what became of it.
+    Asked(&'v str),
+    /// It started, or was resumed.
+    Started(&'v str),
+    /// Some started whose end no record would tell.
+    Unknown,
+    /// The calls the record answers left none running.
+    Nothing,
+}
+
+/// What a record says in a form of its own. The log takes all of it, history the prompts shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogOnly {
+pub enum OtherForm {
     /// What the owner typed that the harness carried out itself, such as a shell line.
     Command(String),
-    /// A prompt, in a form of its own.
+    /// A prompt; not `shown` when its words may be the harness's own.
     Prompt {
         text: String,
         images: Vec<vendetta_protocol::MessageImage>,
+        shown: bool,
     },
     /// Something said to the agent by no prompt, such as another session's message.
     Told(String),
@@ -637,6 +651,18 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The id of the background work, as the session's status names it, that a
+    /// record says has ended.
+    fn ended_work<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// What a record says of background work its calls start, resume or ask
+    /// for, by the ids [`ended_work`](Self::ended_work) tells their ends with.
+    fn background<'v>(&self, _value: &'v Value) -> Vec<Background<'v>> {
+        Vec::new()
+    }
+
     /// The background jobs a record says its calls started, as a later
     /// [follow-up](HiddenInput::FollowUp) names them.
     fn jobs(&self, _value: &Value) -> Vec<String> {
@@ -848,9 +874,9 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// What only the log reads of a record.
-    fn log_only(&self, _value: &Value) -> Option<LogOnly> {
-        None
+    /// What a record says in a form that `reminder_content` alone does not tell.
+    fn other_forms(&self, _value: &Value) -> Vec<OtherForm> {
+        Vec::new()
     }
 
     /// Whether a record the log takes nothing from seems to hold what somebody said, in a form not

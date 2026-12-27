@@ -69,19 +69,14 @@ impl Router {
             ensure!(
                 update.authorized
                     && !self.notice_pending(&update.destination)
-                    && self
-                        .state
-                        .topics
-                        .iter()
-                        .any(
-                            |topic| topic.destination.as_ref() == Some(&update.destination)
-                                && topic.conversation_key == expected.conversation_key
-                                && topic.process_key == expected.process_key
-                                && topic.pending.is_none()
-                                && !topic.deleted
-                                && !topic.superseded
-                                && !topic.closing
-                        ),
+                    && self.state.topics.iter().any(|topic| self
+                        .chat_of(topic, &update.destination)
+                        && topic.conversation_key == expected.conversation_key
+                        && topic.process_key == expected.process_key
+                        && topic.pending.is_none()
+                        && !topic.deleted
+                        && !topic.superseded
+                        && !topic.closing),
                 "Initial prompt binding changed"
             );
             expected.conversation_key.clone()
@@ -134,13 +129,6 @@ impl Router {
                 if let Some(index) = master
                     && self.restarting(index)
                 {
-                    if !self.holds_behind_approval(index, update) {
-                        return done(self.rejected_input(
-                            update,
-                            Refusal::NoMaster,
-                            "The Master is restarting. Nothing was sent; send it again shortly.",
-                        ));
-                    }
                     let topic = &self.state.topics[index];
                     let (key, process) =
                         (topic.conversation_key.clone(), topic.process_key.clone());
@@ -248,7 +236,7 @@ impl Router {
         // Nothing overtakes what this chat sent before it, nor its /stop.
         if (self.held_prompts.contains_key(&key) || self.held_stops.contains_key(&key))
             && message
-            && (!root || self.state.topics[index].destination.as_ref() == Some(&update.destination))
+            && (!root || self.chat_of(&self.state.topics[index], &update.destination))
             && !second_pass
         {
             // A reset is no prompt: held, it would go as one.
@@ -357,7 +345,7 @@ impl Router {
             {
                 return done(self.hold_stop(update, agent));
             }
-            let ended = self.terminate_topic(index, update.sequence, true)?;
+            let ended = self.terminate_topic(index, update.sequence, Some(&update.destination))?;
             let (stopping, continues) = match ended {
                 reset::Terminated::Refused => return Ok(None),
                 reset::Terminated::Exited { continues } => (None, continues),
