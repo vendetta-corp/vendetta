@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -292,9 +292,61 @@ pub(crate) fn sandbox_declares(keys: &[&str]) -> bool {
         })
 }
 
-/// Whether either key of an agent is a managed declared agent's: inside a
-/// sandbox, one its host declares.
+vendetta_instance::instance_local! {
+    static ELSEWHERE: std::sync::OnceLock<fn() -> Vec<Declared>> = std::sync::OnceLock::new();
+}
+
+/// The managed agents of the project files other workers run, their keys
+/// wrapped.
+fn elsewhere() -> Vec<Declared> {
+    let mut agents = ELSEWHERE.get().map_or_else(Vec::new, |bindings| bindings());
+    agents.retain(Declared::active);
+    agents
+}
+
+fn declared_elsewhere(keys: &[&str; 2]) -> bool {
+    let agents = elsewhere();
+    let Some(me) = vendetta_base::enrollment::worker_id().filter(|_| !agents.is_empty()) else {
+        return false;
+    };
+    keys.iter().any(|key| {
+        let wrapped = vendetta_protocol::worker_key(&me, key);
+        let key = wrapped.as_deref().unwrap_or(key);
+        agents.iter().any(|agent| agent.names(key))
+    })
+}
+
+/// Each sandbox's own keys of its agents that a project file declares,
+/// whichever worker runs that file.
+pub fn declared_in_sandboxes() -> BTreeMap<String, BTreeSet<String>> {
+    let mut agents = current().map_or_else(|_| Vec::new(), |store| store.agents.clone());
+    agents.retain(Declared::active);
+    agents.extend(elsewhere());
+    let me = vendetta_base::enrollment::worker_id();
+    let mut declared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for key in agents.iter().flat_map(Declared::keys) {
+        let own = match vendetta_protocol::worker_identity(&key) {
+            Some((worker, own)) if me.as_deref() == Some(worker) => own,
+            Some(_) => continue,
+            None => &key,
+        };
+        if let Some((sandbox, inner)) = vendetta_protocol::sandbox_identity(own) {
+            let keys = declared.entry(sandbox.to_owned()).or_default();
+            keys.insert(inner.to_owned());
+        }
+    }
+    declared
+}
+
+/// Whether either key of an agent is a managed declared agent's, whichever
+/// worker runs its file.
 pub fn is_declared(conversation: &str, process: &str) -> bool {
+    declared_here(conversation, process) || declared_elsewhere(&[conversation, process])
+}
+
+/// Whether either key of an agent is a managed one of this worker's own files:
+/// inside a sandbox, one its host declares.
+pub fn declared_here(conversation: &str, process: &str) -> bool {
     if sandbox_declares(&[conversation, process]) {
         return true;
     }
@@ -324,6 +376,54 @@ pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
             }
         }
         Ok(paused)
+    })
+}
+
+/// The boot and start of the process a key names, a sandbox's or another
+/// worker's too.
+fn run_of(key: &str) -> Option<(&str, u64)> {
+    let own = vendetta_protocol::on_its_worker(key);
+    let own = vendetta_protocol::sandbox_identity(own).map_or(own, |(_, inner)| inner);
+    let (boot, _, _, start) = vendetta_protocol::process_identity(own)?;
+    Some((boot, start.parse().ok()?))
+}
+
+/// Whether process `key` started after `known`, or since another boot.
+pub fn later_run(key: &str, known: &str) -> bool {
+    match (run_of(key), run_of(known)) {
+        (Some((boot, start)), Some((known_boot, known_start))) => {
+            boot != known_boot || start > known_start
+        }
+        _ => false,
+    }
+}
+
+/// Whether process `key` started after `known` in the same boot: across boots
+/// which came first can't be told.
+pub fn later_in_boot(key: &str, known: &str) -> bool {
+    match (run_of(key), run_of(known)) {
+        (Some((boot, start)), Some((known_boot, known_start))) => {
+            boot == known_boot && start > known_start
+        }
+        _ => false,
+    }
+}
+
+/// The worker it ran on says someone stopped its last run, `process`: paused,
+/// as a stop here pauses one. Only while the start's claim holds.
+pub fn closed_there(folder: &str, id: &str, claimed: i64, process: &str) -> Result<()> {
+    update(|store| {
+        if let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.folder == folder
+                && agent.id == id
+                && !agent.superseded
+                && agent.starting == Some(claimed)
+        }) {
+            agent.starting = None;
+            agent.paused = true;
+            agent.process_key = Some(process.to_owned());
+        }
+        Ok(())
     })
 }
 
@@ -604,9 +704,11 @@ vendetta_instance::instance_local! {
 }
 
 /// How this worker is named among a coordinator's, which each mark says, as
-/// it runs the file; set once it serves.
-pub fn install(worker: fn() -> Option<String>) {
+/// it runs the file, and the bindings of the files other workers run; set
+/// once it serves.
+pub fn install(worker: fn() -> Option<String>, elsewhere: fn() -> Vec<Declared>) {
     let _ = WORKER.set(worker);
+    let _ = ELSEWHERE.set(elsewhere);
 }
 
 /// `declared` for a `list_agents` or `list_history` entry, from one store read.
@@ -704,5 +806,18 @@ mod tests {
         store.agents[1].idle_stopped = true;
         store.agents[1].paused = true;
         assert!(wake_in(&mut store, &["conversation-idle"], 9).is_none());
+    }
+
+    #[test]
+    fn only_a_run_that_began_later_is_a_start() {
+        let run = |boot: &str, start: u64| {
+            let own = vendetta_protocol::process_key(boot, "claude", 7, &start.to_string());
+            vendetta_protocol::sandbox_key("shop", &own).unwrap()
+        };
+        assert!(later_run(&run("b", 20), &run("b", 10)));
+        assert!(later_run(&run("c", 5), &run("b", 10)));
+        for known in [run("b", 10), run("b", 30), "conversation".into()] {
+            assert!(!later_run(&run("b", 10), &known), "{known}");
+        }
     }
 }

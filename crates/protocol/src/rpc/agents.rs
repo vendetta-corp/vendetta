@@ -829,6 +829,10 @@ pub struct HistoryListing {
     pub created_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<crate::Declared>,
+    /// Its last run was closed (`close_agent`): a project file that declares
+    /// it does not start it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
     /// Its worker's message log's name of its chat; absent while the log has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_chat: Option<String>,

@@ -95,6 +95,7 @@ impl Reconciler {
             });
             if let Some(agent) = found {
                 run.exited = None;
+                run.waits = 0;
                 run.next = None;
                 run.missing_since = None;
                 if run.started.is_none() {
