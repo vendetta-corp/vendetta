@@ -80,6 +80,23 @@ impl Drop for LastingChild {
     }
 }
 
+/// Ends `held` and every process that descends from them: told to first, killed after `grace`.
+pub fn end(held: HashMap<u32, Pinned>, grace: Duration) {
+    let started = stopped(held);
+    for process in started.values() {
+        let _ = process.terminate();
+        let _ = process.resume();
+    }
+    let until = Instant::now() + grace;
+    for process in started.values() {
+        let _ = process.wait(until.saturating_duration_since(Instant::now()));
+    }
+    // Looked for again: those that go on may have started others since.
+    for process in stopped(started).values() {
+        let _ = process.kill();
+    }
+}
+
 /// Those `held` that still run and every process that descends from them, each
 /// stopped, so none starts another while the rest are looked for.
 fn stopped(mut held: HashMap<u32, Pinned>) -> HashMap<u32, Pinned> {

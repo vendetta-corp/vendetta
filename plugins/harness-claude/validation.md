@@ -104,8 +104,8 @@ agent changes model and effort idle and mid-turn, past Claude's check; a dialog 
 settle holds input. `python3 tests/claude_managed_switch.py`: under an organization's
 hooks a switch asks only once the screen shows its question, and is never told as done before it is.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
-turn is interrupted while its model answers, while its tool runs (the command
-stops, as with Escape), while the first of two calls runs (the second never starts),
-and while a tool runs as the model still streams, and the session takes its next prompt; and after Escape in
+turn is interrupted as its model answers, while its tool runs (all it started
+ends, background work stays), while the first of two calls runs (the second never starts),
+and as the model streams, and the session takes its next prompt; and after Escape in
 its terminal, an agent's prompt is refused as Claude holds it, and the owner's is entered there once nobody
 types, the draft put back.

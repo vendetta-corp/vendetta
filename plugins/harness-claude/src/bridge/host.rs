@@ -8,8 +8,8 @@ use super::wire::{
 };
 use super::{
     BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
-    background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
-    valid_cwd, valid_session, without_shells,
+    background_shells, command_time, leftover, limit, login_renewed, nonce, parent, peer, store,
+    uid, valid_cwd, valid_session, without_shells,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -34,6 +34,8 @@ pub(super) struct Host {
     pub(super) snapshot: Option<Snapshot>,
     pub(super) healthy: Option<Instant>,
     pub(super) pending: Option<Pending>,
+    /// Claude's shells as the pending interrupt found them.
+    pub(super) interrupted: Vec<leftover::Shell>,
     pub(super) settled: Option<(String, String, Settlement)>,
     pub(super) hook: PathBuf,
     pub(super) hook_inode: Option<(u64, u64)>,
@@ -152,9 +154,11 @@ impl Host {
         delivery: Option<Delivery>,
         output: Option<String>,
     ) {
+        let interrupted = std::mem::take(&mut self.interrupted);
         if let Some(mut pending) = self.pending.take() {
             let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
+                leftover::end(interrupted);
                 response["submitted"] = json!(true);
                 // Closed: the next state may still be on its way.
                 if let (Some(answered), Some(snapshot)) = (&pending.approval, &mut self.snapshot) {
@@ -820,6 +824,14 @@ impl Host {
                 let time = command_time(&command, slash);
                 let approval = command["approval_id"].as_str().map(str::to_owned);
                 let submit = submit || command["op"] == "type";
+                // A subagent's shell cannot be told from the main loop's.
+                let alone = self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.tools.is_empty() && s.subagents.is_empty());
+                if command["op"] == "interrupt" && alone {
+                    self.interrupted = leftover::shells(self.identity.pid);
+                }
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),

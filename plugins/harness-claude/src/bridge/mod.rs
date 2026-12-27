@@ -64,6 +64,7 @@ const IO_TIME: Duration = Duration::from_millis(250);
 const MAX_FATES: usize = 64;
 
 mod host;
+mod leftover;
 mod limit;
 mod transport;
 mod wire;
@@ -530,6 +531,7 @@ pub(crate) fn run() -> Result<()> {
         snapshot: None,
         healthy: None,
         pending: None,
+        interrupted: Vec::new(),
         settled: None,
         hook,
         hook_inode: None,
