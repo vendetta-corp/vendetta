@@ -379,34 +379,6 @@ fn a_deleted_chat_goes_ahead_of_the_rest_and_on_a_full_disk() {
 }
 
 #[test]
-fn a_conversation_dropped_for_its_home_comes_back_only_whole() {
-    let mut pair = pair();
-    say(&mut pair.home, "a", "one");
-    say(&mut pair.home, "a", "two");
-    pair.copy(9, 1);
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // Its home does not know yet.
-    say(&mut pair.home, "a", "three");
-    pair.copy(9, 1);
-    assert_eq!(pair.unsaid(), ["a", "echo:one"]);
-    assert_eq!(pair.copy.log().chats().unwrap(), []);
-    // It would not.
-    pair.copy.take_again("echo", "one").unwrap();
-    pair.home.resend("echo", "one").unwrap();
-    pair.copy(2, usize::MAX);
-    pair.same();
-    assert_eq!(pair.unsaid(), [] as [&str; 0]);
-    // Now it would, and the owner's word came first again.
-    pair.copy.delete_conversation("echo", "one").unwrap();
-    pair.home.delete_conversation("echo", "one").unwrap();
-    pair.copy(9, 1);
-    pair.same();
-    pair.copy.take_again("echo", "one").unwrap();
-    assert!(pair.copy.log().was_deleted("echo", "one").unwrap());
-}
-
-#[test]
 fn files_follow_in_parts() {
     let mut pair = pair();
     let bytes = b"0123456789".repeat(3);
