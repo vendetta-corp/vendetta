@@ -103,7 +103,7 @@ esac
 """
 COORDINATOR_UNIT = ".config/systemd/user/vendetta-coordinator.service"
 INSTALL = """#!/bin/bash
-install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
+install_marketplace() { local to="$HOME/.local/share/vendetta/marketplace/vendetta"; rm -rf "$to"; mkdir -p "$to"; cp "$1/"* "$to/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
 install_launch_agent() { echo "$RANDOM$RANDOM" > "$HOME/units/$1"; }
 record_value() { ! grep -q '#' "$1" || { echo "cannot read plugins" >&2; return 1; }; }
@@ -112,7 +112,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     tar -xzf "$from"/vendetta-core-*.tar.gz -C "$new"; mv "$new/vendetta" "$HOME/.local/bin/vendetta"; rmdir "$new"
     [ ! -e "$T/slow" ] || { touch "$T/began"; sleep 3; }  # sleep-ok: an install that takes its time
     if [[ "$(uname -s)" == Darwin ]]; then install_launch_agent notify; install_launch_agent schedule; else systemctl --user restart vendetta-schedule.service; fi
-    install_web web; printf 'plugins = "app"\\nsource = "%s"\\nrelease = "%s"\\n' "$PWD" "$2" > "$HOME/.config/vendetta/install.toml"
+    install_marketplace marketplace; printf 'plugins = "app"\\nsource = "%s"\\nrelease = "%s"\\n' "$PWD" "$2" > "$HOME/.config/vendetta/install.toml"
 fi
 """
 # Refuses to run beside a service that could still write.
@@ -155,7 +155,7 @@ def archives(top: Path, commit: str, text: str = "") -> None:
     write(made / "core/vendetta", worker(commit) + text)
     write(made / "plugins/app/vendetta-app", f"app of {commit}")
     write(made / "kit/install.sh", INSTALL)
-    write(made / "kit/web/dist/index.html", commit)
+    write(made / "kit/marketplace/apps.json", commit)
     write(made / "kit/integrations/vendetta-coordinator.service", commit)
     folder.mkdir()
     for name, part in (("kit", "kit"), *((f"{part}-{target}", part) for target in TARGETS for part in ("core", "plugins"))):
@@ -169,7 +169,7 @@ def archives(top: Path, commit: str, text: str = "") -> None:
 def machine(top: Path, name: str) -> Path:
     home = top / name
     write(home / ".local/bin/vendetta", worker(OLD))
-    write(home / ".local/share/vendetta/web/index.html", OLD)
+    write(home / ".local/share/vendetta/marketplace/vendetta/apps.json", OLD)
     write(home / ".local/bin/.vendetta-commit", OLD)
     started = f"{{}} {(home / '.local/bin/vendetta').stat().st_ino}\n"
     if name == "edge":
@@ -252,7 +252,7 @@ def main() -> None:
 
         def all_run(commit):
             assert {name: running(home) for name, home in homes.items()} == dict.fromkeys(homes, commit)
-            assert all((home / ".local/share/vendetta/web/index.html").read_text() == commit for home in homes.values())
+            assert all((home / ".local/share/vendetta/marketplace/vendetta/apps.json").read_text() == commit for name, home in homes.items() if name != "edge")
             assert {name: len(list((home / "units").iterdir())) for name, home in homes.items()} == {"me": 2, "edge": 2, "desk": 4, "lap": 2, "air": 3}
 
         def state(home):

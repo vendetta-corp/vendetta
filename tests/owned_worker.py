@@ -203,12 +203,6 @@ def own_data(env):
         if not containers.exists() and not containers.is_symlink():
             containers.parent.mkdir(parents=True, exist_ok=True)
             containers.symlink_to(Path(owner) / 'containers', target_is_directory=True)
-        # The app plugin serves the web client from the data folder; a stand-in
-        # page, so a test never serves the owner's installed one.
-        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
-        web.mkdir(parents=True, exist_ok=True)
-        if not (web / 'index.html').exists():
-            (web / 'index.html').write_text('<!doctype html><title>Vendetta test</title>\n')
     return Path(env['XDG_DATA_HOME']) / 'vendetta'
 
 

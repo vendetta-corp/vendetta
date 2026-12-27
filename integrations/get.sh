@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs Vendetta from a GitHub release: curl -fsSL https://vendetta.sh/install.sh | bash
 #
-# Fetches the release's kit (install.sh, its lists and services, the web client built),
+# Fetches the release's kit (install.sh, its lists and services),
 # checks it against the release's SHA256SUMS, keeps it in ~/.local/share/vendetta/kit, and
 # runs its install.sh, which downloads the plugins you pick. Arguments go to install.sh:
 #   curl -fsSL https://vendetta.sh/install.sh | bash -s -- --plugins app,telegram --yes

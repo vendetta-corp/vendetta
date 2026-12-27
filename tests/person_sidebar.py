@@ -9,8 +9,8 @@ as this test reads a real one: no build, no container.
 The admin, an owned worker on rootless Podman with a sandbox project (`atlas`) whose
 Claude talks to a synthetic loopback model through its proxy, and a person added by
 the real `vendetta people add` (tests/people.py) with their Chats sandbox and Master.
-The admin shares `atlas` with them. In the real web client, built and served from
-the person's own app endpoint (tests/person_sidebar_browser.mjs, one browser profile
+The admin shares `atlas` with them. In the real web app, built and served at an
+address of its own (tests/person_sidebar_browser.mjs, one browser profile
 throughout), its list switched from By state, a new browser's, to By project with every
 project open, "+" starts an agent in the shared project and one in a sandbox project
 of their own. Then their units restart; their project's container loses its
@@ -26,6 +26,8 @@ Everything it creates is removed by exact name; nothing is pruned.
 """
 import argparse
 import contextlib
+import functools
+import http.server
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -104,8 +107,20 @@ def pair(plugin, env, port):
 # A cold sandbox start at the sharer's, its harness's first turn included.
 START_S = int(os.environ.get('VENDETTA_TEST_PERSON_SIDEBAR_START_MS', '300000')) / 1000
 
+@contextlib.contextmanager
+def served(folder, port):
+    """The files of `folder` at http://127.0.0.1:`port`."""
+    class Files(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+    with http.server.ThreadingHTTPServer(('127.0.0.1', port), functools.partial(Files, directory=str(folder))) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield
+        server.shutdown()
+
+
 def browser(url, token, profile, *args, timeout=180):
-    done = subprocess.run(['node', str(BROWSER), url, token, str(profile), *args], capture_output=True,
+    done = subprocess.run(['node', str(BROWSER), *url, token, str(profile), *args], capture_output=True,
                           text=True, timeout=timeout)
     assert done.returncode == 0, f'the browser: {args}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}'
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -222,6 +237,7 @@ def main():
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
+    web_port = people_fixture.free_port()
     config.write_text(owned_worker.tmux_table(tmux) + proxy_table + f'''
 [sandboxes]
 runtime = "{RUNTIME}"
@@ -240,6 +256,7 @@ display_name = "Georgi"
 [plugins.app]
 listen = "127.0.0.1:{people_fixture.free_port()}"
 public_url = "wss://test.ts.net:8743/v1"
+web_address = "http://127.0.0.1:{web_port}"
 
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
@@ -252,8 +269,9 @@ listen = "{relay_socket}"
     stack = contextlib.ExitStack()
     people = people_fixture.People(scratch, BINARY, env, config)
     try:
-        # The client the person's endpoint serves, as install.sh puts it.
+        # The web app, whose address the person's endpoint takes from the admin's config.
         run(['bun', 'run', 'build'], cwd=ROOT / 'web', timeout=900)
+        stack.enter_context(served(ROOT / 'web/dist', web_port))
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
@@ -268,20 +286,15 @@ listen = "{relay_socket}"
 
         people.add(person, 'Sam')
         tags.append(json.loads((home / 'state/vendetta/people/image.json').read_text())['tag'])
-        theirs = people.config_of(person)
-        text = theirs.read_text()
-        assert '[plugins.app]\n' in text, text
-        theirs.write_text(text.replace('[plugins.app]\n', f'[plugins.app]\nweb = "{ROOT / "web/dist"}"\n', 1))
-        people.restart(person)
         port = people.app_port(person)
         token = pair(plugin, people.env_of(person), port)
-        url = f'http://127.0.0.1:{port}/'
+        url = (f'http://127.0.0.1:{web_port}/', f'ws://127.0.0.1:{port}/v1')
         profile = scratch / 'browser'
         control = owned_worker.Control(people.env_of(person))
         wait(lambda: any(a.get('master') for a in control.call('list_agents')['agents']),
              'their Master', timeout=300)
         control.close()
-        print('PASS a new person with their Chats sandbox and Master, the web client on their endpoint')
+        print('PASS a new person with their Chats sandbox and Master, the web app at its own address')
 
         shared = owner.call('share', {'project': shared_name, 'person': person}, timeout=120)
         assert shared.get('share', {}).get('project') == shared_name, shared

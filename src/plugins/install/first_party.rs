@@ -466,20 +466,6 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
     if let Some(folder) = &downloaded {
         let _ = std::fs::remove_dir_all(folder);
     }
-    if groups
-        .iter()
-        .any(|group| group.data.iter().any(|data| data == "web"))
-    {
-        let script = "source ./install.sh; install_web web";
-        if let Err(error) = super::run(
-            &["bash".into(), "-c".into(), script.into()],
-            Some(source),
-            super::BUILD_TIME,
-            quiet,
-        ) {
-            eprintln!("The web client was not built: {error:#}");
-        }
-    }
     let path = record_path();
     let mut record = read_record(&path)?;
     for group in groups {

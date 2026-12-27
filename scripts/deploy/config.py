@@ -54,20 +54,6 @@ def derive_worktree(repo: str, name: str) -> str:
     return str(r.parent / f"{r.name}-wt" / name)
 
 
-def derive_web_url(raw: dict) -> str:
-    app = raw.get("plugins", {}).get("app", {})
-    if isinstance(app, dict):
-        if isinstance(app.get("port"), int):
-            return f"http://127.0.0.1:{app['port']}/"
-        for key in ("listen", "bind"):
-            bind = app.get(key)
-            if isinstance(bind, str) and ":" in bind:
-                port = bind.rsplit(":", 1)[-1]
-                if port.isdigit():
-                    return f"http://127.0.0.1:{port}/"
-    return ""
-
-
 def wait_setting(deploy: dict, key: str, default: int) -> int:
     value = deploy.get(key, default)
     if type(value) is not int or value < 0:
@@ -98,7 +84,6 @@ def load_deploy_config(config_path: Path) -> dict:
         "state_dir": state_dir,
         "commit_file": f"{bin_dir}/.vendetta-commit",
         "worker_unit": "vendetta-notify.service",
-        "web_url": derive_web_url(raw),
         "remote_branch": "refs/heads/main",
         "slice": "vendetta_tests.slice",
         # Cargo jobs for every build in a round: half the cores unless [deploy] build_jobs says.
