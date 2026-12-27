@@ -125,13 +125,10 @@ impl World {
             PathBuf::from(vendetta_protocol_rt::dirs::var_os("XDG_STATE_HOME").unwrap()),
             PathBuf::from(vendetta_protocol_rt::dirs::var_os("XDG_RUNTIME_DIR").unwrap()),
         ];
-        let program = self.dir.path().join("agent");
-        let program = program.join(vendetta_layers_testing::fixture::ID);
         let mut stack: Vec<PathBuf> = roots.to_vec();
         while let Some(path) = stack.pop() {
-            // The fixture agent's program is this binary, which holds the
-            // fixtures: a link to it, or on a Mac its copy.
-            if path.is_symlink() || path == program {
+            // The fixture agent's program is this binary, which holds the fixtures.
+            if path.is_symlink() {
                 continue;
             }
             if path.is_dir() {
