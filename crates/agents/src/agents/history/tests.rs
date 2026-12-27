@@ -1319,6 +1319,62 @@ fn a_deletion_leaves_what_is_kept_or_scheduled_of_its_process() {
     assert_eq!(deleted_with(None), both[..1]);
 }
 
+/// A receipt stands for exactly its conversation, and only until another process
+/// runs that: neither the end nor the loss of what recorded the run revives it.
+#[test]
+fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
+    vendetta_layers_testing::serve();
+    let (dir, receipts) = (directory(), lifecycle::directory());
+    let transcript = vendetta_layers_testing::tempdir().unwrap();
+    let transcript = transcript.path().join("gone.jsonl");
+    let ran = |pid: u32, session: &str| {
+        let mut entry = entry();
+        (entry.pid, entry.session_id) = (pid, session.into());
+        entry.session_file = transcript.to_string_lossy().into_owned();
+        entry
+    };
+    let delete = |pid: u32, session: &str| {
+        let mut entry = ran(pid, session);
+        entry.exited = true;
+        let made = lifecycle::prepare(&receipts, &[(entry, Vec::new())]).unwrap();
+        assert!(lifecycle::recover_prepared(&receipts, &made[0]).unwrap());
+    };
+    let key = |session: &str| lifecycle::conversation(&ran(1, session));
+    let deleted = |session: &str| !deleted_for_good(&[&key(session)]).unwrap().is_empty();
+    let base = u32::MAX - 100;
+    // One process, `/clear` between them: the second alone is deleted.
+    append(&dir, "hook", &ran(base, "first")).unwrap();
+    append(&dir, "hook", &ran(base, "second")).unwrap();
+    delete(base, "second");
+    assert!(deleted("second") && !deleted("first"));
+    let both = [key("first"), key("second")];
+    let both = both.each_ref().map(String::as_str);
+    assert_eq!(deleted_for_good(&both).unwrap(), [key("second")]);
+    // The process that was deleted voids nothing, late as its word may be.
+    void_receipts(&dir, &ran(base, "second"));
+    assert!(deleted("second"));
+    // Another runs it: what it wrote goes, and the receipt stays void.
+    append(&dir, "hook", &ran(base + 1, "second")).unwrap();
+    assert!(!deleted("second"));
+    let journal = |pid: u32| dir.join(format!("hook-codex-{pid}-99.json"));
+    fs::remove_file(journal(base + 1)).unwrap();
+    assert!(!deleted("second"));
+    // Deleted once more, it is.
+    delete(base + 1, "second");
+    assert!(deleted("second"));
+    // A run recorded without the mark leaves it when its record goes at last.
+    let kept = dir.join("kept-codex-7-99.json");
+    fs::write(&kept, serde_json::to_vec(&[ran(7, "second")]).unwrap()).unwrap();
+    assert!(!deleted("second"));
+    prune_kept(&kept);
+    assert!(!kept.exists() && !deleted("second"));
+    // What can't be read proves nothing.
+    delete(8, "third");
+    assert!(deleted("third"));
+    fs::write(journal(9), "{").unwrap();
+    assert!(deleted_for_good(&[&key("third")]).is_err());
+}
+
 #[test]
 fn deleted_conversations_are_known_by_provider_and_session() {
     let dir = vendetta_layers_testing::tempdir().unwrap();

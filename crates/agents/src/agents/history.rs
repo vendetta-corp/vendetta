@@ -1,7 +1,10 @@
 //! Bounded lifecycle journals, deduplication, server identity, and observed fallback.
 
 use crate::{
-    agents::discovery::{Discovered, ranked_agents},
+    agents::{
+        discovery::{Discovered, ranked_agents},
+        lifecycle,
+    },
     terminals::terminal::Pane,
 };
 use anyhow::{Context, Result, ensure};
@@ -495,9 +498,41 @@ struct Deleted {
 }
 
 /// Whether the owner deleted this conversation from the history in the last
-/// week, as a reusing schedule must know before resuming it.
+/// week, as a reusing schedule must know before resuming it. One a journal
+/// records ran again since: a deletion leaves no record of it.
 pub fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
     conversation_deleted_in(&directory(), provider, session_id)
+}
+
+/// Those of `keys` that were deleted for good: a deletion's receipt names
+/// exactly this conversation, and no process ran it again, by the receipt's mark
+/// or by a journal. A journal that can't be read is an error.
+pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    let mut deleted: Vec<&str> = keys.to_vec();
+    deleted.retain(|key| {
+        let mut receipts = lifecycle::carried_out(&requests, key);
+        receipts.any(|request| !request.ran_again)
+    });
+    if deleted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let before = unread();
+    let recorded = recorded_of(&deleted);
+    ensure!(unread() == before, "The history can't be read whole");
+    let deleted = deleted.into_iter().map(str::to_owned);
+    Ok(deleted.filter(|key| !recorded.contains(key)).collect())
+}
+
+/// Voids the receipts of a deletion of the conversation `entry`, whose process
+/// ran it again ([`lifecycle::ran_again`]).
+fn void_receipts(dir: &Path, entry: &Entry) {
+    let Some(state) = dir.parent().filter(|_| !entry.session_id.is_empty()) else {
+        return;
+    };
+    if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry) {
+        eprintln!("A deleted conversation runs again, and its receipt can't say so: {error:#}");
+    }
 }
 
 /// Whether the conversation this exact process ran was deleted in the last week.
@@ -586,7 +621,15 @@ fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Resu
     Ok(!session_id.is_empty()
         && deleted_lately(dir, |removed| {
             removed.agent.1 == provider && removed.session_id == session_id
-        })?)
+        })?
+        && load_newest_where(
+            dir,
+            chrono::Utc::now().timestamp_millis(),
+            usize::MAX,
+            Window::Any,
+            |entry| entry.provider == provider && entry.session_id == session_id,
+        )
+        .is_empty())
 }
 
 fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
@@ -865,6 +908,9 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
             return Ok(Appended::Written);
         }
     }
+    if !(entries.iter()).any(|saved| saved.session_id == entry.session_id) {
+        void_receipts(dir, &entry);
+    }
     entries.push(entry);
     if entries.len() > JOURNAL_LIMIT {
         entries.drain(..entries.len() - JOURNAL_LIMIT);
@@ -1038,6 +1084,10 @@ fn prune_kept(path: &Path) {
             && fs::symlink_metadata(&entry.session_file)
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }) {
+        // The last that shows its conversations ran.
+        if let Some(dir) = path.parent() {
+            entries.iter().for_each(|entry| void_receipts(dir, entry));
+        }
         let _ = fs::remove_file(path);
     }
 }
@@ -1559,30 +1609,6 @@ fn refresh_journals(
     // per-entry transcript title recovery (`recover_title`).
     if let Some(keys) = only_conversations {
         live.retain(|entry| keys.iter().any(|key| entry.is_conversation(key)));
-    }
-    // Permanent explicit-deletion receipts outlive bounded observation journals.
-    // Do not hide a newly running replacement from local process discovery.
-    if let Some(parent) = dir.parent()
-        && let Ok(requests) = crate::agents::lifecycle::list(&parent.join("notifications"))
-    {
-        let deleted: std::collections::HashSet<&str> = requests
-            .iter()
-            .filter(|request| {
-                matches!(
-                    request.state,
-                    crate::agents::lifecycle::State::Ready
-                        | crate::agents::lifecycle::State::Uncertain
-                        | crate::agents::lifecycle::State::Deleted
-                )
-            })
-            .map(|request| request.conversation_key.as_str())
-            .collect();
-        if !deleted.is_empty() {
-            live.retain(|entry| {
-                !entry.exited
-                    || !deleted.contains(crate::agents::lifecycle::conversation(entry).as_str())
-            });
-        }
     }
     live.truncate(limit);
     // An exited session that never wrote the transcript it resumes from is no conversation.

@@ -21,6 +21,10 @@ pub struct Request {
     pub process_key: String,
     pub topics: Vec<TopicRef>,
     pub state: State,
+    /// Another process ran the conversation since: this says nothing of it any
+    /// more, for good ([`ran_again`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ran_again: bool,
 }
 
 pub fn directory() -> PathBuf {
@@ -91,6 +95,46 @@ fn save(path: &Path, request: &Request) -> Result<()> {
 /// modification times. A request is saved by renaming a file into it and
 /// removed by unlinking one, so any change to its requests changes this.
 pub type FolderStamp = (u64, i64, i64, i64, i64);
+
+/// Voids for good each receipt of the conversation `entry` runs that another
+/// process has: whoever ran it again uses it, whatever becomes of its journal.
+pub(super) fn ran_again(directory: &Path, entry: &Entry) -> Result<()> {
+    let (conversation, process) = (conversation(entry), process(entry));
+    let of_another = |request: &Request| {
+        !request.ran_again
+            && request.conversation_key == conversation
+            && request.process_key != process
+    };
+    let requests = list(directory)?;
+    if !requests.iter().any(of_another) {
+        return Ok(());
+    }
+    let path = directory.join("lifecycle");
+    let _lock = private_directory(&path)?;
+    for request in requests.iter().filter(|request| of_another(request)) {
+        let path = path.join(format!("{}.json", request.id));
+        // Its state may have changed since it was listed.
+        let mut request: Request = read(&path)?;
+        request.ran_again = true;
+        save(&path, &request)?;
+    }
+    Ok(())
+}
+
+/// The receipts of `conversation` whose deletion was carried out: none stands
+/// once every one of them is [`Request::ran_again`].
+pub(super) fn carried_out<'a>(
+    requests: &'a [Request],
+    conversation: &'a str,
+) -> impl Iterator<Item = &'a Request> {
+    requests.iter().filter(move |request| {
+        request.conversation_key == conversation
+            && matches!(
+                request.state,
+                State::Ready | State::Uncertain | State::Deleted
+            )
+    })
+}
 
 fn folder_stamp(path: &Path) -> Option<FolderStamp> {
     let meta = fs::symlink_metadata(path).ok()?;
@@ -591,6 +635,7 @@ fn prepare_from(
                 process_key: process(entry),
                 topics,
                 state: State::Prepared,
+                ran_again: false,
             };
             let destination = path.join(format!("{}.json", request.id));
             ensure!(!destination.exists(), "Deletion request already exists");
@@ -674,6 +719,7 @@ mod tests {
             entry,
             topics: Vec::new(),
             state: State::Deleted,
+            ran_again: false,
         };
         let mut running = entry();
         running.pid = std::process::id();
@@ -961,6 +1007,46 @@ mod tests {
         assert!(transition(&directory, &requests[0].id, State::Ready, State::Uncertain).is_err());
         assert!(transition(&directory, &requests[0].id, State::Uncertain, State::Ready).is_err());
         assert_eq!(list(&directory).unwrap()[0].state, State::Uncertain);
+    }
+
+    /// The receipt stays for good; it says nothing of what ran after it.
+    #[test]
+    fn a_conversation_that_ran_again_after_its_deletion_is_listed_and_deleted_as_any_other() {
+        use crate::agents::history::{Recorded as _, conversation_deleted, refresh};
+        vendetta_layers_testing::serve();
+        let mut first = entry();
+        first.updated_ms = chrono::Utc::now().timestamp_millis();
+        let journal = crate::agents::history::directory();
+        std::fs::create_dir_all(&journal).unwrap();
+        let record = |entry: &Entry| {
+            let raw = serde_json::to_vec(&[entry]).unwrap();
+            std::fs::write(journal.join(format!("hook-{}.json", entry.pid)), raw).unwrap();
+        };
+        let listed = || -> Vec<u32> {
+            let entries = refresh(&[], &[], 10).into_iter();
+            entries.map(|entry| entry.pid).collect()
+        };
+        let deleted = || conversation_deleted(&first.provider, &first.session_id).unwrap();
+        let delete = |entry: &Entry| {
+            let requests = prepare(&directory(), &[(entry.clone(), Vec::new())]).unwrap();
+            assert!(recover_prepared(&directory(), requests.last().unwrap()).unwrap());
+        };
+        record(&first);
+        assert_eq!(listed(), [first.pid]);
+        delete(&first);
+        assert!(listed().is_empty() && deleted());
+        // A late record of the process that was deleted brings nothing back.
+        record(&first);
+        assert!(listed().is_empty() && deleted());
+        let mut again = first.clone();
+        again.pid += 1;
+        again.process_start = "200".into();
+        assert!(again.process_exited());
+        record(&again);
+        assert_eq!(listed(), [again.pid]);
+        assert!(!deleted());
+        delete(&again);
+        assert!(listed().is_empty() && deleted());
     }
 
     /// Sets `path`'s times `seconds` back, as a folder last changed then.
