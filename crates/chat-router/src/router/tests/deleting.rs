@@ -745,7 +745,7 @@ fn a_delete_that_another_one_was_faster_than_says_nothing_untrue() {
     assert!(harness.lock().deleted_topics.is_empty());
     router.tick().unwrap();
     assert_eq!(harness.lock().deleted_topics.len(), 1);
-    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
     let said = sent_texts(&harness);
     assert!(
         !said.iter().any(|text| text.contains("nothing was deleted")),
