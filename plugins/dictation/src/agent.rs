@@ -286,7 +286,7 @@ impl Recipient for Target {
                 text: prompt(text),
                 require_idle: false,
                 origin: Some(Origin::of(OriginKind::Dictation, None)),
-                request: None,
+                ..Default::default()
             },
             SUBMIT,
         );

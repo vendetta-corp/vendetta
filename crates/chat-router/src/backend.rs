@@ -182,6 +182,16 @@ fn play(script: &Mutex<Box<ControlScript>>, name: &str, args: Value) -> Result<V
     }
 }
 
+/// A message as it goes to a worker.
+#[derive(Clone, Default)]
+pub(crate) struct Prompt {
+    pub(crate) text: String,
+    /// The id it is saved under there.
+    pub(crate) request: Option<String>,
+    /// The files its text names, by their paths there.
+    pub(crate) files: Vec<String>,
+}
+
 impl Backend {
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn script(
@@ -396,7 +406,7 @@ impl Backend {
         expected_id: &str,
         conversation_key: &str,
         process_key: &str,
-        (text, request): (&str, Option<&str>),
+        prompt: &Prompt,
         (timeout, mut tried): (Duration, bool),
     ) -> Result<Value> {
         let end = Instant::now() + timeout;
@@ -404,12 +414,12 @@ impl Backend {
             let left = end.saturating_duration_since(Instant::now());
             let sent = self.send_message_once(
                 (expected_id, conversation_key, process_key),
-                (text, request),
+                prompt,
                 (left, tried),
             );
             let before = std::mem::replace(&mut tried, true);
             let error = match sent {
-                Err(error) if request.is_some() => error,
+                Err(error) if prompt.request.is_some() => error,
                 sent => return sent,
             };
             // A computer that is away refuses this try, and may have saved an earlier one.
@@ -432,13 +442,16 @@ impl Backend {
     fn send_message_once(
         &self,
         (expected_id, conversation_key, process_key): (&str, &str, &str),
-        (text, request): (&str, Option<&str>),
+        prompt: &Prompt,
         (timeout, tried): (Duration, bool),
     ) -> Result<Value> {
         let params = |id: &str| {
-            let mut params = json!({"id": id, "text": text});
-            if let Some(request) = request {
+            let mut params = json!({"id": id, "text": prompt.text});
+            if let Some(request) = &prompt.request {
                 params["request"] = json!(request);
+                if !prompt.files.is_empty() {
+                    params["files"] = json!(prompt.files);
+                }
             }
             params
         };

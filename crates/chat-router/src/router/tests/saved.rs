@@ -1,6 +1,10 @@
 //! Messages that the agent's worker saves before it gives them.
 
-use super::{question_menus::sent_prompts, *};
+use super::{
+    albums::{photo_album_member, quiet_album},
+    question_menus::sent_prompts,
+    *,
+};
 
 /// Its worker saves messages, and answers one with `receipt`.
 fn saving(state: &str, receipt: Option<Value>) -> (TempDir, Arc<Mutex<Harness>>, Router) {
@@ -222,6 +226,90 @@ fn a_send_that_timed_out_stands_as_its_worker_says() {
             .iter()
             .any(|said| said.contains("couldn't confirm"));
         assert_eq!(unsure, !has);
+    }
+}
+
+/// Photos `sequences` as the app queues them, the first with the message's request.
+fn show(harness: &Arc<Mutex<Harness>>, router: &Router, sequences: std::ops::RangeInclusive<i64>) {
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut h = harness.lock();
+    let first = *sequences.start();
+    let alone = first == *sequences.end();
+    for sequence in sequences {
+        let mut bytes = image_bytes();
+        bytes.push(sequence as u8);
+        h.photos.insert(format!("image-{sequence}"), bytes);
+        let mut member = photo_album_member(sequence, destination.clone());
+        member.message_id = Some(sequence.to_string());
+        member.request = (sequence == first).then(|| format!("request-{sequence}"));
+        if alone {
+            member.media_group_id = None;
+        }
+        h.rich_updates.push(member);
+    }
+}
+
+fn went(harness: &Harness) -> Vec<Value> {
+    let sent = harness.calls.iter();
+    sent.filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+/// A photo or an album is one message that names its files, whatever its agent does. On another
+/// computer they are written there first.
+#[test]
+fn photos_go_to_the_worker_as_one_message_with_their_files() {
+    for (away, last) in [(false, 1), (false, 3), (true, 1)] {
+        let (_directory, harness, mut router) = saving("approval", waits(Some("approval")));
+        harness.lock().away_from_worker = away;
+        show(&harness, &router, 1..=last);
+        router.tick().unwrap();
+        quiet_album(&mut router);
+        until(&mut router, &harness, |h| !h.sent_as.is_empty());
+        let h = harness.lock();
+        assert_eq!(h.sent_as, ["request-1"]);
+        let [sent] = &went(&h)[..] else {
+            panic!("{:?}", h.calls)
+        };
+        let files = sent["files"].as_array().unwrap();
+        assert_eq!(files.len(), last as usize);
+        for file in files {
+            let path = file.as_str().unwrap();
+            assert!(sent["text"].as_str().unwrap().contains(path));
+            assert!(away || Path::new(path).is_file());
+        }
+        assert!(router.held_prompts.is_empty());
+    }
+}
+
+/// A router that stops while only it has a message (an album being collected, one behind that, one
+/// held for its agent): the device sends each again, and the chat is told of no loss.
+#[test]
+fn a_restart_while_an_album_is_collected_has_it_sent_again_whole() {
+    for held in [false, true] {
+        let (directory, harness, mut router) = saving("approval", waits(None));
+        if held {
+            harness.lock().agents[0]["saves_messages"] = json!(false);
+            show(&harness, &router, 1..=1);
+        } else {
+            show(&harness, &router, 1..=2);
+        }
+        say(&harness, &router, 3, "behind");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert_eq!(router.held_prompts.is_empty(), !held);
+        assert!(harness.lock().sent_as.is_empty());
+        let told = sent_text(&harness).len();
+        drop(router);
+        harness.lock().rich_updates.clear();
+        let mut router = reopen(&directory, &harness);
+        until(&mut router, &harness, |h| h.lost.len() == 2);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().lost, ["request-1", "request-3"]);
+        assert_eq!(sent_text(&harness).len(), told, "{:?}", sent_text(&harness));
+        assert!(harness.lock().sent_as.is_empty());
     }
 }
 
@@ -803,4 +891,68 @@ fn a_message_cancelled_as_its_last_try_was_refused_is_told_as_its_worker_says() 
         let went = told.iter().any(|text| text.contains("It already went"));
         assert_eq!(went, ran, "{told:?}");
     }
+}
+
+/// Nor is one held for an approval sent again by its device, once it was cancelled or dropped by a
+/// /stop: the router died before anything else was saved.
+#[test]
+fn a_held_message_that_was_cancelled_or_stopped_is_not_asked_for_again() {
+    for stop in [false, true] {
+        let (directory, harness, mut router) = saving("approval", waits(None));
+        harness.lock().agents[0]["saves_messages"] = json!(false);
+        say(&harness, &router, 1, "held words");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert!(!router.held_prompts.is_empty());
+        if stop {
+            say(&harness, &router, 2, "/stop");
+        } else {
+            press_cancel(&harness, &router, 2, "1");
+        }
+        router.tick().unwrap();
+        assert!(router.held_prompts.is_empty(), "{stop}");
+        drop(router);
+        harness.lock().rich_updates.clear();
+        assert_not_asked_again(reopen(&directory, &harness), &harness, "request-1");
+    }
+}
+
+/// The same of one behind a message that is still on its way.
+#[test]
+fn a_message_cancelled_behind_another_is_not_asked_for_again() {
+    let (directory, there, harness) = desk();
+    let mut router = at_desk(&directory, &harness);
+    there.lock().unwrap().saves = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.waits.is_empty());
+    say(&harness, &router, 2, "behind");
+    let end = Instant::now() + Duration::from_secs(20);
+    while router.sending.iter().all(|send| send.held.is_empty()) {
+        assert!(Instant::now() < end);
+        router.tick().unwrap();
+    }
+    press_cancel(&harness, &router, 3, "2");
+    router.tick().unwrap();
+    assert!(router.sending.iter().all(|send| send.held.is_empty()));
+    drop(router);
+    harness.lock().rich_updates.clear();
+    let router = at_desk(&directory, &harness);
+    is_back(&there);
+    assert_not_asked_again(router, &harness, "request-2");
+}
+
+/// Everything the router before `router` left is settled, and `request` was not told as lost.
+fn assert_not_asked_again(mut router: Router, harness: &Arc<Mutex<Harness>>, request: &str) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        router.tick().unwrap();
+        if router.state.owed.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lost = format!("{:?}", harness.lock().lost);
+    assert!(!lost.contains(request), "{lost}");
 }

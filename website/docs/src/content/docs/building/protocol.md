@@ -311,7 +311,7 @@ publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
 
-`send_message {id, text, require_idle?, origin?, request?}`'s receipt for an accepted prompt adds
+`send_message {id, text, require_idle?, origin?, request?, files?}`'s receipt for an accepted prompt adds
 `prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
 input, then `read`, or `dropped` when the agent will never read it, as when
 Claude refuses a held prompt after Escape in its terminal, Codex's turn is stopped
@@ -332,6 +332,12 @@ passes, or `ended` while the agent isn't running; behind another that waits, the
 one's. One that may have reached the agent, when nothing
 can say whether it did, is never given again, and `prompts` no longer knows it. A full disk refuses
 it `disk_full`, nothing saved. What the agent could never take is refused as without `request`.
+`files` are the absolute paths, on the agent's computer, of the files the text names (at most 20),
+each written for this message alone in a private media folder, as `stage_agent_file` does: they stay
+while the message waits and a day from when it is given, and go with one that is cancelled or
+refused, or whose chat is deleted. One no longer there refuses the message `files_gone`. A message
+with files can't be changed by `edit_prompt`. Where no log can be opened for two minutes, messages
+go as to an agent without `saves_messages`.
 Where the [message log](#message-log) has the message before the agent gets it, the answer has `row`
 `{source, ts_ms}`, its row there: `source` is the `request` of a saved one and `given_source` of any
 other's, so an app can name the row first.
