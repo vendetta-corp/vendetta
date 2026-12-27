@@ -791,7 +791,12 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
             let _ = router.tick();
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Both have their outcome, and no notice went to a chat that takes none.
+        // Both have their outcome. A deleted chat is told nothing; a lost notice
+        // keeps neither the reason nor the message behind it back.
+        let went = match gone {
+            "deleted" => InputOutcome::Rejected,
+            _ => InputOutcome::Accepted,
+        };
         let acknowledged: Vec<(String, InputOutcome)> = harness
             .lock()
             .acknowledgments
@@ -802,13 +807,14 @@ fn a_settled_spoken_send_to_a_gone_chat_keeps_the_input_behind_it() {
             acknowledged,
             [
                 ("owner-message-1".to_owned(), InputOutcome::Rejected),
-                ("owner-message-2".to_owned(), InputOutcome::Rejected)
+                ("owner-message-2".to_owned(), went)
             ],
             "{gone}"
         );
         let after = harness.lock().sent.clone();
-        assert_eq!(after.len(), sent, "{gone}: {after:?}");
-        assert!(mutations(&harness).is_empty());
+        let through = usize::from(gone == "notice");
+        assert_eq!(after.len(), sent + through, "{gone}: {after:?}");
+        assert_eq!(mutations(&harness).len(), through, "{gone}");
         assert!(router.spoken.is_empty());
     }
 }

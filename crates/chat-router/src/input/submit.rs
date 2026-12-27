@@ -460,9 +460,15 @@ impl Router {
         {
             return Ok(());
         }
-        self.state.topics[index].pending = Some(Pending::Input {
-            sequence: update.sequence,
-        });
+        // Its own stop still ends as one.
+        if !matches!(
+            self.state.topics[index].pending,
+            Some(Pending::Terminate { .. })
+        ) {
+            self.state.topics[index].pending = Some(Pending::Input {
+                sequence: update.sequence,
+            });
+        }
         if !images.is_empty() || Self::request_of(update, &current).is_none() {
             self.disown(update.sequence);
         }
