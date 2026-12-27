@@ -142,6 +142,20 @@ fn a_pending_question_refuses_ordinary_input() {
     assert!(agent.received().is_empty());
 }
 
+/// Its bridge had the text and went without an answer: sent again, it would come twice.
+#[test]
+fn a_text_the_bridge_had_when_it_went_is_uncertain() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "silent");
+    let id = id_of(&world, &agent);
+    std::fs::write(world.dir.path().join("silent"), "").unwrap();
+    let error = world
+        .call("send_message", json!({"id": id, "text": "once"}))
+        .unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert_eq!(agent.received(), ["once"]);
+}
+
 #[test]
 #[cfg_attr(
     target_os = "macos",
