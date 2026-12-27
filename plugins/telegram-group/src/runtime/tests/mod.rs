@@ -1291,6 +1291,7 @@ fn sample_history_entry() -> Value {
         checkout: None,
         branch: None,
         exited: true,
+        observed: true,
         starting: false,
         resumed: false,
         named: true,

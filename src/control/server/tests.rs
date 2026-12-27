@@ -2553,6 +2553,7 @@ fn a_message_that_may_have_arrived_is_not_unknown_when_it_is_cancelled() {
         schedule: Default::default(),
         to: None,
         given_ms: None,
+        cancelled: false,
         files: Vec::new(),
     };
     let sent = inbox::accept(&agent, "sent", "words", &kept).unwrap();
