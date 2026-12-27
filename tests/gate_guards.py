@@ -13,6 +13,7 @@ Run: python3 tests/gate_guards.py
 """
 
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -893,35 +894,61 @@ def programs_cases():
         # `gh` as GitHub answers: both parts there, then none and a job that failed.
         gh = root / 'gh'
 
-        def fetch(text):
-            gh.write_text(f'#!/bin/sh\n{text}\n')
+        def fetch(text, **more):
+            gh.write_text(f'#!/bin/bash\n{text}\n')
             gh.chmod(0o755)
             into = root / f'into{len(list(root.iterdir()))}'
             subprocess.run([ROOT / '.github/scripts/fetch-programs', into], capture_output=True, timeout=60, env={
-                **os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'FETCH_FIRST': '0', 'FETCH_EVERY': '0', 'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1'})
+                **os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'FETCH_FIRST': '0', 'FETCH_EVERY': '0', 'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '1', **more})
             return {path.name for path in into.iterdir()} - {'new'}
         if shutil.which('timeout'):
-            got = fetch('case "$*" in *artifacts*) echo 2;; *download*) for d; do :; done; mkdir -p "$d/programs-1" "$d/programs-2"; '
-                        'touch "$d/programs-1/1.tar.zst" "$d/programs-2/2.tar.zst";; esac')
-            check('the programs are fetched once both parts are there', got == {'done', '1.tar.zst', '2.tar.zst'}, str(got))
-        check('a job that failed to build them ends the wait', fetch('case "$*" in *artifacts*) echo 0;; *) echo 1;; esac') == {'failed'})
+            gives = '*download*) for d; do :; done; for n in 1 2; do mkdir -p "$d/programs-$n"; touch "$d/programs-$n/programs-$n.tar.zst"; done;;'
+            lists = lambda *names: ('*artifacts*) jq -r "$4" <<< \'' + json.dumps({'artifacts': [
+                {'name': name, 'expired': expired} for name, expired in names]}) + "';;")
+            jobs = lambda *ends: ('*jobs*) jq -r "$4" <<< \'' + json.dumps({'jobs': [
+                {'name': f'nightly / programs {n}/2', 'status': 'completed' if end else 'in_progress', 'conclusion': end}
+                for n, end in enumerate(ends, 1)]}) + "';;")
+            one, two = ('programs-1', False), ('programs-2', False)
+            got = fetch(f'case "$*" in {lists(one, two)} {gives} esac')
+            check('the programs are fetched once both parts are there', got == {'done', 'programs-1.tar.zst', 'programs-2.tar.zst'}, str(got))
+            for name, there in {'one part': (one,), 'a part whose time is over': (one, ('programs-2', True)),
+                                'one part twice': (one, one), 'none': ()}.items():
+                got = fetch(f'case "$*" in {lists(*there)} {jobs("success", "success")} {gives} esac')
+                check(f'{name} is not taken for the set', got == {'failed'}, str(got))
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", "failure")} {gives} esac')
+            check('a job that failed to build them ends the wait', got == {'failed'}, str(got))
+            began = time.monotonic()
+            got = fetch(f'case "$*" in {lists(one)} {jobs("success", None)} {gives} esac', FETCH_MOST='2', FETCH_EVERY='0.2')
+            check('and so does the time for all', got == {'failed'} and time.monotonic() - began < 15, str(got))
 
 
 def packages_cases():
-    """Ubuntu's packages from the cache (.github/scripts/packages), with an apt that writes down what it is asked."""
+    """Ubuntu's packages from the cache (.github/scripts/packages, packages-check), with an apt that writes down
+    what it is asked and a gpgv that takes only what says it is signed."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        debs, lists, kept = root / 'var/cache/apt/archives', root / 'var/lib/apt/lists', root / 'kept'
-        for path in (debs, lists, root / 'bin'):
+        debs, lists, kept, mirror = root / 'var/cache/apt/archives', root / 'var/lib/apt/lists', root / 'kept', root / 'mirror'
+        for path in (debs, lists, root / 'bin', mirror):
             path.mkdir(parents=True)
+        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        start, deb = 'mirror_dists_noble_', 'tool_1%3a2-3_amd64.deb'
+        index = f'Package: other\nVersion: 1\nArchitecture: all\nSHA256: {digest("other")}\n\nPackage: tool\nArchitecture: amd64\nVersion: 1:2-3\nSHA256: {digest("tool")}\n'
+        release = lambda suite, key: (f'-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nSuite: {suite}\nSHA256:\n {digest(index)} {len(index)} main/binary-amd64/Packages\n'
+                                      f'-----BEGIN PGP SIGNATURE-----\n{key}\n-----END PGP SIGNATURE-----\n')
+        for name, text in {f'{start}InRelease': release('noble', 'ubuntu'), f'{start}main_binary-amd64_Packages': index, deb: 'tool',
+                           f'{start}main_i18n_Translation-en': 'words', 'other_dists_noble_InRelease': release('noble', 'another'),
+                           'other_dists_noble_main_binary-amd64_Packages': index}.items():
+            (mirror / name).write_text(text)
         stub = {'sudo': 'exec "$@"', 'timeout': 'while case $1 in -k) shift;; [0-9]*) ;; *) false;; esac; do shift; done; exec "$@"', 'dpkg': 'exit 0',
-                'apt-get': f'echo "$*" >> {root}/asked; case "$*" in update*) touch {lists}/a_list {lists}/lock;; *--no-download*) [ -e {debs}/tool.deb ];; '
-                           f'install*) touch {debs}/tool.deb;; autoclean*) rm -f {debs}/old.deb;; esac'}
+                'gpgv': 'for file; do :; done; grep -qx ubuntu "$file" || exit 1; case "$*" in *--output*) cat "$file";; esac',
+                'apt-get': f'echo "$*" >> {root}/asked; case "$*" in update*) cp {mirror}/*_dists_* {lists}; touch {lists}/lock;; '
+                           f'*--no-download*) [ -e "{debs}/{deb}" ];; install*) cp "{mirror}/{deb}" {debs};; autoclean*) rm -f {debs}/old*;; esac'}
         for name, text in stub.items():
             (root / 'bin' / name).write_text(f'#!/bin/bash\n{text}\n')
             (root / 'bin' / name).chmod(0o755)
 
         def install(whole):
+            """What apt was asked, and what the cache's text had become when it was."""
             (root / 'asked').write_text('')
             for path in [*debs.iterdir(), *lists.iterdir()]:
                 path.unlink()
@@ -929,13 +956,36 @@ def packages_cases():
                 **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0'})
             return done.returncode, [line.split()[0] + ' --no-download' * ('--no-download' in line) for line in (root / 'asked').read_text().splitlines()]
         fresh = ['update', 'install', 'autoclean']
-        holds = lambda: sorted(str(path.relative_to(kept)) for path in kept.rglob('*') if path.is_file())
-        check('with no cache packages come from the mirror, and are kept', install('') == (0, fresh) and holds() == ['debs/tool.deb', 'lists/a_list'], holds())
-        check('with this list\'s cache no mirror is asked', install('true') == (0, ['install --no-download']))
-        (kept / 'debs/old.deb').touch()
-        check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == ['debs/tool.deb', 'lists/a_list'], holds())
-        (kept / 'debs/tool.deb').unlink()
-        check('a cache that lacks one falls back to the mirror', install('true') == (0, ['install --no-download', *fresh]))
+        holds = lambda: {str(path.relative_to(kept)): path.read_text() for path in kept.rglob('*') if path.is_file()}
+        whole = {f'debs/{deb}': 'tool', f'lists/{start}InRelease': release('noble', 'ubuntu'), f'lists/{start}main_binary-amd64_Packages': index}
+        check("with no cache packages come from the mirror, and are kept with Ubuntu's lists", install('') == (0, fresh) and holds() == whole, str(sorted(holds())))
+        check("with this list's cache no mirror is asked", install('true') == (0, ['install --no-download']))
+        check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == whole)
+
+        def spoilt(what, name, text):
+            path = kept / name
+            path.unlink(missing_ok=True)
+            path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            for exact in ('true', 'false'):
+                there = holds()
+                got = install(exact)
+                check(f'a cache with {what} is thrown away' + (', whole or not' if exact == 'false' else ''),
+                      got == (0, fresh) and holds() == whole, f'{got} {sorted(there)}')
+                path.unlink(missing_ok=True)
+                path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
+            path.unlink()
+            install('')
+        packages = f'lists/{start}main_binary-amd64_Packages'
+        spoilt('another package of the same size', f'debs/{deb}', 'took')
+        spoilt("another of Ubuntu's under this name", f'debs/{deb}', 'other')
+        spoilt('a package no list names', 'debs/more_1_amd64.deb', 'tool')
+        spoilt('a list its InRelease does not name', packages, index.replace('1:2-3', '1:2-4'))
+        spoilt('a list with no InRelease', 'lists/mirror_dists_noble-updates_main_binary-amd64_Packages', index)
+        spoilt('an InRelease of another key', f'lists/{start}InRelease', release('noble', 'another'))
+        spoilt('one of another suite', f'lists/{start}InRelease', release('noble-updates', 'ubuntu'))
+        spoilt('one with more after its signature', f'lists/{start}InRelease', release('noble', 'ubuntu') + 'more\n')
+        spoilt('any other file', 'lists/extended_states', 'x')
+        spoilt('a link', f'debs/{deb}', mirror / deb)
 
 
 def tools_cases():
