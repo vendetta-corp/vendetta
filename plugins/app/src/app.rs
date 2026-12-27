@@ -295,6 +295,8 @@ pub(crate) struct State {
     command_waiters: HashMap<(String, String), Vec<u64>>,
     /// The chats drawn from the message log. Never persisted.
     logs: live_log::LiveLogs,
+    /// This person's display name, as the worker's `people` last said.
+    pub(crate) me: Option<String>,
     /// Whether the router's first poll since the plugin started settled the
     /// sends it left waiting.
     sends_settled: bool,
@@ -603,6 +605,7 @@ impl Hub {
                 put_away_changes: 0,
                 settle_after_ms: None,
                 logs: live_log::LiveLogs::default(),
+                me: None,
                 clean: HashMap::new(),
                 clean_pending: HashSet::new(),
                 read_pending: HashSet::new(),
