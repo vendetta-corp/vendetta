@@ -3,10 +3,10 @@
 // the owner turned on for each video. Off unless chosen: these videos burn
 // their captions in.
 import { useSyncExternalStore } from "react";
-import { clear, createStore, get, set } from "idb-keyval";
+import { clear, get, set } from "idb-keyval";
 import { type CaptionSpan, type Cue, captionSpans, parseVtt, tracks } from "../kit/vtt";
 import type * as Wire from "../kit/wire";
-import { readLocal, writeLocal } from "./storage";
+import { openStore, readHere, writeHere } from "./servers";
 
 /** A track's WebVTT, fetched through the `media` grant; `fresh` asks for a new URL. Undefined when it fails or is gone. */
 export type TrackFetcher = (id: string, fresh: boolean) => Promise<string | undefined>;
@@ -19,13 +19,13 @@ export class Subtitles {
   /** What each loaded track shows over its video, by track. */
   captions: Record<string, CaptionSpan[]> = {};
   /** The track turned on over each video, by video. */
-  choices: Record<string, string> = readLocal<Record<string, string>>(CHOICES, {});
+  choices: Record<string, string> = readHere<Record<string, string>>(CHOICES, {});
   version = 0;
   private loading = new Map<string, Promise<Cue[] | undefined>>();
   private listeners = new Set<() => void>();
   private kept = (() => {
     try {
-      return createStore("vendetta-subtitles", "tracks");
+      return openStore("vendetta-subtitles", "tracks");
     } catch {
       return undefined;
     }
@@ -55,7 +55,7 @@ export class Subtitles {
     if (track) choices[video.id] = track.id;
     else delete choices[video.id];
     this.choices = choices;
-    writeLocal(CHOICES, choices);
+    writeHere(CHOICES, choices);
     this.changed();
   }
 
@@ -100,7 +100,7 @@ export class Subtitles {
     this.captions = {};
     this.choices = {};
     this.loading.clear();
-    writeLocal(CHOICES, null);
+    writeHere(CHOICES, null);
     if (this.kept) await clear(this.kept).catch(() => {});
     this.changed();
   }

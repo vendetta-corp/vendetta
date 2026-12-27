@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 lead: false
 ---
 
@@ -65,7 +65,7 @@ cd vendetta
 ```
 
 For the web client, which comes with the **app** plugin, add its build tools; without them
-the install skips it and says so. Install [Bun](https://bun.sh) (with Homebrew,
+the install skips it and says so, and the **web** plugin does not build. Install [Bun](https://bun.sh) (with Homebrew,
 `brew install oven-sh/bun/bun`), then:
 
 ```sh

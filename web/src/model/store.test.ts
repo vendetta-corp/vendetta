@@ -65,16 +65,20 @@ vi.mock("./storage", () => ({
     async unkeep() {}
   },
   persistStorage: async () => true,
+  heldSends: { load: async () => ({}), keep() {}, drop() {}, clear() {} },
   keptVoice: { load: async () => [], save: async (value: (typeof keptSaves)[number]) => void keptSaves.push(structuredClone(value)) },
   base64ToBlob: () => new Blob(),
   blobToBase64: async () => "",
   credentials: { load: () => null, save() {}, clear() {} },
   persistence: { load: async () => undefined, save: vi.fn(async () => {}), clear: async () => {} },
   readLocal: (_name: string, fallback: unknown) => fallback,
+  readHere: (_name: string, fallback: unknown) => fallback,
+  writeHere: vi.fn(),
+  refusedKept: { load: async () => [], save() {} },
   writeLocal: vi.fn(),
 }));
 
-import { persistence, writeLocal } from "./storage";
+import { persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
 import { uiBusyKey } from "./slices/ui";
 
@@ -909,12 +913,12 @@ describe("kept voice notes", () => {
 
   it("remembers the voice limit Vendetta last said, for every recording to read", async () => {
     const { receive } = await synced();
-    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 900);
-    vi.mocked(writeLocal).mockClear();
+    expect(writeHere).toHaveBeenCalledWith("voiceMaxSeconds", 900);
+    vi.mocked(writeHere).mockClear();
     receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 900 } });
-    expect(writeLocal).not.toHaveBeenCalledWith("voiceMaxSeconds", expect.anything());
+    expect(writeHere).not.toHaveBeenCalledWith("voiceMaxSeconds", expect.anything());
     receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, voice_max_seconds: 120 } });
-    expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 120);
+    expect(writeHere).toHaveBeenCalledWith("voiceMaxSeconds", 120);
   });
 
   it("refuses voice mode without transcription", async () => {

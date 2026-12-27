@@ -20,6 +20,7 @@ import * as kit from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
 import { RUN_WAIT } from "../store/types";
 import type { VoiceNote } from "../recorder";
+import { during } from "../unfinished";
 import { uploads as uploaded } from "../upload";
 
 /** Seconds a manager's start may take: Vendetta answers once the manager has taken its brief. */
@@ -27,6 +28,9 @@ export const MANAGER_TIMEOUT = 210;
 
 /** A team change's answer when a manager was not told: why. */
 const unnotified = (value: Record<string, unknown>): string | undefined => (value.notified === false ? (str(value.notice_error) ?? "it did not take the message") : undefined);
+
+/** A new agent as the form gives it. */
+type NewAgentArgs = { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean };
 
 export class AgentsSlice {
   /** The toast after an `agents` action, in the kit's words (`agent_toasts`). */
@@ -215,7 +219,11 @@ export class AgentsSlice {
    * chat, starts either in that manager's team. `opens`, asked as it is
    * answered, says whether its chat may still open.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; login?: Login; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string; opens?: () => boolean }): Promise<RequestOutcome> {
+  createAgent(this: AppStore, args: NewAgentArgs): Promise<RequestOutcome> {
+    return during("A new agent is still being started here. Wait a moment.", this.startAgent(args));
+  }
+
+  async startAgent(this: AppStore, args: NewAgentArgs): Promise<RequestOutcome> {
     const from = location.hash;
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};

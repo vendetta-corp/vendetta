@@ -132,6 +132,20 @@ def removal_and_record():
         assert sh('record_value "$1" source', record).stdout.strip() == '/src/with "quote"'
         assert sh('record_value "$1" revision', record).stdout.strip() == "abc123"
         assert sh('record_value "$1" plugins', root / "absent.toml").stdout == ""
+        # Read as nothing, it would remove every plugin.
+        for line in ('plugins = "app" # note', 'plugins = "app" # "note"', 'plugins = ["app"]', "plugins = 'app'", 'plugins="app"', ' plugins = "app"', 'plugins = ['):
+            record.write_text(line + '\n')
+            out = sh('record_value "$1" plugins || echo stopped', record)
+            assert out.stdout == "stopped\n" and "cannot read" in out.stderr, (line, out)
+        # The core alone, and a record without the line, are no such thing.
+        for line in ('plugins = ""', 'source = "/src"'):
+            record.write_text(line + '\n')
+            assert sh('set -e; record_value "$1" plugins; echo read', record).stdout.strip() == "read", line
+        # The install itself stops before it downloads or removes anything.
+        record.write_text('plugins = ["app"]\n')
+        out = subprocess.run(["bash", str(ROOT / "install.sh"), "--release", "v0", "--yes"], capture_output=True, text=True,
+                             env={**os.environ, "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config")})
+        assert out.returncode and "cannot read" in out.stderr and "Installing" not in out.stdout, out
 
 
 def picker():

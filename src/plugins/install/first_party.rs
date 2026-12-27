@@ -277,6 +277,17 @@ fn checkout(record: &InstallRecord, groups: &[Group]) -> Result<PathBuf> {
         );
         return Ok(source);
     }
+    // What a deploy leaves is no checkout (scripts/deploy/host.sh).
+    if record.revision.is_some()
+        && source.join("install.sh").is_file()
+        && !source.join(".git").exists()
+    {
+        bail!(
+            "This Vendetta came with a deploy, and so do its plugins. Set plugins = \"{}\" in {}, and the next deploy installs them",
+            names.join(","),
+            record_path().display()
+        );
+    }
     let revision = record
         .revision
         .clone()
@@ -417,12 +428,18 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
         None => None,
     };
     if downloaded.is_none() && !packages.is_empty() {
-        let mut argv = vec![
+        let mut argv = Vec::new();
+        if packages.iter().any(|package| package == "vendetta-web") {
+            // It holds the web client, built first.
+            let script = "source ./install.sh; web_to_pack vendetta-web && \"$@\"";
+            argv.extend(["bash".to_owned(), "-c".into(), script.into(), "bash".into()]);
+        }
+        argv.extend([
             "cargo".to_owned(),
             "build".into(),
             "--release".into(),
             "--locked".into(),
-        ];
+        ]);
         for package in &packages {
             argv.extend(["-p".to_owned(), package.clone()]);
         }
@@ -794,6 +811,19 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("is gone")
+        );
+        let left = tempfile::tempdir().unwrap();
+        std::fs::write(left.path().join("install.sh"), "").unwrap();
+        let deployed = InstallRecord {
+            plugins: vec!["app".into()],
+            source: Some(left.path().into()),
+            revision: Some("abc".into()),
+            release: None,
+        };
+        let error = checkout(&deployed, &groups).unwrap_err().to_string();
+        assert!(
+            error.contains("came with a deploy") && error.contains("plugins = \"app,discord\""),
+            "{error}"
         );
         // A release's kit that is gone says how to install again.
         let kit = InstallRecord {

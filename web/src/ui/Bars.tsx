@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
 import { clock } from "../kit/time";
+import { apart } from "../model/apart";
+import { placeHere } from "../model/servers";
 import { Speaker } from "../model/speech";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
@@ -14,6 +16,8 @@ export function ConnectionBanner() {
   const refreshing = useApp((s) => s.isRefreshing);
   const direct = useApp((s) => s.direct);
   const outdated = useApp((s) => s.workerOutdated);
+  const shutOut = useApp((s) => s.shutOut);
+  const misses = useApp((s) => s.misses);
   // A quick reconnect, as after a refresh or coming back to the page, shows nothing.
   const connecting = link.kind === "connecting";
   const [slow, setSlow] = useState(false);
@@ -40,6 +44,14 @@ export function ConnectionBanner() {
       </>
     );
   if (link.kind === "online" || link.kind === "idle") return null;
+  if (shutOut && link.kind !== "refused") return <ShutOutBanner host={shutOut} />;
+  // Said until it answers, through each new try: one that was online may only have blinked.
+  if (apart && link.kind !== "refused" && misses > (store.wasOnline ? 1 : 0))
+    return (
+      <button type="button" className="banner banner--button banner--error" onClick={() => store.showServers(true)}>
+        <WifiOff size={14} aria-hidden /> Can't reach {placeHere()?.name} · choose another
+      </button>
+    );
   if (link.kind === "connecting")
     return slow ? (
       <div className="banner" role="status">
@@ -56,6 +68,36 @@ export function ConnectionBanner() {
     <div className="banner banner--error" role="alert">
       <Lock size={14} aria-hidden /> {link.message}
     </div>
+  );
+}
+
+/** What the owner does so that `host` takes this page. */
+export function AllowPage({ host }: { host: string }) {
+  return (
+    <>
+      <p>{host} answers, but refuses web pages from this address. Add it to the config there:</p>
+      <pre>{`[plugins.app]\nweb_address = "${location.origin}"`}</pre>
+      <p>
+        With a coordinator, set it once in its <code>coordinator.toml</code>: this for its own app, and <code>settings.plugins.app.web_address</code> under <code>[[shared]]</code> for every computer.
+      </p>
+    </>
+  );
+}
+
+/** A host that refuses this page's address, which says how to allow it when tapped. */
+function ShutOutBanner({ host }: { host: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="banner banner--button banner--error" role="status" onClick={() => setOpen(true)}>
+        <Lock size={14} aria-hidden /> {host} refuses this page · how to allow it
+      </button>
+      {open && (
+        <Dialog title="Allow this page" onClose={() => setOpen(false)}>
+          <AllowPage host={host} />
+        </Dialog>
+      )}
+    </>
   );
 }
 
