@@ -588,6 +588,8 @@ pub(super) fn run(client: &Client, command: Command) -> Result<Value> {
                 },
                 caller: super::named_agent(),
                 exited: false,
+                asked_ms_ago: None,
+                asked_at_ms: None,
             })?
         }
         Command::Options => typed(LaunchOptions {})?,

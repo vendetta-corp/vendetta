@@ -300,6 +300,10 @@ impl Harness for Served {
         transcripts::log_part(self.transcripts()?, read)
     }
 
+    fn said_since(&self, since: &SaidSince) -> Result<bool> {
+        transcripts::said_since(self.transcripts()?, since)
+    }
+
     fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
         transcripts::peek(
             self.transcripts()?,

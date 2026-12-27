@@ -6,7 +6,7 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, session_key, stamp};
+use super::{HashMap, Instant, Keeper, Key, Target, copier, session_key, stamp};
 use crate::agents::{discovery::Agent, history, interactive::Told, prompts::Delivery};
 use serde_json::{Map, Value};
 use std::{
@@ -259,13 +259,14 @@ impl Keeper {
     pub(super) fn find_given(&mut self) -> Result<(), Error> {
         for (key, chat) in &self.chats {
             let mut open = Vec::new();
-            for row in self.log.page(&chat.id, None, 0)?.waiting {
+            let waiting = self.log().page(&chat.id, None, 0)?.waiting;
+            for row in waiting {
                 let Some(request) = row.request else {
                     continue;
                 };
                 if row.state == Some(State::Waiting) {
                     // It may have gone before that was written.
-                    self.log.give(&chat.id, row.key, None)?;
+                    self.log().give(&chat.id, row.key, None)?;
                 }
                 open.push(Open {
                     id: attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone()),
@@ -323,7 +324,8 @@ impl Keeper {
                         why: None,
                         content: super::part::prompt(at_ms, text),
                     };
-                    let row = match self.log.accept(&chat, &message) {
+                    let accepted = self.log().accept(&chat, &message);
+                    let row = match accepted {
                         // Its row is read from the transcript once there is room.
                         Err(Error::DiskFull) => continue,
                         row => row?,
@@ -331,7 +333,7 @@ impl Keeper {
                     // The worker after this one asks for the attempt that counts.
                     let again =
                         (id != message.request).then(|| with_attempt(row.data.as_deref(), &id));
-                    match self.log.give(&chat, row.key, again.as_deref()) {
+                    match self.log().give(&chat, row.key, again.as_deref()) {
                         // Its fate came first; a row of its own is still it.
                         Ok(_) | Err(Error::Settled(_)) => {}
                         Err(error) => return Err(error),
@@ -374,7 +376,7 @@ impl Keeper {
         };
         for open in messages.open.iter_mut().filter(|open| open.id == id) {
             open.waits = true;
-            match self.log.settle(&chat.id, open.row, State::Waiting, None) {
+            match copier::lock(&self.log).settle(&chat.id, open.row, State::Waiting, None) {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -398,7 +400,7 @@ impl Keeper {
             .open
             .extract_if(.., |open| is_over(open) && which(open))
         {
-            match self.log.settle(&chat.id, open.row, to, why) {
+            match copier::lock(&self.log).settle(&chat.id, open.row, to, why) {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -590,7 +592,7 @@ impl Keeper {
                 part: row.part.into(),
             };
             if match &chat {
-                Some(chat) => self.log.find(chat, &source)?.is_none(),
+                Some(chat) => self.log().find(chat, &source)?.is_none(),
                 None => true,
             } {
                 kept.push(row);

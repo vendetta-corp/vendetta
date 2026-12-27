@@ -50,6 +50,7 @@ pub enum Request {
     History(HistoryRead),
     TurnOver(TurnOverRead),
     LogPart(LogRead),
+    SaidSince(SaidSince),
     Peek(SessionRef),
     FinalText { reference: FinalReference },
     UserInputSince(InputWatch),
@@ -105,6 +106,7 @@ impl Request {
             Self::History(_) => "history",
             Self::TurnOver(_) => "turn_over",
             Self::LogPart(_) => "log_part",
+            Self::SaidSince(_) => "said_since",
             Self::Peek(_) => "peek",
             Self::FinalText { .. } => "final_text",
             Self::UserInputSince(_) => "user_input_since",
@@ -160,6 +162,8 @@ impl Request {
             Self::History(_) => limits(64 * KIB, MIB, 5),
             // A part ends with the line it is in, which may hold ten pictures.
             Self::LogPart(_) => limits(8 * KIB, vendetta_protocol::MAX_FRAME, 10),
+            // It reads the whole transcript.
+            Self::SaidSince(_) => limits(8 * KIB, 64, 30),
             Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
@@ -398,6 +402,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::History(read) => json(harness.history(&read)?),
         Request::TurnOver(read) => json(harness.turn_over(&read)?),
         Request::LogPart(read) => json(harness.log_part(&read)?),
+        Request::SaidSince(since) => json(harness.said_since(&since)?),
         Request::Peek(session) => json(harness.peek(&session)?),
         Request::FinalText { reference } => json(harness.final_text(&reference)?),
         Request::UserInputSince(watch) => json(harness.user_input_since(&watch)?),
@@ -636,6 +641,9 @@ macro_rules! by_requests {
         }
         fn log_part(&self, read: &LogRead) -> Result<Option<LogPart>> {
             self.call(&Request::LogPart(read.clone()))
+        }
+        fn said_since(&self, since: &SaidSince) -> Result<bool> {
+            self.call(&Request::SaidSince(since.clone()))
         }
         fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
             self.call(&Request::Peek(session.clone()))

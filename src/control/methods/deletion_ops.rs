@@ -69,6 +69,14 @@ pub(super) enum Told {
 
 const KEPT: &str = "It is kept; stop keeping it first";
 
+/// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
+/// it can't be told.
+fn told_since(conversation: &str, asked_ms: i64) -> Result<bool> {
+    use vendetta_agents::agents::{message_log, prompts};
+    Ok(prompts::waits_since(conversation, asked_ms)
+        || message_log::told_since(conversation, asked_ms)?)
+}
+
 impl Control {
     /// Deletes an agent: the owner any but the Master, a manager a member of
     /// its own team it no longer needs. Stops it, if live, with one SIGTERM
@@ -77,12 +85,18 @@ impl Control {
     /// Refuses, changing nothing, a kept one, a live one not idle, a manager
     /// whose team still has members, and, for a manager, any other agent.
     /// `exited` is the owner's `delete_history` by key, for one whose worker
-    /// may be another: it refuses only one a process runs.
+    /// may be another: it refuses only one a process runs. With `asked_ms_ago`
+    /// one not proved unused since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
-        key: &str,
-        exited: bool,
+        asked: &vendetta_protocol::rpc::teams::DeleteAgent,
     ) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
+        let (key, exited) = (asked.agent.as_str(), asked.exited);
+        // Before anything that takes a while: it would seem asked later. An earlier time only keeps
+        // more.
+        let ago = asked.asked_ms_ago;
+        let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
             deleted: false,
@@ -125,16 +139,33 @@ impl Control {
                     ));
                 }
             }
-            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted =
-                serde_json::from_value(crate::worker::fleet::agent_call(
-                    key,
-                    "delete_agent",
-                    serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
+            let answer = crate::worker::fleet::agent_call(
+                key,
+                "delete_agent",
+                serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
+                    caller: None,
+                    ..asked.clone()
+                })?,
+            );
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {
+                // Off: the coordinator deletes its copies now, and has that worker
+                // delete it once it is back. An agent's word is not kept that long.
+                Err(error)
+                    if caller.is_none()
+                        && error.to_string().starts_with("worker_unreachable")
+                        && crate::worker::fleet::delete_later(key, exited) =>
+                {
+                    vendetta_protocol::rpc::teams::AgentDeleted {
                         agent: key.to_owned(),
-                        caller: None,
-                        exited,
-                    })?,
-                )?)?;
+                        deleted: true,
+                        continues: Some(
+                            "Its computer is off, and deletes it once it is back".into(),
+                        ),
+                        ..Default::default()
+                    }
+                }
+                answer => serde_json::from_value(answer?)?,
+            };
             if deleted.deleted {
                 crate::worker::fleet::deleted_elsewhere();
             }
@@ -163,20 +194,24 @@ impl Control {
         }
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
-        // its chats.
+        // its chats; one its process left by `/clear` or `/resume`, in no listing.
         let conversation = conversation_of(key, &live["agents"])
             .or_else(|| conversation_of(key, &history["entries"]))
-            .transpose()?
-            .or_else(|| {
-                (teams.is_manager(key) || !teams.managers_of(key).is_empty())
-                    .then(|| key.to_owned())
-            });
+            .transpose()?;
         let conversation = match conversation {
             Some(conversation) => conversation,
-            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty() => {
+            None if teams.is_manager(key)
+                || !teams.managers_of(key).is_empty()
+                || !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty()
+                || !history::recorded_of(&[key]).is_empty() =>
+            {
                 key.to_owned()
             }
-            None => bail!("unknown_agent: Unknown agent {key}"),
+            None => match vendetta_agents::agents::message_log::keeps(key) {
+                Ok(true) => key.to_owned(),
+                Ok(false) => bail!("unknown_agent: Unknown agent {key}"),
+                Err(error) => return Err(error.context("Whether it has a chat here can't be told")),
+            },
         };
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
@@ -227,6 +262,19 @@ impl Control {
             .filter(|agent| agent["conversation_key"] == conversation.as_str())
             .cloned()
             .collect();
+        if let Some(asked_ms) = asked_ms {
+            match told_since(&conversation, asked_ms) {
+                Ok(false) => {}
+                Ok(true) => return Ok(rejected("It was used after that")),
+                // Why may name files, and stays here.
+                Err(error) => {
+                    eprintln!("Whether {conversation} was used can't be told: {error:#}");
+                    return Ok(rejected(
+                        "Vendetta could not tell whether it was used after that",
+                    ));
+                }
+            }
+        }
         if exited && !running.is_empty() {
             return Ok(rejected("It runs again"));
         }
