@@ -1,6 +1,6 @@
 // Pictures the pictures plugin drew: a chat's row, header and info window show one beside its state, and only a hand-set one is removed.
 import { expect, test } from "vitest";
-import { MOCK, agentsSent, all, go, mock, openApp, row, screen, sentFrames, waitFor, within, showHistory } from "../test/app";
+import { agentsSent, all, chatTitle, go, MOCK, mock, openApp, row, screen, sentFrames, showHistory, waitFor, within } from "../test/app";
 
 test("a list row shows its state, then its picture before its title, and nothing in a missing picture's place", async () => {
   await openApp("#/");
@@ -13,9 +13,8 @@ test("a list row shows its state, then its picture before its title, and nothing
 
 test("the chat picture dialog previews a drawn picture and offers no Remove; a manager's header draws its own beside its state", async () => {
   const { user } = await openApp("#/topic/t1");
-  const chat = within(screen.getByRole("main", { name: "Web client parity" }));
   await waitFor(() => expect(document.querySelector(".chat__head .chat-picture img.avatar__image")).not.toBeNull());
-  await user.click(chat.getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Web client parity"));
   await user.click(await screen.findByRole("menuitem", { name: "Change picture…" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Chat picture" }));
   await waitFor(() => expect(document.querySelector(".picture__preview img.avatar__image")).not.toBeNull());
@@ -25,18 +24,18 @@ test("the chat picture dialog previews a drawn picture and offers no Remove; a m
   // On a manager, the header draws its picture beside its state; the owner's emoji shows everywhere.
   go("#/topic/t2");
   const again = user;
-  const lead = within(await screen.findByRole("main", { name: "Fix the HUD resize" }));
+  await screen.findByRole("main", { name: "Fix the HUD resize" });
   await waitFor(() => expect(document.querySelector(".chat__head .chat-picture img.avatar__image")).not.toBeNull());
   expect(document.querySelector(".chat__head .state-dot.tone-ask")).not.toBeNull();
-  await again.click(lead.getByRole("button", { name: "More" }));
+  await again.click(chatTitle("Fix the HUD resize"));
   await again.click(await screen.findByRole("menuitem", { name: "Change picture…" }));
   const picker = within(await screen.findByRole("dialog", { name: "Chat picture" }));
   await again.click(picker.getByRole("button", { name: "🦊" }));
   await waitFor(() => expect(agentsSent("avatar").at(-1)).toMatchObject({ topic: "t2", emoji: "🦊" }));
-  // The topic event can show the pick before its reply closes the dialog; More is reachable once it has.
+  // The topic event can show the pick before its reply closes the dialog; the title is reachable once it has.
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat picture" })).toBeNull());
   await waitFor(() => expect(document.querySelector(".chat__head .chat-picture")).toHaveTextContent("🦊"));
-  await again.click(lead.getByRole("button", { name: "More" }));
+  await again.click(chatTitle("Fix the HUD resize"));
   await again.click(await screen.findByRole("menuitem", { name: "Change picture…" }));
   expect(within(await screen.findByRole("dialog", { name: "Chat picture" })).getByRole("button", { name: "Remove picture" })).toBeInTheDocument();
 });

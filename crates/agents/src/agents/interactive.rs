@@ -600,7 +600,7 @@ pub(super) fn runs_once(message: &Sending, bridge: &Inspection) -> bool {
 }
 
 /// Whether a message failed so that its harness surely never took it.
-fn never_went(error: &anyhow::Error) -> bool {
+pub fn never_went(error: &anyhow::Error) -> bool {
     rejected(error) || error.is::<InputBlockReason>() || error.is::<TerminalOnly>()
 }
 

@@ -201,6 +201,9 @@ pub struct Topic {
     pub permission_mode: Option<String>,
     /// When its model or effort last changed: what shows them reads `info` again.
     pub choice_ms: Option<i64>,
+    /// While its agent compacts its conversation: since when.
+    #[serde(default)]
+    pub compacting_ms: Option<i64>,
     /// When the owner's Stop reached its agent, while it runs on.
     #[serde(default)]
     pub stopping_ms: Option<i64>,
@@ -311,6 +314,7 @@ impl Topic {
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             permission_mode: topic.permission_mode.clone(),
             choice_ms: topic.choice_ms,
+            compacting_ms: topic.compacting_ms.filter(|_| state != AgentState::Exited),
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             deletion: topic.deletion,

@@ -174,7 +174,9 @@ Events (`type`):
   open; `permission_mode` (live, never history), the harness's permission mode, shown as
   plain text after the effort, absent where it reports none; `choice_ms` (live, never history),
   when its model or effort last changed outside a turn: read `agents` `info` again once it
-  moves; `team_working` is
+  moves; `compacting_ms` (live, never history), since when its agent compacts its
+  conversation, beside any `state` but `exited`: shown as "Compacting…" in place of what a
+  working or idle chat says, its messages staying as they are; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
   `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
   a turn to end or decides what may be sent; `starting` is an
@@ -1550,7 +1552,7 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
+  log, as Claude Code's and omp's do: the two never both show, and the row stands with `state` `waiting` until
   it is read. Elsewhere its row comes from the transcript, and an `edit` names it then: the `log` event of
   that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
   just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
@@ -1591,7 +1593,7 @@ than the topic's now is not drawn, but an open card.
   are older rows to load, and else goes as a piece whose row never comes.
 - **`decision` rows** say how a permission dialog ended: `ts`, `about` the call's row, and `decision`
   `{call?, allowed, by}`, `by` `owner`, `rule`, or a word to say nothing of. What the call was given is
-  on its own row. Claude Code's have them; a call a rule allowed with no dialog has none.
+  on its own row. Claude Code's and omp's have them; a call a rule allowed with no dialog has none.
 - **Anything else live** (notices, timers, notes, secret requests) has neither: it stays, after the
   last row not said later. Here alone the server's `ts` is set beside a row's: two clocks apart put it
   some rows off, no more.
@@ -1891,7 +1893,9 @@ a `place` Chats lists (another worker's, with a coordinator) starts that chat th
 needs its `project`; `place` and `subdir` need `project_id`. A place's refusal is the create's error, its words
 as `projects` gives them.
 
-`create` checks everything first: a refused create starts nothing and makes no chat. Then
+`create` checks everything first: a refused create starts nothing and makes no chat. A Claude's
+first message is on its computer's disk by then (not a manager's request, a voice note, a file for another computer, or one
+for a sandbox or a run): a restart goes on with the start, and the message goes once. Then
 it makes the new agent's chat in the project's group and replies at once with
 `CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
 the chat's `topic` carries `start` until it is ready:
@@ -1913,7 +1917,7 @@ until `workers` lists the run. A start that joins a run already going has no `ru
 comes from the `run` of the worker `place` names in `workers`. The kit's `start_place` gives either.
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start. Once the agent takes input and
-its first message went, `start` is gone and the chat shows the agent's own state
+its first message went, or that is saved and has waited for 90 seconds, `start` is gone and the chat shows the agent's own state
 (`running` with a first message, `idle` without, until the agent's own reports arrive). Clients
 render `start` only as the kit's `start_view` words it, and show nothing else of the start.
 
@@ -1922,7 +1926,8 @@ files, or the voice note with its `transcript`) with `receipt: waiting`; once th
 takes it, its `outcome` is `accepted` and its receipts follow as any send's. The
 transcript's copy shares its `same` key, so it shows once. If the agent starts and does
 not take it, the chat is ready and the message `dropped`, with Resend. Nothing is ever
-sent twice: a send whose outcome is unknown is `dropped` too.
+sent twice: a send whose outcome is unknown is `dropped` too. After a restart of the server a start whose
+first message was not saved is `failed`, and Retry starts the agent without it.
 
 While `start` is present, a `send` to the chat is refused (`reason: "starting"`); clients
 put the composer in queue mode, and the [queue](#queue) goes on after the agent's first turn.
@@ -1942,7 +1947,8 @@ cannot make fails the start again. The first message goes with it. An agent Retr
 takes the chat over from the one before it, which exited. Failures that offer
 Retry: the launch was refused, the process exited before it took input, it took no input
 within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
-and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
+and a launch whose outcome is unknown and whose agent is not listed within 30 s, whose `reason`
+says to check the terminal first.
 A plugin restart keeps the start's choices, never the first message: Retry then starts
 the agent without it.
 

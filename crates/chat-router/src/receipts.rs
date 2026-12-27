@@ -228,6 +228,30 @@ fn line_origin(
     })
 }
 
+/// Takes the sender line off a prompt of a shared conversation, which people never see, and names
+/// who sent it by that line, as the person called `me` sees it; whether it had one.
+pub fn read_sender_line(entry: &mut crate::HistoryEntry, me: Option<&str>) -> bool {
+    use crate::app_wire::OriginKind;
+    let Some((sender, rest)) = vendetta_protocol::sharing::read_sender(&entry.text) else {
+        return false;
+    };
+    let rest = rest.to_owned();
+    let line = line_origin(sender, me);
+    let known = entry.origin.take();
+    entry.origin = match (known, line) {
+        // One of the worker's own lines after it says who sent it.
+        (Some(known), _) if matches!(known.kind, OriginKind::Worker | OriginKind::Schedule) => {
+            Some(known)
+        }
+        (_, Some(line)) if line.kind == OriginKind::Person => Some(line),
+        // It says more of what this person's own sent it, and nothing of another person.
+        (Some(known), line) if known.kind == OriginKind::Person => line,
+        (known, line) => known.or(line),
+    };
+    entry.text = rest;
+    true
+}
+
 /// Why Cancel did nothing, by `cancel_prompt`'s `reason`.
 pub(super) fn not_withdrawn(reason: &str) -> &'static str {
     match reason {
@@ -960,15 +984,7 @@ impl Router {
             if !entry.owner {
                 continue;
             }
-            if let Some((sender, rest)) = vendetta_protocol::sharing::read_sender(&entry.text) {
-                let rest = rest.to_owned();
-                // One of the worker's own lines after it says who sent it.
-                if entry.origin.is_none() {
-                    entry.origin = line_origin(sender, me.as_deref());
-                }
-                entry.text = rest;
-                *named = true;
-            }
+            *named = read_sender_line(entry, me.as_deref());
         }
         for ((entry, named), hash) in entries.iter_mut().zip(named).zip(hashes) {
             if !entry.owner || named && entry.origin.is_some() {

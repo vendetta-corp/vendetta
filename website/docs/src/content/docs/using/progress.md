@@ -42,7 +42,7 @@ A plan lasts while the agent's process runs that conversation. In Telegram and D
 
 ## What the chat shows of a turn
 
-Between your prompt and its :term[final reply] an agent writes :term[in-between responses]{id=in-between-response}, thinks, and calls tools. A chat's **view** decides how much of that shows: **Reply** shows your prompts, final replies, questions and approvals; **Normal** adds the agent's text and folds the work between two of its texts into one line, `Worked 9m` with how much it read, edited, ran and thought and the lines it changed; **All** opens every call. A switch at the top of the chat changes it, on the iPhone the ⋯ menu, and each browser and each phone keeps its own. Settings → **Chats** decides what Normal and All draw:
+Between your prompt and its :term[final reply] an agent writes :term[in-between responses]{id=in-between-response}, thinks, and calls tools. A chat's **view** decides how much of that shows: **Reply** shows your prompts, final replies, questions and approvals; **Normal** adds the agent's text and folds the work between two of its texts into one line, `Worked 9m` with how much it read, edited, ran and thought and the lines it changed; **All** opens every call. A switch at the top of the chat changes it, on a phone the menu under its title, and each browser and each phone keeps its own. Settings → **Chats** decides what Normal and All draw:
 
 | Setting | On | Off |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ An agent can show an activity of its own with `vendetta live start`: a title, a 
 
 ### One chat's figures
 
-A chat's title opens the agent's host, model, effort, context and plan limits at a glance. **Usage details** there, or **Usage & context** in the chat's menu, opens every figure, read from the agent's own records on your host:
+**Details** in the menu under a chat's title shows the agent's host, model, effort, context and plan limits at a glance. **Usage details** there, or **Usage & context** in the same menu, opens every figure, read from the agent's own records on your host:
 
 ::clip{slug=usage}
 

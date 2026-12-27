@@ -272,46 +272,20 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         // An earlier try may have saved it, also where the full disk keeps the log closed.
         Err(error) => return Err(error.into()),
     }
-    if let Some(origin) = &args.origin
-        && !control.relays_decided_origins()
-    {
-        claimed_origin(origin)?;
-    }
-    let origin = control.prompt_origin(args.origin.clone())?;
-    let text = if control.already_written() {
-        args.text.clone()
-    } else {
-        vendetta_protocol::prompt_lines::written(&origin, &args.text)
+    let (text, kept) = match written(control, name, args)? {
+        Ok(written) => written,
+        Err(reason) => return Ok(Some(refused(&args.id, reason))),
     };
-    if never_taken(&text) {
-        return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
-    }
-    if !vendetta_protocol::text_ok(&text, 64 * 1024) {
-        return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
-    }
-    if !attached::are_kept(&args.files) {
-        return Ok(Some(refused(&args.id, InputBlockReason::FilesGone)));
-    }
     let agent = match control.resolve(&args.id) {
         Ok((_, agent)) => agent,
         Err(error) => {
             return Ok(Some(refused(&args.id, InputBlockReason::from_error(error))));
         }
     };
-    let kept = Kept {
-        origin,
-        owners: owners_own(control, name, args.origin.as_ref())?,
-        command: text.trim_start().starts_with('/'),
-        schedule: control.schedule_sent(args),
-        naming: control.naming.clone(),
-        to: None,
-        given_ms: None,
-        cancelled: false,
-        files: args.files.clone(),
-    };
     let (conversation, _) = control.identity_keys(&args.id)?;
+    let key = (agent.provider.to_string(), agent.session_id.clone());
     let claim = Claim::take(&conversation);
-    let message = match inbox::accept(&agent, request, &text, &kept) {
+    let message = match inbox::accept(&key, request, &text, &kept) {
         Ok(message) => message,
         Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
         // Its cancel came while this was on its way here.
@@ -337,6 +311,218 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     }
     inbox::changed();
     Ok(Some(named(stands(control, &args.id, &message), &message)))
+}
+
+/// The words of a message as its agent gets them, and what giving it needs; or why it is not taken.
+fn written(
+    control: &mut Control,
+    name: &str,
+    args: &SendMessage,
+) -> Result<std::result::Result<(String, Kept), InputBlockReason>> {
+    if let Some(origin) = &args.origin
+        && !control.relays_decided_origins()
+    {
+        claimed_origin(origin)?;
+    }
+    let origin = control.prompt_origin(args.origin.clone())?;
+    let text = if control.already_written() {
+        args.text.clone()
+    } else {
+        vendetta_protocol::prompt_lines::written(&origin, &args.text)
+    };
+    if never_taken(&text) {
+        return Ok(Err(InputBlockReason::NativeInspection));
+    }
+    if !vendetta_protocol::text_ok(&text, 64 * 1024) {
+        return Ok(Err(InputBlockReason::Unavailable));
+    }
+    if !attached::are_kept(&args.files) {
+        return Ok(Err(InputBlockReason::FilesGone));
+    }
+    let kept = Kept {
+        origin,
+        owners: owners_own(control, name, args.origin.as_ref())?,
+        command: text.trim_start().starts_with('/'),
+        schedule: control.schedule_sent(args),
+        naming: control.naming.clone(),
+        to: None,
+        given_ms: None,
+        cancelled: false,
+        starts_by: None,
+        files: args.files.clone(),
+    };
+    Ok(Ok((text, kept)))
+}
+
+const IN_USE: &str = "That chat's id is in use";
+
+/// Refuses a create with the id of a conversation there is, which would go on with that: one with a
+/// session file, or messages other than its own first. A chat starts again for its owner.
+pub(in crate::control::methods) fn refuse_used(
+    control: &mut Control,
+    provider: &str,
+    chat: &str,
+) -> Result<()> {
+    use vendetta_agents::agents::harness;
+    if !harness::capabilities(provider).session_at_launch || control.goes_on_with_a_chat()? {
+        return Ok(());
+    }
+    let begun = harness::capabilities(provider).transcripts
+        && harness::sessions::locate(provider, chat, None)?.is_some();
+    ensure!(!begun && !inbox::has_others(provider, chat)?, IN_USE);
+    // It starts in the folder and on the model its first message was saved with.
+    let first = match inbox::never_opens() {
+        true => None,
+        false => inbox::find(chat)?,
+    };
+    let saved_by = first.map(|first| first.kept.origin.conversation_key);
+    let own = control.prompt_origin(None)?.conversation_key;
+    ensure!(saved_by.is_none_or(|by| by.is_some() && by == own), IN_USE);
+    Ok(())
+}
+
+/// Saves the first message of the conversation `chat` that `provider` is about to begin, under that
+/// id as its request, once: whether it is saved. False where no message to its agents is. `waits`
+/// for a chat that starts its agent later; else this call does.
+pub(in crate::control::methods) fn save_first(
+    control: &mut Control,
+    provider: &str,
+    chat: &str,
+    (text, images, files): (&str, &[vendetta_media::Image], &[String]),
+    waits: bool,
+) -> Result<bool> {
+    if !vendetta_agents::agents::harness::capabilities(provider).session_at_launch
+        || !inbox::saves(provider)
+    {
+        return Ok(false);
+    }
+    let failed = |error: Error| match error {
+        Error::DiskFull => InputBlockReason::DiskFull.into(),
+        error => anyhow::Error::from(error).context("The first message could not be saved"),
+    };
+    match inbox::find(chat) {
+        Ok(Some(message)) => {
+            ensure!(message.session == chat, IN_USE);
+            return Ok(true);
+        }
+        // Told of one saved before, whose row is gone.
+        Ok(None) if text.is_empty() && images.is_empty() => return Ok(false),
+        Ok(None) => {}
+        Err(_) if inbox::never_opens() => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    }
+    let (mut text, mut files) = (text.to_owned(), files.to_vec());
+    if !images.is_empty() {
+        let mut cache = vendetta_media::photo_cache::Cache::new(super::super::uploads::folder())?;
+        for image in images {
+            let path = cache.put(image)?;
+            text = vendetta_protocol::with_photo_file(&text, &path);
+            files.push(path.to_string_lossy().into_owned());
+        }
+    }
+    let args = SendMessage {
+        text,
+        files,
+        ..SendMessage::default()
+    };
+    let (text, mut kept) = written(control, "create_agent", &args)??;
+    let waits = if waits { STARTS } else { Duration::ZERO };
+    kept.starts_by = Some(chrono::Utc::now().timestamp_millis() + waits.as_millis() as i64);
+    let key = (provider.to_owned(), chat.to_owned());
+    let message = inbox::accept(&key, chat, &text, &kept).map_err(failed)?;
+    show(control, &message);
+    Ok(true)
+}
+
+/// What became of a first message saved under its conversation's id.
+pub(in crate::control::methods) enum First {
+    /// None is saved there.
+    Unknown,
+    Waits,
+    /// Given to its agent, which has yet to take it into a turn.
+    Given(GivenRow),
+    Went(GivenRow),
+    Not(String),
+}
+
+pub(in crate::control::methods) fn first(chat: &str) -> First {
+    use inbox::State;
+    if inbox::never_opens() {
+        return First::Unknown;
+    }
+    let message = match inbox::find(chat) {
+        Ok(Some(message)) => message,
+        Ok(None) => return First::Unknown,
+        Err(_) => return First::Waits,
+    };
+    let row = GivenRow {
+        source: message.request.clone(),
+        ts_ms: message.at_ms,
+    };
+    match message.state {
+        State::Waiting => First::Waits,
+        State::Given => First::Given(row),
+        State::Read => First::Went(row),
+        State::MayHaveArrived => {
+            First::Not("Vendetta could not tell whether the agent got this message.".into())
+        }
+        State::Cancelled => First::Not("It was cancelled".into()),
+        State::Refused => {
+            let why = message
+                .reason()
+                .unwrap_or(InputBlockReason::NativeInspection);
+            First::Not(why.message().into())
+        }
+    }
+}
+
+/// Waits, for `wait` at most, until the first message saved under `chat` went to the agent `started`,
+/// its process: what became of it. One whose agent ended first never goes.
+pub(in crate::control::methods) fn first_went(
+    chat: &str,
+    started: &str,
+    wait: Duration,
+) -> Handoff {
+    let end = Instant::now() + wait;
+    loop {
+        match first(chat) {
+            First::Given(_) | First::Went(_) => return Handoff::Sent,
+            First::Not(why) => return Handoff::NotSent(why),
+            First::Unknown => return Handoff::NotSent("It was deleted before it went".into()),
+            First::Waits => {}
+        }
+        if process_gone(started).is_ok_and(|(gone, _)| gone) {
+            drop_first(chat);
+            return Handoff::NotSent(
+                "The agent exited before it took input; the first message was not sent".into(),
+            );
+        }
+        if Instant::now() >= end || crate::control::server::stopping() {
+            return Handoff::Held;
+        }
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
+    }
+}
+
+/// The first message saved under `chat` does not go: nothing runs for it. Whether that is noted.
+fn drop_first(chat: &str) -> bool {
+    let Ok(Some(message)) = inbox::find(chat) else {
+        return false;
+    };
+    let why = inbox::code(InputBlockReason::NotStarted);
+    if message.state != inbox::State::Waiting
+        || !(message.settle(inbox::State::Refused, Some(&why))).unwrap_or(false)
+    {
+        return false;
+    }
+    if let (Ok(Some(now)), Some(prompts)) = (
+        inbox::find(chat),
+        vendetta_agents::agents::prompts::installed(),
+    ) {
+        let at_ms = chrono::Utc::now().timestamp_millis();
+        prompts.lock().unwrap().keep(&now, at_ms);
+    }
+    true
 }
 
 /// Whether `text` is a command a Mod refuses whatever its agent does: kept, it would hold up all
@@ -677,8 +863,13 @@ fn later(
         Ok(Some((id, _))) => id,
         Ok(None) => {
             asked(request, Now::Ended);
+            let ends = !again && nothing_starts(&message);
+            let done = match ends {
+                true => drop_first(request),
+                false => again || message.wait(InputBlockReason::Ended).is_ok(),
+            };
             if !again
-                && message.wait(InputBlockReason::Ended).is_ok()
+                && done
                 && let Ok(Some(now)) = inbox::find(request)
             {
                 show(&control, &now);
@@ -705,6 +896,63 @@ fn later(
             &format!("A message that waited was not sent: {why}"),
         );
     }
+}
+
+/// How long an agent begun for its first message has to be found, and how long that waits for a
+/// chat to start it: its owner may press Retry. `VENDETTA_TEST_INBOX_STARTED_MS` in a test.
+const STARTED: Duration = Duration::from_secs(60);
+const STARTS: Duration = Duration::from_secs(24 * 60 * 60);
+
+vendetta_instance::instance_local! {
+    /// The conversations being launched at this moment.
+    static LAUNCHING: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+}
+
+/// A launch under way of the conversation `chat`, whose first message is saved. When it failed, the
+/// message ends unless a chat may start it again.
+pub(in crate::control::methods) struct Launching {
+    chat: String,
+    ends: bool,
+}
+
+impl Launching {
+    pub(in crate::control::methods) fn of(chat: &str, ends: bool) -> Self {
+        LAUNCHING.lock().unwrap().insert(chat.to_owned());
+        Self {
+            chat: chat.to_owned(),
+            ends,
+        }
+    }
+
+    /// Its agent runs.
+    pub(in crate::control::methods) fn began(&mut self) {
+        self.ends = false;
+    }
+}
+
+impl Drop for Launching {
+    fn drop(&mut self) {
+        // From here on its agent has to be found.
+        ASKED.lock().unwrap().remove(&self.chat);
+        LAUNCHING.lock().unwrap().remove(&self.chat);
+        if self.ends {
+            drop_first(&self.chat);
+        }
+    }
+}
+
+/// Whether nothing is left that starts the agent of `message`, the first of its conversation, which
+/// this worker looked for and did not find: who made the chat may be gone.
+fn nothing_starts(message: &Message) -> bool {
+    let Some(by) = message.kept.starts_by else {
+        return false;
+    };
+    let limit = vendetta_protocol::timer("INBOX_STARTED", STARTED);
+    let asked = ASKED.lock().unwrap();
+    let sought = asked.get(&message.request).map(|asked| asked.since);
+    by <= chrono::Utc::now().timestamp_millis()
+        && !LAUNCHING.lock().unwrap().contains(&message.request)
+        && sought.is_some_and(|since| since.elapsed() >= limit)
 }
 
 /// Takes back a message of the inbox; none for a prompt that is none, which is not taken any more
@@ -847,7 +1095,168 @@ pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str
 mod tests {
     use super::*;
     use inbox::State;
-    use vendetta_agents::agents::{discovery, message_log, prompts};
+    use vendetta_agents::agents::{discovery, message_log, owner::Owner, prompts};
+    use vendetta_layers_testing::BRIDGED;
+
+    const CHAT: &str = "0b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c11";
+
+    /// A worker of its own with an open log, and its owner.
+    struct Desk {
+        directory: tempfile::TempDir,
+        instance: std::sync::Arc<vendetta_instance::Instance>,
+    }
+
+    impl Desk {
+        fn new(name: &str) -> Self {
+            vendetta_layers_testing::serve();
+            let directory = vendetta_layers_testing::tempdir().unwrap();
+            let instance = vendetta_instance::Instance::new(name);
+            for (variable, folder) in [("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache")] {
+                instance.set_var(variable, directory.path().join(folder));
+            }
+            instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+            Self {
+                directory,
+                instance,
+            }
+        }
+
+        fn owner(&self) -> Control {
+            let socket = self.directory.path().join("no-tmux");
+            let host = vendetta_agents::terminals::terminal::open(Some(socket)).unwrap();
+            Control::new(host).owner(Owner::Always)
+        }
+
+        fn begin(&self) -> Control {
+            vendetta_agents::agents::message_log::begin();
+            vendetta_agents::agents::message_log::start().unwrap();
+            vendetta_agents::agents::prompts::install(Default::default());
+            self.owner()
+        }
+    }
+
+    fn save(control: &mut Control, provider: &str, waits: bool) -> Result<bool> {
+        save_first(control, provider, CHAT, ("words", &[], &[]), waits)
+    }
+
+    fn stands(request: &str) -> (inbox::State, Option<InputBlockReason>) {
+        let message = inbox::find(request).unwrap().expect("saved");
+        (message.state, message.reason())
+    }
+
+    #[test]
+    fn a_first_message_is_saved_once_and_refused_when_nothing_starts() {
+        let desk = Desk::new("first-saved");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        for _ in 0..2 {
+            assert!(save(&mut owner, BRIDGED, true).unwrap());
+        }
+        let saved = inbox::unsettled().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "words");
+        assert_eq!(saved[0].conversation_key(), conversation);
+        assert!(matches!(first(CHAT), First::Waits));
+        drop_first(CHAT);
+        let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
+        assert_eq!(stands(CHAT), refused);
+    }
+
+    #[test]
+    fn a_create_with_an_id_in_use_is_refused() {
+        let desk = Desk::new("id-in-use");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        save(&mut owner, BRIDGED, true).unwrap();
+        // One that has its own first message alone was not begun yet, and is made again.
+        let used = "7b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c22";
+        let mut kept = inbox::find(CHAT).unwrap().unwrap().kept;
+        kept.starts_by = None;
+        let key = (BRIDGED.to_owned(), used.to_owned());
+        inbox::accept(&key, "device-1", "before", &kept).unwrap();
+        let mut agent = desk.owner();
+        agent.sending_as = Some(prompts::Origin::of(
+            vendetta_agents::agents::prompts::OriginKind::Agent,
+            Some("Other".into()),
+        ));
+        assert!(refuse_used(&mut agent, BRIDGED, CHAT).is_err());
+        assert!(refuse_used(&mut agent, BRIDGED, used).is_err());
+        refuse_used(&mut owner, BRIDGED, CHAT).unwrap();
+        agent.sending_as.as_mut().unwrap().conversation_key = Some("agent-1".into());
+        let own = "9b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c44";
+        assert!(save_first(&mut agent, BRIDGED, own, ("its own", &[], &[]), true).unwrap());
+        refuse_used(&mut agent, BRIDGED, own).unwrap();
+        refuse_used(&mut owner, BRIDGED, used).unwrap();
+        // Nor is another message's name a chat's id.
+        let name = "8b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c33";
+        inbox::accept(&key, name, "after", &kept).unwrap();
+        let first = ("words", &[][..], &[][..]);
+        assert!(save_first(&mut owner, BRIDGED, name, first, true).is_err());
+    }
+
+    #[test]
+    fn a_full_disk_refuses_a_first_message_before_anything_starts() {
+        let desk = Desk::new("first-full");
+        let _entered = desk.instance.enter();
+        inbox::closed(&inbox::Error::DiskFull);
+        let refused = save(&mut desk.owner(), BRIDGED, true).unwrap_err();
+        assert_eq!(
+            InputBlockReason::from_error(refused),
+            InputBlockReason::DiskFull
+        );
+    }
+
+    #[test]
+    fn a_harness_that_names_its_own_conversations_saves_no_first_message() {
+        let desk = Desk::new("first-other");
+        let _entered = desk.instance.enter();
+        assert!(!save(&mut desk.begin(), vendetta_layers_testing::STRICT, true).unwrap());
+        assert!(inbox::find(CHAT).unwrap().is_none());
+    }
+
+    /// Who made the chat is gone: the worker, restarted between the row and the launch, finds no
+    /// agent, and ends the message rather than let it wait for ever.
+    #[test]
+    fn a_first_message_nothing_starts_ends_and_one_whose_chat_may_start_it_waits() {
+        let desk = Desk::new("first-ends");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        let socket = desk.directory.path().join("no-tmux");
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let look = || {
+            let claim = Claim::take(&conversation).unwrap();
+            later(&socket, None, &claim, CHAT);
+        };
+        save(&mut owner, BRIDGED, false).unwrap();
+        look();
+        assert_eq!(stands(CHAT).0, inbox::State::Waiting, "it may be starting");
+        desk.instance.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+        let launching = Launching::of(CHAT, false);
+        look();
+        assert_eq!(stands(CHAT).0, inbox::State::Waiting, "it is starting");
+        drop(launching);
+        look();
+        let refused = (inbox::State::Refused, Some(InputBlockReason::NotStarted));
+        assert_eq!(stands(CHAT), refused);
+    }
+
+    #[test]
+    fn a_first_message_waits_for_its_chat_and_ends_with_a_launch_of_its_own_that_failed() {
+        let desk = Desk::new("first-waits");
+        let _entered = desk.instance.enter();
+        let mut owner = desk.begin();
+        desk.instance.set_var("VENDETTA_TEST_INBOX_STARTED_MS", "0");
+        save(&mut owner, BRIDGED, true).unwrap();
+        drop(Launching::of(CHAT, false));
+        let conversation = vendetta_protocol::conversation_key("", BRIDGED, 0, "", CHAT);
+        let claim = Claim::take(&conversation).unwrap();
+        let socket = desk.directory.path().join("no-tmux");
+        later(&socket, None, &claim, CHAT);
+        assert_eq!(stands(CHAT).0, inbox::State::Waiting);
+        drop(Launching::of(CHAT, true));
+        assert_eq!(stands(CHAT).0, inbox::State::Refused);
+    }
 
     /// The log hears from the Mod that a message was taken back, and the restart notes it: whichever
     /// is first, it waits for the new process, and one its owner cancelled goes nowhere.
@@ -867,6 +1276,7 @@ mod tests {
         let host =
             vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
         let control = Control::new(host);
+        let key = (agent.provider.to_string(), agent.session_id.clone());
         let kept = Kept {
             origin: prompts::Origin::owner(),
             owners: true,
@@ -876,6 +1286,7 @@ mod tests {
             to: None,
             given_ms: None,
             cancelled: false,
+            starts_by: None,
             files: Vec::new(),
         };
         for (request, log_first, cancelled) in [
@@ -884,7 +1295,7 @@ mod tests {
             ("cancelled", false, true),
             ("cancelled-log-first", true, true),
         ] {
-            let message = inbox::accept(&agent, request, "words", &kept).unwrap();
+            let message = inbox::accept(&key, request, "words", &kept).unwrap();
             Sending::kept(message, false)
                 .give(&agent, &start, "")
                 .unwrap();
@@ -904,6 +1315,51 @@ mod tests {
                 false => (State::Waiting, Some(InputBlockReason::Ended)),
             };
             assert_eq!((now.state, now.reason()), (state, why), "{request}");
+        }
+    }
+
+    /// What the inbox holds is asked for again under its id, so its sender hears that it waits, and
+    /// its row goes on the same, whether or not its lost answer is marked as uncertain.
+    #[test]
+    fn a_saved_message_whose_answer_was_lost_waits_and_is_never_uncertain() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("saved-lost-answer");
+        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+        instance.set_var("VENDETTA_TEST_INBOX_UNSURE_MS", "0");
+        let _entered = instance.enter();
+        message_log::begin();
+        message_log::start().unwrap();
+        let pid = std::process::id();
+        let start = discovery::process_start(pid);
+        let agent = prompts::session_agent("claude", pid, "session").unwrap();
+        let host =
+            vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+        let mut control = Control::new(host);
+        let kept = json!({"origin": prompts::Origin::owner(), "owners": true, "command": false});
+        let kept: Kept = serde_json::from_value(kept).unwrap();
+        let lost = || anyhow::anyhow!("The agent's helper was replaced before it answered");
+        let unknown = || lost().context(vendetta_protocol_rt::Uncertain("It may have it".into()));
+        let key = ("claude".to_owned(), "session".to_owned());
+        for (request, error) in [("plain", &lost as &dyn Fn() -> _), ("marked", &unknown)] {
+            let message = inbox::accept(&key, request, "words", &kept).unwrap();
+            let mut sending = Sending::kept(message, false);
+            sending.give(&agent, &start, "").unwrap();
+            for tries in 1..=UNSURE_TRIES {
+                let given = inbox::find(request).unwrap().unwrap();
+                assert!(given.state == State::Given, "{request}");
+                let noted = came_of(&control, &given, Err(error()), (sending.went(), tries > 1));
+                assert!(noted.is_none(), "{request}");
+                let now = inbox::find(request).unwrap().unwrap();
+                let told = super::stands(&mut control, "agent", &now);
+                assert!(told.submitted && !told.rejected, "{request}");
+                assert_eq!(told.delivery, Some(Delivery::Waiting), "{request}");
+                assert!(told.reason.is_none(), "{request}");
+            }
+            // As before: only the last of its tries ends it.
+            let now = inbox::find(request).unwrap().unwrap();
+            assert!(now.state == State::MayHaveArrived, "{request}");
         }
     }
 

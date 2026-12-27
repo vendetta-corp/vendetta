@@ -1,4 +1,4 @@
-// What there is to know of a chat's agent, opened from its title: what it is at, where it runs, what it runs on and
+// What there is to know of a chat's agent, opened from Details in its title's menu: what it is at, where it runs, what it runs on and
 // how much of it is used, who helps it, and whom it works for. A window under the title; on a phone, a sheet.
 import { ChevronDown, Copy, GitPullRequest, Plus } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -410,7 +410,7 @@ function Actions({ topic, info, onUsage, onConfirm }: { topic: string; info: Top
 const GAP = 6;
 const EDGE = 12;
 
-export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...about }: AboutProps & { name: string; /** The title that opened it. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void; onConfirm: (c: Confirmation) => void }) {
+export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...about }: AboutProps & { name: string; /** The title it stands under. */ under: RefObject<HTMLElement | null>; onClose: (refocus: boolean) => void; onUsage: () => void; onConfirm: (c: Confirmation) => void }) {
   const phone = usePhone();
   const ref = useRef<HTMLElement>(null);
   const [at, setAt] = useState<{ left: number; top: number }>();
@@ -433,7 +433,7 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...a
     const over = (target: EventTarget | null) => target instanceof Element && !!target.closest(".menu-layer, dialog, .toast");
     const press = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!ref.current?.contains(target) && !under.current?.contains(target) && !over(event.target)) onClose(false);
+      if (!ref.current?.contains(target) && !over(event.target)) onClose(false);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.querySelector(".menu-layer, dialog[open]")) return;
@@ -449,7 +449,7 @@ export function AgentInfoWindow({ name, under, onClose, onUsage, onConfirm, ...a
       window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [phone, under, onClose]);
+  }, [phone, onClose]);
   const usage = () => {
     onClose(false);
     onUsage();

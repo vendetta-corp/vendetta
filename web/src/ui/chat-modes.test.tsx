@@ -1,6 +1,6 @@
 // The web chat's header switch, numbered question keys, queued cards and composer chips.
 import { expect, test } from "vitest";
-import { all, mock, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
+import { all, chatTitle, mock, openApp, screen, sentFrames, strip, waitFor, within } from "../test/app";
 
 const header = () => within(document.querySelector<HTMLElement>(".chat__head")!);
 const composerField = () => document.querySelector<HTMLElement>(".composer .composer__field")!;
@@ -93,7 +93,7 @@ test("tool calls opened by All close again in Normal", async () => {
 
 test("on a phone the View choice leads the chat's menu", async () => {
   const { user } = await openApp("#/topic/t1", { width: 390, height: 844 });
-  await user.click(await waitFor(() => header().getByRole("button", { name: /^More/ })));
+  await user.click(await waitFor(() => chatTitle()));
   await user.click(await screen.findByText("View: Reply"));
   expect(localStorage.getItem("vendetta.chatMode")).toBe('"reply"');
 });
@@ -150,7 +150,7 @@ test("Ctrl+Enter does nothing while the chat's menu is open", async () => {
   const frames = sentFrames(["press"]);
   const { user } = await openApp("#/topic/t2");
   await waitFor(() => expect(document.querySelector(".question")).not.toBeNull());
-  await user.click(header().getByRole("button", { name: /^More/ }));
+  await user.click(chatTitle());
   await screen.findByRole("menu");
   (document.activeElement as HTMLElement | null)?.blur();
   await user.keyboard("{Control>}{Enter}{/Control}");

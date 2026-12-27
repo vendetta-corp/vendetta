@@ -1503,6 +1503,15 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     }, 2000);
     backgroundTimer.unref?.();
   }
+  // Since when omp compacts by itself. It tells an extension how that ends however it does; of a
+  // `/compact` only that it began and that it succeeded, so one of those is not said to go on.
+  let compactingMs: number | undefined;
+  function compacts(since?: number) {
+    if (since === compactingMs) return;
+    compactingMs = since;
+    // No news of the agent: the record keeps its time, by which one turn's end is told from another's.
+    publish(published || Date.now());
+  }
   function publish(at = Date.now()) {
     if (!session) return;
     try {
@@ -1524,6 +1533,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       ...(work.length ? { background: work } : {}),
       ...(moved ? { model_moved: moved } : {}),
       ...(choiceMs ? { choice_ms: choiceMs } : {}),
+      ...(compactingMs ? { compacting_ms: compactingMs } : {}),
       ...(state === "limited" && resets ? { limit_resets_ms: resets } : {}),
       // omp reads its stored login again for each request: signing in again
       // needs no new process, so the login never reads renewed.
@@ -1587,6 +1597,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     turn = "";
     moved = undefined;
     phase = "started";
+    compactingMs = undefined;
     refused = false;
     resets = undefined;
     detail = active ? "Working" : "Ready for a prompt";
@@ -1821,6 +1832,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     active = true; phase = "working"; detail = "Retrying provider request"; publish();
   });
+  pi.on("auto_compaction_start", (_event, ctx) => { if (root(ctx)) compacts(Date.now()); });
+  pi.on("auto_compaction_end", (_event, ctx) => { if (root(ctx)) compacts(); });
   pi.on("session_shutdown", async (_event, ctx) => {
     // Vendetta's `omp models refresh` ends without a session, its models just
     // asked for: none at all is its answer too. Unless a provider surely
@@ -1837,7 +1850,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     bridge?.close(); bridge = undefined;
     choiceWatch?.watcher.close(); choiceWatch = undefined;
     context = undefined;
-    active = false; phase = "stopped"; detail = "Session ended";
+    active = false; phase = "stopped"; detail = "Session ended"; compactingMs = undefined;
     questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined; review = undefined;
     taskAgents.clear(); publish();
     const approving = approveHost[approveKey];

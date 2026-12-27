@@ -1446,12 +1446,13 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
-    /// The newest prompts of a chat whose history shows, as its agent takes them, others before
-    /// them if it `goes_on`. Whether the chat showed the oldest of them before: none between is
-    /// missing.
+    /// The newest prompts of a chat whose history shows, as its agent takes them, the replies
+    /// `before` the oldest of them, and more before those if it `goes_on`. Whether the chat
+    /// showed the oldest prompt or one of those replies already: no prompt between is missing.
     fn show_prompts(
         &mut self,
         destination: &Destination,
+        _before: &[HistoryEntry],
         entries: &[HistoryEntry],
         _goes_on: bool,
     ) -> Result<bool> {
