@@ -142,15 +142,23 @@ facts() {
 }
 
 look() {
+    local told
     load
     if [[ -n "$open" ]]; then echo "the deploy of ${asked:0:9} is STILL OPEN ($reached): it goes back by itself at $(perl -MPOSIX -e 'print strftime("%H:%M", localtime shift)' "$limit") unless it is deployed again"
     else echo "no deploy is open${asked:+; the last, ${asked:0:9}: $reached}"; fi
     [[ -z "$mac" ]] || return 0  # launchd keeps no log of them
     # By the unit's name in the system's journal: `--user` shows nothing where that journal is not kept apart.
-    journalctl _SYSTEMD_USER_UNIT=vendetta-coordinator.service + _SYSTEMD_USER_UNIT=vendetta-notify.service \
-        --since '-30 min' --no-pager -o cat 2>/dev/null \
-        | grep -iE 'error|fail|could|can.?.?t |cannot|panic|refuse|unavailable|unreachable|incompatible|invalid|message log|not resumed' \
-        | sed -E 's/[0-9a-f]{8,}|[0-9]+/#/g' | cut -c1-200 | sort | uniq -c | sort -rn | sed -n '1,15s/^ */  /p' || true
+    told="$(brief journalctl _SYSTEMD_USER_UNIT=vendetta-coordinator.service + _SYSTEMD_USER_UNIT=vendetta-notify.service \
+        --since '-30 min' --no-pager -o cat 2>/dev/null)" || echo "its journal could not be read: whether there are faults is unknown"
+    # A line may hold a chat's title or an error's text: only words listed here are said, and how often.
+    perl -ne '
+        next unless /error|fail|could|can.?.?t |cannot|panic|refuse|unavailable|unreachable|incompatible|invalid|message log|not resumed/i;
+        my ($who) = /^(Not resumed|Owner|Coordinator(?: link| handover| proxies)?|Plugin [a-z-]+(?= exited)|vendetta-[a-z-]+(?=:)|app (?:messaging|connection)|An? (?:exited )?chat\x27s history|Conversation history|Agent prompts|messaging_delivery|Error)\b/;
+        my ($why) = /(message log|panic|incompatible|secrets_locked|coordinator_unreachable|unreachable|unavailable|refused?|invalid|could not (?:be read|be reached|reconcile|start)|couldn\x27t start|failed|error)/i;
+        $why = "failed" if ($who // "") =~ /^(Not resumed|Owner)$/;  # their lines hold a title
+        $told{($who // "another line") . ": " . lc($why // "a fault")}++;
+        END { my @told = sort { $told{$b} <=> $told{$a} || $a cmp $b } keys %told; print "  $told{$_} $_\n" for splice @told, 0, 15 }
+    ' <<<"$told"
 }
 
 take() {
