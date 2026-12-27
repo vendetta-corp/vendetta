@@ -13,6 +13,8 @@ struct Inside {
     bytes: Vec<u8>,
     updated_ms: i64,
     live: bool,
+    /// Which sandbox of its name.
+    made: &'static str,
 }
 
 impl Inside {
@@ -23,6 +25,7 @@ impl Inside {
             bytes,
             updated_ms: 1,
             live: true,
+            made: "",
         }
     }
 
@@ -30,7 +33,7 @@ impl Inside {
         let inner = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
         let project = "groceries".to_owned();
         Found::new(
-            "box",
+            ("box", self.made),
             &inner,
             project,
             "Ti\ntle",
@@ -255,6 +258,55 @@ fn a_deleted_chat_of_a_sandbox_leaves_no_copy_and_comes_back_only_once_it_runs_a
     assert!(copies::is_due(&inside.found()));
 }
 
+/// Once its sandbox is removed with all it had, another of that name adds nothing to its chat,
+/// though it names the same conversation, runs, and goes on from the very same words.
+#[test]
+fn a_new_sandbox_of_a_removed_ones_name_adds_nothing_to_its_chats() {
+    let desk = Desk::new("log-sandbox-again");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.keeper();
+    let mut inside = Inside::new(lines(&desk.turn("one")));
+    inside.copied(1 << 18);
+    read(&desk, &mut keeper);
+    let (rows, files) = (said_in(&keeper, &boxed()), files_in(&directory()));
+    let asked = copies::ask(&inside.found()).unwrap().unwrap();
+
+    let first = inside.bytes.clone();
+    for (made, start) in [("2", first.clone()), ("2", Vec::new()), ("3", first)] {
+        inside.made = made;
+        inside.updated_ms += 1;
+        inside.bytes = start;
+        inside.bytes.extend(lines(&desk.turn("two")));
+        let found = inside.found();
+        copies::changed(&found);
+        assert!(!copies::is_due(&found));
+        assert!(copies::ask(&found).unwrap().is_none());
+        read(&desk, &mut keeper);
+        assert_eq!(said_in(&keeper, &boxed()), rows);
+        assert_eq!(files_in(&directory()), files);
+    }
+    // The first one's own goes on.
+    inside.made = "";
+    let part = inside.part(asked.part.from, 1 << 18);
+    assert_eq!(
+        copies::take(&inside.found(), &asked, &part).unwrap(),
+        Took::All
+    );
+    read(&desk, &mut keeper);
+    assert!(said_in(&keeper, &boxed()).len() > rows.len());
+
+    // Deleted here, nothing of the old one is left to add to.
+    forget(&[boxed().1]).unwrap();
+    keeper.delete_noted().unwrap();
+    inside.made = "2";
+    let deleted = chrono::Utc::now().timestamp_millis();
+    while inside.updated_ms <= deleted {
+        std::thread::yield_now();
+        inside.updated_ms = chrono::Utc::now().timestamp_millis();
+    }
+    assert!(inside.copied(1 << 18) > 0);
+}
+
 #[test]
 fn a_part_on_its_way_when_its_chat_is_deleted_brings_nothing_back() {
     let desk = Desk::new("log-sandbox-late");
@@ -333,7 +385,7 @@ fn what_a_sandbox_answers_names_no_path_and_is_bounded() {
         &long,
     ] {
         let inner = vendetta_protocol::conversation_key("", "claude", 1, "", session);
-        let found = Found::new("box", &inner, String::new(), "", 1, true);
+        let found = Found::new(("box", ""), &inner, String::new(), "", 1, true);
         assert!(found.is_none(), "{session}");
     }
     let found = inside.found();

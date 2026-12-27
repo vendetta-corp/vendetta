@@ -5,7 +5,7 @@
 
 use super::{
     link::{Link, Links},
-    route,
+    projects, route,
 };
 use anyhow::Result;
 use serde_json::Value;
@@ -159,13 +159,16 @@ impl<B: Fn()> Copier<B> {
         for (link, number) in mine {
             (self.beat)();
             let side = self.sides.entry(link.sandbox.name.clone()).or_default();
+            let Ok(made) = projects::made(&link.sandbox.directory) else {
+                continue;
+            };
             // What grew while it was not linked, nobody heard.
             let anew = std::mem::replace(&mut side.link, number) != number;
             if anew {
                 side.without = false;
             }
             let mut due = Vec::new();
-            for (found, process) in chats(link) {
+            for (found, process) in chats(link, &made) {
                 let grew = news.changed.contains(&process);
                 if grew || found.is_live() && (anew || news.lost) {
                     copies::changed(&found);
@@ -179,7 +182,7 @@ impl<B: Fn()> Copier<B> {
                 continue;
             }
             due.sort_by_key(|found| std::cmp::Reverse(found.recency()));
-            match self.copy(link, &due) {
+            match self.copy(link, &made, &due) {
                 Turn::Done | Turn::Link => {}
                 Turn::More => more = true,
                 Turn::Here => return false,
@@ -188,7 +191,7 @@ impl<B: Fn()> Copier<B> {
         more
     }
 
-    fn copy(&mut self, link: &Link, due: &[Found]) -> Turn {
+    fn copy(&mut self, link: &Link, made: &str, due: &[Found]) -> Turn {
         let until = Instant::now() + vendetta_protocol::deadline("SANDBOX_CHATS_TURN", TURN);
         let mut parts = 0;
         let mut more = false;
@@ -196,7 +199,7 @@ impl<B: Fn()> Copier<B> {
             if parts >= SANDBOX_PARTS || parts > 0 && Instant::now() >= until {
                 return Turn::More;
             }
-            match self.chat(link, found, &mut parts, until) {
+            match self.chat(link, made, found, &mut parts, until) {
                 Turn::Done => {}
                 Turn::More => more = true,
                 stop => return stop,
@@ -208,7 +211,14 @@ impl<B: Fn()> Copier<B> {
         }
     }
 
-    fn chat(&mut self, link: &Link, found: &Found, parts: &mut usize, until: Instant) -> Turn {
+    fn chat(
+        &mut self,
+        link: &Link,
+        made: &str,
+        found: &Found,
+        parts: &mut usize,
+        until: Instant,
+    ) -> Turn {
         for at in 0..CHAT_PARTS {
             if at > 0 && Instant::now() >= until {
                 break;
@@ -247,6 +257,10 @@ impl<B: Fn()> Copier<B> {
                 }
             };
             side.backoff.reset();
+            // Another of its name may have answered, once this one was removed.
+            if !projects::made(&link.sandbox.directory).is_ok_and(|now| now == made) {
+                return Turn::Link;
+            }
             let took = part
                 .and_then(|part| Ok((copies::take(found, &asked, &part)?, !part.data.is_empty())));
             let turn = match took {
@@ -287,12 +301,12 @@ impl<B: Fn()> Copier<B> {
 }
 
 /// The conversations the sandbox last listed, each with its process's key here.
-fn chats(link: &Link) -> Vec<(Found, String)> {
+fn chats(link: &Link, made: &str) -> Vec<(Found, String)> {
     let name = &link.sandbox.name;
     let text = |entry: &Value, field: &str| entry[field].as_str().unwrap_or_default().to_owned();
     let found = |entry: &Value| {
         let found = Found::new(
-            name,
+            (name, made),
             entry["conversation_key"].as_str()?,
             route::listed_as(&link.sandbox, entry).0,
             entry["title"].as_str().unwrap_or_default(),
