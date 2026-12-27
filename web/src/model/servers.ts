@@ -33,8 +33,6 @@ export interface Place {
   key: string;
   name: string;
   url: string;
-  /** The address a computer paired by itself gives as its own now: it may have moved from its port to a name. */
-  now?: string;
   coordinator: boolean;
   /** The pairing it is reached with. */
   pairing: Pairing;
@@ -97,7 +95,7 @@ export function places(): Place[] {
     // Of two coordinators, a computer is the one's that lists it now; listed by both, the one's it was chosen under.
     const rank = (key: string) => (now.some((computer) => computer.key === key) ? 2 : 0) + (picked.some((computer) => computer.key === key) ? 1 : 0);
     return [
-      { key: pairing.key, name, url: pairing.server, now: self?.url, coordinator, pairing, rank: 3 },
+      { key: pairing.key, name, url: pairing.server, coordinator, pairing, rank: 3 },
       ...computers.filter(({ key, url }) => !own.has(key) && !own.has(hrefOf(url))).map((computer) => ({ ...computer, coordinator: false, pairing, rank: rank(computer.key) })),
     ];
   });
@@ -106,10 +104,9 @@ export function places(): Place[] {
   return [...best.values()].map(({ rank: _, ...place }): Place => place).sort((a, b) => Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name));
 }
 
-/** The server at `host`, of those the owner can choose: by the address it is reached at, else by the one it gives as its own. */
+/** The server reached at `host`, of those the owner can choose. */
 export function placeAt(host: string): Place | undefined {
-  const all = places();
-  return all.find((place) => hostOf(place.url) === host) ?? all.find((place) => place.now && hostOf(place.now) === host);
+  return places().find((place) => hostOf(place.url) === host);
 }
 
 function chosen(): string {
