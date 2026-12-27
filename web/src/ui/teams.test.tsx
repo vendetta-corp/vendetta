@@ -2,7 +2,7 @@
 // Whether a row's or header's name fits beside its tag, how tags look, and where a press on a
 // member tag lands are layout: e2e/teams.spec.ts.
 import { expect, test } from "vitest";
-import { all, go, launched, mock, openApp, openProject, poll, recordId, reloadApp, screen, waitFor, within, type Opened, showHistory, doAction, newAgent, openAbout, startSelecting, strip } from "../test/app";
+import { all, chatTitle, doAction, go, launched, mock, newAgent, openAbout, openApp, openProject, poll, recordId, reloadApp, screen, showHistory, startSelecting, strip, waitFor, within, type Opened } from "../test/app";
 
 type User = Opened["user"];
 
@@ -91,7 +91,7 @@ test("nests a manager's team beneath it, marks the manager, and never the Master
 test("New agent in team starts one in the manager's project and team, beneath it from its first frame", async () => {
   const { user } = await openApp();
   await openTitled(user, "Fix the HUD resize");
-  await user.click(await waitFor(() => main("Fix the HUD resize").getByRole("button", { name: "More" })));
+  await user.click(await waitFor(() => chatTitle("Fix the HUD resize")));
   await user.click(await screen.findByRole("menuitem", { name: "New agent in team…" }));
   const chat = within(await screen.findByRole("dialog", { name: "New agent" }));
   expect(chat.getByTestId("new-chat-in-team")).toHaveTextContent(/^Joins Fix the HUD resize's team$/);
@@ -588,7 +588,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   expect(await launched()).toEqual([{ project_id: recordId("dot"), place: "host", provider: "claude", model: "claude-haiku-5-5", effort: "low", login: { provider: "claude", source: "own" }, manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
   // Its chat shows what its team runs on.
   await openTitled(user, "New claude manager");
-  await user.click(await waitFor(() => main("New claude manager").getByRole("button", { name: "More" })));
+  await user.click(await waitFor(() => chatTitle("New claude manager")));
   await user.click(await screen.findByRole("menuitem", { name: "Team model & effort…" }));
   await screen.findByRole("dialog", { name: "Team model & effort" });
   const teamDialog = () => screen.getByRole("dialog", { name: "Team model & effort" });
@@ -698,7 +698,7 @@ test("a sandbox refusal shows the worker's sentence where it was asked, never as
   const sentence = "The sandbox groceries is out of reach; nothing was sent.";
   await mock(`/fail?request=agents.keep&reason=sandbox_unreachable&message=${encodeURIComponent(sentence)}`);
   // Its harness has an update waiting, which More's badge says.
-  await user.click(within(chat()).getByRole("button", { name: /^More/ }));
+  await user.click(chat().querySelector<HTMLElement>(".chat__about")!);
   await user.click(await screen.findByRole("menuitem", { name: "Keep" }));
   await waitFor(() => expect(toast()).toHaveTextContent(new RegExp(`^${sentence.replace(/[.;]/g, "\\$&")}$`)));
 });
@@ -707,7 +707,7 @@ test("Team model & effort says so when Vendetta lists no providers, and Try agai
   const { user } = await openApp();
   await mock("/fail?request=agents.options&message=Busy");
   await openTitled(user, "Fix the HUD resize");
-  await user.click(await waitFor(() => main("Fix the HUD resize").getByRole("button", { name: "More" })));
+  await user.click(await waitFor(() => chatTitle("Fix the HUD resize")));
   await user.click(await screen.findByRole("menuitem", { name: "Team model & effort…" }));
   const dialog = () => within(screen.getByRole("dialog", { name: "Team model & effort" }));
   await waitFor(() => expect(dialog().getByText("Vendetta did not list the providers.")).toBeInTheDocument());

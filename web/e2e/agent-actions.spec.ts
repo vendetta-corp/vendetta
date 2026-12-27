@@ -2,7 +2,7 @@
 // in a dialog below the inspector's width, Stopping's clock, and the menu's place at each size.
 // Refresh, the terminal, stop, restart, and interrupt: src/ui/agent-actions.test.tsx.
 import { expect } from "@playwright/test";
-import { open, row, online, test } from "./helpers";
+import { chatTitle, online, open, row, test } from "./helpers";
 
 test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
   await page.addInitScript(() => {
@@ -64,7 +64,7 @@ test("shows the terminal in a dialog on a narrower window", async ({ page }) => 
   // Below 1280 pixels there is no inspector beside the chat.
   await page.setViewportSize({ width: 1200, height: 800 });
   await open(page, "#/topic/t4");
-  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page, "Checkout copy").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(page.getByRole("dialog", { name: "Terminal" }).locator(".terminal pre")).toContainText("33 pass");
 });
@@ -81,14 +81,15 @@ test("a Stop the agent outlives reads Stopping with its time, then Force stop en
   );
   await page.clock.install();
   await open(page, "#/topic/t5");
-  const more = () => page.getByRole("main", { name: "Product photos" }).getByRole("button", { name: "More", exact: true }).click();
+  const more = () => chatTitle(page, "Product photos").click();
   await more();
   await page.getByRole("menuitem", { name: "Stop agent" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Stop agent" }).click();
   // Its process runs on: the header reads Stopping, and the control counts from the Stop.
   await expect(page.locator(".chat__head").getByRole("status", { name: "Stopping" })).toBeVisible();
   await expect(row(page, "Product photos").getByRole("status", { name: "Stopping" })).toBeVisible();
-  await page.locator(".chat__about").click();
+  await more();
+  await page.getByRole("menuitem", { name: "Details" }).click();
   const about = page.getByRole("dialog", { name: "About Product photos" });
   const control = about.getByRole("button", { name: /^Stopping 0:0\d$/ });
   await expect(control).toBeDisabled();
@@ -101,7 +102,8 @@ test("a Stop the agent outlives reads Stopping with its time, then Force stop en
   await page.keyboard.press("Escape");
   // Past ten seconds, Force stop, which asks first.
   await page.clock.runFor(10_000);
-  await page.locator(".chat__about").click();
+  await more();
+  await page.getByRole("menuitem", { name: "Details" }).click();
   await expect(about.getByRole("button", { name: "Force stop" })).toBeEnabled();
   await more();
   await page.getByRole("menuitem", { name: "Force stop" }).click();
@@ -118,31 +120,31 @@ test("a Stop the agent outlives reads Stopping with its time, then Force stop en
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
-test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async ({ page }) => {
+test("puts Interrupt right after Details in an agent chat's menu, usable only mid-turn", async ({ page }) => {
   const menu = page.getByRole("menu");
   for (const size of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 5120, height: 2160 }, { width: 390, height: 844 }]) {
     await open(page, "#/topic/t1");
     await page.setViewportSize(size);
-    await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
-    await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+    await chatTitle(page, "Web client parity").click();
+    await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Interrupt");
     await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeEnabled();
     await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeInViewport();
     await page.keyboard.press("Escape");
   }
   // On a phone too, it ends the turn.
-  await page.getByRole("main", { name: "Web client parity" }).getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page, "Web client parity").click();
   await menu.getByRole("menuitem", { name: "Interrupt" }).click();
   await expect(page.locator(".chat__head .state-dot")).toHaveAccessibleName("Ready");
   // Its place stays put where there is no turn to end.
   await page.setViewportSize({ width: 1600, height: 1000 });
   await open(page, "#/topic/t2");
-  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
-  await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
+  await chatTitle(page, "Fix the HUD resize").click();
+  await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Interrupt");
   await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
   await page.keyboard.press("Escape");
   // Vendetta's own chat has no agent to interrupt.
   await page.goto("/#/root");
-  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page).click();
   await expect(menu.getByRole("menuitem").first()).toHaveText("Voice mode");
   await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toHaveCount(0);
 });
