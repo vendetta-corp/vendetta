@@ -33,6 +33,9 @@ a cheap check.
 - Plugin supervision polled each child with `try_wait` every 100 ms (~220 wakeups a
   second); a pidfd and an eventfd now wake it on exit (`crates/plugins/src/lib.rs`).
 - The Personal Hub plugin listed agents every 3 s; it now lists after an `agents` event.
+- The message log reads nothing in a worker's first 30 s but the chats a client just read from. Its thread
+  spun until then, as the flag that wakes it was cleared only by the work it put off. An idle worker's CPU
+  in its first 25 s: 26.9 → 0.4 s. A flag that ends a rest is cleared by every pass.
 - The app's server follows the message log for its chats' lines (`plugins/app/src/app_server/live_log.rs`):
   it asks after a `chat_log` event, rests 500 ms so what comes meanwhile goes in one call, and waits 5 s
   after an error. No calls while nothing is written; 1.6 a second at 3.3 writes a second, 1.8 at 9.5, for
