@@ -2463,6 +2463,7 @@ and its own methods below, and refuses the rest.
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
 | `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
+| `coordinator_compare {}` | the owner, on the coordinator | `vendetta coordinator compare`: how the lists the coordinator joins itself differ from the answers one worker gives for the fleet, as counts, keys, and field names, with no title or message. Refused `busy:` while the coordinator is loaded or another runs. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
 wrapped as that worker's, as a host wraps a sandbox's:

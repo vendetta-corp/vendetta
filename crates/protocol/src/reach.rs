@@ -223,6 +223,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",

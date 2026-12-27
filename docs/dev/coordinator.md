@@ -60,6 +60,24 @@ These rules are the owner's: change them only when asked.
 - Coordinator owner methods take rule 1 of the owner check only; a coordinator has no viewports.
 - Every enrolled worker is a place of every project; an unreachable one is refused `worker_unreachable`.
 
+## Joined lists
+
+`joined.rs` joins the workers' agents, history, overview, projects, project files, alerts, notes, and
+Live Activities in the coordinator. Only `vendetta coordinator compare` (`compare.rs`) reads them.
+
+- A read joins copies and never asks a worker. One that is off, silent, or not read keeps its last
+  rows, and `computers` says since when and why; it holds up no other's.
+- Copies are in memory only. The coordinator keeps no second store of titles: what a worker that is
+  off had before the coordinator restarted is in its message log, which follows deletions.
+- One reader a worker asks one list at a time: after the worker's event for it, else every 30 s, and
+  resting nine times what the last answer took. Live agents are never asked for.
+- Readers run for 10 minutes after the last `compare`. One stops when its worker takes 3 s for an answer, all
+  when the coordinator uses half a core or its host's load reaches its cores; the next `compare` starts them.
+- `compare` puts each joined list beside what the plugins' worker answers for the fleet, up to three
+  times, and tells what differed each time: counts, keys, and field names, never a value. Rows of a
+  worker that is behind are counted apart. The order of rows is not compared.
+- How rows are marked and places named is `joins.rs`, for a worker's own listing of the fleet too.
+
 ## Stopping
 
 SIGTERM, SIGINT, and SIGHUP stop the coordinator at once (`serve.rs` `stop_on_signals`): its

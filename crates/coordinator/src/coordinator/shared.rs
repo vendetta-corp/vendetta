@@ -254,6 +254,10 @@ impl Stores {
         self.pins.drop_worker(id)
     }
 
+    pub(super) fn teams(&self) -> Teams {
+        self.teams.saved.lock().unwrap().value.clone()
+    }
+
     /// Whether an agent of worker `worker`'s is in `manager`'s team.
     pub fn has_member_on(&self, manager: &str, worker: &str) -> bool {
         let teams = self.teams.saved.lock().unwrap();

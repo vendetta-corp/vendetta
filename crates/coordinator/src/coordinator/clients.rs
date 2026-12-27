@@ -25,8 +25,9 @@ use vendetta_base::{
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
-        CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply, WorkerSetIcon,
+        CoordinatorCompare, CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply,
+        ListWorkers, ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply,
+        WorkerSetIcon,
     },
 };
 
@@ -320,6 +321,11 @@ fn control(
                     .start(&coordinator.registry, &start.revision)?,
             )?)
         }
+        "coordinator_compare" => {
+            owner(gate, method)?;
+            let _: CoordinatorCompare = serde_json::from_value(params)?;
+            Ok(serde_json::to_value(super::compare::run(coordinator)?)?)
+        }
         "rollout_status" => {
             let _: RolloutStatus = serde_json::from_value(params)?;
             Ok(serde_json::to_value(RolloutStatusReply {
@@ -341,7 +347,7 @@ fn control(
             )?)
         }
         _ => bail!(
-            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
+            "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, coordinator_compare, list_releases, rollout_start, and rollout_status"
         ),
     }
 }

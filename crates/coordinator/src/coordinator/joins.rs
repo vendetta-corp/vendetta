@@ -186,7 +186,7 @@ pub fn files(
 
 /// `place` as `by` names it, as the worker `me` does: `by`'s own host and
 /// sandboxes are on `by`, another worker's as they are, and `me`'s its own.
-fn placed(place: &str, by: &str, me: &str, workers: &[String]) -> String {
+pub fn placed(place: &str, by: &str, me: &str, workers: &[String]) -> String {
     use vendetta_protocol::rpc::projects::HOST;
     let (first, inside) = match place.split_once('/') {
         Some((first, inside)) => (first, Some(inside)),
@@ -226,15 +226,10 @@ pub fn projects(
         })
         .collect();
     missing.extend(unanswered);
+    let names = known.iter().map(|place| &place.place);
+    let mut names: Vec<String> = names.filter(|name| !name.contains('/')).cloned().collect();
+    names.extend(answered.iter().map(|(_, name, _)| name.clone()));
     for (id, name, result) in answered {
-        // A place as that worker names it, as this one does.
-        let theirs = |own: &str| {
-            if own == vendetta_protocol::rpc::projects::HOST {
-                name.clone()
-            } else {
-                format!("{name}/{own}")
-            }
-        };
         for run in objects(&result, "runs") {
             let listed = listing["runs"].as_array();
             if !listed.is_some_and(|runs| runs.iter().any(|known| known["kind"] == run["kind"])) {
@@ -245,18 +240,7 @@ pub fn projects(
             let places: Vec<Value> = objects(&project, "places")
                 .into_iter()
                 .map(|mut place| {
-                    let own = text(&place, "place").to_owned();
-                    // Its sandboxes, and the runs it makes, are on it; its own host is a host.
-                    if own == vendetta_protocol::rpc::projects::HOST {
-                        place["kind"] = json!("host");
-                    } else if place["kind"] == "run" {
-                        place["on"] = json!(name);
-                    } else {
-                        place["kind"] = json!("sandbox");
-                        place["on"] = json!(name);
-                    }
-                    place["place"] = json!(theirs(&own));
-                    place["worker"] = json!(id);
+                    place_of(&mut place, &id, &name);
                     place
                 })
                 .collect();
@@ -267,16 +251,11 @@ pub fn projects(
             match listed {
                 Some(listed) => extend(listed, "places", places),
                 None => {
-                    // A project only that worker has, before the coordinator's records
-                    // bring it here: its default place and checkouts named as this
-                    // worker names them, so a launch by it goes there.
+                    // The coordinator's records may not have it here yet: its
+                    // default place and checkouts are named as here, so a
+                    // launch by it goes there.
                     project["places"] = json!(places);
-                    project["default_place"] = json!(theirs(text(&project, "default_place")));
-                    project["checkouts"] = json!(objects(&project, "checkouts"));
-                    for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
-                        checkout["place"] = json!(theirs(text(checkout, "place")));
-                        checkout["worker"] = json!(id);
-                    }
+                    placed_project(&mut project, &id, &name, &names);
                     extend(listing, "projects", vec![project]);
                 }
             }
@@ -284,6 +263,70 @@ pub fn projects(
     }
     missing_places(listing, &missing, known);
     leave_out_runs(listing, runs);
+}
+
+/// `place`, one of worker `id`'s own as it lists it, as others list it: its own
+/// host is a host, and its sandboxes and the runs it makes are on it.
+pub fn place_of(place: &mut Value, id: &str, name: &str) {
+    let own = text(place, "place").to_owned();
+    if own == vendetta_protocol::rpc::projects::HOST {
+        place["kind"] = json!("host");
+        place["place"] = json!(name);
+    } else {
+        if place["kind"] != "run" {
+            place["kind"] = json!("sandbox");
+        }
+        place["on"] = json!(name);
+        place["place"] = json!(format!("{name}/{own}"));
+    }
+    place["worker"] = json!(id);
+}
+
+/// Names the default place and the checkouts of `project`, as worker `id`
+/// lists it, as others name them: its record may hold other workers' too, by
+/// their `names`.
+pub fn placed_project(project: &mut Value, id: &str, name: &str, names: &[String]) {
+    let default = text(project, "default_place");
+    project["default_place"] = json!(placed(default, name, "", names));
+    project["checkouts"] = json!(objects(project, "checkouts"));
+    for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
+        if text(checkout, "worker").is_empty() {
+            checkout["place"] = json!(placed(text(checkout, "place"), name, "", names));
+            checkout["worker"] = json!(id);
+        }
+    }
+}
+
+/// Drops the runs `listing`, a contained worker's projects, offers: it makes
+/// none.
+pub fn leave_out_made_runs(listing: &mut Value) {
+    if let Some(listing) = listing.as_object_mut() {
+        listing.remove("runs");
+    }
+    each_place(listing, |places| {
+        places.retain(|place| place["kind"] != "run")
+    });
+}
+
+/// Refuses a launch on every place in `listing`, a worker's projects as they
+/// last were: it cannot be reached, and `why`.
+pub fn unreachable(listing: &mut Value, why: &str) {
+    use vendetta_protocol::rpc::projects::refusals::WORKER_UNREACHABLE;
+    each_place(listing, |places| {
+        for place in places.iter_mut().filter(|place| place.is_object()) {
+            place["clonable"] = json!(false);
+            place["reason"] = json!(format!("{WORKER_UNREACHABLE}: {why}"));
+        }
+    });
+}
+
+fn each_place(listing: &mut Value, mut change: impl FnMut(&mut Vec<Value>)) {
+    let projects = listing.get_mut("projects").and_then(Value::as_array_mut);
+    for project in projects.into_iter().flatten() {
+        if let Some(places) = project.get_mut("places").and_then(Value::as_array_mut) {
+            change(places);
+        }
+    }
 }
 
 /// A run is of one project: `runs`, workers by id, are places of those they

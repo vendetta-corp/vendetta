@@ -9,10 +9,12 @@
 mod agents;
 pub mod client;
 mod clients;
+pub mod compare;
 pub mod credentials;
 pub mod deleted_chats;
 pub mod enroll;
 pub mod installs;
+pub mod joined;
 pub mod joins;
 pub mod leases;
 pub mod message_logs;
@@ -114,6 +116,13 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare the lists this coordinator joins itself with today's answers,
+    /// which one worker gives for all: counts, keys, and the fields that differ.
+    Compare {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The releases workers uploaded (`vendetta release publish`), newest first.
     Releases,
     /// Update the coordinator, then every worker but made hosts together, to
@@ -145,6 +154,7 @@ pub fn command(command: Command) -> Result<()> {
         Command::Invite { name } => enroll::invite_command(name),
         Command::Remove { name } => enroll::remove_command(&name),
         Command::Workers { json } => enroll::workers_command(json),
+        Command::Compare { json } => compare::command(json),
         Command::Releases => rollout::releases_command(),
         Command::Rollout { revision, json } => rollout::rollout_command(revision, json),
         // The worker's own: `main` runs them.

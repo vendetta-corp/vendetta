@@ -257,7 +257,7 @@ fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
     workers
 }
 
-fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
+pub(super) fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
     linked(coordinator).into_iter().next()
 }
 
@@ -487,20 +487,67 @@ pub fn worker_call(
 ) -> Result<Value> {
     let (worker, link) =
         pick(coordinator).context("coordinator_unreachable: no worker is linked; try again")?;
-    let channel = link.open_stream()?;
-    channel.set_read_timeout(Some(within))?;
-    let mut to_worker = channel.try_clone()?;
-    let mut from_worker = BufReader::new(channel.try_clone()?);
-    let mut call = |id: u64, method: &str, params: Value| -> Result<Value> {
+    let mut channel = Channel::new(&link, &worker)?;
+    channel.ask("hello", relay_hello(coordinator, plugin, true), within)?;
+    channel.ask(method, params, within)
+}
+
+/// A channel of the coordinator's own to a worker, asked as a plugin relayed
+/// there would, one question at a time.
+pub(super) struct Channel {
+    worker: String,
+    stream: UnixStream,
+    answers: BufReader<UnixStream>,
+    asked: u64,
+}
+
+impl Channel {
+    fn new(link: &Arc<super::link::Link>, worker: &str) -> Result<Self> {
+        let stream = link.open_stream()?;
+        Ok(Self {
+            worker: worker.to_owned(),
+            answers: BufReader::new(stream.try_clone()?),
+            stream,
+            asked: 0,
+        })
+    }
+
+    /// One that reads what `plugin` does.
+    pub(super) fn open(
+        coordinator: &Coordinator,
+        link: &Arc<super::link::Link>,
+        worker: &str,
+        plugin: &str,
+    ) -> Result<Self> {
+        let mut channel = Self::new(link, worker)?;
+        let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
+        for hello in [relay_hello(coordinator, plugin, false), hello] {
+            channel.ask("hello", hello, relay_hello_time())?;
+        }
+        Ok(channel)
+    }
+
+    /// Its answer to `method`, every key named as the relayed plugin has it.
+    pub(super) fn call(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
+        let mut answer = self.ask(method, params, within)?;
+        super::route::WRAPPING.wrap_prompts(&self.worker, method, &mut answer);
+        vendetta_protocol::computers::name(&self.worker, &mut answer);
+        Ok(answer)
+    }
+
+    fn ask(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
+        let id = self.asked;
+        self.asked += 1;
+        self.stream.set_read_timeout(Some(within))?;
         vendetta_protocol::write_frame(
-            &mut to_worker,
+            &mut self.stream,
             &Frame::Request {
                 id,
                 method: method.into(),
                 params,
             },
         )?;
-        match vendetta_protocol::read_frame(&mut from_worker)? {
+        match vendetta_protocol::read_frame(&mut self.answers)? {
             Some(Frame::Response {
                 error: None,
                 result,
@@ -509,13 +556,18 @@ pub fn worker_call(
             Some(Frame::Response {
                 error: Some(error), ..
             }) => bail!("{error}"),
-            other => bail!("coordinator_unreachable: worker {worker} answered {other:?}"),
+            other => bail!(
+                "coordinator_unreachable: worker {} answered {other:?}",
+                self.worker
+            ),
         }
-    };
-    call(0, "hello", relay_hello(coordinator, plugin, true))?;
-    let answer = call(1, method, params);
-    let _ = channel.shutdown(std::net::Shutdown::Both);
-    answer
+    }
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 /// Worker `caller` deleted conversations of its own (`{deleted}`): kept until
