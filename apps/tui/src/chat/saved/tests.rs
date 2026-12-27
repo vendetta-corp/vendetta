@@ -265,6 +265,14 @@ fn new_messages_below_move_nothing_that_is_read() {
     told(&mut view);
     server.serve(&mut view);
     assert!(screen(&mut view, 120, 30).contains("↓ 1 new"));
+    // What a turn says between its steps is not drawn, and counts for nothing.
+    let mut between = said(124, "");
+    between["message"]["format"] = json!("progress");
+    between["message"]["responses"] = json!(["Looking at the till."]);
+    server.rows.push(between);
+    told(&mut view);
+    server.serve(&mut view);
+    assert!(screen(&mut view, 120, 30).contains("↓ 1 new"));
     press(&mut view, KeyCode::End);
     assert!(screen(&mut view, 120, 30).contains("words 122."));
 }
@@ -288,6 +296,37 @@ fn the_chat_offline_says_as_of_when_it_is() {
     let times = times.map(|moment| moment.rsplit(' ').next().unwrap().to_owned());
     let told = |time: &String| shown.matches(time).count() >= 2;
     assert!(times.iter().any(told), "{shown}");
+}
+
+#[test]
+fn the_first_message_is_reached_below_notices_that_take_lines() {
+    let mut server = server();
+    server.rows.truncate(12);
+    let mut view = all(&mut server);
+    press(&mut view, KeyCode::Char('2'));
+    server.serve(&mut view);
+    // The chat beside the list has no room for its notice in one line.
+    let (width, height) = (64, 14);
+    for _ in 0..12 {
+        screen(&mut view, width, height);
+        press(&mut view, KeyCode::PageUp);
+    }
+    let shown = screen(&mut view, width, height);
+    assert!(shown.contains("words 1."), "{shown}");
+    // Down again it moves at once.
+    press(&mut view, KeyCode::PageDown);
+    assert!(!screen(&mut view, width, height).contains("words 1."));
+}
+
+#[test]
+fn a_window_too_narrow_for_two_columns_is_drawn() {
+    let mut server = server();
+    let mut view = all(&mut server);
+    press(&mut view, KeyCode::Char('2'));
+    server.serve(&mut view);
+    for width in 1..=24 {
+        screen(&mut view, width, 14);
+    }
 }
 
 #[test]

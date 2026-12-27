@@ -162,7 +162,7 @@ impl ChatView {
             self.transcript_area = Rect::default();
             if let Some(mut area) = list_area.filter(|_| saved) {
                 // The ages end short of the chat beside.
-                area.width -= u16::from(chat_area.is_some());
+                area.width = area.width.saturating_sub(u16::from(chat_area.is_some()));
                 self.draw_saved_list(frame, area, icons, now);
             } else if let Some(area) = list_area {
                 list::draw(
@@ -746,8 +746,12 @@ impl ChatView {
             return;
         };
         let lines = &drawn.transcript.lines;
-        let scroll = self.model.chats.get(key).map_or(0, |ui| ui.view.scroll);
         let height = area.height as usize;
+        // The notes above take lines: scrolled past the top by as many, the first shows below them.
+        self.notes = above.len() + usize::from(older.is_some());
+        let top = (lines.len() + self.notes).saturating_sub(height);
+        let scroll = self.model.chats.get(key).map_or(0, |ui| ui.view.scroll);
+        let scroll = scroll.min(top);
         let end = lines.len().saturating_sub(scroll);
         let start = end.saturating_sub(height);
         if lines.is_empty()

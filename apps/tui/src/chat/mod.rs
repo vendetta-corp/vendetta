@@ -319,6 +319,8 @@ pub(crate) struct ChatView {
     answer_guard: std::time::Duration,
     /// The transcript's height when last drawn.
     height: usize,
+    /// Lines above the transcript that take its own, as drawn last.
+    notes: usize,
     /// Where the transcript and the list were last drawn, for the wheel.
     transcript_area: Rect,
     list_area: Rect,
@@ -445,6 +447,7 @@ impl ChatView {
             moved: false,
             answer_guard: answer_guard(),
             height: 0,
+            notes: 0,
             transcript_area: Rect::default(),
             list_area: Rect::default(),
             here: false,

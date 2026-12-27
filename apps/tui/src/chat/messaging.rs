@@ -501,7 +501,7 @@ impl ChatView {
             .as_ref()
             .map_or((0, false), |d| (d.transcript.lines.len(), d.earlier));
         let height = self.height.max(1);
-        let top = total.saturating_sub(height);
+        let top = (total + self.notes).saturating_sub(height);
         let ui = self.model.ui(&topic);
         let wanted = (ui.view.scroll as isize + by).max(0) as usize;
         ui.view.scroll = wanted.min(top);

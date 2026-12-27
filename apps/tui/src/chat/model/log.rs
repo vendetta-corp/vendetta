@@ -54,12 +54,14 @@ impl Log {
         self.book.chat(worker, chat)?.chat.title
     }
 
-    /// The open chat's messages after its end last showed, but the owner's own.
+    /// The open chat's messages after its end last showed, but the owner's own and what a turn says
+    /// between its steps, which is not drawn.
     pub(crate) fn unread(&self) -> usize {
         let end = self.end.as_ref();
         let read = end.and_then(|end| self.messages.iter().rposition(|m| m.id == *end));
         let new = read.map_or(&[][..], |read| &self.messages[read + 1..]);
-        new.iter().filter(|m| m.from != Sender::Owner).count()
+        let counts = |m: &&Message| m.from != Sender::Owner && m.responses.is_none();
+        new.iter().filter(counts).count()
     }
 }
 
