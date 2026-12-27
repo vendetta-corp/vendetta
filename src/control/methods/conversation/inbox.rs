@@ -46,8 +46,8 @@ enum Now {
     Has,
     /// Its harness has this command, which holds what comes until it ends.
     Runs,
-    /// Nothing went, for a reason that may pass.
-    Waits,
+    /// Nothing went, for a reason that may pass, where it is known.
+    Waits(Option<InputBlockReason>),
     Ended,
     /// Asked this often without a clear answer.
     Unsure(u32),
@@ -97,7 +97,7 @@ impl Asked {
         let every = match self.now {
             Now::Has => LOOKS,
             Now::Runs => soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
-            Now::Waits => waited.clamp(
+            Now::Waits(_) => waited.clamp(
                 soon,
                 soon.max(vendetta_protocol::timer("INBOX_RARELY", RARELY)),
             ),
@@ -158,10 +158,26 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
         prompt: Some(message.request.clone()),
         delivery,
         reason: (message.state == State::Waiting)
-            .then(|| message.reason().map(SendRefusal::Blocked))
-            .flatten(),
+            .then(|| message.reason().or_else(|| holds_up(message)))
+            .flatten()
+            .map(SendRefusal::Blocked),
         ..Sent::submitted(id)
     }
+}
+
+/// Why the message waits that `message`, not tried yet, is behind. While that one is tried again its
+/// row has no reason: the last try's stands.
+fn holds_up(message: &Message) -> Option<InputBlockReason> {
+    let messages = inbox::unsettled().ok()?;
+    let last = |request: &str| match ASKED.lock().unwrap().get(request)?.now {
+        Now::Waits(reason) => reason,
+        _ => None,
+    };
+    messages
+        .iter()
+        .take_while(|other| other.request != message.request)
+        .filter(|other| other.conversation_key() == message.conversation_key())
+        .find_map(|other| other.reason().or_else(|| last(&other.request)))
 }
 
 /// `sent` with the row of `message`, which is saved.
@@ -182,27 +198,36 @@ fn refused(id: &str, reason: InputBlockReason) -> Sent {
     }
 }
 
-/// Takes a message sent under a request, once, where its agent's are saved: it is on the disk when
-/// this answers, and given at once when nothing is before it. None for one that is sent as any
-/// other, whose fate the log has no part in.
+/// Takes a message, once, where its agent's are saved: it is on the disk when this answers, and
+/// given at once when nothing is before it. One sent under no request gets an ID of its own, by
+/// which it is asked for again when no answer says whether it went. None for one that is sent
+/// directly, whose fate the log has no part in.
 pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Result<Option<Sent>> {
-    let Some(request) = &args.request else {
-        return Ok(None);
-    };
     ensure!(
-        SendMessage::is_request(request),
+        args.request.as_deref().is_none_or(SendMessage::is_request),
         "A request is 1 to 64 letters, digits, \"-\" or \"_\""
     );
-    let saves = control.agents.get(&args.id).is_none_or(|identity| {
-        !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
-    });
+    let saves = match control.agents.get(&args.id) {
+        Some(identity) => {
+            !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
+        }
+        // It may be saved from before, under an ID its agent no longer has.
+        None => args.request.is_some(),
+    };
     if args.require_idle || control.past_inbox || !saves {
         return Ok(None);
     }
+    let request = &match &args.request {
+        Some(request) => request.clone(),
+        None => vendetta_protocol_rt::process::uuid()?,
+    };
     match inbox::find(request) {
         Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
+        Err(Error::DiskFull) if args.request.is_none() => {
+            return Ok(Some(refused(&args.id, InputBlockReason::DiskFull)));
+        }
         // An earlier try may have saved it, also where the full disk keeps the log closed.
         Err(error) => return Err(error.into()),
     }
@@ -220,6 +245,9 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     if let Some(quit) = declared_quit(control, &args.id, &text)? {
         return Ok(Some(quit));
     }
+    if never_taken(&text) {
+        return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
+    }
     if !vendetta_protocol::text_ok(&text, 64 * 1024) {
         return Ok(Some(refused(&args.id, InputBlockReason::Unavailable)));
     }
@@ -233,6 +261,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         origin,
         owners: owners_own(control, name, args.origin.as_ref())?,
         command: text.trim_start().starts_with('/'),
+        schedule: control.schedule_sent(args),
+        naming: control.naming.clone(),
         to: None,
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
@@ -263,6 +293,12 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     Ok(Some(named(stands(control, &args.id, &message), &message)))
 }
 
+/// Whether `text` is a command a Mod refuses whatever its agent does: kept, it would hold up all
+/// behind it.
+fn never_taken(text: &str) -> bool {
+    matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
+}
+
 /// Whether no later try can go another way.
 fn for_good(reason: InputBlockReason) -> bool {
     use InputBlockReason::*;
@@ -287,14 +323,28 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
         control.sending_as.replace(message.kept.origin.clone()),
         std::mem::replace(&mut control.as_written, true),
         control.saved_owners.replace(message.kept.owners),
+        std::mem::replace(&mut control.saved_schedule, message.kept.schedule.clone()),
+        std::mem::replace(&mut control.naming, message.kept.naming.clone()),
     );
     let sent = deliver(control, "send_message", arguments, &mut sending)
         .and_then(|sent| Ok(serde_json::from_value::<Sent>(sent)?));
-    (control.sending_as, control.as_written, control.saved_owners) = before;
+    (
+        control.sending_as,
+        control.as_written,
+        control.saved_owners,
+        control.saved_schedule,
+        control.naming,
+    ) = before;
     let went = sending.went();
     drop(sending);
-    // Its panel in the terminal would hold the owner's next message until someone closed it there.
-    if again && message.kept.command && unread(control, message) && owner_waits_behind(message) {
+    // A panel in the terminal, its own or one another's message may not close, would hold the
+    // owner's next message until someone closed it there.
+    let holds = if again {
+        message.kept.command && unread(control, message)
+    } else {
+        !message.kept.owners && why_not(&sent) == Some(InputBlockReason::TerminalPrompt)
+    };
+    if holds && owner_waits_behind(message) {
         close_shown(control, id);
     }
     let now = match inbox::find(&message.request) {
@@ -310,11 +360,23 @@ fn give(control: &mut Control, id: &str, message: &Message, again: bool) -> Sent
     noted.unwrap_or_else(|| stands(control, id, &now))
 }
 
+/// Why a try did not go, where it says.
+fn why_not(sent: &Result<Sent>) -> Option<InputBlockReason> {
+    match sent {
+        Ok(sent) => match &sent.reason {
+            Some(SendRefusal::Blocked(reason)) => Some(*reason),
+            _ => None,
+        },
+        Err(error) => error.downcast_ref().copied(),
+    }
+}
+
 /// Whether another message of the owner's waits for the conversation of `message`.
 fn owner_waits_behind(message: &Message) -> bool {
     inbox::unsettled().is_ok_and(|messages| {
         messages.iter().any(|other| {
             other.request != message.request
+                && other.state == inbox::State::Waiting
                 && other.kept.owners
                 && other.conversation_key() == message.conversation_key()
         })
@@ -341,6 +403,7 @@ fn came_of(
     } else {
         Now::Has
     };
+    let reason = why_not(&sent);
     let error = match sent {
         Ok(sent) if sent.submitted => {
             asked(request, has);
@@ -366,13 +429,6 @@ fn came_of(
         Ok(sent) => Ok(sent),
         Err(error) => Err(error),
     };
-    let reason = match &error {
-        Ok(sent) => match &sent.reason {
-            Some(SendRefusal::Blocked(reason)) => Some(*reason),
-            _ => None,
-        },
-        Err(error) => error.downcast_ref().copied(),
-    };
     let told = reason.unwrap_or(InputBlockReason::NativeInspection);
     let surely_not = match went {
         Went::Yes => false,
@@ -393,7 +449,7 @@ fn came_of(
         } else if went == Went::Yes {
             unsure(message);
         } else {
-            asked(request, Now::Waits);
+            asked(request, Now::Waits(reason));
         }
         return None;
     }
@@ -404,7 +460,7 @@ fn came_of(
         settled(message.settle(State::Refused, why.as_deref().or(Some("refused"))));
         return Some(sent);
     }
-    asked(request, Now::Waits);
+    asked(request, Now::Waits(Some(told)));
     settled(message.wait(told));
     None
 }
@@ -536,7 +592,7 @@ fn later(
     };
     // Whatever follows, it is not tried again at once.
     let before = ASKED.lock().unwrap().get(request).map(|asked| asked.now);
-    asked(request, before.unwrap_or(Now::Waits));
+    asked(request, before.unwrap_or(Now::Waits(None)));
     let Ok(terminals) = vendetta_agents::terminals::terminal::open(Some(tmux_socket.to_owned()))
     else {
         return;
@@ -664,6 +720,7 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
         text.trim_start().starts_with('/') == message.kept.command,
         "A message can't become a command, nor a command a message; cancel it and send another"
     );
+    ensure!(!never_taken(&text), InputBlockReason::NativeInspection);
     match inbox::edit(&args.prompt, &text)? {
         Some(edited) => {
             show(control, &edited);

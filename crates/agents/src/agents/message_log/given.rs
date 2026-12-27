@@ -23,7 +23,7 @@ use vendetta_harness::{
     native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
-use vendetta_message_log::{Error, Source, State};
+use vendetta_message_log::{Error, Log, Source, State};
 use vendetta_protocol::given_source;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -255,11 +255,13 @@ impl Sending {
             *self = Self::of(self.request.take());
             self.origin = origin;
         }
+        let untold =
+            |error: &Error| eprintln!("Message log: a message could not be noted: {error}");
         let id = match (&self.given, &self.request) {
             (Some((_, last)), _) => next_attempt(last)?,
             (None, Some(request)) => {
                 let name = given_source(request);
-                match inbox::last_given(&key, &name) {
+                match inbox::last_given(&key, &name).inspect_err(untold).ok()? {
                     Some(last) => next_attempt(&last)?,
                     None => name,
                 }
@@ -269,7 +271,7 @@ impl Sending {
         let at_ms = chrono::Utc::now().timestamp_millis();
         // On the disk before it goes. Where that fails it goes all the same: the transcript has it.
         let row = inbox::note_given(&key, &id, (at_ms, text, self.origin.clone()))
-            .inspect_err(|error| eprintln!("Message log: a message could not be noted: {error}"))
+            .inspect_err(untold)
             .ok()??;
         say(Word::Given {
             agent: Box::new(agent.clone()),
@@ -338,6 +340,18 @@ pub(super) struct Open {
     send: Weak<()>,
     /// Its harness surely has not got it, and its sender tries again.
     waits: bool,
+}
+
+impl Open {
+    /// Whether its row still stands as this try left it: it may have been given again since, or, of
+    /// the inbox, taken back.
+    fn is_last(&self, log: &Log) -> Result<bool, Error> {
+        Ok(log.sent(&self.request)?.is_some_and(|row| {
+            let last = attempt_of(row.data.as_deref());
+            last.as_ref().unwrap_or(&self.request) == &self.id
+                && (!self.kept || row.state == Some(State::Given))
+        }))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -506,7 +520,11 @@ impl Keeper {
         };
         for open in messages.open.iter_mut().filter(|open| open.id == id) {
             open.waits = true;
-            match copier::lock(&self.log).settle(&chat.id, open.row, State::Waiting, None) {
+            let mut log = copier::lock(&self.log);
+            if !open.is_last(&log)? {
+                continue;
+            }
+            match log.settle(&chat.id, open.row, State::Waiting, None) {
                 Ok(_) | Err(Error::Settled(_)) => {}
                 Err(error) => return Err(error),
             }
@@ -531,15 +549,10 @@ impl Keeper {
             .extract_if(.., |open| is_over(open) && which(open))
         {
             let mut log = copier::lock(&self.log);
-            // One of the inbox may have been taken back meanwhile, or given again.
+            if !open.is_last(&log)? {
+                continue;
+            }
             if open.kept {
-                let row = log.sent(&open.request)?;
-                if !row.is_some_and(|row| {
-                    row.state == Some(State::Given)
-                        && attempt_of(row.data.as_deref()).as_ref() == Some(&open.id)
-                }) {
-                    continue;
-                }
                 inbox::changed();
             }
             match log.settle(&chat.id, open.row, to, why) {
