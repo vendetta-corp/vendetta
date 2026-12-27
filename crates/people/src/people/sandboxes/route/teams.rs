@@ -310,13 +310,19 @@ fn exited_entry(links: &Arc<Links>, key: &str) -> Option<vendetta_agents::agents
 /// Why a chat of a stopped sandbox is not deleted.
 pub(super) fn stays(error: anyhow::Error) -> anyhow::Error {
     let said = error.to_string();
-    let stopped = said.strip_prefix("sandbox_stopped: ");
-    match stopped.and_then(|said| said.split_whitespace().next()) {
-        Some(name) => anyhow::anyhow!(
-            "sandbox_stopped: {name} is stopped, so its chat stays; start it, then delete the chat"
-        ),
-        None => error,
-    }
+    let Some((name, why)) = said
+        .strip_prefix("sandbox_stopped: ")
+        .and_then(|said| said.split_once(' '))
+    else {
+        return error;
+    };
+    let (is, first) = match why {
+        "is stopped" => ("is stopped", "start it"),
+        _ => ("has no container", "create it again"),
+    };
+    anyhow::anyhow!(
+        "sandbox_stopped: {name} {is}, so its chat stays; {first}, then delete the chat"
+    )
 }
 
 pub(super) fn is_unknown_agent(error: &anyhow::Error) -> bool {

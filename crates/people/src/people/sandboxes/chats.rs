@@ -299,11 +299,16 @@ fn chats(link: &Link) -> Vec<(Found, String)> {
     link.with_history(|entries| entries.iter().filter_map(found).collect())
 }
 
-/// Whether `key` is of a sandbox that is no longer configured here: what is left of its chats is
-/// this worker's alone.
+/// Whether `key` is of a sandbox that is gone with all it had: no longer configured here, or
+/// purged. What is left of its chats is this worker's alone.
 pub(super) fn is_removed(links: &Links, key: &str) -> Result<bool> {
     let Some((name, _)) = sandbox_identity(key) else {
         return Ok(false);
     };
-    Ok(links.get(name).is_none() && !links.settings()?.projects.contains_key(name))
+    let Some(link) = links.get(name) else {
+        return Ok(!links.settings()?.projects.contains_key(name));
+    };
+    let sandbox = &link.sandbox;
+    let is_made = link.known().state.is_some() || sandbox.directory.try_exists()?;
+    Ok(link.read() && !sandbox.attached && !is_made)
 }

@@ -8,43 +8,44 @@ use vendetta_people::people::sandboxes::cli::{Command, Of};
 
 const NAME: &str = "demo";
 
-/// The texts of the replies and messages the host's log has of `conversation`; none without a chat.
+/// The texts the host's log has of `conversation`; none without a chat.
 fn said(host: &Host, conversation: &Value) -> Option<Vec<String>> {
     let owner = host.worker.owner();
-    let read = |method: &str, args: Value| host.worker.as_agent(&owner, method, args).ok();
-    let chats = read("chat_log_chats", json!({}))?;
+    let read = |method: &str, args: Value| host.worker.as_agent(&owner, method, args).unwrap();
+    let logs = read("chat_log", json!({}));
+    let worker = &logs["computers"][0]["worker"];
+    let chats = read("chat_log_chats", json!({"worker": worker}));
     let mut chats = chats["chats"].as_array()?.iter();
     let chat = chats.find(|chat| chat["conversation"] == *conversation)?;
-    let page = read("chat_log_page", json!({"chat": chat["id"]}))?;
+    let page = json!({"worker": worker, "chat": chat["id"]});
+    let page = read("chat_log_page", page);
     let rows = page["rows"].as_array()?.iter();
-    Some(
-        rows.filter_map(|row| row["text"].as_str().map(str::to_owned))
-            .collect(),
-    )
+    let texts = rows.filter_map(|row| row["text"].as_str().map(str::to_owned));
+    Some(texts.collect())
 }
 
-/// An idle agent in the sandbox that said `text`.
-fn agent(host: &Host, text: &str) -> Value {
-    let made = json!({"project": NAME, "provider": "fixture", "cwd": host.repos[NAME]});
-    let made = host.worker.call("create_agent", made).unwrap();
-    let mut agent = Value::Null;
+/// An idle agent in the sandbox that said `text`, and its conversation.
+fn agent(host: &Host, session: &str, text: &str) -> (super::Agent, Value) {
+    let inside = host.inside(NAME);
+    let clone = inside.run(|| vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap());
+    let agent = inside.start_agent(std::path::Path::new(&clone), session);
+    inside.status(&agent, json!({"state": "idle"}));
+    let mut conversation = Value::Null;
     wait("the sandbox agent idle", || {
         let mut agents = host.agents(NAME).into_iter();
-        let own = |agent: &Value| {
-            agent["process_key"] == made["process_key"]
-                && agent["state"] == "idle"
-                && agent["session_id"] != ""
-        };
-        agent = agents.find(own).unwrap_or(Value::Null);
-        !agent.is_null()
+        let own =
+            |listed: &Value| listed["session_id"] == *agent.session && listed["state"] == "idle";
+        conversation = agents
+            .find(own)
+            .map_or(Value::Null, |agent| agent["conversation_key"].clone());
+        !conversation.is_null()
     });
-    let sent = json!({"id": agent["id"], "text": text});
-    host.worker.call("send_message", sent).unwrap();
+    // Nothing else of it changes.
+    inside.reply(&agent, text);
     wait("the log has what was said", || {
-        said(host, &agent["conversation_key"])
-            .is_some_and(|said| said.iter().any(|said| said.contains(text)))
+        said(host, &conversation).is_some_and(|said| said == ["Go", text])
     });
-    agent
+    (agent, conversation)
 }
 
 fn delete(host: &Host, conversation: &Value) -> anyhow::Result<Value> {
@@ -68,8 +69,8 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
         ],
     );
     host.create(NAME);
-    let [kept, deleted] = ["buy the milk", "buy the bread"]
-        .map(|text| agent(&host, text)["conversation_key"].clone());
+    let (_one, kept) = agent(&host, "one", "buy the milk");
+    let (_two, deleted) = agent(&host, "two", "buy the bread");
 
     // Stopped, it is read as before, and its chat is not deleted.
     let stop = Command::Stop {
@@ -78,11 +79,8 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
     };
     host.sandbox(stop).unwrap();
     host.wait_state(NAME, "stopped");
-    let before = said(&host, &kept).unwrap();
-    assert!(
-        before.iter().any(|said| said.contains("buy the milk")),
-        "{before:?}"
-    );
+    let before = said(&host, &kept);
+    assert_eq!(before, Some(vec!["Go".into(), "buy the milk".into()]));
     let refused = delete(&host, &deleted).unwrap_err();
     assert_eq!(
         format!("{refused:#}"),
@@ -107,5 +105,8 @@ fn a_sandboxs_chats_are_in_the_hosts_log_until_they_are_deleted() {
         force: true,
     })
     .unwrap();
-    assert_eq!(said(&host, &kept), Some(before));
+    assert_eq!(said(&host, &kept), before);
+    let answer = delete(&host, &kept).unwrap();
+    assert_eq!(answer["deleted"], true, "{answer}");
+    wait("its rows gone too", || said(&host, &kept).is_none());
 }
