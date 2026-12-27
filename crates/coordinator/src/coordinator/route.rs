@@ -10,7 +10,7 @@
 //! worker wrote them, keys wrapped.
 
 use super::{
-    link::{Lease, Link, Unsent},
+    link::{Lease, Link, Unsent, agents},
     policy,
     registry::Registry,
     shared::Stores,
@@ -105,6 +105,7 @@ pub struct Router {
     /// Names a worker that is not linked, for a refusal.
     registry: Arc<Registry>,
     sessions: Mutex<HashMap<String, Session>>,
+    agents: super::agents::Agents,
     /// When each contained worker told each manager last: `(worker, manager)`.
     updates: Mutex<HashMap<(String, String), VecDeque<Told>>>,
 }
@@ -123,13 +124,15 @@ impl Router {
         Self {
             registry,
             sessions: Mutex::default(),
+            agents: Default::default(),
             updates: Mutex::default(),
         }
     }
 
-    /// Worker `id`'s newest link. One it replaces ends at once, with every
+    /// Worker `id`'s newest link, which speaks `protocol`. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+    pub fn add(&self, id: &str, name: &str, link: Arc<Link>, protocol: u32) {
+        self.agents.linked(id, &link, protocol);
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
@@ -147,6 +150,7 @@ impl Router {
 
     /// Drops `link` as worker `id`'s, unless a newer one replaced it.
     pub fn remove(&self, id: &str, link: &Arc<Link>) {
+        self.agents.left(id, link, self.registry.name(id).is_some());
         let mut sessions = self.sessions.lock().unwrap();
         if sessions
             .get(id)
@@ -192,6 +196,34 @@ impl Router {
             .collect();
         others.sort_by(|a, b| a.1.cmp(&b.1));
         others
+    }
+
+    /// Worker `id` told its list of agents, or what changed in it.
+    pub(super) fn told(&self, id: &str, name: &str, link: &Arc<Link>, told: agents::Told) {
+        if self.agents.told(id, name, link, told) {
+            self.event(id, Event::Agents);
+        }
+    }
+
+    /// Tells the others of each list that is no longer taken as right, nothing
+    /// having been told of it for long.
+    pub(super) fn quieted(&self) {
+        for id in self.agents.quieted() {
+            let name = self.registry.name(&id).unwrap_or_default();
+            eprintln!("Coordinator: {name} tells nothing of its agents, though it is linked");
+            self.event(&id, Event::Agents);
+        }
+    }
+
+    /// Worker `id`'s agents as it last told them, its link up or not, by its
+    /// own keys.
+    pub fn last_agents(&self, id: &str) -> Option<super::agents::Last> {
+        self.agents.last(id)
+    }
+
+    /// Worker `id` is no longer enrolled.
+    pub(super) fn forget(&self, id: &str) {
+        self.agents.forget(id);
     }
 
     /// Worker `from`'s event, told to the others `policy::event` names: a
@@ -253,10 +285,17 @@ impl Router {
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
                     vendetta_instance::scoped(scope, move || -> Value {
-                        let answer = deadline::by(Instant::now() + within, || {
-                            link.lease_for_caller(owner_caller)?
-                                .call(method, args, LISTING_TIME)
-                        });
+                        let answer = match method.as_str() {
+                            // Told as they change, so never asked for.
+                            "list_agents" => self.agents.listed(id),
+                            _ => deadline::by(Instant::now() + within, || {
+                                link.lease_for_caller(owner_caller)?.call(
+                                    method,
+                                    args,
+                                    LISTING_TIME,
+                                )
+                            }),
+                        };
                         match answer {
                             Ok(result) => {
                                 let owners = self.registry.is_owner_worker(id);
@@ -348,10 +387,16 @@ impl Router {
         }
         WRAPPING.unwrap_prompts(to, &method, &mut call.params);
         let within = run_time(&method, &call.params);
+        let agent = (call.key.as_deref())
+            .and_then(worker_identity)
+            .map(|(_, inner)| inner.to_owned());
+        // One that runs it again may be told before the answer is read.
+        let ends = match &agent {
+            Some(key) if method == "delete_agent" => self.agents.processes(to, key),
+            _ => Vec::new(),
+        };
         let asked = serde_json::to_value(FleetCall {
-            key: (call.key.as_deref())
-                .and_then(worker_identity)
-                .map(|(_, inner)| inner.to_owned()),
+            key: agent,
             worker: None,
             master: false,
             request_id: call.request_id.map(|id| scoped(caller, &id)),
@@ -368,6 +413,9 @@ impl Router {
             };
             passed(&mut lease, "fleet_call", asked, within)
         })?;
+        if method == "delete_agent" && answer["deleted"] == true {
+            self.agents.deleted(to, ends);
+        }
         // The caller's own keys stay its own, and of what a worker has itself
         // one call answers with a key.
         if to != caller && (reach(&method) != Some(Reach::At) || method == "adopt_declared") {
@@ -634,7 +682,7 @@ mod tests {
             Box::new(|| bail!("no channel of the worker's")),
             Box::new(|_| {}),
         );
-        router.add(id, "old", link);
+        router.add(id, "old", link, spoken);
         assert!(router.linked(id).is_some());
         assert_eq!(router.all().len(), 1);
         let refused = format!("{:#}", router.link(id).err().unwrap());
