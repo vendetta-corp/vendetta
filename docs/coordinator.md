@@ -737,7 +737,7 @@ back. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
 coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
 computers keep everything and catch up then.
-Only your own app reads the messages, and nothing reads the session files yet. Other people's chats and those of hosts your workers made are not copied.
+Only your own app reads the messages, and nothing reads the session files yet. Chats in your own sandboxes are copied as well. Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
