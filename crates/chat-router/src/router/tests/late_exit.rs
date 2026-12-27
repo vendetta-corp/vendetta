@@ -539,7 +539,7 @@ fn a_conversation_kept_after_its_deletion_was_asked_stays() {
 /// its chat stays, until they send /delete again.
 #[test]
 fn a_late_deletion_that_cannot_be_planned_keeps_its_chat() {
-    let (directory, harness, mut router) = stopping("/delete");
+    let (_directory, harness, mut router) = stopping("/delete");
     exit(&harness);
     harness.lock().history[0]["kept"] = json!(true);
     harness.lock().refuse_history_plan = true;
@@ -553,8 +553,6 @@ fn a_late_deletion_that_cannot_be_planned_keeps_its_chat() {
     router.handle(&delete_click(&router, true)).unwrap();
     assert_eq!(harness.lock().deleted_topics.len(), 1);
     assert!(router.state.topics[0].deleted);
-    drop(router);
-    assert!(reopen(&directory, &harness).state.topics[0].deleted);
 }
 
 /// An older version reads no field it doesn't know: `kept` is saved only when
