@@ -1068,6 +1068,11 @@ mod tests {
         record(&again);
         assert_eq!(listed(), [again.pid]);
         assert!(!deleted());
+        // Auto-delete takes it for unfinished only while the receipt stands.
+        let asked = || crate::agents::auto_delete::requested().unwrap();
+        assert_eq!(asked(), [conversation(&first)].into());
+        ran_again(&directory(), &again, |_| true).unwrap();
+        assert!(asked().is_empty());
         delete(&again);
         assert!(listed().is_empty() && deleted());
     }
