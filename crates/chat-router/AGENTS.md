@@ -28,6 +28,7 @@ The owner's rules: change only when asked; add new ones here.
 ### Prompts and receipts
 
 - Text, voice, and photo prompts use normal submission while idle, ready, or running, never an automatic interrupt. Keep question, approval, identity, and ambiguity guards through final submission. One sent while an approval is open, or refused for what passes by itself (`waiting::passing`), waits in memory, saying why; never a thread. `/stop` drops what waits.
+- A message with a `request` for an agent that `saves_messages` (`goes_saved`) is not held here: it goes to the worker whatever the agent does and waits there; a try without an answer is made again under the same `request`. Here its words are never kept.
 - An unconfirmed prompt or answer is never resent: its message says it may not have arrived; the next goes to the live agent. A dropped receipt is told, never resent; only the owner's Resend sends again.
 - A refusal for an open question shows its card; state changes sync at once. Any other refusal before sending is settled and never stops the router.
 - `/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent to the agent. A send's `output` shows as the reply; a `terminal_only` refusal shows the bridge's line.

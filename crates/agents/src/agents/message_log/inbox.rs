@@ -339,9 +339,9 @@ pub(super) fn give(
     let log = log()?;
     let mut log = lock(&log);
     let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
-    // Cancelled, or given by another since it was read.
-    let same =
-        attempt_of(row.data.as_deref()) == message.attempt || row.state != Some(State::Given);
+    // Cancelled, edited, or given by another since it was read.
+    let same = row.text == message.text
+        && (attempt_of(row.data.as_deref()) == message.attempt || row.state != Some(State::Given));
     if let Some(state) = row.state.filter(|_| !same) {
         return Err(Error::Settled(state));
     }

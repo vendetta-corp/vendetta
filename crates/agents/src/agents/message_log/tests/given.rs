@@ -461,6 +461,63 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
 }
 
 #[test]
+fn a_message_edited_since_it_was_read_goes_only_with_its_new_words() {
+    let desk = Desk::new("log-inbox-edited");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let taken = inbox::accept(&agent, "edited", "words", &kept(false)).unwrap();
+    let edited = inbox::edit("edited", "better words").unwrap().unwrap();
+    let mut late = Sending::kept(taken, false);
+    assert!(late.give(&agent, &start, "").is_err());
+    assert_eq!(late.went(), given::Went::No);
+    assert_eq!(state("edited").0, State::Waiting);
+    assert!(
+        Sending::kept(edited, false)
+            .give(&agent, &start, "")
+            .is_ok()
+    );
+    assert_eq!(state("edited").0, State::Given);
+}
+
+#[test]
+fn a_message_of_the_inbox_is_shown_as_its_row_has_it() {
+    let desk = Desk::new("log-inbox-shown");
+    let _entered = desk.instance.enter();
+    let _keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let mut prompts = crate::agents::prompts::Prompts::default();
+    // Asked for again by its sender twenty times while its agent is busy, it is one.
+    for _ in 0..20 {
+        let one = inbox::accept(&agent, "shown", "words", &kept(false)).unwrap();
+        one.wait(InputBlockReason::Busy).unwrap();
+        prompts.keep(&inbox::find("shown").unwrap().unwrap(), 1);
+    }
+    assert_eq!(inbox::unsettled().unwrap().len(), 1);
+    let waits = inbox::find("shown").unwrap().unwrap();
+    assert!(!prompts.keep(&waits, 2));
+    assert!(prompts.is_kept("shown"));
+    assert_eq!(prompts.still_waits("shown"), Some(true));
+    Sending::kept(waits, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    assert!(prompts.keep(&inbox::find("shown").unwrap().unwrap(), 3));
+    prompts.was_read("shown", 4);
+    // Its row is behind what its bridge said.
+    assert!(!prompts.keep(&inbox::find("shown").unwrap().unwrap(), 5));
+    assert_eq!(prompts.still_waits("shown"), Some(false));
+    // What may have arrived is not known any more.
+    let other = inbox::accept(&agent, "unsure", "words", &kept(false)).unwrap();
+    prompts.keep(&other, 6);
+    let mut send = Sending::kept(other, false);
+    send.give(&agent, &start, "").unwrap();
+    let given = inbox::find("unsure").unwrap().unwrap();
+    assert!(given.settle(State::MayHaveArrived, None).unwrap());
+    assert!(prompts.keep(&inbox::find("unsure").unwrap().unwrap(), 7));
+    assert_eq!(prompts.still_waits("unsure"), None);
+}
+
+#[test]
 fn a_command_of_the_inbox_is_its_record_or_has_a_place_of_its_own() {
     let desk = Desk::new("log-inbox-command");
     let _entered = desk.instance.enter();

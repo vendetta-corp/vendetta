@@ -36,3 +36,4 @@ These rules are the owner's: change them only when asked, and add new ones here.
 ## Validation
 
 "Real OMP" tests use an isolated model configuration and synthetic loopback model traffic.
+- A message sent with a `request` is on the disk before its sender hears it was accepted (`control::methods::conversation::inbox`). The log's row alone says where it stands: nothing else keeps what waits. Note a give before it, and what came of it after. One that may have arrived is asked for under the id it has, never given under another.
