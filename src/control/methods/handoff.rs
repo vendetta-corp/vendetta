@@ -382,7 +382,7 @@ impl Control {
         // The key quiet turns are kept under: the listed conversation's.
         let mut keyed = manager.to_owned();
         let result = self.as_own(own, |control| -> Result<Option<String>> {
-            // A manager recording its conversation moves to a new handle:
+            // A manager in another conversation (`/clear`) has a new handle:
             // refused before anything was typed, it is found again.
             for _ in 0..3 {
                 let listing = control.call("list_agents", json!({}))?;
@@ -883,10 +883,9 @@ impl Control {
 
     /// Sends a new agent its first message once, through `send_message`'s
     /// guards: photos natively where the provider takes images, else as
-    /// private files the prompt names. A harness that takes input before it
-    /// records its conversation (Codex) may record it meanwhile, which moves
-    /// its process to a new handle: refused as unavailable or stale, nothing
-    /// typed, the message goes to the process's new handle.
+    /// private files the prompt names. A wrapper that runs its harness in its
+    /// own place meanwhile moves the process to a new handle: refused as
+    /// unavailable or stale, nothing typed, the message goes to that one.
     pub(super) fn send_first(
         &mut self,
         id: &str,
@@ -920,7 +919,7 @@ impl Control {
     }
 
     /// The listed handle of the process `id` named, once its handle went
-    /// stale (it recorded its conversation).
+    /// stale (it runs another program).
     pub(super) fn rehandled(&mut self, id: &str) -> Option<String> {
         let (_, process) = self.identity_keys(id).ok()?;
         let listing = self.call("list_agents", json!({})).ok()?;

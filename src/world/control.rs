@@ -362,3 +362,66 @@ fn shared_listing_caches_reflect_writes_immediately() {
         "{projects_after}"
     );
 }
+
+#[test]
+fn a_handle_outlasts_its_agents_first_conversation_name_and_no_other() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    let listed_in = |session: &str| {
+        world.status(&agent, json!({"session_id": session}));
+        let mut listed = Value::Null;
+        wait("the listing has its conversation", || {
+            listed = world.listed(&agent).unwrap_or_default();
+            listed["session_id"] == session
+        });
+        listed
+    };
+    let looked = |id: &Value| {
+        world
+            .call("wait_for_agent", json!({"id": id, "timeout_seconds": 0}))
+            .ok()
+            .filter(|waited| waited["unavailable"] != true)
+    };
+    let id = listed_in("")["id"].clone();
+    // Named between the listing and the call: the process is the one listed.
+    world.status(&agent, json!({"session_id": "first"}));
+    let waited = looked(&id).unwrap();
+    let first = listed_in("first");
+    assert_eq!(first["id"], id, "one agent, one handle");
+    assert_eq!(
+        waited["agent"]["conversation_key"],
+        first["conversation_key"]
+    );
+
+    // With none again, as Codex after /new, it may get any: another handle,
+    // which the next name leaves behind.
+    let between = listed_in("")["id"].clone();
+    assert_ne!(between, id);
+    assert!(looked(&id).is_none());
+    world.status(&agent, json!({"session_id": "second"}));
+    assert!(looked(&between).is_none());
+    let second = listed_in("second")["id"].clone();
+    assert!(second != id && second != between);
+    for (handle, terminated) in [(&id, false), (&between, false), (&second, true)] {
+        let closed = world.call("close_agent", json!({"id": handle})).unwrap();
+        assert_eq!(closed["terminated"], terminated, "{closed}");
+    }
+}
+
+/// The listing the handle came from is the only one before the stop.
+#[test]
+fn an_agent_that_names_its_conversation_after_the_listing_is_still_stopped() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    world.status(&agent, json!({"session_id": ""}));
+    let mut listed = Value::Null;
+    wait("listed with no conversation", || {
+        listed = world.listed(&agent).unwrap_or_default();
+        listed["session_id"] == ""
+    });
+    world.status(&agent, json!({"session_id": "first"}));
+    let closed = world
+        .call("close_agent", json!({"id": listed["id"]}))
+        .unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
+}

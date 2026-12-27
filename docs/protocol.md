@@ -112,7 +112,8 @@ The first request must be `hello {"plugin":"name","protocol":1}`, which replies
 `{protocol, tmux_socket, version, revision?, build}`: what the worker runs, `revision`
 the commit `install.sh` built it from (absent for another build) and `build` a hash of its
 executable. `plugin` is only a label. Each connection owns its agent
-handles: an `id` from `list_agents` is valid only on the connection that listed it.
+handles: an `id` from `list_agents` is valid only on the connection that listed it, and
+stays the agent's when it names its first conversation.
 A connection answers one request at a time, so give slow calls their own. A malformed
 frame ends the connection without a response, as does a reply its client leaves unread
 for 30 s. `Client` gives up on a worker that has not welcomed it within 60 s.
@@ -1304,7 +1305,7 @@ its own agents' do, read from the sandbox's activity feed.
   refused (`sandbox_unsupported`).
 - `resume_agent` of a sandbox conversation starts the sandbox if it is stopped. Its
   receipt adds `sandbox`, `conversation_key`, and the resumed agent's `process_key`
-  (`null` if it was not listed within 20 s).
+  (`null` if it neither was listed nor ended within 20 s).
 - `read_agent_messages` for a sandbox agent never has `image_refs`: the sandbox loads
   every referenced image itself, under the same rules and bounds, and returns it in
   `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `sandbox`; `read_final` reads it
