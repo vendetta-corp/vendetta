@@ -154,7 +154,7 @@ while that worker is linked. A chat whose worker can't be reached stays listed, 
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
-worker's alerts the same way.
+worker's alerts the same way, and what came due while the coordinator restarted once it is back.
 
 ## Worker icons
 
@@ -466,7 +466,7 @@ apps list it as the Master; a worker's command feed goes to it.
 A worker whose [placement rules](#placement-rules) deny its Master's harness on its host,
 with the logins that harness takes there, is skipped: the Master goes to the first enrolled
 worker that allows it. A worker a [host](hosts.md) runs is never chosen as the Master or
-used to relay the coordinator's plugins (if `master_worker` names one, it is skipped in favor
+asked for the coordinator's plugins (if `master_worker` names one, it is skipped in favor
 of the first allowed owner worker, or none when no other worker is enrolled).
 
 To move it, set `master_worker` to another worker's name; the coordinator rereads its

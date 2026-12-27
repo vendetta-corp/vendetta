@@ -1,7 +1,7 @@
 ---
 title: "Webhooks"
 description: "A webhook runs one of your schedules when a service calls its URL: a deploy that finished, a pull request, a form."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -141,8 +141,8 @@ body = true
 ```
 
 A coordinator's hook reads its secret from an environment variable of the coordinator, a
-command on its host, or a password manager reference (`{ secret = … }`), which the worker
-the coordinator's plugins are relayed to reads once you confirm it there
+command on its host, or a password manager reference (`{ secret = … }`), which the
+Master's worker reads once you confirm it there
 ([Coordinator](/running/coordinator/#the-coordinators-config)).
 A worker's own hooks keep working, and a schedule another worker runs goes there too.
 

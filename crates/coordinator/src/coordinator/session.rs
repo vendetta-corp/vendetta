@@ -167,6 +167,8 @@ impl Session {
             .router
             .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
+        // Its ntfy reads again, and delivers this one's alerts too.
+        coordinator.subscribers.publish(&Event::Notifications);
         coordinator.deletions.linked(id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
@@ -382,7 +384,10 @@ impl At {
                 coordinator.router.told(id, name, link, told);
             }
             Own::List { list, told } => {
-                (coordinator.joined).told(id, name, link, &list, told);
+                let news = (coordinator.joined).told(id, name, link, &list, told);
+                if news && list == "notifications" {
+                    coordinator.subscribers.publish(&Event::Notifications);
+                }
             }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
             Own::Reads { reads } => {

@@ -26,6 +26,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_plugin_rt::plugin_table;
+use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN};
 use vendetta_protocol::rpc::schedules::TriggerSchedule;
 use vendetta_protocol_rt::{Heartbeat, Kept, control_socket};
 
@@ -452,6 +453,16 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
     }
 }
 
+fn said(error: &anyhow::Error, code: &str) -> bool {
+    format!("{error:#}").starts_with(code)
+}
+
+/// Whether `error` says that the coordinator gave the run to no worker. A
+/// worker's own has its link's word for it, and is not asked again.
+fn waits(error: &anyhow::Error) -> bool {
+    vendetta_protocol_rt::on_coordinator() && said(error, COORDINATOR_UNREACHABLE)
+}
+
 /// Hands each queued run to the worker's scheduler on a connection of its own,
 /// one at a time. An answer that never came is reported, never retried.
 fn runs(queue: Receiver<Job>) -> Result<()> {
@@ -471,15 +482,21 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             run: job.run,
             data: job.data,
         };
-        // Not sent yet, it waits for the coordinator to reach a worker again.
+        // Given to no worker yet, it waits for the coordinator to reach one again.
         let given_up = Instant::now() + RUN_LIMIT;
-        while control.client().closed() && Instant::now() < given_up {
+        let answer = loop {
+            let closed = control.client().closed();
+            let answer = control.client().request_timeout(&trigger, RUN_LIMIT);
+            let waits = closed || answer.as_ref().is_err_and(waits);
+            if !waits || Instant::now() >= given_up {
+                break answer;
+            }
             if !control.running(&heartbeat)? {
                 return Ok(());
             }
             thread::sleep(Duration::from_millis(100));
-        }
-        match control.client().request_timeout(&trigger, RUN_LIMIT) {
+        };
+        match answer {
             Ok(value) => {
                 let status = value
                     .outcomes
@@ -487,7 +504,9 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
                     .map_or("unknown", |outcome| outcome.status.as_str());
                 eprintln!("{prefix}: {status}");
             }
-            Err(error) if vendetta_protocol_rt::uncertain(&error) => {
+            Err(error)
+                if vendetta_protocol_rt::uncertain(&error) || said(&error, WORKER_UNCERTAIN) =>
+            {
                 eprintln!("{prefix}: outcome unknown, so it is not retried: {error:#}");
             }
             Err(error) => eprintln!("{prefix}: refused: {error:#}"),

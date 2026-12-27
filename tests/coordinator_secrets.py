@@ -3,7 +3,7 @@
 owned worker with the stand-in password manager (tests/stand_in_secrets.py).
 
 `coordinator.toml`'s `[plugins.ntfy]` names its token as a reference and posts to a
-loopback stand-in ntfy server; its `[plugins.webhooks]` hook names its secret as one. Checks: the worker the coordinator's ntfy is relayed to
+loopback stand-in ntfy server; its `[plugins.webhooks]` hook names its secret as one. Checks: the Master's worker
 lists the reference as `coordinator-ntfy`'s, waiting for the owner; nothing is read
 before; an agent's `vendetta secret confirm` shows it on a card in its chat, which the
 owner confirms there; the coordinator's ntfy then pushes with the value, and its hook

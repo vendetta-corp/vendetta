@@ -1,4 +1,4 @@
-# Coordinator: apps, relay, and pushes
+# Coordinator: apps, relay, ntfy, webhooks, and pushes
 
 Also the devices workers share with it, and the apps' fallback when it is down. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
@@ -10,8 +10,8 @@ The owner's rules: change only when asked.
 
 - When the coordinator is down, apps reach the workers directly with the same token (the
   `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
-- The coordinator's app, ntfy, and webhooks are the shipped plugins, relayed, never
-  reimplemented. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
+- The coordinator's app, ntfy, and webhooks are the shipped plugins, never reimplemented; the
+  app is relayed. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
   does; a hook's secret is `env` or `command`, since `secret_config` reads the relay worker's config.
 - One push per alert: while a worker is linked, the coordinator's plugins push for the whole
   fleet and the worker's own app and ntfy push nothing (no Live Activity either).
@@ -26,9 +26,20 @@ The owner's rules: change only when asked.
 and nothing else, so a page from the coordinator reaches them while it is down. The dev server
 takes `?policy=ORIGIN,…`.
 
+## ntfy and webhooks
+
+Answered by the coordinator (`coordinator::served`), the calls they make alone.
+
+- What a worker does for them is asked on a channel with the plugin's rights
+  (`plugins::Channel`), never the owner's, and carries no secret references.
+- A worker keeps its alerts for the coordinator's ntfy while that is away, and remembers which were
+  sent (`Hub::sent`): an alert is lost only when its worker restarts or it expires.
+- A run given to a worker is never given again; `coordinator_unreachable` is said only of one that
+  was given to none, and the hook waits then.
+
 ## Relay
 
-All control connections of the coordinator's app, or of its ntfy, go over link channels to one linked
+All control connections of the coordinator's app go over link channels to one linked
 worker (the Master's first) and are served there, in the worker's process, as plugin
 `coordinator-NAME` (`src/worker/relay.rs`), which sees the fleet. Rules:
 

@@ -5,7 +5,8 @@
 //! They decide nothing: a call about an agent goes to its worker, which refuses
 //! or takes it. The live agents' copies are `agents.rs`'s.
 //!
-//! Only `vendetta coordinator compare` reads them so far (`compare.rs`).
+//! The coordinator's ntfy (`served.rs`) and `vendetta coordinator compare`
+//! (`compare.rs`) read them.
 
 use super::{
     Line, Own, joins,
@@ -291,6 +292,25 @@ impl Joined {
             copy
         });
         copies.collect()
+    }
+
+    /// The worker whose number `id` of `method`'s joined list is, and its own
+    /// number there.
+    pub(super) fn own_number(
+        &self,
+        coordinator: &Coordinator,
+        method: &str,
+        id: u64,
+    ) -> Option<(String, u64)> {
+        let plain = master(coordinator);
+        let copies = self.copies(coordinator, method);
+        answered(&copies).find_map(|(copy, answer)| {
+            let mut numbers =
+                (answer[method].as_array()?.iter()).filter_map(|row| row["id"].as_u64());
+            let plain = plain.as_ref() == Some(&copy.id);
+            let own = numbers.find(|own| joins::number(&copy.id, *own, plain) == id)?;
+            Some((copy.id.clone(), own))
+        })
     }
 
     /// `method`'s list, joined: as today's answer has it but that every row is
