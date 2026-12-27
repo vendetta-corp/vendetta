@@ -662,14 +662,70 @@ pub struct DeletedChat {
     pub continues: Option<String>,
 }
 
-/// The toast once deletions are done: those `deleted` of `total`, the first
-/// refusal when any was refused, and whose work goes on, named among several.
-pub fn deletion_outcome(deleted: &[DeletedChat], total: u32, error: Option<&str>) -> AgentToast {
-    let mut text = match (error, deleted) {
-        (None, [one]) => format!("Deleted {}", one.title),
-        (None, _) => format!("Deleted {} chats", deleted.len()),
-        (Some(error), _) if total == 1 || deleted.is_empty() => error.into(),
-        (Some(error), _) => format!("Deleted {} of {total}; {error}", deleted.len()),
+/// A chat the owner chose to delete that was not, or may not have been.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct StayedChat {
+    pub title: String,
+    pub why: String,
+    /// Whether it was deleted is not known, as `why` says.
+    #[serde(default)]
+    pub uncertain: bool,
+}
+
+/// Titles in a sentence: "a", "a and b", "a, b and 3 more".
+fn named(titles: &[&str]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] if titles.len() <= 3 => format!("{} and {last}", first.join(", ")),
+        _ => format!("{} and {} more", titles[..2].join(", "), titles.len() - 2),
+    }
+}
+
+/// Why each of several chats stayed, those of one reason together.
+fn stayed_words(stayed: &[StayedChat]) -> Vec<String> {
+    let mut reasons: Vec<(&str, bool, Vec<&str>)> = Vec::new();
+    for chat in stayed {
+        // The rest may well have been.
+        let why = chat.why.trim_end();
+        let why = why.strip_suffix(" Nothing was deleted.").unwrap_or(why);
+        let why = why.strip_suffix('.').unwrap_or(why);
+        match reasons
+            .iter_mut()
+            .find(|(said, uncertain, _)| *said == why && *uncertain == chat.uncertain)
+        {
+            Some((.., titles)) => titles.push(&chat.title),
+            None => reasons.push((why, chat.uncertain, vec![&chat.title])),
+        }
+    }
+    reasons
+        .into_iter()
+        .map(|(why, uncertain, titles)| {
+            let names = named(&titles);
+            match (uncertain, titles.len()) {
+                (true, _) => format!("{names}: {why}."),
+                (false, 1) => format!("{names} was not deleted: {why}."),
+                (false, _) => format!("{names} were not deleted: {why}."),
+            }
+        })
+        .collect()
+}
+
+/// The toast once deletions are done: how many went, which of several stayed
+/// and why, and whose work goes on, named among several.
+pub fn deletion_outcome(deleted: &[DeletedChat], stayed: &[StayedChat]) -> AgentToast {
+    let total = deleted.len() + stayed.len();
+    let mut text = match (stayed, deleted) {
+        ([], [one]) => format!("Deleted {}", one.title),
+        ([], _) => format!("Deleted {} chats", deleted.len()),
+        ([one], []) => one.why.clone(),
+        (_, []) => stayed_words(stayed).join(" "),
+        _ => format!(
+            "Deleted {} of {total}. {}",
+            deleted.len(),
+            stayed_words(stayed).join(" ")
+        ),
     };
     let mut goes_on = false;
     for chat in deleted {
@@ -683,15 +739,15 @@ pub fn deletion_outcome(deleted: &[DeletedChat], total: u32, error: Option<&str>
         }
         text += why;
     }
-    let tone = match error {
-        Some(_) => "error",
-        None if goes_on => "warning",
-        None => "done",
+    let tone = match stayed {
+        [_, ..] => "error",
+        [] if goes_on => "warning",
+        [] => "done",
     };
     AgentToast {
         text,
         tone: tone.into(),
-        stays: goes_on,
+        stays: goes_on || (total > 1 && !stayed.is_empty()),
     }
 }
 
@@ -742,8 +798,7 @@ mod tests {
     #[derive(Deserialize)]
     struct DeletionCase {
         deleted: Vec<DeletedChat>,
-        total: u32,
-        error: Option<String>,
+        stayed: Vec<StayedChat>,
         toast: (String, String),
         /// It stays as long as a warning.
         #[serde(default)]
@@ -881,7 +936,7 @@ mod tests {
     #[test]
     fn deletions_say_what_went() {
         for case in fixture().deletions {
-            let said = deletion_outcome(&case.deleted, case.total, case.error.as_deref());
+            let said = deletion_outcome(&case.deleted, &case.stayed);
             assert_eq!(said.stays, case.stays, "{}", said.text);
             assert_eq!((said.text, said.tone), case.toast);
         }
