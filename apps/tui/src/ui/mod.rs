@@ -247,6 +247,8 @@ struct App {
     overview: Option<crate::pages_ui::Screen>,
     /// The Chats view, kept once opened so its link stays up.
     pub(crate) chats: Option<crate::chat::ChatView>,
+    /// Those of the computers the owner left for another, by [`Config::host`].
+    chats_left: std::collections::HashMap<Option<String>, crate::chat::ChatView>,
     /// Whether the owner is at the chooser.
     pub(crate) presence: crate::chat::presence::Presence,
     /// Whether the Chats view shows, in place of the agents.
@@ -401,6 +403,7 @@ impl App {
             by_state: None,
             overview: None,
             chats: None,
+            chats_left: Default::default(),
             presence: Default::default(),
             chats_shown: false,
             chat_panel: config.preview.show == crate::config::PreviewShow::Chat,

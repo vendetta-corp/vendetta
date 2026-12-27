@@ -199,6 +199,9 @@ pub(crate) struct Model {
 
 use vendetta_protocol::now_ms_i64 as now_ms;
 
+/// How long a server surely knows a send's ID: it keeps them for a day.
+const IDS_KEPT_MS: i64 = 23 * 60 * 60 * 1000;
+
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {
     frame["message"]
@@ -417,6 +420,26 @@ impl Model {
         }
         self.link = link;
         changed
+    }
+
+    /// The owner leaves this server for another. Its messages stay, for when
+    /// they are back; a stop would come too late then, so it is not asked again.
+    pub(crate) fn leave(&mut self) {
+        self.link_changed(Link::Connecting);
+        let asked: Vec<String> = self.requests.keys().cloned().collect();
+        for id in asked {
+            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
+        }
+        self.outbox.clear();
+    }
+
+    /// The owner is back, `away_ms` later, over a new link: what the server
+    /// left unanswered goes again under its ID, unless it may have forgotten it.
+    pub(crate) fn back_on(&mut self, resume: Arc<Mutex<Resume>>, away_ms: i64) {
+        self.resume = Some(resume);
+        if away_ms >= IDS_KEPT_MS {
+            self.unanswered.clear();
+        }
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard

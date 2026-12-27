@@ -870,6 +870,34 @@ impl Hub {
 /// Why Send now or Cancel did nothing to a message nobody follows any more.
 const NOT_FOLLOWED: &str = "Vendetta no longer follows this message, so it can't be cancelled or sent sooner. It may still be delivered.";
 
+impl Hub {
+    /// Delete of a chat whose computer is not known, which the router deletes if it is over;
+    /// false when it is not.
+    pub(crate) fn delete_over(&self, connection: u64, topic: &str) -> Result<bool> {
+        let mut state = self.lock();
+        if !state.ended.contains_key(topic) {
+            return Ok(false);
+        }
+        let meta = state.topic(topic).context("That chat is gone")?;
+        let destination = Destination {
+            channel: CHANNEL.into(),
+            thread: Some(meta.id.clone()),
+            group: meta.group.clone(),
+        };
+        press_on(
+            &mut state,
+            connection,
+            destination,
+            "",
+            crate::DELETE_OVER,
+            None,
+        );
+        drop(state);
+        self.input_queued();
+        Ok(true)
+    }
+}
+
 /// Queues a press for the router, answered on `connection`.
 fn press_on(
     state: &mut State,

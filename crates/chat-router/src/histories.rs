@@ -124,6 +124,8 @@ pub(super) struct Histories {
     followed: HashMap<String, (i64, Instant)>,
     /// Opened chats that said their computer is not known.
     told: HashSet<String>,
+    /// Opened ones not known yet to be over or not.
+    untold: Vec<String>,
     /// The chats whose prompts wait for their history to be read.
     pub(super) skipped: HashSet<String>,
 }
@@ -154,6 +156,7 @@ impl Default for Histories {
             running: HashSet::new(),
             followed: HashMap::new(),
             told: HashSet::new(),
+            untold: Vec::new(),
             skipped: HashSet::new(),
         }
     }
@@ -499,6 +502,30 @@ impl Router {
         }
     }
 
+    /// Says once, in the opened chat of conversation `key`, that its computer is not known;
+    /// one that is over says that instead.
+    pub(super) fn tell_unnamed(&mut self, key: String) {
+        if self.histories.told.contains(&key) || self.ended_already(&key).is_some() {
+            return;
+        }
+        if self.chats.unread.contains(&key) {
+            self.histories.untold.push(key);
+            return;
+        }
+        let Some((index, _)) = self
+            .history_chat(&key)
+            .filter(|(index, _)| self.unnamed(*index))
+        else {
+            return;
+        };
+        let Some(destination) = self.state.topics[index].destination.clone() else {
+            return;
+        };
+        self.histories.told.insert(key);
+        let sentence = self.unnamed_sentence();
+        let _ = self.notice(&destination, &sentence);
+    }
+
     /// Shows what was read since the last tick, and reads the chats whose turn it is.
     pub(super) fn read_histories(&mut self, agents: &[Agent]) {
         if !self.transport.capabilities().wants_history {
@@ -542,6 +569,9 @@ impl Router {
                 self.read_history(&key, None, Some(page));
             }
         }
+        for key in std::mem::take(&mut self.histories.untold) {
+            self.tell_unnamed(key);
+        }
         for destination in self.transport.unrecorded().opened_histories() {
             let topics = self.state.topics.iter();
             let Some(index) = topics
@@ -553,9 +583,8 @@ impl Router {
                 continue;
             };
             let key = self.state.topics[index].conversation_key.clone();
-            if self.unnamed(index) && self.histories.told.insert(key.clone()) {
-                let sentence = self.unnamed_sentence();
-                let _ = self.notice(&destination, &sentence);
+            if self.unnamed(index) {
+                self.tell_unnamed(key.clone());
             }
             // Its transport may hold less of it than was read.
             if !self.histories.pending(&key) {
@@ -782,8 +811,10 @@ impl Router {
                     && !topic.superseded
             });
             let key = index.map(|index| self.state.topics[index].conversation_key.clone());
-            // Being read: how that goes, the chat says.
-            if key.is_some_and(|key| self.histories.pending(&key)) {
+            // Being read, or just read as the owner asked: how that goes, the chat says.
+            if key.is_some_and(|key| {
+                self.histories.pending(&key) || self.history_shown.contains(&key)
+            }) {
                 continue;
             }
             match index.filter(|index| self.lacks_history(*index)) {
@@ -851,7 +882,7 @@ impl Router {
             }
             Ok(None) => {
                 self.histories.retry.remove(&key);
-                self.say_history(&destination, false);
+                self.transport.unrecorded().history_missing(&destination);
             }
             Err(error) => {
                 // Never taken for empty: read again until it can be.

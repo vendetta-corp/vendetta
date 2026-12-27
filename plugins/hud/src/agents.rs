@@ -183,6 +183,7 @@ mod tests {
     fn agent(pid: u32, state: State, title: &str) -> AgentInfo {
         AgentInfo {
             early_keys: Vec::new(),
+            chat: None,
             process_key_spent: false,
             provider: serde_json::from_value(serde_json::json!("claude")).unwrap(),
             title: title.into(),

@@ -143,6 +143,14 @@ impl App {
             header.push(provider_span(&provider, &self.icons, &self.large_icons));
             header.push(Span::styled(format!("{count}  "), MUTED));
         }
+        // These agents are this computer's, whatever Chats shows.
+        if let Some(place) = self
+            .chats
+            .as_ref()
+            .and_then(crate::chat::ChatView::elsewhere)
+        {
+            header.push(Span::styled(format!(" Chats on {place}"), BLUE));
+        }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
         let problem = self
             .worker_error

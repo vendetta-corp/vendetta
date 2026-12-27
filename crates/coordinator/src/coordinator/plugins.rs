@@ -719,25 +719,47 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
         .or_default()
         .clone();
     // One that hangs, or whose link just ended, holds the plugin up no longer than its
-    // hello: the next takes it. One connection at a time, so all go to one worker.
+    // hello: the next takes it. The hellos go unlocked, so connections wait side by side.
+    let mut tried: Vec<Arc<super::link::Link>> = Vec::new();
+    let untried = |tried: &[Arc<super::link::Link>], link: &Arc<super::link::Link>| {
+        !tried.iter().any(|one| Arc::ptr_eq(one, link))
+    };
     let mut found = None;
     let mut why = "no worker is linked".to_owned();
-    {
-        let mut relays = relays.lock().unwrap();
-        for (worker, link) in relays.order(coordinator) {
-            match relayed(coordinator, plugin, &link) {
-                Ok(Hello::Taken(channel, from_worker)) => {
-                    let connection = relays.take(&worker, &link, &channel)?;
-                    found = Some((worker, link, channel, from_worker, connection));
-                    break;
+    loop {
+        let workers = relays.lock().unwrap().order(coordinator);
+        let Some((worker, link)) = workers.into_iter().find(|(_, link)| untried(&tried, link))
+        else {
+            break;
+        };
+        match relayed(coordinator, plugin, &link) {
+            Ok(Hello::Taken(channel, from_worker)) => {
+                let mut relays = relays.lock().unwrap();
+                // All go to one worker: another connection may have settled on one meanwhile.
+                let settled = relays.on.as_ref().is_some_and(|(_, on)| {
+                    let mut linked = linked(coordinator).into_iter();
+                    !Arc::ptr_eq(on, &link)
+                        && !on.hangs()
+                        && untried(&tried, on)
+                        && linked.any(|(_, link)| Arc::ptr_eq(&link, on))
+                });
+                if settled {
+                    let _ = channel.shutdown(std::net::Shutdown::Both);
+                    continue;
                 }
-                Ok(Hello::Refused(answer)) => {
-                    refuse(format!(
-                        "coordinator_unreachable: worker {worker} refused the relay: {answer}"
-                    ));
-                    return Ok(());
-                }
-                Err(error) => why = format!("worker {worker} did not answer: {error:#}"),
+                let connection = relays.take(&worker, &link, &channel)?;
+                found = Some((worker, link, channel, from_worker, connection));
+                break;
+            }
+            Ok(Hello::Refused(answer)) => {
+                refuse(format!(
+                    "coordinator_unreachable: worker {worker} refused the relay: {answer}"
+                ));
+                return Ok(());
+            }
+            Err(error) => {
+                why = format!("worker {worker} did not answer: {error:#}");
+                tried.push(link);
             }
         }
     }

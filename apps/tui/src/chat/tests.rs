@@ -514,6 +514,7 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
             keep: false,
             timers: Default::default(),
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -613,6 +614,7 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
                 retry_ms: 10,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -729,6 +731,7 @@ fn a_coordinator_pairing_falls_back_to_a_worker_and_returns_once_it_answers() {
                 retry_ms: 300,
             },
             live_diffs: true,
+            host: None,
         },
         None,
     );
@@ -783,10 +786,15 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
 /// The sync fixture's snapshot with t1's history `failed`; `messages` false
 /// drops t1's messages, as a chat whose read failed before any arrived.
 fn failed_history(messages: bool) -> ChatView {
+    with_history("failed", messages)
+}
+
+/// The sync fixture's snapshot with t1's `history`, as [`failed_history`] has it.
+fn with_history(history: &str, messages: bool) -> ChatView {
     let mut snapshot = fixture("sync.json")[0].clone();
     for topic in snapshot["topics"].as_array_mut().unwrap() {
         if topic["id"] == "t1" {
-            topic["history"] = json!("failed");
+            topic["history"] = json!(history);
         }
     }
     if !messages {
@@ -823,6 +831,19 @@ fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
         .position(|l| l.contains("Looking"))
         .expect("a message");
     assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn a_chat_without_its_agent_or_history_says_which_never_empty() {
+    for (history, words) in [
+        ("missing", "History not found"),
+        ("unconnected", "Not connected to its agent"),
+    ] {
+        let screen = drawn(&mut with_history(history, false), 120, 30).join("\n");
+        assert!(screen.contains(words), "{screen}");
+        assert!(!screen.contains("No messages"), "{screen}");
+        assert!(!screen.contains("Retry"), "{screen}");
+    }
 }
 
 #[test]
@@ -2135,11 +2156,238 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
             keep: false,
             timers: Default::default(),
             live_diffs: true,
+            host: None,
         }))
         .unwrap();
     assert!(view.poll());
     let wanted = view.model.wanted.as_ref().map(|(names, _)| names);
     assert_eq!(wanted, Some(&view.names("conversation-key")));
+}
+
+/// A view whose owner chose `pi`, as a plan and its link leave it.
+fn on_pi() -> ChatView {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.chosen = Some("pi".into());
+    view.host = Some(hosts::Host {
+        id: "w3".into(),
+        name: "pi".into(),
+        url: Some("wss://pi.example/v1".into()),
+        here: false,
+        linked: true,
+    });
+    view
+}
+
+#[test]
+fn chats_always_says_where_it_is() {
+    let mut here = view(&fixture("sync.json")[..1]);
+    assert!(drawn(&mut here, 100, 20)[0].starts_with("Chats  on this computer"));
+    assert_eq!(here.elsewhere(), None);
+    let mut view = on_pi();
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+    // An agent of the computer Chats is on has no pane here.
+    view.open_chat("t1");
+    let Outcome::Terminal { worker, .. } = view.terminal() else {
+        panic!("no terminal");
+    };
+    assert_eq!(worker.as_deref(), Some("pi"));
+    // Named, not found yet.
+    view.host = None;
+    view.start = Start::Off(Off::new("No computer is named pi.".into()));
+    assert!(drawn(&mut view, 100, 20)[0].starts_with("Chats  on pi"));
+}
+
+#[test]
+fn a_chosen_computer_out_of_reach_offers_the_others_once_and_stays_chosen() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    let top = drawn(&mut view, 100, 24).join("\n");
+    assert!(
+        top.contains("can't reach pi, trying again in 2s · Ctrl+T the others"),
+        "{top}"
+    );
+    let Some(Dialog::Hosts(picker)) = &mut view.dialog else {
+        panic!("nothing offered");
+    };
+    assert_eq!(picker.why.as_deref(), Some("Can't connect to pi."));
+    // As its read answers: none is chosen for the owner.
+    let (sender, receiver) = mpsc::channel();
+    view.hosts_read = Some(receiver);
+    let coordinator = hosts::Host {
+        id: hosts::COORDINATOR.into(),
+        name: "Coordinator".into(),
+        url: Some("wss://hub.example/v1".into()),
+        here: false,
+        linked: true,
+    };
+    let pi = view.host.clone().unwrap();
+    sender.send(Ok(vec![coordinator.clone(), pi])).unwrap();
+    assert!(view.poll());
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("1. the coordinator"), "{screen}");
+    assert!(screen.contains("› 2. pi · chosen"), "{screen}");
+    // Declined, it isn't offered again while the same one is tried.
+    press(&mut view, KeyCode::Esc);
+    view.model.apply(Incoming::Link(Link::Waiting(4.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none());
+    assert_eq!(view.place(), "pi");
+    // The owner's own pick is what moves it.
+    view.dialog = Some(Dialog::Hosts(hosts::Picker {
+        hosts: Some(Ok(vec![coordinator.clone()])),
+        ..Default::default()
+    }));
+    assert_eq!(
+        press(&mut view, KeyCode::Char('1')),
+        Outcome::Connect(coordinator)
+    );
+}
+
+/// Links `view` to a server of its own until `until` finds what it waits for
+/// in the frames that server got, or a moment passes; those frames.
+fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/v1", listener.local_addr().unwrap());
+    let (frames, got) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        read_json(&mut socket);
+        let _ = socket.send(tungstenite::Message::text(snapshot_with(json!({}))));
+        while let Ok(message) = socket.read() {
+            if let Ok(frame) = serde_json::from_str(message.to_text().unwrap_or_default()) {
+                let _ = frames.send(frame);
+            }
+        }
+    });
+    let (sender, receiver) = mpsc::channel();
+    view.start = Start::Planning(receiver);
+    sender
+        .send(Plan::Ready(Settings {
+            url,
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Token("secret".into()),
+            keep: false,
+            timers: Default::default(),
+            live_diffs: true,
+            host: view.host.clone(),
+        }))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut heard = Vec::new();
+    while std::time::Instant::now() < deadline {
+        view.poll();
+        if let Ok(frame) = got.recv_timeout(std::time::Duration::from_millis(5)) {
+            let last = until(&frame);
+            heard.push(frame);
+            if last {
+                return heard;
+            }
+        }
+    }
+    panic!("never came: {heard:?}");
+}
+
+#[test]
+fn leaving_a_computer_holds_its_messages_until_it_is_chosen_again() {
+    use crate::chat::attach::Attachment;
+    use vendetta_kit::models::Delivery;
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "kale").unwrap();
+        Attachment::from_path(&path).unwrap()
+    };
+    let mut view = on_pi();
+    view.open_chat("t1");
+    // One written and not answered, one whose file is still going, one
+    // refused, and a file in the box.
+    let asked = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    let files = [file("clip.mp4")];
+    let going = view.model.send("t1", "see", None, &files, &[]).unwrap();
+    let refused = view.model.send("t1", "no", None, &[], &[]).unwrap();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": refused, "message": "No."}),
+    ));
+    view.model.stop("t1");
+    view.composer.attach(vec![file("next.txt")]).unwrap();
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    // Left again before it linked, it holds them still.
+    view.come_back(Some("w3".into()));
+    assert_eq!(view.leave(), Some(Some("w3".into())));
+    view.come_back(Some("w3".into()));
+
+    let is = |frame: &Value, kind: &str| frame["type"] == kind;
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    let sends: Vec<_> = heard.iter().filter(|frame| is(frame, "send")).collect();
+    assert_eq!(sends.len(), 1, "{heard:?}");
+    assert_eq!(sends[0]["client_id"], json!(asked));
+    assert!(
+        heard.iter().all(|frame| frame["action"] != "stop"),
+        "a stop comes too late: {heard:?}"
+    );
+    let delivery = |view: &ChatView, id: &str| view.model.chat.find_local(id).unwrap().delivery;
+    assert_eq!(delivery(&view, &going), Some(Delivery::Sending));
+    assert_eq!(delivery(&view, &refused), Some(Delivery::Failed));
+    assert_eq!(view.composer.attachments().len(), 1);
+
+    // Left once more without an answer: not a third time, and it says so.
+    assert!(view.leave().is_some());
+    view.come_back(Some("w3".into()));
+    let heard = linked(&mut view, |frame| is(frame, "upload_start"));
+    assert!(!heard.iter().any(|frame| is(frame, "send")), "{heard:?}");
+    assert_eq!(delivery(&view, &asked), Some(Delivery::Failed));
+}
+
+#[test]
+fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
+    let mut view = on_pi();
+    let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
+    view.leave();
+    view.left = Some(now_ms() - 24 * 60 * 60 * 1000);
+    view.come_back(Some("w3".into()));
+    view.model.open = Some("t1".into());
+    let heard = linked(&mut view, |frame| frame["type"] == "agents");
+    assert!(
+        heard.iter().all(|frame| frame["type"] != "send"),
+        "{heard:?}"
+    );
+    let message = view.model.chat.find_local(&id).unwrap();
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+}
+
+#[test]
+fn an_offer_waits_while_text_is_typed() {
+    let mut view = on_pi();
+    view.focus = Focus::Search;
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_none(), "its keys would pick a computer");
+    view.focus = Focus::List;
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+}
+
+#[test]
+fn an_offer_goes_once_the_chosen_computer_answers() {
+    let mut view = on_pi();
+    view.model.apply(Incoming::Link(Link::Waiting(2.0)));
+    view.poll();
+    drawn(&mut view, 100, 24);
+    assert!(view.dialog.is_some());
+    view.model.apply(Incoming::Link(Link::Online));
+    assert!(view.poll());
+    assert!(view.dialog.is_none(), "Enter would leave pi");
+    // A later drop says so without taking the keys.
+    view.model.apply(Incoming::Link(Link::Waiting(1.0)));
+    view.poll();
+    let screen = drawn(&mut view, 100, 24).join("\n");
+    assert!(screen.contains("can't reach pi"), "{screen}");
+    assert!(view.dialog.is_none());
 }
 
 #[test]
@@ -3455,6 +3703,7 @@ fn show_live_diffs_false_hides_cards_and_tells_server_in_hello() {
             keep: false,
             timers: Default::default(),
             live_diffs: false,
+            host: None,
         },
         None,
     );
