@@ -27,7 +27,7 @@ The app transport (`plugins/app`), app media, the web app (`web/`), and the iOS 
 - `page_state`: at most 16 followed pages per connection; inotify only while some page is followed; frames never go to the connection whose save it was.
 - Reply videos convert off the router thread, one at a time; a reply never waits for its conversion.
 - Foreground presence (`presence {foreground, topic?}`) expires on the server after 90 s unless renewed; active clients renew every 60 s. Web counts as foreground only while visible, focused, and active within 2 min (pointer, key, or scroll), reporting immediately on `visibilitychange`, `focus`, `blur`, and `pagehide`. iOS reports foreground only in `.active` (`.inactive`, `.background`, and locked screen report `false`).
-- Worker fallback: `connect.rs`, `session.ts`, `Session.swift`, never on the web (`servers.ts`); what the web keeps of one server goes through `readHere`, `writeHere`, `openStore`, a write that must last through `keeping`. Worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
+- Worker fallback: `connect.rs`, `Session.swift`; the web stays on the server the owner chose (`servers.ts`); what the web keeps of one server goes through `readHere`, `writeHere`, `openStore`, a write that must last through `keeping`. Worker icons are validated in `vendetta_app_wire::workers`, which the coordinator checks too.
 
 ### Clients
 
