@@ -128,27 +128,9 @@ impl Log {
         Ok(row)
     }
 
-    /// Notes that a waiting message is about to be handed over: from here on nobody but the harness
-    /// can say that it never arrived. `data` replaces what the row said besides its words.
-    pub fn give(&mut self, chat: &str, key: i64, data: Option<&str>) -> Result<Row> {
-        self.change(chat, key, State::Given, None, data)
-    }
-
     /// Changes the words of a message that still waits.
     pub fn edit(&mut self, chat: &str, key: i64, text: &str) -> Result<Row> {
         self.disk.accepts()?;
-        self.change(chat, key, State::Waiting, Some(text), None)
-    }
-
-    /// Changes a waiting message, which becomes `to`; without a text or data it keeps its own.
-    fn change(
-        &mut self,
-        chat: &str,
-        key: i64,
-        to: State,
-        text: Option<&str>,
-        data: Option<&str>,
-    ) -> Result<Row> {
         let no = chat_no(&self.db, chat)?;
         let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
         if now != State::Waiting {
@@ -157,12 +139,8 @@ impl Log {
         let writing = self.begin()?;
         let rev = next_rev(&writing)?;
         writing
-            .prepare_cached(
-                "UPDATE row SET state = ?3, why = NULL, rev = ?4, text = coalesce(?5, text),
-                                data = coalesce(?6, data)
-                 WHERE chat = ?1 AND key = ?2",
-            )?
-            .execute(params![no, key, to.as_str(), rev, text, data])?;
+            .prepare_cached("UPDATE row SET text = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
+            .execute(params![no, key, text, rev])?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)

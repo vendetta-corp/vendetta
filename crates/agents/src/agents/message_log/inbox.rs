@@ -1,0 +1,378 @@
+//! The inbox is the log: a message sent under a request of its sender's is written as waiting before
+//! the sender hears that it was taken, and goes from there to its agent, one at a time. Whoever
+//! gives them (the worker's `control::inbox`) asks what is unsettled and notes what came of it, so a
+//! crash anywhere leaves a row that says where it was. The same request again is the same row.
+
+use super::{
+    given::{ATTEMPT, attempt_of, data_with, message_of},
+    session_key,
+};
+use crate::agents::{discovery::Agent, prompts::Origin};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
+};
+pub use vendetta_message_log::State;
+use vendetta_message_log::{Chat, Content, Entry, Error, Kind, Log, Message as Sent, Row, Source};
+
+/// How long a sender waits for a log that a worker just started has yet to open.
+const OPENS: Duration = Duration::from_secs(5);
+/// In a row's data: what giving it needs besides its words.
+const KEPT: &str = "kept";
+
+enum Open {
+    /// Not yet, or not at this moment.
+    Soon,
+    Yes(Weak<Mutex<Log>>),
+    Full,
+    /// Damaged, or a later release's.
+    Never,
+}
+
+vendetta_instance::instance_local! {
+    static OPEN: (Mutex<Open>, Condvar) = (Mutex::new(Open::Soon), Condvar::new());
+}
+vendetta_instance::instance_local! {
+    static CHANGED: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
+}
+
+fn is(open: Open) {
+    *OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) = open;
+    OPEN.1.notify_all();
+}
+
+/// `log` takes messages.
+pub(super) fn opened(log: &Arc<Mutex<Log>>) {
+    is(Open::Yes(Arc::downgrade(log)));
+    changed();
+}
+
+/// It takes none for now, as `error` says.
+pub(super) fn closed(error: &Error) {
+    is(match error {
+        Error::DiskFull => Open::Full,
+        Error::Damaged | Error::Newer(_) => Open::Never,
+        _ => Open::Soon,
+    });
+}
+
+pub(super) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
+    log.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The open log, waited for a little while a worker just started opens it.
+pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
+    let wait = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
+    let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let soon = |open: &mut Open| match open {
+        Open::Soon => true,
+        Open::Yes(log) => log.strong_count() == 0,
+        Open::Full | Open::Never => false,
+    };
+    let waited = OPEN.1.wait_timeout_while(open, wait, soon);
+    let (open, _) = waited.unwrap_or_else(PoisonError::into_inner);
+    match &*open {
+        Open::Yes(log) => log.upgrade().ok_or(Error::InUse),
+        Open::Full => Err(Error::DiskFull),
+        Open::Never => Err(Error::Damaged),
+        Open::Soon => Err(Error::InUse),
+    }
+}
+
+/// Whether this worker saves the messages of `provider`'s agents before it gives them: one whose
+/// harness says what became of each, where a log is kept that can be read.
+pub fn saves(provider: &str) -> bool {
+    vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
+        && crate::agents::harness::capabilities(provider).has_mod
+        && !matches!(
+            &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+            Open::Never
+        )
+}
+
+/// A message changed, or may go now.
+pub fn changed() {
+    *CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    CHANGED.1.notify_all();
+}
+
+/// Rests until a message changed, or for `time`.
+pub fn rest(time: Duration) {
+    let changed = CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let rested = CHANGED
+        .1
+        .wait_timeout_while(changed, time, |changed| !*changed);
+    *rested.unwrap_or_else(PoisonError::into_inner).0 = false;
+}
+
+/// What giving a message needs besides its words.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Kept {
+    pub origin: Origin,
+    /// The owner wrote it themselves, so it may go on from Escape.
+    pub owners: bool,
+    /// A slash command, which its harness runs.
+    pub command: bool,
+    /// The process it was last given to, by pid and start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<(u32, String)>,
+}
+
+/// A message of the inbox, as its row was when it was read.
+#[derive(Clone)]
+pub struct Message {
+    pub request: String,
+    pub harness: String,
+    pub session: String,
+    /// As its agent gets it.
+    pub text: String,
+    pub at_ms: i64,
+    pub state: State,
+    /// Why it waits: an `InputBlockReason`, or a word of [`Message::wait`]'s caller.
+    pub why: Option<String>,
+    pub kept: Kept,
+    /// What it was last given under.
+    pub attempt: Option<String>,
+    pub(super) chat: String,
+    pub(super) key: i64,
+}
+
+pub(super) fn kept_in(data: Option<&str>) -> Option<Kept> {
+    let mut data: Value = serde_json::from_str(data?).ok()?;
+    serde_json::from_value(data.get_mut(KEPT)?.take()).ok()
+}
+
+fn read(log: &Log, row: Row) -> Result<Option<Message>, Error> {
+    let (Some(request), Some(state), Some(kept)) =
+        (row.request, row.state, kept_in(row.data.as_deref()))
+    else {
+        return Ok(None);
+    };
+    let chat = log.chat(&row.chat)?;
+    let Some(session) = chat.conversation else {
+        return Ok(None);
+    };
+    Ok(Some(Message {
+        request,
+        harness: chat.harness,
+        session,
+        attempt: attempt_of(row.data.as_deref()),
+        text: row.text,
+        at_ms: row.at_ms,
+        state,
+        why: row.why,
+        kept,
+        chat: row.chat,
+        key: row.key,
+    }))
+}
+
+/// Takes a message to `agent`: once this returns it is on the disk. One taken before under the same
+/// request is answered as it is now, whatever `text` says.
+pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<Message, Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    if let Some(row) = log.sent(request)? {
+        return read(&log, row)?.ok_or(Error::Tied);
+    }
+    let at_ms = chrono::Utc::now().timestamp_millis();
+    let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
+    let mut content = super::part::prompt(at_ms, text.to_owned());
+    let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
+    if kept.command {
+        data = data_with(Some(&data), "command", true.into());
+    }
+    content.data = Some(data);
+    let row = log.accept(
+        &chat,
+        &Sent {
+            request: request.to_owned(),
+            why: None,
+            content,
+        },
+    )?;
+    read(&log, row)?.ok_or(Error::NoRow)
+}
+
+/// The message taken under `request`, for as long as its row exists.
+pub fn find(request: &str) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    match log.sent(request)? {
+        Some(row) => read(&log, row),
+        None => Ok(None),
+    }
+}
+
+/// The messages whose fate is still open, in the order they were taken.
+pub fn unsettled() -> Result<Vec<Message>, Error> {
+    let log = log()?;
+    let log = lock(&log);
+    let rows = log.unsettled()?.into_iter();
+    let read = rows.map(|row| read(&log, row));
+    read.filter_map(Result::transpose).collect()
+}
+
+impl Message {
+    pub fn conversation_key(&self) -> String {
+        vendetta_protocol::conversation_key("", &self.harness, 0, "", &self.session)
+    }
+
+    /// Whether the process it was last given to still runs.
+    pub fn its_process_runs(&self) -> bool {
+        let to = self.kept.to.as_ref();
+        to.is_some_and(|(pid, start)| !crate::agents::history::process_exited(*pid, start))
+    }
+
+    /// Notes what came of it, unless its row went on since it was read; whether it was noted.
+    pub fn settle(&self, to: State, why: Option<&str>) -> Result<bool, Error> {
+        let log = log()?;
+        let mut log = lock(&log);
+        let Some(row) = log.sent(&self.request)? else {
+            return Ok(false);
+        };
+        if row.state != Some(self.state) || attempt_of(row.data.as_deref()) != self.attempt {
+            return Ok(false);
+        }
+        if self.state != to || self.why.as_deref() != why {
+            log.settle(&self.chat, self.key, to, why)?;
+            drop(log);
+            changed();
+        }
+        Ok(true)
+    }
+
+    /// It surely did not reach its agent, and goes once `why` is over.
+    pub fn wait(&self, why: &str) -> Result<bool, Error> {
+        self.settle(State::Waiting, Some(why))
+    }
+
+    /// Its harness ran it, and wrote nothing of it: a panel's answer, which only Vendetta gave.
+    pub fn ran(&self) -> Result<(), Error> {
+        let log = log()?;
+        ran(&mut lock(&log), &self.chat, &self.request)
+    }
+}
+
+/// A command its harness has no record of has its place by a source of its own.
+pub(super) fn ran(log: &mut Log, chat: &str, request: &str) -> Result<(), Error> {
+    let entry = Entry {
+        source: Source {
+            id: format!("vendetta:{request}"),
+            part: 0,
+        },
+        kind: Kind::Message,
+        request: Some(request.to_owned()),
+        content: Content::default(),
+    };
+    match log.append(chat, &[entry], None) {
+        // The harness has it after all.
+        Err(Error::Tied) => Ok(()),
+        done => done,
+    }
+}
+
+/// Changes the words of a message that still waits here; none when it no longer does.
+pub fn edit(request: &str, text: &str) -> Result<Option<Message>, Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    let Some(row) = log.sent(request)? else {
+        return Ok(None);
+    };
+    match log.edit(&row.chat, row.key, text) {
+        Ok(row) => read(&log, row),
+        Err(Error::Settled(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Notes that `message` is about to be given to `agent` under `attempt`: from here on only its
+/// harness can say that it never arrived.
+pub(super) fn give(
+    message: &Message,
+    (pid, start): (u32, &str),
+    attempt: &str,
+) -> Result<(), Error> {
+    let log = log()?;
+    let mut log = lock(&log);
+    let row = log.sent(&message.request)?.ok_or(Error::NoRow)?;
+    // Cancelled, or given by another since it was read.
+    let same =
+        attempt_of(row.data.as_deref()) == message.attempt || row.state != Some(State::Given);
+    if let Some(state) = row.state.filter(|_| !same) {
+        return Err(Error::Settled(state));
+    }
+    let kept = Kept {
+        to: Some((pid, start.to_owned())),
+        ..message.kept.clone()
+    };
+    let data = data_with(row.data.as_deref(), KEPT, json!(kept));
+    let data = data_with(Some(&data), ATTEMPT, attempt.into());
+    log.give(&message.chat, message.key, Some(&data))?;
+    Ok(())
+}
+
+/// Writes a message that goes past the inbox as about to be given under `id`: its row, or none where
+/// no log is open or it has no room.
+pub(super) fn note_given(
+    key: &super::Key,
+    id: &str,
+    at_ms: i64,
+    text: &str,
+) -> Result<Option<i64>, Error> {
+    let log = match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        Open::Yes(log) => log.upgrade(),
+        _ => None,
+    };
+    let Some(log) = log else {
+        return Ok(None);
+    };
+    let mut log = lock(&log);
+    let chat = chat_in(&mut log, key, at_ms)?;
+    let message = Sent {
+        request: message_of(id),
+        why: None,
+        content: super::part::prompt(at_ms, text.to_owned()),
+    };
+    let row = match log.accept(&chat, &message) {
+        Err(Error::DiskFull) => return Ok(None),
+        row => row?,
+    };
+    // The worker after this one asks for the attempt that counts.
+    let again = (id != message.request).then(|| data_with(row.data.as_deref(), ATTEMPT, id.into()));
+    match log.give(&chat, row.key, again.as_deref()) {
+        // Its fate came first; a row of its own is still it.
+        Ok(_) | Err(Error::Settled(_)) => Ok(Some(row.key)),
+        Err(error) => Err(error),
+    }
+}
+
+/// The conversation's chat, made when it has none.
+fn chat_in(log: &mut Log, key: &super::Key, at_ms: i64) -> Result<String, Error> {
+    if let Some(chat) = log.chat_of(&key.0, &key.1)? {
+        return Ok(chat.id);
+    }
+    let chat = chat_for(key, at_ms)?;
+    log.put_chat(&chat)?;
+    Ok(chat.id)
+}
+
+/// A chat of the log for a conversation that has none.
+pub(super) fn chat_for((harness, session): &super::Key, at_ms: i64) -> Result<Chat, Error> {
+    Ok(Chat {
+        id: vendetta_protocol_rt::process::uuid()
+            .map_err(|error| std::io::Error::other(error.to_string()))?,
+        home: vendetta_protocol_rt::programs::host_name(),
+        term: 1,
+        harness: harness.clone(),
+        conversation: Some(session.clone()),
+        project: None,
+        title: None,
+        created_ms: at_ms,
+        read_n: 0,
+        muted: false,
+        moved_from: None,
+    })
+}

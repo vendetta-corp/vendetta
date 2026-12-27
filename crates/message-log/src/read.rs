@@ -34,6 +34,16 @@ impl Log {
         Ok(rows(&self.db, "WHERE row.request = ?1", [request])?.pop())
     }
 
+    /// The messages accepted under a request, of every chat, whose fate is still open, in the order
+    /// they came.
+    pub fn unsettled(&self) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.state IN ('waiting', 'given') AND row.request IS NOT NULL ORDER BY row.id",
+            [],
+        )
+    }
+
     /// Whether a chat with this conversation of `harness` was deleted. Its session file may still be
     /// there: whoever reads old ones in leaves such a conversation out.
     pub fn was_deleted(&self, harness: &str, conversation: &str) -> Result<bool> {

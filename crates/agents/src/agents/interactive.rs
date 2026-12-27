@@ -499,9 +499,12 @@ pub fn send_text(
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
     let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-    let request = has_mod
-        .then(|| message.give(agent, process_start, text))
-        .flatten();
+    let request = match has_mod {
+        true => message
+            .give(agent, process_start, text)
+            .map_err(|_| rejection("The message could not be noted as given"))?,
+        false => None,
+    };
     let operation = if has_mod {
         Operation::Submit {
             text,
@@ -552,7 +555,7 @@ pub(super) fn type_text(
         "Only a harness with a Mod is typed into through it"
     );
     let client = Client::new(agent, start, directory()?)?;
-    let request = message.give(agent, start, text);
+    let request = message.give(agent, start, text)?;
     let response = client
         .exchange(Operation::Type {
             text,

@@ -202,7 +202,9 @@ fn said(
     } else if let Some(input) = provider.hidden_input(value) {
         said.push(match input {
             HiddenInput::Owner | HiddenInput::Command => LogSaid::Prompt {
-                text: typed(provider, value),
+                text: provider
+                    .command_typed(value)
+                    .unwrap_or_else(|| typed(provider, value)),
                 images: Vec::new(),
                 command: true,
                 given: false,

@@ -510,6 +510,17 @@ impl Plugin for Claude {
         .then_some(HiddenInput::Wake)
     }
 
+    fn command_typed(&self, value: &Value) -> Option<String> {
+        let text = reminder_content(value)?.as_str()?;
+        let tagged = |tag: &str| {
+            let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+            Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+        };
+        let name = tagged("command-name")?;
+        let typed = format!("{name} {}", tagged("command-args").unwrap_or_default());
+        Some(typed.trim().to_owned())
+    }
+
     /// Claude tags what is only context, or puts it in blocks.
     fn goes_on(&self, value: &Value) -> bool {
         root(value)

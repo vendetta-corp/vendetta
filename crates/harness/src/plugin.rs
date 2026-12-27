@@ -614,6 +614,11 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The slash command a record is of, as it was typed; none where the record says it so itself.
+    fn command_typed(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
     /// Input the agent works on by itself, even past its reply: a stop hook's block, another
     /// agent's message, a continuation. Not context for a prompt, nor a
     /// [follow-up](HiddenInput::FollowUp), which always is such input.

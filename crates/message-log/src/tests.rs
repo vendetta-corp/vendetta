@@ -172,7 +172,7 @@ fn states_go_one_way_but_the_session_has_the_last_word() {
 }
 
 #[test]
-fn only_a_waiting_message_is_edited_or_given() {
+fn a_message_is_edited_while_it_waits_and_given_until_its_fate() {
     let (_folder, mut log) = log();
     let of = Chat {
         conversation: Some("session".into()),
@@ -193,12 +193,19 @@ fn only_a_waiting_message_is_edited_or_given() {
     );
     let settled = |done| matches!(done, Err(Error::Settled(State::Given)));
     assert!(settled(log.edit("a", key, "too late")));
-    assert!(settled(log.give("a", key, None)));
-    assert_eq!(
-        log.sent("r1").unwrap(),
-        Some(log.page("a", None, 0).unwrap().waiting.remove(0))
-    );
-    assert!(log.sent("r2").unwrap().is_none());
+    // Given again, another way.
+    log.give("a", key, None).unwrap();
+    let sent = log.sent("r1").unwrap().unwrap();
+    assert_eq!(sent, log.page("a", None, 0).unwrap().waiting.remove(0));
+    let later = log.accept("a", &message("r2")).unwrap();
+    assert_eq!(log.unsettled().unwrap(), [sent, later]);
+    log.settle("a", key, State::Refused, None).unwrap();
+    assert_eq!(log.unsettled().unwrap().len(), 1);
+    assert!(matches!(
+        log.give("a", key, None),
+        Err(Error::Settled(State::Refused))
+    ));
+    assert!(log.sent("r3").unwrap().is_none());
     let found = log.chat_of(&of.harness, "session");
     assert_eq!(found.unwrap(), Some(of));
 }
