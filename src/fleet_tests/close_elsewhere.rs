@@ -1,12 +1,10 @@
 //! A project file's agent placed on another worker is stopped, named and deleted
 //! alike from each computer: A runs the file, B its agent, and C neither. A stop
-//! lasts until someone starts the agent again, and while A cannot be told of it
-//! nothing is stopped.
+//! lasts until someone starts the agent again, though A was off when it was made.
 
 use super::reopen_elsewhere::{gone, live, writer};
 use super::*;
-use vendetta_agents::agents::{bindings, stopping};
-use vendetta_protocol::rpc::agents::EndedBy;
+use vendetta_agents::agents::bindings;
 
 const FILE: &str = "[agents.writer]\nprovider = \"fixture\"\non = { place = \"b\" }\n";
 
@@ -104,32 +102,35 @@ fn a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed() {
         writer(&a, folder, "running");
     }
 
-    // One B's worker stopped without telling A, as on a host another made.
-    let stopped = live(&b, own).unwrap();
-    b.0.run(|| {
-        stopping::set_ended(
-            stopped["process_key"].as_str().unwrap(),
-            Some(EndedBy::Stopped),
-        );
-    });
-    b.0.agent_at(stopped["pid"].as_u64().unwrap() as u32).kill();
-    writer(&a, folder, "paused");
-    a.owner("start_declared", json!({"folder": folder, "id": "writer"}));
-    writer(&a, folder, "running");
-
-    // A off, it can't be told: B and C say so, and stop nothing.
-    let before = wait(|| "it runs on B".into(), running);
-    drop(a);
-    for ((worker, key), caller) in [(&b, own), (&c, &known[..])].into_iter().zip(&callers[1..]) {
+    // A off, it is stopped the same. B keeps that on disk until A asks.
+    let (mut a, mut b) = (a, b);
+    for from_b in [true, false] {
+        a.0.stop_now().unwrap();
+        let (worker, key, caller) = if from_b {
+            (&b, own, &callers[1])
+        } else {
+            (&c, &known[..], &callers[2])
+        };
         let closed = worker
             .0
             .as_agent(caller, "close_agent", json!({"id": key}))
-            .unwrap_err();
-        let said = format!("{closed:#}");
-        assert!(
-            said.contains("declared: a runs") && said.contains("nothing was stopped"),
-            "{said}"
-        );
-        assert_eq!(running(), Some(before.clone()));
+            .unwrap();
+        assert_eq!(closed["terminated"], true, "{closed}");
+        gone(&[(&b, own), (&c, &known[..])]);
+        b = b.restart();
+        a = a.restart();
+        writer(&a, folder, "paused");
+        assert_eq!(live(&b, own), None);
+        a.owner("start_declared", json!({"folder": folder, "id": "writer"}));
+        writer(&a, folder, "running");
     }
+
+    // Started since, one that ends by itself is resumed.
+    let process = |agent: &Value| agent["process_key"].clone();
+    let before = wait(|| "it runs on B".into(), || live(&b, own));
+    b.0.agent_at(before["pid"].as_u64().unwrap() as u32).kill();
+    wait(
+        || "it runs again".into(),
+        || live(&b, own).filter(|agent| process(agent) != process(&before)),
+    );
 }

@@ -248,9 +248,13 @@ pub(super) fn record_seen(
     };
     found.starting = None;
     if let Some(process) = process {
-        // Someone started it again, there or here: that ends its pause.
+        // Someone started it again, there or here: that ends its pause, unless
+        // it is a run being stopped that was not seen before.
         let known = found.process_key.as_deref();
-        if known.is_some_and(|known| bindings::later_run(process, known)) {
+        if known.is_some_and(|known| bindings::later_run(process, known))
+            && vendetta_agents::agents::stopping::ended(process)
+                != Some(vendetta_protocol::rpc::agents::EndedBy::Stopped)
+        {
             found.paused = false;
         }
         found.process_key = Some(process.to_owned());

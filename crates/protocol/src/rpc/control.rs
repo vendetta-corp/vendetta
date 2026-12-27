@@ -28,7 +28,6 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ResourcesSnapshot>(),
         typed::<WorkerMemory>(),
         typed::<SetDeclared>(),
-        typed::<PauseDeclared>(),
         typed::<TeamUpdate>(),
     ]
 }
@@ -101,33 +100,6 @@ pub struct SetDeclared {
 }
 
 request!(SetDeclared = "set_declared" => Done);
-
-/// The worker that runs a declared agent has the one that runs its file pause
-/// it before it is stopped, or take that back. Only over the coordinator's link.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PauseDeclared {
-    /// Its conversation and process keys.
-    pub keys: Vec<String>,
-    pub paused: bool,
-}
-
-request!(PauseDeclared = "pause_declared" => DeclaredPaused);
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct DeclaredPaused {
-    /// False when no file run there declares it, or it was so already.
-    pub changed: bool,
-}
-
-impl PauseDeclared {
-    /// The conversation and process it names, each as `named` has it.
-    pub fn named(&self, named: impl Fn(&str) -> Option<String>) -> anyhow::Result<[String; 2]> {
-        let keys: Vec<String> = self.keys.iter().filter_map(|key| named(key)).collect();
-        keys.try_into()
-            .map_err(|_| anyhow::anyhow!("pause_declared takes a conversation and a process key"))
-    }
-}
 
 // Agents.
 

@@ -988,12 +988,10 @@ A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`, a
 manager's `delete_agent`. Any agent may close, quit (`/exit`), resume, and restart one, as
 any other agent: `close_agent` pauses it, `resume_agent` starts it as `start_declared`
 does, and after a quit its project file resumes it. All of it is the same from every
-worker and inside a sandbox, wherever the file placed the agent. Its worker has the one
-that runs the file pause it before the stop (`pause_declared {keys, paused}`: its
-conversation and process key, only over the coordinator's link; `{changed}`), and a
-sandbox's asks its host so. While that one does not answer, `close_agent` fails with
-`declared: …` and stops nothing. A [host](#hosts) another worker made asks nobody: the
-worker that runs the file finds the stop there and pauses the agent itself.
+worker and inside a sandbox, wherever the file placed the agent. A `list_history` entry
+whose last run was closed has `closed: true`, which its worker keeps on disk. The worker
+that runs the file reads it before it resumes one placed elsewhere, and pauses that one;
+while the entry can't be read, it waits.
 
 ## Workflows
 

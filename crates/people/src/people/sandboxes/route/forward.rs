@@ -224,18 +224,15 @@ fn declared_guard(
             },
         )?)),
         "close_agent" => {
-            // A live agent's process, then its conversation, once listed.
-            let named = [refs.get(1).copied().unwrap_or_default(), refs[0]];
-            let paused = vendetta_agents::agents::bindings::set_paused(&named, true)?;
+            let paused = vendetta_agents::agents::bindings::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
             // got the SIGTERM, and may be force stopped: it stays paused.
-            if paused
-                && !result
-                    .as_ref()
-                    .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
+            if !result
+                .as_ref()
+                .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
             {
-                let _ = vendetta_agents::agents::bindings::set_paused(&named, false);
+                let _ = vendetta_agents::agents::bindings::unpause(&paused, &keys);
             }
             result.map(Some)
         }

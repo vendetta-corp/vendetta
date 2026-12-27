@@ -316,7 +316,7 @@ impl Server {
         vendetta_projects::projects::registry::install(server.publisher());
         vendetta_agents::agents::bindings::install(
             vendetta_projects::projects::registry::name,
-            crate::worker::declared::ELSEWHERE,
+            vendetta_projects::projects::registry::bindings_elsewhere,
         );
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
         #[cfg(test)]

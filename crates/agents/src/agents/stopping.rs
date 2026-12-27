@@ -2,7 +2,15 @@
 //! show it as `stopping_ms`; `kill_agent` takes only a process that has one,
 //! so a Force stop never reaches another run. What a stopped agent's
 //! conversation leaves running is ended here too.
+//!
+//! `closed-agents.json` keeps which runs someone closed, for the worker whose
+//! project file declares the agent: it may be off then, and asks before it
+//! starts one again. A conversation is closed while its last run is one of
+//! these, so any later start ends that.
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Mutex;
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::EndedBy;
@@ -68,6 +76,69 @@ pub fn ended(key: &str) -> Option<EndedBy> {
         .iter()
         .find(|(other, _)| other == key)
         .map(|(_, by)| *by)
+}
+
+const CLOSED: &str = "closed-agents.json";
+const CLOSED_LOCK: &str = "closed-agents.lock";
+/// The most closed runs kept; past it the oldest that no file declares goes first.
+const MOST_CLOSED: usize = 1024;
+
+/// A run someone closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Closed {
+    conversation: String,
+    process: String,
+}
+
+/// Notes that someone closes run `process` of `conversation`, or with
+/// `closed` false that it runs on after all. A record that can't be written
+/// never keeps an agent from being stopped.
+pub fn set_closed(conversation: &str, process: &str, closed: bool) {
+    let dir = vendetta_protocol_rt::state_directory();
+    let declared = |run: &Closed| super::bindings::is_declared(&run.conversation, &run.process);
+    if let Err(error) = note_closed(&dir, conversation, process, closed, declared) {
+        eprintln!("Closed agents: not recorded: {error:#}");
+    }
+}
+
+fn note_closed(
+    dir: &Path,
+    conversation: &str,
+    process: &str,
+    closed: bool,
+    declared: impl Fn(&Closed) -> bool,
+) -> Result<()> {
+    vendetta_protocol_rt::private_state_directory(dir)?;
+    let lock = vendetta_protocol_rt::open_state_file(dir, CLOSED_LOCK, true)?;
+    lock.lock()?;
+    let mut runs: Vec<Closed> = super::bindings::load(dir, CLOSED)?;
+    runs.retain(|run| run.process != process && run.conversation != conversation);
+    if closed {
+        if runs.len() >= MOST_CLOSED {
+            runs.remove(runs.iter().position(|run| !declared(run)).unwrap_or(0));
+        }
+        runs.push(Closed {
+            conversation: conversation.to_owned(),
+            process: process.to_owned(),
+        });
+    }
+    super::bindings::save(dir, CLOSED, &runs)
+}
+
+/// Marks each of a history's `entries` whose last run someone closed.
+pub fn mark_closed(entries: &mut [serde_json::Value]) {
+    let runs: Vec<Closed> =
+        super::bindings::load(&vendetta_protocol_rt::state_directory(), CLOSED).unwrap_or_default();
+    let runs: std::collections::HashSet<&str> =
+        runs.iter().map(|run| run.process.as_str()).collect();
+    for entry in entries {
+        if entry["process_key"]
+            .as_str()
+            .is_some_and(|key| runs.contains(key))
+        {
+            entry["closed"] = serde_json::json!(true);
+        }
+    }
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
@@ -216,6 +287,37 @@ mod tests {
         }
         assert_eq!(ended("stopped"), None, "the oldest goes first");
         assert_eq!(ended("0"), Some(EndedBy::Stopped));
+    }
+
+    #[test]
+    fn a_closed_run_is_kept_until_another_and_a_declared_one_past_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = |conversation: &str, process: &str, closed: bool| {
+            let declared = |run: &Closed| run.conversation == "declared";
+            note_closed(dir.path(), conversation, process, closed, declared).unwrap();
+        };
+        let kept = || -> Vec<String> {
+            let runs: Vec<Closed> = super::super::bindings::load(dir.path(), CLOSED).unwrap();
+            runs.into_iter().map(|run| run.process).collect()
+        };
+        note("declared", "first", true);
+        note("declared", "second", true);
+        note("other", "runs on", true);
+        note("other", "runs on", false);
+        assert_eq!(kept(), ["second"]);
+        let more: Vec<Closed> = (0..MOST_CLOSED - 1)
+            .map(|number| Closed {
+                conversation: format!("c{number}"),
+                process: format!("p{number}"),
+            })
+            .collect();
+        let mut runs: Vec<Closed> = super::super::bindings::load(dir.path(), CLOSED).unwrap();
+        runs.extend(more);
+        super::super::bindings::save(dir.path(), CLOSED, &runs).unwrap();
+        note("last", "last", true);
+        let kept = kept();
+        assert_eq!((kept.len(), kept[0].as_str()), (MOST_CLOSED, "second"));
+        assert!(!kept.contains(&"p0".to_owned()) && kept.contains(&"last".to_owned()));
     }
 
     #[test]

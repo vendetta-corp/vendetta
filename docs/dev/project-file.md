@@ -36,8 +36,8 @@ A watched worker thread, active while any trusted file declares something.
 
 ### Pause and refusals
 
-- `close_agent` and the chooser's confirmed close set `paused` on the file's worker (`bindings::set_paused`) before the signal (cleared if refused); unreachable, nothing stops. A later run ends the pause. The owner's deletion sets `paused` and drops `session_id` and both keys.
-- Refused for a declared agent: `close_idle_agent`, a manager's `delete_agent`, and `rename_agent`. Other workers know it by the shared bindings.
+- `close_agent` and the chooser's confirmed close set `paused` before the signal (cleared if refused). One placed elsewhere is paused when `launch` finds it `closed` in the history there (`stopping::set_closed`). A later run ends the pause. The owner's deletion sets `paused` and drops `session_id` and both keys.
+- Refused for one, on every worker (shared bindings): `close_idle_agent`, a manager's `delete_agent`, and `rename_agent`.
 - Any agent, on any worker, may close, quit (`/exit`, a picture's caption too), resume, and restart one. `resume_agent` clears pause or failure and holds the fence for that resume.
 
 ## File schedules

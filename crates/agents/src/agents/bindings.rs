@@ -292,47 +292,28 @@ pub(crate) fn sandbox_declares(keys: &[&str]) -> bool {
         })
 }
 
-/// What this worker knows and asks of the workers beside it that run project
-/// files: set once it serves ([`install`]).
-#[derive(Clone, Copy)]
-pub struct Elsewhere {
-    /// The bindings of the files other workers run, their keys wrapped, each
-    /// with the name of the worker that runs its file, when that is known.
-    pub bindings: fn() -> Vec<(Option<String>, Declared)>,
-    /// Has the worker named, or inside a sandbox its host, [`set_paused`] the
-    /// agent of these keys. Refused when that cannot be reached.
-    pub pause: fn(Option<&str>, &[&str; 2], bool) -> Result<bool>,
-}
-
 vendetta_instance::instance_local! {
-    static ELSEWHERE: std::sync::OnceLock<Elsewhere> = std::sync::OnceLock::new();
+    static ELSEWHERE: std::sync::OnceLock<fn() -> Vec<Declared>> = std::sync::OnceLock::new();
 }
 
-/// The managed agents of files other workers run.
-fn elsewhere() -> Vec<(Option<String>, Declared)> {
-    let mut bound = ELSEWHERE
-        .get()
-        .map_or_else(Vec::new, |elsewhere| (elsewhere.bindings)());
-    bound.retain(|(_, agent)| agent.active());
-    bound
+/// The managed agents of the project files other workers run, their keys
+/// wrapped.
+fn elsewhere() -> Vec<Declared> {
+    let mut agents = ELSEWHERE.get().map_or_else(Vec::new, |bindings| bindings());
+    agents.retain(Declared::active);
+    agents
 }
 
-/// `key` as the other workers name it.
-fn wrapped(key: &str) -> Option<String> {
-    if vendetta_protocol::worker_identity(key).is_some() {
-        return Some(key.to_owned());
-    }
-    vendetta_protocol::worker_key(&vendetta_base::enrollment::worker_id()?, key)
-}
-
-/// The worker that runs the file declaring an agent of `keys`, when another
-/// one does: `Some(None)` while its name is not known.
-fn declared_by(keys: &[&str; 2]) -> Option<Option<String>> {
-    let keys: Vec<String> = keys.iter().filter_map(|key| wrapped(key)).collect();
-    elsewhere()
-        .into_iter()
-        .find(|(_, agent)| keys.iter().any(|key| agent.names(key)))
-        .map(|(worker, _)| worker)
+fn declared_elsewhere(keys: &[&str; 2]) -> bool {
+    let agents = elsewhere();
+    let Some(me) = vendetta_base::enrollment::worker_id().filter(|_| !agents.is_empty()) else {
+        return false;
+    };
+    keys.iter().any(|key| {
+        let wrapped = vendetta_protocol::worker_key(&me, key);
+        let key = wrapped.as_deref().unwrap_or(key);
+        agents.iter().any(|agent| agent.names(key))
+    })
 }
 
 /// Each sandbox's own keys of its agents that a project file declares,
@@ -340,7 +321,7 @@ fn declared_by(keys: &[&str; 2]) -> Option<Option<String>> {
 pub fn declared_in_sandboxes() -> BTreeMap<String, BTreeSet<String>> {
     let mut agents = current().map_or_else(|_| Vec::new(), |store| store.agents.clone());
     agents.retain(Declared::active);
-    agents.extend(elsewhere().into_iter().map(|(_, agent)| agent));
+    agents.extend(elsewhere());
     let me = vendetta_base::enrollment::worker_id();
     let mut declared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for key in agents.iter().flat_map(Declared::keys) {
@@ -360,16 +341,15 @@ pub fn declared_in_sandboxes() -> BTreeMap<String, BTreeSet<String>> {
 /// Whether either key of an agent is a managed declared agent's, whichever
 /// worker runs its file.
 pub fn is_declared(conversation: &str, process: &str) -> bool {
-    declared_here(conversation, process) || declared_by(&[conversation, process]).is_some()
+    declared_here(conversation, process) || declared_elsewhere(&[conversation, process])
 }
 
 /// Whether either key of an agent is a managed one of this worker's own files:
 /// inside a sandbox, one its host declares.
 pub fn declared_here(conversation: &str, process: &str) -> bool {
-    sandbox_declares(&[conversation, process]) || bound(conversation, process)
-}
-
-fn bound(conversation: &str, process: &str) -> bool {
+    if sandbox_declares(&[conversation, process]) {
+        return true;
+    }
     let Ok(store) = current() else {
         return false;
     };
@@ -381,36 +361,22 @@ fn bound(conversation: &str, process: &str) -> bool {
     })
 }
 
-/// Someone stopped the agents of these conversation and process keys: they are
-/// not started again until someone starts them. Returns the bindings this
-/// paused, which `unpause` takes back.
-pub fn pause(agents: &[[&str; 2]]) -> Result<Vec<(String, String)>> {
-    update(|store| Ok(pause_in(store, agents)))
-}
-
-pub(crate) fn pause_in(store: &mut Store, agents: &[[&str; 2]]) -> Vec<(String, String)> {
-    let mut paused = Vec::new();
-    for agent in &mut store.agents {
-        let Some([_, process]) = agents.iter().find(|keys| {
-            agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-        }) else {
-            continue;
-        };
-        // The run it is paused in: only a later one ends the pause.
-        if run_of(process).is_some()
-            && agent
-                .process_key
-                .as_deref()
-                .is_none_or(|known| later_run(process, known))
-        {
-            agent.process_key = Some((*process).to_owned());
+/// Someone stopped it: it is not started again until someone starts it.
+/// Returns the bindings this paused, which `unpause` takes back.
+pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
+    update(|store| {
+        let mut paused = Vec::new();
+        for agent in &mut store.agents {
+            if agent.active()
+                && !agent.paused
+                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+            {
+                agent.paused = true;
+                paused.push((agent.folder.clone(), agent.id.clone()));
+            }
         }
-        if !agent.paused {
-            agent.paused = true;
-            paused.push((agent.folder.clone(), agent.id.clone()));
-        }
-    }
-    paused
+        Ok(paused)
+    })
 }
 
 /// The boot and start of the process a key names, a sandbox's or another
@@ -432,40 +398,21 @@ pub fn later_run(key: &str, known: &str) -> bool {
     }
 }
 
-/// Pauses the agent of `keys`, its conversation and process, or takes that
-/// back, where its project file runs: here, or on the worker that does, which
-/// must answer. Whether this changed it.
-pub fn set_paused(keys: &[&str; 2], paused: bool) -> Result<bool> {
-    if bound(keys[0], keys[1]) {
-        return set_paused_here(keys, paused);
-    }
-    let worker = declared_by(keys);
-    if worker.is_none() && !sandbox_declares(keys) {
-        return Ok(false);
-    }
-    match ELSEWHERE.get() {
-        Some(elsewhere) => (elsewhere.pause)(worker.flatten().as_deref(), keys, paused),
-        None => Ok(false),
-    }
-}
-
-/// [`set_paused`] for an agent of a file this worker runs.
-pub fn set_paused_here(keys: &[&str; 2], paused: bool) -> Result<bool> {
-    if paused {
-        return Ok(!pause(&[*keys])?.is_empty());
-    }
+/// The worker it ran on says someone stopped its last run, `process`: paused,
+/// as a stop here pauses one. Only while the start's claim holds.
+pub fn closed_there(folder: &str, id: &str, claimed: i64, process: &str) -> Result<()> {
     update(|store| {
-        let mut changed = false;
-        for agent in &mut store.agents {
-            if agent.active()
-                && agent.paused
-                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-            {
-                agent.paused = false;
-                changed = true;
-            }
+        if let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.folder == folder
+                && agent.id == id
+                && !agent.superseded
+                && agent.starting == Some(claimed)
+        }) {
+            agent.starting = None;
+            agent.paused = true;
+            agent.process_key = Some(process.to_owned());
         }
-        Ok(changed)
+        Ok(())
     })
 }
 
@@ -746,8 +693,9 @@ vendetta_instance::instance_local! {
 }
 
 /// How this worker is named among a coordinator's, which each mark says, as
-/// it runs the file, and what it asks of the others; set once it serves.
-pub fn install(worker: fn() -> Option<String>, elsewhere: Elsewhere) {
+/// it runs the file, and the bindings of the files other workers run; set
+/// once it serves.
+pub fn install(worker: fn() -> Option<String>, elsewhere: fn() -> Vec<Declared>) {
     let _ = WORKER.set(worker);
     let _ = ELSEWHERE.set(elsewhere);
 }
@@ -850,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_keeps_the_run_it_was_made_in_and_only_a_later_one_is_a_start() {
+    fn only_a_run_that_began_later_is_a_start() {
         let run = |boot: &str, start: u64| {
             let own = vendetta_protocol::process_key(boot, "claude", 7, &start.to_string());
             vendetta_protocol::sandbox_key("shop", &own).unwrap()
@@ -860,34 +808,5 @@ mod tests {
         for known in [run("b", 10), run("b", 30), "conversation".into()] {
             assert!(!later_run(&run("b", 10), &known), "{known}");
         }
-
-        let mut store = Store {
-            agents: vec![Declared {
-                folder: "/p".into(),
-                id: "writer".into(),
-                provider: "claude".into(),
-                cwd: "/p".into(),
-                process_key: Some(run("b", 10)),
-                conversation_key: Some("conversation".into()),
-                session_id: None,
-                paused: false,
-                idle_stopped: false,
-                failed: None,
-                superseded: false,
-                untrusted: false,
-                starting: None,
-                place: None,
-                spec: Spec::default(),
-            }],
-        };
-        // It was restarted since this worker last saw it.
-        let now = run("b", 20);
-        assert_eq!(
-            pause_in(&mut store, &[["conversation", &now]]),
-            [("/p".to_owned(), "writer".to_owned())]
-        );
-        assert_eq!(store.agents[0].process_key.as_deref(), Some(&*now));
-        assert!(store.agents[0].paused);
-        assert!(pause_in(&mut store, &[["", &now]]).is_empty(), "paused");
     }
 }

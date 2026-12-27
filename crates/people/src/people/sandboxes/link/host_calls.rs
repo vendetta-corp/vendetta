@@ -242,11 +242,6 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         if secrets::is_secret(&payload) {
             return secrets::serve(&link.sandbox.name, &payload, &served.ended);
         }
-        if let Some(answer) =
-            crate::people::sandboxes::project_file::serve_pause(&link.sandbox.name, &payload)
-        {
-            return answer.map(|answer| Handing::plain(Ok(answer)));
-        }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
             return answer.map(|answer| Handing::plain(Ok(answer)));
         }

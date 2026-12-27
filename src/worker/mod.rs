@@ -11,7 +11,6 @@ pub(crate) mod config_reload;
 pub(crate) mod config_show;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
-pub(crate) mod declared;
 pub(crate) mod fleet;
 pub(crate) mod fleet_agents;
 pub(crate) mod heap;

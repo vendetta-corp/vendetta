@@ -345,7 +345,7 @@ fn giver(args: &Value) -> Option<&str> {
 
 /// `method` on `worker`, named by its id or name: about what that worker itself
 /// has, or gave an id.
-pub(super) fn on_worker(worker: &str, method: &str, params: Value) -> FleetCall {
+fn on_worker(worker: &str, method: &str, params: Value) -> FleetCall {
     FleetCall {
         method: method.to_owned(),
         params,

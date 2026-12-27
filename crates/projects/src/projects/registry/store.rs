@@ -164,7 +164,7 @@ fn master(saved: &Saved) -> Option<String> {
 
 /// The workers that may run `record`'s declared agents, by name: those with a
 /// present checkout of it, none on a host another worker made.
-pub(super) fn runners<'a>(saved: &'a Saved, record: &'a ProjectRecord) -> Vec<&'a str> {
+fn runners<'a>(saved: &'a Saved, record: &'a ProjectRecord) -> Vec<&'a str> {
     let mut workers: Vec<&str> = record
         .checkouts
         .iter()
@@ -184,39 +184,36 @@ pub(super) fn runners<'a>(saved: &'a Saved, record: &'a ProjectRecord) -> Vec<&'
 }
 
 /// Of `workers`, the one that runs a project's declared agents.
-pub(super) fn runner<'a>(workers: &[&'a str], master: Option<&str>) -> Option<&'a str> {
+fn runner<'a>(workers: &[&'a str], master: Option<&str>) -> Option<&'a str> {
     let masters = workers.iter().find(|worker| Some(**worker) == master);
     masters.or(workers.first()).copied()
 }
 
-/// The bindings of every project whose declared agents another worker runs, as
-/// last synced, each with that worker's name when it is known.
-pub fn bindings_elsewhere() -> Vec<(Option<String>, vendetta_agents::agents::bindings::Declared)> {
+/// The bindings of the project files other workers run, as last synced.
+pub fn bindings_elsewhere() -> Vec<vendetta_agents::agents::bindings::Declared> {
     if !coordinated() {
         return Vec::new();
     }
-    let Ok(saved) = read(&vendetta_protocol_rt::state_directory()) else {
-        return Vec::new();
-    };
-    let master = master(&saved);
-    let mut bound = Vec::new();
-    for (id, agents) in &saved.bindings {
-        if runs_declared_in(&saved, id, master.as_deref()) {
-            continue;
-        }
-        let record = saved.projects.iter().find(|record| record.id == *id);
-        let by = record
-            .and_then(|record| runner(&runners(&saved, record), master.as_deref()))
-            .filter(|worker| *worker != saved.me)
-            .map(str::to_owned);
-        let agents = agents.as_array().into_iter().flatten();
-        bound.extend(
-            agents
-                .filter_map(|agent| serde_json::from_value(agent.clone()).ok())
-                .map(|agent| (by.clone(), agent)),
-        );
-    }
-    bound
+    read(&vendetta_protocol_rt::state_directory()).map_or_else(
+        |_| Vec::new(),
+        |saved| bound_elsewhere(&saved, master(&saved).as_deref()),
+    )
+}
+
+/// The coordinator keeps the bindings of a project no worker has a checkout
+/// of any more: nobody runs its file, so they bind nothing.
+pub(super) fn bound_elsewhere(
+    saved: &Saved,
+    master: Option<&str>,
+) -> Vec<vendetta_agents::agents::bindings::Declared> {
+    (saved.projects.iter())
+        .filter(|record| {
+            runner(&runners(saved, record), master).is_some_and(|worker| worker != saved.me)
+        })
+        .filter_map(|record| saved.bindings.get(&record.id)?.as_array())
+        .flatten()
+        .filter_map(|agent| serde_json::from_value(agent.clone()).ok())
+        .collect()
 }
 
 /// Of the workers with a present checkout of `id` (this one by `saved.me`),

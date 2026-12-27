@@ -94,8 +94,8 @@ impl Reconciler {
                 run.ended.is_none() || agent["process_key"].as_str() != run.ended.as_deref()
             });
             if let Some(agent) = found {
-                self.asked.remove(&key);
                 run.exited = None;
+                run.waits = 0;
                 run.next = None;
                 run.missing_since = None;
                 if run.started.is_none() {
@@ -199,7 +199,6 @@ impl Reconciler {
                 start = Some((declared.clone(), spec, project));
             }
         }
-        let start = start.filter(|(declared, ..)| !self.stopped_there(declared));
         if let Some((declared, spec, project)) = start
             && vendetta_base::config::load_current().is_ok()
         {
@@ -213,30 +212,6 @@ impl Reconciler {
         self.idle_stops(idle, &live, heartbeat)?;
         self.teams_and_names(heartbeat)?;
         Ok(())
-    }
-
-    /// Whether someone stopped this agent where it runs, away from here, as
-    /// the worker there says: it is paused then, as a close pauses it. That
-    /// worker may be one that cannot tell this one, on a host another made.
-    fn stopped_there(&mut self, declared: &Declared) -> bool {
-        let key = (declared.folder.clone(), declared.id.clone());
-        let Some(process) = declared.process_key.as_deref() else {
-            return false;
-        };
-        if self.asked.contains(&key) || self.away(declared).is_none() {
-            return false;
-        }
-        let gone = self
-            .routed()
-            .and_then(|control| control.call("process_gone", json!({"process_key": process})));
-        if !gone.is_ok_and(|gone| gone["ended"] == "stopped") {
-            return false;
-        }
-        let conversation = declared.conversation_key().unwrap_or_default();
-        if let Err(error) = bindings::pause(&[[conversation, process]]) {
-            eprintln!("Project files: {}: not paused: {error:#}", key.1);
-        }
-        true
     }
 
     /// Stops declared agents their file lets stop once idle for their

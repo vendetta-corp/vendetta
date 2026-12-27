@@ -201,7 +201,7 @@ impl Control {
         // reconciler starts none beside the resume.
         let declared = vendetta_agents::agents::bindings::declared_here(keys[0], keys[1]);
         let paused = if declared {
-            vendetta_agents::agents::bindings::pause(&[keys])?
+            vendetta_agents::agents::bindings::pause(&keys)?
         } else {
             Vec::new()
         };

@@ -250,30 +250,37 @@ impl Carry for Deletion {
         let requests = crate::agents::lifecycle::prepare(&directory, &self.entries)?;
         // A declared agent the owner closes is paused before its pane goes,
         // so its exit is never taken for one to resume.
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .flat_map(|(entry, _)| {
+                [
+                    crate::agents::lifecycle::conversation(entry),
+                    crate::agents::lifecycle::process(entry),
+                ]
+            })
+            .collect();
         // Unreadable declared agents never block the owner's deletion: then
         // nothing restarts one either.
-        let keys_of = |entry: &crate::agents::history::Entry| {
-            [
-                crate::agents::lifecycle::conversation(entry),
-                crate::agents::lifecycle::process(entry),
-            ]
-        };
-        let keys: Vec<[String; 2]> = (self.entries.iter())
-            .map(|(entry, _)| keys_of(entry))
-            .collect();
-        let named: Vec<[&str; 2]> = (keys.iter())
-            .map(|keys| keys.each_ref().map(String::as_str))
-            .collect();
-        let paused = crate::agents::bindings::pause(&named).unwrap_or_else(|error| {
-            eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
-            Vec::new()
-        });
-        // Those a file another worker runs declares, paused there.
-        let mut paused_there: Vec<[String; 2]> = Vec::new();
+        let paused =
+            crate::agents::bindings::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+                .unwrap_or_else(|error| {
+                    eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
+                    Vec::new()
+                });
         // The agents no close has gone out to yet (an exited one never needs
         // one): only theirs is a pause to take back if this fails. One whose
         // close went out stays paused, exited by now or not.
-        let mut unclosed = keys.clone();
+        let mut unclosed: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .map(|(entry, _)| {
+                (
+                    crate::agents::lifecycle::conversation(entry),
+                    crate::agents::lifecycle::process(entry),
+                )
+            })
+            .collect();
         let result = (|| {
             let original = if self.targets.is_empty() {
                 Vec::new()
@@ -282,18 +289,6 @@ impl Carry for Deletion {
             };
             // Revalidate after durable preparation, before the first local mutation.
             self.validate(terminals, chooser)?;
-            for (entry, _) in &self.entries {
-                let keys = keys_of(entry);
-                if !entry.exited
-                    && !entry.elsewhere()
-                    && crate::agents::bindings::set_paused(
-                        &keys.each_ref().map(String::as_str),
-                        true,
-                    )?
-                {
-                    paused_there.push(keys);
-                }
-            }
             let mut remaining = self.clone();
             for (kind, target) in &self.targets {
                 if !remaining
@@ -330,7 +325,12 @@ impl Carry for Deletion {
                 unclosed = remaining
                     .entries
                     .iter()
-                    .map(|(entry, _)| keys_of(entry))
+                    .map(|(entry, _)| {
+                        (
+                            crate::agents::lifecycle::conversation(entry),
+                            crate::agents::lifecycle::process(entry),
+                        )
+                    })
                     .collect();
             }
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -363,11 +363,10 @@ impl Carry for Deletion {
         })();
         if result.is_err() {
             // Only a close that never went out or was refused takes back its pause.
-            for keys in paused_there.iter().filter(|keys| unclosed.contains(keys)) {
-                let keys = keys.each_ref().map(String::as_str);
-                let _ = crate::agents::bindings::set_paused(&keys, false);
-            }
-            let unclosed: Vec<String> = unclosed.into_iter().flatten().collect();
+            let unclosed: Vec<String> = unclosed
+                .into_iter()
+                .flat_map(|(conversation, process)| [conversation, process])
+                .collect();
             let _ = crate::agents::bindings::unpause(&paused, &unclosed);
             for request in &requests {
                 if !crate::agents::lifecycle::recover_prepared(&directory, request).unwrap_or(false)
