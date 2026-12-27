@@ -89,3 +89,32 @@ pub(super) fn half_closed(
 ) -> bool {
     end >= typed && start > inside && text.as_bytes()[start - 1] == text.as_bytes()[start]
 }
+
+/// The text with an end for the picture its last line is still typing, whose address is then
+/// [`GUARD`] alone: `![The page](/tmp/pa`. Only its description shows meanwhile.
+pub(super) fn picture(text: &str) -> Option<String> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let start = text.rfind("![")?;
+    let (before, rest) = (&text[..start], &text[start + 2..]);
+    // After a word it is code, as `vec![1`, and so is what follows a lone backtick.
+    let joined = before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+    if joined || rest.contains('\n') || before.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let label = match rest.split_once("](") {
+        Some((label, address)) => {
+            let whole = address.strip_prefix('<');
+            let whole = whole.map(|address| address.strip_suffix('>').unwrap_or(address));
+            let ends = |c: char| ")>".contains(c) || whole.is_none() && c.is_whitespace();
+            let address = whole.unwrap_or(address);
+            let begun = |scheme: &&str| scheme.starts_with(address) || address.starts_with(*scheme);
+            let shown = ["/", "file:///", "http://", "https://"].iter().any(begun);
+            if !shown || address.starts_with("//") || address.contains(ends) {
+                return None;
+            }
+            label
+        }
+        None => rest.strip_suffix(']').unwrap_or(rest),
+    };
+    (!label.contains(']')).then(|| format!("{before}![{label}]({GUARD})"))
+}
