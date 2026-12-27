@@ -562,6 +562,11 @@ impl Keeper {
             {
                 continue;
             }
+            // Its harness says that it was taken back, not by whom.
+            let to = match log.sent(&open.request)? {
+                Some(row) if open.kept && to == State::Cancelled => inbox::given_back(&row),
+                _ => to,
+            };
             match log.settle(&chat.id, open.row, to, why) {
                 Ok(row) => {
                     if let Some(kept) = inbox::kept_in(row.data.as_deref()) {
