@@ -20,7 +20,7 @@ use vendetta_ui_common::icons::IconSet;
 const LINES: usize = 2;
 
 /// A time in words, as in "as of today 14:00".
-fn moment(ts: i64, now: i64) -> String {
+pub(super) fn moment(ts: i64, now: i64) -> String {
     use chrono::{Datelike, TimeZone};
     let local = |ts| chrono::Local.timestamp_millis_opt(ts).single();
     let (Some(at), Some(today)) = (local(ts), local(now)) else {
@@ -53,7 +53,7 @@ impl ChatView {
     pub(super) fn held(&self) -> &[Message] {
         match (self.model.log.shown, &self.model.open) {
             (true, _) => &self.model.log.messages,
-            (false, Some(topic)) => self.model.chat.list(topic),
+            (false, Some(topic)) => self.model.chat.drawn(topic),
             (false, None) => &[],
         }
     }
@@ -101,7 +101,11 @@ impl ChatView {
         if let Some(key) = self.model.log.key() {
             self.model.chats.remove(&key);
         }
-        if let Some((worker, chat)) = self.model.log.open.take() {
+        let open = self.model.log.open.take();
+        // The open chat may be of the same rows.
+        if let Some((worker, chat)) =
+            open.filter(|open| self.model.log.live.name.as_ref() != Some(open))
+        {
             self.model.log.book.close(&worker, &chat);
         }
         self.model.log.messages.clear();
@@ -287,15 +291,15 @@ impl ChatView {
 
     // MARK: Drawing
 
-    /// The owner sees All chats: what it lacks is asked for.
-    pub(super) fn see_saved(&mut self) {
+    /// The owner sees All chats, or the open chat from the log: what it lacks is asked for.
+    pub(super) fn see_log(&mut self) {
         self.model.log.seen = true;
         self.model.log_ask();
         self.flush();
     }
 
     /// A notice's words, with the key that tries again, in lines of `width`.
-    fn notice(&self, notice: &LogNotice, width: u16) -> Vec<Line<'static>> {
+    pub(super) fn notice(&self, notice: &LogNotice, width: u16) -> Vec<Line<'static>> {
         let mut words = notice.untapped().to_owned();
         if notice.loading {
             words.push('…');
@@ -308,6 +312,15 @@ impl ChatView {
             spans.push(Span::styled(retry, Style::default().fg(MUTED)));
         }
         super::markdown::wrap(&spans, width.into(), Vec::new(), Vec::new())
+    }
+
+    /// A notice in place of a chat's messages: its words, and what helps.
+    pub(super) fn instead(&self, notice: &LogNotice) -> (String, String) {
+        let retry = notice.again.then(|| self.retry_label());
+        let retry = retry.map(|key| format!("{key} tries again."));
+        let words = if notice.loading { "…" } else { "" };
+        let title = format!("{}{words}", notice.untapped());
+        (title, notice.hint.clone().or(retry).unwrap_or_default())
     }
 
     pub(super) fn draw_saved_list(
@@ -400,14 +413,7 @@ impl ChatView {
         let above = says.above.iter();
         let above = above.flat_map(|notice| self.notice(notice, body.width));
         let above = above.collect();
-        let instead = says.instead.map(|notice| {
-            let retry = notice.again.then(|| self.retry_label());
-            let hint = notice.hint.clone();
-            let retry = retry.map(|key| format!("{key} tries again."));
-            let words = if notice.loading { "…" } else { "" };
-            let title = format!("{}{words}", notice.untapped());
-            (title, hint.or(retry).unwrap_or_default())
-        });
+        let instead = says.instead.map(|notice| self.instead(&notice));
         let older = stand.more.then_some(match self.model.log.older {
             true => "Loading earlier messages…",
             false => "PgUp for earlier messages",
@@ -454,13 +460,7 @@ impl ChatView {
         view.images = self.images.blobs();
         let messages = &self.model.log.messages;
         let built = transcript::drawn(messages, &rows, &lines, &view, width, now, false);
-        // What came below moves nothing the owner reads.
-        if let Some((id, below)) = held
-            && let Some((_, lines)) = built.spans.iter().find(|(span, _)| *span == id)
-        {
-            let total = built.lines.len();
-            self.model.ui(key).view.scroll = total.saturating_sub(lines.start + below);
-        }
+        self.keep_line(key, held, &built);
         let wanted = built.wanted.clone();
         self.drawn = Some(Drawn {
             topic: key.to_owned(),
@@ -474,12 +474,27 @@ impl ChatView {
     }
 
     /// While scrolled up: the message at the foot of what shows, and how far below its top.
-    fn held_line(&self, key: &str, scroll: usize) -> Option<(String, usize)> {
+    pub(super) fn held_line(&self, key: &str, scroll: usize) -> Option<(String, usize)> {
         let drawn = self.drawn.as_ref().filter(|drawn| drawn.topic == key)?;
         let foot = drawn.transcript.lines.len().checked_sub(scroll)?;
         let mut spans = drawn.transcript.spans.iter().rev();
         let (id, lines) = spans.find(|(_, lines)| scroll > 0 && lines.start < foot)?;
         Some((id.clone(), foot - lines.start))
+    }
+
+    /// Scrolls to where `held_line` was: what came below moves nothing the owner reads.
+    pub(super) fn keep_line(
+        &mut self,
+        key: &str,
+        held: Option<(String, usize)>,
+        built: &transcript::Transcript,
+    ) {
+        if let Some((id, below)) = held
+            && let Some((_, lines)) = built.spans.iter().find(|(span, _)| *span == id)
+        {
+            let total = built.lines.len();
+            self.model.ui(key).view.scroll = total.saturating_sub(lines.start + below);
+        }
     }
 }
 
@@ -526,4 +541,4 @@ fn row(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

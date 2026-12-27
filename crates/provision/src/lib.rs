@@ -1151,6 +1151,7 @@ mod tests {
             disk: "4G".into(),
             repository: None,
             version: None,
+            commit: None,
             config: String::new(),
             enroll: host::Enroll {
                 url: "http://c".into(),

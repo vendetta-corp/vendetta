@@ -143,7 +143,7 @@ impl ChatView {
     /// What the owner sent to a chat, newest first, for Up to recall.
     pub(super) fn sent(&self, topic: &str) -> Vec<String> {
         let mut sent: Vec<String> = Vec::new();
-        for message in self.model.chat.list(topic).iter().rev() {
+        for message in self.model.chat.drawn(topic).iter().rev() {
             let text = message.text.trim();
             if message.is_own() && !text.is_empty() && sent.last().is_none_or(|last| last != text) {
                 sent.push(text.to_owned());
@@ -243,12 +243,13 @@ impl ChatView {
             self.model.toast = Some(("Select a message first (↑/↓).".into(), false));
             return;
         };
-        let quote = self
-            .model
-            .chat
-            .shown(Some(&topic), &id)
+        let message = self.model.chat.shown(Some(&topic), &id);
+        let quote = message
+            .as_ref()
             .map(|m| m.text.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
+        // Drawn from the message log, it is named by its row.
+        let id = message.and_then(|m| m.row).unwrap_or(id);
         self.composer.reply_to = Some((id, quote));
         self.composer.answering = false;
         self.focus = Focus::Composer;

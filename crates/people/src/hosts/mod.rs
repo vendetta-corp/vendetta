@@ -520,6 +520,7 @@ fn create_vm(
         disk: made.disk.clone(),
         repository: None,
         version: None,
+        commit: None,
         config: guest_config(&made.kind, &made.tags),
         enroll,
         host_loopback,

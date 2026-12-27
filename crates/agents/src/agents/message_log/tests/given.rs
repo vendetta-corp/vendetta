@@ -1254,3 +1254,68 @@ fn a_message_taken_back_waits_unless_its_owner_cancelled_it() {
         assert_eq!(open.len(), 1);
     }
 }
+
+/// Whatever becomes of a saved message, the history and the log do not differ by it.
+#[test]
+fn no_saved_message_is_a_difference_while_it_waits_or_after() {
+    let desk = Desk::new("log-inbox-compared");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    desk.write(&[desk.prompt("typed", "typed", false)]);
+    desk.read(&mut keeper);
+    let same = |keeper: &mut Keeper, when: &str| {
+        keeper.check(&desk.claude, &key()).unwrap();
+        for kind in [findings::Kind::History, findings::Kind::Words] {
+            let found = constant::found(|found| found.of(kind));
+            assert!(found.is_empty(), "{when}: {kind:?}");
+        }
+    };
+    let requests = [
+        "read",
+        "/tmp is full",
+        "/mcp",
+        "edited",
+        "taken back",
+        "waits",
+    ];
+    for request in requests {
+        let command = kept(request.starts_with('/'));
+        inbox::accept(&agent, request, request, &command).unwrap();
+    }
+    same(&mut keeper, "they wait");
+    inbox::edit("edited", "other words").unwrap().unwrap();
+    let message = |request: &str| inbox::find(request).unwrap().unwrap();
+    assert!(
+        message("taken back")
+            .settle(State::Cancelled, None)
+            .unwrap()
+    );
+    let ids = ["read", "/tmp is full", "/mcp", "edited"].map(|request| {
+        let mut send = Sending::kept(message(request), false);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    });
+    keeper.take_given().unwrap();
+    same(&mut keeper, "they are given");
+    tell(
+        &[
+            (&ids[0], "one", 0),
+            (&ids[1], "two", 0),
+            (&ids[3], "three", 0),
+        ],
+        &[],
+    );
+    desk.write(&[
+        desk.prompt("one", "read", true),
+        desk.prompt("two", "\u{2060}/tmp is full", true),
+        desk.prompt("three", "other words", true),
+    ]);
+    desk.read(&mut keeper);
+    message("/mcp").ran().unwrap();
+    for request in ["read", "/tmp is full", "/mcp", "edited"] {
+        assert_eq!(state(request).0, State::Read, "{request}");
+    }
+    assert_eq!(state("waits").0, State::Waiting);
+    assert_eq!(desk.apps().len(), 4);
+    same(&mut keeper, "they were read");
+}
