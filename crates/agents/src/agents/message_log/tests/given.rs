@@ -20,6 +20,7 @@ fn told(_: &Agent, _: &str) -> Option<Told> {
             .map(|id| (id, crate::agents::prompts::Delivery::Dropped))
             .collect(),
         rows,
+        dialog_ends: Vec::new(),
     })
 }
 
@@ -478,6 +479,33 @@ fn a_new_conversation_is_looked_for_and_its_rows_stay_known_until_it_is_read() {
 }
 
 #[test]
+fn a_message_given_for_somebody_else_names_them_and_the_owner_s_nobody() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-given-senders");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    for origin in [
+        Origin::owner(),
+        Origin::of(OriginKind::Schedule, Some("daily".into())),
+    ] {
+        let mut send = Sending::default();
+        send.from(&origin);
+        give_in(&mut send, &mut keeper, &agent, "words");
+    }
+    let page = keeper
+        .log()
+        .page(&keeper.chats[&key()].id, None, 0)
+        .unwrap();
+    let senders: Vec<_> = page
+        .waiting
+        .iter()
+        .map(|row| row.sender.as_deref())
+        .collect();
+    assert_eq!(senders, [None, Some("schedule")]);
+}
+
+#[test]
 fn a_message_given_twice_in_one_send_counts_as_its_last_try() {
     let desk = Desk::new("log-given-last-try");
     let _entered = desk.instance.enter();
@@ -571,6 +599,56 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     assert!(inbox::unsettled().unwrap().is_empty());
 }
 
+#[test]
+fn a_saved_message_names_its_sender_while_it_waits_and_once_it_was_read_after_a_restart() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-inbox-sender");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let by = |origin: Origin| inbox::Kept {
+        origin,
+        ..kept(false)
+    };
+    let tester = Origin::of(OriginKind::Agent, Some("Tester".into()));
+    inbox::accept(&agent, "theirs", "their words", &by(tester)).unwrap();
+    inbox::accept(&agent, "own", "own words", &by(Origin::owner())).unwrap();
+    let named = |keeper: &Keeper| {
+        ["theirs", "own"].map(|request| {
+            let row = keeper.log().sent(request).unwrap().unwrap();
+            let data: Value = serde_json::from_str(row.data.as_deref().unwrap()).unwrap();
+            let name = data["origin"]["name"].as_str().map(str::to_owned);
+            (row.sender, name)
+        })
+    };
+    let expected = [
+        (Some("agent".to_owned()), Some("Tester".to_owned())),
+        (None, None),
+    ];
+    assert_eq!(named(&keeper), expected);
+    drop(keeper);
+    let mut keeper = desk.giving();
+    assert_eq!(named(&keeper), expected);
+    let mut ids = Vec::new();
+    for request in ["theirs", "own"] {
+        let message = inbox::find(request).unwrap().unwrap();
+        let mut send = Sending::kept(message, false);
+        ids.push(send.give(&agent, &start, "").unwrap().unwrap());
+    }
+    // Restarted once more, with both on their way: what the worker remembered of them is gone.
+    drop(keeper);
+    keeper = desk.giving();
+    tell(&[(&ids[0], "row1", 0), (&ids[1], "row2", 0)], &[]);
+    desk.write(&[
+        desk.prompt("row1", "their words", true),
+        desk.prompt("row2", "own words", true),
+    ]);
+    desk.read(&mut keeper);
+    assert_eq!(state("theirs").0, State::Read);
+    assert_eq!(state("own").0, State::Read);
+    assert_eq!(named(&keeper), expected);
+}
+
 /// A worker from before the inbox marks what waits as given when it starts, and gives none of it. One
 /// sent to it again under its request it gives in a row of its own.
 #[test]
@@ -589,7 +667,7 @@ fn what_an_older_worker_only_marked_as_given_still_waits() {
         let own = vendetta_message_log::Message {
             request: vendetta_protocol::given_source(request),
             why: None,
-            content: crate::agents::message_log::part::prompt(1, request.into()),
+            content: crate::agents::message_log::part::prompt(1, request.into(), None),
         };
         let mut log = keeper.log();
         let row = log.accept(&taken[0].chat, &own).unwrap();
