@@ -20,6 +20,8 @@ interface Computer {
   rev: number;
   as_of?: number;
   behind?: boolean;
+  /** Its log can't be read. */
+  failed?: boolean;
   chats: Map<string, J>;
   rows: J[];
   gone: { rev: number; chat: string }[];
@@ -70,9 +72,10 @@ export function handleLog(ws: unknown, frame: J) {
   const answer = (value: J) => out(ws, JSON.stringify({ type: "log_result", request: frame.request, action: frame.action, ok: true, value }));
   const refuse = (message: string) => out(ws, JSON.stringify({ type: "log_result", request: frame.request, action: frame.action, ok: false, message }));
   const args: J = frame.args ?? {};
-  if (frame.action === "computers") return answer({ computers: computers.map((c) => ({ worker: c.worker, name: c.name, at: place(c), ...(c.as_of ? { as_of: c.as_of } : {}) })) });
+  if (frame.action === "computers") return answer({ computers: computers.map((c) => ({ worker: c.worker, name: c.name, ...(c.failed ? { failed: true } : { at: place(c) }), ...(c.as_of ? { as_of: c.as_of } : {}) })) });
   const computer = computers.find((c) => c.worker === args.worker);
   if (!computer) return refuse("No such computer");
+  if (computer.failed) return refuse("The log can't be read");
   switch (frame.action) {
     case "chats":
       return answer({ chats: [...computer.chats.values()].sort((a, b) => b.ts - a.ts).map(wireChat) });
@@ -109,9 +112,9 @@ function tell(worker: string) {
 }
 
 /**
- * `/log/say?chat=&text=` a reply is written; `/log/calls?chat=&n=` rows are tool calls instead, by their places;
+ * `/log/say?chat=&text=&times=&anew=` a reply is written, or so many, with `anew` in a log read anew; `/log/calls?chat=&n=` rows are tool calls instead, by their places;
  * `/log/delete?chat=&anew=` a chat goes, with `anew` in a log read anew, which tells of none; `/log/behind?worker=&on=` a server
- * without the newest; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
+ * without the newest; `/log/fail?worker=&on=` a log that can't be read; `/log/reach?worker=&as_of=` a computer that can (no `as_of`) or can't be reached.
  */
 export function logRoute(url: URL): Response | undefined {
   if (!url.pathname.startsWith("/log/")) return undefined;
@@ -120,7 +123,8 @@ export function logRoute(url: URL): Response | undefined {
   if (!computer) return new Response("no such computer or chat", { status: 404 });
   switch (url.pathname) {
     case "/log/say":
-      row(computer, of, "reply", Date.now(), { text: url.searchParams.get("text") ?? "" });
+      for (let n = Number(url.searchParams.get("times") ?? 1); n > 0; n--) row(computer, of, "reply", Date.now(), { text: url.searchParams.get("text") ?? "" });
+      if (url.searchParams.has("anew")) computer.epoch += "+";
       break;
     case "/log/delete":
       computer.chats.delete(of);
@@ -136,6 +140,9 @@ export function logRoute(url: URL): Response | undefined {
       break;
     case "/log/behind":
       computer.behind = url.searchParams.get("on") === "1";
+      break;
+    case "/log/fail":
+      computer.failed = url.searchParams.get("on") === "1";
       break;
     case "/log/reach":
       computer.as_of = Number(url.searchParams.get("as_of")) || undefined;

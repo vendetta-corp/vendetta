@@ -11,7 +11,7 @@ fn a_blocked_tick_names_its_sources_and_their_first_errors() {
     let said = format!("{:#}", router.tick().unwrap_err());
     // The source, the withheld control error, and its safe category and caller.
     assert!(
-        said.contains("(discovery: Agent control operation failed"),
+        said.contains("(discovery: Vendetta can't list its agents"),
         "{said}"
     );
     assert!(said.contains(" at targets.rs:"), "{said}");

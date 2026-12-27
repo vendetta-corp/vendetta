@@ -251,6 +251,21 @@ pub struct SendMessage {
     /// are always the agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The sender's own id of the message, 1 to 64 letters, digits, `-` or
+    /// `_`, the same with every try of one that was refused: the worker's log
+    /// has it once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+impl SendMessage {
+    /// Whether `request` can be a message's id.
+    pub fn is_request(request: &str) -> bool {
+        (1..=64).contains(&request.len())
+            && request
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    }
 }
 
 request!(SendMessage = "send_message" => Sent);
@@ -559,13 +574,16 @@ pub struct QuestionAnswered {
     pub reason: Option<String>,
 }
 
-/// Allows or denies an agent's approval request.
+/// Allows or denies an agent's approval request, or approves or rejects its plan.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
+    /// Why a plan is rejected, which its agent reads: for nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);

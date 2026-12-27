@@ -376,8 +376,8 @@ struct NavPage: Codable, Equatable {
         (id, label, symbol, plugin, self.page) = (entry.id, entry.label, entry.symbol, entry.plugin, page)
     }
 
-    static func kept() -> [NavPage] {
-        UserDefaults.standard.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([NavPage].self, from: $0) } ?? []
+    static func kept(_ defaults: UserDefaults = .standard) -> [NavPage] {
+        defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([NavPage].self, from: $0) } ?? []
     }
 }
 
@@ -396,7 +396,7 @@ extension AppModel {
         // One gone while its screen is open keeps its name.
         if case .plugin(let id) = tab, let open = page(id) { leftPage = open }
         navPages = pages
-        UserDefaults.standard.set(try? JSONEncoder().encode(pages), forKey: NavPage.storageKey)
+        defaults.set(try? JSONEncoder().encode(pages), forKey: NavPage.storageKey)
     }
 
     /// Whether the server has it to offer.

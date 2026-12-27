@@ -35,7 +35,7 @@ after those is reported by a reloaded Mod while a background subagent's call hol
 reading unknown for seconds at most.
 Claude Mod reload or worker restart changes also run `python3 tests/claude_unknown.py`, which
 checks a session whose Mod lost its state reads idle again by asking Claude, and one that cannot ask
-is restarted in its conversation, never while its prompt holds unsent text or a subagent works;
+is restarted in its conversation, never while its prompt holds unsent text or a subagent works, and from a worktree too;
 one started by hand is left alone, its chat told.
 Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
 [NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
@@ -70,6 +70,8 @@ variable that ends it, and a project's deny rule keeps both the rule and the own
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
 supervised stand-in for the app decline and approve a real Claude's permission dialogs, the main
 loop's and two subagents' open at once.
+Claude Mod plan changes also run `python3 tests/claude_plan.py`: a plan held, rejected with words,
+changed, approved, answered in the terminal, and refused to another agent.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that names its call and refuses Vendetta input, and idle once declined in the terminal, and
@@ -102,4 +104,5 @@ Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which che
 turn is interrupted while its model answers, while its tool runs (the command
 stops, as with Escape), while the first of two calls runs (the second never starts),
 and while a tool runs as the model still streams, and the session takes its next prompt; and after Escape in
-its terminal, an agent's prompt is refused as Claude holds it, and the owner's is entered there, the draft put back.
+its terminal, an agent's prompt is refused as Claude holds it, and the owner's is entered there once nobody
+types, the draft put back.

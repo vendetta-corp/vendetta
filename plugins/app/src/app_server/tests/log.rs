@@ -59,6 +59,7 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
                 row(6, "reply", json!({"about": 1})),
                 row(7, "message", json!({"text": "", "files":
                     [{"hash": "h", "size": 3, "media_type": "image/png"}]})),
+                row(8, "message", json!({"data": {"unshown": true}})),
             ]}),
             "chat_log_changes" => json!({"rows": [row(8, "reply", json!({}))], "at": at(8),
                 "gone": ["x"]}),
@@ -114,7 +115,8 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
             None,
             None,
             words(6),
-            Some(String::new())
+            Some(String::new()),
+            None
         ]
     );
     assert_eq!(
@@ -129,6 +131,7 @@ fn a_device_reads_a_kept_chat_and_hears_of_more_once_for_each_time_it_asks() {
         (&json!("words 3"), &json!(true))
     );
     assert!(!page.to_string().contains("PRIVATE"), "a tool's input");
+    assert!(!page.to_string().contains("words 8"), "an unshown prompt");
     assert_eq!(rows[3]["name"], "compacted");
     assert_eq!(rows[6]["files"][0]["mime"], "image/png");
 

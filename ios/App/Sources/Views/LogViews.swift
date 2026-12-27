@@ -201,6 +201,8 @@ struct LogChatView: View {
         }
         .onChange(of: options) { _, options in if let view { model.log.show(view, options) } }
         .onChange(of: drawn?.rows.rows.isEmpty != false, initial: true) { _, empty in scroll.holdsRows = !empty }
+        // What was read is not here any more.
+        .onChange(of: drawn?.jumped == true) { _, jumped in if jumped { scroll.follow() } }
         // Still at the top once older ones came, as with a short page, it asks for the next.
         .onChange(of: [drawn?.oldest, view?.loadingOlder == true ? 1 : 0]) { was, now in
             guard was[1] == 1, now[1] == 0, view?.olderRefused != true else { return }

@@ -603,6 +603,7 @@ mod tests {
             input: [("command".to_owned(), "ls".to_owned())].into(),
             full: [("command".to_owned(), "ls\n-la".to_owned())].into(),
             whole: true,
+            plan: Some("# Plan\n\n- Go".into()),
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
@@ -611,6 +612,14 @@ mod tests {
         for agent in ["", "two\nlines"] {
             let mut bad = approval();
             bad.agent = Some(agent.into());
+            assert!(bad.validate().is_err());
+        }
+        for plan in [
+            " \n".to_owned(),
+            "x".repeat(vendetta_protocol::relayed::MAX_PLAN_BYTES + 1),
+        ] {
+            let mut bad = approval();
+            bad.plan = Some(plan);
             assert!(bad.validate().is_err());
         }
         let mut bad = approval();

@@ -348,7 +348,7 @@ final class UploadTests: XCTestCase {
             MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(upload) }
         }
         XCTAssertTrue(cancelled)
-        XCTAssertTrue(model.uploadSends.isEmpty)
+        XCTAssertEqual(model.uploadSends.values.map(\.uploads), [[]], "only that it was cancelled")
     }
 
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }
@@ -403,7 +403,7 @@ final class UploadTests: XCTestCase {
         MockSocket.uploads = MockUploads()
         MockSocket.uploads.chunk = 4096
         MockSocket.lost = [["client_id": .string(client), "id": .string(id), "topic": "t-running"]]
-        try XCTUnwrap(MockSocket.live).close()
+        await model.session?.reconnect()
         let accepted = await wait { self.message(model, "lost files")?.delivery == .accepted }
         XCTAssertTrue(accepted)
         let again = try XCTUnwrap(sends(client).last)
@@ -436,7 +436,7 @@ final class UploadTests: XCTestCase {
         MockSocket.holdsDelivery = false
         MockSocket.taken[client] = nil
         MockSocket.lost = [["client_id": .string(client), "id": .string(sent.id), "topic": "t-running"]]
-        try XCTUnwrap(MockSocket.live).close()
+        await model.session?.reconnect()
         let failed = await wait { self.message(model, "gone files")?.delivery == .failed }
         XCTAssertTrue(failed)
         XCTAssertEqual(message(model, "gone files")?.error, "Not sent")

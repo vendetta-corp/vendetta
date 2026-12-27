@@ -36,10 +36,11 @@ fn outlived_stop(agent: &Agent) -> bool {
 }
 
 /// Whether a worker's refusal, nothing typed, passes by itself: the state not
-/// known this moment, the harness's bridge settling, or no reason at all.
+/// known this moment, the harness's bridge settling, someone typing in its
+/// terminal just now, or no reason at all.
 pub(super) fn passing(reason: Option<vendetta_protocol::InputBlockReason>) -> bool {
-    use vendetta_protocol::InputBlockReason::{NativeInspection, UnknownState};
-    matches!(reason, None | Some(NativeInspection | UnknownState))
+    use vendetta_protocol::InputBlockReason::{Busy, NativeInspection, UnknownState};
+    matches!(reason, None | Some(Busy | NativeInspection | UnknownState))
 }
 
 /// Why an agent takes no message now.
@@ -260,9 +261,17 @@ impl Router {
     /// ones to wait behind. One to an agent stopped since holds nothing back:
     /// what comes after the stop is not for that agent.
     pub(super) fn sending_ahead(&mut self, destination: &Destination) -> Result<Option<usize>> {
+        self.sending_first(|send| send.update.destination == *destination)
+    }
+
+    /// The first send under way that is `ahead`, as [`Self::sending_ahead`].
+    pub(super) fn sending_first(
+        &mut self,
+        ahead: impl Fn(&input::InFlightSend) -> bool,
+    ) -> Result<Option<usize>> {
         for index in 0..self.sending.len() {
             let send = &self.sending[index];
-            if send.update.destination != *destination {
+            if !ahead(send) {
                 continue;
             }
             let (key, sequence) = (send.key.clone(), send.update.sequence);
@@ -558,7 +567,12 @@ impl Router {
                 topic.conversation_key == key && !topic.deleted && !topic.superseded
             });
         let destination = self.waiting_destination(key);
-        let bound = index.filter(|index| self.state.topics[*index].destination == destination);
+        let bound = index.filter(|index| {
+            let topic = &self.state.topics[*index];
+            destination
+                .as_ref()
+                .is_some_and(|chat| self.chat_of(topic, chat))
+        });
         let Some(index) = bound else {
             // Its chat was deleted, or is another conversation's now.
             let dropped = self.drop_waiting(key)?;

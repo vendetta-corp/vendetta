@@ -253,12 +253,8 @@ test("asks again by itself for what is new, once a refusal is over", async () =>
   expect(within(main).queryByText(/The newest messages couldn't be read/)).toBeNull();
 });
 
-test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {
-  const { user } = await openApp("#/log/w-desk/c-long", { before: () => mock("/log/calls?chat=c-long&n=70,71") });
-  const main = await chat("Spring migration");
-  await waitFor(() => expect(shown()).toHaveLength(50));
-  expect(shown().slice(0, 2)).toEqual(["1 tool callBash", "Migration step 72"]);
-  // Each row 100 px high, in a view of 500.
+/** The open chat's rows as if each were 100 px high, in a view of 500: its scroller, and where a row ends in the view. */
+function laidOut(main: HTMLElement) {
   const box = main.querySelector<HTMLElement>(".chat__scroll")!;
   const rows = () => all(".log-chat .chat__item");
   Object.defineProperties(box, { scrollHeight: { get: () => rows().length * 100 }, clientHeight: { value: 500 } });
@@ -266,12 +262,56 @@ test("older messages move nothing the reader looks at, also under a line of call
   const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     return { top: 0, bottom: bottom(this) } as DOMRect;
   });
+  return { box, measured, end: (text: string) => bottom(rows()[shown().indexOf(text)]) };
+}
+
+test("a chat read again keeps the reader's place, and one too far behind goes to its newest messages and says so", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long");
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  const { box, measured, end } = laidOut(main);
+  box.scrollTop = 1000;
+  fireEvent.scroll(box);
+  expect(end("Migration step 82")).toBe(200);
+  await mock("/log/say?chat=c-long&text=More&times=80&anew=1");
+  await waitFor(() => expect(shown().at(-1)).toBe("More"));
+  expect(shown().filter((text) => text === "More")).toHaveLength(80);
+  expect(end("Migration step 82")).toBe(200);
+  const moved = /moved to its newest messages/;
+  expect(within(main).queryByText(moved)).toBeNull();
+
+  await mock("/log/say?chat=c-long&text=Much%20more&times=2001&anew=1");
+  await within(main).findByText(moved);
+  expect(shown()).toEqual(Array(50).fill("Much more"));
+  expect(box.scrollTop).toBe(5000);
+  await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
+  await waitFor(() => expect(shown()).toHaveLength(100));
+  expect(within(main).queryByText(moved)).toBeNull();
+  measured.mockRestore();
+});
+
+test("names a computer whose chats can't be read, until they can", async () => {
+  const { user } = await openApp("#/", { before: () => mock("/log/fail?worker=w-desk&on=1") });
+  await openList(user);
+  await screen.findByText(/The chats on desk can't be read right now/);
+  expect(rows()).toHaveLength(1);
+  await mock("/log/fail?worker=w-desk&on=0");
+  await waitFor(() => expect(rows()).toHaveLength(3), { timeout: 5000 });
+  expect(screen.queryByText(/can't be read right now/)).toBeNull();
+});
+
+test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long", { before: () => mock("/log/calls?chat=c-long&n=70,71") });
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  expect(shown().slice(0, 2)).toEqual(["1 tool callBash", "Migration step 72"]);
+  const { box, measured, end } = laidOut(main);
   box.scrollTop = 0;
   fireEvent.scroll(box);
   await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
   await waitFor(() => expect(shown().length).toBeGreaterThan(90));
   expect(shown()).toContain("2 tool callsBash ×2");
-  expect(bottom(rows()[shown().indexOf("Migration step 72")])).toBe(200);
+  expect(end("Migration step 72")).toBe(200);
   // Of thousands of rows it looks at a few.
   measured.mockClear();
   fireEvent.scroll(box);

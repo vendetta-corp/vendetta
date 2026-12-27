@@ -1,7 +1,7 @@
 ---
 title: "Delivery log"
 description: "The worker logs how it handled each message you send from the apps, Telegram, or Discord as one messagingdelivery line of JSON, with ids and the fixed codes below, never what you sent."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -33,6 +33,8 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `received` | — |
+| `waits` | The agents could not be listed: it waits, and goes once they can be. |
+| `taken_back` | A Stop came before it was sent: it is not sent. |
 | `dispatching` | — |
 | `handled` | — |
 | `accepted` | — |
@@ -141,4 +143,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `invalid` | — |
 | `changed` | — |
 | `unknown_agent` | — |
-| `unclassified` | — |
+| `connection_closed` | The router's connection to its worker had ended: each call fails at once until the router connects again. |
+| `no_connection` | The worker took no new connection beside one a call holds up. |
+| `no_time` | The time for it was up before it was asked. |
+| `unanswered` | The worker answered that the place it asked was not reached or did not answer. |
+| `worker_error` | The worker answered with an error that has no code here. |
+| `router` | The router could not use the answer, or refused by itself. |

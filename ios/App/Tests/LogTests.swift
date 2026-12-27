@@ -267,22 +267,73 @@ final class LogTests: XCTestCase {
         await wait("read again") { self.shown(view).last == "Said meanwhile" && view.drawn?.says.above.isEmpty == true }
     }
 
-    /// The screens themselves: the chat at its end, and older messages by themselves at its top, the place held.
-    func testTheChatOpensAtItsEndAndReadsTheEarlierOnesAtItsTop() async throws {
+    func testNamesAComputerWhoseChatsCantBeReadUntilTheyCan() async throws {
+        log.fail(MockLog.desk, true)
         let model = await start()
+        model.log.showList()
+        await wait("named") {
+            model.log.list?.above?.title == "The chats on desk can't be read right now. Newer ones may be missing here."
+        }
+        XCTAssertEqual(model.log.list?.chats.map(\.title), ["Boiler schedule"])
+        log.fail(MockLog.desk, false)
+        await wait("read again") { model.log.list?.above == nil && model.log.list?.chats.count == 3 }
+    }
+
+    /// Someone reading further up stays there while the chat is read again; too far behind, it goes to its newest messages.
+    func testAChatReadAgainKeepsTheReadersPlaceUntilTooMuchIsNew() async throws {
+        let model = await start()
+        let view = model.log.show(long, options)
+        let (window, chat) = try await screen(long, model)
+        defer { (window.isHidden, window.rootViewController) = (true, nil) }
+        chat.setContentOffset(CGPoint(x: 0, y: chat.contentSize.height * 0.6), animated: false)
+        chat.layoutIfNeeded()
+        let row = try XCTUnwrap(view.drawn?.rows.rows.map(\.id).first { self.top(of: $0, chat) ?? -1 > 200 })
+        let place = try XCTUnwrap(top(of: row, chat))
+        log.say("c-long", "More", times: 80, anew: true)
+        await wait("read again") { self.shown(view).count { $0 == "More" } == 80 && chat.numberOfItems(inSection: 0) > 130 }
+        chat.layoutIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(top(of: row, chat)), place, accuracy: 1)
+        XCTAssertEqual(view.drawn?.jumped, false)
+
+        log.say("c-long", "Much more", times: 2001, anew: true)
+        let moved = "So much is new here that the chat moved to its newest messages."
+        await wait("moved") { view.drawn?.says.above.map(\.title) == [moved] && self.atEnd(chat) }
+        XCTAssertEqual(shown(view), Array(repeating: "Much more", count: 50))
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(view.drawn?.says.above.map(\.title), [moved], "it asked for no older ones by itself")
+        XCTAssertTrue(atEnd(chat))
+        chat.setContentOffset(CGPoint(x: 0, y: -chat.adjustedContentInset.top), animated: false)
+        await wait("older ones") { self.shown(view).count > 50 && view.drawn?.says.above.isEmpty == true }
+    }
+
+    /// A chat's own screen, drawn and at its end.
+    private func screen(_ name: LogName, _ model: AppModel) async throws -> (UIWindow, ChatCollectionView) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(
-            rootView: NavigationStack { LogChatView(name: long) }.environment(model).environment(AudioPlayback()))
+            rootView: NavigationStack { LogChatView(name: name) }.environment(model).environment(AudioPlayback()))
         window.makeKeyAndVisible()
-        defer { (window.isHidden, window.rootViewController) = (true, nil) }
         func list(_ view: UIView) -> ChatCollectionView? { view as? ChatCollectionView ?? view.subviews.lazy.compactMap(list).first }
+        await wait("drawn") { list(window).map { $0.numberOfItems(inSection: 0) > 50 && self.atEnd($0) } == true }
+        return (window, try XCTUnwrap(list(window)))
+    }
+
+    private func atEnd(_ list: UICollectionView) -> Bool {
+        list.contentSize.height > list.bounds.height && list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY < 2
+    }
+
+    /// Where a row starts on the screen.
+    private func top(of id: String, _ list: ChatCollectionView) -> CGFloat? {
+        let index = (list.collectionViewLayout as? ChatLayout)?.ids.firstIndex(of: id)
+        return index.flatMap { list.layoutAttributesForItem(at: IndexPath(item: $0, section: 0)) }.map { $0.frame.minY - list.contentOffset.y }
+    }
+
+    /// The screens themselves: the chat at its end, and older messages by themselves at its top, the place held.
+    func testTheChatOpensAtItsEndAndReadsTheEarlierOnesAtItsTop() async throws {
+        let model = await start()
+        let (window, chat) = try await screen(long, model)
+        defer { (window.isHidden, window.rootViewController) = (true, nil) }
         func pages() -> Int { log.asks("page").count { $0["args"]["chat"].string == "c-long" } }
-        func atEnd(_ list: UICollectionView) -> Bool {
-            list.contentSize.height > list.bounds.height && list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY < 2
-        }
-        await wait("drawn") { list(window).map { $0.numberOfItems(inSection: 0) > 50 && atEnd($0) } == true }
-        let chat = try XCTUnwrap(list(window))
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(pages(), 1, "read to its end, it asks for no more")
         let height = chat.contentSize.height

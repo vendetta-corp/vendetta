@@ -47,7 +47,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   // Loading until the chat stands otherwise, as it does once the older ones came or were refused.
   const [askedAt, setAskedAt] = useState<LogView>();
   const loadingOlder = !!view && askedAt === view && online;
-  const { scroller, column, onScroll } = useHeldScroll(drawn);
+  const { scroller, column, onScroll } = useHeldScroll(drawn, !!view?.stand.jumped);
   const onJump = useCallback((id: string) => scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }), [scroller]);
 
   const stand = view?.stand;
@@ -174,8 +174,8 @@ function firstBelow(column: Element | null, top: number): { row: Element; end: n
   return rows;
 }
 
-/** Opens at the newest message and stays there; older ones above, or new ones below, move nothing the reader looks at. */
-function useHeldScroll(drawn: unknown) {
+/** Opens at the newest message and stays there; older ones above, or new ones below, move nothing the reader looks at. A chat that `jumped` goes to the newest. */
+function useHeldScroll(drawn: unknown, jumped: boolean) {
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const held = useRef<{ bottom: boolean; rows: { row: Element; end: number }[] }>({ bottom: true, rows: [] });
@@ -200,6 +200,9 @@ function useHeldScroll(drawn: unknown) {
     const kept = rows.find(({ row }) => row.isConnected);
     if (kept) box.scrollTop += kept.row.getBoundingClientRect().bottom - kept.end;
   }, []);
+  useLayoutEffect(() => {
+    if (jumped) held.current = { bottom: true, rows: [] };
+  }, [jumped]);
   useLayoutEffect(() => {
     settle();
     onScroll();

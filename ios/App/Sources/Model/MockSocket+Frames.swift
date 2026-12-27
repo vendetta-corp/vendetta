@@ -40,7 +40,7 @@ extension MockSocket {
                 }
                 return
             }
-            if frame["token"].string == MockServer.token {
+            if frame["token"].string == MockServer.token, !(worker && MockFleet.refuses) {
                 push(snapshot())
                 push(uiFrame())
                 pushLost()
@@ -61,6 +61,9 @@ extension MockSocket {
             }
         case "upload_start", "upload_chunk", "upload_cancel":
             Self.uploads.handle(frame, self)
+        case "push_token", "live":
+            Self.tokens.append((worker, frame))
+            push(frame["type"] == "live" ? ["type": "live_registered", "start": true, "activities": 0, "status": true] : ["type": "push_registered"])
         case "send" where frame["page_marks"].array != nil:
             takePageMarks(frame)
         case "send":

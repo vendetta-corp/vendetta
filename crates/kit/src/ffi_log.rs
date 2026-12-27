@@ -29,7 +29,7 @@ pub struct KitLogName {
     pub chat: String,
 }
 
-/// What an answer changed: the list of chats, and the rows or standing of these.
+/// What an answer changed: the list of chats and the unreadable computers, and the rows or standing of these.
 #[derive(uniffi::Record)]
 pub struct KitLogChanged {
     pub list: bool,
@@ -69,6 +69,7 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
+    pub jumped: bool,
 }
 
 /// What a chat draws of all its rows here, and the lines between those.
@@ -233,6 +234,7 @@ impl KitLogBook {
             as_of: stand.as_of,
             failed: stand.failed,
             gone: stand.gone,
+            jumped: stand.jumped,
         }
     }
 }

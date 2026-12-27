@@ -873,6 +873,11 @@ def programs_cases():
         built = itest_build.packages()
         check('the fake provisioner is built with the default packages', 'vendetta-provision-fake' in built and 'vendetta' in built
               and 'vendetta-hud' not in built)
+        # tests/fleet_vm.py packs a release of this build. `-` is a script; `when=` needs GTK, which a runner lacks.
+        named = [line.split() for line in (ROOT / 'integrations/plugins.txt').read_text().splitlines() if line.startswith('bin ')]
+        made = {program for programs in built.values() for program in programs}
+        gone = [words[1] for words in named if '-' not in words[2:] and not any(word.startswith('when=') for word in words) and words[1] not in made]
+        check('the tests build every program integrations/plugins.txt names (default-members in Cargo.toml)', len(named) > 30 and not gone, str(gone))
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         parts, there = root / 'parts', root / 'itest'

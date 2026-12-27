@@ -996,7 +996,10 @@ A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
 terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
-task. Several may be open in one chat. When the dialog closes in
+task. A plan has `plan: true` and its Markdown whole in `code`; its buttons are `Approve` and
+`Reject`, and it is answered only where it is shown. `Reject`'s `press` may carry `value`, what
+should change, up to 4,000 characters; its `decision` is `allowed` or `denied` too, and Claude
+goes on by itself. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
@@ -1487,12 +1490,13 @@ while they run as one plain message.
 Every chat kept, whatever its age, also one left by `/clear` or `/resume`: on a computer its own
 log's, on the coordinator every computer's, also while that is off. Beside the chats above, which
 the apps still draw. The kit's `LogBook` holds it all: it says which `log` requests to send, takes
-each answer and the `log` event, and gives the rows, the list and how a chat stands.
+each answer and the `log` event, and gives the rows, the list and how a chat stands
+(`jumped`: over 2,000 rows were new, so it shows the newest and the reader's place is gone).
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
-- `computers` → `{computers: [{worker, name?, at?, as_of?}]}`: `as_of` is when one that can't be
-  reached was last there.
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now.
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
 - `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
@@ -1501,7 +1505,8 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
-- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
+  refused while its computer is off.
 
 A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
 `rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
@@ -2212,7 +2217,8 @@ One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
   `alert.subtitle`), and names its chat and message (`topic`, `message`), and the chat's
-  `fleet_key` when its topic has one; a root-chat
+  `fleet_key` when its topic has one. A worker's APNs notices and clears also name it
+  (`worker`, its `self_worker`), as their ids are its own; a coordinator's name none. A root-chat
   alert or timer is titled "From NAME", `NAME` its `origin`'s `name`, instead.
 - A tapped notice opens its chat: the chat with its `fleet_key` first, since a coordinator
   pushes for the whole fleet with its own `topic` ids, else the chat with its `topic` when
