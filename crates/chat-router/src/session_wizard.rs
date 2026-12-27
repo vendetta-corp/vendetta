@@ -444,7 +444,6 @@ impl Router {
                 || update.voice.is_some())
             && self.valid_incoming_destination(&update.destination)
             && (update.destination.thread.is_some() || !self.has_master)
-            && !self.notice_pending(&update.destination)
             && !self
                 .state
                 .topics

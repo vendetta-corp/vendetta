@@ -334,6 +334,7 @@ it**:
 
 - A prompt (text, voice, photos, or a question answer) is marked on its own message
   as possibly not arrived. The chat takes your next message at once.
+- A notice of Vendetta's own never holds up what you send, whether or not it arrived.
 - For anything else the affected conversation pauses. On Telegram and in the app,
   after 15 minutes the operation is retired with a notice asking you to check the
   agent terminal. An uncertain reply is dropped without one.

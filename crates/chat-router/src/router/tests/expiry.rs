@@ -1,5 +1,6 @@
 //! Fences and notice intents that expire without replay.
 
+use super::question_menus::sent_prompts;
 use super::*;
 
 pub(super) fn backdate_fences(router: &mut Router) {
@@ -81,4 +82,80 @@ fn uncertain_notice_intents_expire_without_resending() {
     router.tick().unwrap();
     assert!(router.state.notices.is_empty());
     assert_eq!(harness.lock().sent.len(), sent);
+}
+
+/// The next send gets no answer: whether it arrived is not known.
+fn lose_next(harness: &Arc<Mutex<Harness>>) {
+    let mut harness = harness.lock();
+    harness.fail_send_at = Some(harness.send_attempts + 1);
+}
+
+/// Whatever became of a notice of ours, the owner's next message goes, once,
+/// and the chat shows the answer. The notice isn't repeated.
+#[test]
+fn the_owners_message_goes_though_a_notice_before_it_was_not_confirmed() {
+    for telegram in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", telegram);
+        router.tick().unwrap();
+        lose_next(&harness);
+        update(&mut router, &harness, 1, "/help", false);
+        let _ = router.tick();
+        assert_eq!(router.state.notices.len(), 1, "telegram={telegram}");
+        update(&mut router, &harness, 2, "next prompt", false);
+        let _ = router.tick();
+        assert_eq!(
+            sent_prompts(&harness),
+            ["next prompt"],
+            "telegram={telegram}"
+        );
+        assert!(router.state.notices.is_empty(), "telegram={telegram}");
+        harness.lock().batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "the reply")], false),
+        );
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let said = sent_texts(&harness);
+        assert!(said.iter().any(|text| text == "the reply"), "{said:?}");
+        assert!(
+            !said.iter().any(|text| text.contains("/status")),
+            "{said:?}"
+        );
+        assert_eq!(sent_prompts(&harness).len(), 1, "telegram={telegram}");
+    }
+}
+
+/// A command is answered too: the lost notice keeps no later one from the chat.
+#[test]
+fn a_command_is_answered_though_a_notice_before_it_was_not_confirmed() {
+    for telegram in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", telegram);
+        router.tick().unwrap();
+        lose_next(&harness);
+        update(&mut router, &harness, 1, "/help", false);
+        let _ = router.tick();
+        update(&mut router, &harness, 2, "/help", false);
+        let _ = router.tick();
+        let said = sent_texts(&harness);
+        let answers = said.iter().filter(|text| text.contains("/status"));
+        assert_eq!(answers.count(), 1, "telegram={telegram} {said:?}");
+    }
+}
+
+/// A message that waits goes in its turn, though the chat may never have
+/// heard that it waits.
+#[test]
+fn a_message_that_waits_goes_though_its_notice_was_not_confirmed() {
+    let (_directory, harness, mut router) = fixture("approval");
+    router.tick().unwrap();
+    lose_next(&harness);
+    update(&mut router, &harness, 1, "waits", false);
+    let _ = router.tick();
+    assert_eq!(router.state.notices.len(), 1);
+    assert!(sent_prompts(&harness).is_empty());
+    harness.lock().agents[0]["state"] = json!("idle");
+    for _ in 0..3 {
+        let _ = router.tick();
+    }
+    assert_eq!(sent_prompts(&harness), ["waits"]);
 }
