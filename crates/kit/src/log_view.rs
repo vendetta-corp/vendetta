@@ -80,12 +80,19 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
     let mut row_of: HashMap<&str, &str> = HashMap::new();
     for row in &drawn.rows {
         for &at in &row.messages {
-            row_of.insert(&drawn.shown[at].id, &row.id);
+            // A reply between two calls is drawn as a response of its message: `ID~0`.
+            let id = &drawn.shown[at].id;
+            row_of.insert(
+                id.split_once('~').map_or(id.as_str(), |(id, _)| id),
+                &row.id,
+            );
         }
     }
     let mut lines: Vec<Line> = Vec::new();
     let mut calls: Vec<&LogRow> = Vec::new();
     let mut after: Option<&str> = None;
+    // Said once the agent does something: a command the owner ran starts the same way.
+    let mut woken: Option<&LogRow> = None;
     let line = |row: &LogRow, after: Option<&str>, kind, lead: &str, what: &str| Line {
         id: id(row),
         after: after.map(str::to_owned),
@@ -101,6 +108,16 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
         calls.clear();
     };
     for row in rows {
+        match row.kind.as_str() {
+            "message" => woken = None,
+            "reply" | "thinking" | "tool" | "question" | "approval" => {
+                if let Some(row) = woken.take() {
+                    end(&mut calls, after, &mut lines);
+                    lines.push(line(row, after, LineKind::Note, noted("woken"), ""));
+                }
+            }
+            _ => {}
+        }
         if let Some(own) = row_of.get(id(row).as_str()).copied() {
             if after != Some(own) {
                 end(&mut calls, after, &mut lines);
@@ -119,6 +136,10 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
             }
             "question" => (LineKind::Question, "Question", name),
             "approval" => (LineKind::Approval, "Approval", name),
+            "notice" if name == "woken" => {
+                woken = Some(row);
+                continue;
+            }
             "notice" => (LineKind::Note, noted(name), ""),
             _ => continue,
         };
@@ -202,11 +223,15 @@ mod tests {
     fn said(key: u64, ts: i64, from: wire::Sender) -> LogRow {
         let (id, chat) = (format!("c.{key}"), Some("c".into()));
         let text = format!("words {key}");
+        let kind = match from {
+            wire::Sender::Owner => "message",
+            _ => "reply",
+        };
         let message = wire::Message::new(id, chat, from, ts, wire::Kind::Text, text);
         LogRow {
             message: Some(message),
             ts,
-            ..row(key, "reply", "")
+            ..row(key, kind, "")
         }
     }
 
@@ -280,6 +305,43 @@ mod tests {
                 "c.2|Interrupted|",
                 "c.8|Question|Which port?",
                 "c.8|Deleted|"
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_stand_where_they_were_made_between_the_texts_of_one_turn() {
+        // As the server sends a reply the agent went on after.
+        let between = |key| {
+            let mut said = said(key, 1000, wire::Sender::Agent);
+            let message = said.message.as_mut().unwrap();
+            message.format = wire::TextFormat::Progress;
+            message.responses = vec![std::mem::take(&mut message.text)];
+            said
+        };
+        let rows = [
+            row(1, "notice", "woken"),
+            said(2, 1000, wire::Sender::Owner),
+            between(3),
+            row(4, "tool", "Bash"),
+            between(5),
+            row(6, "tool", "Read"),
+            row(7, "notice", "woken"),
+            said(8, 1000, wire::Sender::Agent),
+        ];
+        let rows: Vec<_> = rows.iter().collect();
+        let lines = lines(&rows, &drawn(&rows), true).into_iter();
+        let lines: Vec<_> = lines
+            .map(|line| (line.after.unwrap_or_default(), line.lead, line.what))
+            .collect();
+        let line = |after: &str, lead: &str, what: &str| (after.into(), lead.into(), what.into());
+        // Nothing went on by itself at the start: the owner's command and message came next.
+        assert_eq!(
+            lines,
+            [
+                line("c.3~0", "1 tool call", "Bash"),
+                line("c.5~0", "1 tool call", "Read"),
+                line("c.5~0", "Went on without a message", ""),
             ]
         );
     }
