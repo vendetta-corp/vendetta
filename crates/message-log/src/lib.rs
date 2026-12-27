@@ -18,6 +18,7 @@ mod reader_tests;
 #[cfg(test)]
 mod session_tests;
 mod sessions;
+mod sums;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -26,6 +27,7 @@ mod write;
 pub use copy::{Copied, Stands, Want};
 pub use disk::{Fill, Room, Watch};
 pub use sessions::{NewPiece, PIECE, Piece, SessionCopy, hash, pack};
+pub use sums::{Sum, Sums};
 pub use types::*;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};

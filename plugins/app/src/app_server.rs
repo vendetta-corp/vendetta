@@ -133,6 +133,9 @@ pub fn chats_call(method: &str, args: &Value) -> Result<Value> {
         vendetta_protocol::services::ENDED_CHATS => {
             Ok(json!({"chats": shared.hub.lock().ended_chats()}))
         }
+        vendetta_protocol::services::APP_CHATS => {
+            Ok(json!({"chats": shared.hub.lock().app_chats()?}))
+        }
         vendetta_chat_router::service::DELETE_START => {
             let topic = args["topic"].as_str().context("delete_start needs topic")?;
             ensure!(
