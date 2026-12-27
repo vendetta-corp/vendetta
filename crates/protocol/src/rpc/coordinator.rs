@@ -16,9 +16,10 @@ use serde_json::Value;
 /// targets named `sandbox:`. 6: a worker's `plugins_state` and the
 /// coordinator's `installs`. 7: resumable pipes across worker and
 /// coordinator restarts (`connect.id`, `resume_pipe`, `resumed_pipe`). 8: a
-/// call about another worker's agent is one [`FleetCall`].
+/// call about another worker's agent is one [`FleetCall`]. 9: a worker's
+/// live agents, only those that changed (`agents`).
 pub const LINK_PROTOCOL_MIN: u32 = 6;
-pub const LINK_PROTOCOL: u32 = 8;
+pub const LINK_PROTOCOL: u32 = 9;
 /// The oldest link protocol calls between workers go over: a worker that
 /// speaks an older one hears of the coordinator alone, its update first.
 pub const CALLS_PROTOCOL: u32 = 8;

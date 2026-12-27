@@ -20,7 +20,7 @@ use vendetta_base::link::settled::{cut_off, settles, still_runs};
 use vendetta_protocol::{
     conversation_identity,
     rpc::{
-        coordinator::FleetCall,
+        coordinator::{FleetCall, WORKER_REMOVED},
         deletions::{
             DeletedConversation, DeletionAsked, DeletionTakenBack, TakeBackDeletion,
             WaitingDeletion, WaitingState,
@@ -469,6 +469,10 @@ fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
             let said = format!("{error:#}");
             if said.starts_with("unknown_agent") {
                 return Answer::Unknown;
+            }
+            // Removed for good, `worker_removed` ends it; one that left may be back.
+            if said.starts_with(WORKER_REMOVED) {
+                return Answer::None { may_run: false };
             }
             if said.contains("is uncertain") {
                 return Answer::Uncertain;

@@ -43,6 +43,9 @@ These rules are the owner's: change them only when asked.
   no fleet route and no people: a worker answers with its own entries and sandboxes only and
   never passes on what the coordinator gave it. Fleet events reach only subscribers
   (`Hub::deliver_event`), never the tap that sends its own up.
+- A worker's live agents reach the coordinator only as `base::link::agents` lines, and others only
+  from its copies (`coordinator/agents.rs`): nothing asks a worker for them. An event that the list
+  may have changed stays on its worker; only a changed copy sends `agents` on.
 - Where a method runs when what it names is another worker's or a sandbox's is one table,
   `vendetta_protocol::reach`, which the fleet and sandbox routes read. A new method is placed there: `Here` only for what is this machine's or its caller's own,
   with the reason a refusal gives. What a contained worker may ask is in `coordinator::policy`

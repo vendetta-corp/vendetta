@@ -438,6 +438,7 @@ pub fn serve() -> Result<()> {
         }
         coordinator.master.refresh();
         coordinator.settings.refresh();
+        coordinator.router.quieted();
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules
@@ -1350,8 +1351,8 @@ pub(super) fn remove_worker(coordinator: &Coordinator, id: &str, by_owner: bool)
     drop_places(coordinator, id)?;
     coordinator.credentials.drop_worker(id)?;
     coordinator.installs.drop_worker(id);
-    drop_shared(coordinator, id, made)?;
-    Ok(())
+    coordinator.router.forget(id);
+    drop_shared(coordinator, id, made)
 }
 
 /// Worker `id`, gone, leaves nothing in the shared stores when it was `made`
