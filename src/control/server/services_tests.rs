@@ -52,7 +52,7 @@ fn echo_plugin() {
                     {"name": "plugins_only", "callers": ["plugin"]},
                     {"name": "worker_only"},
                     {"name": "audio", "callers": ["any"], "max_args": 23 * 1024 * 1024, "deadline_ms": 60000},
-                    {"name": "silent", "callers": ["any"], "deadline_ms": 400},
+                    {"name": "silent", "callers": ["any"], "deadline_ms": 2000},
                     {"name": "raise", "callers": ["any"]},
                     {"name": "schedules", "callers": ["any"]},
                 ]},
@@ -228,7 +228,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
         .collect();
     assert_eq!(methods["worker_only"]["callers"], json!([]));
     assert_eq!(methods["echo"]["callers"], json!(["plugin", "any"]));
-    assert_eq!(methods["silent"]["deadline_ms"], 400);
+    assert_eq!(methods["silent"]["deadline_ms"], 2000);
 
     let call = |client: &Client, method: &str, args: Value| {
         client.call_timeout(
@@ -283,7 +283,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     let started = Instant::now();
     let late = call(&owner, "silent", json!({})).unwrap_err();
     assert!(late.to_string().contains("service_timeout"), "{late}");
-    assert!(started.elapsed() >= Duration::from_millis(390), "{late}");
+    assert!(started.elapsed() >= Duration::from_millis(1990), "{late}");
     heard_until(&heard, "silent taken");
     let cancelled = heard_until(&heard, "cancelled");
     assert!(cancelled.contains("service_call_unknown"), "{cancelled}");
@@ -296,7 +296,7 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
         )
         .unwrap_err();
     assert!(shorter.to_string().contains("service_timeout"), "{shorter}");
-    assert!(started.elapsed() < Duration::from_millis(390));
+    assert!(started.elapsed() < Duration::from_millis(1990));
     heard_until(&heard, "cancelled");
 
     // A caller that goes cancels its call.

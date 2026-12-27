@@ -44,7 +44,8 @@ fn a_host_agent_manages_its_sandbox_member_but_never_mutes_or_speaks_for_others(
             .as_array()
             .unwrap()
             .iter()
-            .find(|listed| listed["pid"] == manager.pid)
+            // Before it says its session, its process's key stands in.
+            .find(|listed| listed["pid"] == manager.pid && listed["session_id"] != "")
             .map(|listed| listed["conversation_key"].clone())
             .unwrap_or(Value::Null);
         manager_key.is_string()

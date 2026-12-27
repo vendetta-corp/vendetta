@@ -121,6 +121,10 @@ fn held() -> (Arc<Handler>, mpsc::Sender<()>) {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "counts this process's threads in /proc"
+)]
 fn idle_channels_hold_no_thread_and_a_slow_call_holds_up_none_behind_it() {
     let calls = calls();
     let (handle, release) = held();
@@ -191,6 +195,10 @@ fn a_full_calls_pool_still_reads_every_channel_and_answers_hello() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "counts this process's threads in /proc"
+)]
 fn one_thread_per_link_reads_every_channel_and_ends_with_them() {
     let (to_worker, _worker_events) = mpsc::sync_channel(8);
     let (to_coordinator, _coordinator_events) = mpsc::sync_channel(8);
