@@ -159,3 +159,43 @@ fn a_message_that_waits_goes_though_its_notice_was_not_confirmed() {
     }
     assert_eq!(sent_prompts(&harness), ["waits"]);
 }
+
+/// A question whose card was lost is shown once the owner writes: their message
+/// waits for its answer, so there must be something to answer. It is shown and
+/// answered once.
+#[test]
+fn a_question_whose_card_was_not_confirmed_is_shown_to_an_owner_who_writes() {
+    for telegram in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", telegram);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        pending_question(&harness);
+        harness.lock().agents[0]["state"] = json!("input");
+        lose_next(&harness);
+        let _ = router.tick();
+        assert!(harness.lock().tracked.is_empty(), "telegram={telegram}");
+        update(&mut router, &harness, 1, "waits", false);
+        for _ in 0..4 {
+            let _ = router.tick();
+        }
+        assert_eq!(harness.lock().tracked.len(), 1, "telegram={telegram}");
+        assert!(sent_prompts(&harness).is_empty(), "telegram={telegram}");
+        let data = button(&harness, "1");
+        click(&harness, 2, destination.clone(), &data);
+        router.tick().unwrap();
+        click(&harness, 3, destination, &data);
+        let _ = router.tick();
+        assert_eq!(native_answers(&harness).len(), 1, "telegram={telegram}");
+        {
+            let mut harness = harness.lock();
+            harness.questions.clear();
+            harness.agents[0]["question_pending"] = json!(false);
+        }
+        harness.lock().agents[0]["state"] = json!("idle");
+        for _ in 0..3 {
+            let _ = router.tick();
+        }
+        assert_eq!(sent_prompts(&harness), ["waits"], "telegram={telegram}");
+        assert_eq!(harness.lock().tracked.len(), 1, "telegram={telegram}");
+    }
+}

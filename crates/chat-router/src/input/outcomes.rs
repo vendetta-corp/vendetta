@@ -83,7 +83,8 @@ impl Router {
     }
 
     /// A notice of ours no one confirmed holds up nothing of the owner's: their
-    /// input, and what is said of it, goes on as if that notice had arrived.
+    /// input, and what is said of it, goes on as if that notice had arrived. An
+    /// open question without its card is shown: input may wait for its answer.
     pub(in super::super) fn let_through(&mut self, destination: &Destination) -> Result<()> {
         if !self.notice_pending(destination) {
             return Ok(());
@@ -91,6 +92,14 @@ impl Router {
         self.state
             .notices
             .retain(|notice| notice.destination != *destination);
+        let cardless = self.state.topics.iter().find(|topic| {
+            topic.destination.as_ref() == Some(destination)
+                && topic.question_pending
+                && topic.question_menus.is_empty()
+        });
+        if let Some(topic) = cardless {
+            self.unannounced.insert(topic.conversation_key.clone());
+        }
         self.save()
     }
 
