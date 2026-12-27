@@ -182,9 +182,10 @@ def serve():
             log(prompt=command["text"])
             if command["text"].startswith("/model"):
                 ask(True)
-            # Behind a switch that still runs, the Mod holds what comes next.
-            held = {"delivery": "waiting"} if command["text"].startswith("/effort") else {}
-            post("/settle", id=command["id"], status="accepted", **held)
+            # Behind a switch that still runs, the Mod holds what comes next; a prompt an idle Claude reads.
+            fate = {} if command["text"].startswith("/model") else {
+                "delivery": "waiting" if command["text"].startswith("/effort") else "read"}
+            post("/settle", id=command["id"], status="accepted", **fate)
         time.sleep(.1)
 
 tty.setraw(0)
