@@ -1,7 +1,7 @@
 //! Tests for messages given to an agent: which row each is, and what becomes of one with none.
 
 use super::*;
-use crate::agents::message_log::{Sending, given, inbox};
+use crate::agents::message_log::{Sending, give_up, given, inbox};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -264,6 +264,113 @@ fn a_message_refused_or_dropped_says_so_and_one_passed_by_waits_for_its_own_row(
     assert!(keeper.given.is_empty());
 }
 
+/// Twenty tries of a message while its agent can't take it, each a send of its own.
+#[test]
+fn a_message_tried_again_and_again_is_one_row() {
+    let desk = Desk::new("log-given-tries");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let sending = || Sending::of(Some("held-1".into()));
+    let refuse = |keeper: &mut Keeper| {
+        let mut send = sending();
+        let id = give_in(&mut send, keeper, &agent, "words");
+        send.refused();
+        send.waits();
+        drop(send);
+        // Its Mod took it back, and says so before the log hears that it waits.
+        tell(&[], &[&id]);
+        keeper.follow_given().unwrap();
+        id
+    };
+    let mut tries: Vec<String> = Vec::new();
+    for turn in 0..20 {
+        if turn == 10 {
+            // The worker after this one goes on where it was.
+            drop(keeper);
+            keeper = desk.giving();
+        }
+        tries.push(refuse(&mut keeper));
+        keeper.take_given().unwrap();
+        let all = messages(&keeper);
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].2, State::Waiting);
+    }
+    // Its sender can name the row before any of them, and is told it as it is given.
+    let mut send = sending();
+    assert!(send.row().is_none());
+    give_in(&mut send, &mut keeper, &agent, "words");
+    let row = send.row().unwrap();
+    assert_eq!(row.source, vendetta_protocol::given_source("held-1"));
+    assert_eq!(messages(&keeper)[0].1.as_ref(), Some(&row.source));
+    send.refused();
+    send.waits();
+    drop(send);
+    tries.dedup();
+    assert_eq!(tries.len(), 20, "each attempt has a fate of its own");
+    // Typed there by the owner meanwhile: no try of ours.
+    desk.write(&[desk.prompt("typed", "words", true)]);
+    desk.read(&mut keeper);
+    assert_eq!(messages(&keeper).len(), 2);
+    let last = give_in(&mut sending(), &mut keeper, &agent, "words");
+    tell(&[(&last, "row", 0)], &[]);
+    desk.write(&[desk.prompt("row", "words", true)]);
+    desk.read(&mut keeper);
+    let all = messages(&keeper);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1], read("row", 0, all[1].1.as_ref().unwrap()));
+    assert!(keeper.given.is_empty());
+}
+
+/// A new agent's first message is tried once; one the harness may have got is not refused by that.
+#[test]
+fn a_message_given_up_is_refused_when_it_waits_and_only_then() {
+    let desk = Desk::new("log-given-up");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let mut send = Sending::of(Some("first".into()));
+    give_in(&mut send, &mut keeper, &agent, "words");
+    send.refused();
+    send.waits();
+    drop(send);
+    let mut sent = Sending::of(Some("gone".into()));
+    give_in(&mut sent, &mut keeper, &agent, "others");
+    drop(sent);
+    keeper.take_given().unwrap();
+    let states = |keeper: &Keeper| messages(keeper).iter().map(|row| row.2).collect::<Vec<_>>();
+    assert_eq!(states(&keeper), [State::Waiting, State::Given]);
+    give_up("first");
+    give_up("gone");
+    keeper.take_given().unwrap();
+    assert_eq!(states(&keeper), [State::Refused, State::Given]);
+}
+
+#[test]
+fn a_message_that_waits_as_its_agent_ends_never_arrived_and_a_refused_one_ends_at_once() {
+    let desk = Desk::new("log-given-waited");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(false);
+    for (request, waits, state) in [("a", true, State::Waiting), ("b", false, State::Refused)] {
+        let mut send = Sending::of(Some(request.into()));
+        give_in(&mut send, &mut keeper, &agent, request);
+        send.refused();
+        if waits {
+            send.waits();
+        }
+        drop(send);
+        keeper.take_given().unwrap();
+        let all = messages(&keeper);
+        assert!(all.iter().any(|row| row.2 == state), "{request}: {all:?}");
+    }
+    desk.read(&mut keeper);
+    keeper.targets = desk.targets_of(false);
+    keeper.follow_given().unwrap();
+    let all = messages(&keeper);
+    assert!(all.iter().all(|row| row.2 == State::Refused), "{all:?}");
+}
+
 #[test]
 fn the_same_words_sent_again_are_another_message() {
     let desk = Desk::new("log-given-same-words");
@@ -478,7 +585,7 @@ fn what_an_older_worker_only_marked_as_given_still_waits() {
     });
     for (request, state) in [("went", State::Given), ("refused", State::Refused)] {
         let own = vendetta_message_log::Message {
-            request: given::older_name(request),
+            request: vendetta_protocol::given_source(request),
             why: None,
             content: crate::agents::message_log::part::prompt(1, request.into()),
         };
@@ -550,7 +657,7 @@ fn a_message_edited_since_it_was_read_goes_only_with_its_new_words() {
 /// Twenty tries while its agent can't take it, over restarts of the worker: each has a number of
 /// its own, so what its Mod says of one is never taken for another.
 #[test]
-fn a_message_tried_again_and_again_is_one_row() {
+fn a_saved_message_tried_again_and_again_is_one_row() {
     let desk = Desk::new("log-inbox-tries");
     let _entered = desk.instance.enter();
     let mut keeper = desk.giving();

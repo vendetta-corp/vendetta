@@ -134,7 +134,9 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         "deliver_first" => Some(Ok(match counted.fetch_add(1, Ordering::SeqCst) {
             0 => json!({"outcome":"waiting","reason":"starting"}),
             1 => json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
-            _ => json!({"outcome":"sent","conversation_key":"conv-1"}),
+            _ => json!({"outcome":"sent","conversation_key":"conv-1","row":{
+                "source":vendetta_protocol::given_source(params["request"].as_str().unwrap()),
+                "ts_ms":42}}),
         })),
         _ => None,
     });
@@ -232,6 +234,11 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
     assert_eq!(delivered[0]["agent"], "proc-1");
     assert_eq!(delivered[0]["pane"], "%9");
     assert_eq!(delivered[2]["prompt"], "Fix the test");
+    // However often it is tried, it is one message of the log.
+    assert_eq!(delivered[0]["request"], delivered[2]["request"]);
+    let request = delivered[2]["request"].as_str().unwrap();
+    assert_eq!(message.sources, [vendetta_protocol::given_source(request)]);
+    assert_eq!(message.said, [42]);
     // Bound by the router: the launch has done its work.
     fixture
         .hub

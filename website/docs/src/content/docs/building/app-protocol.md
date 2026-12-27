@@ -1524,7 +1524,8 @@ once, until it asks again.
 
 #### A live chat from the log
 
-The server sends none of this yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
+The server fills `sources`, `said`, `call`, and a row's `source` and `line`; `log`, which all else
+hangs on, it doesn't set yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
 where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,

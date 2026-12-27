@@ -277,6 +277,12 @@ impl App {
 
     /// The chat's rows are the log's newest, by name and place, `count` of them.
     fn shows(&self, log: &Log, count: usize) {
+        self.has(log, count);
+        let stand = self.book.stand(HERE, CHAT);
+        assert!(stand.read && !stand.catching_up, "{stand:?}");
+    }
+
+    fn has(&self, log: &Log, count: usize) {
         let of = |row: &&LogRow| row.chat == CHAT;
         let mut newest: Vec<_> = log.rows.iter().filter(of).collect();
         newest.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
@@ -285,8 +291,6 @@ impl App {
             rows.iter().map(|row| (row.key, row.n, row.rev)).collect()
         };
         assert_eq!(brief(self.book.rows(HERE, CHAT)), brief(newest));
-        let stand = self.book.stand(HERE, CHAT);
-        assert!(stand.read && !stand.catching_up, "{stand:?}");
     }
 
     fn kept(&self) -> Vec<String> {
@@ -349,6 +353,67 @@ fn what_is_new_comes_once_and_an_answer_twice_or_late_changes_nothing() {
 }
 
 #[test]
+fn far_behind_a_chat_starts_again_from_its_newest_page() {
+    let mut log = Log::new(3);
+    log.say("other");
+    let mut app = App::open(&mut log);
+    log.most = 200;
+    // Not that far: the changes bring it up, a part at a time.
+    for _ in 0..500 {
+        log.say(CHAT);
+    }
+    app.book.told(Some(HERE));
+    let ask = app.book.asks().remove(0);
+    app.answer(&mut log, &ask);
+    assert!(app.book.stand(HERE, CHAT).catching_up);
+    assert_eq!(app.settle(&mut log), ["changes"; 2]);
+    assert!(!app.book.stand(HERE, CHAT).catching_up);
+    app.shows(&log, 503);
+
+    for _ in 0..15_000 {
+        log.say(CHAT);
+    }
+    log.remove("other");
+    app.book.connected();
+    for ask in app.book.asks() {
+        app.answer(&mut log, &ask);
+    }
+    // What is there stays until the page is.
+    let stand = app.book.stand(HERE, CHAT);
+    assert!(stand.catching_up && stand.read, "{stand:?}");
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 503);
+    log.say(CHAT);
+    app.settle(&mut log);
+    assert_eq!(app.asked, ["computers", "page", "chats", "changes"]);
+    app.shows(&log, app.book.rows(HERE, CHAT).len());
+    assert!(app.book.rows(HERE, CHAT).len() <= 51);
+    let stand = app.book.stand(HERE, CHAT);
+    assert!(stand.more && !stand.catching_up, "{stand:?}");
+    let kept = app.book.kept();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].chat.n, 15_504);
+}
+
+#[test]
+fn a_copy_on_its_way_is_followed_without_passing_over_what_it_has_yet_to_take() {
+    let mut log = Log::new(3);
+    let mut app = App::open(&mut log);
+    (log.most, log.lacks) = (200, 20_000);
+    for part in 1..=5 {
+        for _ in 0..450 {
+            log.say(CHAT);
+        }
+        log.say(&format!("chat {part}"));
+        log.lacks -= 451;
+        app.told(&mut log);
+        let shown = app.book.rows(HERE, CHAT).len();
+        app.has(&log, shown);
+        assert!(app.book.stand(HERE, CHAT).catching_up);
+        assert_eq!(app.book.kept().len(), 1 + part);
+    }
+}
+
+#[test]
 fn a_chat_opened_late_or_closed_meanwhile_is_read_again() {
     let mut log = Log::new(3);
     let mut app = App::open(&mut log);
@@ -375,6 +440,27 @@ fn a_chat_opened_late_or_closed_meanwhile_is_read_again() {
     late.book.answered(&page.id, &old);
     late.settle(&mut log);
     late.shows(&log, 5);
+}
+
+#[test]
+fn a_closed_chat_keeps_its_newest_rows_and_opens_from_them_without_a_hole() {
+    let mut log = Log::new(400);
+    let mut app = App::open(&mut log);
+    for _ in 0..3 {
+        app.book.older(HERE, CHAT);
+        app.settle(&mut log);
+    }
+    app.shows(&log, 200);
+    app.book.older(HERE, CHAT);
+    let late = app.book.asks().remove(0);
+    app.book.close(HERE, CHAT);
+    app.answer(&mut log, &late);
+    app.shows(&log, KEPT);
+    app.book.open(HERE, CHAT);
+    assert!(app.settle(&mut log).is_empty());
+    app.book.older(HERE, CHAT);
+    app.settle(&mut log);
+    app.shows(&log, KEPT + 50);
 }
 
 #[test]
@@ -538,7 +624,8 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     let ask = app.book.asks().remove(0);
     assert_eq!(ask.action, "delete");
     assert_eq!(app.kept().len(), 4, "until it is gone");
-    app.answer(&mut log, &ask);
+    let gone = app.answer(&mut log, &ask).gone;
+    assert_eq!(gone, BTreeSet::from([(HERE.into(), "before-clear".into())]));
     assert_eq!(app.kept(), ["old", "older", CHAT]);
     // Refused, it stays.
     app.book.delete(HERE, "old");
@@ -547,13 +634,18 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     assert_eq!(app.kept(), ["old", "older", CHAT]);
     app.book.delete(HERE, "old");
     let ask = app.book.asks().remove(0);
-    app.book.failed(&ask.id);
+    app.book.failed(&ask.id, Some("No"));
     app.settle(&mut log);
     assert_eq!(app.kept(), ["old", "older", CHAT]);
 
     // Elsewhere, also while the app was away.
     log.remove(CHAT);
     app.book.connected();
+    let mut gone = BTreeSet::new();
+    for ask in app.book.asks() {
+        gone.append(&mut app.answer(&mut log, &ask).gone);
+    }
+    assert!(gone.contains(&(HERE.into(), CHAT.into())));
     app.settle(&mut log);
     assert_eq!(app.kept(), ["old", "older"]);
     assert!(app.book.stand(HERE, CHAT).gone);
@@ -569,12 +661,15 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
         app.settle(&mut log);
     }
     app.book.close(HERE, "closed");
-    ["open", "closed"].into_iter().for_each(|id| log.remove(id));
+    log.say("listed");
+    app.told(&mut log);
+    let deleted = ["open", "closed", "listed"];
+    deleted.into_iter().for_each(|id| log.remove(id));
     log.say(CHAT);
     app.book.told(Some(HERE));
     let changes = app.book.asks().remove(0);
     app.book.answered(&changes.id, r#"{"anew": true}"#);
-    let mut changed = BTreeSet::new();
+    let (mut changed, mut gone) = (BTreeSet::new(), BTreeSet::new());
     loop {
         // The rows last: a list alone must do.
         let mut asks = app.book.asks();
@@ -583,9 +678,14 @@ fn a_chat_deleted_where_no_change_told_of_it_leaves_no_rows_here() {
             break;
         }
         for ask in asks {
-            changed.append(&mut app.answer(&mut log, &ask).chats);
+            let mut answer = app.answer(&mut log, &ask);
+            changed.append(&mut answer.chats);
+            gone.append(&mut answer.gone);
         }
     }
+    // Also of one whose rows were never here: a picture may be.
+    let deleted = deleted.map(|id| (HERE.into(), id.into()));
+    assert_eq!(gone, BTreeSet::from(deleted));
     for id in ["open", "closed"] {
         assert!(changed.contains(&(HERE.into(), id.into())), "{id}");
         assert!(app.book.rows(HERE, id).is_empty(), "{id}");
@@ -613,13 +713,13 @@ fn a_book_saved_shows_the_same_and_goes_on_from_there() {
     };
     // With no connection yet.
     assert_eq!(again.kept(), [CHAT]);
-    again.shows(&log, SAVED);
+    again.shows(&log, KEPT);
     assert!(again.book.stand(HERE, CHAT).more);
     log.say(CHAT);
     again.book.open(HERE, CHAT);
     again.book.connected();
     assert_eq!(again.settle(&mut log), ["computers", "changes"]);
-    again.shows(&log, SAVED + 1);
+    again.shows(&log, KEPT + 1);
     assert!(LogBook::restored("{").kept().is_empty());
 }
 
@@ -691,18 +791,19 @@ fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
     let mut pauses = Vec::new();
     for _ in 0..3 {
         let ask = app.book.asks().remove(0);
-        let changed = app.book.failed(&ask.id);
+        let changed = app.book.failed(&ask.id, Some("No"));
         assert!(changed.chats.contains(&(HERE.into(), CHAT.into())));
         pauses.push(changed.again_ms.unwrap());
-        assert!(app.book.asks().is_empty());
+        // Whether that computer's log can be read at all is asked, and nothing more.
+        assert_eq!(app.settle(&mut log), ["computers"]);
         app.book.again();
         assert!(app.book.stand(HERE, CHAT).failed, "until it is answered");
     }
     assert_eq!(pauses, [2_000, 4_000, 8_000]);
     let ask = app.book.asks().remove(0);
-    app.book.failed(&ask.id);
+    app.book.failed(&ask.id, Some("No"));
     app.book.open(HERE, CHAT);
-    assert_eq!(app.settle(&mut log), ["changes"]);
+    assert_eq!(app.settle(&mut log), ["computers", "changes"]);
     assert!(!app.book.stand(HERE, CHAT).failed);
     app.shows(&log, 4);
 }
@@ -739,7 +840,7 @@ fn a_computer_listed_before_its_copy_has_anything_is_asked_about_again() {
     // Refused, it is asked again too.
     let mut app = App::default();
     let ask = app.book.asks().remove(0);
-    app.book.failed(&ask.id);
+    app.book.failed(&ask.id, None);
     app.book.again();
     app.settle(&mut log);
     assert_eq!(app.kept(), [CHAT]);
@@ -762,6 +863,56 @@ fn a_computer_that_cannot_be_read_hides_no_other_and_is_asked_about_again() {
         changed.again_ms
     });
     assert_eq!(pauses, [Some(2_000), Some(4_000)]);
+    assert_eq!(app.book.unreadable(), ["an unknown computer"]);
+}
+
+/// What was read of it before stays, and the changes say when it can be read again.
+#[test]
+fn a_computer_that_can_no_longer_be_read_says_so_until_it_can() {
+    let mut log = Log::new(2);
+    let mut app = App::open(&mut log);
+    app.book.connected();
+    let mut asks = app.book.asks();
+    app.answer(&mut log, &asks.remove(1));
+    let listed = json!({"computers": [{"worker": HERE, "name": "Here", "failed": true}]});
+    let changed = app.book.answered(&asks[0].id, &listed.to_string());
+    assert!(changed.list);
+    assert_eq!(app.book.unreadable(), ["Here"]);
+    let refused = app.book.asks().remove(0);
+    assert_eq!(refused.action, "changes");
+    assert!(app.book.failed(&refused.id, None).again_ms.is_some());
+    assert!(app.book.stand(HERE, CHAT).failed);
+    assert_eq!(app.book.rows(HERE, CHAT).len(), 2);
+    log.say(CHAT);
+    app.book.again();
+    let ask = app.book.asks().remove(0);
+    assert!(app.answer(&mut log, &ask).list);
+    assert!(app.book.unreadable().is_empty());
+    app.shows(&log, 3);
+
+    // It breaks while it is followed: the computers are asked for again, which says so.
+    log.say(CHAT);
+    app.book.told(Some(HERE));
+    let refused = app.book.asks().remove(0);
+    assert_eq!(refused.action, "changes");
+    app.book.failed(&refused.id, Some("The log can't be read"));
+    let ask = app.book.asks().remove(0);
+    assert_eq!(ask.action, "computers");
+    assert!(app.book.answered(&ask.id, &listed.to_string()).list);
+    assert_eq!(app.book.unreadable(), ["Here"]);
+    // Known, it is not asked about at each refusal.
+    app.book.again();
+    let refused = app.book.asks().remove(0);
+    app.book.failed(&refused.id, Some("The log can't be read"));
+    assert!(app.book.asks().is_empty());
+
+    // Another server has no such computer: it can't tell.
+    app.book.refresh();
+    let ask = app.book.asks().remove(0);
+    let none = json!({"computers": []}).to_string();
+    assert!(app.book.answered(&ask.id, &none).list);
+    assert!(app.book.unreadable().is_empty());
+    assert_eq!(app.kept(), [CHAT]);
 }
 
 /// Someone reading far up in a chat stays there while it is read again: what is shown goes at once,
@@ -795,15 +946,16 @@ fn a_chat_read_again_keeps_the_readers_place() {
                 let changed = if ask.args.before == Some(new + 81) && !app.asked.contains(&"no") {
                     app.asked.push("no");
                     refused = true;
-                    app.book.failed(&ask.id)
+                    app.book.failed(&ask.id, Some("No"))
                 } else {
                     app.answer(&mut log, &ask)
                 };
                 assert_eq!(changed.again_ms.is_some(), refused);
+                assert_eq!(changed.say, None, "the reader did not ask for these");
                 let shown = app.book.rows(HERE, CHAT).len();
                 assert!(shown == read || shown >= read + new as usize, "{shown}");
                 let stand = app.book.stand(HERE, CHAT);
-                assert!(stand.read && stand.more && !stand.jumped);
+                assert!(stand.read && stand.more && stand.jumped == 0);
                 assert_eq!(stand.catching_up, shown == read, "{stand:?}");
             }
             if refused {
@@ -827,9 +979,15 @@ fn a_chat_far_behind_shows_its_newest_rows_and_says_so() {
     app.book.open(HERE, CHAT);
     app.settle(&mut log);
     app.shows(&log, 50);
-    assert!(app.book.stand(HERE, CHAT).jumped);
+    assert_eq!(app.book.stand(HERE, CHAT).jumped, 1);
+    // Again, while it is open and the reader was told of the last.
+    (0..2_001).for_each(|_| log.say(CHAT));
+    log.epoch = "another".into();
+    app.told(&mut log);
+    app.shows(&log, 50);
+    assert_eq!(app.book.stand(HERE, CHAT).jumped, 2);
     app.book.older(HERE, CHAT);
-    assert!(!app.book.stand(HERE, CHAT).jumped);
+    assert_eq!(app.book.stand(HERE, CHAT).jumped, 0);
     app.settle(&mut log);
     app.shows(&log, 100);
 }
@@ -1030,7 +1188,7 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
                 let from = held(&app);
                 match answer {
                     Some(answer) => app.book.answered(&id, &answer),
-                    None => app.book.failed(&id),
+                    None => app.book.failed(&id, Some("No")),
                 };
                 // Whoever reads there stays there, but for rows that change places one by one.
                 let to = held(&app).unwrap_or(u64::MAX);
@@ -1048,7 +1206,7 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
         for (id, answer) in answers {
             match answer {
                 Some(answer) => app.book.answered(&id, &answer),
-                None => app.book.failed(&id),
+                None => app.book.failed(&id, Some("No")),
             };
         }
         app.book.again();
@@ -1085,7 +1243,7 @@ fn a_refused_ask_waits_for_a_reason_to_go_again() {
     let mut app = App::default();
     app.book.open(HERE, CHAT);
     for ask in app.book.asks() {
-        app.book.failed(&ask.id);
+        app.book.failed(&ask.id, Some("No"));
     }
     assert!(app.book.stand(HERE, CHAT).failed);
     assert!(app.book.asks().is_empty());
@@ -1098,4 +1256,100 @@ fn a_refused_ask_waits_for_a_reason_to_go_again() {
     app.book.connected();
     app.settle(&mut log);
     app.shows(&log, 1);
+}
+
+#[test]
+fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
+    let mut log = Log::new(1);
+    let mut app = App::default();
+    app.book.connected();
+    app.book.open(HERE, "gone");
+    let ask = app.book.asks().into_iter().find(|ask| ask.action == "page");
+    app.book.failed(&ask.unwrap().id, Some("No"));
+    // Which chats there are is asked still.
+    assert_eq!(app.book.stand(HERE, "gone"), Stand::default());
+    app.book.connected();
+    for _ in 0..5 {
+        for ask in app.book.asks() {
+            match ask.action {
+                "page" => app.book.failed(&ask.id, Some("No")),
+                _ => app.answer(&mut log, &ask),
+            };
+        }
+    }
+    let stand = app.book.stand(HERE, "gone");
+    assert!(stand.gone && !stand.failed, "{stand:?}");
+    log.say("gone");
+    app.told(&mut log);
+    app.book.open(HERE, "gone");
+    app.settle(&mut log);
+    assert!(!app.book.stand(HERE, "gone").gone);
+    assert_eq!(app.book.rows(HERE, "gone").len(), 1);
+}
+
+#[test]
+fn a_chat_is_called_deleted_only_when_the_list_is_known_to_have_every_chat() {
+    let mut log = Log::new(1);
+    let kept = App::open(&mut log).book.saved();
+    log.say("begun since");
+    let opened = |connected: bool| {
+        let mut book = LogBook::restored(&kept);
+        if connected {
+            book.connected();
+        }
+        book.open(HERE, "begun since");
+        App {
+            book,
+            ..App::default()
+        }
+    };
+    let failed = |app: &App| {
+        let stand = app.book.stand(HERE, "begun since");
+        assert!(stand.failed && !stand.gone, "{stand:?}");
+    };
+    // The server refuses each, however often it is asked.
+    let mut app = opened(true);
+    for _ in 0..4 {
+        for ask in app.book.asks() {
+            app.book.failed(&ask.id, Some("No"));
+        }
+        failed(&app);
+        app.book.again();
+        failed(&app);
+    }
+    // It answers what it is asked of the list, the chat's page alone is refused: it is there.
+    let mut app = opened(true);
+    let page = |ask: &Ask| ask.action == "page";
+    for _ in 0..5 {
+        for ask in app.book.asks() {
+            if page(&ask) {
+                app.book.failed(&ask.id, Some("No"));
+            } else {
+                app.answer(&mut log, &ask);
+            }
+        }
+    }
+    failed(&app);
+    // The connection drops after the list was read.
+    let mut app = App::open(&mut log);
+    app.book.open(HERE, "never");
+    let ask = app.book.asks().into_iter().find(page).unwrap();
+    app.book.failed(&ask.id, Some("No"));
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    for ask in app.book.asks() {
+        app.book.failed(&ask.id, Some("No"));
+    }
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    // Asked again, the list has all there are and not this one.
+    app.book.again();
+    let asks = app.book.asks();
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.failed && !stand.gone, "{stand:?}");
+    for ask in &asks {
+        app.answer(&mut log, ask);
+    }
+    let stand = app.book.stand(HERE, "never");
+    assert!(stand.gone && !stand.failed, "{stand:?}");
 }

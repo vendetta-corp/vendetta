@@ -20,12 +20,21 @@ use vendetta_protocol::rpc::conversation::{
 /// which only the owner's input goes on from.
 /// One sent under a `request` is saved first where its agent's are.
 pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    let args = serde_json::from_value(arguments.clone())?;
+    let args: SendMessage = serde_json::from_value(arguments.clone())?;
     if let Some(sent) = super::inbox::take(control, name, &args)? {
         return Ok(serde_json::to_value(sent)?);
     }
-    // However often it is given here, it is one message.
-    deliver(control, name, arguments, &mut Sending::default())
+    // However often it is given here, or tried again under its sender's id, it is one message.
+    let mut message = Sending::of(args.request);
+    let mut sent = deliver(control, name, arguments, &mut message)?;
+    if let Some(row) = message.row() {
+        sent["row"] = serde_json::to_value(row)?;
+    }
+    let reason = serde_json::from_value::<Option<InputBlockReason>>(sent["reason"].clone());
+    if sent["rejected"] == true && matches!(reason, Ok(Some(reason)) if reason.may_pass()) {
+        message.waits();
+    }
+    Ok(sent)
 }
 
 /// Gives a message to its agent, now or not at all.

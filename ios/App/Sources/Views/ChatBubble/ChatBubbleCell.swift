@@ -502,9 +502,10 @@ final class ChatBubbleCell: UICollectionViewCell, UIContextMenuInteractionDelega
         }
         let actions = actions
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            var items: [UIMenuElement] = [
-                UIAction(title: "Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { _ in actions?.reply(message) },
-            ]
+            var items: [UIMenuElement] = []
+            if let reply = actions?.reply {
+                items.append(UIAction(title: "Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { _ in reply(message) })
+            }
             if message.mayBeSpoken {
                 items.append(UIAction(title: "Listen", image: UIImage(systemName: "speaker.wave.2")) { _ in actions?.listen(message) })
             }

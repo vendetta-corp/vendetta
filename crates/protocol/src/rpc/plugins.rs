@@ -681,6 +681,9 @@ pub struct SendImage {
     #[serde(default)]
     pub text: String,
     pub images: Vec<EncodedImage>,
+    /// The message's own id, as `send_message` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 request!(SendImage = "send_image" => Receipt);

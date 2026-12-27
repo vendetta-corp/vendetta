@@ -819,6 +819,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
+    /// the folder their names are told from.
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let folder = transcript.parent().unwrap_or(transcript);
+        (folder.to_owned(), Vec::new())
+    }
+
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
     /// only when all its later records are: one that may not be is not.
     fn quiet(&self, _value: &Value) -> bool {

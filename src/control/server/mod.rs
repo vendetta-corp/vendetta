@@ -116,11 +116,27 @@ vendetta_instance::instance_local! {
     /// terminals and harnesses first. `None` once the watcher's scan had them all.
     static LISTING: Mutex<Option<Instant>> = Mutex::new(None);
 }
+vendetta_instance::instance_local! {
+    /// When the worker started.
+    static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
+}
+
+/// How long after a worker's start a manager of its may still come up, started
+/// by its project's file: `VENDETTA_TEST_MANAGERS_START_MS` in a test.
+const MANAGERS_START: Duration = Duration::from_secs(3 * 60);
+
+/// Whether an agent that is not running may only not run yet.
+pub(crate) fn agents_may_start() -> bool {
+    let within = vendetta_protocol::deadline("MANAGERS_START", MANAGERS_START);
+    let started = *STARTED.lock().unwrap();
+    started.is_some_and(|started| started.elapsed() < within)
+}
 
 /// The worker starts: its agents are listed soon, or a terminal or harness is not coming.
 pub(crate) fn begin_listing() {
     let by = Instant::now() + vendetta_protocol::starting_limit();
     *LISTING.lock().unwrap() = Some(by);
+    *STARTED.lock().unwrap() = Some(Instant::now());
     vendetta_agents::agents::harness_plugins::await_declared(by);
 }
 

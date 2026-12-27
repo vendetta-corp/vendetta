@@ -40,6 +40,7 @@ mod receipts;
 mod runs;
 mod schedules;
 mod tool_detail;
+mod waiting_updates;
 mod workers;
 
 use crate::worker::fleet_agents::{Wake, tell};

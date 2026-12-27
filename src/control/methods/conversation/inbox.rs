@@ -14,7 +14,7 @@ use vendetta_agents::agents::{
     prompts::{Delivery, withdraw},
 };
 use vendetta_protocol::rpc::conversation::{
-    Cancelled, EditPrompt, Edited, OriginKind, SendMessage, SendRefusal, Sent,
+    Cancelled, EditPrompt, Edited, GivenRow, OriginKind, SendMessage, SendRefusal, Sent,
 };
 
 /// How soon one that waits is tried again, and how seldom at last: the longer it has waited, the
@@ -164,6 +164,17 @@ fn stands(control: &Control, id: &str, message: &Message) -> Sent {
     }
 }
 
+/// `sent` with the row of `message`, which is saved.
+fn named(sent: Sent, message: &Message) -> Sent {
+    Sent {
+        row: Some(GivenRow {
+            source: message.request.clone(),
+            ts_ms: message.at_ms,
+        }),
+        ..sent
+    }
+}
+
 fn refused(id: &str, reason: InputBlockReason) -> Sent {
     Sent {
         reason: Some(SendRefusal::Blocked(reason)),
@@ -185,11 +196,11 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     let saves = control.agents.get(&args.id).is_none_or(|identity| {
         !identity.session_id.is_empty() && inbox::saves(identity.provider.as_str())
     });
-    if args.require_idle || !saves {
+    if args.require_idle || control.past_inbox || !saves {
         return Ok(None);
     }
     match inbox::find(request) {
-        Ok(Some(message)) => return Ok(Some(stands(control, &args.id, &message))),
+        Ok(Some(message)) => return Ok(Some(named(stands(control, &args.id, &message), &message))),
         Ok(None) => {}
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
         // An earlier try may have saved it, also where the full disk keeps the log closed.
@@ -243,10 +254,13 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
                 .all(|other| other.conversation_key() != conversation || !unread(control, other))
         });
     if first {
-        return Ok(Some(give(control, &args.id, &message, false)));
+        return Ok(Some(named(
+            give(control, &args.id, &message, false),
+            &message,
+        )));
     }
     inbox::changed();
-    Ok(Some(stands(control, &args.id, &message)))
+    Ok(Some(named(stands(control, &args.id, &message), &message)))
 }
 
 /// Whether no later try can go another way.
