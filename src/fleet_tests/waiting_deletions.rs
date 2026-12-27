@@ -78,7 +78,11 @@ struct Pair {
 impl Pair {
     fn start() -> Self {
         // What is deleted and still has its transcript is not read again.
-        timers(&[("MESSAGE_LOG_LIST", "300"), ("DELETION_AGAIN", "200")]);
+        timers(&[
+            ("MESSAGE_LOG_LIST", "300"),
+            ("DELETION_AGAIN", "200"),
+            ("DELETION_ALERT", "500"),
+        ]);
         let coordinator = Coordinator::start("");
         let a = Worker::start("a", "");
         join_directly(&a, &coordinator, "a");
@@ -141,7 +145,11 @@ impl Pair {
         b.0.linked_to(&self.coordinator.world, "b");
         let other = agent(b, "other", "words-of-another").1;
         self.copied(&["words-of-another"]);
-        assert!(row(a, &self.there(&other)).is_some_and(|row| row.is_null()));
+        let other = self.there(&other);
+        wait(
+            || "A lists the other as any chat".into(),
+            || row(a, &other).filter(Value::is_null),
+        );
         shows(a, &[(key, "refused")]);
         assert_eq!(alerts(b).len(), 1);
     }

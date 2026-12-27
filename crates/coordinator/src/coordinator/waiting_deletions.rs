@@ -34,6 +34,9 @@ use vendetta_protocol::{
 const LIMIT: usize = 1024;
 /// How long after a linked worker gave no answer it is asked again.
 const AGAIN: Duration = Duration::from_secs(10);
+/// How long a worker is linked before it is given an alert: one just started has
+/// no plugin yet that would sound it.
+const LISTENS: Duration = Duration::from_secs(10);
 /// The most of a worker's reason kept: an alert holds it with its own words.
 const REASON: usize = 160;
 
@@ -98,6 +101,8 @@ struct State {
     asking: HashSet<String>,
     /// When one that gave no answer is asked again.
     again: HashMap<String, Instant>,
+    /// When each linked last.
+    linked: HashMap<String, Instant>,
 }
 
 /// What a worker answered.
@@ -241,8 +246,20 @@ impl WaitingDeletions {
 
     /// Worker `id` linked: it is asked now.
     pub fn linked(&self, id: &str) {
-        self.lock().again.remove(id);
+        let mut state = self.lock();
+        state.again.remove(id);
+        state.linked.insert(id.to_owned(), Instant::now());
         self.changed.notify_all();
+    }
+
+    /// Whether an alert given to worker `id` now sounds.
+    fn listens(&self, id: &str) -> bool {
+        let listens = vendetta_protocol::timer("DELETION_ALERT", LISTENS);
+        let state = self.lock();
+        state
+            .linked
+            .get(id)
+            .is_none_or(|at| at.elapsed() >= listens)
     }
 
     /// The next worker with anything to do, once `reached` says it can be asked;
@@ -415,7 +432,7 @@ fn step(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Result<bool>
         return Ok(true);
     }
     if one.state == WaitingState::Refused {
-        let told = alert(coordinator, worker, one);
+        let told = deletions.listens(worker) && alert(coordinator, worker, one);
         if told {
             deletions.change_one(one, |kept| kept.untold = false)?;
         }
@@ -663,8 +680,10 @@ mod tests {
         deletions.asked(B, false);
         deletions.ask(&key(A, "one"), false, 1).unwrap();
         assert_eq!(deletions.next(|_| true), A, "B is asked again at once");
+        assert!(deletions.listens(B));
         deletions.linked(B);
         assert_eq!(deletions.next(|_| true), B);
+        assert!(!deletions.listens(B), "nothing there sounds an alert yet");
     }
 
     #[test]
