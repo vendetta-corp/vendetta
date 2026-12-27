@@ -6,14 +6,17 @@
     repair.py --look    whether going back is free, while all runs; changes nothing
 
 It takes out two things, each file copied beside itself first: `owed`, the ids of messages on their way to their
-computer, of the chats' files, and `removed` of computers the owner took from the coordinator. It says which chats,
-never what was written. macOS's Python 3.9 runs it."""
+computer, of the chats' files, and `removed` of computers the owner took from the coordinator. A chat that has no
+other trace of such a message is marked, so that the version before says there that it may not have arrived. What
+fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
+written. macOS's Python 3.9 runs it."""
 
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -25,6 +28,7 @@ STATE = Path.home() / ".local" / "state"
 COORDINATOR = STATE / "vendetta-coordinator"
 CONFIG = Path.home() / ".config" / "vendetta" / "coordinator.toml"
 DEPLOY = Path.home() / ".cache" / "vendetta-deploy" / "state"
+RETIRED = 64  # how many settled messages the version before keeps of a chat
 
 
 def workers():
@@ -54,77 +58,130 @@ def read(path):
     return (value, raw) if isinstance(value, dict) else (None, b"")
 
 
+def why(error):
+    """What went wrong, without what an error quotes of a file."""
+    return getattr(error, "strerror", None) or type(error).__name__
+
+
+def person(path):
+    """Whose PATH is on this machine; nothing for the owner's."""
+    found = re.search(r"/vendetta/people/([^/]+)/state/", str(path))
+    return found[1] if found else ""
+
+
 def chats_files():
-    """Each chats file with messages on their way: its path, what it holds, and its bytes."""
+    """The chats files of this machine."""
     folders = [*(worker / "notifications" for worker in workers()), COORDINATOR / "plugins/vendetta/notifications"]
-    for path in sorted(path for folder in folders for path in folder.glob("messaging-*.json")):
-        value, raw = read(path)
-        if value and value.get("owed"):
-            yield path, value, raw
+    return sorted(path for folder in folders for path in folder.glob("messaging-*.json"))
 
 
 def counted(names):
     return ", ".join(f"{name} ({count})" for name, count in sorted(Counter(names).items()))
 
 
-def owed_chats(value):
-    """The chats whose messages are on their way in a chats file, by name and with how many."""
-    titles = {written(topic.get("destination")): topic.get("title") or topic.get("name") for topic in value.get("topics", [])}
-    return counted(titles.get(written(owed.get("destination"))) or "a chat without a name" for owed in value["owed"])
+def objects(value):
+    return [one for one in value if isinstance(one, dict)] if isinstance(value, list) else []
+
+
+def on_their_way(path, value):
+    """How many messages of a chats file are on their way, and in which chats."""
+    owed = value["owed"]
+    said = f"{len(owed) if isinstance(owed, list) else 'unreadable'} messages on their way"
+    if person(path):
+        return f"{said} of {person(path)}'s"
+    titles = {written(topic.get("destination")): topic.get("title") or topic.get("name") for topic in objects(value.get("topics"))}
+    return f"{said}: " + counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in objects(owed))
+
+
+def mark(value):
+    """Marks each chat of whose message on its way `owed` was the only trace: the version before tells the owner
+    of one it finds marked, as of any whose sending was cut short."""
+    told = {one.get("sequence") for one in [*objects(value.get("spoken")), *objects([value.get("update")])]}
+    told |= {at for held in objects(value.get("held_inputs")) for at in held.get("sequences", [])}
+    left = {written(one.get("destination")): one["sequence"] for one in objects(value["owed"])
+            if isinstance(one.get("sequence"), int) and one["sequence"] not in told}
+    for topic in objects(value.get("topics")):
+        # Full of older ones, the version before could not settle this one.
+        if topic.get("pending") is None and len(topic.get("retired_operations", [])) < RETIRED:
+            if (sequence := left.get(written(topic.get("destination")))) is not None:
+                topic["pending"] = {"kind": "input", "sequence": sequence}
 
 
 def removed_workers():
     value, _ = read(COORDINATOR / "workers.json")
-    return value, [former for former in (value or {}).get("former", []) if "removed" in former]
+    return value, [former for former in objects((value or {}).get("former")) if "removed" in former]
 
 
 def keep(path, stamp):
     copy = path.with_name(f"{path.name}.before-back-{stamp}")
-    shutil.copy2(path, copy)
+    replace(copy, path.read_bytes(), path)
     print(f"  as it was: {short(copy)}")
 
 
-def replace(path, raw):
-    """Writes RAW in PATH's place, whole or not at all, for its owner alone."""
+def replace(path, raw, like):
+    """Writes RAW in PATH's place, whole or not at all, with the mode of LIKE."""
     there, new = tempfile.mkstemp(prefix=".repair-", dir=path.parent)
-    with os.fdopen(there, "wb") as file:
-        file.write(raw)
-        file.flush()
-        os.fsync(file.fileno())
-    shutil.copymode(path, new)
-    os.replace(new, path)
+    try:
+        with os.fdopen(there, "wb") as file:
+            file.write(raw)
+            file.flush()
+            os.fsync(file.fileno())
+        shutil.copymode(like, new)
+        os.replace(new, path)
+    except BaseException:
+        os.unlink(new)
+        raise
 
 
-def repair():
-    all_read()  # said, for a machine that went back with nobody watching: the words stay in the log
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    for path, value, raw in chats_files():
-        print(f"took {len(value['owed'])} messages on their way out of {short(path)}: {owed_chats(value)}")
-        keep(path, stamp)
-        del value["owed"]
-        new = written(value)
-        # The small file beside it, how far each chat was read, names the bytes it belongs to. First, so that a
-        # repair cut short here finds the chats file as it was and does both again.
-        beside = path.with_name(path.name + ".cursors")
-        side, _ = read(beside)
-        if side and side.get("state") == hashlib.sha256(raw).hexdigest():
-            keep(beside, stamp)
-            side["state"] = hashlib.sha256(new).hexdigest()
-            replace(beside, written(side))
-        replace(path, new)
+def repair_workers(path, stamp):
     value, removed = removed_workers()
     if removed:
-        path = COORDINATOR / "workers.json"
-        print(f"no longer noted as removed for good: {', '.join(former['name'] for former in removed)}; the version before shows their chats again")
+        print(f"no longer noted as removed for good: {', '.join(str(former.get('name')) for former in removed)}; the version before shows their chats again")
         keep(path, stamp)
         for former in removed:
             del former["removed"]
-        replace(path, written(value, indent=2))
+        replace(path, written(value, indent=2), path)
+
+
+def repair_chats(path, stamp):
+    value, raw = read(path)
+    if not value or "owed" not in value:
+        return
+    print(f"takes out {on_their_way(path, value)}, from {short(path)}")
+    keep(path, stamp)
+    try:
+        mark(value)
+    except Exception as error:  # the file opens all the same
+        print(f"  not every chat says that a message may not have arrived: {why(error)}")
+    del value["owed"]
+    new = written(value)
+    # The small file beside it, how far each chat was read, names the bytes it belongs to. First, so that a
+    # repair cut short here finds the chats file as it was and does both again.
+    beside = path.with_name(path.name + ".cursors")
+    side, _ = read(beside)
+    if side and side.get("state") == hashlib.sha256(raw).hexdigest():
+        keep(beside, stamp)
+        side["state"] = hashlib.sha256(new).hexdigest()
+        replace(beside, written(side), beside)
+    replace(path, new, path)
+
+
+def repair():
+    """Each file by itself, the coordinator's list first, without which it does not start; whether all went well."""
+    stamp, well = time.strftime("%Y%m%d-%H%M%S"), True
+    for one, path in [(repair_workers, COORDINATOR / "workers.json"), *((repair_chats, path) for path in chats_files())]:
+        try:
+            one(path, stamp)
+        except Exception as error:
+            print(f"NOT REPAIRED: {short(path)}: {why(error)}")
+            well = False
+    all_read()  # said, for a machine that went back with nobody watching: the words stay in the log
+    return well
 
 
 def saved(log):
     """The messages saved in LOG that their agents did not read yet, by chat: those that wait here, and those given.
-    The worker holds its log for itself: a copy is read, made while it stood still."""
+    The worker holds its log for itself: a copy is read, made while it stood still. Last, how many can't be read."""
     with tempfile.TemporaryDirectory(prefix="vendetta-look-") as folder:
         copy = Path(folder) / "log.db"
         files = [(path, copy.with_name("log.db" + path.name[len(log.name):])) for path in (log, log.with_name(log.name + "-wal"))]
@@ -149,11 +206,14 @@ def saved(log):
         finally:
             db.close()
     # One from before messages were saved has no `kept`: the version before follows it as this one does.
-    names = {"waiting": [], "given": []}
+    names, odd = {"waiting": [], "given": []}, 0
     for state, title, data in rows:
-        if "kept" in json.loads(data or "{}"):
-            names[state].append(title or "a chat without a name")
-    return names["waiting"], names["given"]
+        try:
+            if "kept" in json.loads(data or "{}"):
+                names[state].append(str(title or "a chat without a name"))
+        except (TypeError, ValueError):
+            odd += 1
+    return names["waiting"], names["given"], odd
 
 
 def all_read():
@@ -162,20 +222,22 @@ def all_read():
     known = True
     for worker in workers():
         log = worker / "log" / "log.db"
-        if not log.exists():
-            continue
         try:
-            waiting, given = saved(log)
-        except (OSError, ValueError, sqlite3.Error) as error:
-            print(f"NOT KNOWN whether saved messages wait: {short(log)}: {error}")
+            if not log.exists():
+                continue
+            waiting, given, odd = saved(log)
+        except Exception as error:
+            print(f"NOT KNOWN whether saved messages wait: {short(log)}: {why(error)}")
             known = False
             continue
-        whose = f" of {worker.parent.parent.name}" if worker != STATE / "vendetta" else ""
-        if waiting:
-            print(f"{len(waiting)} saved messages{whose} were never given to their agents, and will not be once this goes back: {counted(waiting)}")
-        if given:
-            print(f"{len(given)} saved messages{whose} are with their agents, not read yet, and may be lost once this goes back: {counted(given)}")
-        known = known and not waiting and not given
+        whose = f" of {person(log)}'s" if person(log) else ""
+        for names, what in ((waiting, "were never given to their agents, and will not be once this goes back"),
+                            (given, "are with their agents, not read yet, and may be lost once this goes back")):
+            if names:
+                print(f"{len(names)} saved messages{whose} {what}" + ("" if whose else f": {counted(names)}"))
+        if odd:
+            print(f"NOT KNOWN whether {odd} saved messages{whose} wait: they are not as this program knows them")
+        known = known and not waiting and not given and not odd
     return known
 
 
@@ -188,10 +250,17 @@ def look():
     elif keys:
         print(f"first put these into each computer's own config.toml and take them out of {short(CONFIG)}, which the version before refuses whole: {', '.join(keys)}")
     free = free and keys == []
-    for path, value, _ in chats_files():
-        print(f"going back takes {len(value['owed'])} messages on their way out of {short(path)}: {owed_chats(value)}")
+    for path in chats_files():
+        try:
+            value, _ = read(path)
+            if value and "owed" in value:
+                print(f"going back takes out {on_their_way(path, value)}, from {short(path)}")
+                free = False
+        except Exception as error:
+            print(f"NOT KNOWN whether messages are on their way: {short(path)}: {why(error)}")
+            free = False
     if removed := removed_workers()[1]:
-        print(f"going back shows the chats of a removed computer again: {', '.join(former['name'] for former in removed)}")
+        print(f"going back shows the chats of a removed computer again: {', '.join(str(former.get('name')) for former in removed)}")
     print("going back is free" if free else "going back is NOT free: see to the above, and look again")
     return free
 
@@ -212,20 +281,27 @@ def launch_settings():
     return sorted(found)
 
 
+def too_long(*_):
+    """host.sh's time for the whole is over: what runs now fails, and each thing after it has 5 s."""
+    signal.alarm(5)
+    raise TimeoutError(0, "it took too long")
+
+
 def main():
     asked = sys.argv[1:]
     if asked == ["--look"]:
         sys.exit(not look())
     if asked == ["--try"]:
-        for _ in chats_files():
-            pass
+        for path in chats_files():
+            read(path)
         removed_workers()
     elif asked:
         sys.exit(__doc__)
     elif not DEPLOY.exists() or not re.search(r"^reached=back$", DEPLOY.read_text(), re.M):
         sys.exit("only a machine that goes back is repaired: deploy.py --back COMMIT")
     else:
-        repair()
+        signal.signal(signal.SIGALRM, too_long)
+        sys.exit(not repair())
 
 
 if __name__ == "__main__":

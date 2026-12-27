@@ -23,13 +23,14 @@ def place(thread: str) -> dict:
     return {"channel": "app", "thread": thread, "group": "g1"}
 
 
-def chats(owed=()) -> bytes:
-    """A chats file of the router's, its keys in its order."""
-    topics = [{"conversation_key": f"k{at}", "destination": place(f"t{at}"), "name": "n", "title": title, "cursor": "é"}
+def chats(owed=(), marked={}, held=()) -> bytes:
+    """A chats file of the router's, its keys in its order: MARKED chats have a message whose sending was cut short."""
+    topics = [{"conversation_key": f"k{at}", "destination": place(f"t{at}"), "name": "n", "title": title, "cursor": "é",
+               "pending": {"kind": "input", "sequence": marked[at]} if at in marked else None}
               for at, title in enumerate(("Groceries – März", "Boat"))]
     on_their_way = [{"request": f"r{at}", "sequence": at, "destination": place(thread), "message": f"m{at}"}
                     for at, thread in enumerate(owed)]
-    return compact({"version": 9, "topics": topics, "held_inputs": [], **({"owed": on_their_way} if owed else {}), "generation": 7})
+    return compact({"version": 9, "topics": topics, "held_inputs": [{"destination": place("t0"), "sequences": list(held)}] if held else [], **({"owed": on_their_way} if owed else {}), "generation": 7})
 
 
 def cursors(of: bytes) -> bytes:
@@ -74,12 +75,14 @@ def main() -> None:
         write(own.with_name("messaging-telegram-1-2.json"), b"cut sho")
         write(coordinator / "workers.json", workers(removed=True))
         before = files()
+        after = chats(marked={0: 0, 1: 2})  # each chat says that a message may not have arrived
 
         # Nothing changes before a deploy, by a look, or on a machine that does not go back.
         run("--try")
-        said = run("--look")
-        assert "going back is free" in said and "removed computer again: old laptop" in said, said
-        assert "takes 3 messages" in said and "Boat (2), Groceries – März (1)" in said, said
+        said = run("--look", ok=False)
+        assert "NOT free" in said and "removed computer again: old laptop" in said, said
+        assert "takes out 3 messages" in said and "Boat (2), Groceries – März (1)" in said, said
+        assert "1 messages on their way of ann's, from" in said, said
         assert "only a machine that goes back" in run(ok=False)
         write(deploy, b"asked=x\nreached=done\\ ended\n")
         assert "only a machine that goes back" in run(ok=False)
@@ -87,24 +90,42 @@ def main() -> None:
         assert files() == before
 
         # Cut short between the two files that belong together, then done again and once more.
-        write(beside, cursors(chats()))
+        write(beside, cursors(after))
         write(deploy, b"asked=x\nreached=back\n")
         said = run()
-        assert own.read_bytes() == chats() and beside.read_bytes() == cursors(chats())
-        assert "a chat without a name (1)" in said and "left alone" in said, said
+        assert own.read_bytes() == after and beside.read_bytes() == cursors(after)
+        assert "a chat without a name" not in said and "left alone" in said, said
         write(own, before[own])
         write(beside, before[beside])
         for copy in own.parent.glob("*.before-back-*"):
             copy.unlink()
         run()
         assert "took" not in run()
-        for path, now in ((own, chats()), (ann, chats()), (edge, chats()), (beside, cursors(chats())), (coordinator / "workers.json", workers(removed=False))):
+        for path, now in ((own, after), (ann, chats()), (edge, chats()), (beside, cursors(after)), (coordinator / "workers.json", workers(removed=False))):
             assert path.read_bytes() == now, path
             assert path.stat().st_mode & 0o777 == 0o600
         # What it changed is beside it, and what it had no part in is as it was.
         for path, raw in before.items():
             copies = [copy.read_bytes() for copy in path.parent.glob(path.name + ".before-back-*")]
             assert copies == ([raw] if path.read_bytes() != raw else []), path
+
+        # One the file still tells of is not told twice, and an older mark stays.
+        write(own, chats(("t0", "t1"), marked={1: 9}, held=(0,)))
+        run()
+        assert own.read_bytes() == chats(marked={1: 9}, held=(0,))
+        # What can't be repaired is named and keeps nothing else from it, nor does an odd message on its way.
+        folder = ann.parent
+        write(ann, chats(("t0",)))
+        write(own, chats().replace(b'"generation"', b'"owed":[7,{"sequence":"x"}],"generation"'))
+        write(coordinator / "workers.json", workers(removed=True))
+        folder.chmod(0o500)
+        said = run(ok=False)
+        folder.chmod(0o700)
+        assert f"NOT REPAIRED: ~/{ann.relative_to(home)}: Permission denied" in said and "Groceries" not in said, said
+        assert ann.read_bytes() == chats(("t0",)) and own.read_bytes() == chats()
+        assert (coordinator / "workers.json").read_bytes() == workers(removed=False)
+        run()
+        assert ann.read_bytes() == chats(marked={0: 0}) and not list(home.rglob(".repair-*"))
 
         # Saved messages their agents did not read, in a log the worker holds, part of it in the file beside it.
         path = state / "vendetta/log/log.db"
@@ -129,6 +150,10 @@ def main() -> None:
         assert log.execute("SELECT count(*) FROM row").fetchone() == (7,)
         # Said on going back too, whose services are stopped by then.
         assert "3 saved messages were never given" in run()
+        # One in a state this program does not know is not free, and stops nothing.
+        log.execute("INSERT INTO row VALUES (1, 'waiting', 'r7', ?, 'cut sho')", (WORDS,))
+        log.commit()
+        assert "NOT KNOWN whether 1 saved messages wait" in run()
         log.close()
         assert {name: raw for name, raw in files().items() if name.parent != path.parent} == before
         path.write_bytes(b"no database, or one of a later version")

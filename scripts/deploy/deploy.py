@@ -321,7 +321,7 @@ class Host:
         self.say(f"FAILED: {reason}")
         self.say("going back")
         try:
-            self.step("back", commit, 360)
+            self.say(self.step("back", commit, 360))
         except Failed as error:
             raise Failed(f"{reason}; and it could not go back: {error}") from None
         _, left = self.settled()
