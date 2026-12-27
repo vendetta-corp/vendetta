@@ -2,8 +2,8 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
-    Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
+    Call, CommandList, Ended, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS,
+    Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
     command_id,
 };
 use super::{
@@ -742,7 +742,7 @@ impl Host {
                 Ok(json!({"v":1,"ok":true}))
             }
             "/decision" => {
-                let ended: crate::bridge::wire::Ended = serde_json::from_slice(bytes)?;
+                let ended: Ended = serde_json::from_slice(bytes)?;
                 ensure!(
                     ended.v == 1
                         && ended.session_id == self.identity.session_id
