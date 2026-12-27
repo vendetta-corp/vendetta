@@ -4,6 +4,7 @@
 //! crash anywhere leaves a row that says where it was. The same request again is the same row.
 
 use super::{
+    attached,
     copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
     session_key,
@@ -114,14 +115,20 @@ pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
 }
 
 /// Whether this worker saves the messages of `provider`'s agents before it gives them: one whose
-/// harness says what became of each, where a log is kept that can be read.
+/// harness says what became of each, where a log is kept that can be read, or may be in a moment.
 pub fn saves(provider: &str) -> bool {
     vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_none()
         && crate::agents::harness::capabilities(provider).has_mod
-        && !matches!(
-            &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
-            Open::Never
-        )
+        && !never_opens()
+}
+
+/// Whether nothing can be saved here, nor will be soon: messages go as they would without a log.
+pub fn never_opens() -> bool {
+    match &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        Open::Never => true,
+        Open::Soon(since) => !is_awaited(*since),
+        _ => false,
+    }
 }
 
 /// A message changed, or may go now.
@@ -161,6 +168,9 @@ pub struct Kept {
     /// before is not it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_ms: Option<i64>,
+    /// The files its text names ([`attached`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 /// A message of the inbox, as its row was when it was read.
@@ -240,6 +250,7 @@ pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<M
             content,
         },
     )?;
+    attached::follow(State::Waiting, &kept.files);
     read(&log, row)?.ok_or(Error::NoRow)
 }
 
@@ -392,6 +403,7 @@ impl Message {
         if self.state != to || self.why.as_deref() != why {
             log.settle(&self.chat, self.key, to, why)?;
             drop(log);
+            attached::follow(to, &self.kept.files);
             changed();
         }
         Ok(true)

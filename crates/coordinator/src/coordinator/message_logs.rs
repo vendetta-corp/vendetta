@@ -2,14 +2,15 @@
 //! (docs/dev/coordinator.md).
 //!
 //! A worker writes its own copy, on its link, and nobody else's; only the owner's app reads them
-//! ([`reading`]). Each batch comes with the place it follows on, so what is lost or comes twice
-//! shows at once. Errors and printed lines name workers and counts, never what a chat says: a
-//! batch that cannot be read is refused without the parser's words, which quote it.
+//! ([`reading`]), and its worker may compare how many rows it has and which. Each batch comes with
+//! the place it follows on, so what is lost or comes twice shows at once. Errors and printed lines
+//! name workers and counts, never what a chat says: a batch that cannot be read is refused without
+//! the parser's words, which quote it.
 
 pub(super) mod reading;
 
 use super::{link::Link, serve::Coordinator};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -30,6 +31,9 @@ const ROOM: Room = Room {
 };
 /// How often the disk is looked at, while there is something to copy.
 const LOOK: Duration = Duration::from_secs(60);
+/// The most chats summed in one call.
+const SUMS: usize = 100;
+
 /// A copy, once its worker or the owner needed it.
 type Open = Arc<Mutex<Option<Copied>>>;
 
@@ -137,6 +141,12 @@ impl MessageLogs {
                 }
                 return Ok(json!({}));
             }
+            "log_sums" => {
+                let params: Asked = read(params, method)?;
+                ensure!(params.chats.len() <= SUMS, "log_sums: too many chats");
+                let sums = self.with(id, |copied| copied.sums(&params.chats))?;
+                return Ok(serde_json::to_value(sums)?);
+            }
             "log_session_at" => {
                 let params: Session = read(params, method)?;
                 let files = match self.with(id, |copied| copied.session_files(&params.chat)) {
@@ -215,6 +225,11 @@ struct At {
 #[derive(Deserialize)]
 struct Copy {
     changes: Changes,
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    chats: Vec<String>,
 }
 
 #[derive(Deserialize)]

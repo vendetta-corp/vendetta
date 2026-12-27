@@ -54,6 +54,11 @@ function step(state: chat.ChatState, frame: unknown): chat.ChatState {
 }
 
 describe("chat state", () => {
+  it("measures a chat's text as it reads, whatever its letters", () => {
+    const state = step(loaded(), { type: "message", seq: 6, message: wire({ id: "300", topic: "t3", from: "agent", ts: 4000, text: "Готово 👍" }) });
+    expect(Array.from(chat.drawnSizes(state, "t3"))).toEqual(["cart done".length, "Готово 👍".length]);
+  });
+
   it("shows the server's list, the Master above it", () => {
     const state = served(loaded());
     const tree = chat.tree(state);
@@ -223,9 +228,9 @@ describe("chat state", () => {
     let state = loaded();
     expect(chat.unread(state, "t1")).toBe(1);
     expect(chat.totalUnread(state)).toBe(2);
-    let marker: number | undefined;
+    let marker: chat.ReadMark | undefined;
     [state, marker] = chat.markAllRead(state, "t1");
-    expect(marker).toBe(100);
+    expect(marker).toEqual({ upto: "100" });
     expect(chat.markAllRead(state, "t1")[1]).toBeUndefined();
     state = step(state, { type: "read", seq: 6, topic: "t3", upto: "200" });
     expect(chat.totalUnread(state)).toBe(0);

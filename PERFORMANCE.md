@@ -164,6 +164,12 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   and 4.3 ms; a chat's change on a project's screen 43.8 → 27.2 and 28.3 ms. The other screens
   show no gain: on a busier computer they measured the same or slower. Working lists out in
   `onChange` and setting state instead draws the screen twice for each change of a chat.
+- A chat drawn from the message log is drawn on from the first row that changed
+  (`crates/kit/src/live_log.rs`): a word the agent says draws no row again, a new row only itself,
+  and what a row names (`source`, `about`, a decided call) is looked up by key, never searched for.
+  Release, M-series Mac: a word at 500 / 5,000 rows 1.5 / 12.8 → 0.003 ms, at 20,000 with
+  a decision for every fifth row 120 → 0.006 ms; the first drawing of 5,000 takes 7 ms.
+  `a_word_more_draws_no_row_again` counts the rows.
 - An alert's sound set up `AVAudioSession` and `AVAudioPlayer` on the main thread; a simulator
   without audio held it ~25 s per call (a 30 s freeze in the UI tests). They run on their own queue.
 

@@ -138,7 +138,9 @@ impl Model {
             return;
         }
         let text = shown_text(message);
-        let reply = message.reply_to.clone();
+        // As it was sent: drawn from the message log, it names what is on screen.
+        let sent = self.chat.find(Some(&topic), &message.id);
+        let reply = sent.unwrap_or(message).reply_to.clone();
         let kept = self.kept(message).cloned();
         let attachments = kept
             .as_ref()
@@ -606,15 +608,18 @@ impl Model {
             self.toast = Some(("It is still sending.".into(), false));
             return;
         }
+        let name = blob.file_name.clone().unwrap_or_else(|| {
+            let extension = blob.mime.split('/').nth(1).unwrap_or("bin");
+            format!("attachment.{extension}")
+        });
+        if self.read_logged(&blob.id, Some(name.clone())) {
+            return;
+        }
         if models::is_video(blob) {
             self.media(&blob.id);
             return;
         }
         let request = self.next_id("open");
-        let name = blob.file_name.clone().unwrap_or_else(|| {
-            let extension = blob.mime.split('/').nth(1).unwrap_or("bin");
-            format!("attachment.{extension}")
-        });
         self.outbox
             .push(json!({"type": "fetch", "blob": blob.id, "request": request}));
         self.fetching
@@ -670,24 +675,27 @@ impl Model {
                 blob: blob.to_owned(),
                 bytes,
             }),
-            Fetching::Open { name, .. } => {
-                let name: String = name
-                    .chars()
-                    .map(|c| if c == '/' || c.is_control() { '_' } else { c })
-                    .collect();
-                let folder = self.open_folder.clone();
-                let short: String = blob.chars().rev().take(8).collect();
-                let path = folder.join(format!("{short}-{name}"));
-                let written = path.exists()
-                    || attach::private_dir(&folder)
-                        .and_then(|()| Ok(vendetta_safe_fs::write_private_new(&path, &bytes)?))
-                        .is_ok();
-                if written {
-                    self.arrived.push(Arrived::Open(path));
-                } else {
-                    self.toast = Some((format!("Could not keep {name} to open it"), true));
-                }
-            }
+            Fetching::Open { name, .. } => self.open_bytes(blob, &name, &bytes),
+        }
+    }
+
+    /// Opens a file's `bytes` from a private copy, told from others of its `name` by its `id`.
+    pub(super) fn open_bytes(&mut self, id: &str, name: &str, bytes: &[u8]) {
+        let name: String = name
+            .chars()
+            .map(|c| if c == '/' || c.is_control() { '_' } else { c })
+            .collect();
+        let folder = self.open_folder.clone();
+        let short: String = id.chars().rev().take(8).collect();
+        let path = folder.join(format!("{short}-{name}"));
+        let written = path.exists()
+            || attach::private_dir(&folder)
+                .and_then(|()| Ok(vendetta_safe_fs::write_private_new(&path, bytes)?))
+                .is_ok();
+        if written {
+            self.arrived.push(Arrived::Open(path));
+        } else {
+            self.toast = Some((format!("Could not keep {name} to open it"), true));
         }
     }
 

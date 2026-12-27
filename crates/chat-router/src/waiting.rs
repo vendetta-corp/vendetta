@@ -708,6 +708,7 @@ impl Router {
         }
         for update in dropped {
             self.release_held_input(key, update.sequence);
+            self.disown(update.sequence);
         }
         for topic in &mut self.state.topics {
             // A resume's first prompt that never went leaves nothing uncertain.

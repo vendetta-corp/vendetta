@@ -275,7 +275,9 @@ export class SendingSlice {
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments));
+        // As it was sent: drawn from the message log, it names what is on screen.
+        const replyTo = chat.find(this.state, message.topic, message.id)?.replyTo ?? message.replyTo;
+        this.send(message.text, message.topic, replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments));
       }
     } finally {
       this.retrying.delete(retry);
@@ -303,7 +305,7 @@ export class SendingSlice {
     this.release(clientId);
     // It names the same agents, tasks and photos again, as it did the first time.
     const named = this.firstSent.get(clientId)?.mentions?.filter((mention) => mention.kind !== "photo") ?? [];
-    this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, [...named, ...photoRefs(message.text, attachments)], undefined, clientId);
+    this.send(message.text, message.topic, current.replyTo ?? message.progressItem, attachments, [...named, ...photoRefs(message.text, attachments)], undefined, clientId);
     return undefined;
   }
 

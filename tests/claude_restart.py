@@ -8,7 +8,7 @@ alone while the login Claude keeps is unchanged. Once that login is written agai
 session renewing it does), the worker restarts the agent once, in the same conversation, and
 sends the prompt that failed again, exactly once, with a note in its chat. Refused again soon
 after, it is only noted. The owner's restart is refused mid-turn; forced, a prompt the Mod
-held is withdrawn and sent again once the new run takes input, exactly once. The CLI
+held is withdrawn and given again, under the same id, once the new run takes input, exactly once. The CLI
 restarts an idle one. A restart whose resume fails says so, and the conversation resumes from
 its history. Where the configured program is not there, the agent is left running.
 
@@ -239,8 +239,9 @@ def main():
         gone = call('process_gone', {'process_key': agent['process_key']})
         assert gone['gone'] is True and gone.get('ended') == 'restarted', gone
         wait(lambda: answered(DURING) == 1, lambda: f'The held prompt was not sent again: {requests}', timeout=120)
-        delivery = next(p['delivery'] for p in call('prompts')['prompts'] if p['prompt'] == held['prompt'])
-        assert delivery == 'cancelled', delivery
+        # It is one message all along, saved: the new run reads it under the id its sender has.
+        delivery = lambda: next(p['delivery'] for p in call('prompts')['prompts'] if p['prompt'] == held['prompt'])
+        wait(lambda: delivery() == 'read', lambda: f'The held prompt does not read as read: {delivery()}')
         after = wait(lambda: idle(other_than=agent['pid']), lambda: f'Not idle after: {claude()}', timeout=60)
         assert after['conversation_key'] == key and answered(DURING) == 1, (after, requests)
         print('PASS the owner\'s restart is refused mid-turn; forced, its held prompt runs exactly once')
