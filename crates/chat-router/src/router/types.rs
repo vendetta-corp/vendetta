@@ -96,8 +96,7 @@ impl Resumed {
             Self::Host { target, server } => {
                 agent.sandbox.is_none()
                     && agent.server_key.as_deref() == Some(server.as_str())
-                    && format!("{}:{}.{}", agent.tmux_session_id, agent.window, agent.pane)
-                        == *target
+                    && agent.target() == *target
             }
             Self::Sandbox { name, process } => {
                 agent

@@ -397,6 +397,20 @@ pub fn prepare_dead_resume(harness: &Arc<Mutex<Harness>>) {
     h.agents.clear();
 }
 
+/// After [`prepare_dead_resume`], the conversation is another worker's, which
+/// resumes it at `target`: listed here with its pane under `worker` alone.
+pub fn resume_elsewhere(harness: &Arc<Mutex<Harness>>, target: &str) {
+    const WORKER: &str = "00112233aabbccdd";
+    let mut h = harness.lock();
+    h.resume_receipt = Some(json!({"target": target, "server_key": "server-exact"}));
+    let agent = &mut h.resumed_agents.as_mut().unwrap()[0];
+    agent["worker"] = json!({"id": WORKER, "name": "lab", "pid": 5, "pane": agent["pane"],
+        "window": agent["window"], "session": agent["tmux_session_id"]});
+    for field in ["pane", "window", "tmux_session_id"] {
+        agent[field] = json!("");
+    }
+}
+
 pub fn resume_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
     harness
         .lock()
