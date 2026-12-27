@@ -437,6 +437,10 @@ impl Joined {
             worker.resting = Some(Resting { until, why });
             worker.outdate(why);
         }
+        // Asked for before the rest began: old after it, as the others are.
+        if let Some(resting) = state.resting {
+            worker.outdate(resting.why);
+        }
         self.woken.notify_all();
     }
 
@@ -491,7 +495,7 @@ impl Joined {
     /// marked with its worker, and `computers` says of each whose rows are not
     /// its present ones since when, and why.
     pub(super) fn answer(&self, coordinator: &Coordinator, method: &str) -> Value {
-        let copies = match method {
+        let mut copies = match method {
             "list_agents" => agents(coordinator),
             _ => self.copies(coordinator, method),
         };
@@ -502,7 +506,16 @@ impl Joined {
                 sort_history(&mut listing);
                 listing
             }
-            "overview" => self.overview(coordinator, &copies),
+            "overview" => {
+                let files = self.copies(coordinator, "project_files");
+                let board = overview(coordinator, &copies, &files);
+                for copy in &mut copies {
+                    if let Some(files) = files.iter().find(|files| files.id == copy.id) {
+                        copy.with(files);
+                    }
+                }
+                board
+            }
             "list_projects" => projects(coordinator, &copies),
             "project_files" => json!({"files": files(coordinator, &copies)}),
             "alerts" => {
@@ -526,20 +539,32 @@ impl Joined {
         listing["computers"] = json!(computers.collect::<Vec<_>>());
         listing
     }
+}
 
-    fn overview(&self, coordinator: &Coordinator, copies: &[Copy]) -> Value {
-        let master = master(coordinator);
-        let board = answered(copies).find(|(copy, _)| Some(&copy.id) == master.as_ref());
-        // Its schedules and tasks are the Master's worker's.
-        let board = board.filter(|(_, answer)| answer.is_object());
-        let mut board = board.map_or_else(unknown_board, |(_, answer)| answer.clone());
-        for section in SECTIONS {
-            board[section] = json!(entries(coordinator, copies, section));
+fn overview(coordinator: &Coordinator, copies: &[Copy], files: &[Copy]) -> Value {
+    let master = master(coordinator);
+    let board = answered(copies).find(|(copy, _)| Some(&copy.id) == master.as_ref());
+    // Its schedules and tasks are the Master's worker's.
+    let board = board.filter(|(_, answer)| answer.is_object());
+    let mut board = board.map_or_else(unknown_board, |(_, answer)| answer.clone());
+    for section in SECTIONS {
+        board[section] = json!(entries(coordinator, copies, section));
+    }
+    let files = self::files(coordinator, files);
+    board["project_files"] = json!(vendetta_projects::projects::file::waiting(files));
+    sort_overview(&mut board);
+    board
+}
+
+impl Copy {
+    /// Its rows are shown with those of `other`, of the same worker: old when
+    /// either is.
+    fn with(&mut self, other: &Copy) {
+        if self.why.is_none() {
+            (self.why, self.at_ms) = (other.why, other.at_ms);
+        } else if other.why.is_some() {
+            self.at_ms = self.at_ms.min(other.at_ms);
         }
-        let files = files(coordinator, &self.copies(coordinator, "project_files"));
-        board["project_files"] = json!(vendetta_projects::projects::file::waiting(files));
-        sort_overview(&mut board);
-        board
     }
 }
 
@@ -849,6 +874,12 @@ mod tests {
         assert!(old("other", "alerts") && old("other", "live") && old("slow", "live"));
         read("other", "alerts", quick);
         assert!(!old("other", "alerts") && old("other", "live"));
+
+        // Its answer was on its way as the rest began.
+        joined.lock().rest(Instant::now(), LOADED);
+        read("other", "alerts", quick);
+        joined.lock().resting = None;
+        assert!(old("other", "alerts"));
     }
 
     #[test]

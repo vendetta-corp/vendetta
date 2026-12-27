@@ -196,6 +196,31 @@ fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
     assert!(asked.load(Ordering::SeqCst) <= 1);
 }
 
+/// The overview shows each worker's project files too, so it is as old as they
+/// are.
+#[test]
+fn an_overview_is_old_when_a_workers_project_files_are() {
+    timers(&[("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start_with("", CALM);
+    let one = StandIn::join(&coordinator, "one");
+    let _one = one.link(&coordinator, counting("one", |_| {}).0);
+    let refusing = StandIn::join(&coordinator, "refusing");
+    let answer: Answer = Arc::new(|method, _| match method {
+        "project_files" => bail!("refused"),
+        _ => lists("refusing", method),
+    });
+    let _refusing = refusing.link(&coordinator, answer);
+    let compared = compare(&coordinator).unwrap();
+    let behind = |name| &list(&compared, name).behind[..];
+    let [files] = behind("project_files") else {
+        panic!("{compared:#?}");
+    };
+    assert_eq!(files.id, refusing.id);
+    assert!(files.why.is_some() && files.as_of_ms.is_none());
+    assert_eq!(behind("overview"), behind("project_files"));
+    assert!(behind("list_history").is_empty());
+}
+
 /// Nobody compares again: the readers go on by themselves.
 #[test]
 fn a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too() {
