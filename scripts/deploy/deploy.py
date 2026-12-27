@@ -185,6 +185,15 @@ class Host:
     def facts(self, commit=""):
         return parsed(self.host_sh("facts", commit, 120))
 
+    def look(self):
+        """Says what runs there, what a deploy is at and what the services told of in the last half hour."""
+        now = self.facts()
+        self.say(f"runs {now['commit'][:9] or 'an unknown commit'}: " + (" ".join(sorted(services(now))) or "nothing"))
+        listed = now["workers"]
+        for worker in (listed["workers"] if isinstance(listed, dict) else listed) or []:
+            self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
+        self.say(self.host_sh("look", "", 60))
+
     def reach(self):
         """Whether it answers; what runs there is kept in `before`."""
         try:
@@ -400,6 +409,10 @@ def others(coordinator, workers, commit):
 
 def deploy(args):
     hosts = machines(args.host, args.ssh)
+    if args.look:
+        answers, failed = together(hosts, Host.reach)
+        _, late = together([host for host in hosts if answers[host.name]], Host.look)
+        return failed | late, [host.name for host in hosts if answers[host.name] is False]
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines
         chosen = None if args.archives or args.back else pool.submit(choose, args.commit)
         answers, failed = together(hosts, Host.reach)
@@ -482,6 +495,7 @@ def deploy(args):
     _, late = together(good, lambda host: host.step("done", commit, 420))
     failed |= late
     _, late = together([host for host in good if int(host.before["people"] or 0)], lambda host: host.people(commit))
+    together(hosts, Host.look)  # its own failure is said, and fails nothing
     if not failed and not args.archives:
         for old in CACHE.iterdir():
             if old.name != commit:
@@ -495,6 +509,7 @@ def main():
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
     parser.add_argument("--ssh", metavar="COMMAND", help="in place of [deploy] ssh_command, as 'tailscale ssh'")
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
+    parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
     parser.add_argument("--repair", metavar="PROGRAM", help="makes what COMMIT saved readable for the version before: run "
@@ -509,11 +524,11 @@ def main():
     except Failed as error:
         sys.exit(f"deploy: {error}")
     for name in off:
-        say(name, ("NOT PUT BACK" if args.back else "NOT DEPLOYED") + ": it did not answer")
+        say(name, ("NOT PUT BACK" if args.back else "NOT SEEN" if args.look else "NOT DEPLOYED") + ": it did not answer")
     if failed or off:
         sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed),
                                                       off and "no answer from " + ", ".join(off)))))
-    say("deploy", "all done")
+    say("deploy", "looked" if args.look else "all done")
 
 
 if __name__ == "__main__":

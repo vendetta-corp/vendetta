@@ -2,6 +2,7 @@
 
 ```sh
 scripts/deploy/deploy.py --dry-run     # what would be installed where; changes nothing
+scripts/deploy/deploy.py --look        # what runs, an open deploy, and the services' faults; also printed after each deploy
 scripts/deploy/deploy.py               # the newest commit of main that GitHub built and found good
 scripts/deploy/deploy.py COMMIT --host desk
 ```

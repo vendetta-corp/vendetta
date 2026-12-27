@@ -73,6 +73,9 @@ case "$1" in
     kickstart) job="$HOME/units/${3##*.}"; [ -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
 esac
 """
+JOURNALCTL = """#!/bin/bash
+printf '%s\n' "chat 12 could not be read" "chat 13 could not be read" "chat 14 sent"
+"""
 DF = """#!/bin/bash
 echo head; echo "disk 0 0 $([ -e "$T/full" ] && echo 100 || echo 99999999) 0 /"
 """
@@ -184,7 +187,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vendetta-deploy-") as folder:
         top = Path(folder).resolve()
         for name, text in (("ssh", SSH), ("uname", UNAME), ("systemctl", SYSTEMCTL), ("readlink", READLINK), ("gh", GH),
-                           ("launchctl", LAUNCHCTL), ("df", DF), ("systemd-run", SYSTEMD_RUN),
+                           ("launchctl", LAUNCHCTL), ("df", DF), ("journalctl", JOURNALCTL), ("systemd-run", SYSTEMD_RUN),
                            ("sqlite3", SQLITE.replace("REAL", shutil.which("sqlite3") or "sqlite3-is-missing")), ("ldd", "#!/bin/bash\n")):
             write(top / "bin" / name, text)
         os.environ.update(T=str(top), PATH=f"{top}/bin:{os.environ['PATH']}", XDG_CONFIG_HOME=str(top / "config"),
@@ -311,6 +314,12 @@ def main() -> None:
         assert [folder.name for folder in (top / "me/.cache/vendetta-deploy-downloads").iterdir()] == [NEW]
         assert (desk / "people.calls").exists() and not (lap / "people.calls").exists()
         assert "nothing to do" in deploy()
+        # What each says of itself and, with a log, its faults, counted: after a deploy, and when only looked at.
+        for said_by in (out, deploy("--look", ok=False)):
+            assert f"no deploy is open; the last, {NEW[:9]}: install ended" in said_by, said_by
+            assert "2 chat # could not be read" in said_by and "sent" not in said_by, said_by
+            assert f"sees desk linked on {NEW[:9]}" in said_by, said_by
+        assert "asleep       NOT SEEN" in said_by, said_by
         # What it may restart, and no other: a micro VM ends with every agent in it.
         assert (desk / "units" / VM).read_text() == vm and VM not in (desk / "calls").read_text()
         assert (desk / "units" / ANN).read_text() != "31 1\n"
