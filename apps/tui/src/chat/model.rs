@@ -11,7 +11,7 @@ use vendetta_app_wire::{ToolDetailResult, ToolStatus};
 use vendetta_kit::agent_toasts::ToastSubject;
 use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS, RequestResult};
 use vendetta_kit::chat_row::Busy;
-use vendetta_kit::connect::{Endpoints, Worker};
+use vendetta_kit::connect::Endpoints;
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
 use vendetta_kit::start::{KitStartPlace, start_place, start_view};
 use vendetta_ui_common::icons::IconSet;
