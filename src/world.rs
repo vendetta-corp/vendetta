@@ -46,6 +46,7 @@ mod sandbox_stopped;
 mod sandbox_team_updates;
 mod secrets;
 mod secrets_people;
+mod shared_launch;
 mod sharing_store;
 mod team_create;
 mod team_relay;
@@ -1052,7 +1053,16 @@ pub(crate) fn agent_main() {
             "text_supported": true,
         });
         match request["op"].as_str() {
-            Some("inspect") => {}
+            Some("inspect") => {
+                // The dialogs the test opened in it.
+                if let Ok(open) = std::fs::read_to_string(dir.join(format!("approvals-{pid}"))) {
+                    response["approvals"] = serde_json::from_str(&open).unwrap();
+                }
+            }
+            Some("approve") => {
+                std::fs::remove_file(dir.join(format!("approvals-{pid}"))).unwrap();
+                response["submitted"] = json!(true);
+            }
             Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)

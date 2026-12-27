@@ -114,10 +114,12 @@ impl Screen {
         if let Some((question, _, _)) = &self.confirm {
             dialog::confirm(frame, keys, question, "", 0);
         }
-        if let Some(allowing) = &self.allowing {
-            allowing.reading.draw(frame, |read| {
+        let reading = self.allowing.as_ref().map(|a| (&a.reading, "allow"));
+        let confirming = self.confirming.as_ref().map(|(_, r)| (r, "confirm"));
+        if let Some((reading, yes)) = reading.or(confirming) {
+            reading.draw(frame, |read| {
                 let next = if read {
-                    (Action::Confirm, "allow")
+                    (Action::Confirm, yes)
                 } else {
                     (Action::Down, "more")
                 };

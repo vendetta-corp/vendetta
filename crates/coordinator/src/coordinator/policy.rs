@@ -46,7 +46,6 @@ pub const CALLS: &[(&str, For)] = &[
     ("credential_list", For::Owners),
     ("credential_put", For::Owners),
     ("credential_recipients", For::Owners),
-    ("fleet_delete_later", For::Owners),
     ("lease_fence", For::Owners),
     ("lease_release", For::Owners),
     ("lease_renew", For::Owners),

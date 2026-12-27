@@ -348,7 +348,7 @@ final class UploadTests: XCTestCase {
             MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(upload) }
         }
         XCTAssertTrue(cancelled)
-        XCTAssertTrue(model.uploadSends.isEmpty)
+        XCTAssertEqual(model.uploadSends.values.map(\.uploads), [[]], "only that it was cancelled")
     }
 
     func sends(_ client: String?) -> [JSON] { MockSocket.sends.filter { $0["client_id"].string == client } }

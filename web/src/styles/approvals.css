@@ -36,6 +36,15 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.approval-card__plan {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.approval-card__reject {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+}
 .approval-card__code {
   display: grid;
   gap: 6px;

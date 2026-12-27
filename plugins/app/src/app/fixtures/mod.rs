@@ -506,6 +506,7 @@ fn muted() -> Value {
         new: None,
         args: None,
         partial: false,
+        plan: false,
         reason: None,
         agent: None,
         terminal: false,

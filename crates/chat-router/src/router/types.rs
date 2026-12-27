@@ -329,6 +329,10 @@ pub(super) struct DialogNotice {
 /// command, file, or other input; what its agent says the call is for only when there is no
 /// other), and why the provider asks.
 pub(super) fn approval_text(open: &vendetta_protocol::relayed::Approval) -> String {
+    if open.plan.is_some() {
+        // Its words are on the card alone.
+        return "Approval needed\n\nIts plan is ready.".into();
+    }
     let named = ["command", "file_path", "url", "path", "pattern", "query"];
     let said = open.input.get("description");
     let shown = named

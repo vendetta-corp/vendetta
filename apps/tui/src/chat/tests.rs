@@ -511,6 +511,7 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: true,
@@ -608,6 +609,7 @@ fn a_pairing_here_stays_here_and_reaches_other_workers_chats() {
                 code: "ABCDE".into(),
                 device_name: "Terminal on test".into(),
             },
+            device: String::new(),
             keep: false,
             timers: vendetta_kit::connect::Timers {
                 fallback_ms: 10,
@@ -725,6 +727,7 @@ fn a_coordinator_pairing_falls_back_to_a_worker_and_returns_once_it_answers() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: vendetta_kit::connect::Timers {
                 fallback_ms: 100,
@@ -2148,16 +2151,17 @@ fn a_chat_asked_for_while_the_link_is_planned_still_opens() {
     view.start = Start::Planning(receiver);
     assert!(!view.open_conversation("conversation-key"));
     sender
-        .send(Plan::Ready(Settings {
+        .send(Plan::Ready(Box::new(Settings {
             url: "ws://127.0.0.1:9/v1".into(),
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: true,
             host: None,
-        }))
+        })))
         .unwrap();
     assert!(view.poll());
     let wanted = view.model.wanted.as_ref().map(|(names, _)| names);
@@ -2267,16 +2271,17 @@ fn linked(view: &mut ChatView, until: impl Fn(&Value) -> bool) -> Vec<Value> {
     let (sender, receiver) = mpsc::channel();
     view.start = Start::Planning(receiver);
     sender
-        .send(Plan::Ready(Settings {
+        .send(Plan::Ready(Box::new(Settings {
             url,
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: true,
             host: view.host.clone(),
-        }))
+        })))
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut heard = Vec::new();
@@ -2349,7 +2354,8 @@ fn a_message_held_longer_than_the_server_knows_its_id_is_not_sent_by_itself() {
     let mut view = on_pi();
     let id = view.model.send("t1", "hi", None, &[], &[]).unwrap();
     view.leave();
-    view.left = Some(now_ms() - 24 * 60 * 60 * 1000);
+    // Away for a moment only: the day is from when it first went.
+    view.model.attempts.get_mut(&id).unwrap().at_ms -= 24 * 60 * 60 * 1000;
     view.come_back(Some("w3".into()));
     view.model.open = Some("t1".into());
     let heard = linked(&mut view, |frame| frame["type"] == "agents");
@@ -3702,6 +3708,7 @@ fn show_live_diffs_false_hides_cards_and_tells_server_in_hello() {
             local: None,
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
+            device: String::new(),
             keep: false,
             timers: Default::default(),
             live_diffs: false,

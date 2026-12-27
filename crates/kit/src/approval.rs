@@ -52,6 +52,9 @@ pub struct ApprovalCard {
     pub args: Option<String>,
     /// Its first lines, as `code_folded`.
     pub args_folded: Option<String>,
+    /// The agent's plan, whole, in Markdown: its buttons approve or reject exactly this, and
+    /// Reject takes the owner's words (its press's `value`).
+    pub plan: Option<String>,
     /// Some of the call is not on the card: what it says of that, and what its Allow asks first.
     pub partial: Option<PartialWords>,
     pub reason: Option<String>,
@@ -182,6 +185,28 @@ pub fn diff<'a>(old: Option<&'a str>, new: Option<&'a str>) -> Vec<DiffLine> {
 }
 
 pub fn card(approval: &Approval) -> ApprovalCard {
+    if approval.plan {
+        let whole = Approval {
+            tool: "Plan".into(),
+            title: None,
+            code: None,
+            plan: false,
+            ..approval.clone()
+        };
+        return ApprovalCard {
+            kind: markdown::tool_kind(&approval.tool),
+            plan: approval.code.as_deref().map(visible),
+            outcome: approval.decision.map(|decision| {
+                match decision {
+                    ApprovalDecision::Allowed => "Approved",
+                    ApprovalDecision::Denied => "Rejected",
+                    ApprovalDecision::Closed => outcome(decision),
+                }
+                .to_owned()
+            }),
+            ..card(&whole)
+        };
+    }
     let text = |value: &Option<String>| {
         let value = value.as_deref().filter(|text| !text.trim().is_empty());
         value.map(visible)
@@ -221,6 +246,7 @@ pub fn card(approval: &Approval) -> ApprovalCard {
         diff_folded,
         args_folded: folded(args.as_deref()),
         args,
+        plan: None,
         partial: approval.partial.then(|| PartialWords {
             note: "Not all of this request is shown here. The agent's terminal shows it whole."
                 .into(),

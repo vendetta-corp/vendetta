@@ -137,6 +137,9 @@ pub fn start() -> std::io::Result<()> {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
             std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
+            if let Err(error) = history::void_earlier_receipts() {
+                eprintln!("Which deleted conversations ran again can't be told: {error:#}");
+            }
             let mut told = String::new();
             while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
