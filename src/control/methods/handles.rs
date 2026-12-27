@@ -207,6 +207,10 @@ impl vendetta_people::people::sandboxes::route::Handle for Control {
         Control::worker_caller(self)
     }
 
+    fn goes_on_with_a_chat(&mut self) -> Result<bool> {
+        Control::goes_on_with_a_chat(self)
+    }
+
     fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()> {
         Control::carry_out_deletion(self, plan)
     }

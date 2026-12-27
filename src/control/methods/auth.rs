@@ -565,6 +565,17 @@ impl Control {
         !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check())
     }
 
+    /// Whether a create may go on with the chat whose id it names: the owner's, this worker's own,
+    /// and one another computer or a sandbox's host relays, which asked its own caller.
+    pub(crate) fn goes_on_with_a_chat(&mut self) -> Result<bool> {
+        let owners =
+            self.prompt_origin(None)?.kind == vendetta_agents::agents::prompts::OriginKind::Owner;
+        Ok(owners
+            && (self.worker_caller()
+                || self.relays_decided_origins()
+                || self.require_owner_decision("create_agent").is_ok()))
+    }
+
     /// A kept conversation is deleted only by the owner: at their terminal,
     /// or through a plugin that relays their decisions (the app, Telegram,
     /// Discord). Any other supervised plugin is refused, and `unless_kept` what a

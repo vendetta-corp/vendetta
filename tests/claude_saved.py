@@ -12,6 +12,11 @@ replaced at random moments, Claude resumed after. In the end every message is in
 once and in the log as read; one that was on its way as Claude died may be told as "may have
 arrived", and is then there once or not at all.
 
+Last, new chats are made with a first message, from the app and by a call as `vendetta agent create`
+makes it, and the worker or the app plugin is killed meanwhile. The app goes on with those it
+answered, and each of their messages goes once. One a killed call left goes once too, or ends as
+not sent. None waits for ever, and none that is told as not sent reached a Claude.
+
 `claude_saved.py [COUNT [SEED]]`; the seed of a run is printed.
 """
 import collections
@@ -43,6 +48,7 @@ from app_transport import Client, free_port  # noqa: E402
 BUILT = build.BIN
 KEY = 'sk-ant-api03-' + 'x' * 80
 DAY = 24 * 60 * 60
+CHATS = 12
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10000)
 MARK = re.compile(r'SAVEDMSG (\d{4})')
@@ -250,7 +256,8 @@ def main():
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
-                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1')
+                   VENDETTA_TEST_MESSAGE_LOG_FIRST_MS='1', VENDETTA_TEST_LOG_ROOM='1',
+                   VENDETTA_TEST_INBOX_STARTED_MS='15000')
         for variable, name in (('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
             (root / name).mkdir(mode=0o700)
             env[variable] = str(root / name)
@@ -423,6 +430,102 @@ def main():
                               if agent['conversation_key'] == key]
                 return len(listed) == 1 and listed[0]['pid'] == claude()
 
+        def app_plugins():
+            return [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
+
+        def firsts():
+            # As `logged`: of the first messages, by their number.
+            copy = root / 'log-firsts'
+            shutil.rmtree(copy, ignore_errors=True)
+            copy.mkdir()
+            try:
+                for file in (state / 'vendetta/log').glob('log.db*'):
+                    shutil.copy(file, copy)
+                with contextlib.closing(sqlite3.connect(copy / 'log.db')) as db:
+                    return [(int(MARK.search(text).group(1)), row, why) for text, row, why in db.execute(
+                        "SELECT text, state, why FROM row WHERE kind = 'message' AND request IS NOT NULL "
+                        "AND text LIKE 'SAVEDMSG 9%'")]
+            except (OSError, sqlite3.DatabaseError):
+                return None
+
+        def new_chats():
+            made, chats, unmade, ends = {}, set(), set(), collections.Counter()
+            base = {'provider': 'claude', 'cwd': str(project), 'project': 'new'}
+
+            def call(number):
+                with contextlib.suppress(Exception):
+                    control = owned_worker.Control(env, 'claude-saved-create')
+                    control.call('create_agent', {**base, 'prompt': f'SAVEDMSG {number}'}, timeout=60)
+
+            def connected():
+                with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
+                    client = Client(port)
+                    client.send({'type': 'hello', 'token': token})
+                    return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+
+            def create(number):
+                # As a phone: the same request again after a lost link, which makes no second chat.
+                while True:
+                    client, snapshot = wait(connected, lambda: 'The app did not come back')
+                    with contextlib.suppress(OSError, EOFError), contextlib.closing(client.sock):
+                        client.send({'type': 'agents', 'request': f'new-{number}', 'action': 'create',
+                                     'args': {**base, 'prompt': f'SAVEDMSG {number}'}})
+                        answer = client.until(lambda frame: frame['type'] == 'agents_result', 'the new chat',
+                                              timeout=60)
+                        if answer['ok']:
+                            assert answer['value']['topic'] not in chats, (answer, chats)
+                            chats.add(answer['value']['topic'])
+                        elif f'SAVEDMSG {number}' not in json.dumps(snapshot):
+                            # Said to have failed, or to be looked for: no chat has it, so no agent may.
+                            print(f'{number} made no chat: {answer.get("message")}')
+                            unmade.add(number)
+                        return
+            for number in range(9000, 9000 + CHATS):
+                by_app = number % 2 == 0
+                if by_app:
+                    create(number)
+                else:
+                    threading.Thread(target=call, args=(number,), daemon=True).start()
+                made[number] = by_app
+                time.sleep(chance.uniform(0, 2.5))  # sleep-ok: anywhere from the row to the message taken
+                if by_app and chance.random() < .5:
+                    for pid in app_plugins():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(pid, signal.SIGKILL)
+                else:
+                    workers[-1][1].send_signal(signal.SIGKILL)
+                    workers[-1][1].wait()
+                    start_worker()
+
+            def over():
+                rows = firsts()
+                if rows is None:
+                    return None
+                stand = {number: state for number, state, _ in rows if number not in unmade}
+                if any(state in ('waiting', 'given') for state in stand.values()):
+                    return None
+                return rows if all(number in stand for number in made if made[number] and number not in unmade) else None
+            rows = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
+            taken = collections.Counter()
+            for file in transcripts():
+                for line in file.read_text().splitlines():
+                    record = json.loads(line)
+                    if record.get('type') == 'user':
+                        taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
+            assert len({number for number, _, _ in rows}) == len(rows), rows
+            for number, state, why in rows:
+                if number in unmade:
+                    assert taken[number] == 0 and state in ('waiting', 'refused'), (number, state, why, rows)
+                    continue
+                ends[state] += 1
+                right = {'read': taken[number] == 1, 'may_have_arrived': taken[number] <= 1,
+                         'refused': taken[number] == 0 and not made[number] and why == 'not_started'}
+                assert right.get(state), (number, state, why, taken[number], made, rows)
+            missing = [number for number in made if taken[number] and number not in {row[0] for row in rows}]
+            assert not missing, (missing, rows)
+            assert len(unmade) <= len(made) / 4, (unmade, made)
+            print(f'PASS {len(made) - len(unmade)} new chats: first messages {dict(ends)}, none twice, none left waiting')
+
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
             what = chance.choice(('worker', 'app', 'app', 'helper', 'mod', 'install', 'claude'))
@@ -432,7 +535,7 @@ def main():
                 time.sleep(chance.random())
                 start_worker()
             elif what == 'app':
-                apps = [pid for pid, command in children(workers[-1][1].pid) if 'vendetta-app' in command]
+                apps = app_plugins()
                 if not apps:
                     continue
                 for pid in apps:
@@ -508,7 +611,9 @@ def main():
         assert set(dates) == expected and all(now - DAY < at <= now for at in dates.values()), (dates, expected)
         # Only Claude's own end leaves it unsaid, and it was given to one at a time.
         assert states['may_have_arrived'] <= killed['claude'], (states, killed)
-        print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile')
+        print(f'PASS {len(accepted)} messages went once each, whatever died meanwhile', flush=True)
+        device.over = True
+        new_chats()
     finally:
         if device:
             device.over = True

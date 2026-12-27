@@ -105,12 +105,23 @@ pub(crate) struct Run {
     /// The first message's ID in the chat.
     pub message: Option<String>,
     pub first: Option<Prepared>,
+    /// Its first message is saved on its computer, under the chat's id: it goes from there.
+    pub saved: bool,
+    /// The process before this one began the start.
+    pub restarted: bool,
     /// A voice note still to transcribe, before the first message goes.
     pub voice: Option<Vec<u8>>,
     /// The start's thread is running.
     pub running: bool,
     /// The chat was deleted: the thread stops and deletes what it started.
     pub cancelled: bool,
+}
+
+impl Run {
+    /// The first message, where only this process has it.
+    pub(crate) fn unsaved(&self) -> Option<Prepared> {
+        self.first.clone().filter(|_| !self.saved)
+    }
 }
 
 impl StartRecord {
@@ -152,6 +163,18 @@ impl State {
 
     pub(crate) fn launch_of(&self, topic: &str) -> Option<&LaunchRecord> {
         self.persisted.topics.get(topic)?.launch.as_ref()
+    }
+
+    /// The chats whose start is not over.
+    pub(crate) fn begun(&self) -> Vec<String> {
+        let topics = self.persisted.topics.values().filter(|meta| !meta.deleted);
+        topics
+            .filter(|meta| {
+                let start = meta.start.as_ref();
+                start.is_some_and(|start| start.phase != wire::StartPhase::Failed)
+            })
+            .map(|meta| meta.id.clone())
+            .collect()
     }
 
     pub(crate) fn run_mut(&mut self, topic: &str) -> &mut Run {
@@ -287,7 +310,9 @@ impl State {
     }
 
     pub(crate) fn set_launch(&mut self, topic: &str, launch: Option<LaunchRecord>) -> Result<()> {
-        self.update_topic(topic, |meta| meta.launch = launch)
+        self.update_topic(topic, |meta| meta.launch = launch)?;
+        self.sync_log(topic);
+        Ok(())
     }
 
     /// Opens a new agent's chat in its project's group, starting.
@@ -353,6 +378,7 @@ impl State {
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;
         self.emit_topic(&topic);
+        self.sync_log(&id);
         Ok(id)
     }
 
@@ -575,25 +601,6 @@ impl Hub {
         drop(state);
         self.changed.notify_all();
         Ok(())
-    }
-}
-
-/// After a restart, a start that was running ends failed with Retry:
-/// its thread and first message are gone.
-pub(super) fn restarted_starts(topics: &mut BTreeMap<String, TopicMeta>) {
-    let now = crate::app_devices::now_ms();
-    for meta in topics.values_mut().filter(|meta| !meta.deleted) {
-        if let Some(start) = meta.start.as_mut()
-            && start.phase != wire::StartPhase::Failed
-        {
-            start.phase = wire::StartPhase::Failed;
-            start.reason = Some(
-                "Vendetta restarted while the agent was starting. Retry starts it without the first message."
-                    .into(),
-            );
-            start.since_ms = now;
-            start.retry = true;
-        }
     }
 }
 

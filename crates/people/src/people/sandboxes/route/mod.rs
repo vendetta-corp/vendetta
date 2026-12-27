@@ -40,6 +40,8 @@ pub trait Handle: crate::people::handle::Handle {
     /// Whether an owner's call is theirs to the letter, or a plugin's of its own accord.
     fn decides_for_owner(&self) -> bool;
     fn worker_caller(&self) -> bool;
+    /// Whether a create of the caller's may go on with the chat whose id it names.
+    fn goes_on_with_a_chat(&mut self) -> Result<bool>;
     fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()>;
     fn create_manager(&mut self, args: &Value) -> Result<Option<String>>;
     fn creator(&mut self) -> Result<Option<String>>;
