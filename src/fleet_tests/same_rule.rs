@@ -16,6 +16,7 @@ const REFUSALS: &[&str] = &[
     "is only available to",
     "for a sandbox",
     "already running",
+    "Only the owner",
 ];
 /// What ends the agent it names, or starts another in its place.
 const ENDS: &[&str] = &["close_agent", "restart_agent", "kill_agent"];
@@ -118,8 +119,16 @@ struct Side<'a> {
 }
 
 /// Asks `args` of `there`'s agent `named`, by an agent beside it and by one of
-/// `here`'s, and gives whether both may.
-fn asked(here: &Side, there: &Side, named: &Named, method: &str, args: &Asks) -> bool {
+/// `here`'s, and gives whether the first may; `differ` takes one that is not
+/// answered alike.
+fn asked(
+    here: &Side,
+    there: &Side,
+    named: &Named,
+    method: &str,
+    args: &Asks,
+    differ: &mut Vec<String>,
+) -> bool {
     let (own, own_said) = lets(there.worker, &there.caller, method, args(named));
     let (far, far_said) = lets(
         here.worker,
@@ -127,10 +136,11 @@ fn asked(here: &Side, there: &Side, named: &Named, method: &str, args: &Asks) ->
         method,
         args(&named.elsewhere(&there.id)),
     );
-    assert_eq!(
-        own, far,
-        "{method}: on its own worker {own_said}; from another {far_said}"
-    );
+    if own != far {
+        differ.push(format!(
+            "{method}: on its own worker {own_said}; from another {far_said}"
+        ));
+    }
     own
 }
 
@@ -167,6 +177,7 @@ fn an_agent_may_ask_the_same_on_each_worker() {
     // Each ends once it is dropped.
     let running = std::cell::RefCell::new(Vec::new());
     let quit = |named: &Named| json!({"id": named.conversation, "text": "/exit"});
+    let mut differ = Vec::new();
 
     for (here, there) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
         let fresh = |name: &str| {
@@ -184,29 +195,37 @@ fn an_agent_may_ask_the_same_on_each_worker() {
             if ENDS.contains(&method) {
                 continue;
             }
-            asked(here, there, &plain, method, &args);
-            asked(here, there, &there.declared, method, &args);
+            asked(here, there, &plain, method, &args, &mut differ);
+            asked(here, there, &there.declared, method, &args, &mut differ);
         }
         // Only the owner ends or starts a declared one.
         for method in ["close_agent", "restart_agent", "resume_agent"] {
             let args = |named: &Named| named.args(method, &["id"]);
             assert!(
-                !asked(here, there, &there.declared, method, &args),
+                !asked(here, there, &there.declared, method, &args, &mut differ),
                 "{method} of a declared agent"
             );
         }
-        assert!(!asked(here, there, &there.declared, "send_message", &quit));
+        assert!(!asked(
+            here,
+            there,
+            &there.declared,
+            "send_message",
+            &quit,
+            &mut differ
+        ));
         // One of its own for each worker that asks.
-        let ends = |method: &str, args: &Asks| {
+        let mut ends = |method: &str, args: &Asks| {
             let own = fresh(&format!("{method}-own"));
             let far = fresh(&format!("{method}-far"));
             let far = Named::on(here.worker, &far.elsewhere(&there.id).conversation);
             let (own, own_said) = lets(there.worker, &there.caller, method, args(&own));
             let (far, far_said) = lets(here.worker, &here.caller, method, args(&far));
-            assert_eq!(
-                own, far,
-                "{method}: on its own worker {own_said}; from another {far_said}"
-            );
+            if own != far {
+                differ.push(format!(
+                    "{method}: on its own worker {own_said}; from another {far_said}"
+                ));
+            }
         };
         ends("send_message", &quit);
         for method in ENDS {
@@ -214,6 +233,7 @@ fn an_agent_may_ask_the_same_on_each_worker() {
         }
         writer(there.worker, &there.checkout, "running");
     }
+    assert!(differ.is_empty(), "{differ:#?}");
 }
 
 /// An agent cancels the alert of its own chat on whichever worker set it, and
