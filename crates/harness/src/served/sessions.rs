@@ -51,8 +51,8 @@ pub(super) fn locate(
         let path = PathBuf::from(crate::renamed(&path.to_string_lossy()));
         let path = match fs::canonicalize(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if let Some(moved) = find(kit, &roots(), id)? {
-                    return Ok(Some(moved));
+                if let Some(found) = find_moved(kit, &roots(), id)? {
+                    return Ok(Some(found));
                 }
                 Err(error)
             }
@@ -65,6 +65,35 @@ pub(super) fn locate(
         return Ok(Some((path, cwd)));
     }
     find(kit, &roots(), id)
+}
+
+/// How many moved transcripts are remembered.
+const MOVED: usize = 4096;
+
+/// [`find`], but first where it was found before, while that still is
+/// conversation `id`'s.
+fn find_moved(kit: &Kit, roots: &[PathBuf], id: &str) -> Result<Option<(PathBuf, String)>> {
+    let moved = || {
+        kit.moved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let known = moved().get(id).cloned();
+    if let Some(path) = known
+        && let Some((_, cwd)) = session_metadata(kit, &path, id)
+    {
+        return Ok(Some((path, cwd)));
+    }
+    let found = find(kit, roots, id)?;
+    let mut moved = moved();
+    moved.remove(id);
+    if let Some((path, _)) = &found {
+        if moved.len() >= MOVED {
+            moved.clear();
+        }
+        moved.insert(id.to_owned(), path.clone());
+    }
+    Ok(found)
 }
 
 /// Whether nothing of conversation `id` is saved where `pid`, a live process

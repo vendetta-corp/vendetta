@@ -39,6 +39,8 @@ pub(crate) struct Kit {
     pub(crate) capabilities: Capabilities,
     /// Whether registrations and removals are refused unless this worker owns the home.
     pub(crate) guarded: bool,
+    /// Where transcripts gone from the path the worker knows were found, by their ids.
+    pub(crate) moved: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 impl Deref for Kit {
@@ -132,6 +134,7 @@ impl Served {
                 id: declaration.id.to_string(),
                 capabilities: Capabilities::declared(&declaration.capabilities),
                 guarded: true,
+                moved: Arc::default(),
             },
             indexes: Mutex::default(),
             located: Mutex::default(),

@@ -114,8 +114,9 @@ fn a_transcript_that_moved_is_found_by_its_id() {
     fs::create_dir_all(&worktree).unwrap();
     let before = project.join(format!("{CLAUDE_ID}.jsonl"));
     let after = worktree.join(format!("{CLAUDE_ID}.jsonl"));
+    let harness = harness();
     let located = || {
-        harness().locate(&vendetta_harness::wire::SessionRef {
+        harness.locate(&vendetta_harness::wire::SessionRef {
             session_id: CLAUDE_ID.into(),
             hint: Some(before.clone()),
         })
@@ -125,6 +126,14 @@ fn a_transcript_that_moved_is_found_by_its_id() {
     fs::write(&after, format!("{}\n", claude_root(dir.path()))).unwrap();
     let found = located().unwrap().unwrap();
     assert_eq!(found.path, fs::canonicalize(&after).unwrap());
+    // It is looked for no more, which a second one would fail, until it is gone from there.
+    let copy = dir.path().join(format!("projects/other/{CLAUDE_ID}.jsonl"));
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::copy(&after, &copy).unwrap();
+    assert_eq!(located().unwrap().unwrap().path, found.path);
+    fs::remove_file(&after).unwrap();
+    let found = located().unwrap().unwrap();
+    assert_eq!(found.path, fs::canonicalize(&copy).unwrap());
     // One still there that is not this conversation's is no reason to look elsewhere.
     fs::write(&before, "{}\n").unwrap();
     assert!(located().is_err());
