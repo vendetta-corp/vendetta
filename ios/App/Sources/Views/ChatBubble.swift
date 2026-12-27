@@ -93,7 +93,8 @@ enum ChatBubble {
 
     /// What the chat does for a row's taps and menus.
     struct Actions {
-        var reply: @MainActor (Message) -> Void
+        /// None in a chat to read only.
+        var reply: (@MainActor (Message) -> Void)?
         var read: @MainActor (Message) -> Void
         var toggle: @MainActor (String) -> Void
         /// Opens or closes a thought.
@@ -618,7 +619,7 @@ enum ChatBubble {
         // Centred, in `DayHeader`'s words.
         let centred = NSMutableParagraphStyle()
         centred.alignment = .center
-        return NSAttributedString(string: date.formatted(DayHeader.format), attributes: [
+        return NSAttributedString(string: DayHeader.words(date), attributes: [
             .font: UIFont.systemFont(ofSize: footnote.pointSize, weight: .medium), .foregroundColor: Quiet.mutedUI,
             .paragraphStyle: centred,
         ])

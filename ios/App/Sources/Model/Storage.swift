@@ -150,7 +150,7 @@ final class StatePersistence: @unchecked Sendable {
         return String(bytes: bytes, encoding: .utf8)
     }
 
-    private static func store(_ data: Data, at url: URL) -> Bool {
+    fileprivate static func store(_ data: Data, at url: URL) -> Bool {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
         else { return false }
@@ -160,6 +160,29 @@ final class StatePersistence: @unchecked Sendable {
         try? url.setResourceValues(values)
         return true
     }
+}
+
+/// The chats read from the message log, as the kit saves them: one file beside the state's, protected as it is. Used on
+/// `LogReader`'s queue alone.
+struct LogStore: Sendable {
+    let url: URL
+
+    init(beside state: StatePersistence) {
+        url = state.url.deletingPathExtension().appendingPathExtension("log")
+    }
+
+    func load() -> String {
+        (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    /// Whether it is kept. Where it can't be, the older copy goes: it may hold a chat deleted since.
+    func save(_ saved: String) -> Bool {
+        if StatePersistence.store(Data(saved.utf8), at: url) { return true }
+        clear()
+        return false
+    }
+
+    func clear() { try? FileManager.default.removeItem(at: url) }
 }
 
 /// Downloaded and uploaded attachments by blob ID. What the owner is sending

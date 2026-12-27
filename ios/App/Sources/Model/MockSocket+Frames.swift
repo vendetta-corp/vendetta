@@ -14,6 +14,7 @@ extension MockSocket {
         if handleUi(frame) { return }
         if handleCommand(frame) { return }
         if handleVoiceCall(frame) { return }
+        if MockLog.shared.handle(frame, self) { return }
         switch frame["type"].string {
         case "hello":
             let missed = MockPerf.connected()
