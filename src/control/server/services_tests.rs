@@ -312,7 +312,10 @@ fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     };
     heard_until(&heard, "silent taken");
     leaving.close();
+    let closed = Instant::now();
     heard_until(&heard, "cancelled");
+    // Well before the method's own deadline, which would cancel it too.
+    assert!(closed.elapsed() < Duration::from_secs(1));
     assert!(pending.join().unwrap().is_err());
 
     // raise_event reaches subscribers, only from the plugin that declared it.
