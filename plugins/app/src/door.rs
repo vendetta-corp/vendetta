@@ -23,7 +23,7 @@ const PAGE: &str = include_str!("door.html");
 const SCRIPT: &str = include_str!("door.js");
 const ICON: &[u8] = include_bytes!("../../../web/public/icon-180.png");
 /// Without a `web_address`.
-const NO_WEB_APP: &str = r#"<p>This is a Vendetta server, and its web app is a program of its own: on the computer that is to serve it, run <code>vendetta plugin install web</code> and <code>vendetta web setup</code>, open <a href="http://127.0.0.1:8742/">http://127.0.0.1:8742</a> there, and pair it with a code from <code>vendetta app pair</code>.</p>
+const NO_WEB_APP: &str = r#"<p>This is a Vendetta server, and its web app is a program of its own: on the computer that is to serve it, run <code>vendetta plugin install web</code> and <code>vendetta web setup</code>, open <a href="http://127.0.0.1:8742/">http://127.0.0.1:8742</a> there, and pair it with the link <code>vendetta app pair</code> prints.</p>
 <p>To open it from your other devices too, <a href="https://docs.vendetta.sh/using/apps/#web-app">give it an address</a>.</p>"#;
 
 pub(crate) struct Door {

@@ -322,7 +322,7 @@ vendetta plugin install web    # from source, this needs the web app's build too
 vendetta web setup             # runs it from login on, at 127.0.0.1:8742
 ```
 
-On that computer, open `http://127.0.0.1:8742` and pair it with a code from `vendetta app pair`. With
+On that computer, open `http://127.0.0.1:8742` and pair it with the link `vendetta app pair` prints. With
 one computer that is all, and no setting is needed.
 
 To open it from your other devices, publish that port over TLS with `[plugins.tailscale] web =
