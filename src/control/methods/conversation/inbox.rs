@@ -4,7 +4,7 @@
 
 use super::prompts::{close_shown, deliver, owners_own};
 use super::*;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use vendetta_agents::agents::{
     annotations::worker_note,
     message_log::{
@@ -31,6 +31,8 @@ const UNSURE_TRIES: u32 = 10;
 const UNSURE: Duration = Duration::from_secs(60);
 /// How many conversations are given to at once.
 const GIVERS: usize = 8;
+/// How long a restart waits for a message that is being given.
+const GIVES: Duration = Duration::from_secs(5);
 
 /// When this worker last tried a message, and what it found.
 struct Asked {
@@ -58,23 +60,37 @@ vendetta_instance::instance_local! {
 }
 vendetta_instance::instance_local! {
     /// The conversations given to at this moment.
-    static GIVING: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+    static GIVING: (Mutex<HashSet<String>>, Condvar) =
+        (Mutex::new(HashSet::new()), Condvar::new());
 }
 
 /// Gives to one conversation: nobody else does meanwhile.
-struct Claim(String);
+pub(in crate::control::methods) struct Claim(String);
 
 impl Claim {
     fn take(conversation: &str) -> Option<Self> {
-        let mut giving = GIVING.lock().unwrap();
+        let mut giving = GIVING.0.lock().unwrap();
         (giving.len() < GIVERS && giving.insert(conversation.to_owned()))
+            .then(|| Self(conversation.to_owned()))
+    }
+
+    /// For a restart, which nothing is given during: the process that ends would have it. One being
+    /// given is waited for; none when that takes too long.
+    pub(in crate::control::methods) fn of_restart(conversation: &str) -> Option<Self> {
+        let giving = GIVING.0.lock().unwrap();
+        let limit = vendetta_protocol::deadline("INBOX_GIVES", GIVES);
+        let gives = |giving: &mut HashSet<String>| giving.contains(conversation);
+        let (mut giving, _) = GIVING.1.wait_timeout_while(giving, limit, gives).unwrap();
+        giving
+            .insert(conversation.to_owned())
             .then(|| Self(conversation.to_owned()))
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        GIVING.lock().unwrap().remove(&self.0);
+        GIVING.0.lock().unwrap().remove(&self.0);
+        GIVING.1.notify_all();
         inbox::changed();
     }
 }
@@ -274,6 +290,7 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
         naming: control.naming.clone(),
         to: None,
         given_ms: None,
+        cancelled: false,
     };
     let (conversation, _) = control.identity_keys(&args.id)?;
     let claim = Claim::take(&conversation);
@@ -682,6 +699,9 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
                 if !message.its_process_runs() {
                     return answer(Some("gone"));
                 }
+                if !message.cancels()? {
+                    continue;
+                }
                 match withdraw(&target, command) {
                     Ok(()) => message.settle(State::Cancelled, None)?,
                     Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
@@ -746,16 +766,26 @@ pub(super) fn edit_prompt(control: &mut Control, name: &str, arguments: Value) -
     }
 }
 
-/// Has a message a restart withdrew from its agent wait for the one that comes.
-pub(in crate::control::methods) fn waits_for_restart(control: &Control, request: &str) {
-    if let Ok(Some(message)) = inbox::find(request)
-        && message.state == inbox::State::Given
-        && message.wait(InputBlockReason::Ended).is_ok()
-        && let Ok(Some(now)) = inbox::find(request)
-    {
-        asked(request, Now::Ended);
-        show(control, &now);
+/// Has a message a restart withdrew from its agent wait for the one that comes; whether it does:
+/// its owner may have cancelled it. The log may have heard first that it was withdrawn.
+pub(in crate::control::methods) fn waits_for_restart(
+    control: &Control,
+    request: &str,
+) -> Result<bool> {
+    use inbox::State;
+    while let Some(message) = inbox::find(request)? {
+        if !matches!(message.state, State::Waiting | State::Given) {
+            show(control, &message);
+            return Ok(false);
+        }
+        if message.reason() == Some(InputBlockReason::Ended) {
+            asked(request, Now::Ended);
+            show(control, &message);
+            return Ok(true);
+        }
+        message.wait(InputBlockReason::Ended)?;
     }
+    Ok(false)
 }
 
 /// Drops what still waits for a conversation its owner stopped.
@@ -770,5 +800,87 @@ pub(in crate::control::methods) fn stopped(control: &Control, conversation: &str
                 show(control, &now);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inbox::State;
+    use vendetta_agents::agents::{discovery, message_log, prompts};
+
+    /// The log hears from the Mod that a message was taken back, and the restart notes it: whichever
+    /// is first, it waits for the new process, and one its owner cancelled goes nowhere.
+    #[test]
+    fn what_a_restart_took_back_waits_whoever_says_so_first() {
+        vendetta_layers_testing::serve();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("restart-waits");
+        instance.set_var("XDG_STATE_HOME", dir.path().join("state"));
+        instance.set_var("VENDETTA_TEST_LOG_ROOM", "none");
+        let _entered = instance.enter();
+        message_log::begin();
+        message_log::start().unwrap();
+        let pid = std::process::id();
+        let start = discovery::process_start(pid);
+        let agent = prompts::session_agent("claude", pid, "session").unwrap();
+        let host =
+            vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+        let control = Control::new(host);
+        let kept = Kept {
+            origin: prompts::Origin::owner(),
+            owners: true,
+            command: false,
+            schedule: None,
+            naming: None,
+            to: None,
+            given_ms: None,
+            cancelled: false,
+        };
+        for (request, log_first, cancelled) in [
+            ("restart-first", false, false),
+            ("log-first", true, false),
+            ("cancelled", false, true),
+            ("cancelled-log-first", true, true),
+        ] {
+            let message = inbox::accept(&agent, request, "words", &kept).unwrap();
+            Sending::kept(message, false)
+                .give(&agent, &start, "")
+                .unwrap();
+            let given = inbox::find(request).unwrap().unwrap();
+            if cancelled {
+                assert!(given.cancels().unwrap());
+            }
+            if log_first {
+                // As the log settles it, with no reason.
+                assert!(given.settle(State::Waiting, None).unwrap());
+            }
+            let waits = waits_for_restart(&control, request).unwrap();
+            assert_eq!(waits, !cancelled, "{request}");
+            let now = inbox::find(request).unwrap().unwrap();
+            let (state, why) = match cancelled {
+                true => (State::Cancelled, None),
+                false => (State::Waiting, Some(InputBlockReason::Ended)),
+            };
+            assert_eq!((now.state, now.reason()), (state, why), "{request}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_given_to_a_conversation_while_its_agent_restarts() {
+        let instance = vendetta_instance::Instance::new("restart-claims");
+        let _entered = instance.enter();
+        let given = Claim::take("one").unwrap();
+        // What is being given is waited for.
+        let restart = vendetta_instance::spawn(|| Claim::of_restart("one"));
+        drop(given);
+        let restart = restart.join().unwrap().unwrap();
+        assert!(Claim::take("one").is_none());
+        assert!(Claim::take("two").is_some());
+        // One that never ends keeps no agent from being restarted.
+        instance.set_var("VENDETTA_TEST_INBOX_GIVES_MS", "0");
+        assert!(Claim::of_restart("one").is_none());
+        drop(restart);
+        assert!(Claim::take("one").is_some());
     }
 }
