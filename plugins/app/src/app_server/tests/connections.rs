@@ -295,6 +295,55 @@ fn a_resume_holds_up_no_other_device_and_a_second_one_goes_where_the_first_did()
     assert_eq!(worker.called("hello").len(), 2);
 }
 
+/// Another server, or this one before a restart, numbered the live message otherwise: its entry
+/// names it here too.
+#[test]
+fn a_reply_finds_the_message_by_its_entry_when_another_server_numbered_it() {
+    let fixture = fixture_with(None);
+    let (mut socket, _, _) = pair(&fixture);
+    let message = |id: &str, text: &str| {
+        let (kind, from) = (wire::Kind::Text, wire::Sender::Agent);
+        wire::Message::new(id.into(), None, from, 1, kind, text.into())
+    };
+    {
+        let mut state = fixture.hub.lock();
+        let mut entry = message("100500", "recorded");
+        entry.history = true;
+        let mut live = message("300", "live here");
+        live.copy_of = Some("200500".into());
+        state.push_message(entry);
+        state.push_message(live);
+    }
+    let mut reply = |id: &str, to: &str, entry: Option<&str>| {
+        let mut send = json!({"type": "send", "client_id": id, "topic": null,
+                              "text": "why?", "reply_to": to});
+        if let Some(entry) = entry {
+            send["reply_entry"] = json!(entry);
+        }
+        write(&mut socket, send);
+    };
+    reply("one", "7", Some("100500"));
+    reply("two", "7", Some("200500"));
+    reply("three", "300", Some("100500"));
+    let quoted = [("one", "100500"), ("two", "300"), ("three", "300")];
+    wait_for("the replies are taken", || {
+        let state = fixture.hub.lock();
+        let messages = &state.messages[&None];
+        let to = |id: &str| {
+            let own = messages
+                .iter()
+                .find(|m| m.client_id.as_deref() == Some(id))?;
+            own.reply_to.clone()
+        };
+        quoted
+            .iter()
+            .all(|(id, target)| to(id).as_deref() == Some(*target))
+            .then_some(())
+    });
+    reply("four", "7", None);
+    assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "four");
+}
+
 /// What a send asks of the worker is asked on its device's connection, whose
 /// other frames, and watch, wait for it.
 #[test]

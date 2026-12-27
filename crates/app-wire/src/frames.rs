@@ -139,6 +139,9 @@ pub struct SendRequest {
     /// row as its message's ID, `CHAT.KEY`.
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// The transcript entry the message `reply_to` names stands for, if the device knows it.
+    #[serde(default)]
+    pub reply_entry: Option<String>,
     #[serde(default)]
     pub progress_item: Option<ProgressItemTarget>,
     /// The chats, tasks, and photos the text names as `@Name`.

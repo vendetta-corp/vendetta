@@ -649,6 +649,27 @@ impl State {
             .find(|message| message.id == id)
     }
 
+    /// The ID here of the message a reply names as `id`: as sent when it is held, else that of
+    /// the one that stands for transcript entry `entry`, which other servers numbered otherwise.
+    pub(crate) fn reply_target(
+        &self,
+        topic: &Option<String>,
+        id: String,
+        entry: Option<&str>,
+    ) -> String {
+        if self.message(topic, &id).is_some() {
+            return id;
+        }
+        let messages = self.messages.get(topic).into_iter().flatten();
+        entry
+            .and_then(|entry| {
+                messages
+                    .rev()
+                    .find(|m| m.id == entry || m.copy_of.as_deref() == Some(entry))
+            })
+            .map_or(id, |message| message.id.clone())
+    }
+
     pub(super) fn message_mut(
         &mut self,
         topic: &Option<String>,
