@@ -94,6 +94,7 @@
 		56FE511842211EC0B7CC7000 /* ChatBarMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 601C4156D6252F481E67D31D /* ChatBarMenu.swift */; };
 		574FF67682C1D90144498FC1 /* MockResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7734575321F385A7AEB83BAF /* MockResources.swift */; };
 		5782703E52567639851F30DC /* VoiceMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = F720C45D1E2D3948032A75DB /* VoiceMode.swift */; };
+		5894DA165668044538FE05DE /* LiveLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55EC62EDCC93EFA65BBA2FE2 /* LiveLogTests.swift */; };
 		5D795F9C87E33671534B58B1 /* TopicMarksAndSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FD318A20507880ADA6D338 /* TopicMarksAndSearch.swift */; };
 		5F06EAF1BCC036991B2B4708 /* MockToolDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63BB652DC69BF83C11A840FD /* MockToolDetails.swift */; };
 		5F81C1594A305127395F0D09 /* VoiceListenerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EFAA4762D36C77C8B2DB736 /* VoiceListenerTests.swift */; };
@@ -389,6 +390,7 @@
 		51E71ABC77C7F8A7600E8447 /* StyledText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StyledText.swift; sourceTree = "<group>"; };
 		51FD318A20507880ADA6D338 /* TopicMarksAndSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicMarksAndSearch.swift; sourceTree = "<group>"; };
 		534C4A900D6534C387D8650B /* ChatDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDock.swift; sourceTree = "<group>"; };
+		55EC62EDCC93EFA65BBA2FE2 /* LiveLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLogTests.swift; sourceTree = "<group>"; };
 		570762FEBFADCDA60D524F5E /* DayHours.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayHours.swift; sourceTree = "<group>"; };
 		578CAC5943C54E322B4EBDD6 /* stream.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = stream.json; sourceTree = "<group>"; };
 		582028EDB7BB86BDF4B311BA /* AppPageViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPageViewTests.swift; sourceTree = "<group>"; };
@@ -684,6 +686,7 @@
 				E0514CA3D90702F3395CE89F /* DraftAttachmentTests.swift */,
 				C5C53FC000552E086401AC0B /* EditorPlayerTests.swift */,
 				A7DBC6E424FB4A3C891D07FF /* LiveDiffsTests.swift */,
+				55EC62EDCC93EFA65BBA2FE2 /* LiveLogTests.swift */,
 				4C13CE68D6E89C4CDC988140 /* LogTests.swift */,
 				A9563A162AE2B503E7A7ED33 /* ManyChatsTests.swift */,
 				E989D8C0EEC085E952E9BD1B /* MarkCanvasTests.swift */,
@@ -1487,6 +1490,7 @@
 				62C28F9413A0E230017ACA27 /* DraftAttachmentTests.swift in Sources */,
 				EBEE731CD6C4B4A76BCC882D /* EditorPlayerTests.swift in Sources */,
 				BC1307F0E00BFAA7AC8F07F9 /* LiveDiffsTests.swift in Sources */,
+				5894DA165668044538FE05DE /* LiveLogTests.swift in Sources */,
 				E5A460A126E0D5D11147EF6E /* LogTests.swift in Sources */,
 				CC0B47547E3393878D76269F /* ManyChatsTests.swift in Sources */,
 				10B044DA86BE9B2624C7F3C6 /* MarkCanvasTests.swift in Sources */,

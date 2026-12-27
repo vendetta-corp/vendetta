@@ -151,9 +151,16 @@ extension AppModel {
 
     func markRead(_ topic: String?) {
         // Checked first: marking changes the state, which redraws every view.
-        guard let upto = state.unreadUpto(topic) else { return }
-        change { $0.markRead(topic, upto: upto) }
-        send(["type": "read", "topic": topic.map(JSON.string) ?? .null, "upto": .string(String(upto))])
+        guard state.isMarkable(topic) else { return }
+        var mark: ReadMark?
+        // One of the message log can have something unread that is not drawn here yet: nothing changes.
+        change(quiet: topic.flatMap { state.topics[$0]?.log } != nil) { state in
+            let marked = state.markAllRead(topic)
+            mark = marked.mark
+            return marked.changes
+        }
+        guard let mark else { return }
+        send(.object(mark.fields.merging(["type": "read", "topic": topic.map(JSON.string) ?? .null]) { $1 }))
         updateBadge()
         scheduleSave()
     }
@@ -186,17 +193,21 @@ extension AppModel {
     func markAllRead() -> Int { markRead(covering: state.readAll()) }
 
     private func markRead(covering topics: [String]) -> Int {
-        var reads: [(topic: String, upto: UInt64)] = []
-        for topic in topics {
-            if let upto = state.unreadUpto(topic) { reads.append((topic, upto)) }
-        }
-        if !reads.isEmpty {
+        var reads: [JSON] = []
+        let marked = topics.filter(state.isMarkable)
+        if !marked.isEmpty {
             change { state in
                 var changes = Changes()
-                for read in reads { changes.formUnion(state.markRead(read.topic, upto: read.upto)) }
+                for topic in marked {
+                    let read = state.markAllRead(topic, all: true)
+                    changes.formUnion(read.changes)
+                    if let mark = read.mark { reads.append(.object(mark.fields.merging(["topic": .string(topic)]) { $1 })) }
+                }
                 return changes
             }
-            send(["type": "read", "reads": .array(reads.map { ["topic": .string($0.topic), "upto": .string(String($0.upto))] })])
+        }
+        if !reads.isEmpty {
+            send(["type": "read", "reads": .array(reads)])
             updateBadge()
             scheduleSave()
         }

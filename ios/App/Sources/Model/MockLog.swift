@@ -35,6 +35,8 @@ final class MockLog: @unchecked Sendable {
     private var requests: [JSON] = []
     private var refused: [String: String] = [:]
     private var held: Set<String> = []
+    /// The app's chats drawn from the log, by topic: where each is there, and what the list says of it.
+    private var live: [String: (name: LogName, line: [String: JSON])] = [:]
 
     private init() {
         let now = MockSocket.base, minute = 60_000.0, day = 24 * 60 * minute
@@ -111,6 +113,83 @@ final class MockLog: @unchecked Sendable {
         }
     }
 
+    /// The app's chat `topic` is drawn from this chat of the log; without one, from its messages.
+    func live(_ topic: String, _ chat: String?) {
+        lock.withLock {
+            live[topic] = computers.first { $0.chats[chat ?? ""] != nil }.map { (LogName(worker: $0.worker, chat: chat ?? ""), [:]) }
+        }
+        guard let socket = MockSocket.live, let changed = socket.topicJSON(topic) else { return }
+        socket.event(["type": "topic", "topic": changed])
+        if chat != nil { say(of: topic) }
+    }
+
+    /// What the list says of it.
+    func say(of topic: String, unread: Int = 0, preview: String? = nil) {
+        lock.withLock {
+            live[topic]?.line["unread"] = .number(Double(unread))
+            if let preview { live[topic]?.line["preview"] = .string(preview) }
+        }
+        if case .object(let line)? = lock.withLock({ line(topic) }) {
+            MockSocket.live?.event(.object(line.merging(["type": "chat_line"]) { $1 }))
+        }
+    }
+
+    private func line(_ topic: String) -> JSON? {
+        guard let (name, said) = live[topic], let chat = computers.lazy.compactMap({ $0.chats[name.chat] }).first else { return nil }
+        let base: [String: JSON] = ["unread": 0, "read_n": 0, "preview": ""]
+        return .object(base.merging(said) { $1 }.merging([
+            "topic": .string(topic), "log_chat": .string(name.chat), "newest_n": chat["n"] ?? 0, "active_ms": chat["ts"] ?? 0,
+        ]) { $1 })
+    }
+
+    /// `read` of a chat drawn from the log: its line says so.
+    func read(_ frame: JSON) {
+        for read in frame["reads"].array ?? [frame] {
+            guard let topic = read["topic"].string, let n = read["n"].number else { continue }
+            let told: Bool = lock.withLock {
+                guard live[topic]?.name.chat == read["log_chat"].string else { return false }
+                live[topic]?.line["read_n"] = .number(n)
+                return true
+            }
+            if told { say(of: topic) }
+        }
+    }
+
+    /// A frame with what the server says of the chats drawn from the log. What was sent before it named rows is history.
+    func fields(_ frame: JSON) -> JSON {
+        lock.withLock {
+            guard !live.isEmpty, case .object(var fields) = frame else { return frame }
+            func logged(_ topic: JSON) -> JSON {
+                guard case .object(var object) = topic, let name = live[object["id"]?.string ?? ""]?.name else { return topic }
+                object["log"] = ["worker": .string(name.worker), "chat": .string(name.chat)]
+                return .object(object)
+            }
+            switch frame["type"].string {
+            case "snapshot":
+                fields["topics"] = .array((fields["topics"]?.array ?? []).map(logged))
+                fields["lines"] = .array(live.keys.compactMap(line))
+                fields["messages"] = .array((fields["messages"]?.array ?? []).map { message in
+                    guard case .object(var object) = message, live[object["topic"]?.string ?? ""] != nil, object["log_chat"] == nil
+                    else { return message }
+                    object["history"] = true
+                    return .object(object)
+                })
+            case "topic": fields["topic"] = fields["topic"].map(logged)
+            default: break
+            }
+            return .object(fields)
+        }
+    }
+
+    /// A row is written: a reply's, with its text, or of another kind.
+    func row(_ chat: String, _ kind: String = "reply", _ text: String? = nil, _ fields: [String: JSON] = [:]) {
+        change(having: chat) {
+            let now = (Date().timeIntervalSince1970 * 1000).rounded()
+            guard let text else { return Self.row(&$0, chat, kind, now, fields) }
+            Self.message(&$0, chat, now, text, owner: kind == "message", fields)
+        }
+    }
+
     /// The server lacks a computer's newest.
     func behind(_ worker: String, _ on: Bool) { change({ $0.worker == worker }) { $0.behind = on } }
 
@@ -120,7 +199,7 @@ final class MockLog: @unchecked Sendable {
     /// A computer can be reached, or can't since a time.
     func reach(_ worker: String, asOf: Double?) { change({ $0.worker == worker }, names: false) { $0.asOf = asOf } }
 
-    /// An action is refused so, until told otherwise.
+    /// An action is refused so, until told otherwise; `older`: only pages of older rows.
     func refuse(_ action: String, _ why: String?) { lock.withLock { refused[action] = why } }
 
     /// These are never answered.
@@ -151,7 +230,7 @@ final class MockLog: @unchecked Sendable {
             asked[ObjectIdentifier(socket)] = socket
             requests.append(frame)
             if held.contains(action) { return nil }
-            if let why = refused[action] { return .failure(Refusal(why: why)) }
+            if let why = refused[action] ?? (frame["args"]["before"].number != nil ? refused["older"] : nil) { return .failure(Refusal(why: why)) }
             return value(action, frame["args"])
         }
         let base: [String: JSON] = ["type": "log_result", "request": frame["request"], "action": frame["action"]]

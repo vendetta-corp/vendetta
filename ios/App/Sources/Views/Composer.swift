@@ -243,7 +243,7 @@ struct Composer: View {
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.listing.displayName($0) } ?? "Vendetta", send: send,
                 voice: model.listing.transcription && !queues ? { note in
-                    model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
+                    model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
                 } : nil,
@@ -369,7 +369,7 @@ struct Composer: View {
 
     private var voiceButton: some View {
         VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
-            model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
+            model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note])
             replyTo = nil
             replyItem = nil
         }
@@ -423,7 +423,7 @@ struct Composer: View {
 
     /// A note a link cut off stays unsent in this chat.
     private func keepVoice(_ note: OutgoingAttachment) {
-        model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note], held: true)
+        model.send(text: "", topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: [note], held: true)
     }
 
     private func send() {
@@ -438,7 +438,7 @@ struct Composer: View {
         let mentions = Mention.references(text, mentions: mentioned)
         let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(
-            text: text, topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: attachments,
+            text: text, topic: topic, replyTo: replyTo?.replyID, progressItem: replyItem, attachments: attachments,
             mentions: .array((mentions.array ?? []) + (pictures.array ?? [])))
         text = ""
         mentioned = []

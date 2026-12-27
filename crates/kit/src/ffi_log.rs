@@ -3,7 +3,7 @@
 use crate::{
     ffi_chat::{KitChatRows, KitRowsOptions, kit_rows},
     log::{Changed, LogBook},
-    log_view::{self, LogLine},
+    log_view,
 };
 use std::{
     collections::BTreeSet,
@@ -72,13 +72,6 @@ pub struct KitLogStand {
     pub jumped: u32,
 }
 
-/// What a chat draws of all its rows here, and the lines between those.
-#[derive(uniffi::Record)]
-pub struct KitLogDrawn {
-    pub rows: KitChatRows,
-    pub lines: Vec<LogLine>,
-}
-
 /// When a chat's oldest and newest rows here were said.
 #[derive(uniffi::Record)]
 pub struct KitLogSpan {
@@ -112,7 +105,7 @@ pub fn log_blobs_of(worker: &str, chat: &str) -> String {
 pub struct KitLogBook(Mutex<LogBook>);
 
 impl KitLogBook {
-    fn book(&self) -> MutexGuard<'_, LogBook> {
+    pub(crate) fn book(&self) -> MutexGuard<'_, LogBook> {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 }
@@ -132,6 +125,11 @@ impl KitLogBook {
     /// A connection opened.
     pub fn connected(&self) {
         self.book().connected();
+    }
+
+    /// It ended.
+    pub fn disconnected(&self) {
+        self.book().disconnected();
     }
 
     /// The `log` event, with its `worker`.
@@ -200,16 +198,13 @@ impl KitLogBook {
     }
 
     /// What a chat draws, over all its rows here: `options.rows` and `running` say nothing.
-    pub fn draw(&self, worker: &str, chat: &str, mut options: KitRowsOptions) -> KitLogDrawn {
+    pub fn draw(&self, worker: &str, chat: &str, mut options: KitRowsOptions) -> KitChatRows {
         let starts = std::mem::take(&mut options.day_starts);
         (options.rows, options.running) = (u32::MAX, false);
         let book = self.book();
         let (list, drawn, lines) =
             log_view::draw(worker, &book.rows(worker, chat), &options.into());
-        KitLogDrawn {
-            rows: kit_rows(&list, &starts, drawn),
-            lines,
-        }
+        kit_rows(&list, &starts, drawn, lines)
     }
 
     /// What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.

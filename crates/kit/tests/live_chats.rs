@@ -342,3 +342,42 @@ fn what_never_got_its_row_has_its_minute_again_after_a_reconnect_with_nothing_ne
     assert_eq!(chat.draw_logged("t1", &mut book, 72_000), None);
     assert!(unlogged(&chat));
 }
+
+#[test]
+fn nothing_is_said_to_have_no_row_while_offline() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let lost = json!([{"id": "41", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text",
+        "text": "Lost", "format": "markdown", "sources": ["a/1"], "said": [6000], "log_chat": "c"}]);
+    let mut idle = snapshot(Some("c"), json!([line(0, 1)]), lost);
+    idle["topics"][0]["state"] = "idle".into();
+    let unlogged = |chat: &Chat| chat.drawn("t1").iter().any(|m| m.unlogged);
+    let rows = json!([row(1, "z", "Before")]);
+    chat.apply(&idle);
+    read(&mut book, &rows);
+    assert_eq!(chat.draw_logged("t1", &mut book, 1_000), Some(60_000));
+    book.disconnected();
+    for now in [2_000, 61_000, 600_000] {
+        assert_eq!(chat.draw_logged("t1", &mut book, now), None);
+        assert!(!unlogged(&chat));
+    }
+    book.connected();
+    assert!(answer(&mut book, &rows));
+    assert_eq!(chat.draw_logged("t1", &mut book, 601_000), Some(60_000));
+    chat.draw_logged("t1", &mut book, 661_000);
+    assert!(unlogged(&chat));
+}
+
+#[test]
+fn a_copy_draws_what_the_first_did() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let live = json!([turn(json!(["a/0", "a/1"]), json!([6000, 6500]))]);
+    chat.apply(&snapshot(Some("c"), json!([line(1, 1)]), live));
+    read(&mut book, &json!([row(2, "z", "Before")]));
+    chat.draw_logged("t1", &mut book, 1);
+    let copy = chat.copied();
+    assert_eq!(drawn(&copy), ["Before", "One", "Two"]);
+    assert_eq!(copy.drawn_span("t1"), chat.drawn_span("t1"));
+    assert_eq!(copy.active("t1"), Some(6000));
+}

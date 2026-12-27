@@ -506,6 +506,13 @@ impl LogBook {
         }
     }
 
+    /// The connection ended: no row can come until the next one's first changes are answered.
+    pub fn disconnected(&mut self) {
+        for computer in self.computers.values_mut() {
+            computer.answered = false;
+        }
+    }
+
     /// The `log` event: `worker` has something new, or any may have.
     pub fn told(&mut self, worker: Option<&str>) {
         let known = |worker| self.computers.get(worker).is_some_and(|of| of.at.is_some());

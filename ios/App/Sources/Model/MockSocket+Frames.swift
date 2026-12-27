@@ -926,6 +926,7 @@ extension MockSocket {
             Self.presences.append(frame)
         case "read":
             Self.reads.append(frame)
+            MockLog.shared.read(frame)
         default:
             break
         }

@@ -118,8 +118,8 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(
             state.topic(for: reference, linkedFrom: [WireRef(link: "vendetta://conversation/\(conversation)", topic: "gone", anchor: nil)]),
             "a")
-        XCTAssertEqual(state.reply(anchored: "00000000000000AA", in: "a")?.id, "2", "the newest of several")
-        XCTAssertEqual(state.reply(anchored: "00000000000000bb", in: "a")?.id, "3")
+        XCTAssertEqual(state.reply(anchored: "00000000000000AA", in: "a"), "2", "the newest of several")
+        XCTAssertEqual(state.reply(anchored: "00000000000000bb", in: "a"), "3")
         XCTAssertNil(state.reply(anchored: "cc", in: "a"))
         XCTAssertNil(state.reply(anchored: "aa", in: "b"))
     }

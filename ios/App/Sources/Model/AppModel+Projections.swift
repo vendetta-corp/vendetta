@@ -96,6 +96,8 @@ extension AppModel {
     /// Asks for the chat's messages before the oldest held, as the owner
     /// scrolls up to it; nothing while some are on their way.
     func loadOlder(_ topic: String?) {
+        let feed = feed(topic)
+        if feed.isLogged { return feed.log.map(log.older) ?? () }
         var effects: [Effect] = []
         change { state in
             let asked = state.loadOlder(topic)
@@ -425,6 +427,7 @@ extension AppModel {
             if feed.homeMarkable != before { marked = true }
             updated.append(key)
         }
+        log.changed(messages: changes.chats, topics: changes.topics)
         if every || changes.chats.contains(ChatState.rootKey) {
             let own = chat.waitingCards()
             if own != ownCards { ownCards = own }

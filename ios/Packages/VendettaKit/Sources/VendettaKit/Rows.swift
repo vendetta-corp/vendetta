@@ -134,6 +134,10 @@ public struct ChatRows: Equatable, Sendable {
     public var looks: [String: MessageLook]
     /// Each row starts a day, the row before it ending on another.
     public var days: [Bool]
+    /// The quiet lines between the rows of a chat of the message log, by the row each stands under; "" above the first.
+    public var lines: [String: [LogLine]]
+    /// It draws nothing.
+    public var isEmpty: Bool { rows.isEmpty && lines.isEmpty }
 
     init(kit: KitChatRows) {
         start = Int(kit.start)
@@ -171,6 +175,7 @@ public struct ChatRows: Equatable, Sendable {
         }
         self.routine = routine
         interrupted = Set(kit.interrupted)
+        lines = kit.lines.isEmpty ? [:] : Dictionary(grouping: kit.lines) { $0.after ?? "" }
     }
 }
 
@@ -179,7 +184,13 @@ extension ChatState {
     /// `options.rows` rows, each running turn's responses on their own,
     /// albums, question threads, the running turn's status, and where "Interrupted" marks go.
     public func rows(_ topic: String?, _ options: RowsOptions) -> ChatRows {
-        let starts = options.dayStarts(messages[Self.key(topic)] ?? [])
+        let starts: [Int64]
+        if let topic, topics[topic]?.log != nil {
+            let span = engine.engine.drawnSpan(topic: topic)
+            starts = span.map { DayStarts.shared.covering($0.oldest, $0.newest, zone: options.zone) } ?? []
+        } else {
+            starts = options.dayStarts(messages[Self.key(topic)] ?? [])
+        }
         return ChatRows(kit: engine.engine.rows(topic: topic, options: options.kit(dayStarts: starts)))
     }
 

@@ -8,7 +8,7 @@ use crate::models::{AgentState, Format, Message, Sender, Topic};
 use vendetta_app_wire as wire;
 
 /// A chat of the log as it is drawn.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Logged {
     drawn: Composed,
     /// The place of its newest row here, and the chat in the log that is of.
@@ -16,6 +16,23 @@ pub(super) struct Logged {
 }
 
 impl Chat {
+    /// Another chat engine holding and drawing the same.
+    pub fn copied(&self) -> Chat {
+        let mut chat = Chat::new();
+        chat.state = self.state.clone();
+        chat.logged = self.logged.clone();
+        chat.unswitched = self.unswitched.clone();
+        chat
+    }
+
+    /// When a chat was last active: by the server's line of one of the log, else by its messages.
+    pub fn active(&self, k: &str) -> Option<i64> {
+        match self.state.topics.get(k) {
+            Some(topic) if self.line(Some(k)).is_some() => Some(self.activity(topic)),
+            _ => super::last_active(self.list(k)),
+        }
+    }
+
     /// The chat in the log an app's chat is drawn from; none for one drawn from its messages.
     pub fn log_of(&self, topic: Option<&str>) -> Option<&wire::ChatInLog> {
         self.state.topics.get(topic?)?.log.as_ref()
@@ -120,6 +137,12 @@ impl Chat {
     /// Where a message drawn in a chat stands among them.
     pub fn drawn_at(&self, k: &str, id: &str) -> Option<usize> {
         self.drawn(k).iter().position(|message| message.id == id)
+    }
+
+    /// When the oldest and the newest message drawn in a chat were said; none without any.
+    pub fn drawn_span(&self, k: &str) -> Option<(i64, i64)> {
+        let times = || self.drawn(k).iter().map(|message| message.ts);
+        times().min().zip(times().max())
     }
 
     /// The messages a chat shows: those drawn from the log for one of its chats.

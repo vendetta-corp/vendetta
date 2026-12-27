@@ -1567,7 +1567,7 @@ than the topic's now is not drawn, but an open card.
   agent said, and from a final reply on also of what the owner sent. With nothing
   after it, it is passed once it has been here, and the chat not running, for a minute by the client's
   own clock, with its rows read to the newest. The minute starts again with each connection, once its
-  first `changes` are answered, and after the client slept. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
+  first `changes` are answered, and after the client slept; none passes while offline. What was passed stays so. Passed, a running turn's text or line goes. A final reply or the
   owner's message stays where it was, marked "Not in the message log". A row that comes after all
   takes its place.
 - **Cards.** A question's or permission dialog's message has `call`, the key of the call that asks, where

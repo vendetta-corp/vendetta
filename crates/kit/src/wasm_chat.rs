@@ -862,10 +862,8 @@ impl WebChatEngine {
     /// When the oldest and the newest of them were said; empty without any.
     #[wasm_bindgen(js_name = drawnSpan)]
     pub fn drawn_span(&self, topic: Option<String>) -> Vec<f64> {
-        let list = self.chat.drawn(&chat::key(topic.as_deref()));
-        let times = || list.iter().map(|m| m.ts as f64);
-        let span = times().reduce(f64::min).zip(times().reduce(f64::max));
-        span.map_or_else(Vec::new, |(from, to)| vec![from, to])
+        let span = self.chat.drawn_span(&chat::key(topic.as_deref()));
+        span.map_or_else(Vec::new, |(from, to)| vec![from as f64, to as f64])
     }
 
     /// Where a message a chat draws stands among them.

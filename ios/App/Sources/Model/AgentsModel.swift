@@ -141,6 +141,8 @@ extension AppModel {
         /// The message to scroll to, the newest carrying the reply's anchor;
         /// nil for the chat's end.
         var message: String?
+        /// Looked for once the chat is read, as one drawn from the message log is only then.
+        var anchor: String?
     }
 
     /// Opens what a reference link names: its chat, as the linking message's
@@ -156,14 +158,22 @@ extension AppModel {
         guard let topic = await chat(for: reference, refs: refs), stayed(tapped) else { return }
         var target = ReferenceTarget(topic: topic, message: nil)
         if let anchor = reference.anchor {
-            target.message = state.reply(anchored: anchor, in: topic)?.id
-            if target.message == nil {
-                toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true)
+            if state.drawsLog(topic) {
+                target.anchor = anchor
+            } else {
+                target.message = reply(anchored: anchor, in: topic)
             }
         }
         referenceTarget = target
         if case .topic(topic)? = current { return closeCovers() }
         if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
+    }
+
+    /// The reply an anchor names in a chat, or nil with a toast that says so.
+    func reply(anchored anchor: String, in topic: String) -> String? {
+        let message = state.reply(anchored: anchor, in: topic)
+        if message == nil { toast = Toast(text: "Couldn't find that reply; showing the latest.", isError: true) }
+        return message
     }
 
     /// The chat a reference link names, or nil with a toast saying why. One
