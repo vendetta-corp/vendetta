@@ -180,8 +180,14 @@ impl Model {
     }
 
     /// Marks a chat read and gives the mark to send, if it advanced; `all`: also past what is
-    /// drawn of one of the log.
+    /// drawn of one of the log. One whose rows are not read shows nothing: nothing of it is read.
     pub(super) fn read_mark(&mut self, topic: &str, all: bool) -> Option<Value> {
+        let is_shown = |log: &vendetta_app_wire::ChatInLog| {
+            self.log.book.stand(&log.worker, &log.chat).read || self.chat.draws_messages(topic)
+        };
+        if !all && !self.chat.log_of(Some(topic)).is_none_or(is_shown) {
+            return None;
+        }
         let rows = self.chat.mark_rows_read(Some(topic), all);
         let upto = self.chat.mark_all_read(Some(topic));
         if rows.is_none() && upto.is_none() {

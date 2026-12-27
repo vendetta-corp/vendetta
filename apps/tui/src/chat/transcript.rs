@@ -23,7 +23,9 @@ use vendetta_app_wire::{
 use vendetta_kit::approval::{self, GroupPlace};
 use vendetta_kit::log_view::{LogLine, LogLineKind};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
-use vendetta_kit::rows::{self, ChatRows, RowsOptions};
+#[cfg(test)]
+use vendetta_kit::rows::RowsOptions;
+use vendetta_kit::rows::{self, ChatRows};
 use vendetta_kit::transcript::line as run_line;
 use vendetta_kit::{question, row_look, team, words};
 

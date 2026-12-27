@@ -253,6 +253,29 @@ fn it_is_read_up_to_its_newest_row() {
 }
 
 #[test]
+fn a_chat_whose_rows_do_not_show_stays_unread() {
+    let mut server = server();
+    server.refuses = Some("Not now");
+    let mut view = chats(&[snapshot(true, 3)]);
+    view.open_chat("t1");
+    says(&mut view, "200", "One more thing.", "a/1");
+    assert!(draw(&mut view).contains("Loading the chat…"));
+    assert!(frames(&view, "read").is_empty());
+    server.serve(&mut view);
+    assert!(draw(&mut view).contains("This chat couldn't be read"));
+    assert!(frames(&view, "read").is_empty());
+    assert_eq!(view.model.unread("t1"), 3);
+    server.refuses = None;
+    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    server.serve(&mut view);
+    assert!(draw(&mut view).contains("One more thing."));
+    let reads = frames(&view, "read");
+    let last = reads.last().expect("read as it shows");
+    assert_eq!((&last["upto"], &last["n"]), (&json!("200"), &json!(120)));
+    assert_eq!(view.model.unread("t1"), 0);
+}
+
+#[test]
 fn mark_as_read_covers_a_chat_never_opened() {
     let mut view = chats(&[snapshot(true, 3)]);
     view.mark_all_read();
@@ -370,6 +393,8 @@ fn a_reply_names_the_row_and_its_file_opens() {
     let folder = tempfile::tempdir().unwrap();
     view.model.open_folder = folder.path().join("open");
     press(&mut view, KeyCode::Up);
+    assert!(view.open_attachments());
+    // Once more while it is read: it is read once.
     assert!(view.open_attachments());
     server.serve(&mut view);
     let [crate::chat::model::Arrived::Open(path)] = &view.model.arrived[..] else {

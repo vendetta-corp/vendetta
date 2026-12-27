@@ -197,7 +197,9 @@ impl Model {
     /// Reads the log's file `blob`, to open it as `opens` or preview it; false for any other blob.
     pub(super) fn read_logged(&mut self, blob: &str, opens: Option<String>) -> bool {
         let is_logged = vendetta_kit::log_view::file_of(blob).is_some();
-        if is_logged {
+        let mut files = self.log.files.values();
+        let is_opening = opens.is_some() && files.any(|f| f.blob == blob && f.opens.is_some());
+        if is_logged && !is_opening {
             self.ask_part(Reading {
                 blob: blob.to_owned(),
                 bytes: Vec::new(),
