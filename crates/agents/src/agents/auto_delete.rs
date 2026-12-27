@@ -254,6 +254,22 @@ pub(super) struct Judge {
     master: Option<String>,
     /// The conversations running now.
     live: HashSet<String>,
+    /// Those a message waits for, which may yet start them.
+    waited_for: Result<HashSet<String>, String>,
+}
+
+/// The conversations with a message in the inbox their agents did not get.
+fn waited_for() -> Result<HashSet<String>, String> {
+    use crate::agents::message_log::inbox;
+    if !inbox::is_kept() || inbox::never_opens() {
+        return Ok(HashSet::new());
+    }
+    if inbox::hidden() {
+        return Err("Waiting messages: the message log is not open".into());
+    }
+    let messages = inbox::unsettled().map_err(|error| format!("Waiting messages: {error}"))?;
+    let waits = { messages.into_iter() }.filter(|message| message.state == inbox::State::Waiting);
+    Ok(waits.map(|message| message.conversation_key()).collect())
 }
 
 impl Judge {
@@ -299,6 +315,7 @@ impl Judge {
             requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
+            waited_for: waited_for(),
         }
     }
 
@@ -380,7 +397,9 @@ impl Judge {
         {
             return Err(Reason::Schedule(id.clone()));
         }
-        if candidate.activity == Activity::Busy {
+        let waited_for =
+            (self.waited_for.as_ref()).map_err(|why| Reason::Unreadable(why.clone()))?;
+        if candidate.activity == Activity::Busy || waited_for.contains(candidate.conversation) {
             return Err(Reason::Active);
         }
         let excluded = excludes(&self.policy, candidate.project);
@@ -902,6 +921,7 @@ mod tests {
                 "remembered".into(),
             )]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
+            waited_for: Ok(HashSet::from(["written-to".to_owned()])),
             master: Some(vendetta_protocol::CHATS.into()),
             live: HashSet::from(["running".to_owned()]),
         }
@@ -958,6 +978,10 @@ mod tests {
             Ok(1_000 + HOUR_MS)
         );
         assert_eq!(at(candidate("kept", "work", "s1")), Err(Reason::Kept));
+        assert_eq!(
+            at(candidate("written-to", "work", "s1")),
+            Err(Reason::Active)
+        );
         let mut by_process = candidate("unnamed", "work", "");
         by_process.process = "kept-process";
         assert_eq!(at(by_process), Err(Reason::Kept));
@@ -1161,5 +1185,17 @@ mod tests {
             unreadable.verdict(&candidate("plain", "work", "s1")),
             Err(Reason::Unreadable(_))
         ));
+    }
+
+    #[test]
+    fn a_log_that_never_opens_holds_no_chat_and_one_not_open_yet_every() {
+        use crate::agents::message_log::{self, inbox};
+        let instance = vendetta_instance::Instance::new("waited-for");
+        let _entered = instance.enter();
+        assert_eq!(waited_for(), Ok(HashSet::new()), "none is kept here");
+        message_log::begin();
+        assert!(waited_for().is_err());
+        inbox::closed(&inbox::Error::Damaged);
+        assert_eq!(waited_for(), Ok(HashSet::new()));
     }
 }
