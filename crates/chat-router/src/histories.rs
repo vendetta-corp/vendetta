@@ -33,7 +33,7 @@ const SLOW: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(3600);
 /// How long a worker out of reach is not asked, doubled up to `AWAY_MAX`; one read then
-/// tries it for all its chats.
+/// tries it for all its chats. `VENDETTA_TEST_HISTORY_AWAY_MS` in a test.
 const AWAY: Duration = Duration::from_secs(5);
 const AWAY_MAX: Duration = Duration::from_secs(60);
 /// One call of a read, past what the coordinator gives the worker it asks.
@@ -875,7 +875,7 @@ impl Router {
         let failures = lane.away.map_or(0, |(_, failures)| failures);
         lane.away = away.then(|| {
             (
-                Instant::now() + wait(AWAY, AWAY_MAX, failures),
+                Instant::now() + wait(crate::timer("HISTORY_AWAY", AWAY), AWAY_MAX, failures),
                 failures + 1,
             )
         });

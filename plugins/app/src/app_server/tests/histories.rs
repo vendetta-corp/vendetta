@@ -868,6 +868,8 @@ fn any_frame_that_names_a_chat_reads_it() {
 #[test]
 fn an_opened_chat_that_was_said_to_be_gone_is_read_first() {
     rest(Duration::from_millis(20));
+    // SAFETY: nextest runs each test in its own process.
+    unsafe { std::env::set_var("VENDETTA_TEST_HISTORY_AWAY_MS", "50") };
     let mut all = chats(8, 0, 1);
     // One computer's, which are read one by one.
     for chat in &mut all {
