@@ -625,6 +625,45 @@ fn a_question_waits_on_its_card_while_its_worker_is_away() {
     assert_eq!(native_answers(&harness).len(), 1);
 }
 
+/// B is linked again and has not listed its agents yet: its history says that it runs.
+#[test]
+fn a_question_waits_on_its_card_while_its_worker_starts() {
+    let (_directory, harness, mut router, destination) = asks_from_b(|harness| {
+        harness.lock().agents[0]["state"] = json!("input");
+        pending_question(harness);
+    });
+    let (menus, name) = {
+        let topic = &router.state.topics[0];
+        (topic.question_menus.clone(), topic.name.clone())
+    };
+    assert_eq!(menus.len(), 1, "{:?}", sent_text(&harness));
+    let data = harness.lock().sent.last().unwrap()["reply_markup"]["inline_keyboard"][0][0]
+        ["callback_data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let agents = {
+        let mut h = harness.lock();
+        let agents = std::mem::take(&mut h.agents);
+        let mut entry = agents[0].clone();
+        entry["exited"] = json!(false);
+        h.history = vec![entry];
+        agents
+    };
+    for _ in 0..2 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().unanswerable.is_empty());
+    let topic = &router.state.topics[0];
+    assert!(!topic.closed && !topic.closing);
+    assert_eq!((&topic.question_menus, &topic.name), (&menus, &name));
+    harness.lock().agents = agents;
+    router.tick().unwrap();
+    click(&harness, 1, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+}
+
 /// The state file of `router`, whose topics name B, as one saved while the app
 /// was relayed to B: by plain keys, B recorded beside them. The first `n` topics.
 fn saved_plainly(directory: &std::path::Path, n: usize) -> PathBuf {
