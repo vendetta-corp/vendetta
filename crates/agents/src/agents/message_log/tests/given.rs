@@ -1075,6 +1075,15 @@ fn what_an_older_worker_wrote_is_the_message_its_bridge_names() {
     assert!(keeper.given.is_empty());
 }
 
+/// Returns once the clock says a later millisecond.
+fn next_ms() {
+    let now = || chrono::Utc::now().timestamp_millis();
+    let last = now();
+    while now() <= last {
+        std::hint::spin_loop();
+    }
+}
+
 /// The owner typed the words of a message that still waited: that is no word of the message.
 #[test]
 fn words_typed_before_a_saved_message_was_given_are_not_it() {
@@ -1093,16 +1102,16 @@ fn words_typed_before_a_saved_message_was_given_are_not_it() {
         inbox::accept(&agent(runs).0, request, request, &kept(false)).unwrap();
         assert!(inbox::waits(request));
         // A record is of a later moment than the message, and of an earlier one than its give.
-        std::thread::sleep(Duration::from_millis(5));
+        next_ms();
         desk.write(&[desk.prompt(&format!("typed-{request}"), request, false)]);
-        std::thread::sleep(Duration::from_millis(5));
+        next_ms();
     }
     desk.read(&mut keeper);
     for (request, runs) in sent {
         let id = give(request, runs, false);
         assert!(!inbox::waits(request));
         let first = given_ms(request).unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        next_ms();
         // Asked for again it is the same give; given anew it is another.
         assert_eq!(give(request, runs, true), id);
         assert_eq!(given_ms(request), Some(first));
