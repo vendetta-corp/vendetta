@@ -76,6 +76,25 @@ fn told_app(directory: &Path) -> ToldApp {
         .unwrap_or_default()
 }
 
+/// Whether devices reach an app that shows what waits for the owner: the
+/// coordinator's, as it last said, or this worker's own.
+pub(crate) fn in_an_app() -> bool {
+    let config = vendetta_base::config::running()
+        .map(Path::to_owned)
+        .unwrap_or_else(vendetta_base::config::default_path);
+    told_app(&directory()).app_url.is_some() || app_url(&config).is_some()
+}
+
+/// This worker's name, as the coordinator lists it.
+pub(crate) fn own_name() -> Option<String> {
+    let me = vendetta_base::enrollment::worker_id()?;
+    let listed = workers().workers.into_iter();
+    listed
+        .filter(|worker| worker.id == me)
+        .map(|worker| super::cards::plain(&worker.name))
+        .next()
+}
+
 /// Keeps what the coordinator said of its own app in `directory`: whether it changed.
 fn remember_app(directory: &Path, app: &ToldApp) -> Result<bool> {
     if told_app(directory) == *app {

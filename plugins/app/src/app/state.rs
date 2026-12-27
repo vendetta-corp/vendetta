@@ -207,6 +207,18 @@ pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
+/// Where a snapshot of a chat's `messages` begins: its newest, and in the root chat back to the
+/// oldest card that still waits for the owner, with nothing left out between.
+fn snapshot_from(messages: &VecDeque<wire::Message>) -> usize {
+    let newest = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+    let waits = |message: &wire::Message| {
+        let card = message.secret.as_ref().filter(|_| message.topic.is_none());
+        card.is_some_and(|card| card.decision.is_none())
+    };
+    let open = messages.iter().take(newest).position(waits);
+    open.unwrap_or(newest)
+}
+
 /// The owner's message as one that waits for its agent, while it does.
 fn waiting_receipt(message: &wire::Message) -> Option<wire::MessageReceipt> {
     let waits = message.from == Sender::Owner && message.receipt == Some(wire::Receipt::Waiting);
@@ -449,7 +461,7 @@ impl State {
         let mut sent = Vec::new();
         let mut joined = Vec::new();
         for (topic, messages) in &self.messages {
-            let skipped = messages.len().saturating_sub(SNAPSHOT_MESSAGES);
+            let skipped = snapshot_from(messages);
             let all = messages.iter();
             let messages = messages.iter().skip(skipped);
             // None of the live ones is an entry that shows beside them.
@@ -535,7 +547,7 @@ impl State {
             .messages
             .iter()
             .filter(|(topic, messages)| {
-                (messages.len() > SNAPSHOT_MESSAGES
+                (snapshot_from(messages) > 0
                     || topic.as_deref().is_some_and(|topic| self.goes_on(topic)))
                     && topic.as_ref().is_none_or(|topic| {
                         self.persisted

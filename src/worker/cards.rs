@@ -66,12 +66,7 @@ fn named(own: &mut RequestsAnswer) {
     let Some(name) = names.next() else {
         return;
     };
-    let me = vendetta_base::enrollment::worker_id();
-    let listed = super::coordinator::workers().workers.into_iter();
-    *name = listed
-        .filter(|worker| me.as_ref() == Some(&worker.id))
-        .map(|worker| plain(&worker.name))
-        .next();
+    *name = super::coordinator::own_name();
 }
 
 /// One card for workers whose own cards show the very same: the first stands

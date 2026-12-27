@@ -245,6 +245,9 @@ pub const ADMIN_PLUGIN: &str = "admin";
 pub type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 pub type Alert = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub type Notify = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// Tells the owner a line wherever they hear of the worker, each chat platform's
+/// root chat included.
+pub type Tell = Box<dyn Fn(&str) + Send + Sync>;
 pub type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
 
 pub struct Secrets {
@@ -257,6 +260,7 @@ pub struct Secrets {
     /// Whether the worker is stopping, and so keeps no value.
     pub(crate) stopping: Mutex<Option<fn() -> bool>>,
     pub(crate) alert: Mutex<Option<Alert>>,
+    pub(crate) tell: Mutex<Option<Tell>>,
     /// The pending config hash the owner was last alerted of.
     pub(crate) alerted: Mutex<Option<String>>,
     /// The `{ secret }` references the coordinator's `coordinator.toml` names,
@@ -285,8 +289,10 @@ pub trait OwnerAgents: Send + Sync {
     /// waits on, and is not put before them again.
     fn denied(&self) -> Option<String>;
     fn deny(&self, hash: Option<&str>);
-    /// Whether this worker joined no coordinator, so the card is its alone.
-    fn alone(&self) -> bool;
+    /// Whether an app shows the owner the worker's own card, and pushes it.
+    fn in_an_app(&self) -> bool;
+    /// This worker's name, as the owner knows it.
+    fn worker(&self) -> String;
 }
 
 pub(crate) use vendetta_protocol::now_ms;
@@ -402,6 +408,7 @@ impl Secrets {
             publish: Mutex::new(None),
             stopping: Mutex::new(None),
             alert: Mutex::new(None),
+            tell: Mutex::new(None),
             alerted: Mutex::new(None),
             coordinator: Mutex::new(None),
             notify: Mutex::new(None),
@@ -433,8 +440,9 @@ impl Secrets {
     /// time; every few seconds, alerts the owner of config secrets waiting
     /// for confirmation. `notify` sends an agent, by conversation key, a
     /// decision's one-line notice, never holding up the decision.
-    pub fn start(&'static self, alert: Alert, notify: Notify) -> Result<()> {
+    pub fn start(&'static self, alert: Alert, tell: Tell, notify: Notify) -> Result<()> {
         *self.alert.lock().unwrap() = Some(alert);
+        *self.tell.lock().unwrap() = Some(tell);
         *self.notify.lock().unwrap() = Some(notify);
         vendetta_instance::Builder::new()
             .name("vendetta-secrets".into())

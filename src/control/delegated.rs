@@ -266,8 +266,12 @@ impl vendetta_secrets::OwnerAgents for Card {
         }
     }
 
-    fn alone(&self) -> bool {
-        !vendetta_base::enrollment::enrolled()
+    fn in_an_app(&self) -> bool {
+        crate::worker::coordinator::in_an_app()
+    }
+
+    fn worker(&self) -> String {
+        crate::worker::coordinator::own_name().unwrap_or_else(|| "This computer".into())
     }
 }
 

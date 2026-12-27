@@ -122,7 +122,7 @@ fn an_agents_ask_is_answered_from_another_worker() {
 
     // The owner's alone to see and answer.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
-    let answer = json!({"request": id, "allow": true, "value": CODE});
+    let answer = json!({"request": id, "allow": true, "value": CODE, "also": []});
     for (method, args) in [
         ("secret_requests", json!({})),
         ("secret_decide", answer.clone()),
@@ -161,6 +161,38 @@ fn taken(worker: &Worker) -> Vec<String> {
             .unwrap()
             .arguments
     })
+}
+
+/// `vendetta secret decide ID --allow` answers an agent's ask with what is typed there,
+/// this worker's own agent's and another's.
+#[test]
+fn an_agents_ask_is_answered_from_the_terminal() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    for asked in [&a, &b] {
+        let agent = asked.0.start_agent(&asked.0.dir, "asks");
+        listed_agent(asked, agent.pid);
+        let ask = |args: Value| asked.0.as_agent(&agent, "secret_ask", args);
+        ask(json!({"label": "Code", "wait_ms": 0})).unwrap_err();
+        let id = shown(&a, 1).remove(0);
+        let args = json!({"request": id, "allow": true});
+        let said = vendetta_secrets::cli::decide(
+            &|method, params| a.try_owner(method, params),
+            serde_json::from_value(args).unwrap(),
+            |label| {
+                assert_eq!(label, "Code");
+                Ok(CODE.as_bytes().to_vec().into())
+            },
+        )
+        .unwrap();
+        assert_eq!(said.outcome, "Sent.");
+        let own = id.rsplit('/').next().unwrap();
+        let taken = ask(json!({"label": "Code", "wait_ms": 0, "request": own}));
+        assert_eq!(taken.unwrap(), json!({"value": CODE}));
+        shown(&a, 0);
+    }
 }
 
 /// The names of the workers a card stands for.

@@ -568,3 +568,40 @@ fn failed_or_unchanged_reads_without_events_keep_today_s_per_tick_behavior() {
     assert!(names.contains(&"list_agents".to_owned()));
     assert!(names.contains(&"read_agent_messages".to_owned()));
 }
+
+/// A platform that sounds no alerts posts the worker's own word in its root chat, once,
+/// and none of the others.
+#[test]
+fn the_workers_own_word_is_posted_where_alerts_do_not_sound() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let root = Destination {
+        channel: "root".into(),
+        thread: None,
+        group: None,
+    };
+    harness.lock().root = Some(root.clone());
+    router.tick().unwrap();
+    let alert = |id: u64, text: &str, posted: bool| {
+        json!({"id": id, "text": text, "sound": "ping", "conversation_key": null,
+            "origin": {"kind": "process", "name": "vendetta"}, "set_ms": 1, "at_ms": 1,
+            "state": "fired", "posted": posted})
+    };
+    harness.lock().alerts = vec![
+        alert(2, "mac asks you", true),
+        alert(1, "only sounds", false),
+    ];
+    for _ in 0..2 {
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+    }
+    let harness = harness.lock();
+    let posted = |text: &str| {
+        let sent = harness.sent.iter().zip(&harness.sent_chats);
+        let told = sent.filter(|(sent, _)| sent.to_string().contains(text));
+        told.map(|(_, chat)| chat.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(posted("mac asks you"), [root]);
+    assert!(posted("only sounds").is_empty());
+}

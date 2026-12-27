@@ -1971,6 +1971,7 @@ struct FakeOwnerAgents {
     configured: Mutex<Vec<String>>,
     confirmed: Mutex<Vec<String>>,
     denied: Mutex<Option<String>>,
+    in_an_app: std::sync::atomic::AtomicBool,
 }
 
 impl OwnerAgents for FakeOwnerAgents {
@@ -2002,8 +2003,12 @@ impl OwnerAgents for FakeOwnerAgents {
         *self.denied.lock().unwrap() = hash.map(str::to_owned);
     }
 
-    fn alone(&self) -> bool {
-        true
+    fn in_an_app(&self) -> bool {
+        self.in_an_app.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn worker(&self) -> String {
+        "mac".into()
     }
 }
 
@@ -2066,6 +2071,35 @@ fn the_worker_raises_its_own_card_until_it_is_decided_or_taken_back() {
     assert_eq!(fake.confirmed.lock().unwrap().len(), 2);
     setup.secrets.check_pending();
     assert!(cards().is_empty());
+}
+
+/// Where no app shows the card, the owner is told of it once, by the worker's name.
+#[test]
+fn the_owner_is_told_of_the_workers_card_where_no_app_shows_it() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    setup.secrets.install_owner_agents(fake.clone());
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hears = told.clone();
+    *setup.secrets.tell.lock().unwrap() = Some(Box::new(move |text: &str| {
+        hears.lock().unwrap().push(text.to_owned());
+    }));
+    let set = |name: &str| {
+        *fake.configured.lock().unwrap() = vec![name.into()];
+        setup.secrets.check_pending();
+        setup.secrets.check_pending();
+    };
+    set("trust_project");
+    {
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("mac asks you to confirm"), "{told:?}");
+        assert!(told[0].contains("`vendetta secret requests`"), "{told:?}");
+    }
+    fake.in_an_app
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    set("workflow_set");
+    assert_eq!(told.lock().unwrap().len(), 1);
 }
 
 /// An agent asking for the same waits on the worker's card and changes nothing

@@ -78,7 +78,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin; `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+20 newest `messages` (the root chat's from its oldest open [secret card](#secret-requests) on, when that is older), `older`, `waiting` (every owner message that waits for its agent, see `receipt`), `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` and `self_worker` ([Workers](#workers)), `list` (the [chat list](#chat-list)) and `pinned` (as the event); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, `harnesses`, `workers`, `self_worker`, and `list`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -103,7 +103,7 @@ to its agent", and its state is `exited`. Retry sends
 reads it at once. Once read, it loses `history` and the messages arrive, without those
 the client's `known` said it holds.
 
-A snapshot's `older` lists the chats with older messages past those 20, in the server's memory
+A snapshot's `older` lists the chats with older messages past those, in the server's memory
 or their transcript, by topic, `""` for the root chat, and `joined` those of them where nothing
 is missing between what the client holds and what the snapshot carries. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
@@ -1061,7 +1061,8 @@ checkpoint. Telegram and Discord never show asks or confirmations. A `press` of 
 buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an
 `edit` settles the card the same way, `allowed` with its scope when a grant shows it,
-else `closed`; a `buttons_cleared` event for a card a client holds means `closed`. A
+else `closed`; a `buttons_cleared` event for a card a client holds means `closed`, and so does a
+snapshot without an open card with `computers` that it holds. A
 request still open whose card the plugin lost to a restart comes again as a new card.
 The message's `text` is the card in plain words.
 

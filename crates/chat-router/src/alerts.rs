@@ -66,6 +66,8 @@ pub struct Listed {
     pub state: State,
     #[serde(default)]
     worker: Option<String>,
+    #[serde(default)]
+    posted: bool,
     #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
     origin: Option<Origin>,
 }
@@ -152,6 +154,15 @@ impl Router {
             let origin = origin.as_ref();
             if !self.commit_or_skip() {
                 return;
+            }
+            // Where alerts don't sound, the worker's own word is a message.
+            if alert.posted
+                && alert.state == State::Fired
+                && !self.transport.capabilities().secret_cards
+                && let Some(root) = self.transport.root_chat()
+            {
+                let _ = self.notice(&root, &alert.text);
+                continue;
             }
             let _ = match alert.state {
                 State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => {

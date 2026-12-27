@@ -586,9 +586,14 @@ impl Secrets {
             Ok(())
         });
         self.changed(&[Changed::Requests, Changed::Audit]);
-        // Of several workers one card pushes, not a notice from each.
-        if agents.alone() {
-            self.alert("Vendetta", "What agents may do waits for you to confirm it");
+        // An app's card pushes itself; where none shows it, each worker says so.
+        if !agents.in_an_app()
+            && let Some(tell) = self.tell.lock().unwrap().as_ref()
+        {
+            tell(&format!(
+                "{} asks you to confirm what agents may do: see it with `vendetta secret requests` in a terminal, or in the Vendetta app",
+                agents.worker()
+            ));
         }
     }
 }

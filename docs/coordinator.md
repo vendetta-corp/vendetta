@@ -555,7 +555,8 @@ argument and variable that changes, values included. Workers with the very same 
 card, which names them, and one confirm serves them all; one that can't be reached then, or
 comes back with another value, asks again on its own. The card stays until you decide or the change is taken back, and a newer
 change replaces it. Denied, the same change doesn't ask again: `vendetta owner confirm` in a
-terminal on that worker still does.
+terminal on that worker still does. Without the app, each worker tells you once, in Telegram and
+Discord too, and you confirm in the chooser or a terminal.
 
 A worker whose record of what you confirmed is lost or damaged starts agents without shared
 launch settings until you confirm them again, and its card says so.
