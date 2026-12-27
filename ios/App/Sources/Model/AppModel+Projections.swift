@@ -279,13 +279,13 @@ extension AppModel {
             guard let feed = feeds[id], let topic = feed.topic else { continue }
             let facts = RowMenu.Facts(
                 topic: topic, unread: feed.homeUnread > 0, marked: hasUnread(chats: [id]),
-                away: outOfReach(topic) != nil, pinned: pins.pinned(agent: id), voice: listing.transcription,
+                away: outOfReach(topic) != nil, hostAway: unreachableWorker(topic) != nil, pinned: pins.pinned(agent: id), voice: listing.transcription,
                 voiceMode: voiceModeOn,
                 names: Dictionary(
                     topic.managers.compactMap { manager in listing.topics[manager].map { (manager, $0.title) } },
                     uniquingKeysWith: { first, _ in first }),
                 pending: (interrupting.contains(id) ? [.interrupt] : []) + (restarting.contains(id) ? [.restart] : [])
-                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []))
+                    + (teamUpdating.contains(id) ? [.teamUpdatesOn] : []) + (takingBack.contains(id) ? [.takeBack] : []))
             guard menuFacts[id] != facts else { continue }
             menuFacts[id] = facts
             changed.append((feed, facts))

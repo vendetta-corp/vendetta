@@ -9,7 +9,7 @@ use ratatui::{
     widgets::{Clear, Paragraph, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
-use vendetta_app_wire::TopicHistory;
+use vendetta_app_wire::{DeletionState, TopicHistory};
 use vendetta_kit::mentions;
 use vendetta_kit::models::{AgentState, Topic};
 use vendetta_ui_common::icons::{Icon, IconSet};
@@ -399,7 +399,17 @@ impl ChatView {
         let Some(topic) = self.open().cloned() else {
             return;
         };
-        let unreachable = self.model.unreachable(&topic);
+        let actions = self.actions_label();
+        let read_only = self
+            .model
+            .read_only(&topic)
+            .map(|note| match &topic.deletion {
+                Some(deletion) if deletion.state == DeletionState::Waits => {
+                    format!("{note}. {actions} takes it back.")
+                }
+                _ => note,
+            });
+        let refused = topic.deletion_note().filter(|note| !note.instead);
         let queue = self.queue_lines(&topic.id);
         let start = Paragraph::new(self.start_lines(&topic, now)).wrap(Wrap { trim: true });
         let start_height = match topic.start {
@@ -407,18 +417,19 @@ impl ChatView {
             Some(_) => (start.line_count(area.width) as u16).min(area.height / 3),
             None => 0,
         };
-        let composer_height = if unreachable.is_some() {
+        let composer_height = if read_only.is_some() {
             2
         } else {
             self.composer.height(area.width, area.height, &self.images)
                 + u16::from(!self.note_people().0.is_empty())
         };
         // The title row, then a blank line before the transcript.
-        let [header, body, starting, queued, composer] = Layout::vertical([
+        let [header, body, starting, queued, kept, composer] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
             Constraint::Length(start_height),
             Constraint::Length(queue.len() as u16),
+            Constraint::Length(u16::from(refused.is_some())),
             Constraint::Length(composer_height),
         ])
         .areas(area);
@@ -429,7 +440,17 @@ impl ChatView {
         if !queue.is_empty() {
             frame.render_widget(Paragraph::new(queue), queued);
         }
-        match unreachable {
+        if let Some(note) = refused {
+            let words = format!("{} · {actions} dismisses this", note.text);
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    crate::dialog::one_line(&words),
+                    Style::default().fg(crate::dialog::YELLOW),
+                )),
+                kept,
+            );
+        }
+        match read_only {
             Some(note) => frame.render_widget(
                 Paragraph::new(note)
                     .style(Style::default().fg(MUTED))

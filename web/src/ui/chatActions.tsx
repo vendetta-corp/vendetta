@@ -1,5 +1,5 @@
 // What an agent's chat offers wherever it shows (row, chat, overview, canvas): its menu's actions and the confirmations they ask.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserRoundMinus, UsersRound } from "lucide-react";
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Infinity as Lasting, Hand, ImageIcon, Gauge, MailOpen, MessageSquareText, Mic, MoreHorizontal, OctagonX, Pencil, Pin, PinOff, Play, RefreshCw, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserRoundMinus, UsersRound } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ChatAction, type ChatMenuItem, chatLeaving, chatMenu } from "../kit/chatMenu";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
@@ -9,7 +9,7 @@ import { fileKey } from "../kit/projectFiles";
 import { type StopControl, stopControl } from "../kit/stop";
 import { forceRestartPrompt, restartOffersForce, updateLabel } from "../kit/restart";
 import { providerName } from "../kit/usage";
-import { type Topic } from "../kit/models";
+import { type Topic, unreachableWorker } from "../kit/models";
 import { outOfReach } from "../kit/rowLook";
 import { type HistoryEntry } from "../kit/support";
 import { type DeleteTarget } from "../model/slices/agents";
@@ -210,6 +210,7 @@ const SWIPE_FITS = 4;
 const SWIPE_ICONS: Partial<Record<ChatAction, ReactNode>> = {
   read: <MailOpen size={18} />,
   delete: <Trash2 size={18} />,
+  takeBack: <Undo2 size={18} />,
   stop: <StopCircle size={18} />,
   pause: <StopCircle size={18} />,
   pin: <Pin size={18} />,
@@ -293,6 +294,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     pause: <StopCircle size={15} />,
     stop: <StopCircle size={15} />,
     delete: <Trash2 size={15} />,
+    takeBack: <Undo2 size={15} />,
   };
   const run = (action: ChatAction) => {
     switch (action) {
@@ -355,6 +357,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
         return onConfirm(stopConfirmation(topic));
       case "delete":
         return onConfirm(deleteConfirmation([chatTarget(topic.id)]));
+      case "takeBack":
+        return void store.takeBackDeletion(topic.id);
     }
   };
   const item = ({ action, title: label, destructive, enabled, badge }: ChatMenuItem): MenuItem => {
@@ -366,6 +370,8 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     return shown;
   };
   const away = useApp((s) => outOfReach(topic, s.endpoints));
+  const hostAway = useApp((s) => !!unreachableWorker(topic, s.endpoints));
+  const takingBack = useApp((s) => s.takingBack.has(topic.id));
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
   const leads = useApp((s) => memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n"));
   const pending: ChatAction[] = [
@@ -378,11 +384,12 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     ...(restarting ? (["restart"] as const) : []),
     ...(stopping ? (["stop"] as const) : []),
     ...(deleting ? (["delete"] as const) : []),
+    ...(takingBack ? (["takeBack"] as const) : []),
   ];
   const hasOpen = !!open;
   const controlPhase = control.phase;
   const controlLabel = control.label;
-  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, pinned, under, pending };
+  const context = { window: !!open, interrupt, voice: voiceOn, voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending };
   // Built only when they open: the menu on a click, a right-click or a held press; the swipes when a swipe starts.
   const items = (): MenuItem[] => {
     const unread = unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] }));
@@ -416,13 +423,13 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       }
     };
     // Read on a swipe marks only this chat read: its own unread decides it, not its team's.
-    const context = { window: hasOpen, interrupt, voice: voiceOn && !!allows(topic.shared, "send"), voiceMode: voiceOn, unreachable: away, pinned, under, pending: pendingKey ? (pendingKey.split(" ") as ChatAction[]) : [], unread: unreadCount > 0 };
+    const context = { window: hasOpen, interrupt, voice: voiceOn && !!allows(topic.shared, "send"), voiceMode: voiceOn, unreachable: away, hostAway, pinned, under, pending: pendingKey ? (pendingKey.split(" ") as ChatAction[]) : [], unread: unreadCount > 0 };
     const [leading, trailing] = chatMenu(topic, context, {}, "swipes");
     // The kit orders them so a full swipe still deletes; what does not fit a phone's row folds into More.
     const shown = trailing.length > SWIPE_FITS ? trailing.slice(0, SWIPE_FITS - 1).map(swipe) : trailing.map(swipe);
     const more: SwipeAction = { label: "More", icon: <MoreHorizontal size={18} />, onSelect: (at) => now.current.openAt(at ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 }) };
     return { leading: leading.map(swipe), trailing: trailing.length > SWIPE_FITS ? [...shown, more] : shown };
-  }, [topic, controlPhase, controlLabel, forcing, stopping, deleting, hasOpen, interrupt, voiceOn, away, pinned, under, pendingKey, unreadCount]);
+  }, [topic, controlPhase, controlLabel, forcing, stopping, deleting, hasOpen, interrupt, voiceOn, away, hostAway, pinned, under, pendingKey, unreadCount]);
   return {
     swipes,
     items,

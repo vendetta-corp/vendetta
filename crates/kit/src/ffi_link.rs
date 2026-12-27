@@ -38,7 +38,9 @@ pub fn secret_plain(text: &str) -> String {
 }
 
 use crate::agent_toasts::{self, AgentToast, ToastSubject};
-use crate::launch::{self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat};
+use crate::launch::{
+    self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat, WaitingChat,
+};
 
 /// A project as the new chat and its pickers show it: its folder as people
 /// read it, each of its places, and whether starting there asks where,

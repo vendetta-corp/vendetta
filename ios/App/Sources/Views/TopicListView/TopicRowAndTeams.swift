@@ -199,6 +199,11 @@ struct LookMark: View {
         case .busy(let label):
             Spinner(color: Quiet.muted, lineWidth: 1.5).symbolFrame(11)
                 .accessibilityLabel(label)
+        case .deletes(let label):
+            Image(systemName: "trash")
+                .symbolSize(11, .semibold)
+                .foregroundStyle(Quiet.muted)
+                .accessibilityLabel(label)
         case .start, nil:
             EmptyView()
         }

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
 import { placeFor, projectChoices, projectSet, recordById, startsAt, withProjectId } from "./projects";
-import { RUN_KIND, freeRun, runGoing, runNamed } from "./fleet";
+import { RUN_KIND, freeRun, offWorker, runGoing, runNamed } from "./fleet";
 import { manualOrder, syncList } from "./list";
 import { todos, startedBy, add, blob, blobs, conversationHash, oldHash, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests, historyPictures } from "./world";
 import { timing } from "./schedules";
@@ -484,6 +484,13 @@ export function handleAgents(ws: any, frame: J) {
       if (!entry) return fail(args.topic ? "That chat has no agent conversation. Nothing was deleted." : "No conversation has that key. Nothing was deleted.");
       const topic = entry.topic ? topics[entry.topic] : undefined;
       if (topic?.master) return fail("The Master is never deleted; stop it instead. Nothing was deleted.");
+      // Its computer is off: only that computer knows whether it is kept or at work, so the deletion waits for it.
+      const off = offWorker(topic);
+      if (topic && off) {
+        topic.deletion = { state: "waits", computer: off };
+        emit({ type: "topic", topic });
+        return ok({ conversation_key: entry.conversation_key, waits: true, computer: off });
+      }
       if (kept.has(entry.conversation_key)) return fail("It is kept; stop keeping it first. Nothing was deleted.");
       if (topic?.manager && Object.values(topics).some((m) => managersOf(m).includes(topic.id))) return fail("It manages a team that still has members; delete or release them first. Nothing was deleted.");
       if (["running", "starting", "question", "approval"].includes(entry.state)) return fail("It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted.");
@@ -500,6 +507,15 @@ export function handleAgents(ws: any, frame: J) {
         }
         out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: true, value: { conversation_key: entry.conversation_key } }));
       }, live ? 1500 : 400);
+    }
+    case "take_back_deletion": {
+      const topic = topics[frame.args?.topic];
+      if (topic?.deletion?.state === "sent") return fail("Its computer is deleting it now.");
+      if (topic?.deletion) {
+        delete topic.deletion;
+        emit({ type: "topic", topic });
+      }
+      return ok({ conversation_key: keyOf(frame.args?.topic) });
     }
     case "projects":
       // Every record, Chats first, then most recently used first: never alphabetical.

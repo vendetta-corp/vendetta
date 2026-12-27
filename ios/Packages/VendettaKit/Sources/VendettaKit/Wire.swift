@@ -1798,6 +1798,31 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 	}
 }
 
+/// How far the deletion of a chat is that waits for its computer.
+public enum WireDeletionState: String, Codable, Equatable, Sendable {
+	/// Its computer is off: it can be taken back.
+	case waits
+	/// Its computer was asked, and is deleting it.
+	case sent
+	/// Its computer kept it, and nothing was deleted.
+	case refused
+}
+
+/// The owner's deletion of a chat whose computer was off.
+public struct WireTopicDeletion: Codable, Equatable, Sendable {
+	public let state: WireDeletionState
+	/// Its computer's name.
+	public let computer: String?
+	/// Why its computer kept it, once `refused`: a sentence without its full stop.
+	public let reason: String?
+
+	public init(state: WireDeletionState, computer: String?, reason: String?) {
+		self.state = state
+		self.computer = computer
+		self.reason = reason
+	}
+}
+
 /// A chat's place in the log.
 public struct WireChatInLog: Codable, Equatable, Sendable {
 	/// Its computer, as `computers` names it; empty for one with no coordinator.
@@ -2047,6 +2072,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// clients show "update available" with Restart (`agents restart`); live
 	/// state, never history.
 	public let stale_build: WireStaleBuild?
+	/// The owner deleted it while its computer was off, and it stays until that computer is back:
+	/// clients say so (`TopicDeletion::says`) and take it back (`agents take_back_deletion`);
+	/// live state, never history.
+	public let deletion: WireTopicDeletion?
 	/// The chat is kept in the message log: an app draws it from there, and of what comes live only
 	/// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
 	/// keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
@@ -2107,7 +2136,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2134,6 +2163,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.choice_ms = choice_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
+		self.deletion = deletion
 		self.log = log
 		self.history = history
 		self.ended = ended

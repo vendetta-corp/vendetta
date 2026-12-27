@@ -160,7 +160,9 @@ A chat's menu holds, among others:
   [keeping and deleting](agents.md#keeping-and-deleting).
 - **Delete**: asks right there, then stops the agent if it is idle and deletes its chat,
   history, Telegram topics, and Discord channels; its files stay. Refused for the Master, a
-  kept chat, a manager whose team has members, and an agent working or asking.
+  kept chat, a manager whose team has members, and an agent working or asking. While its
+  computer is off, the chat says "Will be deleted when mini is back", with **Take back**; if
+  that computer keeps it, the chat stays and says why.
 - **Managers…**: add and remove its managers. **Remove from manager** beneath a manager
   leaves that team.
 - **Restart agent**, **Usage & context**, **Team model & effort**, the chat's picture, and

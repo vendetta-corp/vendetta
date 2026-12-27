@@ -684,13 +684,17 @@ export class AgentsSlice {
     this.deleting = new Set([...this.deleting, ...targets.map(keyOf)]);
     this.changed();
     const deleted: { title: string; continues?: string }[] = [];
+    const waiting: { title: string; computer?: string; kept: boolean }[] = [];
     const stayed: { title: string; why: string; uncertain: boolean }[] = [];
     for (const target of targets) {
       const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, RUN_WAIT);
       const rest = new Set(this.deleting);
       rest.delete(keyOf(target));
       this.deleting = rest;
-      if (outcome.kind === "done") {
+      if (outcome.kind === "done" && obj(outcome.value).waits === true) {
+        // Its computer is off: the chat stays, and says so itself.
+        waiting.push({ title: target.title, computer: str(obj(outcome.value).computer), kept: !!target.topic && !!this.state.topics[target.topic]?.kept });
+      } else if (outcome.kind === "done") {
         // Why what it was doing goes on without it.
         deleted.push({ title: target.title, continues: str(obj(outcome.value).continues) });
         const key = str(obj(outcome.value).conversation_key) ?? target.conversationKey;
@@ -699,9 +703,23 @@ export class AgentsSlice {
       } else stayed.push({ title: target.title, why: agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message, uncertain: outcome.kind === "uncertain" });
       this.changed();
     }
-    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), JSON.stringify(stayed))) as AgentToast;
+    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), JSON.stringify(waiting), JSON.stringify(stayed))) as AgentToast;
     this.showSaid(said);
     this.refreshHistory();
+  }
+
+  /** Takes back a chat's deletion that waits for its computer; or, once that computer refused it, puts its note away. Never resent. */
+  async takeBackDeletion(this: AppStore, topic: string): Promise<void> {
+    if (this.takingBack.has(topic)) return;
+    const refused = this.state.topics[topic]?.deletion?.state === "refused";
+    this.takingBack = new Set(this.takingBack).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "take_back_deletion", { topic }, 20);
+    const rest = new Set(this.takingBack);
+    rest.delete(topic);
+    this.takingBack = rest;
+    this.sayAgent("take_back_deletion", outcome, { name: displayName(this.state, topic), on: refused });
+    this.changed();
   }
 }
 

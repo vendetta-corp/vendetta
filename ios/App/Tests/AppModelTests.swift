@@ -3298,6 +3298,61 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(MockSocket.historyRetries, ["t-docs", "t-docs"])
     }
 
+    /// A chat deleted while its computer is off stays, says what it waits for, and is taken back.
+    func testADeletionWaitsForItsComputerAndIsTakenBack() async throws {
+        addTeardownBlock { @MainActor in
+            MockFleet.vmLinked = true
+            MockSocket.deletions = [:]
+        }
+        let model = await fleetModel()
+        MockFleet.setVmLinked(false)
+        let away = await wait { model.unreachableWorker(model.state.topics["t-coach"]) != nil }
+        XCTAssertTrue(away)
+        let menu = { () -> [ChatAction] in
+            let topic = model.state.topics["t-coach"]
+            return ChatAction.menu(for: topic!, interrupt: false, unreachable: true, hostAway: model.unreachableWorker(topic) != nil)
+                .joined().map { $0 }
+        }
+        XCTAssertTrue(menu().contains(.delete))
+        let title = model.state.displayName("t-coach")
+        let deleted = await model.delete([.chat("t-coach", title: title)])
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(model.toast?.text, "\(title) will be deleted when vm is back")
+        XCTAssertEqual(model.toast?.isError, false)
+        let waits = await wait { model.state.topics["t-coach"]?.deletion != nil }
+        XCTAssertTrue(waits, "the chat stays")
+        let note = try XCTUnwrap(model.state.topics["t-coach"]?.deletion)
+        XCTAssertEqual([note.state, note.text, note.button], ["waits", "Will be deleted when vm is back", "Take back"])
+        XCTAssertTrue(note.instead)
+        XCTAssertTrue(menu().contains(.takeBack) && !menu().contains(.delete))
+        let marked = await wait { model.feed("t-coach").look.mark == .deletes("Will be deleted when vm is back") }
+        XCTAssertTrue(marked, "its row says so")
+
+        await model.takeBackDeletion(topic: "t-coach")
+        XCTAssertEqual(model.toast?.text, "\(title) stays")
+        let back = await wait { model.state.topics["t-coach"]?.deletion == nil }
+        XCTAssertTrue(back)
+        XCTAssertTrue(model.takingBack.isEmpty)
+    }
+
+    /// One its computer kept says why over the message field, until OK.
+    func testARefusedDeletionSaysWhyUntilOK() async throws {
+        defer { MockSocket.deletions = [:] }
+        MockSocket.deletions = ["t-docs": ["state": "refused", "computer": "mini", "reason": "It is kept; stop keeping it first"]]
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let note = try XCTUnwrap(model.state.topics["t-docs"]?.deletion)
+        XCTAssertEqual(note.text, "Not deleted: it is kept; stop keeping it first")
+        XCTAssertEqual(note.button, "OK")
+        XCTAssertFalse(note.instead)
+        model.toast = nil
+        await model.takeBackDeletion(topic: "t-docs")
+        XCTAssertNil(model.toast)
+        let gone = await wait { model.state.topics["t-docs"]?.deletion == nil }
+        XCTAssertTrue(gone)
+    }
+
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
         defer { MockSocket.restarted = [:] }
         let model = model()

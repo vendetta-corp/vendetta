@@ -697,7 +697,7 @@ fn delete_deletes_another_workers_conversation_on_its_worker() {
             .iter()
             .filter(|(name, _)| name.contains("delet"))
             .map(|(name, args)| (name.clone(), args["agent"].clone()))
-            .filter(|(name, _)| name != "deletions_list")
+            .filter(|(name, _)| !["deletions_list", "waiting_deletions"].contains(&name.as_str()))
             .collect();
         assert_eq!(deletes, [("delete_agent".to_owned(), json!(key))], "{what}");
         assert_eq!(

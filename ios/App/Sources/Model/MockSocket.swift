@@ -202,6 +202,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var deleted: Set<String> = []
     /// Chats deleted in this run.
     nonisolated(unsafe) static var deletedTopics: Set<String> = []
+    /// The chats deleted while their computer was off, each as its topic's `deletion`.
+    nonisolated(unsafe) static var deletions: [String: JSON] = [:]
     /// The `read` frames the app sent, for tests.
     nonisolated(unsafe) static var reads: [JSON] = []
     /// The owner's pinned chats and projects, as the worker keeps them (`MUX_PINS`, `MUX_PINNED`).
