@@ -10609,16 +10609,18 @@ public struct KitLogStand {
     public var asOf: Int64?
     public var failed: Bool
     public var gone: Bool
+    public var jumped: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool) {
+    public init(read: Bool, more: Bool, catchingUp: Bool, asOf: Int64?, failed: Bool, gone: Bool, jumped: Bool) {
         self.read = read
         self.more = more
         self.catchingUp = catchingUp
         self.asOf = asOf
         self.failed = failed
         self.gone = gone
+        self.jumped = jumped
     }
 }
 
@@ -10647,6 +10649,9 @@ extension KitLogStand: Equatable, Hashable {
         if lhs.gone != rhs.gone {
             return false
         }
+        if lhs.jumped != rhs.jumped {
+            return false
+        }
         return true
     }
 
@@ -10657,6 +10662,7 @@ extension KitLogStand: Equatable, Hashable {
         hasher.combine(asOf)
         hasher.combine(failed)
         hasher.combine(gone)
+        hasher.combine(jumped)
     }
 }
 
@@ -10674,7 +10680,8 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
                 catchingUp: FfiConverterBool.read(from: &buf), 
                 asOf: FfiConverterOptionInt64.read(from: &buf), 
                 failed: FfiConverterBool.read(from: &buf), 
-                gone: FfiConverterBool.read(from: &buf)
+                gone: FfiConverterBool.read(from: &buf), 
+                jumped: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -10685,6 +10692,7 @@ public struct FfiConverterTypeKitLogStand: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.asOf, into: &buf)
         FfiConverterBool.write(value.failed, into: &buf)
         FfiConverterBool.write(value.gone, into: &buf)
+        FfiConverterBool.write(value.jumped, into: &buf)
     }
 }
 

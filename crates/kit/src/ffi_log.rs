@@ -53,6 +53,7 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
+    pub jumped: bool,
 }
 
 /// The chats read from the message log (`log::LogBook`).
@@ -154,6 +155,7 @@ impl KitLogBook {
             as_of: stand.as_of,
             failed: stand.failed,
             gone: stand.gone,
+            jumped: stand.jumped,
         }
     }
 }
