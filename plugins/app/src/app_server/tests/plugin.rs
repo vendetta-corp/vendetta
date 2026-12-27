@@ -235,7 +235,7 @@ impl Plugin {
                 connect: Box::new(move |stop| {
                     Ok(Box::new(
                         crate::app::App::with_hub(transport_hub.clone(), stop)
-                            .with_public_url(&url)
+                            .with_web(&url, None)
                             .with_pages(pages.clone()),
                     ) as Box<dyn Transport>)
                 }),
@@ -243,7 +243,7 @@ impl Plugin {
             vendetta_protocol::Master::default(),
             Default::default(),
             Default::default(),
-            Some(public_url),
+            vendetta_protocol::WebClient::new(&public_url, None),
         )
         .unwrap();
         Self {

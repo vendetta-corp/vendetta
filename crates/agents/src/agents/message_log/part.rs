@@ -3,27 +3,22 @@
 use super::given::split;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
-use std::path::Path;
 use vendetta_harness::native::StoredRow;
-use vendetta_harness::wire::{Asks, LogPart, LogSaid};
+use vendetta_harness::wire::{Asks, LogRecord, LogSaid};
 use vendetta_message_log::{Content, Entry, Kind, Log, NewFile, ReadTo, Result, Row, Source};
 use vendetta_protocol::MessageImage;
 
-/// Writes what `part` says into `chat`, and with it how far the transcript was read.
-/// `tied` are the messages given that its records are.
+/// Writes `records` into `chat`, and with them how far the transcript was read. `tied` are the
+/// messages given that they are.
 pub(super) fn keep(
     log: &mut Log,
     chat: &str,
-    path: &Path,
-    part: LogPart,
+    records: Vec<LogRecord>,
     tied: &[StoredRow],
+    read_to: Option<(&str, ReadTo)>,
 ) -> Result<()> {
-    let to = ReadTo {
-        offset: part.to.cast_signed(),
-        mark: part.mark.cast_signed(),
-    };
-    let mut entries: Vec<Entry> = Vec::with_capacity(part.records.len());
-    for (record, request) in split(part.records, tied) {
+    let mut entries: Vec<Entry> = Vec::with_capacity(records.len());
+    for (record, request) in split(records, tied) {
         let source = Source {
             id: record.source,
             part: record.part.into(),
@@ -63,28 +58,49 @@ pub(super) fn keep(
                     });
                 }
             }
-            said => entries.push(Entry {
-                request,
-                ..entry(source, record.ts_ms, said)
-            }),
+            said => {
+                let mut entry = Entry {
+                    request,
+                    ..entry(source, record.ts_ms, said)
+                };
+                // Read again, a call keeps its end: its result may come in a later part, or never.
+                if read_to.is_none()
+                    && matches!(entry.kind, Kind::Tool | Kind::Question | Kind::Approval)
+                {
+                    let known = log.find(chat, &entry.source)?.and_then(|row| row.data);
+                    keep_end(&mut entry.content.data, known.as_deref());
+                }
+                entries.push(entry);
+            }
         }
     }
-    log.append(chat, &entries, Some((&path.to_string_lossy(), to)))
+    log.append(chat, &entries, read_to)
+}
+
+/// The end that `known`, a call's data in the log, has.
+fn keep_end(data: &mut Option<String>, known: Option<&str>) {
+    let known: Option<Value> = known.and_then(|known| serde_json::from_str(known).ok());
+    let known = known.unwrap_or_default();
+    if let (Some(failed), Some(at_ms)) = (known["failed"].as_bool(), known["ended_ms"].as_i64()) {
+        end(data, failed, at_ms);
+    }
+}
+
+fn told(data: Option<String>) -> Map<String, Value> {
+    let data = data.and_then(|data| serde_json::from_str(&data).ok());
+    data.unwrap_or_default()
 }
 
 /// A tool call's data once it ended.
 fn end(data: &mut Option<String>, failed: bool, at_ms: i64) {
-    let known = data
-        .as_deref()
-        .and_then(|data| serde_json::from_str(data).ok());
-    let mut ended: Map<String, Value> = known.unwrap_or_default();
+    let mut ended = told(data.take());
     ended.insert("failed".into(), failed.into());
     ended.insert("ended_ms".into(), at_ms.into());
     *data = Some(Value::Object(ended).to_string());
 }
 
 /// A tool call's row, to be written again with its end.
-fn again(row: Row) -> Entry {
+pub(super) fn again(row: Row) -> Entry {
     Entry {
         source: row.source.expect("it was found by its source"),
         kind: row.kind,
@@ -126,6 +142,7 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             text,
             images,
             command,
+            unshown,
             given: _,
         } => {
             if command {
@@ -133,6 +150,10 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
                 content.text = text;
             } else {
                 content = prompt(at_ms, text);
+                data = told(content.data.take());
+            }
+            if unshown {
+                data.insert("unshown".into(), true.into());
             }
             content.files = files(images);
             Kind::Message
@@ -165,7 +186,8 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
                 None => Kind::Tool,
             }
         }
-        LogSaid::Notice { what } => {
+        LogSaid::Notice { what, text } => {
+            content.text = text;
             data.insert("what".into(), json!(what));
             Kind::Notice
         }

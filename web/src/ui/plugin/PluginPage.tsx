@@ -7,7 +7,7 @@ import * as chat from "../../kit/chatState";
 import { type OverviewAgent } from "../../kit/overview";
 import { type UiFilter, type UiOn, type PageLayout, NO_LAYOUT, filterKey, keptTrees, keptUiFilter, layoutOf, narrows, pathNode, teamOf, treesKey, withLines, withTrees } from "../../kit/ui";
 import { outOfReach } from "../../kit/rowLook";
-import { readLocal, writeLocal } from "../../model/storage";
+import { readHere, writeHere } from "../../model/storage";
 import { pageKey } from "../../model/slices/ui";
 import { store, useApp } from "../../model/store";
 import { bring, inSight } from "../answerGuard";
@@ -32,16 +32,16 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, embedded }: 
   label = openingName(plugin, pageId) ?? label;
   // Each device keeps its own filter for each page.
   const storage = filterKey(plugin, pageId);
-  const [filter, setFilter] = useState<UiFilter>(() => keptUiFilter(readLocal<unknown>(storage, null)));
-  useEffect(() => writeLocal(storage, narrows(filter) ? filter : null), [storage, filter]);
+  const [filter, setFilter] = useState<UiFilter>(() => keptUiFilter(readHere<unknown>(storage, null)));
+  useEffect(() => writeHere(storage, narrows(filter) ? filter : null), [storage, filter]);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [dialog, setDialog] = useState<AppDialog>();
   const [filtering, setFiltering] = useState(false);
   const [focused, setFocused] = useState<string>();
   // Each device keeps the trees open on each page.
   const treesStorage = treesKey(plugin, pageId);
-  const [trees, setTrees] = useState<ReadonlySet<string>>(() => keptTrees(readLocal<unknown>(treesStorage, null)));
-  useEffect(() => writeLocal(treesStorage, trees.size ? [...trees] : null), [treesStorage, trees]);
+  const [trees, setTrees] = useState<ReadonlySet<string>>(() => keptTrees(readHere<unknown>(treesStorage, null)));
+  useEffect(() => writeHere(treesStorage, trees.size ? [...trees] : null), [treesStorage, trees]);
   const onTree = useCallback((key: string) => setTrees((open) => {
     const next = new Set(open);
     if (!next.delete(key)) next.add(key);

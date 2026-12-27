@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -153,7 +153,9 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 An app connects to the host it was paired with; the [chooser](/using/chooser/#chats) to this
 computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers. Paired with one worker, it stays there, and works in every worker's chats all the same
+returns once it answers; the web app
+[at an address of its own](/using/apps/#at-an-address-of-its-own) stays where you put it.
+Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
@@ -573,7 +575,9 @@ Agents keep running on their workers. An app paired through the coordinator conn
 one of its workers directly once the coordinator has been silent for 10 seconds, with
 the same pairing: the worker that served it last, else the first that answers. The app
 shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers.
+moves back once it answers. The web app
+[at an address of its own](/using/apps/#at-an-address-of-its-own) says the coordinator can't be reached, and
+you choose a worker.
 
 Everything else keeps working on each worker:
 
@@ -685,6 +689,16 @@ coordinator's `local://`.
 | `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
 | `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
 <!-- /generated -->
+
+Each of your computers copies its message log here, so your chats outlive it: conversations
+with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
+delete the chat, also when its computer is off. That computer deletes its own once it is back, if the
+chat is proved unused since; otherwise it stays, and an alert tells you: delete it again to remove
+it. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a usage
+limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
+computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
+coordinator copies no more until there is room; the computers keep everything and catch up then.
+Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

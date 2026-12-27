@@ -328,9 +328,11 @@ fn a_joined_message_whose_agent_ended_untold_is_the_marked_part() {
     desk.write(&[record]);
     desk.read(&mut keeper);
     let all = messages(&keeper);
-    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all.len(), 3, "{all:?}");
     assert_eq!((&all[0].0, &all[0].1), (&Some(("result".into(), 0)), &None));
     assert_eq!(all[1], read("result", 1, &id));
+    // The tagged one, which history leaves out.
+    assert_eq!((&all[2].0, &all[2].1), (&Some(("result".into(), 2)), &None));
 }
 
 #[test]
@@ -458,6 +460,28 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     assert_eq!(messages(&keeper), [read("row", 0, "device-1")]);
     assert_eq!(state("device-1").0, State::Read);
     assert!(inbox::unsettled().unwrap().is_empty());
+}
+
+#[test]
+fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
+    let desk = Desk::new("log-given-deleted");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let conversation = vendetta_protocol::conversation_key("", "claude", 1, "", SESSION);
+    let taken = inbox::accept(&agent, "kept", "words", &kept(false)).unwrap();
+    let chat = taken.chat.clone();
+    Sending::kept(taken, false)
+        .give(&agent, &start, "")
+        .unwrap();
+    Sending::default().give(&agent, &start, "past it").unwrap();
+    super::super::forget(&[conversation]).unwrap();
+    keeper.delete_noted().unwrap();
+    keeper.take_given().unwrap();
+    assert!(matches!(keeper.log().chat(&chat), Err(Error::Gone)));
+    assert!(keeper.chats.is_empty() && keeper.given.is_empty());
+    assert!(keeper.log().chat_of("claude", SESSION).unwrap().is_none());
+    assert!(inbox::find("kept").unwrap().is_none());
 }
 
 #[test]

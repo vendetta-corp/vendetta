@@ -6,7 +6,7 @@
 //! has the bridge's mark, and is the message given with its text. What no row was found for may have
 //! arrived.
 
-use super::{HashMap, Instant, Keeper, Key, Target, inbox, session_key, stamp};
+use super::{HashMap, Instant, Keeper, Key, Target, copier, inbox, session_key, stamp};
 use crate::agents::{
     discovery::Agent, history, interactive::Told, prompts::Delivery, prompts::session_agent,
 };
@@ -404,7 +404,7 @@ impl Keeper {
             .open
             .extract_if(.., |open| is_over(open) && which(open))
         {
-            let mut log = inbox::lock(&self.log);
+            let mut log = copier::lock(&self.log);
             // One of the inbox may have been taken back meanwhile, or given again.
             if open.kept {
                 let row = log.sent(&open.request)?;
@@ -545,7 +545,7 @@ impl Keeper {
         };
         let is_over = |open: &mut Open| open.ran.is_some_and(|ran| ran.elapsed() >= WORD);
         for open in messages.open.extract_if(.., is_over) {
-            inbox::ran(&mut inbox::lock(&self.log), &chat.id, &open.request)?;
+            inbox::ran(&mut copier::lock(&self.log), &chat.id, &open.request)?;
             inbox::changed();
         }
         if messages.open.is_empty() {

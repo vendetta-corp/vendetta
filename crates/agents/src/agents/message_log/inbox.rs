@@ -4,6 +4,7 @@
 //! crash anywhere leaves a row that says where it was. The same request again is the same row.
 
 use super::{
+    copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
     session_key,
 };
@@ -14,7 +15,7 @@ use crate::agents::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, Mutex, PoisonError, Weak},
     time::Duration,
 };
 use vendetta_message_log::{Chat, Content, Entry, Kind, Log, Message as Sent, Row, Source};
@@ -62,10 +63,6 @@ pub(super) fn closed(error: &Error) {
     });
 }
 
-pub(super) fn lock(log: &Mutex<Log>) -> MutexGuard<'_, Log> {
-    log.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The open log, waited for a little while a worker just started opens it.
 pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
     let wait = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
@@ -98,6 +95,7 @@ pub fn saves(provider: &str) -> bool {
 
 /// A message changed, or may go now.
 pub fn changed() {
+    copier::changed();
     *CHANGED.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
     CHANGED.1.notify_all();
 }

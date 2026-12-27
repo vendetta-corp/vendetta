@@ -67,6 +67,11 @@ pub trait Harness: Send + Sync {
     fn log_part(&self, _read: &LogRead) -> Result<Option<LogPart>> {
         unsupported("log_part")
     }
+    /// Whether anybody said anything to the conversation after a time, whoever: false only when
+    /// every record since is known to be nobody's words, an error when that can't be told.
+    fn said_since(&self, _since: &SaidSince) -> Result<bool> {
+        unsupported("said_since")
+    }
     /// The newest few messages; `None` without a transcript.
     fn peek(&self, _session: &SessionRef) -> Result<Option<Peek>> {
         unsupported("peek")

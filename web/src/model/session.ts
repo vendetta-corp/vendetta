@@ -476,6 +476,8 @@ export class Session {
       });
     };
     const receive = (text: string) => {
+      // One still on its way as this session was stopped, or this connection replaced: no longer its business.
+      if (this.stopped || this.socket !== socket) return;
       let frame: Record<string, unknown>;
       try {
         frame = JSON.parse(text);

@@ -168,6 +168,22 @@ pub enum Background<'v> {
     Nothing,
 }
 
+/// What the log takes from a record that history passes over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogOnly {
+    /// What the owner typed that the harness carried out itself, such as a shell line.
+    Command(String),
+    /// A prompt, in a form of its own.
+    Prompt {
+        text: String,
+        images: Vec<vendetta_protocol::MessageImage>,
+    },
+    /// Something said to the agent by no prompt, such as another session's message.
+    Told(String),
+    /// A command nobody gave: Vendetta's own.
+    Reload,
+}
+
 impl HiddenInput {
     /// Whether it may have stopped the turn.
     pub fn stops(&self) -> bool {
@@ -802,6 +818,12 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
+    /// only when all its later records are: one that may not be is not.
+    fn quiet(&self, _value: &Value) -> bool {
+        false
+    }
+
     /// The pictures of a prompt's record.
     fn prompt_images(&self, _value: &Value) -> Vec<vendetta_protocol::MessageImage> {
         Vec::new()
@@ -854,6 +876,17 @@ pub trait Plugin: Send + Sync {
     /// Tool calls of a record as `(id, input)`.
     fn call_inputs<'v>(&self, _value: &'v Value) -> Vec<(&'v str, &'v Value)> {
         Vec::new()
+    }
+
+    /// What only the log reads of a record.
+    fn log_only(&self, _value: &Value) -> Option<LogOnly> {
+        None
+    }
+
+    /// Whether a record the log takes nothing from seems to hold what somebody said, in a form not
+    /// known here.
+    fn holds_words(&self, _value: &Value) -> bool {
+        false
     }
 
     /// Whether a record is a prompt Vendetta's Mod gave: by its mark, never its words.

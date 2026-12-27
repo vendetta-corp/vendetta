@@ -9,9 +9,11 @@ use std::process::{Command, Stdio};
 /// its file's own, which opens on this host only. The bool says it is the web's.
 pub(super) fn page_link(worker: &Worker, page: &str) -> Result<(String, bool), String> {
     let address = worker.call("app_address", json!({})).ok();
-    let url = address.as_ref().and_then(|address| address["url"].as_str());
-    if let Some(link) = url.and_then(|url| vendetta_protocol::page_link(url, page)) {
-        return Ok((link, true));
+    let web = address.as_ref().and_then(|address| {
+        vendetta_protocol::WebClient::new(address["url"].as_str()?, address["web_address"].as_str())
+    });
+    if let Some(web) = web {
+        return Ok((web.page(page), true));
     }
     let file = vendetta_protocol_rt::state_directory()
         .join("pages")

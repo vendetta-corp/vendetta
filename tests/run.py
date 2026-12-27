@@ -1098,11 +1098,13 @@ def left_out(paths, config, chosen, tier):
 
 
 def plan(file, paths, config, selected, chosen, tier):
-    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs`, and the
-    checks left out (left_out), which it names too."""
+    """Writes what a workflow's jobs need to `file`: `groups` with a check to run, nightly's `jobs` and
+    the groups that need the `itest` build, and the checks left out (left_out), which it names too."""
     left = left_out(paths, config, chosen, tier)
     file.write_text(json.dumps({'groups': [name for name in GROUPS if any(group(entry, tier) == name for entry in selected)],
-                                **({'jobs': jobs(selected, config)} if tier == 'nightly' else {}), **left}) + '\n')
+                                **({'jobs': jobs(selected, config),
+                                    'itest': sorted({group(entry, tier) for entry in selected if 'itest' in entry.get('before', [])})}
+                                   if tier == 'nightly' else {}), **left}) + '\n')
     for title, runs in (("To run on the owner's host before merging" if tier == 'gate' else "Only on the owner's host", left['here']), ('Left to Deploy', left['deploy']),
                         ('Left to nightly', left['nightly'])):
         if runs:

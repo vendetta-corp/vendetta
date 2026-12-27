@@ -140,6 +140,7 @@ mod tests {
                 tools: false,
             }),
             app_url: Some("wss://fleet-app.example/v1".into()),
+            web_address: None,
         };
         assert_eq!(
             text(&status, 181_000),

@@ -3,12 +3,12 @@
 use super::*;
 use std::fs::metadata;
 
-const SMALL: Room = Room {
+pub(crate) const SMALL: Room = Room {
     accept: 0,
     delete: 0,
 };
 /// Stands for what somebody wrote; it must turn up nowhere but in the rows.
-const WORDS: &str = "purple-walrus-words";
+pub(crate) const WORDS: &str = "purple-walrus-words";
 
 fn log() -> (tempfile::TempDir, Log) {
     let folder = tempfile::tempdir().unwrap();
@@ -17,7 +17,7 @@ fn log() -> (tempfile::TempDir, Log) {
     (folder, log)
 }
 
-fn chat(id: &str) -> Chat {
+pub(crate) fn chat(id: &str) -> Chat {
     Chat {
         id: id.into(),
         home: "computer".into(),
@@ -40,7 +40,7 @@ fn content(text: &str) -> Content {
     }
 }
 
-fn message(request: &str) -> Message {
+pub(crate) fn message(request: &str) -> Message {
     Message {
         request: request.into(),
         why: Some("starting".into()),
@@ -48,7 +48,7 @@ fn message(request: &str) -> Message {
     }
 }
 
-fn entry(id: &str, kind: Kind) -> Entry {
+pub(crate) fn entry(id: &str, kind: Kind) -> Entry {
     Entry {
         source: Source {
             id: id.into(),
@@ -67,7 +67,7 @@ fn to(offset: i64) -> ReadTo {
     }
 }
 
-fn picture(bytes: &[u8]) -> NewFile {
+pub(crate) fn picture(bytes: &[u8]) -> NewFile {
     NewFile {
         bytes: bytes.into(),
         media_type: "image/png".into(),
@@ -279,7 +279,7 @@ fn a_follower_gets_every_change_once_and_whole() {
     let key = log.accept("a", &message("one")).unwrap().key;
     let (mut at, mut seen) = (None, Vec::new());
     loop {
-        let step = log.changes(at.as_ref(), 1).unwrap();
+        let step = log.changes(at.as_ref(), 1, usize::MAX).unwrap();
         seen.extend(step.changes);
         at = Some(step.to);
         if !step.more {
@@ -291,17 +291,22 @@ fn a_follower_gets_every_change_once_and_whole() {
         [1, 2, 3, 4]
     );
     let at = at.unwrap();
-    assert!(log.changes(Some(&at), 9).unwrap().changes.is_empty());
+    assert!(
+        log.changes(Some(&at), 9, usize::MAX)
+            .unwrap()
+            .changes
+            .is_empty()
+    );
 
     // Changed twice since: told once, as it is now. The same description again is no change.
     log.settle("a", key, State::Given, None).unwrap();
     log.settle("a", key, State::Cancelled, None).unwrap();
     log.put_chat(&chat("a")).unwrap();
     log.delete_chat("b").unwrap();
-    let step = log.changes(Some(&at), 9).unwrap();
+    let step = log.changes(Some(&at), 9, usize::MAX).unwrap();
     assert_eq!(step.changes.len(), 2);
     assert!(matches!(&step.changes[0], Change::Row(row) if row.state == Some(State::Cancelled)));
-    assert!(matches!(&step.changes[1], Change::Gone { chat, .. } if chat == "b"));
+    assert!(matches!(&step.changes[1], Change::Gone(gone) if gone.chat == "b"));
 
     let ahead = Position {
         rev: step.to.rev + 1,
@@ -310,15 +315,16 @@ fn a_follower_gets_every_change_once_and_whole() {
     let other = Position {
         epoch: "other".into(),
         rev: 1,
+        seen: 1,
     };
     for wrong in [ahead, other] {
-        let refused = log.changes(Some(&wrong), 9);
+        let refused = log.changes(Some(&wrong), 9, usize::MAX);
         assert!(matches!(refused, Err(Error::Elsewhere(at)) if at == step.to));
     }
 }
 
 /// Every file of the log that holds `words`.
-fn holding(folder: &Path, words: &str) -> Vec<PathBuf> {
+pub(crate) fn holding(folder: &Path, words: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for file in fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();
@@ -555,24 +561,36 @@ fn an_older_copy_put_back_is_noticed_once_it_has_gone_past() {
     assert_eq!(log.position().unwrap(), shared);
     let ahead = write(&mut log, "two");
     assert_ne!(ahead.epoch, shared.epoch);
-    assert_eq!(log.changes(Some(&shared), 9).unwrap().changes.len(), 1);
+    assert_eq!(
+        log.changes(Some(&shared), 9, usize::MAX)
+            .unwrap()
+            .changes
+            .len(),
+        1
+    );
     drop(log);
 
     fs::write(&path, old).unwrap();
     let mut log = Log::open(folder.path(), SMALL).unwrap();
     for name in ["other", "and another"] {
-        let elsewhere = log.changes(Some(&ahead), 9);
+        let elsewhere = log.changes(Some(&ahead), 9, usize::MAX);
         assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
         write(&mut log, name);
     }
     assert!(log.position().unwrap().rev > ahead.rev);
-    let elsewhere = log.changes(Some(&ahead), 9);
+    let elsewhere = log.changes(Some(&ahead), 9, usize::MAX);
     assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
-    assert_eq!(log.changes(Some(&shared), 9).unwrap().changes.len(), 2);
+    assert_eq!(
+        log.changes(Some(&shared), 9, usize::MAX)
+            .unwrap()
+            .changes
+            .len(),
+        2
+    );
     // The epoch it was copied in, further than the copy came.
     let mut further = shared;
     further.rev += 1;
-    let elsewhere = log.changes(Some(&further), 9);
+    let elsewhere = log.changes(Some(&further), 9, usize::MAX);
     assert!(matches!(elsewhere, Err(Error::Elsewhere(_))));
 }
 
@@ -656,7 +674,7 @@ fn what_was_written_is_in_no_error_and_no_debug_line() {
         format!("{row:?}"),
         format!("{:?}", log.chat("a").unwrap()),
         format!("{:?}", log.page("a", None, 9).unwrap()),
-        format!("{:?}", log.changes(None, 9).unwrap()),
+        format!("{:?}", log.changes(None, 9, usize::MAX).unwrap()),
     ];
     let twice = log.db.execute(
         "INSERT INTO row (chat, key, rev, kind, at_ms, text) VALUES (1, 1, 99, 'reply', 0, ?1)",
