@@ -167,6 +167,11 @@ jobs:
 The runner has 10 minutes from the start to join, and the queue, your setup and Tailscale all count.
 Keep the setup short, and leave a long build to the agent.
 
+A Vendetta built from main is no release. Leave VERSION at a release then, or in Vendetta's own
+repository use `./integrations/github-action`, with `actions: read` among the permissions: the runner
+installs GitHub's build of the commit your worker runs. GitHub keeps one for 5 days, and only of a commit
+whose `after-merge` run on main is green. Without one the run fails and says what to do.
+
 **Tailscale**, by which the runner reaches your coordinator. In the policy file, let the tag reach the
 coordinator's port and nothing else: code on the runner can add machines with this tag, also after the
 run is over. A rule that lets everything (`*`) reach everything covers the tag on both sides. Narrow
@@ -191,8 +196,8 @@ which are no secrets, as the repository's variables `TS_CLIENT_ID` and `TS_AUDIE
 **The token** agents push with: a [fine-grained one](https://github.com/settings/personal-access-tokens/new)
 for this repository alone, with **Contents** and **Pull requests** set to read and write. Save it as
 the repository's secret `VENDETTA_GH_TOKEN`. Pushes made with it start your other workflows.
-Without it a new run fails with "github-NAME ended before its worker linked" and a link to the run's
-page, where the checkout step says `Input required and not supplied: token`.
+Without it a new run fails with "github-NAME ended before its worker linked: Input required and not
+supplied: token" and a link to the run's page.
 
 What to know before you use it:
 

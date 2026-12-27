@@ -1901,8 +1901,8 @@ note = "install.sh's runtime programs on a stubbed PATH: installed through apt/d
 
 [[test]]
 run = "python3 tests/github_action.py"
-paths = ["integrations/github-action/**", "tests/github_action.py"]
-note = "integrations/github-action's script on this machine, with stand-ins for Vendetta and its installer: on a real runner, vendetta-corp/actions-sandbox."
+paths = ["integrations/github-action/**", "scripts/deploy/deploy.py", "tests/github_action.py"]
+note = "integrations/github-action's script on this machine, with stand-ins for Vendetta, its installer and gh: on a real runner, vendetta-corp/actions-sandbox."
 
 [[test]]
 run = "python3 tests/install_plugins.py"

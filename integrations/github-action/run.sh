@@ -76,12 +76,29 @@ install_claude() {
     command -v claude || curl -fsSL --retry 3 https://claude.ai/install.sh | bash
 }
 
+# The folder of GitHub's build of COMMIT, found, downloaded and checked as a deploy does; else why not.
+build_of() {
+    GH_REPO=vendetta-corp/vendetta python3 "$(dirname "$0")/../../scripts/deploy/deploy.py" "$1" --download 2>&1
+}
+
 install_all() {
-    local version claude
+    local version commit build="" or="" claude
     version="$(spec '.version // ""')" || true
     version="${version:-${ACTION_REF:-}}"
-    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] \
-        || fail 'The worker that asked is no release of Vendetta: name one after @ where the workflow uses this action'
+    if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+        # A workflow that uses the action of its own checkout has no @.
+        [[ -z "${ACTION_REF:-}" ]] || or=', or name a release after @ where the workflow uses this action'
+        commit="$(spec '.commit // ""')" || true
+        [[ "$commit" =~ ^[0-9a-f]{40}$ ]] \
+            || fail "The Vendetta that started this run names neither a release nor a commit GitHub built: install a release or a newer build there$or"
+        version="main-${commit:0:9}"
+        build="$(build_of "$commit")" || {
+            build="${build##*$'\n'}"
+            build="${build#deploy: }"
+            build="${build##*gh: }"  # GitHub's own words, not what was asked
+            fail "This run could not get GitHub's build of ${commit:0:9}, which the Vendetta that started it runs (${build:0:120}): update Vendetta there$or"
+        }
+    fi
     export PATH="$HOME/.local/bin:$PATH"
     printf '%s\n' "$HOME/.local/bin" >>"$GITHUB_PATH"
     quietly 'Claude Code' install_claude &
@@ -89,6 +106,7 @@ install_all() {
     quietly tmux install_tmux
     wait "$claude"
     # After Claude Code, which it finds on PATH and sets up.
+    [[ -z "$build" ]] || export VENDETTA_RELEASE_URL="file://$build"
     VENDETTA_VERSION="$version" quietly "Vendetta $version" \
         bash "$(dirname "$0")/../get.sh" --plugins tmux --yes
     # It starts the worker, which may run only once it joined.

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The action that makes a GitHub Actions job a run (integrations/github-action), its script run
 here with a stand-in `vendetta`, installer and `claude`, and a tmux server of its own: what Vendetta
-sent is masked before anything else and never printed; the release asked for is installed, the worker
+sent is masked before anything else and never printed; the release asked for is installed, else GitHub's
+build of the commit asked for, with a stand-in `gh`, or why not is said; the worker is
 stopped until it joined; the code goes on stdin; the first agent's exit code decides the job, and
 the fleet's agents hold no runner; it leaves once. No agent gets the job's own files or OIDC token.
 
 Run: python3 tests/github_action.py
 """
 from concurrent.futures import ProcessPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,7 +39,20 @@ case "$*" in
     "agent list") cat "$STAND/agents.json" ;;
 esac
 '''
-GET = r'''echo "get $VENDETTA_VERSION $*" >>"$STAND/log"
+COMMIT = "1e041af52" + "7" * 31
+# GitHub's answers about COMMIT: its green run on main, and that run's build, whose archive is `kit`.
+GH = r'''#!/bin/sh
+echo "gh $GH_REPO $GH_TOKEN $*" >>"$STAND/gh-log"
+[ ! -e "$STAND/gh-fails" ] || { cat "$STAND/gh-fails" >&2; exit 1; }
+for last; do :; done
+case "$*" in
+    "run download"*) cp "$STAND/build/"* "$last" ;;
+    *head_sha=*) echo '{"workflow_runs": [{"id": 7, "path": ".github/workflows/after-merge.yml", "conclusion": "success"}]}' ;;
+    *artifacts*) cat "$STAND/artifacts" ;;
+    *commits*) echo "{\"sha\": \"${last##*/}\"}" ;;
+esac
+'''
+GET = r'''echo "get $VENDETTA_VERSION${VENDETTA_RELEASE_URL:+ from $VENDETTA_RELEASE_URL} $*" >>"$STAND/log"
 command -v claude >/dev/null || exit 1
 [ ! -e "$STAND/get-fails" ] || { echo "no such release"; exit 1; }
 mkdir -p "$HOME/.local/bin"
@@ -56,8 +71,15 @@ class Job:
             path.mkdir(parents=True)
         shutil.copy(ROOT / "integrations/github-action/run.sh", action)
         (self.root / "integrations/get.sh").write_text(GET)
+        (self.root / "scripts/deploy").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/deploy/deploy.py", self.root / "scripts/deploy")
         self.program("vendetta", VENDETTA)
         self.program("bin/claude", "#!/bin/sh\n")
+        self.program("bin/gh", GH)
+        (self.root / "artifacts").write_text('{"artifacts": [{"expired": false}]}')
+        (self.root / "build").mkdir()
+        (self.root / "build/vendetta-kit.tar.gz").write_text("kit")
+        (self.root / "build/SHA256SUMS").write_text(f"{hashlib.sha256(b'kit').hexdigest()}  vendetta-kit.tar.gz\n")
         # No service manager: the worker is `vendetta notify`'s.
         self.program("bin/systemctl", "#!/bin/sh\nexit 1\n")
         self.agents([])
@@ -83,6 +105,14 @@ class Job:
 
     def event(self, inputs):
         (self.root / "event.json").write_text(json.dumps({"inputs": inputs}))
+
+    def asks(self, commit):
+        """Vendetta is no release: built from COMMIT, or from changed source."""
+        self.spec.pop("version", None)
+        self.spec.pop("commit", None)
+        if commit:
+            self.spec["commit"] = commit
+        self.event({"name": "github-login", "run": json.dumps(self.spec)})
 
     def agents(self, listed):
         new = self.root / "agents.new"
@@ -159,11 +189,44 @@ def installs_the_release_asked_for(job):
 
 
 def takes_its_own_release_when_none_is_asked_for(job):
-    del job.spec["version"]
-    job.event({"name": "github-login", "run": json.dumps(job.spec)})
+    job.asks(COMMIT)
     job.step("install", ACTION_REF="v4.5.6")
-    assert job.log()[0].startswith("get v4.5.6 "), job.log()
-    assert "no release" in job.step("install", success=False, ACTION_REF="main")
+    assert job.log()[0].startswith("get v4.5.6 --"), job.log()
+
+
+def installs_githubs_build_of_the_commit_asked_for(job):
+    job.asks(COMMIT)
+    assert job.step("install", GH_TOKEN="jobs-own") == "Vendetta main-1e041af52 is installed.\n"
+    folder = job.home / ".cache/vendetta-deploy-downloads" / COMMIT
+    assert job.log()[0] == f"get main-1e041af52 from file://{folder} --plugins tmux --yes", job.log()
+    assert (folder / "vendetta-kit.tar.gz").read_text() == "kit"
+    asked = (job.root / "gh-log").read_text().splitlines()
+    assert all(line.startswith("gh vendetta-corp/vendetta jobs-own ") for line in asked), asked
+
+
+def says_what_to_do_without_a_build(job):
+    def says(*words, ref=""):
+        said = job.step("install", success=False, ACTION_REF=ref)
+        errors = [line for line in said.splitlines() if line.startswith("::error::")]
+        assert len(errors) == 1 and len(errors[0]) <= 309, said  # what the worker shows of it
+        assert all(word in errors[0] for word in words), said
+        assert ("after @" in errors[0]) == bool(ref), "a workflow that uses its own checkout's has no @"
+        assert not job.log(), "nothing is installed"
+
+    for ref in ("", "main"):
+        job.asks(None)
+        says("names neither a release nor a commit GitHub built: install a release", ref=ref)
+        job.asks(COMMIT)
+        (job.root / "artifacts").write_text('{"artifacts": [{"expired": true}]}')
+        says("GitHub's build of 1e041af52", "GitHub keeps no build of 1e041af52", "update Vendetta there", ref=ref)
+        (job.root / "artifacts").write_text('{"artifacts": [{"expired": false}]}')
+        (job.root / "build/SHA256SUMS").write_text("0" * 64 + "  vendetta-kit.tar.gz\n")
+        says("vendetta-kit.tar.gz does not match SHA256SUMS", ref=ref)
+        (job.root / "gh-fails").write_text("gh: one\ngh: Resource not accessible by integration (HTTP 403) " + "x" * 300)
+        says("not accessible by integration (HTTP 403)", ref=ref)
+        (job.root / "gh-fails").write_text(f"gh: No commit found for SHA: {COMMIT} (HTTP 422)")
+        says(f"runs (No commit found for SHA: {COMMIT} (HTTP 422)): update", ref=ref)
+        (job.root / "gh-fails").unlink()
 
 
 def one_agent(end, code, said):
@@ -308,6 +371,7 @@ def ends_when_it_cannot_join(job):
 
 
 CHECKS = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
+          installs_githubs_build_of_the_commit_asked_for, says_what_to_do_without_a_build,
           one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
           one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
           tells_how_an_agent_ended_whose_output_waits, has_tmux_look_for_an_end_it_missed,

@@ -17,7 +17,7 @@ use kept::{JOB_LONGEST, Kept, OVER_KEPT, Run, Runs};
 use repository::Repository;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     time::{Duration, Instant},
 };
 use vendetta_provision::{
@@ -29,6 +29,10 @@ use vendetta_provision::{
 const WORKFLOW: &str = "vendetta.yml";
 /// GitHub's mark, by Simple Icons (CC0).
 const SVG: &str = include_str!("github.svg");
+
+/// How long after a run was first seen over it is asked why, in seconds: who
+/// waits for its worker looks more often.
+const ASKED_WHY: i64 = 60;
 
 struct GitHub {
     gh: Gh,
@@ -153,36 +157,72 @@ impl GitHub {
         let answers = gh::at_once(&asked, |(repository, since)| {
             self.ended(repository, *since, &runs, until)
         });
-        let mut ended = BTreeSet::new();
+        let mut ended = BTreeMap::new();
         for answer in answers {
             ended.extend(answer?);
         }
+        let now = chrono::Utc::now().timestamp();
+        let failed: Vec<&Run> = runs
+            .values()
+            .filter(|run| ended.get(&run.id) == Some(&true))
+            .filter(|run| run.over.is_none_or(|since| now - since < ASKED_WHY))
+            .collect();
+        // The listing itself never waits for a reason in vain.
+        let soon = Instant::now() + until.saturating_duration_since(Instant::now()) / 2;
+        let reasons: BTreeMap<u64, String> =
+            gh::at_once(&failed, |run| Some((run.id, self.why(run, soon)?)))
+                .into_iter()
+                .flatten()
+                .collect();
         if runs
             .values()
-            .any(|run| run.over.is_some() || ended.contains(&run.id))
+            .any(|run| run.over.is_some() || ended.contains_key(&run.id))
         {
-            let now = chrono::Utc::now().timestamp();
             self.kept.update(|kept| {
                 kept.retain(|name, run| {
                     // One started since was not asked about.
                     if runs.get(name).is_none_or(|asked| asked.id != run.id) {
                         return true;
                     }
-                    run.over = ended.contains(&run.id).then(|| run.over.unwrap_or(now));
+                    run.over = ended.contains_key(&run.id).then(|| run.over.unwrap_or(now));
                     run.over.is_none_or(|since| now - since < OVER_KEPT)
                 });
             })?;
         }
         let listed = runs.iter().map(|(name, run)| {
-            let over = ended.contains(&run.id);
+            let over = ended.contains_key(&run.id);
             let status = if over { "stopped" } else { "running" };
-            (name.clone(), json!({"status": status}))
+            let mut info = json!({"status": status});
+            if let Some(reason) = reasons.get(&run.id) {
+                info["reason"] = json!(reason);
+            }
+            (name.clone(), info)
         });
         Ok(listed.collect::<serde_json::Map<_, _>>().into())
     }
 
-    /// The IDs of `repository`'s runs that ended, of those started after
-    /// `since`. Of one GitHub does not show this login any more, those of
+    /// Why `run`, which failed, did: the first error its job told of itself.
+    /// None when GitHub does not say.
+    fn why(&self, run: &Run, until: Instant) -> Option<String> {
+        let ask = |path: &str| self.gh.get(path, until).and_then(gh::Answer::ok).ok();
+        let jobs = ask(&format!("{}/jobs", run.api()))?;
+        let mut jobs = jobs["jobs"].as_array()?.iter();
+        let job = jobs.find(|job| job["conclusion"] == "failure")?["id"].as_u64()?;
+        let api = run.repository.api();
+        let told = ask(&format!("{api}/check-runs/{job}/annotations"))?;
+        let mut errors = told
+            .as_array()?
+            .iter()
+            .filter(|one| one["annotation_level"] == "failure")
+            .filter_map(|one| one["message"].as_str());
+        // What GitHub adds itself to each step that failed.
+        errors
+            .find(|said| !said.starts_with("Process completed with exit code"))
+            .map(str::to_owned)
+    }
+
+    /// The IDs of `repository`'s runs that ended, and whether each failed, of
+    /// those started after `since`. Of one GitHub does not show this login any more, those of
     /// `runs` that [`Self::is_over`] says are, once no job of them can go on.
     fn ended(
         &self,
@@ -190,7 +230,7 @@ impl GitHub {
         since: i64,
         runs: &Runs,
         until: Instant,
-    ) -> Result<Vec<u64>> {
+    ) -> Result<Vec<(u64, bool)>> {
         // This machine's clock may be ahead of GitHub's.
         let since = chrono::DateTime::from_timestamp(since - 3600, 0)
             .context("A run's time")?
@@ -205,7 +245,7 @@ impl GitHub {
             let mut ended = Vec::new();
             for run in runs.values().filter(|run| run.repository == *repository) {
                 if now - run.created > JOB_LONGEST && self.is_over(run, &run.api(), until)? {
-                    ended.push(run.id);
+                    ended.push((run.id, false));
                 }
             }
             return Ok(ended);
@@ -215,7 +255,9 @@ impl GitHub {
             .as_array()
             .context("GitHub listed no runs")?;
         let ended = runs.iter().filter(|run| run["status"] == "completed");
-        Ok(ended.filter_map(|run| run["id"].as_u64()).collect())
+        Ok(ended
+            .filter_map(|run| Some((run["id"].as_u64()?, run["conclusion"] == "failure")))
+            .collect())
     }
 
     /// Cancels run `name` and waits until it ended. GitHub may take a cancel
