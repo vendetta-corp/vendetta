@@ -128,7 +128,7 @@ impl Compared {
         let found = &mut self.found;
         (found.today, found.joined) = (today.rows.len(), after.rows.len());
         let of_behind = |rows: &Rows| rows.rows.values().filter(|row| row.is_of(&behind)).count();
-        found.apart = of_behind(&today).max(of_behind(&after));
+        found.apart = of_behind(&today).max(of_behind(&after)) + today.people;
         if list == "agent_notes" {
             // Those from before the reading began are not told apart from one missed.
             found.apart += std::mem::take(&mut differs.missing).len();
@@ -208,6 +208,9 @@ impl Row {
 /// answered.
 struct Rows {
     rows: BTreeMap<String, Row>,
+    /// Agents of people who share with the worker that answered: no worker
+    /// tells the coordinator of them.
+    people: usize,
     behind: Vec<ListReads>,
 }
 
@@ -218,6 +221,7 @@ impl Rows {
             serde_json::from_value(computers.unwrap_or_default()).unwrap_or_default();
         let mut rows = Self {
             rows: BTreeMap::new(),
+            people: 0,
             behind: (computers.into_iter())
                 .filter(|worker| worker.why.is_some())
                 .collect(),
@@ -294,6 +298,11 @@ impl Rows {
             let (key, worker) = (key.to_owned(), text(&row["worker"], "id").to_owned());
             if let Some(managers) = row["managers"].as_array_mut() {
                 managers.sort_by_key(Value::to_string);
+            }
+            let of_person = |(_, own)| vendetta_protocol::peer_identity(own).is_some();
+            if vendetta_protocol::worker_identity(&key).is_some_and(of_person) {
+                self.people += 1;
+                continue;
             }
             if let Some(row) = row.as_object_mut() {
                 // A handle is a connection's, a picture a file of one worker's.
@@ -580,6 +589,16 @@ mod tests {
         let activity = json!({"activities": [{"id": format!("timer:{A}"), "worker": A}]});
         let own = json!({"activities": [{"id": "timer"}]});
         assert_eq!(differs("live", activity, own), Differences::default());
+    }
+
+    #[test]
+    fn a_persons_agents_are_left_out() {
+        let own = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "s");
+        let theirs = vendetta_protocol::peer_key("ana", &own).unwrap();
+        let key = vendetta_protocol::relayed_key(A, &theirs).unwrap();
+        let today = json!({"entries": [{"conversation_key": key}]});
+        let rows = Rows::of("list_history", today, &names());
+        assert_eq!((rows.rows.len(), rows.people), (0, 1));
     }
 
     #[test]

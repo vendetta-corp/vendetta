@@ -246,3 +246,28 @@ fn a_loaded_coordinator_reads_nothing() {
     thread::sleep(Duration::from_millis(500));
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn reading_ends_once_nobody_compares() {
+    timers(&[
+        ("JOINED_FOR", "1500"),
+        ("JOINED_EVERY", "50"),
+        ("COMPARE_APART", "100"),
+    ]);
+    let coordinator = Coordinator::start_with("", CALM);
+    let one = StandIn::join(&coordinator, "one");
+    let (answer, asked) = counting("one", |_| {});
+    let _one = one.link(&coordinator, answer);
+    assert!(same(list(&compare(&coordinator).unwrap(), "list_history")));
+    wait(
+        || "it is still read".into(),
+        || {
+            let before = asked.load(Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(500));
+            (asked.load(Ordering::SeqCst) == before).then_some(())
+        },
+    );
+    // The next comparison reads anew.
+    let history = compare(&coordinator).unwrap();
+    assert_eq!(list(&history, "list_history").joined, 2);
+}

@@ -22,6 +22,11 @@ use vendetta_protocol_rt::deadline;
 
 /// How long the readers go on after the lists were last wanted.
 const READS_FOR: Duration = Duration::from_secs(600);
+
+fn reads_for() -> Duration {
+    vendetta_protocol::timer("JOINED_FOR", READS_FOR)
+}
+
 const ANSWER: Duration = Duration::from_secs(10);
 /// One that took this long is loaded: it is asked nothing more until the
 /// lists are wanted anew.
@@ -198,7 +203,7 @@ impl Joined {
     /// The lists are wanted: every enrolled worker is read from now on.
     pub(super) fn want(&self, coordinator: &Arc<Coordinator>) {
         let mut state = self.lock();
-        state.until = Some(Instant::now() + READS_FOR);
+        state.until = Some(Instant::now() + reads_for());
         state.stopped = None;
         state.load = Load::default();
         for record in coordinator.registry.records() {
@@ -303,11 +308,16 @@ impl Joined {
             if state.stopped.is_none() {
                 state.stopped = state.load.look(now);
             }
-            let wanted = state.until.is_some_and(|until| now < until) && state.stopped.is_none();
+            let over = state.until.is_none_or(|until| now >= until);
+            let loaded = state.stopped.is_some();
             let Some(worker) = state.workers.get_mut(id) else {
                 return Turn::End;
             };
-            if !wanted || worker.stopped.is_some() {
+            if over {
+                // Nobody reads them any more: their memory goes back.
+                worker.lists.clear();
+            }
+            if over || loaded || worker.stopped.is_some() {
                 worker.reads = false;
                 self.woken.notify_all();
                 return Turn::End;

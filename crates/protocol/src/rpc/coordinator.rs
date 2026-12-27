@@ -735,7 +735,8 @@ pub struct ListComparison {
     pub today: usize,
     pub joined: usize,
     /// Rows left out of the comparison: of a worker whose rows are not its
-    /// present ones, and today's notes from before the reading began.
+    /// present ones, of people who share with the worker that answered, and
+    /// today's notes from before the reading began.
     pub apart: usize,
     /// Keys only today's answer has.
     pub missing: Vec<String>,
