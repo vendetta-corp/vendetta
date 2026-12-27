@@ -88,7 +88,17 @@ pub(crate) fn log_part(provider: &Kit, read: &LogRead) -> Result<Option<LogPart>
             && provider.validate_record(Some(&value), session_id).is_ok()
         {
             match said(provider, &value, &context) {
-                Ok(said) => add(provider, &value, &context, said, &mut records),
+                Ok(said) => {
+                    // Its harness gives such a record an id when it next loads the conversation, and
+                    // the log would have it twice.
+                    ensure!(
+                        said.is_empty()
+                            || !provider.rewrites_transcripts()
+                            || provider.record_id(&value).is_some(),
+                        "A record has no id yet"
+                    );
+                    add(provider, &value, &context, said, &mut records);
+                }
                 // Its picture is still being written: read on from here next time.
                 Err(error) if error.downcast_ref::<NotYet>().is_some() => break,
                 Err(_) => records.push(LogRecord {
@@ -306,14 +316,15 @@ fn said(
                 unshown: true,
                 given: false,
             },
-            HiddenInput::Interrupt | HiddenInput::StepStop => noted(Noted::Interrupted),
-            HiddenInput::FollowUp(_) => noted(Noted::FollowUp),
-            HiddenInput::Wake => noted(Noted::Woken),
+            input => match provider.noted(value, &input) {
+                Some(what) => noted(what),
+                None => return Ok(Vec::new()),
+            },
         });
     } else if let Some(text) = history_prompt(provider, value) {
         said.push(LogSaid::Prompt {
             text,
-            images: provider.prompt_images(value),
+            images: provider.prompt_images(value, context)?,
             command: false,
             unshown: false,
             given: provider.is_given(value),
@@ -345,7 +356,7 @@ fn said(
         });
     } else {
         // A prompt of pictures alone.
-        let images = provider.prompt_images(value);
+        let images = provider.prompt_images(value, context)?;
         if !images.is_empty() {
             said.push(LogSaid::Prompt {
                 text: String::new(),

@@ -63,7 +63,13 @@ export type Request = {
   approval_id?: string; allow?: boolean; model?: string; effort?: string;
   /** Send now: interrupt only while a message still waits for the turn. */
   held?: boolean;
+  /** The id the message log has a `text` or `image` by. */
+  request?: string;
 };
+/** The record a message sent under an id was stored as: `vendetta_harness::native::StoredRow`. */
+export type StoredRow = { id: string; row: string; part: number };
+/** A permission dialog that was answered: `vendetta_harness::native::DialogEnd`. */
+export type DialogEnd = { call: string; tool: string; allowed: boolean; at_ms: number; owner: boolean };
 /** The main loop's permission dialog the owner can answer: `vendetta_protocol::relayed::Approval`. */
 export type Approval = {
   id: string; tool: string; input: Record<string, string>; full: Record<string, string>; whole: boolean; reason: string | null;
@@ -74,7 +80,9 @@ export type Approval = {
 export const callKey = (id: string): string => `k${createHash("sha256").update(id).digest("hex").slice(0, 12)}`;
 /** `question_call`: the call that asks it, by `callKey`. `replaced`: the integration on disk is no longer the one this process loaded,
  * and nothing is typed in its terminal; the worker restarts it once idle. */
-export type Inspection = { question: Question | null; question_call?: string; images_supported: boolean; approvals?: Approval[]; replaced?: boolean };
+export type Inspection = { question: Question | null; question_call?: string; images_supported: boolean; approvals?: Approval[]; replaced?: boolean;
+  /** Set by one that takes a message's `request`: the records those became, and how dialogs ended, newest last. */
+  rows?: StoredRow[]; dialog_ends?: DialogEnd[] };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -126,6 +134,7 @@ export function preflightRejection(error: unknown): Error {
 }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, bytes: number): value is string => typeof value === "string" && Buffer.byteLength(value) <= bytes;
+const named = (value: unknown) => value === undefined || typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 const keys = (value: Record<string, unknown>, allowed: string[]) => Object.keys(value).every(key => allowed.includes(key));
 
 function validIdentity(value: unknown): value is Identity {
@@ -170,10 +179,10 @@ function validRequest(value: unknown): value is Request {
       && (value.model === undefined || word(value.model)) && (value.effort === undefined || word(value.effort));
   }
   if (value.op === "text") {
-    return keys(value, ["v", "identity", "op", "text"]) && text(value.text, 64 * 1024)
+    return keys(value, ["v", "identity", "op", "text", "request"]) && named(value.request) && text(value.text, 64 * 1024)
       && (value.text as string).trim().length > 0;
   }
-  if (value.op !== "image" || !keys(value, ["v", "identity", "op", "images", "text"])
+  if (value.op !== "image" || !keys(value, ["v", "identity", "op", "images", "text", "request"]) || !named(value.request)
     || !Array.isArray(value.images) || value.images.length < 1 || value.images.length > 10
     || (value.text !== undefined && !text(value.text, 64 * 1024))) return false;
   let bytes = 0;
@@ -480,6 +489,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           ...(question && inspection.question_call ? { question_call: inspection.question_call } : {}),
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
           ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
+          ...(inspection.rows ? { takes_ids: true, rows: inspection.rows } : {}),
+          ...(inspection.dialog_ends?.length ? { dialog_ends: inspection.dialog_ends } : {}),
           ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");
       }
     } catch (error) {

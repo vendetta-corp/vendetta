@@ -288,7 +288,13 @@ fn write_entry(db: &Connection, folder: &Path, no: i64, entry: &Entry) -> Result
     };
     if let Some(sent) = sent {
         return match (&sent.source, known) {
-            (None, None) => arrive(db, no, &sent, &entry.source),
+            (None, None) => {
+                // Its pictures come with its record; its words are those that were sent.
+                if sent.files.is_empty() {
+                    attach(db, folder, no, sent.key, &entry.content.files)?;
+                }
+                arrive(db, no, &sent, &entry.source)
+            }
             (Some(source), _) if *source == entry.source => Ok(()),
             _ => Err(Error::Tied),
         };

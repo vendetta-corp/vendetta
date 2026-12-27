@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { approvalArguments, callKey, boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
+import { approvalArguments, callKey, boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type DialogEnd, type Identity, type InteractiveBridge, type Question, type Request, type StoredRow, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionContext, ExtensionUIContext, ExtensionUIDialogOptions, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -240,6 +240,10 @@ export function planQuestion(id: string, review: PlanReview): Question | undefin
   const question = [review.title?.trim(), plan.trim()].filter(Boolean).join("\n\n") || "Plan review";
   return { id, questions: [{ id: "plan", header: "Plan review", question,
     options: options.map(option => ({ label: option.label })), custom: refine }] };
+}
+/** Whether a call submits the plan for review: omp 19's own tool, before that a write to a device. */
+export function proposes(tool: string, input: Record<string, unknown>): boolean {
+  return tool === "propose" || tool === "write" && [input.path, input.file_path].includes("xd://propose");
 }
 /** The choice an answer to `planQuestion` makes, and Refine's feedback. */
 export function planChoice(review: PlanReview, request: Request): { choice: string; feedback?: string } {
@@ -986,7 +990,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   const requested = new Map<string, ApprovalRequest>();
   let answerable: OpenApproval | undefined;
   // The plan review open in the root session, as the owner's question.
-  let review: { review: PlanReview; question: Question; ctx: ExtensionContext } | undefined;
+  let review: { review: PlanReview; question: Question; ctx: ExtensionContext; call: string } | undefined;
   let context: ExtensionContext | undefined;
   let processStart = "";
   let bridge: InteractiveBridge | undefined;
@@ -996,6 +1000,38 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   let asks = 0;
   let imageReserved = false;
   let pending: { question: Question; toolCallId: string; ctx: ExtensionContext; accept: (request: Request) => void } | undefined;
+
+  // The messages sent under an id of the message log, newest last: omp stamps each with the time it
+  // is given one, between these two, before anything else, and keeps that stamp in its record.
+  let sent: Array<{ id: string; from: number; to: number; row?: string }> = [];
+  /** Which records of the session those became. One that could be two is none. */
+  function storedRows(): StoredRow[] {
+    const open = sent.filter(message => message.row === undefined);
+    if (open.length) try {
+      const entries = context?.sessionManager.getEntries?.() ?? [];
+      const oldest = Math.min(...open.map(message => message.from));
+      const found = new Map<object, string[]>();
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const entry = entries[index];
+        if (entry.type !== "message" || entry.message.role !== "user") continue;
+        // Records stand in the order they were written, and a queued message is written long after its
+        // stamp: only what was written before the oldest was sent ends the look.
+        if (Date.parse(entry.timestamp) < oldest) break;
+        const at = entry.message.timestamp;
+        for (const message of open) if (at >= message.from && at <= message.to) found.set(message, [...found.get(message) ?? [], entry.id]);
+      }
+      for (const message of open) if (found.get(message)?.length === 1) message.row = found.get(message)![0];
+    } catch { /* Not named: the log says what it knows. */ }
+    return sent.flatMap(({ id, row }) => row === undefined ? [] : [{ id, row, part: 0 }]);
+  }
+  // How the root session's permission dialogs and plan reviews ended, newest last.
+  let dialogEnds: DialogEnd[] = [];
+  function dialogEnded(call: string, tool: string, allowed: boolean) {
+    if (!call || Buffer.byteLength(call) > 4096) return;
+    dialogEnds = [...dialogEnds.filter(end => end.call !== call), { call, tool: flat(tool, 128) || "tool", allowed, at_ms: Date.now(), owner: true }].slice(-64);
+  }
+  // The call that proposed the plan last.
+  let proposal = "";
 
   function identity(): Identity | null {
     if (!context || !root(context) || !processStart) return null;
@@ -1049,7 +1085,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
               return await ctx.invokeTool<AskToolDetails>(value, { signal: local.signal, onUpdate });
             }
             const params = value as AskToolInput;
-            if (params.questions.length > 16 || params.questions.some(item => item.options.length > 16)) {
+            // omp 19 asks with a form of its own, which its terminal answers.
+            if (!Array.isArray(params.questions) || params.questions.length > 16 || params.questions.some(item => item.options.length > 16)) {
               return await ctx.invokeTool<AskToolDetails>(value, { signal: local.signal, onUpdate });
             }
             const question: Question = { id: randomBytes(16).toString("hex"), questions: params.questions.map(item => ({ ...item,
@@ -1277,8 +1314,9 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       subagents: readSubagents,
       commands: readCommands,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null,
-        ...(!approvals.size && pending ? { question_call: callKey(pending.toolCallId) } : {}), images_supported: typeof pi.sendUserMessage === "function",
+        ...(!approvals.size && (pending || review?.call) ? { question_call: callKey(pending?.toolCallId ?? review!.call) } : {}), images_supported: typeof pi.sendUserMessage === "function",
         approvals: approvals.size === 1 && answerable && approvals.has(answerable.call) ? [answerable.approval] : [],
+        rows: storedRows(), dialog_ends: dialogEnds,
         replaced: replaced() }),
       approve,
       choice: choose,
@@ -1341,9 +1379,18 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     // Successful calls use the native queue, not a whole-turn bridge lock.
     // Omitted delivery mode matches Enter: start idle, steer while running.
     imageReserved = true;
+    const message = request.request ? { id: request.request, from: 0, to: 0 } : undefined;
+    if (message) {
+      // From a millisecond of its own on, nothing but this call's own message can have its stamp.
+      const last = Math.max(Date.now(), sent.at(-1)?.to ?? 0);
+      for (const until = performance.now() + 5; Date.now() <= last && performance.now() < until;) { /* Within the millisecond. */ }
+      message.from = last + 1;
+      sent = [...sent, message].slice(-64);
+    }
     try {
       pi.sendUserMessage([{ type: "text", text: request.text ?? "" },
         ...(request.images ?? []).map(image => ({ type: "image" as const, data: image.data, mimeType: image.mime_type }))]);
+      if (message) message.to = Date.now();
       imageReserved = false;
     } catch {
       // A void native call may throw after enqueueing. Keep its reservation.
@@ -1528,6 +1575,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     approving.claim = claimApproval;
     approving.release = releaseApproval;
     callInputs.clear(); requested.clear(); answerable = undefined; review = undefined;
+    if (session !== ctx.sessionManager.getSessionId()) { sent = []; dialogEnds = []; proposal = ""; }
     session = ctx.sessionManager.getSessionId();
     context = ctx;
     imageReserved = false;
@@ -1622,12 +1670,16 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     const question = planQuestion(randomBytes(16).toString("hex"), event);
     if (!question || !boundedQuestion(question)) return;
     review = { review: { reviewId: event.reviewId, title: event.title, planContent: event.planContent,
-      options: event.options.map(option => ({ id: option.id, label: option.label, disabled: option.disabled })) }, question, ctx };
+      options: event.options.map(option => ({ id: option.id, label: option.label, disabled: option.disabled })) }, question, ctx, call: proposal };
     publish();
   }
   pi.on("plan_review_requested", (event, ctx) => { try { openReview(event, ctx); } catch { /* The terminal answers it. */ } });
   pi.on("plan_review_resolved", (event, ctx) => {
-    if (!root(ctx) || review?.review.reviewId !== event.reviewId) return;
+    if (!root(ctx)) return;
+    // None chosen: it was put away, or another came in its place. A saved plan is no answer to it.
+    if (event.choice && event.choice !== "save" && proposal) dialogEnded(proposal, "Plan", event.choice !== "refine");
+    proposal = "";
+    if (review?.review.reviewId !== event.reviewId) return;
     review = undefined; publish();
   });
   // The display name Vendetta launched it with, given to its new session once.
@@ -1666,7 +1718,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;
-    refused = false; resets = undefined;
+    refused = false; resets = undefined; proposal = "";
     if (!turn) nextTurn();
     active = true; phase = "working"; detail = "Working"; publish();
   });
@@ -1737,7 +1789,9 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   });
   pi.on("tool_call", (event, ctx) => {
     if (!root(ctx) || !event.input || typeof event.input !== "object") return;
-    callInputs.set(event.toolCallId, event.input as Record<string, unknown>);
+    const input = event.input as Record<string, unknown>;
+    if (proposes(event.toolName, input)) proposal = event.toolCallId;
+    callInputs.set(event.toolCallId, input);
     while (callInputs.size > 64) callInputs.delete(callInputs.keys().next().value!);
   });
   pi.on("tool_execution_end", (event, ctx) => {
@@ -1759,6 +1813,8 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
     if (!root(ctx)) return;
     requested.delete(event.toolCallId);
     if (answerable?.call === event.toolCallId) answerable = undefined;
+    // Stopped, or with nobody to ask, it was no answer.
+    if (event.approved || event.reason === "denied by user") dialogEnded(event.toolCallId, event.toolName, event.approved);
     approvals.delete(event.toolCallId); publish();
   });
   pi.on("auto_retry_start", (_event, ctx) => {
