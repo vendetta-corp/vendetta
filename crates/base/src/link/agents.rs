@@ -346,6 +346,77 @@ mod tests {
         assert_eq!(states(&copy), ["4", "idle"]);
     }
 
+    /// Any order of changes, lines lost, told twice and swapped, askings lost,
+    /// new links: once lines come again, two sums bring the copy right.
+    #[test]
+    fn whatever_was_lost_the_copy_is_the_list_two_sums_later() {
+        const LOSSY: u64 = 60;
+        for seed in 1..=300 {
+            let mut state = seed * 0x9e37_79b9;
+            let mut random = move |below: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % below
+            };
+            let (mut teller, mut copy) = (Teller::default(), Copy::default());
+            let mut list: Vec<Value> = Vec::new();
+            let mut held = None;
+            for step in 0..LOSSY + 12 {
+                let lossy = step < LOSSY;
+                for _ in 0..random(3) {
+                    let at = random(list.len().max(1) as u64) as usize;
+                    let new = agent(&format!("p{}", random(4)), &format!("s{}", random(3)));
+                    match random(4) {
+                        0 | 1 => list.push(new),
+                        _ if list.is_empty() => {}
+                        2 => drop(list.remove(at)),
+                        _ => list[at] = new,
+                    }
+                }
+                if lossy && random(40) == 0 {
+                    teller = Teller::default();
+                    copy.linked_again();
+                    held = None;
+                }
+                let told = teller.line(&json!(list), step % 6 == 5);
+                let mut lines: Vec<Told> = told.into_iter().collect();
+                if lossy && !lines.is_empty() {
+                    match random(12) {
+                        0 => lines.clear(),
+                        1 => lines.push(lines[0].clone()),
+                        2 if held.is_none() => held = lines.pop(),
+                        _ => {}
+                    }
+                }
+                if !lines.is_empty() {
+                    lines.extend(held.take());
+                }
+                for line in lines {
+                    if matches!(copy.take(line), Took::Again(_)) && (!lossy || random(4) != 0) {
+                        teller.again();
+                    }
+                }
+            }
+            // The whole list last asked for.
+            if let Some(line) = teller.line(&json!(list), true) {
+                copy.take(line);
+            }
+            let mut real: Vec<String> = list
+                .iter()
+                .map(|agent| format!("{}{}", agent["process_key"], agent["state"]))
+                .collect();
+            let mut copied: Vec<String> = copy
+                .entries()
+                .unwrap()
+                .map(|entry| format!("{}{}", entry["process_key"], entry["state"]))
+                .collect();
+            real.sort();
+            copied.sort();
+            assert_eq!(copied, real, "seed {seed}");
+        }
+    }
+
     #[test]
     fn a_list_past_what_a_copy_keeps_is_not_kept() {
         let mut copy = Copy::default();
