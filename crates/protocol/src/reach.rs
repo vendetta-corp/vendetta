@@ -101,6 +101,49 @@ pub const SHARED: &[&str] = &[
     "wait_for_agent",
 ];
 
+/// The owner's to call: of plugins, only one that speaks for them (the app,
+/// Telegram, Discord) may, wherever what it names runs. Who else may is each
+/// method's own to say.
+pub const OF_THE_OWNER: &[&str] = &[
+    "adopt_declared",
+    "answer_agent_approval",
+    "answer_agent_dialog",
+    "approve_project_item",
+    "coordinator_invite",
+    "coordinator_remove",
+    "credential_approve",
+    "credential_forget",
+    "credential_sync",
+    "delete_agent",
+    "delete_history",
+    "delete_selection",
+    "ephemeral_agents",
+    "host_create",
+    "host_destroy",
+    "host_start",
+    "host_stop",
+    "host_update",
+    "keep_agents",
+    "people_add",
+    "people_connect",
+    "people_master",
+    "people_remove",
+    "people_rename",
+    "people_update",
+    "project_set",
+    "rollout_start",
+    "sandbox_project_remove",
+    "sandbox_recreate",
+    "share",
+    "sharing_search",
+    "sharing_set",
+    "start_declared",
+    "take_back_deletion",
+    "trust_project",
+    "unshare",
+    "worker_set_icon",
+];
+
 const ID: &[&str] = &["id"];
 const ID_OR_CONVERSATION: &[&str] = &["id", "conversation_key"];
 

@@ -779,10 +779,9 @@ fn a_deletion_waits_until_its_computer_has_its_update() {
     assert_eq!(*asked.lock().unwrap(), 2);
 }
 
-/// Its computer is back before the chat's sandbox is: that is no answer yet, so it is asked
-/// again under the same ID, and nobody hears of it.
-#[test]
-fn a_deletion_waits_for_its_sandbox_to_be_ready() {
+/// What a stand-in's computer hears of a waiting deletion that it answers with `first`, one
+/// after the other, and then with "deleted": the ID of each ask, and "alert" for each alert.
+fn heard_until_gone(first: Vec<Result<Value, &'static str>>) -> Vec<Value> {
     timers(&[("DELETION_AGAIN", "100"), ("DELETION_ALERT", "100")]);
     let coordinator = Coordinator::start("");
     let a = Worker::start("a", "");
@@ -795,35 +794,52 @@ fn a_deletion_waits_for_its_sandbox_to_be_ready() {
     let heard = Arc::new(Mutex::new(Vec::new()));
     let state = vendetta_coordinator::coordinator::state_directory;
     let state = coordinator.world.run(state);
+    let first = Mutex::new(first.into_iter());
     let _link = b.link(&coordinator, {
         let heard = heard.clone();
-        Arc::new(move |method, params| {
-            let mut heard = heard.lock().unwrap();
-            match method {
-                "delete_agent" => {
-                    let kept = std::fs::read(state.join("waiting-deletions.json"))?;
-                    let kept: Value = serde_json::from_slice(&kept)?;
-                    heard.push(kept["value"][0]["id"].clone());
-                    match heard.len() {
-                        1 => bail!("sandbox_unreachable: demo's state is not read yet"),
-                        2 => bail!("sandbox_updating: demo is being updated"),
-                        _ => Ok(json!({"agent": params["agent"], "deleted": true})),
-                    }
+        Arc::new(move |method, params| match method {
+            "delete_agent" => {
+                let kept = std::fs::read(state.join("waiting-deletions.json"))?;
+                let kept: Value = serde_json::from_slice(&kept)?;
+                heard.lock().unwrap().push(kept["value"][0]["id"].clone());
+                match first.lock().unwrap().next() {
+                    Some(answer) => answer.map_err(anyhow::Error::msg),
+                    None => Ok(json!({"agent": params["agent"], "deleted": true})),
                 }
-                "alert" => {
-                    heard.push(json!("alert"));
-                    Ok(json!({}))
-                }
-                _ => bail!("The stand-in serves no {method}"),
             }
+            "alert" => {
+                heard.lock().unwrap().push(json!("alert"));
+                Ok(json!({}))
+            }
+            _ => bail!("The stand-in serves no {method}"),
         })
     });
     shows(&a, &[]);
-    let heard = heard.lock().unwrap();
-    assert!(
-        heard[0].is_string() && heard[..] == vec![heard[0].clone(); 3],
-        "{heard:?}"
-    );
+    let heard = heard.lock().unwrap().clone();
+    assert!(heard.iter().all(|one| one != "alert"), "{heard:?}");
+    heard
+}
+
+/// Its computer is back before the chat's sandbox is: that is no answer yet, so it is asked
+/// again under the same ID, and nobody hears of it.
+#[test]
+fn a_deletion_waits_for_its_sandbox_to_be_ready() {
+    let heard = heard_until_gone(vec![
+        Err("sandbox_unreachable: demo's state is not read yet"),
+        Err("sandbox_updating: demo is being updated"),
+    ]);
+    assert_eq!(heard, vec![heard[0].clone(); 3]);
+}
+
+/// The chat changed there as it was deleted: it is asked for anew, as its computer remembers
+/// what it answered under the first ID.
+#[test]
+fn a_chat_that_changed_as_it_was_deleted_is_asked_for_anew() {
+    use vendetta_protocol::rpc::deletions::STOPPED_NOT_DELETED;
+    let changed = json!({"agent": "a", "deleted": false, "rejected": true,
+        "reason": STOPPED_NOT_DELETED});
+    let heard = heard_until_gone(vec![Ok(changed)]);
+    assert!(heard.len() == 2 && heard[0] != heard[1], "{heard:?}");
 }
 
 /// Cut off while it deletes one, a worker is asked for it again under the same

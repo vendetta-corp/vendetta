@@ -294,7 +294,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Tool filtering is not an OS sandbox and never grants permission.
 # Uses per-run flags, not an OMP account profile.
 # [plugins.telegram]
-# command = ["/home/you/.local/bin/vendetta-telegram"]
 # enabled = true
 # owner_id = 123456789
 # token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.

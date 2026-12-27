@@ -1,15 +1,20 @@
 """Run an ignored chat plugin or router test as the supervised plugin of an owned worker.
 
 The plugin can only act through the worker's control socket, so these smokes
-start a real `vendetta notify run` whose messaging plugin command is the test
-binary. Everything stays on the caller's owned tmux socket and state directories.
+start a real `vendetta notify run` that finds the test where the Telegram plugin's
+binary is installed: beside its own. Everything stays on the caller's owned tmux
+socket and state directories.
 """
+import atexit
 import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 
 import tmux_control
@@ -49,6 +54,24 @@ def children(pid):
     return found
 
 
+def installed(binary, command):
+    """The path of a `vendetta` like `binary` whose `vendetta-telegram`, beside it, runs `command`.
+    A table's `command` would name another program, which doesn't speak for the owner."""
+    binary = Path(binary).resolve()
+    # Beside the binary, where a hard link can be: a worker looks beside the file it runs, so a
+    # symbolic link would lead it back. It stays until the test ends, for the agents started from it.
+    folder = Path(tempfile.mkdtemp(prefix='smoke-', dir=binary.parent))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    os.link(binary, folder / 'vendetta')
+    for program in binary.parent.glob('vendetta-*'):
+        if not program.suffix and program.name != 'vendetta-telegram':
+            (folder / program.name).symlink_to(program)
+    plugin = folder / 'vendetta-telegram'
+    plugin.write_text(f'#!/bin/sh\nexec {shlex.join(command)}\n')
+    plugin.chmod(0o755)
+    return folder / 'vendetta'
+
+
 class Smoke:
     """A worker supervising one smoke test; quacks like the Popen it replaces."""
 
@@ -60,10 +83,10 @@ class Smoke:
         if not re.search(r'^\[plugins\.terminal-tmux\]', base, re.M):
             base += f'\n[plugins.terminal-tmux]\nsocket = {json.dumps(socket)}\n'
         command = [str(unit_binary), '--exact', test, '--ignored', '--nocapture']
-        config.write_text(base + f'{MARK}\n[plugins.telegram]\ncommand = {json.dumps(command)}\n{END}\n')
+        config.write_text(base + f'{MARK}\n[plugins.telegram]\n{END}\n')
         runtime = root / 'runtime'
         runtime.mkdir(mode=0o700, exist_ok=True)
-        self.binary = str(binary)
+        self.binary = str(installed(binary, command))
         # The unit-test executable it runs as a plugin uses these folders, not its own.
         self.env = {**env, **(extra_env or {}), 'XDG_RUNTIME_DIR': str(runtime), 'VENDETTA_TEST_DIRS': 'inherit'}
         log.flush()

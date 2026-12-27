@@ -99,6 +99,9 @@ pub enum WaitingState {
 /// How a Delete is refused that waited too long for another of the same conversation.
 pub const DELETE_GOES_ON: &str = "Another Delete of this conversation is still going on";
 
+/// How a Delete is refused whose chat changed between its plan and its end.
+pub const STOPPED_NOT_DELETED: &str = "It was stopped but not deleted; delete it again";
+
 /// The deletion of a conversation whose worker was off when the owner asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DeletionAsked {
