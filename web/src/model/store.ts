@@ -19,6 +19,7 @@ import { type KeptVoice } from "../kit/voice";
 import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
 import { CommandLine } from "./commandLine";
+import { LogReader } from "./log";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
 import * as webPush from "./push";
@@ -151,6 +152,8 @@ export class AppStore {
   historyEtag?: string;
   historyError?: string;
   historyLoading = false;
+  /** The chats read from the message log. */
+  readonly log: LogReader = new LogReader(this);
   /** Every project colour the server keeps, as `project_colors` last said. */
   projectColors?: Wire.ProjectColor[];
   /** Every project's vendetta.toml, as the server last listed or pushed them. */

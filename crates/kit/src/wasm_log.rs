@@ -123,11 +123,9 @@ impl KitLogBook {
     }
 }
 
-/// The computer and the hash of the stored file an attachment ID names; empty for any other's.
+/// The computer, hash and type of the stored file an attachment ID names; empty for any other's.
 #[wasm_bindgen(js_name = logFileOf)]
 pub fn log_file_of(blob: &str) -> Vec<String> {
     let named = log_view::file_of(blob);
-    named.map_or_else(Vec::new, |(worker, hash)| {
-        vec![worker.to_owned(), hash.to_owned()]
-    })
+    named.map_or_else(Vec::new, |named| named.map(str::to_owned).to_vec())
 }

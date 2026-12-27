@@ -17,6 +17,8 @@ import { ManagersDialog } from "./ui/ManagersDialog";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
+import { LogChat } from "./ui/LogChat";
+import { logKey } from "./kit/log";
 import { PageScreen } from "./ui/PageScreen";
 import { Pairing, Settings } from "./ui/Settings";
 import { Rail } from "./ui/Rail";
@@ -141,6 +143,9 @@ export function App() {
       break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? "Page"} />;
+      break;
+    case "log":
+      screen = <LogChat key={logKey(route.worker, route.chat)} worker={route.worker} chat={route.chat} />;
       break;
     case "overview":
       screen = <Home />;

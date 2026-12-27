@@ -198,6 +198,7 @@ impl Chat {
             | "media_result"
             | "tool_detail_result"
             | "transcribe_result"
+            | "log_result"
             | "push_registered"
             | "web_push_registered"
             | "web_push_unregistered" => pass,

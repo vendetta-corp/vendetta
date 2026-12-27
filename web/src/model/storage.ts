@@ -243,6 +243,26 @@ export const keptVoice = {
   },
 };
 
+/** The chats read from the message log, as the kit's book saves them. */
+export const keptLog = {
+  async load(): Promise<string> {
+    try {
+      const saved: unknown = await get("log", state);
+      return typeof saved === "string" ? saved : "";
+    } catch {
+      return "";
+    }
+  },
+  async save(book: string) {
+    try {
+      await set("log", book, state);
+    } catch {
+      // It is read again from the server.
+    }
+  },
+  clear: () => del("log", state).catch(() => {}),
+};
+
 /** An attachment of a chat's draft, as this device keeps it: its bytes and what they are. */
 export interface DraftAttachment {
   kind: "photo" | "voice" | "document" | "video";

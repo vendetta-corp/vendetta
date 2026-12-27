@@ -1,0 +1,137 @@
+// The chats read from the message log, against the mock's two computers (mock/log.ts): the list, reading one,
+// a computer that can't be reached, catching up, and what this device keeps.
+import { expect, test } from "vitest";
+import { all, mock, openApp, reloadApp, screen, sentFrames, showHistory, waitFor, within } from "../test/app";
+
+const rows = () => all(".row--log");
+const logged = (text: string) => {
+  const found = rows().find((el) => el.textContent?.includes(text));
+  if (!found) throw new Error(`no chat ${text}`);
+  return found;
+};
+type User = Awaited<ReturnType<typeof openApp>>["user"];
+async function openList(user: User) {
+  await showHistory(user);
+  await user.click(await screen.findByRole("radio", { name: "All chats" }));
+}
+const asks = (action: string) => sentFrames(["log"]).filter((frame) => frame.action === action);
+const chat = (name: string) => screen.findByRole("main", { name });
+/** What the open chat shows, in order: its messages and the quiet lines between them. */
+const shown = () => all(".log-chat .chat__item").map((el) => (el.querySelector(".quiet-line") ?? el.querySelector(".bubble"))?.textContent);
+
+test("lists every computer's chats, the last active first, and finds one", async () => {
+  const { user } = await openApp();
+  // Nothing is asked before the list is looked at.
+  expect(asks("computers")).toHaveLength(0);
+  await openList(user);
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(rows().map((el) => el.querySelector(".row__title")?.textContent)).toEqual(["Web client parity", "Boiler schedule", "Spring migration"]);
+  expect(logged("Spring migration")).toHaveTextContent(/desk · billing/);
+  expect(logged("Spring migration")).not.toHaveTextContent("as of");
+  expect(logged("Boiler schedule")).toHaveTextContent(/attic.*as of/);
+  await user.type(screen.getByRole("searchbox", { name: "Search history" }), "attic");
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  await user.click(screen.getByRole("radio", { name: "Agents" }));
+  expect(rows()).toHaveLength(0);
+});
+
+test("reads a chat in the log's order, with what the agent did between, and offers nothing to send", async () => {
+  const { user } = await openApp();
+  await openList(user);
+  await user.click(await waitFor(() => within(logged("Web client parity")).getByRole("link")));
+  const main = await chat("Web client parity");
+  await waitFor(() => expect(shown()).toEqual(["Bring the web client level", "3 tool callsBash ×2, Read · 1 failed", "It is level now."]));
+  expect(within(main).queryByRole("textbox")).toBeNull();
+  expect(within(main).queryByRole("button", { name: "Reply" })).toBeNull();
+  expect(within(main).queryByRole("button", { name: "Listen" })).toBeNull();
+  // A reply written meanwhile comes by itself.
+  await mock("/log/say?chat=c-parity&text=And%20the%20tests%20pass.");
+  await waitFor(() => expect(shown().at(-1)).toBe("And the tests pass."));
+  await user.click(within(main).getByRole("button", { name: "Open chat" }));
+  await waitFor(() => expect(location.hash).toBe("#/topic/t1"));
+  // Closed, it is asked about no more.
+  await user.click(await screen.findByRole("button", { name: "Back to chats" }));
+  const before = sentFrames(["log"]).length;
+  await mock("/log/say?chat=c-parity&text=Unseen");
+  await mock("/say?topic=t1&text=After%20it");
+  await within(await chat("Web client parity")).findByText("After it");
+  expect(sentFrames(["log"])).toHaveLength(before);
+});
+
+test("shows a long chat's newest page, then the earlier ones", async () => {
+  const { user } = await openApp("#/log/w-desk/c-long");
+  const main = await chat("Spring migration");
+  await waitFor(() => expect(shown()).toHaveLength(50));
+  expect(shown()[0]).toBe("Migration step 71");
+  await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
+  await waitFor(() => expect(shown()).toHaveLength(100));
+  // One that is refused says so, and can be asked for again.
+  await mock("/fail?request=log.page&message=No");
+  await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
+  await screen.findByText("Earlier messages couldn't be read");
+  await mock("/fail?request=log.page&clear");
+  await user.click(await within(main).findByRole("button", { name: "Show earlier messages" }));
+  await waitFor(() => expect(shown()).toHaveLength(120));
+  expect(shown()[0]).toBe("Migration step 1");
+  expect(within(main).queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+});
+
+test("says as of when it shows a chat whose computer can't be reached, with its picture", async () => {
+  await openApp("#/log/w-attic/c-attic");
+  const main = await chat("Boiler schedule");
+  await waitFor(() => expect(shown()).toEqual(["This is the dial", "Set it to 19 degrees."]));
+  expect(within(main).getByText(/^attic can't be reached\. This is the chat as of /)).toBeInTheDocument();
+  await waitFor(() => expect(main.querySelector(".tile img")).not.toBeNull());
+  expect(asks("file").map((frame) => (frame.args as { offset: number }).offset)).toEqual([0, 40, 70]);
+  await mock("/log/reach?worker=w-attic");
+  await waitFor(() => expect(within(main).queryByText(/can't be reached/)).toBeNull());
+});
+
+test("says it is catching up while the server has yet to come as far", async () => {
+  await openApp("#/log/w-desk/c-parity");
+  const main = await chat("Web client parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  expect(within(main).queryByText("Catching up")).toBeNull();
+  await mock("/log/behind?worker=w-desk&on=1");
+  await within(main).findByText("Catching up");
+  // What is there stays.
+  expect(shown()).toHaveLength(3);
+  await mock("/log/behind?worker=w-desk&on=0");
+  await waitFor(() => expect(within(main).queryByText("Catching up")).toBeNull());
+});
+
+test("opens a chat again from this device before the server answers", async () => {
+  const { store } = await openApp("#/log/w-desk/c-parity");
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  store.flush();
+  for (const action of ["computers", "changes", "page", "chats"]) await mock(`/delay?request=log.${action}&ms=600000`);
+  await reloadApp();
+  await waitFor(() => expect(shown()).toEqual(["Bring the web client level", "3 tool callsBash ×2, Read · 1 failed", "It is level now."]));
+  expect(await chat("Web client parity")).toBeInTheDocument();
+});
+
+test("tells a deleted chat, one that can't be read, and a list that can't", async () => {
+  const { user } = await openApp("#/log/w-desk/c-parity", { before: () => mock("/fail?request=log.page&message=No") });
+  await screen.findByText("This chat couldn't be read");
+  await mock("/fail?request=log.page&clear");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(shown()).toHaveLength(3));
+  await mock("/log/delete?chat=c-parity");
+  await screen.findByText("This chat was deleted");
+  await openList(user);
+  await waitFor(() => expect(rows()).toHaveLength(2));
+});
+
+test("offers to try again where the chats can't be listed, and forgets them with the pairing", async () => {
+  const { user, store } = await openApp("#/", { before: () => mock("/fail?request=log.computers&message=The%20log%20is%20away") });
+  await openList(user);
+  await screen.findByText("The log is away");
+  await mock("/fail?request=log.computers&clear");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  store.flush();
+  await store.unpair();
+  expect(store.log.chats).toBeUndefined();
+  const { keptLog } = await import("../model/storage");
+  expect(await keptLog.load()).toBe("");
+});
