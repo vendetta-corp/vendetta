@@ -18,6 +18,7 @@
 #   reached  the last step begun or ended; `pid` runs it
 #   limit    when the watch goes back, in seconds since 1970, if it is still open
 #   open     set from the install until its checks passed or it went back: before/ is what to go back to
+#   failed   why going back failed, until it is done again
 # install, back and people run in a session and, on Linux, a systemd scope of their own: neither a lost connection,
 # deploy.py's end, its pane's nor the worker's restart ends them. So does the watch, by the clock: a sleep counts.
 # `repair` beside this file, where the deploy has one, is run on going back, with the services stopped: it makes what
@@ -47,12 +48,12 @@ brief() { # COMMAND...: at most 20 s, as a stopped worker answers nothing
     perl -e 'alarm 20; exec @ARGV' "$@"
 }
 
-asked="" by="" was="" ran="" reached="" pid="" open="" limit=""
-WATCH=$((${VENDETTA_TEST_DEPLOY_WATCH_MS:-900000} / 1000)) LOOK=$((${VENDETTA_TEST_DEPLOY_LOOK_MS:-2000} / 1000))
+asked="" by="" was="" ran="" reached="" pid="" open="" limit="" failed=""
+WATCH=$((${VENDETTA_TEST_DEPLOY_WATCH_MS:-900000} / 1000)) LOOK=$((${VENDETTA_TEST_DEPLOY_LOOK_MS:-2000} / 1000)) REPAIR=$((${VENDETTA_TEST_DEPLOY_REPAIR_MS:-120000} / 1000)) STOP=$((${VENDETTA_TEST_DEPLOY_STOP_MS:-40000} / 1000))
 load() { [[ ! -e "$root/state" ]] || . "$root/state"; }
 save() {
     local key
-    for key in asked by was ran reached pid open limit; do printf '%s=%q\n' "$key" "${!key}"; done >"$root/state.new"
+    for key in asked by was ran reached pid open limit failed; do printf '%s=%q\n' "$key" "${!key}"; done >"$root/state.new"
     mv -f "$root/state.new" "$root/state"
 }
 
@@ -187,7 +188,8 @@ look() {  # asks no worker: one that hangs answers nothing, and its faults are w
     commit="$(running)" names="$(services | sed 's/=.*//' | sort | tr '\n' ' ')"
     commit="${commit:0:9}"; echo "runs ${commit:-an unknown commit}: ${names:-nothing}"
     load
-    if [[ -n "$open" ]]; then echo "the deploy of ${asked:0:9} is STILL OPEN ($reached): it goes back by itself at $(perl -MPOSIX -e 'print strftime("%H:%M", localtime shift)' "$limit") unless it is deployed again"
+    if [[ -n "$failed" ]]; then echo "going back from the deploy of ${asked:0:9} FAILED: $failed. Again: deploy.py --back ${asked:0:9}"
+    elif [[ -n "$open" ]]; then echo "the deploy of ${asked:0:9} is STILL OPEN ($reached): it goes back by itself at $(perl -MPOSIX -e 'print strftime("%H:%M", localtime shift)' "$limit") unless it is deployed again"
     else echo "no deploy is open${asked:+; the last, ${asked:0:9}: $reached}"; fi
     [[ -z "$mac" ]] || return 0  # launchd keeps no log of them
     # By the unit's name in the system's journal: `--user` shows nothing where that journal is not kept apart.
@@ -299,7 +301,7 @@ checkout_at() { # FOLDER REVISION
 install_here() {
     local source name
     # Before anything changes: with no before/ yet, going back has nothing to do.
-    open=1 limit=$(($(date +%s) + WATCH)); save
+    open=1 limit=$(($(date +%s) + WATCH)) failed=""; save
     start_watch || { echo "the watch that goes back did not start"; open=""; save; exit 1; }
     keep; save
     # Cut short from here on, what ran runs again, whether or not deploy.py is there to go back; `back` does it itself.
@@ -334,8 +336,17 @@ stop_services() {
         if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi || true &
     done
     wait
-    for ((i = 0; i < 400; i++)); do [[ -n "$(services)" ]] || return 0; sleep 0.1; done
-    echo "still running: $(services | tr '\n' ' ')"
+    for ((i = 0; i < STOP * 10; i++)); do [[ -n "$(services)" ]] || return 0; sleep 0.1; done
+    echo "still running: $(services | sed 's/=.*//' | tr '\n' ' ')"; return 1
+}
+
+# Runs the deploy's repair, for so long at most: a machine never stays stopped because of it.
+repair() {
+    [[ -s "$here/repair" ]] || return 0
+    perl -e 'alarm shift; exec @ARGV' "$REPAIR" "$here/repair" >"$here/repair.log" 2>&1 && cat "$here/repair.log" && return 0
+    cat "$here/repair.log"
+    failed="$(sed -n 's/^NOT REPAIRED: //p' "$here/repair.log" | paste -sd ';' -)"
+    failed="the repair for the version before failed: ${failed:-it did not end}"
 }
 
 # Ends the web app and has it start no more: its program goes.
@@ -346,7 +357,7 @@ no_web() {
 
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
-    local file name unrepaired=""
+    local file name
     if [[ -d "$here/before/bin" ]]; then
         cd "$here/before"
         for file in bin/* bin/.vendetta-commit; do
@@ -378,18 +389,20 @@ back() {
         # Cut short from here on, they run again.
         trap 'bring_up needed 9>&- || true' EXIT
         trap 'exit 143' TERM
-        stop_services
-        [[ ! -s "$here/repair" ]] || "$here/repair" || unrepaired=1
+        # Never beside a service that could still write.
+        failed=""  # until here --look says why the last try failed
+        if stop_services; then repair; else failed="a service did not stop in $STOP s, so nothing was repaired"; fi
+        save
         bring_up all
         trap - EXIT TERM
-        [[ -z "$unrepaired" ]] || { echo "the repair for the version before failed"; exit 1; }
+        [[ -z "$failed" ]] || { echo "$failed"; exit 1; }
         for file in bin/*; do cmp -s "$file" "$bin/${file##*/}" || { echo "${file##*/} is not back"; exit 1; }; done
         # At once, as a second run takes bin/ for all there was; chats/ stays.
         mv bin put-back; rm -rf put-back units share install.toml
     else
         echo "nothing was changed here"
     fi
-    open=""
+    open="" failed=""
 }
 
 # Leaves the watch behind, apart from this shell and from what it runs.
@@ -405,6 +418,14 @@ start_watch() {
 }
 # Whether the machine must go back by itself: its time is over, or going back was cut short.
 due() { [[ "$asked" == "$commit" && -n "$open" && ("$reached" == back || "$(date +%s)" -ge "${limit:-0}") ]]; }
+# Whether going back failed TRIES times in vain. A repair that fails is tried once more: each try stops what runs.
+enough() { # TRIES
+    [[ -e "$root/state" ]] || return 0
+    lock 60 || return 1
+    if [[ "$1" -ge 5 && -z "$failed" ]] && due; then failed="it failed $1 times; its log: $here/back.log"; save; fi
+    exec 9>&-
+    [[ "$1" -ge 5 || ("$1" -ge 2 && -n "$failed") ]]
+}
 watch() {
     local tries=0
     echo $$ >"$here/watch"
@@ -413,7 +434,7 @@ watch() {
         [[ "$asked" == "$commit" && -n "$open" ]] || return 0
         if due; then
             echo "$(date): going back"
-            bash "$here/host.sh" overdue "$commit" any "$with_log" || { tries=$((tries + 1)); [[ "$tries" -lt 5 ]] || return 1; }
+            bash "$here/host.sh" overdue "$commit" any "$with_log" || { tries=$((tries + 1)); ! enough "$tries" || return 1; }
         fi
         sleep "$LOOK"
     done
@@ -430,7 +451,7 @@ apart() { # NAME SECONDS
 await() { # NAME SECONDS: its end, however it ended, is when the lock is free
     exec 9>&-
     lock "$2" || { echo "still running after $2 s; its log: $here/$1.log"; exit 1; }
-    tail -n 15 "$here/$1.log"
+    tail -n 40 "$here/$1.log"
     [[ "$reached" == "$1 ended" ]] || exit 1
 }
 now() { # NAME COMMAND...
