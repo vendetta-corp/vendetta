@@ -567,6 +567,17 @@ fn a_pick_stands_in_for_the_short_flags_codex_declares() {
 }
 
 #[test]
+fn a_resume_drops_a_model_its_harness_refuses_by_now() {
+    vendetta_base::harnesses::serve_in_process(vec![
+        &vendetta_harness_codex::Codex,
+        &vendetta_harness_opencode::OpenCode,
+    ]);
+    let own = || strings(&["--model=a/b", "--auto", "--model", "c/d"]);
+    assert_eq!(flags::still_taken("opencode", own()), ["--auto"]);
+    assert_eq!(flags::still_taken("codex", own()), own());
+}
+
+#[test]
 fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
     let marker = format!("{}=token", crate::agents::session_profiles::MARKER);
     let saved = |command: &[&str], own: Option<&[&str]>| SavedLaunch {

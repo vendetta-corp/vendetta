@@ -16,6 +16,24 @@ struct Flag {
 #[derive(Clone)]
 pub(crate) struct ChoiceFlags(Vec<Flag>);
 
+/// `own`, a saved launch's arguments, without the model it was started on where
+/// `provider`'s harness refuses one by now: its terminal would end on it.
+pub(super) fn still_taken(provider: &str, own: Vec<String>) -> Vec<String> {
+    let refused = vendetta_base::harnesses::get(provider)
+        .is_some_and(|harness| harness.declaration.refusals.model.is_some());
+    if !refused {
+        return own;
+    }
+    let model = ChoiceFlags::written(&["--model=".into()], &BTreeMap::new());
+    let (dropped, kept) = model.split(&own);
+    if !dropped.is_empty() {
+        eprintln!(
+            "A {provider} agent is resumed without the model it was started on: {provider} takes none at launch"
+        );
+    }
+    kept
+}
+
 impl ChoiceFlags {
     /// Those `provider`'s harness starts a picked model and effort with.
     pub(crate) fn of(provider: &str) -> Result<Self> {
