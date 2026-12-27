@@ -642,6 +642,34 @@ fn a_message_its_agent_has_stands_above_what_came_after_with_no_place_for_its_ro
 }
 
 #[test]
+fn a_message_its_agent_has_stays_under_what_never_gets_a_row() {
+    let picture = |id: &str| {
+        live(json!({"id": id, "kind": "image", "ts": 1000,
+            "blobs": [{"id": "b1", "mime": "image/png", "size": 5}]}))
+    };
+    let mut row = said(1, "message", "u1", "Nice");
+    (row.n, row.state) = (None, Some("given".into()));
+    let nice = live(
+        json!({"id": "43", "from": "owner", "format": "plain", "text": "Nice",
+        "sources": ["u1"], "said": [2000], "receipt": "read"}),
+    );
+    let mut chat = Drawing::new();
+    let mut ids = |live: &[Message]| {
+        let drawn = chat.compose(std::slice::from_ref(&row), live).messages;
+        drawn.into_iter().map(|m| m.id).collect::<Vec<_>>()
+    };
+    let live = [picture("42"), nice.clone()];
+    for drawing in 1..=3 {
+        assert_eq!(ids(&live), ["42", "43"], "drawing {drawing}");
+    }
+    // One that came after it stands under it.
+    let live = [picture("42"), nice, picture("44")];
+    for drawing in 4..=5 {
+        assert_eq!(ids(&live), ["42", "43", "44"], "drawing {drawing}");
+    }
+}
+
+#[test]
 fn a_row_takes_from_the_live_message_what_the_log_lacks() {
     let mut chat = Drawing::new();
     let rows = [
