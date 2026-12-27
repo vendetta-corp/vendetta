@@ -5,8 +5,9 @@
     repair.py --try     whether it runs here; changes nothing
     repair.py --look    whether going back is free, while all runs; changes nothing
 
-It takes out two things, each file copied beside itself first: `owed`, the ids of messages on their way to their
-computer, of the chats' files, and `removed` of computers the owner took from the coordinator. A chat that has no
+It takes out three things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
+their way to their computer, and the open cards that stand for several computers, each of which raises its own again;
+and `removed` of computers the owner took from the coordinator. A chat that has no
 other trace of such a message is marked, so that the version before says there that it may not have arrived. What
 fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
 written. macOS's Python 3.9 runs it."""
@@ -83,14 +84,22 @@ def objects(value):
     return [one for one in value if isinstance(one, dict)] if isinstance(value, list) else []
 
 
-def on_their_way(path, value):
-    """How many messages of a chats file are on their way, and in which chats."""
-    owed = value["owed"]
-    said = f"{len(owed) if isinstance(owed, list) else 'unreadable'} messages on their way"
-    if person(path):
-        return f"{said} of {person(path)}'s"
+def open_cards(value):
+    """The cards on screen that stand for several computers, which the version before can't read."""
+    return [card for card in objects(value.get("secret_cards")) if "also" in card]
+
+
+def taken_out(path, value):
+    """What of a chats file the version before can't read: how many of each, and in which chats."""
     titles = {written(topic.get("destination")): topic.get("title") or topic.get("name") for topic in objects(value.get("topics"))}
-    return f"{said}: " + counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in objects(owed))
+    whose = f" of {person(path)}'s" if person(path) else ""
+    owed, found = value.get("owed"), []
+    for count, what, all_of in ((len(owed) if isinstance(owed, list) else "unreadable", "messages on their way", objects(owed) if "owed" in value else None),
+                                (len(open_cards(value)), "open cards for several computers", open_cards(value) or None)):
+        if all_of is not None:
+            named = counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in all_of)
+            found.append(f"{count} {what}{whose}" + ("" if whose else f": {named}"))
+    return found
 
 
 def mark(value):
@@ -145,15 +154,20 @@ def repair_workers(path, stamp):
 
 def repair_chats(path, stamp):
     value, raw = read(path)
-    if not value or "owed" not in value:
+    if not value or not (found := taken_out(path, value)):
         return
-    print(f"takes out {on_their_way(path, value)}, from {short(path)}")
+    print(f"from {short(path)} it takes out {'; '.join(found)}")
     keep(path, stamp)
     try:
-        mark(value)
+        if "owed" in value:
+            mark(value)
     except Exception as error:  # the file opens all the same
         print(f"  not every chat says that a message may not have arrived: {why(error)}")
-    del value["owed"]
+    value.pop("owed", None)
+    if cards := open_cards(value):
+        value["secret_cards"] = [card for card in value["secret_cards"] if card not in cards]
+        if not value["secret_cards"]:
+            del value["secret_cards"]
     new = written(value)
     # The small file beside it, how far each chat was read, names the bytes it belongs to. First, so that a
     # repair cut short here finds the chats file as it was and does both again.
@@ -176,6 +190,7 @@ def repair():
             print(f"NOT REPAIRED: {short(path)}: {why(error)}")
             well = False
     all_read()  # said, for a machine that went back with nobody watching: the words stay in the log
+    no_updates()
     return well
 
 
@@ -241,9 +256,29 @@ def all_read():
     return known
 
 
+def no_updates():
+    """Whether no team's update waits for its manager on another computer; says how many do. The version before
+    does not know their file."""
+    none = True
+    for worker in workers():
+        path = worker / "updates.json"
+        whose = f" of {person(path)}'s" if person(path) else ""
+        try:
+            if count := sum(len(update["events"]) for update in json.loads(path.read_bytes())):
+                print(f"{count} updates{whose} for managers on other computers wait and are lost once this goes back: "
+                      f"if the coordinator is new already, wait until {short(path)} is empty ([])")
+                none = False
+        except FileNotFoundError:
+            pass
+        except Exception as error:
+            print(f"NOT KNOWN whether updates for managers on other computers wait: {short(path)}: {why(error)}")
+            none = False
+    return none
+
+
 def look():
     """Says what going back would meet; whether nothing has to be done first."""
-    free = all_read()
+    free = no_updates() & all_read()
     keys = launch_settings()
     if keys is None:
         print(f"NOT KNOWN whether {short(CONFIG)} shares launch settings: this Python reads no TOML")
@@ -253,9 +288,9 @@ def look():
     for path in chats_files():
         try:
             value, _ = read(path)
-            if value and "owed" in value:
-                print(f"going back takes out {on_their_way(path, value)}, from {short(path)}")
-                free = False
+            for found in taken_out(path, value) if value else ():
+                print(f"going back takes out {found}, from {short(path)}")
+            free = free and "owed" not in (value or {})
         except Exception as error:
             print(f"NOT KNOWN whether messages are on their way: {short(path)}: {why(error)}")
             free = False

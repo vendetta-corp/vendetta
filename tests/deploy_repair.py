@@ -127,6 +127,28 @@ def main() -> None:
         run()
         assert ann.read_bytes() == chats(marked={0: 0}) and not list(home.rglob(".repair-*"))
 
+        # An open card for several computers goes, one for a single computer stays, and that alone keeps nobody waiting.
+        def carded(*cards):
+            listed = [{"request": f"c{at}", **({"also": ["c9"]} if also else {}), "destination": place("t1"), "message": f"m{at}"}
+                      for at, also in enumerate(cards)]
+            return chats().replace(b'"generation"', b'"secret_cards":' + compact(listed) + b',"generation"')
+        write(own, carded(False, True))
+        write(ann, carded(False, True).replace(b'{"request":"c0","destination":{"channel":"app","thread":"t1","group":"g1"},"message":"m0"},', b""))
+        said = run("--look")
+        assert "going back is free" in said and "1 open cards for several computers: Boat (1)" in said, said
+        assert "1 open cards for several computers of ann's, from" in said, said
+        run()
+        assert own.read_bytes() == carded(False) and ann.read_bytes() == chats()
+        # Updates for a manager elsewhere are counted, on going back too, and left there.
+        updates = state / "vendetta/updates.json"
+        write(updates, compact([{"manager": "m", "id": "i", "events": [{"member": WORDS}, {}]}, {"manager": "", "id": "", "events": [{}]}]))
+        said = run("--look", ok=False)
+        assert "3 updates for managers on other computers wait and are lost" in said and "NOT free" in said, said
+        assert "3 updates for managers" in run() and updates.exists()
+        write(updates, b"[")
+        assert "NOT KNOWN whether updates" in run("--look", ok=False)
+        write(updates, b"[]")
+
         # Saved messages their agents did not read, in a log the worker holds, part of it in the file beside it.
         path = state / "vendetta/log/log.db"
         path.parent.mkdir(parents=True)

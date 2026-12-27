@@ -36,12 +36,14 @@ ssh = "me@coordinator.example"
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
   install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
 - **Is going back free?** `deploy.py --back COMMIT --dry-run` says so and changes nothing. It names the chats with
-  messages on their way or not read by their agents yet: let them go out, or cancel them, first.
+  messages on their way or not read by their agents yet: let them go out, or cancel them, first. It also counts the
+  updates that wait for a manager on another computer: once the coordinator is new they go out by themselves.
 - **What the version before cannot read** is taken out on going back, with the services stopped, by `scripts/deploy/repair.py`,
-  which every deploy copies along: messages on their way to their computer, and the note that a computer was removed for
-  good, whose chats show again. It says which chats (of a person's, how many), and leaves each file as it was beside it,
-  `NAME.before-back-DATE`. The version before says in each chat that a message may not have arrived. A repair that fails
-  or takes over 2 minutes keeps nothing stopped: `deploy.py --look` says what failed, and `--back COMMIT` does it again.
+  which every deploy copies along: messages on their way to their computer, open cards that stand for several computers,
+  which each raises again, and the note that a computer was removed for good, whose chats show again. It says which chats
+  (of a person's, how many), and leaves each file as it was beside it, `NAME.before-back-DATE`. The version before says
+  in each chat that a message may not have arrived. A repair that fails or takes over 2 minutes keeps nothing stopped:
+  `deploy.py --look` says what failed, and `--back COMMIT` does it again.
   `--repair PROGRAM` takes its place; `PROGRAM --try`, run before the install, must change nothing.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.
