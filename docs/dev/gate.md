@@ -8,8 +8,8 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
 
 - `rustfmt --check` on the changed Rust files.
 - `cargo clippy --all-targets` and `tests/rust-tests --gate` on the packages holding a changed
-  file and their direct dependents. A fixture folder counts for the packages whose code names it.
-  Cargo.lock or the workspace manifest runs clippy over the workspace and no tests.
+  file and their direct dependents. A fixture folder and the apps' generated wire types count for the
+  packages whose code names them. Cargo.lock or the workspace manifest runs clippy over the workspace and no tests.
 - `--gate` is nextest's `gate` profile (`.config/nextest.toml`): every test less those marked slow,
   which nightly runs.
 - Web: `bun run check:gate` (tsc against a debug build of the kit) and `bun run test:related FILES`

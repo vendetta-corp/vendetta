@@ -177,4 +177,30 @@ mod delta_tests {
         let before = turn(1, vec![edit("a", EditStatus::Pending, &["+x"])]);
         assert!(progress_delta(&before, &turn(2, Vec::new())).is_none());
     }
+
+    #[test]
+    fn a_row_named_later_is_told_and_stays_with_its_response() {
+        let said = |rev, sources: &[&str], said: &[i64]| {
+            let mut message = turn(rev, Vec::new());
+            message.responses = vec!["a".into(), "b".into(), "c".into()];
+            message.same = vec!["k".into(), "l".into(), "m".into()];
+            message.sources = sources.iter().map(|source| (*source).into()).collect();
+            message.said = said.to_vec();
+            message
+        };
+        let before = said(1, &["1", "", ""], &[5, 0, 0]);
+        let delta = progress_delta(&before, &said(2, &["1", "2", "3"], &[5, 6, 7])).unwrap();
+        assert_eq!((delta.from, delta.responses.len()), (1, 2));
+        assert_eq!(
+            (delta.sources, delta.said),
+            (vec!["2".into(), "3".into()], vec![6, 7])
+        );
+        // Its time alone.
+        let delta = progress_delta(&before, &said(2, &["1", "", ""], &[5, 0, 9])).unwrap();
+        assert_eq!((delta.from, delta.said), (2, vec![9]));
+        // With none before, no part would stand at its place: the whole message goes.
+        let none = said(1, &[], &[]);
+        assert!(progress_delta(&none, &said(2, &["", "2", ""], &[0, 6, 0])).is_none());
+        assert!(progress_delta(&before, &said(2, &[], &[])).is_none());
+    }
 }

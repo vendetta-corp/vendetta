@@ -232,6 +232,9 @@ fn rows(shared: &Shared, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
             _ => None,
         };
         wire::LogRow {
+            source: None,
+            decision: None,
+            line: None,
             message,
             name,
             failed: data("failed").and_then(|failed| failed.as_bool()),
