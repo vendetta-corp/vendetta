@@ -28,9 +28,8 @@ connected to: the coordinator, or one of its computers. Tap it, or **Settings â†
 another, the coordinator first. One without an address (`public_url` in its `[plugins.app]`) can't be
 chosen.
 
-Once you chose, the app stays there, across relaunches too. When that one can't be reached, a banner
-says so and offers the others, and the app keeps trying the chosen one. Before a choice it falls back to
-a worker [by itself](coordinator.md#when-the-coordinator-is-down).
+The app stays there, across relaunches too, and never moves by itself. When that one can't be reached, a
+banner says so and offers the others; the app keeps showing what it had and keeps trying.
 
 Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
 Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
@@ -200,9 +199,8 @@ A message sent on a link quiet for 15 seconds checks the link first. Within abou
 seconds it is sent or reads "Offline. Not sent." with **Retry**. A message, Stop, or
 Interrupt whose connection dropped before Vendetta answered goes once more on reconnect,
 under the same ID, so it runs at most once; unanswered again, it reads "Not confirmed"
-and Retry asks first. When the iPhone app has moved to another server meanwhile, as from a
-coordinator that went down to its worker, nothing goes again by itself: it reads "Not
-confirmed", and sending it again warns you to check the chat first, as it may run twice.
+and Retry asks first. When its chat is no longer listed, the iPhone app says so over the list, where
+you put the message in another chat or discard it.
 A message Vendetta took but lost in a restart before the agent had it goes again by
 itself, with its attachments.
 

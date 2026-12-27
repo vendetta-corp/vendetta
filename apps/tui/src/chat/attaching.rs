@@ -209,7 +209,7 @@ impl ChatView {
         let Start::Live(session) = &self.start else {
             return None;
         };
-        let url = session.url.lock().ok()?.clone();
+        let url = session.url.clone();
         media_url(&url, path)
     }
 

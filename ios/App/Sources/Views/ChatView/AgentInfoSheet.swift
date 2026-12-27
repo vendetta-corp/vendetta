@@ -285,9 +285,9 @@ struct AgentInfoSheet: View {
                     image: UIImage(systemName: "plus"), attributes: beside.place.starts ? [] : .disabled
                 ) { _ in starting = beside.place.place })
         }
-        let worker = model.worker(of: info)?.id
+        let worker = info.worker?.id
         let others = model.listing.topics.values
-            .filter { $0.id != topic && $0.state != .exited && model.worker(of: $0)?.id == worker }
+            .filter { $0.id != topic && $0.state != .exited && $0.worker?.id == worker }
             .sorted { model.listing.lastActive($0) > model.listing.lastActive($1) }
         if !others.isEmpty {
             items.append(

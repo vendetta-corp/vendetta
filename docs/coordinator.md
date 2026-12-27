@@ -127,8 +127,8 @@ vendetta coordinator revoke ID         # here and on every worker
 ```
 
 The device sees every worker's agents, and gets each push once, from the coordinator.
-Every worker but such a host gets the coordinator's devices beside its own, so the same device also
-connects to a worker directly while the coordinator is down: give each worker's
+Every worker but such a host gets the coordinator's devices beside its own, so you can also choose
+a worker in the app, as while the coordinator is down: give each worker's
 `[plugins.app]` its `public_url`, which the snapshot names unless the
 coordinator finds nothing serving there. To publish it on every worker that has Tailscale, turn on the
 [Tailscale plugin](plugins.md#tailscale) for all of them:
@@ -145,10 +145,8 @@ device of its own this way; only `vendetta coordinator revoke` removes one every
 
 An app connects to the host it was paired with; the [chooser](chooser.md#chats) to this
 computer, or to the one you name. Paired with the coordinator, it shows
-every worker's chats live, falls back to a worker while the coordinator is down, and
-returns once it answers; in the iPhone app you can
-[choose the computer](apps.md#which-computer-the-iphone-app-is-on) instead, and the
-[web app](apps.md#web-app) stays where you put it.
+every worker's chats live. It stays there until you choose another computer, in the
+[iPhone app](apps.md#which-computer-the-iphone-app-is-on) or the [web app](apps.md#web-app).
 Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.
@@ -609,13 +607,10 @@ Turning a plugin off stops it; it stays installed.
 
 ## When the coordinator is down
 
-Agents keep running on their workers. An app paired through the coordinator connects to
-one of its workers directly once the coordinator has been silent for 10 seconds, with
-the same pairing: the worker that served it last, else the first that answers. The app
-shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
-moves back once it answers. The iPhone app stays where it is once you
-[chose a computer](apps.md#which-computer-the-iphone-app-is-on) in it. The
-[web app](apps.md#web-app) says the coordinator can't be reached, and you choose a worker.
+Agents keep running on their workers. An app connected to the coordinator says it can't be
+reached, keeps showing what it had, and keeps trying. It offers the workers with an address, and
+moves to one only when you choose it, with the same pairing
+([iPhone](apps.md#which-computer-the-iphone-app-is-on), [web](apps.md#web-app)).
 
 Everything else keeps working on each worker:
 

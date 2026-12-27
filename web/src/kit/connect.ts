@@ -11,8 +11,8 @@ export const sandboxDownNote = (name: string): string => kit.sandboxDownNote(nam
 export class Endpoints {
   private inner: kit.Endpoints;
 
-  constructor(readonly coordinator: string) {
-    this.inner = new kit.Endpoints(coordinator);
+  constructor(server: string) {
+    this.inner = new kit.Endpoints(server);
   }
 
   /** The `workers` a `welcome`, `snapshot`, or `workers` event carried; absent reads as none. */
@@ -20,17 +20,14 @@ export class Endpoints {
     this.inner.workers(JSON.stringify(Array.isArray(list) ? list : []));
   }
 
-  answered(now: number) {
-    this.inner.answered(now);
-  }
-
-  failed(now: number) {
-    this.inner.failed(now);
+  /** A connection was answered or failed. */
+  tried() {
+    this.inner.tried();
   }
 
   /** The app is back from away, as a hidden tab: until the server answers, a list that reads every worker unlinked is old. */
-  resumed(now: number) {
-    this.inner.resumed(now);
+  resumed() {
+    this.inner.resumed();
   }
 
   /** The `self_worker` a `welcome` or `snapshot` carried: a worker's pairing. */

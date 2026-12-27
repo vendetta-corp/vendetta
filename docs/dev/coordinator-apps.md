@@ -1,6 +1,6 @@
 # Coordinator: apps, relay, and pushes
 
-Also the devices workers share with it, and the apps' fallback when it is down. Read
+Also the devices workers share with it. Read
 `coordinator.md` first. Contracts: docs/protocol.md, "Coordinator", and docs/app-protocol.md,
 "Workers"; the apps' side is `apps.md`.
 
@@ -8,8 +8,8 @@ Also the devices workers share with it, and the apps' fallback when it is down. 
 
 The owner's rules: change only when asked.
 
-- When the coordinator is down, apps reach the workers directly with the same token (the
-  `workers` list). An empty `workers`, as after a restart, never clears the list an app knows.
+- When the coordinator is down, the owner can choose a worker in an app, which takes the same
+  token (the `workers` list); no app moves by itself. An empty `workers`, as after a restart, never clears the list an app knows.
 - The coordinator's app, ntfy, and webhooks are the shipped plugins, relayed, never
   reimplemented. A webhook's `trigger_schedule` runs each schedule on its target, as any worker's
   does; a hook's secret is `env` or `command`, since `secret_config` reads the relay worker's config.

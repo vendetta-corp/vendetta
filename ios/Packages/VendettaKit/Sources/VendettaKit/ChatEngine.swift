@@ -19,6 +19,8 @@ public struct Changes: Equatable, Sendable {
     public var groups = false
     public var queues = false
     public var dropped = false
+    /// `ChatState.unplaced` changed.
+    public var unplaced = false
     /// A chat's Progress changed.
     public var progress = false
     /// The server's chat list changed.
@@ -32,13 +34,14 @@ public struct Changes: Equatable, Sendable {
 
     public init() {}
 
-    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && !progress && !list && !pins && chats.isEmpty && !projectFiles }
+    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && !unplaced && !progress && !list && !pins && chats.isEmpty && !projectFiles }
 
     public mutating func formUnion(_ other: Changes) {
         topics.formUnion(other.topics)
         groups = groups || other.groups
         queues = queues || other.queues
         dropped = dropped || other.dropped
+        unplaced = unplaced || other.unplaced
         progress = progress || other.progress
         list = list || other.list
         pins = pins || other.pins
@@ -121,6 +124,11 @@ extension ChatState {
             droppedQueues = Dictionary(
                 dropped.map { ($0.topic, $0.items.map { MessageQueue.Item(id: $0.id, text: $0.text) }) }, uniquingKeysWith: { $1 })
             changes.dropped = true
+        }
+        if let unplaced = report.unplaced {
+            let next = unplaced.flatMap { waiting in Pack.messages(waiting.message).map { Unplaced(chat: waiting.chat, message: $0) } }
+            if self.unplaced != next { self.unplaced = next }
+            changes.unplaced = true
         }
         for chat in report.chats {
             changes.chats.insert(chat.key)

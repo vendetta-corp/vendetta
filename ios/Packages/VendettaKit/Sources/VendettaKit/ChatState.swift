@@ -227,6 +227,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Queued messages a server restart dropped before they were sent, kept so
     /// the owner can choose to queue them again.
     public internal(set) var droppedQueues: [String: [MessageQueue.Item]] = [:]
+    /// The owner's messages no server confirmed whose chat this one doesn't list, oldest first: no chat shows them.
+    public internal(set) var unplaced: [Unplaced] = []
     /// Each chat's Progress, by topic, while its agent has a plan.
     public internal(set) var progress: [String: WireProgress] = [:]
     /// Every project file, as the server last listed or pushed them; asked
@@ -252,8 +254,15 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
-            && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
+            && a.droppedQueues == b.droppedQueues && a.unplaced == b.unplaced && a.projectFiles == b.projectFiles && a.admin == b.admin
             && a.awaitingCopies == b.awaitingCopies && a.list == b.list && a.pins == b.pins
+    }
+
+    /// A message of the owner's whose chat the server doesn't list, with that chat's title.
+    public struct Unplaced: Equatable, Sendable, Identifiable {
+        public var chat: String
+        public var message: Message
+        public var id: String { message.id }
     }
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
@@ -324,11 +333,16 @@ public struct ChatState: Codable, Equatable, Sendable {
         return (failed.clients, take(failed.report))
     }
 
-    /// Notes the server a send is written to, the only one that knows its ID:
-    /// the worker serving directly, or the paired one.
+    /// Notes that a send is written to the server, the only one that knows its ID.
     @discardableResult
-    public mutating func wentTo(clientId: String, server: String?) -> Changes {
-        take(own().wentTo(clientId: clientId, server: server))
+    public mutating func wentTo(clientId: String) -> Changes {
+        take(own().wentTo(clientId: clientId))
+    }
+
+    /// Puts one of `unplaced` in the chat the owner picked, where it waits as it did.
+    @discardableResult
+    public mutating func place(clientId: String, in topic: String) -> Changes {
+        take(own().place(clientId: clientId, topic: topic))
     }
 
     /// Fails a send that did not leave this device; one that went before,
@@ -338,15 +352,14 @@ public struct ChatState: Codable, Equatable, Sendable {
         take(own().failLocal(clientId: clientId, why: why))
     }
 
-    /// Whether Send again may run it twice: `server` serves now, not the one
-    /// it went to, which never confirmed it.
-    public func mayRunTwice(clientId: String, server: String?) -> Bool {
-        engine.engine.mayRunTwice(clientId: clientId, server: server)
+    /// Whether Send again may run it twice: another server had it, and never confirmed it.
+    public func mayRunTwice(clientId: String) -> Bool {
+        engine.engine.mayRunTwice(clientId: clientId)
     }
 
-    /// Whether another server than `server` was sent it, and may have it.
-    public func wentElsewhere(clientId: String, server: String?) -> Bool {
-        engine.engine.wentElsewhere(clientId: clientId, server: server)
+    /// Whether another server was sent it, and may have it.
+    public func wentElsewhere(clientId: String) -> Bool {
+        engine.engine.wentElsewhere(clientId: clientId)
     }
 
     /// A local placeholder for a message being sent; `page` is the title of

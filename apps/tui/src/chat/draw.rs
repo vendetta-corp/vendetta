@@ -239,10 +239,6 @@ impl ChatView {
             (_, Link::Waiting(_)) if self.elsewhere().is_some() => {
                 Some((self.link_words(), YELLOW))
             }
-            (Start::Live(_), Link::Online) => self
-                .model
-                .direct()
-                .map(|w| (format!("Direct to {}", w.name), YELLOW)),
             (Start::Live(_), Link::Connecting) => Some(("Connecting…".into(), YELLOW)),
             (Start::Live(_), Link::Waiting(seconds)) => Some((
                 format!("Offline · trying again in {}s", seconds.ceil() as u64),

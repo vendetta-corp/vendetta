@@ -2,8 +2,8 @@
 
 use super::Chat;
 use super::state::{
-    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, delivery, key, later, reason, sent,
-    sort_key,
+    Changes, FORMAT, MAX_MESSAGES, PAIRED, State, UNCONFIRMED, Unplaced, delivery, key, later,
+    reason, sent, sort_key,
 };
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
 use serde_json::Value;
@@ -96,6 +96,39 @@ impl Chat {
     pub fn find_aside(&self, client_id: &str) -> Option<&Message> {
         let mut aside = self.state.unclaimed.values().flatten();
         aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// The owner's messages that wait where no chat shows them: not confirmed,
+    /// and in a chat the server doesn't list. Oldest first.
+    pub fn unplaced(&self) -> Vec<Unplaced> {
+        let mut waiting: Vec<(&String, &Message)> = (self.state.unclaimed.iter())
+            .flat_map(|(key, held)| held.iter().map(move |m| (key, m)))
+            .filter(|(_, m)| m.is_unconfirmed() && m.delivery == Some(Delivery::Failed))
+            .collect();
+        waiting.sort_by_key(|(_, m)| m.ts);
+        let unplaced = |(key, m): (&String, &Message)| Unplaced {
+            chat: (self.state.unclaimed_titles.get(key).cloned()).unwrap_or_default(),
+            message: m.clone(),
+        };
+        waiting.into_iter().map(unplaced).collect()
+    }
+
+    /// Puts one of those (`unplaced`) in the chat the owner picked, where it
+    /// waits as it did: nothing is sent. What it replied to is of the other chat.
+    pub fn place(&mut self, client_id: &str, topic: &str) {
+        let own = |m: &Message| m.is_unconfirmed() && m.client_id.as_deref() == Some(client_id);
+        let mut placed = Vec::new();
+        for held in self.state.unclaimed.values_mut() {
+            placed.extend(held.extract_if(.., |m| own(m)));
+        }
+        if placed.is_empty() {
+            return;
+        }
+        for message in &mut placed {
+            message.reply_to = None;
+        }
+        self.changes.unplaced = true;
+        self.upsert_all(retopic(placed, topic).collect());
     }
 
     /// [`Self::find_local`], or [`Self::find_aside`].
@@ -346,23 +379,22 @@ impl Chat {
                 .insert(id);
         } else if let Some(message) = self.state.unclaimed.values_mut().flatten().find(own) {
             change(message);
+            self.changes.unplaced = true;
         }
     }
 
-    /// Notes the server a send is written to (`server`: the worker serving
-    /// directly, none for the paired one), the only one that knows its ID. One
-    /// that waited for its link may read as not confirmed by then.
-    pub fn went_to(&mut self, client_id: &str, server: Option<&str>) {
-        let server = server.unwrap_or(PAIRED);
+    /// Notes that a send is written to the server, the only one that knows its
+    /// ID. One that waited for its link may read as not confirmed by then.
+    pub fn went_to(&mut self, client_id: &str) {
         let noted = |m: &Message| {
             let on_its_way = m.delivery == Some(Delivery::Sending)
                 || m.delivery == Some(Delivery::Failed) && m.error.as_deref() == Some(UNCONFIRMED);
-            !on_its_way || m.went_to.last().is_some_and(|last| last == server)
+            !on_its_way || m.went_to.last().is_some_and(|last| last == PAIRED)
         };
         if !self.find_local(client_id).is_some_and(noted) {
             self.update_local(client_id, |m| {
-                m.went_to.retain(|to| to != server);
-                m.went_to.push(server.to_owned());
+                m.went_to.retain(|to| to != PAIRED);
+                m.went_to.push(PAIRED.to_owned());
             });
         }
     }
@@ -591,7 +623,7 @@ impl Chat {
             }
         }
         for m in self.state.unclaimed.values_mut().flatten() {
-            fail(m);
+            self.changes.unplaced |= fail(m);
         }
         failed
     }
@@ -616,14 +648,20 @@ impl Chat {
 
     /// Removes a failed message, as the owner discarded it or it goes again under its ID.
     pub fn discard(&mut self, client_id: &str) {
+        let discarded = |m: &Message| {
+            m.client_id.as_deref() == Some(client_id) && m.delivery == Some(Delivery::Failed)
+        };
+        for held in self.state.unclaimed.values_mut() {
+            let before = held.len();
+            held.retain(|m| !discarded(m));
+            self.changes.unplaced |= held.len() != before;
+        }
         self.keep_unanswered(|m| m.client_id.as_deref() == Some(client_id));
         let keys: Vec<String> = self.state.messages.keys().cloned().collect();
         for k in keys {
             let list = self.state.messages.get_mut(&k).expect("a held chat");
             let before = list.len();
-            list.retain(|m| {
-                !(m.client_id.as_deref() == Some(client_id) && m.delivery == Some(Delivery::Failed))
-            });
+            list.retain(|m| !discarded(m));
             if list.len() != before {
                 if list.is_empty() {
                     self.state.messages.remove(&k);

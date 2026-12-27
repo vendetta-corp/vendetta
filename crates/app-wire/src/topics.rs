@@ -154,8 +154,8 @@ pub struct Topic {
     pub conversation: Option<String>,
     /// The chat's conversation in its own place, which no copy of its session
     /// elsewhere shares; every endpoint of a coordinator's fleet names it alike,
-    /// though each gives the chat its own `id`. A client that switches endpoints
-    /// finds its chats again by this, and what acts on one chat names it by
+    /// though each gives the chat its own `id`. A client finds a chat an alert names, or
+    /// one listed late, by this, and what acts on one chat names it by
     /// this. It changes when the worker joins or leaves a coordinator. Absent
     /// while none is bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]

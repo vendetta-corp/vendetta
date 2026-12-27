@@ -119,6 +119,8 @@ impl Chat {
     /// What was set aside (`unclaimed`) of the chat `fleet_key` names, and what `joins` takes of it.
     pub(super) fn claim(&mut self, fleet_key: &str) -> Option<(Vec<Message>, Unnamed)> {
         let held = self.state.unclaimed.remove(fleet_key)?;
+        self.state.unclaimed_titles.remove(fleet_key);
+        self.changes.unplaced = true;
         let known = self.state.unclaimed_unnamed.remove(fleet_key);
         let newest = newest_unnamed(&held);
         Some((held, (known, newest)))

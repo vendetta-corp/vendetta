@@ -619,7 +619,7 @@ impl WebChatEngine {
     /// Notes that a send is written to the server (`Chat::went_to`).
     #[wasm_bindgen(js_name = wentTo)]
     pub fn went_to(&mut self, client_id: &str) -> String {
-        self.chat.went_to(client_id, None);
+        self.chat.went_to(client_id);
         report(&mut self.chat, vec![], false, Map::new())
     }
 

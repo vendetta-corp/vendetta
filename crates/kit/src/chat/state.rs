@@ -11,7 +11,7 @@ pub const MAX_MESSAGES: usize = 1500;
 /// What a send says when nothing confirmed it: the connection that carried
 /// it dropped, or the app ended, before Vendetta said whether it took it.
 pub const UNCONFIRMED: &str = "Not confirmed";
-/// The paired server, as `Message::went_to` names it; a worker serving directly goes by its ID.
+/// The chat's server, as `Message::went_to` names it; any other goes by its worker ID.
 pub const PAIRED: &str = "";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 4;
@@ -101,10 +101,14 @@ pub struct State {
     /// before it: `older` pages fill it down to there.
     #[serde(default)]
     pub gaps: BTreeMap<String, u64>,
-    /// Messages of chats a snapshot left out, by `fleet_key`, while this endpoint
-    /// names no chat by that key: the first chat it names by it takes them.
-    #[serde(skip)]
+    /// Messages of chats a snapshot left out, by `fleet_key` (`#ID` for one without),
+    /// while the server names no chat by that key: the first chat it names by it takes
+    /// them. Saved are only the owner's no server confirmed (`Chat::unplaced`).
+    #[serde(default, serialize_with = "unconfirmed_alone")]
     pub unclaimed: HashMap<String, Vec<Message>>,
+    /// The titles of those chats.
+    #[serde(default)]
+    pub unclaimed_titles: HashMap<String, String>,
     /// `Topic::unnamed` of those chats that had one.
     #[serde(skip)]
     pub unclaimed_unnamed: HashMap<String, u64>,
@@ -217,6 +221,8 @@ pub struct Changes {
     pub groups: bool,
     pub queues: bool,
     pub dropped: bool,
+    /// What `Chat::unplaced` lists.
+    pub unplaced: bool,
     pub progress: bool,
     pub list: bool,
     pub pinned: bool,
@@ -233,11 +239,31 @@ impl Changes {
             && !self.groups
             && !self.queues
             && !self.dropped
+            && !self.unplaced
             && !self.progress
             && !self.list
             && !self.pinned
             && self.messages.is_empty()
     }
+}
+
+/// A message of the owner's whose chat the server doesn't list (`Chat::unplaced`).
+#[derive(Clone, Debug)]
+pub struct Unplaced {
+    /// Its chat's title.
+    pub chat: String,
+    pub message: Message,
+}
+
+fn unconfirmed_alone<S: serde::Serializer>(
+    unclaimed: &HashMap<String, Vec<Message>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let kept = unclaimed.iter().filter_map(|(key, held)| {
+        let waiting: Vec<&Message> = held.iter().filter(|m| m.is_unconfirmed()).collect();
+        (!waiting.is_empty()).then_some((key, waiting))
+    });
+    serializer.collect_map(kept)
 }
 
 /// What a frame asks of the app.

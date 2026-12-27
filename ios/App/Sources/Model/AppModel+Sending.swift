@@ -320,10 +320,10 @@ extension AppModel {
 
     static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
 
-    /// Whether Send again may run a message twice: another server serves than
-    /// the one it went to, which never confirmed it, or would not know it again.
+    /// Whether Send again may run a message twice: another server had it and never
+    /// confirmed it, or this one would not know it again.
     func mayRunTwice(_ message: Message) -> Bool {
-        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0, server: directId) } ?? false
+        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0) } ?? false
     }
 
     /// What Send again says first of a send nothing confirmed.
@@ -397,10 +397,12 @@ extension AppModel {
         let (topic, replyTo) = (message.topic, replied(message))
         if message.pageMarks != nil { return "Send the marks again from their page." }
         if message.marks != nil {
-            guard let send = markSends[client],
+            guard var send = markSends[client],
                 let pictures = savedMarkPictures(client, marks: send.shownMarks, topic: send.topic, audio: send.marked.filter(\.isAudioFile).map(\.id)),
                 send.voices.allSatisfy({ blobs.url($0.clip.id) != nil })
             else { return "Its marked pictures or recordings are no longer on this iPhone." }
+            // Its chat now, which another server may have named by another id.
+            send.topic = topic
             guard !refusedUnreachable(send.topic) else { return toast?.text }
             forget(client)
             postMarks(send, pictures: pictures, clientId: client)
@@ -586,6 +588,15 @@ extension AppModel {
             }
         }
         return true
+    }
+
+    /// Puts a message no chat shows (`unplaced`) in the chat the owner picked, and opens it: it waits there
+    /// for Send again or Discard.
+    func place(_ message: Message, in topic: String) {
+        guard let client = message.clientId else { return }
+        change { $0.place(clientId: client, in: topic) }
+        scheduleSave()
+        push(.topic(topic))
     }
 
     func discard(_ message: Message) {

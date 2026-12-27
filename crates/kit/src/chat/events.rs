@@ -90,11 +90,10 @@ impl Chat {
             .extend(self.state.topics.keys().cloned());
         self.changes.topics.extend(topics.keys().cloned());
         // Topics missing from a snapshot were deleted on the server, but for one
-        // this endpoint names by another id, after a switch between a coordinator
-        // and its worker (`fleet_key`): its messages move to that chat, since the
-        // `known` the hello listed kept them out of this snapshot. One this endpoint
-        // names by no key yet (a just-started coordinator learns a chat's key after
-        // its snapshot) keeps them until a `topic` names that key.
+        // it names by another id (`fleet_key`): its messages move to that chat, since
+        // the `known` the hello listed kept them out of this snapshot. One it names by
+        // no key yet (a just-started coordinator learns a chat's key after its
+        // snapshot) keeps them until a `topic` names that key.
         let by_fleet_key: HashMap<&str, &str> = topics
             .values()
             .filter_map(|t| Some((t.fleet_key.as_deref()?, t.id.as_str())))
@@ -122,9 +121,20 @@ impl Chat {
                 joined_by.push((to.clone(), (unnamed, newest_unnamed(&held))));
                 moved.extend(retopic(held, &to));
             } else if let Some(fleet_key) =
-                self.state.topics.get(&k).and_then(|t| t.fleet_key.clone())
+                (self.state.topics.get(&k).and_then(|t| t.fleet_key.clone()))
+                    // No chat can claim these, but the owner's own are not lost.
+                    .or_else(|| {
+                        held.iter()
+                            .any(Message::is_unconfirmed)
+                            .then(|| format!("#{k}"))
+                    })
                 && !held.is_empty()
             {
+                if let Some(topic) = self.state.topics.get(&k) {
+                    let titles = &mut self.state.unclaimed_titles;
+                    titles.insert(fleet_key.clone(), topic.title.clone());
+                }
+                self.changes.unplaced = true;
                 if let Some(unnamed) = unnamed {
                     let aside = &mut self.state.unclaimed_unnamed;
                     aside.insert(fleet_key.clone(), unnamed);
@@ -306,7 +316,7 @@ impl Chat {
             }
         }
         for m in self.state.unclaimed.values_mut().flatten() {
-            settle(m, None);
+            self.changes.unplaced |= settle(m, None);
         }
     }
 

@@ -209,31 +209,10 @@ fn a_message_sent_again_whose_file_outlasts_the_day_waits_for_the_owner() {
     assert_eq!(sends(&mut model), 1);
 }
 
-/// The coordinator stays silent, and its worker serves.
-fn serve_directly(model: &mut Model) {
-    let mut endpoints =
-        vendetta_kit::connect::Endpoints::new("ws://127.0.0.1:1/v1", Default::default());
-    let mut now = 0;
-    endpoints.workers(
-        serde_json::from_value(json!([
-            {"id": "w1", "name": "desk", "url": "ws://127.0.0.1:2/v1", "state": "linked"}]))
-        .unwrap(),
-    );
-    while endpoints.direct().is_none() {
-        endpoints.failed(now);
-        now += 60_000;
-        endpoints.target(now);
-        assert!(now < 3_600_000, "no worker serves");
-    }
-    model.apply(Incoming::Endpoint(Box::new(super::super::session::Reach(
-        endpoints,
-    ))));
-}
-
-/// Sent again to the server that may have it, its file outlasts that link: another one would run it
-/// a second time.
+/// An earlier version switched servers, and left a message with another one: this server would run
+/// it a second time.
 #[test]
-fn a_message_sent_again_whose_file_goes_up_elsewhere_waits_for_the_owner() {
+fn a_message_an_earlier_version_left_with_another_server_waits_for_the_owner() {
     let folder = tempfile::tempdir().unwrap();
     let clip = [file(folder.path(), "clip.mp4", b"12345678")];
     let mut model = online(&fixture("sync.json")[..1]);
@@ -245,25 +224,13 @@ fn a_message_sent_again_whose_file_goes_up_elsewhere_waits_for_the_owner() {
         model.apply(Incoming::Link(Link::Waiting(0.5)));
         model.apply(Incoming::Link(Link::Online));
     }
-    sent(&mut model);
-    let message = model.chat.find_local(&client).unwrap().clone();
+    let mut message = model.chat.find_local(&client).unwrap().clone();
     assert!(!model.may_run_twice(&message), "known for the same");
-    model.send_again(&message);
-    model.apply(Incoming::Link(Link::Waiting(0.5)));
-    serve_directly(&mut model);
-    model.apply(Incoming::Link(Link::Online));
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 0);
-    let message = model.chat.find_local(&client).unwrap().clone();
-    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
-    // Asked again, knowing that, it goes there.
+    message.went_to.insert(0, "w1".into());
     assert!(model.may_run_twice(&message));
-    model.send_again(&message);
-    model.apply(status(&upload, 8, 8, true));
-    assert_eq!(sends(&mut model), 1);
 }
 
-/// The first one's answer comes as its file goes up again, and another server serves by the end.
+/// The first one's answer comes as its file goes up again.
 #[test]
 fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_it() {
     for lost in [false, true] {
@@ -296,7 +263,6 @@ fn a_message_taken_as_its_file_goes_up_again_goes_no_more_unless_a_restart_lost_
             model.apply(Incoming::Frame(stale));
         }
         model.apply(Incoming::Link(Link::Waiting(0.5)));
-        serve_directly(&mut model);
         model.apply(Incoming::Link(Link::Online));
         model.apply(status(&upload, 8, 8, true));
         assert_eq!(sends(&mut model), usize::from(lost));
@@ -315,16 +281,14 @@ fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_no
         Back,
         Away,
         SentAgain,
-        SentAgainElsewhere,
-        TakenElsewhere,
+        Taken,
     }
     use Case::*;
     for (case, error) in [
         (Back, None),
         (Away, Some("Its chat was away. Not sent.")),
         (SentAgain, Some("Not confirmed")),
-        (SentAgainElsewhere, Some("Not confirmed")),
-        (TakenElsewhere, None),
+        (Taken, None),
     ] {
         let folder = tempfile::tempdir().unwrap();
         let clip = [file(folder.path(), "clip.mp4", b"12345678")];
@@ -349,15 +313,12 @@ fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_no
             model.send_again(&message);
             sent(&mut model);
         }
-        if case == TakenElsewhere {
+        if case == Taken {
             model.apply(Incoming::Frame(
                 json!({"type": "sent", "client_id": client, "id": "700"}),
             ));
         }
         model.apply(Incoming::Link(Link::Waiting(0.5)));
-        if matches!(case, SentAgainElsewhere | TakenElsewhere) {
-            serve_directly(&mut model);
-        }
         model.apply(Incoming::Link(Link::Online));
         model.apply(Incoming::Frame(renamed.clone()));
         assert!(model.chat.find_local(&client).is_none(), "set aside");
@@ -384,7 +345,7 @@ fn a_message_whose_chat_is_set_aside_as_its_file_goes_up_goes_to_that_chat_or_no
         assert_eq!(message.error.as_deref(), error);
         assert_eq!(message.delivery == Some(Delivery::Failed), error.is_some());
         if error.is_some() {
-            assert_eq!(model.may_run_twice(&message), case == SentAgainElsewhere);
+            assert!(!model.may_run_twice(&message));
             model.send_again(&message);
             model.apply(status(&upload, 8, 8, true));
             assert_eq!(went(&mut model), ["t9"], "Send again goes to its chat");
@@ -431,30 +392,6 @@ fn a_message_a_second_restart_loses_as_its_file_goes_up_again_still_goes() {
     model.apply(lost(51, "701"));
     model.apply(status(&upload, 8, 8, true));
     assert_eq!(sends(&mut model), 1, "after the second");
-}
-
-/// Only the server a send or a stop went to knows its ID: another one would
-/// run it a second time.
-#[test]
-fn what_another_server_never_had_is_not_confirmed_and_not_sent_again() {
-    let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "hi", None, &[], &[]).unwrap();
-    model.stop("t1");
-    sent(&mut model);
-    model.apply(Incoming::Link(Link::Waiting(0.5)));
-    serve_directly(&mut model);
-    model.apply(Incoming::Link(Link::Online));
-    assert!(
-        sent(&mut model)
-            .iter()
-            .all(|f| f["type"] != "send" && f["action"] != "stop")
-    );
-    let message = model.chat.find_local(&client).unwrap();
-    assert_eq!(message.delivery, Some(Delivery::Failed));
-    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
-    assert!(model.may_run_twice(message));
-    let (said, failed) = model.toast.clone().unwrap();
-    assert!(failed, "{said}");
 }
 
 #[test]
@@ -755,9 +692,7 @@ fn mark_all_read_reads_every_chat_in_one_request() {
 
 #[test]
 fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
-    use super::super::session::Reach;
     use vendetta_app_wire::WorkerState::*;
-    use vendetta_kit::connect::Timers;
     let mut model = online(&fixture("sync.json")[..1]);
     let mut topic = model.topic("t1").unwrap().clone();
     topic.worker = Some(vendetta_app_wire::TopicWorker {
@@ -771,37 +706,21 @@ fn a_chat_of_another_worker_is_out_of_reach_as_the_kits_endpoints_say() {
         url: Some(format!("wss://{id}/v1")),
         state,
     };
-    let timers = Timers {
-        fallback_ms: 10,
-        retry_ms: 100,
-    };
     // On the coordinator: only a worker it does not hear.
-    let mut endpoints = Endpoints::new("wss://hub/v1", timers);
+    let mut endpoints = Endpoints::new("wss://hub/v1");
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Unreachable)]);
-    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
+    model.apply(Incoming::Endpoint(Box::new(endpoints.clone())));
     assert!(model.unreachable(&topic).is_some());
     assert_eq!(model.state_of(&topic), None);
-    // Direct to w2 while the coordinator is down: w2's own chat takes input.
-    endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
-    endpoints.failed(0);
-    endpoints.target(0);
-    endpoints.failed(1);
-    endpoints.target(20);
-    endpoints.failed(21);
-    let target = endpoints.target(22);
-    assert_eq!(target.worker.map(|w| w.id).as_deref(), Some("w2"));
-    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints))));
-    assert_eq!(model.direct().map(|w| w.id).as_deref(), Some("w2"));
-    assert!(model.unreachable(&topic).is_none());
     // Paired with w1, a worker: w2's chat takes input through it, until w1
     // has no link to the coordinator and lists none linked.
-    let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1", timers);
+    let mut endpoints = Endpoints::new("ws://127.0.0.1:1/v1");
     endpoints.serving(Some("w1"));
     endpoints.workers(vec![worker("w1", Linked), worker("w2", Linked)]);
-    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
+    model.apply(Incoming::Endpoint(Box::new(endpoints.clone())));
     assert!(model.unreachable(&topic).is_none());
     endpoints.workers(vec![worker("w1", Unreachable), worker("w2", Unreachable)]);
-    model.apply(Incoming::Endpoint(Box::new(Reach(endpoints.clone()))));
+    model.apply(Incoming::Endpoint(Box::new(endpoints.clone())));
     let note = model.unreachable(&topic).unwrap();
     assert_eq!(note, endpoints.unreachable_note("pi"));
     assert!(note.contains("isn't linked to the coordinator"), "{note}");

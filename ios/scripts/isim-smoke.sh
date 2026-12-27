@@ -7,7 +7,7 @@
 #   question  Claude's dialog (MUX_DIALOG) is a card; a double tap on Not now sends it once
 #   page      the Overview plugin page draws its lanes and agents' cards
 #   fleet     through a coordinator (MUX_FLEET) the list marks each chat's worker; the
-#             coordinator down, the banner says Direct to desk; back up, it goes
+#             coordinator down, the banner says it can't be reached; back up, it goes
 # What each screen shows, by state, is VendettaTests' (AppModelTests, PluginPageModelTests).
 # With SHOTS set, the screenshots are copied there.
 #
@@ -50,18 +50,18 @@ page() {
   until_has lane-tab-working; to "tapid lane-tab-working"
   until_has card-conv-t-store; look page; to "shot $out/page.png"
 }
-gone() { ! grep -q "text=.*Direct to desk" "$1"; }
+gone() { ! grep -q "text=.*Can't reach Coordinator" "$1"; }
 fleet() {
   until_says Master; until_has place-line; look fleet-up; to "shot $out/fleet-up.png"
   to "openurl vendetta://mock-fleet/down"
-  until_says "Direct to desk"; look fleet-direct; to "shot $out/fleet-direct.png"
+  until_says "Can't reach Coordinator"; look fleet-away; to "shot $out/fleet-away.png"
   to "openurl vendetta://mock-fleet/up"
   wait_for gone; until_has place-line; look fleet-back; to "shot $out/fleet-back.png"
 }
 drive chat chat
 drive question question MUX_DIALOG=1
 drive page page
-drive fleet fleet MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000
+drive fleet fleet MUX_FLEET=1
 cases_done
 
 check has list topic-master
@@ -79,9 +79,8 @@ check has page lane-tab-working
 check says fleet-up "vm · "
 check says fleet-up "desk · "
 check not has fleet-up connection-banner
-check has fleet-direct connection-banner
-check says fleet-direct "vm offline"
-check not says fleet-back "Direct to"
+check says fleet-away "vm · "
+check not says fleet-back "Can't reach"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 [ $failed = 0 ] && echo "isim smoke passed" || echo "isim smoke FAILED"

@@ -331,7 +331,7 @@ fn set_aside() -> Chat {
     let mut chat = Chat::new();
     chat.apply(&desk);
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
-    chat.went_to("c1", Some("desk"));
+    chat.went_to("c1");
     let mut coordinator = snapshot("coordinator", 0..0, false);
     coordinator["topics"][0]["id"] = json!("t2");
     chat.apply(&coordinator);
@@ -370,22 +370,32 @@ fn a_send_set_aside_with_its_chat_comes_back_as_it_ended() {
     assert_eq!(message.delivery, Some(Delivery::Queued));
 }
 
+/// As an earlier version of the iPhone app left it, which moved to a worker by itself.
+fn went_to_desk(chat: &mut Chat) {
+    let list = chat.state.messages.get_mut("t1").unwrap();
+    let message = list.iter_mut().find(|m| m.client_id.is_some()).unwrap();
+    message.went_to = vec!["desk".into()];
+}
+
 #[test]
-fn a_send_may_run_twice_only_where_nothing_confirmed_it_and_another_server_serves() {
+fn a_send_may_run_twice_only_where_another_server_had_it_and_nothing_confirmed_it() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("a", 100..101, false));
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
-    chat.went_to("c1", Some("desk"));
-    let twice = |chat: &Chat, server| chat.find_local("c1").unwrap().may_run_twice(server);
-    assert!(!twice(&chat, None), "still on its way");
+    let twice = |chat: &Chat| chat.find_local("c1").unwrap().may_run_twice();
+    chat.went_to("c1");
     chat.fail_unconfirmed_except(&[]);
-    assert!(!twice(&chat, Some("desk")), "desk knows its ID");
-    assert!(twice(&chat, Some("other")));
-    assert!(twice(&chat, None), "the paired server is another one");
+    assert!(!twice(&chat), "its server knows its ID");
+    chat.discard("c1");
+    chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
+    went_to_desk(&mut chat);
+    assert!(!twice(&chat), "still on its way");
+    chat.fail_unconfirmed_except(&[]);
+    assert!(twice(&chat));
     // Kept with the chat, as after a relaunch.
     let mut later = Chat::new();
     assert!(later.load_meta(&chat.save_meta()) && later.load_chat("t1", &chat.save_chat("t1")));
-    assert!(twice(&later, None) && !twice(&later, Some("desk")));
+    assert!(twice(&later));
     // Sent again while offline, it may still have run on desk.
     let again = |chat: &mut Chat| {
         chat.discard("c1");
@@ -394,38 +404,89 @@ fn a_send_may_run_twice_only_where_nothing_confirmed_it_and_another_server_serve
         chat.find_local("c1").unwrap().error.clone().unwrap()
     };
     assert_eq!(again(&mut chat), "Not confirmed");
-    assert!(twice(&chat, None) && !twice(&chat, Some("desk")));
-    // Sent again on the paired server, which refuses it: desk's may still have run.
+    assert!(twice(&chat));
+    // Sent again here, which refuses it: desk's may still have run.
     let refused = json!({"type": "send_failed", "client_id": "c1", "message": "Unknown topic"});
-    chat.went_to("c1", None);
-    assert!(twice(&chat, None) && twice(&chat, Some("desk")));
+    chat.went_to("c1");
     chat.apply(&refused);
-    assert!(twice(&chat, None) && !twice(&chat, Some("desk")));
+    assert!(twice(&chat));
     assert_eq!(again(&mut chat), "Not confirmed");
     // A server's refusal ran nothing; one sent again after it never went anywhere.
-    chat.apply(&refused);
-    assert!(!twice(&chat, None));
-    assert_eq!(again(&mut chat), "Offline. Not sent.");
-    assert!(!twice(&chat, None));
+    let mut here = Chat::new();
+    here.apply(&snapshot("a", 100..101, false));
+    here.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
+    here.went_to("c1");
+    here.apply(&refused);
+    assert_eq!(again(&mut here), "Offline. Not sent.");
+    assert!(!twice(&here));
 }
 
 /// A send waits for its link, reads as not confirmed as the app reconnects, and
-/// is only then written: its server is noted all the same.
+/// is only then written: that is noted all the same.
 #[test]
-fn a_send_written_after_it_reads_not_confirmed_keeps_where_it_went() {
+fn a_send_written_after_it_reads_not_confirmed_keeps_that_it_went() {
     let mut chat = Chat::new();
     chat.apply(&snapshot("a", 100..101, false));
     chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
     chat.fail_unconfirmed_except(&[]);
-    chat.went_to("c1", Some("desk"));
-    let sent = |chat: &Chat| chat.find_local("c1").unwrap().clone();
-    assert!(sent(&chat).may_run_twice(None) && !sent(&chat).may_run_twice(Some("desk")));
+    chat.went_to("c1");
     chat.fail_local("c1", "Offline. Not sent.");
-    assert_eq!(sent(&chat).error.as_deref(), Some("Not confirmed"));
-    // One a server answered went nowhere it could run twice.
-    chat.apply(&json!({"type": "sent", "client_id": "c1", "id": "7"}));
-    chat.went_to("c1", Some("desk"));
-    assert!(sent(&chat).went_to.is_empty());
+    let sent = chat.find_local("c1").unwrap();
+    assert_eq!(sent.error.as_deref(), Some("Not confirmed"));
+    assert!(!sent.may_run_twice());
+}
+
+/// The owner's messages whose chat the server doesn't list are named with it until it lists the chat
+/// or the owner drops them, over a restart of the app too.
+#[test]
+fn messages_whose_chat_the_server_does_not_list_are_never_out_of_sight() {
+    let waiting = |chat: &Chat| -> Vec<(String, String, String)> {
+        let named = chat.unplaced().into_iter();
+        named
+            .map(|u| (u.message.client_id.unwrap(), u.chat, u.message.text))
+            .collect()
+    };
+    let told = [("c1".to_owned(), "t".to_owned(), "Deploy it".to_owned())];
+    let mut chat = set_aside();
+    assert_eq!(waiting(&chat), [], "on its way: it goes again by itself");
+    chat.fail_unconfirmed_except(&[]);
+    assert_eq!(waiting(&chat), told);
+    assert!(chat.take_changes().unplaced);
+
+    // Kept over a restart, the message alone: the rest of its chat is the server's.
+    let mut later = Chat::new();
+    assert!(later.load_meta(&chat.save_meta()));
+    assert_eq!(waiting(&later), told);
+    assert_eq!(later.state.unclaimed["conversation-a"].len(), 1);
+    // Another snapshot without the chat leaves it.
+    let mut again = snapshot("coordinator2", 0..0, false);
+    again["topics"][0]["id"] = json!("t2");
+    later.apply(&again);
+    assert_eq!(waiting(&later), told);
+
+    let mut dropped = Chat::new();
+    assert!(dropped.load_meta(&later.save_meta()));
+    dropped.discard("c1");
+    assert_eq!(waiting(&dropped), []);
+    assert!(dropped.take_changes().unplaced);
+    // Put in another chat, it waits there as it did.
+    let mut placed = Chat::new();
+    assert!(placed.load_meta(&later.save_meta()));
+    placed.place("c1", "t2");
+    assert_eq!(waiting(&placed), []);
+    let message = placed.find_local("c1").unwrap();
+    assert_eq!(message.topic.as_deref(), Some("t2"));
+    assert_eq!(message.error.as_deref(), Some("Not confirmed"));
+    let message = claimed(later);
+    assert_eq!(message.delivery, Some(Delivery::Failed));
+
+    // A chat no key names can't be claimed, but its message shows.
+    let mut chat = Chat::new();
+    chat.apply(&snapshot("desk", 100..101, false));
+    chat.add_outgoing("c1", &json!({"topic": "t1", "ts": 9, "text": "Deploy it"}));
+    chat.fail_unconfirmed_except(&[]);
+    chat.apply(&again);
+    assert_eq!(waiting(&chat), told);
 }
 
 #[test]

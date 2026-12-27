@@ -110,8 +110,6 @@ struct Request {
     /// unanswered (docs/app-protocol.md, Requests): its frame, and whether
     /// it went again.
     again: Option<(Value, bool)>,
-    /// The worker that served directly when it went; none for the paired server.
-    server: Option<String>,
 }
 
 /// A `tool_detail` request in flight: a read, so one refused as busy goes
@@ -136,15 +134,12 @@ pub(super) struct Attempt {
 struct Unanswered {
     frame: Value,
     again: bool,
-    /// The worker that served directly then; none for the paired server.
-    server: Option<String>,
 }
 
 pub(crate) struct Model {
     pub chat: Chat,
     pub link: Link,
-    /// The link's endpoints, as the kit holds them: which serves now, the
-    /// paired worker, and what is out of reach.
+    /// What the server says of its workers, as the kit holds it: what is out of reach.
     pub endpoints: Option<Endpoints>,
     /// The fleet's workers with their OS and icon, as the last frame named them.
     pub workers: Vec<vendetta_app_wire::WorkerAddress>,
@@ -326,11 +321,6 @@ impl Model {
             .or_else(|| self.unreachable(topic))
     }
 
-    /// The worker serving directly while the coordinator is silent.
-    pub(crate) fn direct(&self) -> Option<Worker> {
-        self.endpoints.as_ref().and_then(Endpoints::direct)
-    }
-
     /// Where a chat's agent runs, or its start will (`start_place`).
     pub(crate) fn place(&self, topic: &Topic) -> KitStartPlace {
         let to = topic.start.as_ref().map(|s| start_place(s, &self.workers));
@@ -377,7 +367,7 @@ impl Model {
             Incoming::Link(link) => self.link_changed(link),
             Incoming::Frame(frame) => self.frame(&frame),
             Incoming::Endpoint(reach) => {
-                self.endpoints = Some(reach.0);
+                self.endpoints = Some(*reach);
                 Changed {
                     list: true,
                     open: true,
@@ -492,26 +482,15 @@ impl Model {
     }
 
     /// Sends, stops, and interrupts the last connection wrote and heard
-    /// nothing of go again once, under the same IDs. Another server never had
-    /// them, and would run what the last one ran already, as this one would a
-    /// message after a day or a new pairing: there they are not confirmed.
+    /// nothing of go again once, under the same IDs. A message after a day or a
+    /// new pairing the server may run a second time: it is not confirmed.
     /// Whether one was a message.
     fn send_unanswered(&mut self) -> bool {
-        let server = self.server();
         let mut unanswered = std::mem::take(&mut self.unanswered);
-        unanswered.retain(|id, held| held.server == server && self.known_again(id));
+        unanswered.retain(|id, _| self.known_again(id));
         self.unanswered = unanswered;
         let keep = self.held();
         let failed = !self.chat.fail_unconfirmed_except(&keep).is_empty();
-        let elsewhere: Vec<String> = self
-            .requests
-            .iter()
-            .filter(|(_, request)| request.again.is_some() && request.server != server)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in elsewhere {
-            self.settle(&id, Err((vendetta_kit::requests::DROPPED.into(), true)));
-        }
         let ids: Vec<String> = self.unanswered.keys().cloned().collect();
         for client_id in ids {
             let sending = self
@@ -538,11 +517,6 @@ impl Model {
             }
         }
         failed
-    }
-
-    /// The worker serving directly, by its ID; none for the paired server.
-    fn server(&self) -> Option<String> {
-        self.direct().map(|worker| worker.id)
     }
 
     /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
@@ -1013,7 +987,6 @@ impl Model {
             Request {
                 kind,
                 again: again.then_some((frame, false)),
-                server: self.server(),
             },
         );
     }
@@ -1317,7 +1290,6 @@ impl Model {
             Request {
                 kind: Pending::People(topic.to_owned()),
                 again: None,
-                server: None,
             },
         );
     }
@@ -1362,7 +1334,6 @@ impl Model {
             Request {
                 kind: Pending::Commands(topic.to_owned()),
                 again: None,
-                server: None,
             },
         );
     }
