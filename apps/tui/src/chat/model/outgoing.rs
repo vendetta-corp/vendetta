@@ -3,7 +3,7 @@
 //! inline in the `send`, videos and large files uploaded first in pieces,
 //! each piece from what the server says it holds, the `send` once all are
 //! complete. And blobs fetched to open in the system viewer or to preview.
-use super::{Changed, Model, Unanswered};
+use super::{Attempt, Changed, Model, Unanswered};
 use crate::chat::attach::{self, Attachment, Kind};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -15,6 +15,8 @@ use vendetta_kit::models::{self, Blob};
 pub(super) struct Sending {
     frame: Value,
     uploads: Vec<Upload>,
+    /// A server knew it for the one it may have as its uploads began.
+    known: bool,
 }
 
 struct Upload {
@@ -242,6 +244,7 @@ impl Model {
             self.chat.discard(&id);
             self.settled(&id);
             self.forget_resend(&id);
+            self.attempts.remove(&id);
         }
     }
 
@@ -385,8 +388,13 @@ impl Model {
             for upload in &uploads {
                 self.outbox.push(upload.start());
             }
-            self.sending
-                .insert(client_id.clone(), Sending { frame, uploads });
+            let known = self.known_again(&client_id);
+            let sending = Sending {
+                frame,
+                uploads,
+                known,
+            };
+            self.sending.insert(client_id.clone(), sending);
         }
         Some(client_id)
     }
@@ -394,6 +402,13 @@ impl Model {
     /// Writes a send to the server now, the one that knows its ID.
     fn write_send(&mut self, client_id: String, frame: Value) {
         let server = self.server();
+        // Kept as it first was, whatever comes after.
+        self.attempts
+            .entry(client_id.clone())
+            .or_insert_with(|| Attempt {
+                device: self.device.clone(),
+                at_ms: super::now_ms(),
+            });
         self.outbox.push(frame.clone());
         self.chat.went_to(&client_id, server.as_deref());
         self.unanswered.insert(
@@ -412,10 +427,13 @@ impl Model {
         self.toast = Some((why.to_owned(), true));
     }
 
-    /// Whether Send again may run `message` twice: another server serves than
-    /// the one it went to, which never confirmed it.
+    /// Whether Send again may run `message` twice: it was never confirmed, and
+    /// another server serves than the one it went to, or none would know it
+    /// for the same one ([`Self::known_again`]).
     pub(crate) fn may_run_twice(&self, message: &models::Message) -> bool {
-        message.may_run_twice(self.server().as_deref())
+        let id = message.client_id.as_deref();
+        id.is_some_and(|id| !self.known_again(id))
+            || message.may_run_twice(self.server().as_deref())
     }
 
     /// The sends still going: those written and unanswered, and those uploading.
@@ -465,6 +483,10 @@ impl Model {
             upload.complete = true;
             if sending.uploads.iter().all(|u| u.complete) {
                 let sending = self.sending.remove(&client_id).expect("found");
+                if sending.known && !self.known_again(&client_id) {
+                    // It may have run before: the owner's to send again.
+                    return self.fail_sending(&client_id, vendetta_kit::chat::UNCONFIRMED);
+                }
                 self.write_send(client_id, sending.frame);
             }
             return Changed::default();
