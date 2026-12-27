@@ -1,0 +1,526 @@
+//! `log`: chats read from the message log (docs/app-protocol.md, "The message log"), beside the
+//! chats the router shows. A computer's app reads that computer's log; the coordinator's the
+//! copies of every computer's. The apps list and show them to read, and draw their own
+//! chats the old way still: [`compare`] says where the two part, by counts and ids, never by words.
+
+use super::{CALL_TIMEOUT, Lane, Shared, run_time, spawn_reply, spawn_request};
+use crate::app::log_anchor;
+use crate::app_wire as wire;
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard, atomic::Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use vendetta_protocol::{Event, Topic, rpc::chat_log as rpc};
+use vendetta_protocol_rt::{Client, deadline};
+
+/// The control connections' name: the coordinator reads the copies for it, and passes on nothing.
+const NAME: &str = "message-log";
+/// How often one chat is compared, at most.
+const COMPARE: Duration = Duration::from_secs(60);
+/// The newest replies compared, and how old one is that both have had time for.
+const COMPARED: u32 = 200;
+const SETTLED: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub(super) struct Log {
+    /// One request at a time uses it.
+    client: Mutex<Option<Arc<Client>>>,
+    followers: Mutex<Followers>,
+    compared: Mutex<HashMap<String, (Instant, Parted)>>,
+    /// Chats' conversations, by computer and the log's own ID: a row names its chat alone.
+    conversations: Mutex<HashMap<(String, String), Option<String>>>,
+}
+
+/// Connections that asked for the log, each with the computers it was told have something new and
+/// has not asked about since. An empty name is any of them.
+#[derive(Default)]
+struct Followers {
+    told: HashMap<u64, HashSet<String>>,
+    /// A thread listens for them.
+    listening: bool,
+}
+
+/// How many replies are in one of the two alone.
+type Parted = (usize, usize);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// One `log` request.
+pub(super) fn request(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    request: String,
+    frame: wire::LogRequest,
+) -> Result<()> {
+    let action = frame.action.unwrap_or_default();
+    let known = ["computers", "chats", "page", "changes", "file", "delete"];
+    anyhow::ensure!(known.contains(&action.as_str()), "Unknown log action");
+    let args = frame.args;
+    follow(shared, connection, &action, &args)?;
+    let asked = action.clone();
+    spawn_request(
+        shared,
+        connection,
+        (action == "delete").then(|| Lane::of(device)),
+        "log",
+        request,
+        action,
+        move |shared| answer(shared, &asked, args),
+    )
+}
+
+fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
+    let worker = args.worker.clone().unwrap_or_default();
+    let chat = || args.chat.clone().context("Missing chat");
+    let value = match action {
+        "computers" => serde_json::to_value(computers(shared)?),
+        "chats" => {
+            let asked = rpc::ChatLogChats {
+                worker: worker.clone(),
+                after: args.after,
+                limit: args.limit.map(|limit| limit as usize),
+            };
+            let listed: rpc::LogChats = call(shared, &asked)?;
+            serde_json::to_value(wire::LogChats {
+                chats: chats(shared, &worker, listed.chats),
+                more: listed.more,
+            })
+        }
+        "page" => {
+            let asked = rpc::ChatLogPage {
+                worker: worker.clone(),
+                chat: chat()?,
+                before: args.before.map(u64::cast_signed),
+                limit: args.limit.map(|limit| limit as usize),
+            };
+            let page: rpc::LogPage = call(shared, &asked)?;
+            serde_json::to_value(wire::LogPage {
+                rows: rows(shared, &worker, page.rows),
+                more: page.more,
+                at: place(page.at),
+            })
+        }
+        "changes" => {
+            let asked = rpc::ChatLogChanges {
+                worker: worker.clone(),
+                after: given(args.at.context("Missing place")?),
+                open: args.open,
+            };
+            let changes: rpc::LogChanges = call(shared, &asked)?;
+            serde_json::to_value(wire::LogChanges {
+                behind: changes.behind,
+                anew: changes.anew,
+                rows: rows(shared, &worker, changes.rows),
+                chats: chats(shared, &worker, changes.chats),
+                gone: changes.gone,
+                at: changes.at.map(place),
+                more: changes.more,
+            })
+        }
+        "file" => {
+            let asked = rpc::ChatLogFile {
+                worker,
+                hash: args.hash.context("Missing file")?,
+                offset: args.offset.unwrap_or_default(),
+            };
+            let part: rpc::LogFilePart = call(shared, &asked)?;
+            serde_json::to_value(wire::LogFilePart { data: part.data })
+        }
+        "delete" => return delete(shared, &worker, &chat()?),
+        _ => bail!("Unknown log action"),
+    };
+    Ok(value?)
+}
+
+/// Deletes the chat everywhere, as Delete does, whether or not an agent of it is listed.
+fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
+    let kept = kept(shared, worker, |kept| kept.id == chat)?.context("That chat is not kept")?;
+    let conversation = kept.conversation.context("That chat has no conversation")?;
+    let agent = match shared.coordinator {
+        true => vendetta_protocol::worker_key(worker, &conversation).context("Unknown computer")?,
+        false => conversation,
+    };
+    // It may take a while, and other reads go on.
+    let deleted: Value =
+        connect(shared)?.call_timeout("delete_agent", json!({"agent": agent}), run_time())?;
+    if deleted["rejected"] == true {
+        let reason = deleted["reason"].as_str().unwrap_or("It was refused");
+        bail!("{reason}. Nothing was deleted.");
+    }
+    Ok(json!({"deleted": deleted["deleted"], "message": deleted["continues"]}))
+}
+
+/// The first kept chat of `worker` that `which` takes.
+fn kept(
+    shared: &Shared,
+    worker: &str,
+    which: impl Fn(&rpc::LogChat) -> bool,
+) -> Result<Option<rpc::LogChat>> {
+    let mut after = None;
+    loop {
+        let asked = rpc::ChatLogChats {
+            worker: worker.into(),
+            after,
+            limit: None,
+        };
+        let listed: rpc::LogChats = call(shared, &asked)?;
+        after = listed
+            .chats
+            .last()
+            .map(|last| (last.at_ms, last.id.clone()));
+        if let Some(found) = listed.chats.into_iter().find(&which) {
+            return Ok(Some(found));
+        }
+        if !listed.more {
+            return Ok(None);
+        }
+    }
+}
+
+fn computers(shared: &Shared) -> Result<wire::LogComputers> {
+    let listed: rpc::ChatLogs = call(shared, &rpc::ChatLog {})?;
+    let state = shared.hub.lock();
+    let computers = listed
+        .computers
+        .into_iter()
+        .map(|computer| wire::LogComputer {
+            name: state.worker_name(&computer.worker).map(str::to_owned),
+            worker: computer.worker,
+            at: computer.at.map(place),
+            as_of: computer.as_of_ms,
+            failed: computer.failed,
+            earlier: computer.earlier,
+        });
+    Ok(wire::LogComputers {
+        computers: computers.collect(),
+    })
+}
+
+fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::LogChat> {
+    let mut known = lock(&shared.log.conversations);
+    for chat in &chats {
+        let named = (worker.to_owned(), chat.id.clone());
+        known.insert(named, chat.conversation.clone());
+    }
+    drop(known);
+    let state = shared.hub.lock();
+    let chats = chats.into_iter().map(|chat| wire::LogChat {
+        topic: (chat.conversation.as_ref()).and_then(|key| state.log_topic(worker, key)),
+        id: chat.id,
+        harness: chat.harness,
+        project: chat.project,
+        title: (chat.title).map(|title| wire::clean_title(&title, None)),
+        created: chat.created_ms,
+        n: chat.n.cast_unsigned(),
+        ts: chat.at_ms,
+        read_n: chat.read_n.cast_unsigned(),
+    });
+    chats.collect()
+}
+
+/// The conversation of the chat a row names. One no list has said yet is looked up once.
+fn conversation(shared: &Shared, worker: &str, chat: &str) -> Option<String> {
+    let named = (worker.to_owned(), chat.to_owned());
+    if let Some(known) = lock(&shared.log.conversations).get(&named) {
+        return known.clone();
+    }
+    let found = kept(shared, worker, |kept| kept.id == chat).ok()?;
+    let conversation = found.and_then(|found| found.conversation);
+    lock(&shared.log.conversations).insert(named, conversation.clone());
+    conversation
+}
+
+fn rows(shared: &Shared, worker: &str, rows: Vec<rpc::LogRow>) -> Vec<wire::LogRow> {
+    let mut topics: HashMap<String, Option<String>> = HashMap::new();
+    for row in &rows {
+        if !topics.contains_key(&row.chat) {
+            let topic = conversation(shared, worker, &row.chat)
+                .and_then(|key| shared.hub.lock().log_topic(worker, &key));
+            topics.insert(row.chat.clone(), topic);
+        }
+    }
+    let drawn = rows.into_iter().map(|row| {
+        // Let go between rows: a page of long ones takes a while to draw.
+        let message = (shared.hub).log_message(&shared.hub.lock(), &topics[&row.chat], &row);
+        let data = |name: &str| row.data.as_ref().map(|data| data[name].clone());
+        let text = |name: &str| data(name).and_then(|text| text.as_str().map(str::to_owned));
+        let name = match row.kind.as_str() {
+            "tool" | "question" | "approval" => Some(row.text.clone()),
+            // The call's own row names the tool.
+            "decision" => row.about.is_none().then(|| row.text.clone()),
+            "notice" => text("what"),
+            _ => None,
+        };
+        wire::LogRow {
+            source: row.source,
+            decision: (data("allowed").and_then(|allowed| allowed.as_bool()))
+                .filter(|_| row.kind == "decision")
+                .map(|allowed| wire::LogDecision {
+                    call: text("call"),
+                    allowed,
+                    by: text("by").unwrap_or_default(),
+                }),
+            line: text("line"),
+            message,
+            name,
+            failed: data("failed").and_then(|failed| failed.as_bool()),
+            chat: row.chat,
+            key: row.key.cast_unsigned(),
+            n: row.n.map(i64::cast_unsigned),
+            rev: row.rev.cast_unsigned(),
+            kind: row.kind,
+            state: row.state,
+            why: row.why,
+            about: row.about.map(i64::cast_unsigned),
+            request: row.request,
+            ts: row.at_ms,
+            erased: row.erased,
+            files: (row.files.into_iter())
+                .map(|file| wire::LogFile {
+                    hash: file.hash,
+                    size: file.size.cast_unsigned(),
+                    mime: file.media_type,
+                })
+                .collect(),
+        }
+    });
+    drawn.collect()
+}
+
+fn place(place: rpc::LogPlace) -> wire::LogPlace {
+    let before = place
+        .before
+        .into_iter()
+        .map(|(epoch, until)| wire::LogEpoch {
+            epoch,
+            until: until.cast_unsigned(),
+        });
+    wire::LogPlace {
+        epoch: place.epoch,
+        rev: place.rev.cast_unsigned(),
+        seen: place.seen.cast_unsigned(),
+        before: before.collect(),
+    }
+}
+
+fn given(place: wire::LogPlace) -> rpc::LogPlace {
+    let before = place.before.into_iter();
+    rpc::LogPlace {
+        epoch: place.epoch,
+        rev: place.rev.cast_signed(),
+        seen: place.seen.cast_signed(),
+        before: before
+            .map(|before| (before.epoch, before.until.cast_signed()))
+            .collect(),
+    }
+}
+
+fn connect(shared: &Shared) -> Result<Client> {
+    deadline::by(Instant::now() + CALL_TIMEOUT, || {
+        Client::connect(&shared.control, NAME)
+    })
+}
+
+/// Asks on the log's own connection, made anew once it closed.
+fn call<R: vendetta_protocol::rpc::Request>(shared: &Shared, asked: &R) -> Result<R::Reply> {
+    let client = {
+        let mut held = lock(&shared.log.client);
+        match &*held {
+            Some(client) if !client.closed() && !client.behind() => client.clone(),
+            _ => held.insert(Arc::new(connect(shared)?)).clone(),
+        }
+    };
+    client.request_timeout(asked, CALL_TIMEOUT)
+}
+
+/// `connection` asked for the log: it is told of what is new from now on, once for each time it
+/// asks. Who lists the computers hears where each stands.
+fn follow(shared: &Arc<Shared>, connection: u64, action: &str, args: &wire::LogArgs) -> Result<()> {
+    let mut followers = lock(&shared.log.followers);
+    let told = followers.told.entry(connection).or_default();
+    if action == "computers" {
+        told.clear();
+    }
+    told.remove("");
+    told.remove(args.worker.as_deref().unwrap_or_default());
+    if !followers.listening {
+        let of = shared.clone();
+        thread::Builder::new()
+            .name("app-log".into())
+            .spawn(move || listen(&of))?;
+        followers.listening = true;
+    }
+    Ok(())
+}
+
+pub(super) fn forget(shared: &Shared, connection: u64) {
+    lock(&shared.log.followers).told.remove(&connection);
+}
+
+/// Passes on which computers have something new, while a connection asks for it.
+fn listen(shared: &Shared) {
+    let mut events = None;
+    loop {
+        {
+            let mut followers = lock(&shared.log.followers);
+            if followers.told.is_empty() || shared.stop.load(Ordering::Acquire) {
+                followers.listening = false;
+                return;
+            }
+        }
+        let client = match &events {
+            Some(client) => client,
+            None => {
+                let subscribed = connect(shared).and_then(|client| {
+                    client.subscribe(&[Topic::ChatLog])?;
+                    Ok(client)
+                });
+                let Ok(client) = subscribed else {
+                    thread::sleep(Duration::from_secs(5));
+                    continue;
+                };
+                // What was new meanwhile went untold.
+                tell(shared, "");
+                events.insert(client)
+            }
+        };
+        match client.next_event(Duration::from_secs(1)) {
+            Ok(Some(Event::ChatLog { worker })) => tell(shared, &worker),
+            Ok(Some(_)) => tell(shared, ""),
+            Ok(None) => {}
+            Err(_) => events = None,
+        }
+    }
+}
+
+fn tell(shared: &Shared, worker: &str) {
+    let mut followers = lock(&shared.log.followers);
+    let mut state = shared.hub.lock();
+    for (connection, told) in &mut followers.told {
+        if told.insert(worker.to_owned()) {
+            let worker = (!worker.is_empty()).then_some(worker);
+            state.reply(*connection, wire::tagged("log", &json!({"worker": worker})));
+        }
+    }
+    drop(state);
+    shared.hub.changed.notify_all();
+}
+
+/// Compares the chats a device has just read with the log, off its thread.
+pub(super) fn compare(shared: &Arc<Shared>, connection: u64, topics: impl Iterator<Item = String>) {
+    for topic in topics.take(1) {
+        {
+            let mut compared = lock(&shared.log.compared);
+            let last = compared.entry(topic.clone());
+            let last = last.or_insert_with(|| (Instant::now(), (0, 0)));
+            if last.0 > Instant::now() {
+                continue;
+            }
+            last.0 = Instant::now() + COMPARE;
+        }
+        // A read waits for no comparison: with too much to do there is none.
+        let _ = spawn_reply(shared, connection, move |shared| {
+            // No log here, or not of this chat: nothing to compare.
+            if let Ok(Some(parted)) = parted(shared, &topic) {
+                let mut compared = lock(&shared.log.compared);
+                if let Some((_, last)) = compared.get_mut(&topic)
+                    && std::mem::replace(last, parted) != parted
+                {
+                    let (shown, logged) = parted;
+                    eprintln!(
+                        "Message log: chat {topic} shows {shown} replies the log lacks, and \
+                         lacks {logged} the log has"
+                    );
+                }
+            }
+            Value::Null
+        });
+    }
+}
+
+fn parted(shared: &Shared, topic: &str) -> Result<Option<Parted>> {
+    let (conversation, own) = {
+        let state = shared.hub.lock();
+        (state.bound_conversation(topic), state.log_worker())
+    };
+    let Some(conversation) = conversation else {
+        return Ok(None);
+    };
+    let (worker, conversation) = match vendetta_protocol::worker_identity(&conversation) {
+        Some((worker, conversation)) => (worker.to_owned(), conversation.to_owned()),
+        None => (own, conversation),
+    };
+    let same = |kept: &rpc::LogChat| kept.conversation.as_ref() == Some(&conversation);
+    let Some(chat) = kept(shared, &worker, same)? else {
+        return Ok(None);
+    };
+    let page: rpc::LogPage = call(
+        shared,
+        &rpc::ChatLogPage {
+            worker,
+            chat: chat.id,
+            before: None,
+            limit: Some(COMPARED as usize),
+        },
+    )?;
+    let shown = shared.hub.lock().shown_replies(topic);
+    let logged = page.rows.iter();
+    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
+    let from = page.rows.first().map(|row| row.at_ms).filter(|_| page.more);
+    let until = crate::app_devices::now_ms() - SETTLED.as_millis() as i64;
+    Ok(Some(count(shown, logged.collect(), from, until)))
+}
+
+/// How many replies are shown alone, and logged alone, of the time both reach back to. A reply's
+/// time differs a little between the two.
+fn count(
+    shown: Vec<(i64, String)>,
+    logged: Vec<(i64, String)>,
+    from: Option<i64>,
+    until: i64,
+) -> Parted {
+    let oldest = shown.iter().map(|(at, _)| *at).min().unwrap_or(until);
+    let from = from.unwrap_or(i64::MIN).max(oldest);
+    let ids = |of: &[(i64, String)]| -> BTreeSet<String> {
+        of.iter().map(|(_, anchor)| anchor.clone()).collect()
+    };
+    let (in_chat, in_log) = (ids(&shown), ids(&logged));
+    let alone = |of: Vec<(i64, String)>, others: &BTreeSet<String>| {
+        let within = |at: i64| at > from && at < until;
+        of.iter()
+            .filter(|(at, anchor)| within(*at) && !others.contains(anchor))
+            .count()
+    };
+    (alone(shown, &in_log), alone(logged, &in_chat))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_in_one_of_the_two_alone_are_counted_where_both_reach() {
+        let of = |replies: &[(i64, &str)]| -> Vec<_> {
+            let replies = replies.iter();
+            replies
+                .map(|(at, anchor)| (*at, (*anchor).into()))
+                .collect()
+        };
+        let logged = of(&[(1, "old"), (10, "a"), (20, "b"), (30, "c"), (99, "new")]);
+        // Before what the chat shows, and too new to be sure of.
+        let same = of(&[(10, "a"), (21, "b"), (30, "c")]);
+        assert_eq!(count(same, logged.clone(), None, 50), (0, 0));
+        let other = of(&[(10, "a"), (25, "x"), (30, "c")]);
+        assert_eq!(count(other, logged.clone(), None, 50), (1, 1));
+        // Older than the log's page reaches.
+        let long = of(&[(2, "older"), (10, "a"), (20, "b"), (30, "c")]);
+        assert_eq!(count(long, logged[1..].to_vec(), Some(10), 50), (0, 0));
+    }
+}

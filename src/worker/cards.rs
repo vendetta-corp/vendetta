@@ -2,8 +2,11 @@
 //! agents beside this one's, a decision sent to the worker whose agent asks,
 //! and those two calls answered for another of the owner's workers. Each worker
 //! keeps its own requests, rules, and audit; what another one writes is cleaned
-//! here before anyone reads it.
+//! here before anyone reads it. Of what no agent asked, one card passes: what
+//! waits in that worker's own settings, in this worker's words ([`raised`]);
+//! several that show the very same are one card, decided by each for itself.
 use super::fleet::{UNLINKED, listed};
+use super::one_call::send_once;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -11,10 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::link;
-use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, WORKER_UNCERTAIN};
+use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, FleetCall, WORKER_UNCERTAIN};
 use vendetta_protocol::secrets::{
-    Actor, DecideArgs, ErrorCode, MAX_VALUE, Passed, PassedPlugin, RequestsAnswer, SECRET_DECIDE,
-    SECRET_REQUESTS, SealedAnswer, SecretRequest, SilentWorker, valid_request_id,
+    Access, Actor, AlsoOn, ConfirmSubject, ConfirmTarget, DecideAnswer, DecideArgs, ErrorCode,
+    MAX_VALUE, Missed, Passed, PassedPlugin, RequestsAnswer, SECRET_DECIDE, SECRET_REQUESTS, Scope,
+    SealedAnswer, SecretRequest, SilentWorker, UNTIL_DECIDED_MS, changes_hash, raised_request_id,
+    valid_request_id,
 };
 use vendetta_protocol::{prompt_worker, worker_identity};
 use vendetta_protocol_rt::{deadline, uncertain};
@@ -39,8 +44,50 @@ fn others() -> Vec<(String, String)> {
     let workers = super::coordinator::workers().workers.into_iter();
     workers
         .filter(|worker| me.as_ref() != Some(&worker.id))
-        .map(|worker| (worker.id, plain(&worker.name)))
+        .map(|worker| {
+            let name = plain(&worker.name);
+            // On a card every worker has a name.
+            let name = if name.trim().is_empty() {
+                worker.id.clone()
+            } else {
+                name
+            };
+            (worker.id, name)
+        })
         .collect()
+}
+
+/// Names this worker on the card it raised itself, as the coordinator lists it.
+fn named(own: &mut RequestsAnswer) {
+    let raised = own.requests.iter_mut();
+    let mut names = raised.filter_map(|request| match &mut request.requester {
+        Actor::Worker { name, .. } => Some(name),
+        _ => None,
+    });
+    let Some(name) = names.next() else {
+        return;
+    };
+    *name = super::coordinator::own_name();
+}
+
+/// One card for workers whose own cards show the very same: the first stands
+/// for the rest, which it names with their requests.
+fn together(requests: Vec<SecretRequest>) -> Vec<SecretRequest> {
+    let mut cards: Vec<SecretRequest> = Vec::new();
+    for request in requests {
+        let same = cards.iter_mut().find_map(|card| match &mut card.requester {
+            Actor::Worker { also, .. } if card.confirm == request.confirm => Some(also),
+            _ => None,
+        });
+        match (same, &request.requester) {
+            (Some(also), Actor::Worker { name, .. }) => also.push(AlsoOn {
+                name: name.clone().unwrap_or_default(),
+                request: request.id,
+            }),
+            _ => cards.push(request),
+        }
+    }
+    cards
 }
 
 /// Whether `request` is another worker's.
@@ -59,6 +106,7 @@ pub fn requests(
     only: Option<&str>,
     over_ssh: impl FnOnce() -> bool,
 ) -> RequestsAnswer {
+    named(&mut own);
     if only.is_some_and(|id| !elsewhere(id)) {
         return own;
     }
@@ -106,42 +154,91 @@ pub fn requests(
         });
     }
     for (id, name, result) in answered {
-        own.requests.extend(theirs(&id, &plain(&name), result));
+        let named = plain(&name);
+        let named = if named.trim().is_empty() { &id } else { &named };
+        own.requests.extend(theirs(&id, named, result));
     }
     if let Some(only) = only {
         own.requests.retain(|request| request.id == only);
         let worker = prompt_worker(only).map(|(worker, _)| worker);
         own.unanswered.retain(|silent| Some(&*silent.id) == worker);
     }
+    own.requests = together(own.requests);
     own.requests.sort_by_key(|request| request.at_ms);
     own
 }
 
-/// The requests worker `id`, named `name`, answered: its own agents' alone, by
-/// ids of the form every worker gives them, and as many as one holds open. Read
-/// one by one, so one this worker cannot read hides none of the others.
+/// The requests worker `id`, named `name`, answered: its own agents', by ids of
+/// the form every worker gives them, and as many as one holds open; and one it
+/// [`raised`] itself. Read one by one, so one this worker cannot read hides none
+/// of the others.
 fn theirs(id: &str, name: &str, mut result: Value) -> impl Iterator<Item = SecretRequest> {
     let requests = (result.get_mut("requests"))
         .and_then(Value::as_array_mut)
         .map(std::mem::take)
         .unwrap_or_default();
-    requests
-        .into_iter()
-        .filter_map(move |mut request| {
-            clean(&mut request);
-            let mut request: SecretRequest = serde_json::from_value(request).ok()?;
-            let (worker, own) = prompt_worker(&request.id)?;
-            let Actor::Agent(agent) = &mut request.requester else {
-                return None;
-            };
-            let (runs, _) = worker_identity(&agent.conversation_key)?;
-            if worker != id || runs != id || !valid_request_id(own) {
-                return None;
-            }
-            agent.worker = Some(name.to_owned());
-            Some(request)
-        })
-        .take(vendetta_secrets::OPEN_TOTAL)
+    let (mut of_agents, mut of_itself) = (0, 0);
+    requests.into_iter().filter_map(move |mut request| {
+        clean(&mut request);
+        let mut request: SecretRequest = serde_json::from_value(request).ok()?;
+        let (worker, own) = prompt_worker(&request.id)?;
+        if matches!(request.requester, Actor::Worker { .. }) {
+            let raised = raised(&request, own, name).filter(|_| worker == id);
+            of_itself += usize::from(raised.is_some());
+            return raised.filter(|_| of_itself == 1);
+        }
+        let Actor::Agent(agent) = &mut request.requester else {
+            return None;
+        };
+        let (runs, _) = worker_identity(&agent.conversation_key)?;
+        if worker != id || runs != id || !valid_request_id(own) {
+            return None;
+        }
+        agent.worker = Some(name.to_owned());
+        of_agents += 1;
+        (of_agents <= vendetta_secrets::OPEN_TOTAL).then_some(request)
+    })
+}
+
+/// The card worker `name` raised itself, as `own` there: what waits in its
+/// settings for the owner. Made anew here, so its name, title, choice and time
+/// are this worker's words, and nothing that differs from it in any field
+/// passes. Of the other worker's are only its rows, each of a form this worker
+/// writes too, and its id must name them: a yes there counts for no others.
+fn raised(request: &SecretRequest, own: &str, name: &str) -> Option<SecretRequest> {
+    let changes = request.confirm.as_ref()?.changes.clone();
+    let hash = changes_hash(&changes);
+    if own != raised_request_id(&hash) || !crate::control::delegated::worded(&changes) {
+        return None;
+    }
+    let subject = ConfirmSubject::OwnerAgents;
+    let by = |name: Option<&str>| SecretRequest {
+        id: request.id.clone(),
+        access: Access::Confirm,
+        at_ms: request.at_ms,
+        expires_ms: UNTIL_DECIDED_MS,
+        requester: Actor::Worker {
+            name: name.map(str::to_owned),
+            also: Vec::new(),
+        },
+        items: Vec::new(),
+        save: None,
+        ask: None,
+        confirm: Some(ConfirmTarget {
+            subject,
+            title: subject.title().to_owned(),
+            hash: hash.clone(),
+            changes: changes.clone(),
+        }),
+        reason: None,
+        command: None,
+        scopes: vec![Scope::Once],
+    };
+    let named_there = match &request.requester {
+        Actor::Worker { name, .. } => name.as_deref(),
+        _ => None,
+    };
+    (*request == by(named_there)).then(|| by(Some(name)))
 }
 
 /// `text` as another worker wrote it, on one line, without what a terminal obeys
@@ -176,6 +273,69 @@ pub fn decide(args: DecideArgs, who: &Who, over_ssh: impl FnOnce() -> bool) -> R
     })
 }
 
+/// `secret_decide` on a card that stands for several workers' requests: each is
+/// decided by its own worker, by its own rules and of what waits there then, this
+/// one's by `own`, and none waits for another. Failed only when all are; else the
+/// ones that failed are `missed`, and as open as they were.
+pub fn decide_each(
+    args: DecideArgs,
+    who: &Who,
+    over_ssh: impl FnOnce() -> bool,
+    own: impl Fn(DecideArgs) -> Result<Value> + Sync,
+) -> Result<Value> {
+    let mut ids = vec![args.request.clone()];
+    for id in &args.also {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ensure!(
+        args.value.is_none() && args.vault.is_none(),
+        "Only a confirmation is decided for several workers"
+    );
+    let over_ssh = over_ssh();
+    let one = |id: &String| {
+        let args = DecideArgs {
+            request: id.clone(),
+            also: Vec::new(),
+            ..args.clone()
+        };
+        if elsewhere(id) {
+            decide(args, who, || over_ssh)
+        } else {
+            own(args)
+        }
+    };
+    let answers: Vec<Result<Value>> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (ids.iter())
+            .map(|id| vendetta_instance::scoped(scope, || one(id)))
+            .collect();
+        calls
+            .into_iter()
+            .map(|call| {
+                call.join()
+                    .unwrap_or_else(|_| Err(anyhow!("The decision was not made")))
+            })
+            .collect()
+    });
+    if answers.iter().all(Result::is_err) {
+        return answers.into_iter().next().context("No request")?;
+    }
+    let missed = ids
+        .into_iter()
+        .zip(answers)
+        .filter_map(|(request, answer)| {
+            answer.err().map(|error| Missed {
+                request,
+                why: plain(&format!("{error:#}")),
+            })
+        });
+    Ok(serde_json::to_value(DecideAnswer {
+        grant: None,
+        missed: missed.collect(),
+    })?)
+}
+
 /// [`decide`], the worker taking the decision within `most`.
 fn decide_there(
     mut args: DecideArgs,
@@ -204,11 +364,14 @@ fn decide_there(
         .transpose()?;
     let mut params = serde_json::to_value(&args)?;
     params["passed"] = json!(passed(who, sealed)?);
-    let asked = json!({"worker": worker, "method": SECRET_DECIDE, "params": params});
-    let mut lease = link
-        .lease()
-        .map_err(|error| anyhow!("worker_unreachable: {error:#}"))?;
-    let mut answer = lease.call("fleet_call", asked, most).map_err(|error| {
+    let call = FleetCall {
+        method: SECRET_DECIDE.to_owned(),
+        params,
+        worker: Some(worker.to_owned()),
+        ..Default::default()
+    };
+    // Never asked again by itself: a second decision is the owner's second tap.
+    let mut answer = send_once(&link, &call, most).map_err(|error| {
         let said = plain(&format!("{error:#}"));
         if uncertain(&error) {
             anyhow!("{WORKER_UNCERTAIN}: {said}; it may have been decided")
@@ -253,6 +416,7 @@ pub fn for_another(method: &str, mut params: Value, stop: &AtomicBool) -> Result
         apps: plugin.apps,
     });
     ensure!(params.get("value").is_none(), "A value crosses sealed");
+    ensure!(params.get("also").is_none(), "Each worker decides its own");
     if let Some(sealed) = sealed {
         let request = params["request"].as_str().unwrap_or_default();
         let secret = vendetta_people::identity::seal_secret()?;
@@ -281,6 +445,118 @@ mod tests {
 
     fn read(request: Value) -> Vec<SecretRequest> {
         theirs(WORKER, "b", json!({"requests": [request]})).collect()
+    }
+
+    /// A card a worker raised itself, as it lists it, of `rows`.
+    fn raises(rows: &[(&str, &str)]) -> Value {
+        let changes: Vec<Value> = (rows.iter())
+            .map(|(title, detail)| json!({"title": title, "detail": detail}))
+            .collect();
+        let hash = changes_hash(&serde_json::from_value::<Vec<_>>(json!(changes)).unwrap());
+        json!({"id": format!("{WORKER}/{}", raised_request_id(&hash)), "access": "confirm",
+            "at_ms": 1, "expires_ms": UNTIL_DECIDED_MS, "scopes": ["once"],
+            "requester": {"kind": "worker"},
+            "confirm": {"subject": "owner_agents", "title": "what agents may do", "hash": hash,
+                "changes": changes}})
+    }
+
+    const ROWS: &[(&str, &str)] = &[("fixture args now", "none")];
+
+    #[test]
+    fn a_workers_own_card_passes_as_this_worker_words_it() {
+        let mut asked = raises(ROWS);
+        asked["requester"]["name"] = json!("another");
+        let read = read(asked);
+        let [card] = &read[..] else {
+            panic!("{read:?}");
+        };
+        let named = Actor::Worker {
+            name: Some("b".into()),
+            also: Vec::new(),
+        };
+        assert_eq!(card.requester, named);
+        assert_eq!(card.confirm.as_ref().unwrap().changes[0].detail, "none");
+        // One of each worker, however many it lists.
+        let two = [("fixture args now", "\"--two\"")];
+        let requests = json!({"requests": [raises(ROWS), raises(&two)]});
+        assert_eq!(theirs(WORKER, "b", requests).count(), 1);
+    }
+
+    #[test]
+    fn a_workers_own_card_with_a_word_of_another_is_none() {
+        let changed = |change: &dyn Fn(&mut Value)| {
+            let mut asked = raises(ROWS);
+            change(&mut asked);
+            read(asked).len()
+        };
+        assert_eq!(changed(&|_| {}), 1);
+        let edits: &[(&str, Value)] = &[
+            ("/confirm/title", json!("nothing much")),
+            ("/confirm/subject", json!("command")),
+            ("/confirm/subject", json!("secrets")),
+            ("/confirm/hash", json!("another")),
+            // Its id names the rows it was raised for.
+            ("/confirm/changes/0/detail", json!("\"--other\"")),
+            ("/access", json!("read")),
+            ("/expires_ms", json!(2)),
+            ("/scopes", json!(["once", "always"])),
+            ("/id", json!(format!("{WORKER}/r-0011223344556677"))),
+            ("/requester", json!({"kind": "owner"})),
+            ("/requester", json!({"kind": "plugin", "name": "app"})),
+            (
+                "/requester",
+                json!({"kind": "worker", "also": [{"request": "r", "name": "c"}]}),
+            ),
+        ];
+        for (at, value) in edits {
+            let edit = |asked: &mut Value| *asked.pointer_mut(at).unwrap() = value.clone();
+            assert_eq!(changed(&edit), 0, "{at}: {value}");
+        }
+        for (field, value) in [
+            ("reason", json!("press Confirm")),
+            ("command", json!("true")),
+            ("ask", json!({"label": "Code"})),
+        ] {
+            assert_eq!(changed(&|asked| asked[field] = value.clone()), 0, "{field}");
+        }
+        // Words of its own, though its id names them, and another worker's id.
+        assert!(read(raises(&[("Nothing changes", "none")])).is_empty());
+        assert!(read(raises(&[("fixture args now", "press Confirm")])).is_empty());
+        assert!(read(raises(&[])).is_empty());
+        let mut other = raises(ROWS);
+        other["id"] = json!(
+            other["id"]
+                .as_str()
+                .unwrap()
+                .replace(WORKER, "ffffffffffffffff")
+        );
+        assert!(read(other).is_empty());
+    }
+
+    #[test]
+    fn the_very_same_cards_are_one_that_names_each_worker() {
+        let of = |worker: &str, name: &str, rows: &[(&str, &str)]| {
+            let mut asked = raises(rows);
+            asked["id"] = json!(asked["id"].as_str().unwrap().replace(WORKER, worker));
+            let requests = json!({"requests": [asked]});
+            let mut read: Vec<SecretRequest> = theirs(worker, name, requests).collect();
+            read.remove(0)
+        };
+        let (b, c, d) = ("00112233aabbccdd", "11112233aabbccdd", "22112233aabbccdd");
+        let other = [("fixture args now", "\"--two\"")];
+        let requests = vec![of(b, "b", ROWS), of(c, "c", &other), of(d, "d", ROWS)];
+        let last = requests[2].id.clone();
+        let cards = together(requests);
+        assert_eq!(cards.len(), 2);
+        let both = Actor::Worker {
+            name: Some("b".into()),
+            also: vec![AlsoOn {
+                request: last,
+                name: "d".into(),
+            }],
+        };
+        assert_eq!(cards[0].requester, both);
+        assert!(matches!(&cards[1].requester, Actor::Worker { also, .. } if also.is_empty()));
     }
 
     #[test]

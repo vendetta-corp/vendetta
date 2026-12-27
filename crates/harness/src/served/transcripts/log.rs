@@ -11,10 +11,11 @@ use std::{
 
 use super::super::Kit;
 use super::history::{history_prompt, history_response, history_thinking};
+use super::progress::agent_text;
 use super::scan::attach_images;
 use super::{MAX_LINE_BYTES, stamp};
 use crate::wire::{LogPart, LogRead, LogRecord, LogSaid, Noted, SaidSince};
-use crate::{HiddenInput, LogOnly, NotYet, ParseContext, hash_bytes};
+use crate::{HiddenInput, NotYet, OtherForm, ParseContext, hash_bytes};
 
 /// How much of a transcript one call reads, past which it ends with the line it is in.
 const PART_BYTES: u64 = 1024 * 1024;
@@ -22,7 +23,7 @@ const PART_BYTES: u64 = 1024 * 1024;
 const MARK_BYTES: u64 = 4096;
 /// Raised when this reader takes in a form it passed over before: what was read by an earlier one
 /// is then read again. Part of each mark.
-const READER: u64 = 1;
+const READER: u64 = 3;
 /// The most of a tool call's input that is kept.
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 
@@ -159,7 +160,7 @@ pub(crate) fn said_since(provider: &Kit, since: &SaidSince) -> Result<bool> {
     Ok(false)
 }
 
-fn stamp_ms(value: &Value) -> Option<i64> {
+pub(super) fn stamp_ms(value: &Value) -> Option<i64> {
     let stamp = chrono::DateTime::parse_from_rfc3339(stamp(value)?).ok()?;
     Some(stamp.timestamp_millis())
 }
@@ -190,6 +191,24 @@ fn skip_line(reader: &mut impl BufRead) -> Result<Option<u64>> {
     }
 }
 
+/// What a record is called in the log: by its own id, else by its place.
+pub(super) fn record_source(provider: &Kit, value: &Value, context: &ParseContext<'_>) -> String {
+    provider
+        .record_id(value)
+        .filter(|id| !id.is_empty())
+        .map_or_else(
+            || provider.fallback_id(context.line_start, context.line_hash),
+            str::to_owned,
+        )
+}
+
+/// The part of its record the agent's words are, as [`said`] orders them: after its thinking, a
+/// part each, and what was said to it meanwhile.
+pub(super) fn words_part(provider: &Kit, value: &Value) -> u32 {
+    let before = history_thinking(provider, value).len() + provider.steered_prompts(value).len();
+    before as u32
+}
+
 /// Names what a record said by the record's own id, tool calls by theirs, so that reading it again
 /// names it the same.
 fn add(
@@ -202,13 +221,7 @@ fn add(
     if said.is_empty() {
         return;
     }
-    let source = provider
-        .record_id(value)
-        .filter(|id| !id.is_empty())
-        .map_or_else(
-            || provider.fallback_id(context.line_start, context.line_hash),
-            str::to_owned,
-        );
+    let source = record_source(provider, value, context);
     let ts_ms = stamp_ms(value).unwrap_or(0);
     for (part, (id, said)) in (0..).zip(said) {
         let (source, part) = match id {
@@ -243,28 +256,33 @@ fn said(
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
-    if let Some(only) = provider.log_only(value) {
-        said.push(match only {
-            LogOnly::Command(text) => LogSaid::Prompt {
+    let others = provider.other_forms(value);
+    if !others.is_empty() {
+        said.extend(others.into_iter().map(|other| match other {
+            OtherForm::Command(text) => LogSaid::Prompt {
                 text,
                 images: Vec::new(),
                 command: true,
                 unshown: true,
                 given: false,
             },
-            LogOnly::Prompt { text, images } => LogSaid::Prompt {
+            OtherForm::Prompt {
+                text,
+                images,
+                shown,
+            } => LogSaid::Prompt {
                 text,
                 images,
                 command: false,
-                unshown: true,
+                unshown: !shown,
                 given: provider.is_given(value),
             },
-            LogOnly::Told(text) => LogSaid::Notice {
+            OtherForm::Told(text) => LogSaid::Notice {
                 what: Noted::Told,
                 text,
             },
-            LogOnly::Reload => noted(Noted::Reloaded),
-        });
+            OtherForm::Reload => noted(Noted::Reloaded),
+        }));
     } else if provider.is_links_continuation(value) {
         said.push(noted(Noted::SentBack));
     } else if provider.is_continuation(value) {
@@ -341,6 +359,7 @@ fn said(
                 call: id.to_owned(),
                 failed: failed.contains(&id),
                 answer: provider.answer(value, id),
+                decided: provider.decided(value, id),
             },
         ));
     }
@@ -349,12 +368,16 @@ fn said(
         .into_iter()
         .zip(provider.full_calls(value))
     {
+        let input = provider.call_input(input);
+        let line = crate::tool_line(name, &input);
         said.push((
             id,
             LogSaid::Call {
                 name: name.to_owned(),
                 asks: provider.asks(name),
-                input: kept_input(&provider.call_input(input)),
+                asked: provider.asked(name, &input),
+                input: kept_input(&input),
+                line: agent_text(&line).into_owned(),
             },
         ));
     }

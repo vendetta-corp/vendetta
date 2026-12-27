@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Params};
 use std::{
     fs,
     io::{self, Read as _, Seek as _, SeekFrom},
+    ops::RangeInclusive,
 };
 
 const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title, created_ms, \
@@ -13,6 +14,9 @@ const CHAT: &str = "SELECT id, home, term, harness, conversation, project, title
 const ROW: &str = "SELECT chat.id, row.key, row.n, row.rev, row.kind, row.state, row.why, \
                    row.sender, row.at_ms, row.about, row.source, row.part, row.request, \
                    row.erased, row.text, row.data, row.chat FROM row JOIN chat ON chat.no = row.chat";
+
+/// The earlier openings a position names.
+const BEFORE: i64 = 16;
 
 impl Log {
     pub fn chats(&self) -> Result<Vec<Chat>> {
@@ -37,13 +41,25 @@ impl Log {
 
     /// Up to `limit` rows of `chat` before the number `before`, or its newest.
     pub fn page(&self, chat: &str, before: Option<i64>, limit: usize) -> Result<Page> {
+        self.page_of(chat, before, limit, usize::MAX)
+    }
+
+    /// Such a page, and no more once its rows say `bytes`.
+    pub(crate) fn page_of(
+        &self,
+        chat: &str,
+        before: Option<i64>,
+        limit: usize,
+        bytes: usize,
+    ) -> Result<Page> {
         let no = chat_no(&self.db, chat)?;
-        let mut found = rows(
+        let (mut found, cut) = rows_of(
             &self.db,
             "WHERE row.chat = ?1 AND row.n < ?2 ORDER BY row.n DESC LIMIT ?3",
             (no, before.unwrap_or(i64::MAX), one_more(limit)),
+            bytes,
         )?;
-        let more = found.len() > limit;
+        let more = cut || found.len() > limit;
         found.truncate(limit);
         found.reverse();
         let waiting = match before {
@@ -69,6 +85,16 @@ impl Log {
             "WHERE chat.harness = ?1 AND chat.conversation = ?2 AND row.at_ms > ?3
                  ORDER BY row.key",
             (harness, conversation, at_ms),
+        )
+    }
+
+    /// The messages of `chat` said within `at_ms`.
+    pub fn messages(&self, chat: &str, at_ms: RangeInclusive<i64>) -> Result<Vec<Row>> {
+        rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.kind = 'message' AND row.at_ms BETWEEN ?2 AND ?3
+                 ORDER BY row.key",
+            (chat_no(&self.db, chat)?, at_ms.start(), at_ms.end()),
         )
     }
 
@@ -124,18 +150,23 @@ impl Log {
         let mut newest = self.db.prepare_cached(
             "SELECT (SELECT id FROM epoch ORDER BY no DESC LIMIT 1), rev FROM log",
         )?;
-        Ok(newest.query_row([], |row| {
-            Ok(Position {
-                epoch: row.get(0)?,
-                rev: row.get(1)?,
-                seen: row.get(1)?,
-            })
-        })?)
+        let (epoch, rev) = newest.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut before = self.db.prepare_cached(
+            "SELECT id, (SELECT min(began) FROM epoch AS next WHERE next.no > epoch.no)
+             FROM epoch ORDER BY no DESC LIMIT ?1 OFFSET 1",
+        )?;
+        let before = before.query_map([BEFORE], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(Position {
+            epoch,
+            rev,
+            seen: rev,
+            before: before.collect::<rusqlite::Result<_>>()?,
+        })
     }
 
     /// Whether this log's changes up to `at` are those that led there: its epoch is one of this
     /// log's, and had come as far as was seen there before the next began.
-    fn holds(&self, at: &Position, newest: i64) -> Result<bool> {
+    pub(crate) fn holds(&self, at: &Position, newest: i64) -> Result<bool> {
         let mut end = self.db.prepare_cached(
             "SELECT (SELECT min(began) FROM epoch AS next WHERE next.no > epoch.no)
              FROM epoch WHERE id = ?1",
@@ -199,11 +230,7 @@ impl Log {
             from: after.cloned(),
             chats: about,
             changes,
-            to: Position {
-                epoch: newest.epoch,
-                rev,
-                seen: newest.rev,
-            },
+            to: Position { rev, ..newest },
             more,
         })
     }
@@ -266,12 +293,12 @@ impl Log {
     }
 }
 
-fn one_more(limit: usize) -> i64 {
+pub(crate) fn one_more(limit: usize) -> i64 {
     i64::try_from(limit).map_or(i64::MAX, |limit| limit.saturating_add(1))
 }
 
 /// Chats with their change numbers.
-fn chats(db: &Connection, which: &str, params: impl Params) -> Result<Vec<(i64, Chat)>> {
+pub(crate) fn chats(db: &Connection, which: &str, params: impl Params) -> Result<Vec<(i64, Chat)>> {
     let mut chats = db.prepare_cached(&format!("{CHAT} {which}"))?;
     let chats = chats.query_map(params, |row| {
         let chat = Chat {
@@ -298,7 +325,7 @@ pub(crate) fn rows(db: &Connection, which: &str, params: impl Params) -> Result<
 }
 
 /// The first of those rows, up to the one with which they say `bytes`; and whether that left any out.
-fn rows_of(
+pub(crate) fn rows_of(
     db: &Connection,
     which: &str,
     params: impl Params,

@@ -47,6 +47,15 @@ fn answer_time() -> Duration {
 }
 
 const NOT_LINKED: &str = "Not linked to the coordinator now";
+const OLD: &str = "It needs the update: its Vendetta is older than the coordinator's";
+
+/// Why worker `id` can't be asked now.
+fn away(coordinator: &Coordinator, id: &str) -> Option<&'static str> {
+    if coordinator.registry.current(id).is_err() {
+        return Some(OLD);
+    }
+    coordinator.router.link(id).is_err().then_some(NOT_LINKED)
+}
 
 /// How often each list is read though no event came.
 fn every() -> Duration {
@@ -294,7 +303,7 @@ impl Joined {
             let began = Instant::now();
             let answer = match coordinator.router.link(id) {
                 Ok(link) => ask(&coordinator, &link, id, method),
-                Err(_) => Err(NOT_LINKED),
+                Err(_) => Err(away(&coordinator, id).unwrap_or(NOT_LINKED)),
             };
             self.keep(id, method, answer, began.elapsed());
         }
@@ -396,11 +405,10 @@ impl Joined {
         let copies = records.into_iter().map(|record| {
             let worker = state.workers.get(&record.id);
             let kept = worker.and_then(|worker| worker.lists.get(method));
-            let linked = coordinator.router.link(&record.id).is_ok();
-            let why = match (linked, kept) {
-                (false, _) => Some(NOT_LINKED),
-                (true, None) => Some("Not read yet"),
-                (true, Some(kept)) => kept
+            let why = match (away(coordinator, &record.id), kept) {
+                (Some(why), _) => Some(why),
+                (None, None) => Some("Not read yet"),
+                (None, Some(kept)) => kept
                     .why
                     .or(worker.and_then(|worker| worker.stopped))
                     .or(state.stopped)
@@ -573,12 +581,10 @@ fn agents(coordinator: &Coordinator) -> Vec<Copy> {
     let copies = records.into_iter().map(|record| {
         let last = coordinator.router.last_agents(&record.id);
         let until_ms = last.as_ref().and_then(|last| last.until_ms);
-        let why = match &last {
+        let why = away(coordinator, &record.id).or(match &last {
             None => Some("It has told no agents"),
-            Some(_) if until_ms.is_none() => None,
-            Some(_) if coordinator.router.link(&record.id).is_err() => Some(NOT_LINKED),
-            Some(_) => Some("It has not told its agents since it linked"),
-        };
+            Some(_) => until_ms.map(|_| "It has not told its agents since it linked"),
+        });
         let answer = last.map(|last| {
             let answer = json!({"agents": last.agents});
             Arc::new(route::listed(&record.id, true, "list_agents", answer))

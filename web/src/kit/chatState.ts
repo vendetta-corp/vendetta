@@ -24,6 +24,7 @@ export {
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
 export {
   addOutgoing,
+  asideSending,
   discard,
   displayName,
   failLocal,
@@ -85,6 +86,7 @@ export {
   rows,
   spokenText,
   turnStart,
+  waitingCards,
 } from "./chatState/rows";
 export {
   type Band,

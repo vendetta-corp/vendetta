@@ -27,6 +27,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
     let (state, name) = parse_name(name);
     let project = group.map(|_| "vendetta");
     wire::Topic {
+        log: None,
         id: id.into(),
         title: wire::clean_title(name, project),
         state,
@@ -125,6 +126,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
     wire::frame(
         "snapshot",
         &Snapshot {
+            lines: Vec::new(),
             epoch: epoch.into(),
             seq,
             device: "d1".into(),
@@ -506,6 +508,7 @@ fn muted() -> Value {
         new: None,
         args: None,
         partial: false,
+        plan: false,
         reason: None,
         agent: None,
         terminal: false,

@@ -49,6 +49,7 @@ fn host() -> Host {
         },
         seq: 0,
         snapshot: Some(Snapshot {
+            question_call: None,
             v: 1,
             seq: 1,
             session_id: "session".into(),
@@ -85,6 +86,7 @@ fn host() -> Host {
         commands: None,
         deliveries: VecDeque::new(),
         rows: VecDeque::new(),
+        dialog_ends: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
         policy_wait: None,
@@ -641,7 +643,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     // The main loop's and a subagent's, each answered on its own.
     let subagents = "e".repeat(32);
     let open = json!([
-        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null},
+        {"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,"call":"toolu_1"},
         {"id":subagents,"tool":"Bash","input":{"command":"rm -f y"},"reason":null,"agent":"Review"},
     ]);
     host.control("/state", &state(2, open)).unwrap();
@@ -657,19 +659,25 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .unwrap();
     assert_eq!(inspected["approvals"][0]["id"], id);
     assert_eq!(inspected["approvals"][1]["agent"], "Review");
-    let approve = |host: &Host, approval_id: &str| {
+    // The key its tool line and its row in the message log have.
+    let key = vendetta_harness::edits::key_of("toolu_1");
+    assert_eq!(inspected["approvals"][0]["call"], key);
+    assert!(inspected["approvals"][1].get("call").is_none());
+    let answer = |host: &Host, approval_id: &str, allow: bool, words: Option<&str>| {
         host.operation(
             External {
                 v: 1,
                 identity: host.identity.clone(),
                 op: Operation::Approve {
                     approval_id: approval_id.into(),
-                    allow: true,
+                    allow,
+                    words: words.map(Into::into),
                 },
             },
             &mut host.response(),
         )
     };
+    let approve = |host: &Host, approval_id: &str| answer(host, approval_id, true, None);
     assert!(approve(&host, &"d".repeat(32)).is_err(), "a stale dialog");
     for id in [&id, &subagents] {
         assert_eq!(
@@ -677,10 +685,20 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
             Some(json!({"op":"approve","approval_id":id,"allow":true}))
         );
     }
+    assert!(answer(&host, &id, false, Some("Why")).is_err(), "no plan");
+    // A plan is told whole, and rejected with the owner's words.
+    let plan =
+        json!([{"id":id,"tool":"ExitPlanMode","input":{},"plan":"# Ship it\n","reason":null}]);
+    host.control("/state", &state(3, plan)).unwrap();
+    assert_eq!(
+        answer(&host, &id, false, Some("Smaller")).unwrap(),
+        Some(json!({"op":"approve","approval_id":id,"allow":false,"words":"Smaller"}))
+    );
+    assert!(answer(&host, &id, true, Some("Smaller")).is_err());
     // One only the terminal answers is told, never answered from here.
     let told = json!([{"id":id,"tool":"Bash","input":{"command":"rm -f x"},"reason":null,
         "agent":"Review","terminal":true}]);
-    host.control("/state", &state(3, told)).unwrap();
+    host.control("/state", &state(4, told)).unwrap();
     assert!(approve(&host, &id).is_err(), "the terminal's");
     host.healthy = None;
     assert!(approve(&host, &id).is_err(), "stale state");
@@ -698,7 +716,7 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
     .enumerate()
     {
         let beside = json!({"id":subagents,"tool":"Bash","input":{},"reason":null});
-        host.control("/state", &state(seq + 4, json!([invalid, beside])))
+        host.control("/state", &state(seq + 5, json!([invalid, beside])))
             .unwrap();
         let snapshot = host.snapshot.as_ref().unwrap();
         assert!(snapshot.state == State::Approval);
@@ -714,11 +732,11 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                 "whole":true,"reason":null})
         })
         .collect();
-    host.control("/state", &state(8, json!(many))).unwrap();
+    host.control("/state", &state(9, json!(many))).unwrap();
     let held = &host.snapshot.as_ref().unwrap().approvals;
     assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
     assert_eq!(held[0].id, format!("{:032x}", 0));
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
+    let idle = br#"{"v":1,"seq":10,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
 }
 #[test]
@@ -1603,6 +1621,44 @@ fn the_worker_names_a_prompt_and_reads_which_row_it_is() {
     }
     assert_eq!(rows(&host).as_array().unwrap().len(), MAX_FATES);
     assert_eq!(rows(&host)[0]["id"], format!("{:032x}", 0));
+}
+#[test]
+fn a_dialog_the_mod_saw_answered_is_told_once_and_the_oldest_go() {
+    let mut host = host();
+    let ended = |call: &str, session: &str| {
+        json!({"v": 1, "session_id": session, "call": call, "tool": "Bash", "allowed": true, "subagent": false, "owner": true})
+            .to_string()
+    };
+    for refused in [
+        ended("a", "other"),
+        ended("", "session"),
+        ended(&"a".repeat(129), "session"),
+    ] {
+        assert!(host.control("/decision", refused.as_bytes()).is_err());
+    }
+    for _ in 0..2 {
+        host.control("/decision", ended("a", "session").as_bytes())
+            .unwrap();
+    }
+    let told = |host: &Host| {
+        let request = json!({"v":1,"identity":host.identity,"op":"inspect"});
+        let mut response = host.response();
+        host.operation(serde_json::from_value(request).unwrap(), &mut response)
+            .unwrap();
+        response["dialog_ends"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (1, &json!("a"))
+    );
+    for n in 0..MAX_FATES {
+        host.control("/decision", ended(&n.to_string(), "session").as_bytes())
+            .unwrap();
+    }
+    assert_eq!(
+        (told(&host).len(), &told(&host)[0]["call"]),
+        (MAX_FATES, &json!("0"))
+    );
 }
 #[test]
 fn expired_dispatch_cannot_be_accepted() {

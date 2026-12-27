@@ -13,6 +13,7 @@ extension AppModel {
     func blobURL(_ id: String) async -> URL? {
         if let url = blobs.url(id) { return url }
         guard isOnline else { return nil }
+        if let file = LogFile(blob: id) { return await log.file(id, file) }
         return await withCheckedContinuation { continuation in
             let first = blobWaiters[id] == nil
             blobWaiters[id, default: []].append(continuation)

@@ -125,6 +125,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_question",
             "read_agent_todos",
             "restart_agent",
+            "resume_agent",
             "send_image",
             "send_message",
             "wait_for_agent",
@@ -149,8 +150,6 @@ const TABLE: &[(Reach, &[&str])] = &[
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
     (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
     (Agent(&["key"], Owner), &["agent_instructions"]),
-    // The reconciler resumes the declared agents it placed elsewhere.
-    (Agent(ID, OwnerOrWorker), &["resume_agent"]),
     (
         Agent(&["agents"], Owner),
         &["ephemeral_agents", "keep_agents"],
@@ -464,6 +463,16 @@ const TABLE: &[(Reach, &[&str])] = &[
             "sharing_set",
             "sharing_sources",
             "unshare",
+        ],
+    ),
+    (
+        Here("a computer reads its own message log alone; the coordinator has the copies"),
+        &[
+            "chat_log",
+            "chat_log_changes",
+            "chat_log_chats",
+            "chat_log_file",
+            "chat_log_page",
         ],
     ),
     (

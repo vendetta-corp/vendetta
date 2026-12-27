@@ -821,18 +821,25 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     // One stopped while idle starts again for anyone who prompts it.
     let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
-        match control.owner_check() {
-            Ok(()) => {
-                vendetta_agents::agents::bindings::claim_owner_resume(&[&conversation, &process])?
-            }
+        let keys = [conversation.as_str(), process.as_str()];
+        let refused = match control.owner_check() {
+            // Another worker's link has the owner's rights, whoever asks there.
+            Ok(()) => args
+                .for_agent
+                .then(|| "asked for one who is not the owner".to_owned()),
             Err(why @ Refusal::Starting) => bail!("{why}"),
-            Err(why) => {
-                match vendetta_agents::agents::bindings::claim_wake(&[&conversation, &process])? {
-                    Some(claim) => Some(claim),
-                    None => bail!(
-                        "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
-                    ),
-                }
+            Err(why) => Some(why.to_string()),
+        };
+        match refused {
+            None => vendetta_agents::agents::bindings::claim_owner_resume(&keys)?,
+            Some(why) => {
+                let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
+                ensure!(
+                    claim.is_some(),
+                    "{}: {why}",
+                    vendetta_agents::agents::bindings::OWNER_RESUMES
+                );
+                claim
             }
         }
     } else {
@@ -878,6 +885,12 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
         args.images.len() <= 10,
         "A first message carries at most ten photos"
     );
+    ensure!(
+        args.request
+            .as_deref()
+            .is_none_or(vendetta_protocol::rpc::conversation::SendMessage::is_request),
+        "request is 1 to 64 letters, digits, - or _"
+    );
     let images = args
         .images
         .iter()
@@ -887,8 +900,11 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     let delivered = control.deliver_first(
         &args.agent,
         pane,
-        args.prompt.as_deref(),
-        &images,
+        &super::handoff::First {
+            text: args.prompt.as_deref().unwrap_or_default(),
+            images: &images,
+            request: args.request.as_deref(),
+        },
         args.brief,
         Duration::from_millis(args.wait_ms),
     );

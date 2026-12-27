@@ -36,7 +36,7 @@ network.
 ## Highlights
 
 - **Questions and approvals on your phone.** An agent's question arrives as buttons, and
-  Claude Code's permission prompts as Allow once or Deny. Your answer goes to that exact process.
+  Claude Code's permission prompts as Allow once or Deny, its plans whole. Your answer goes to that exact process.
 - **Every agent at a glance.** An overview in lanes by what each agent needs from you,
   and a terminal chooser with a live preview of each pane.
 - **Teams.** A Master or a project manager starts agents, gives them work, and reads their replies.

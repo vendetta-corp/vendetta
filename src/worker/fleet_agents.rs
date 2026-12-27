@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     time::{Duration, Instant},
@@ -26,14 +27,44 @@ const RETRY: Duration = Duration::from_secs(1);
 
 /// Tells this worker's own list on one link, until dropped.
 pub(super) struct Telling {
-    wake: Option<SyncSender<Wake>>,
+    wake: Option<Wake>,
 }
 
-pub(crate) enum Wake {
-    /// It may have changed.
-    Look,
+/// Wakes [`tell`].
+#[derive(Clone)]
+pub(crate) struct Wake {
+    sender: SyncSender<()>,
+    whole: Arc<AtomicBool>,
+}
+
+/// [`tell`]'s end of a [`Wake`].
+pub(crate) struct Woken {
+    receiver: Receiver<()>,
+    whole: Arc<AtomicBool>,
+}
+
+impl Wake {
+    pub(crate) fn new() -> (Self, Woken) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let whole = Arc::new(AtomicBool::new(false));
+        let woken = Woken {
+            receiver,
+            whole: whole.clone(),
+        };
+        (Self { sender, whole }, woken)
+    }
+
+    /// The list may have changed.
+    pub(crate) fn look(&self) {
+        // Full, it is awake already.
+        let _ = self.sender.try_send(());
+    }
+
     /// The whole list is asked for.
-    Whole,
+    pub(crate) fn whole(&self) {
+        self.whole.store(true, Ordering::Release);
+        self.look();
+    }
 }
 
 impl Telling {
@@ -43,7 +74,7 @@ impl Telling {
         if protocol < PROTOCOL {
             return Ok(Self { wake: None });
         }
-        let (wake, woken) = mpsc::sync_channel(8);
+        let (wake, woken) = Wake::new();
         let (link, hooks) = (link.clone(), hooks.clone());
         let mut client = None;
         let mut list = move || -> Result<Value> {
@@ -63,27 +94,30 @@ impl Telling {
         Ok(Self { wake: Some(wake) })
     }
 
+    /// Whether the link is told the agents themselves: an older one hears of
+    /// each change as an event.
+    pub(super) fn tells(&self) -> bool {
+        self.wake.is_some()
+    }
+
     /// This worker's agents changed.
     pub(super) fn changed(&self) {
-        self.wake(Wake::Look);
+        if let Some(wake) = &self.wake {
+            wake.look();
+        }
     }
 
     /// The coordinator asks for the whole list.
     pub(super) fn again(&self) {
-        self.wake(Wake::Whole);
-    }
-
-    fn wake(&self, wake: Wake) {
-        if let Some(sender) = &self.wake {
-            // Full, it is awake already.
-            let _ = sender.try_send(wake);
+        if let Some(wake) = &self.wake {
+            wake.whole();
         }
     }
 }
 
 /// Sends what is new in `list` over `link` until it ends: the first change
 /// at once, those that follow it gathered.
-pub(crate) fn tell(link: &Link, woken: &Receiver<Wake>, list: &mut dyn FnMut() -> Result<Value>) {
+pub(crate) fn tell(link: &Link, woken: &Woken, list: &mut dyn FnMut() -> Result<Value>) {
     let (gather, look, sum_every) = (agents::gather(), agents::look(), agents::sum_every());
     let mut teller = Teller::default();
     let mut summed = Instant::now();
@@ -115,12 +149,13 @@ pub(crate) fn tell(link: &Link, woken: &Receiver<Wake>, list: &mut dyn FnMut() -
             return;
         }
         loop {
-            match woken.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(Wake::Look) => due = due.min(looked + gather),
-                Ok(Wake::Whole) => {
+            let wait = due.saturating_duration_since(Instant::now());
+            match woken.receiver.recv_timeout(wait) {
+                Ok(()) if woken.whole.swap(false, Ordering::AcqRel) => {
                     teller.again();
                     due = Instant::now();
                 }
+                Ok(()) => due = due.min(looked + gather),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }

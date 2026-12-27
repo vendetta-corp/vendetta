@@ -650,8 +650,8 @@ fn wait_checkout(name: &str, project: &str) {
     let launch = json!({"project_id": project, "place": HOST, "check_only": true});
     while Instant::now() < end {
         let checked = vendetta_base::link::coordinator_call(
-            "fleet_create",
-            json!({"worker": name, "params": launch}),
+            "fleet_call",
+            json!({"worker": name, "method": "create_agent", "params": launch}),
         );
         if checked.is_ok_and(|checked| checked["checkout"].is_string()) {
             return;

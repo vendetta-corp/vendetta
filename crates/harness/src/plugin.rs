@@ -168,15 +168,16 @@ pub enum Background<'v> {
     Nothing,
 }
 
-/// What the log takes from a record that history passes over.
+/// What a record says in a form of its own. The log takes all of it, history the prompts shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogOnly {
+pub enum OtherForm {
     /// What the owner typed that the harness carried out itself, such as a shell line.
     Command(String),
-    /// A prompt, in a form of its own.
+    /// A prompt; not `shown` when its words may be the harness's own.
     Prompt {
         text: String,
         images: Vec<vendetta_protocol::MessageImage>,
+        shown: bool,
     },
     /// Something said to the agent by no prompt, such as another session's message.
     Told(String),
@@ -813,6 +814,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
+    /// The files and folders a conversation needs to go on elsewhere, besides its `transcript`, and
+    /// the folder their names are told from.
+    fn session_files(&self, transcript: &Path, _id: &str) -> (PathBuf, Vec<PathBuf>) {
+        let folder = transcript.parent().unwrap_or(transcript);
+        (folder.to_owned(), Vec::new())
+    }
+
     /// Whether a record is of a kind known to be nobody's words to the agent. A deleted chat goes
     /// only when all its later records are: one that may not be is not.
     fn quiet(&self, _value: &Value) -> bool {
@@ -826,6 +834,16 @@ pub trait Plugin: Send + Sync {
 
     /// What its tool `name` asks the owner, when it does nothing else.
     fn asks(&self, _name: &str) -> Option<crate::wire::Asks> {
+        None
+    }
+
+    /// What such a call asks, in Markdown, as the owner reads it.
+    fn asked(&self, _name: &str, _input: &Value) -> Option<String> {
+        None
+    }
+
+    /// How the permission of call `id` was decided, in the record of its result.
+    fn decided(&self, _value: &Value, _id: &str) -> Option<crate::wire::Decided> {
         None
     }
 
@@ -873,9 +891,9 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// What only the log reads of a record.
-    fn log_only(&self, _value: &Value) -> Option<LogOnly> {
-        None
+    /// What a record says in a form that `reminder_content` alone does not tell.
+    fn other_forms(&self, _value: &Value) -> Vec<OtherForm> {
+        Vec::new()
     }
 
     /// Whether a record the log takes nothing from seems to hold what somebody said, in a form not

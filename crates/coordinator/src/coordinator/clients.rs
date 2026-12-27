@@ -341,7 +341,7 @@ fn control(
         "coordinator_remove" => {
             owner(gate, method)?;
             let remove: CoordinatorRemove = serde_json::from_value(params)?;
-            super::serve::remove_worker(coordinator, &remove.id)?;
+            super::serve::remove_worker(coordinator, &remove.id, true)?;
             Ok(serde_json::to_value(
                 vendetta_protocol::rpc::control::Done {},
             )?)

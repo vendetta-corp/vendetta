@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct ResumeAgent {
     pub id: String,
+    /// Asked for one who is not the owner, on another worker: refused what an agent there is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_agent: bool,
 }
 
 request!(ResumeAgent = "resume_agent" => Resumed);
@@ -377,6 +380,9 @@ pub struct DeliverFirst {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<crate::MessageImage>,
+    /// The first message's own id, as `send_message` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     /// It is a manager, whose brief `create_agent {defer_prompt}` left to
     /// this call: the message goes in it as the request.
     #[serde(default, skip_serializing_if = "off")]
@@ -413,6 +419,9 @@ pub struct Delivered {
     /// The agent's conversation, once known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// The message's row, as `send_message` says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<super::conversation::GivenRow>,
 }
 
 /// The login a create starts on: a provider, and its source; no source

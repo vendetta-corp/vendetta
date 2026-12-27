@@ -12,6 +12,12 @@ mod copy_tests;
 mod delete;
 mod disk;
 mod read;
+mod reader;
+#[cfg(test)]
+mod reader_tests;
+#[cfg(test)]
+mod session_tests;
+mod sessions;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -19,6 +25,7 @@ mod write;
 
 pub use copy::{Copied, Stands, Want};
 pub use disk::{Fill, Room, Watch};
+pub use sessions::{NewPiece, PIECE, Piece, SessionCopy, hash, pack};
 pub use types::*;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};

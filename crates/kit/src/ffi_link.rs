@@ -14,7 +14,7 @@ pub fn secret_card_words(card: &str, harnesses: &str) -> Option<SecretCardWords>
 }
 
 #[uniffi::export]
-pub fn secret_time_left(expires_ms: i64, now_ms: i64) -> String {
+pub fn secret_time_left(expires_ms: Option<i64>, now_ms: i64) -> String {
     secret_card::time_left(expires_ms, now_ms)
 }
 
@@ -38,7 +38,7 @@ pub fn secret_plain(text: &str) -> String {
 }
 
 use crate::agent_toasts::{self, AgentToast, ToastSubject};
-use crate::launch::{self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView};
+use crate::launch::{self, DeletedChat, DeletionWords, KitLaunchPick, PlaceView, StayedChat};
 
 /// A project as the new chat and its pickers show it: its folder as people
 /// read it, each of its places, and whether starting there asks where,
@@ -152,12 +152,8 @@ pub fn launch_deletion_words(titles: Vec<String>) -> DeletionWords {
 }
 
 #[uniffi::export]
-pub fn launch_deletion_outcome(
-    deleted: Vec<DeletedChat>,
-    total: u32,
-    error: Option<String>,
-) -> AgentToast {
-    launch::deletion_outcome(&deleted, total, error.as_deref())
+pub fn launch_deletion_outcome(deleted: Vec<DeletedChat>, stayed: Vec<StayedChat>) -> AgentToast {
+    launch::deletion_outcome(&deleted, &stayed)
 }
 
 /// The toast after an `agents` action; `outcome` is `done`, `failed`,

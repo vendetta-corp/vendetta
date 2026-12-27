@@ -101,7 +101,7 @@ export const register = on => {
   };
 
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
-  // (bridge.approve). A Mod that handles this event
+  // (bridge.approve); a plan's takes their answer here (bridge.planAnswered). A Mod that handles this event
   // turns Claude's own variable off, which runs its dangerous removals with no
   // prompt: set, the session's dialogs are read from its state instead.
   let dialogsHeard = false;
@@ -114,8 +114,11 @@ export const register = on => {
     if (bridge.dialogsByState) return;
     on('classic.PermissionRequest', async ($, e, next) => {
       const result = await next(e);
-      if (bridge.permissionShown(e, result)) bridge.dialogShown(nativeApi($), typeof e.agent_id === 'string' ? [e.agent_id] : []);
-      return result;
+      if (!bridge.permissionShown(e, result)) return result;
+      const api = nativeApi($);
+      bridge.dialogShown(api, typeof e.agent_id === 'string' ? [e.agent_id] : []);
+      const decision = await bridge.planAnswered(api, e);
+      return decision ? { ...result, decision } : result;
     });
   };
 
@@ -425,10 +428,12 @@ export const register = on => {
       const { entry, ended } = bridge.callStarted(e);
       void bridge.publish(api);
       let failed = true;
+      let result;
       // The owner's answer returns while next is pending, which closes the
       // dialog beneath as Escape does.
-      try { const result = await Promise.race([next(e), ended]); failed = false; return result; }
+      try { result = await Promise.race([next(e), ended]); failed = false; return result; }
       finally {
+        void bridge.askEnds(api, e.tool_use_id, entry, result);
         const changed = bridge.callEnded(e.tool_use_id);
         await bridge.answered(api, entry, failed);
         if (changed) void bridge.publish(api);
@@ -533,7 +538,7 @@ export const register = on => {
   // A call runs: its check, and the dialog or auto mode's review of an ask,
   // are behind it, and the main loop's turn runs (#225).
   on('tool.run', async ($, e, next) => {
-    const closed = bridge.askRuns(e.tool_use_id);
+    const closed = bridge.askRuns(nativeApi($), e.tool_use_id);
     const runs = e.agentId === undefined && bridge.toolRuns(e.tool_use_id);
     if (closed || runs) void bridge.publish(nativeApi($));
     return next(e);

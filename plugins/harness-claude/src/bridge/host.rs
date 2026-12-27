@@ -2,8 +2,8 @@
 
 use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS, Operation,
-    Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
+    Call, CommandList, Ended, External, Fate, HeaderEffort, Held, Identity, MAX_OUTPUT_CHARS,
+    Operation, Pending, Poll, Queued, Settle, Settlement, Snapshot, Stored, SwitchLines, Switching,
     command_id,
 };
 use super::{
@@ -52,6 +52,8 @@ pub(super) struct Host {
     pub(super) deliveries: VecDeque<(String, Delivery)>,
     /// The newest accepted prompts the Mod saw stored, by command id.
     pub(super) rows: VecDeque<StoredRow>,
+    /// The newest dialogs the Mod saw the owner answer.
+    pub(super) dialog_ends: VecDeque<native::DialogEnd>,
     /// Whether each background shell serves, by task id ([`Host::judge_servers`]).
     pub(super) serving: HashMap<String, vendetta_harness::serving::Judge>,
     /// The background shells running under Claude now, by task id, sorted: work
@@ -739,6 +741,34 @@ impl Host {
                 self.rows.drain(..old);
                 Ok(json!({"v":1,"ok":true}))
             }
+            "/decision" => {
+                let ended: Ended = serde_json::from_slice(bytes)?;
+                ensure!(
+                    ended.v == 1
+                        && ended.session_id == self.identity.session_id
+                        && [(&ended.call, 128), (&ended.tool, 256)]
+                            .iter()
+                            .all(|(name, most)| !name.is_empty() && name.len() <= *most),
+                    "Invalid decision"
+                );
+                if self
+                    .dialog_ends
+                    .iter()
+                    .all(|known| known.call != ended.call)
+                {
+                    self.dialog_ends.push_back(native::DialogEnd {
+                        call: ended.call,
+                        tool: ended.tool,
+                        allowed: ended.allowed,
+                        at_ms: chrono::Utc::now().timestamp_millis(),
+                        subagent: ended.subagent,
+                        owner: ended.owner,
+                    });
+                }
+                let old = self.dialog_ends.len().saturating_sub(MAX_FATES);
+                self.dialog_ends.drain(..old);
+                Ok(json!({"v":1,"ok":true}))
+            }
             _ => bail!("Invalid control route"),
         }
     }
@@ -843,11 +873,17 @@ impl Host {
                         .collect::<Vec<_>>()
                 );
                 response["rows"] = json!(self.rows);
+                response["dialog_ends"] = json!(self.dialog_ends);
                 response["question"] = if self.fresh() {
                     json!(self.snapshot.as_ref().and_then(|s| s.question.as_ref()))
                 } else {
                     Value::Null
                 };
+                if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh())
+                    && let Some(call) = &snapshot.question_call
+                {
+                    response["question_call"] = json!(call);
+                }
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),
@@ -1019,7 +1055,11 @@ impl Host {
                 }
                 Ok(Some(command))
             }
-            Operation::Approve { approval_id, allow } => {
+            Operation::Approve {
+                approval_id,
+                allow,
+                words,
+            } => {
                 // The Mod repeats these guards against its own open dialog.
                 ensure!(
                     self.fresh() && self.pending.is_none(),
@@ -1031,9 +1071,15 @@ impl Host {
                     .and_then(|s| s.approvals.iter().find(|open| open.id == approval_id))
                     .context("That permission dialog is not open")?;
                 ensure!(!approval.terminal, "The terminal's approval");
-                Ok(Some(
-                    json!({"op":"approve","approval_id":approval_id,"allow":allow}),
-                ))
+                ensure!(
+                    words.is_none() || approval.plan.is_some() && !allow,
+                    "Words for no rejected plan"
+                );
+                let mut command = json!({"op":"approve","approval_id":approval_id,"allow":allow});
+                if let Some(words) = words {
+                    command["words"] = json!(words);
+                }
+                Ok(Some(command))
             }
             Operation::Withdraw { prompt } => {
                 // The Mod takes it out only while it still holds it.

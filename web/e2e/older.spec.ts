@@ -23,7 +23,12 @@ test("scrolling up to a long chat's top loads its older messages a page at a tim
   const scroller = chat.locator(".chat__scroll");
   await scroller.hover();
   // Up to the top: the oldest of the 20 shows, and older ones load above it.
-  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -900);
+  // No more turns of the wheel than that takes: a Mac's glides on by those left over, once there is room again.
+  await expect(async () => {
+    const top = await scroller.evaluate((el) => el.scrollTop);
+    if (top > 0) await page.mouse.wheel(0, -top);
+    expect(top).toBe(0);
+  }).toPass();
   const loading = chat.getByText("Loading earlier messages");
   await expect(loading).toBeVisible();
   const anchor = "While away 100.";

@@ -27,6 +27,8 @@ enum Route: Hashable {
     case bottomBar
     /// Every conversation, live and exited.
     case history
+    /// A chat read from the message log.
+    case log(LogName)
     /// A plugin's page, such as the dashboard plugin's Overview.
     case plugin(plugin: String, page: String)
 
@@ -45,6 +47,7 @@ enum Route: Hashable {
         case .settings: return "settings"
         case .bottomBar: return "bottom-bar"
         case .history: return "history"
+        case .log(let name): return "log/\(Self.quoted(name.worker))/\(Self.quoted(name.chat))"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         }
     }
@@ -64,6 +67,11 @@ enum Route: Hashable {
         case "settings": self = .settings
         case "bottom-bar": self = .bottomBar
         case "history": self = .history
+        case "log" where parts.count == 2:
+            // A server with no coordinator names no worker.
+            let rest = parts[1].split(separator: "/", omittingEmptySubsequences: false).map { $0.removingPercentEncoding ?? "" }
+            guard rest.count == 2, !rest[1].isEmpty else { return nil }
+            self = .log(LogName(worker: rest[0], chat: rest[1]))
         // `p/…` as the app keeps it, `page/…` as chats link it (`vendetta://page/PLUGIN/PAGE`).
         case "p" where parts.count == 2, "page" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
@@ -71,6 +79,10 @@ enum Route: Hashable {
             self = .plugin(plugin: rest[0], page: rest[1])
         default: return nil
         }
+    }
+
+    private static func quoted(_ part: String) -> String {
+        part.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? part
     }
 
     /// `vendetta://topic/<id>`, `vendetta://root`, and the other routes as links.
@@ -191,7 +203,9 @@ final class AppModel {
     /// The By state sections as they are now, for the Inbox tab's number and a project's screen: worked out when
     /// the chats, their states, unread or newest messages change, never while drawing.
     var liveGroups: [StateGroup] = []
-    /// The same as the By state list shows them, held still while a chat covers it.
+    /// The open cards the owner's computers raised themselves, in no agent's chat: the top of the Inbox, counted with Needs you.
+    var ownCards: [Message] = []
+    /// `liveGroups` as the By state list shows them, held still while a chat covers it.
     var stateGroups: [StateGroup] = []
     /// The By project list as the kit orders it, worked out with the counts.
     var projectLayout = ProjectLayout()
@@ -446,6 +460,8 @@ final class AppModel {
     var providerByTopic: [String: String] = [:]
     @ObservationIgnored var historyEtag: String?
     var historyError: String?
+    /// The chats read from the message log.
+    @ObservationIgnored private(set) lazy var log = LogReader(app: self)
     var historyLoaded = false
     /// Every project colour the server keeps, as `project_colors` last said.
     var colors: WireProjectColors? {

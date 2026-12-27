@@ -3,7 +3,7 @@
 //! is off or silent held apart, and nothing read of one that is loaded.
 
 use super::*;
-use vendetta_protocol::rpc::coordinator::{Comparison, ListComparison};
+use vendetta_protocol::rpc::coordinator::{CALLS_PROTOCOL, Comparison, ListComparison};
 
 fn compare(coordinator: &Coordinator) -> Result<Comparison> {
     let answer = coordinator.world.call("coordinator_compare", json!({}))?;
@@ -189,6 +189,43 @@ fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
     assert!(compared.reads[&one.id].asked >= 7);
     thread::sleep(Duration::from_secs(1));
     assert!(asked.load(Ordering::SeqCst) <= 1);
+}
+
+/// One that slept through an update is asked nothing, and named for that: not
+/// as one that is off, nor as one with no rows.
+#[test]
+fn a_worker_that_needs_the_update_is_held_apart_and_not_asked() {
+    timers(&[("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start_with("", CALM);
+    let one = StandIn::join(&coordinator, "one");
+    let _one = one.link(&coordinator, counting("one", |_| {}).0);
+    let old = StandIn::join(&coordinator, "old");
+    let (answer, asked) = counting("old", |_| {});
+    let slept = old.link_speaking(&coordinator, CALLS_PROTOCOL - 1, answer);
+    let compared = compare(&coordinator).unwrap();
+    for name in ["list_agents", "list_history"] {
+        let list = list(&compared, name);
+        assert!(same(list), "{list:?}");
+        let [behind] = &list.behind[..] else {
+            panic!("{list:?}");
+        };
+        assert_eq!(behind.id, old.id);
+        let why = behind.why.as_deref().unwrap_or_default();
+        assert!(why.starts_with("It needs the update"), "{why}");
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+
+    // Updated, it is read as the others are.
+    drop(slept);
+    let _linked = old.link(&coordinator, counting("old", |_| {}).0);
+    wait(
+        || format!("{:#?}", compare(&coordinator)),
+        || {
+            let compared = compare(&coordinator).unwrap();
+            let history = list(&compared, "list_history");
+            (history.behind.is_empty() && history.joined == 4).then_some(())
+        },
+    );
 }
 
 #[test]

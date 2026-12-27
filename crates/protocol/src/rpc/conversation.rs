@@ -56,6 +56,9 @@ pub struct AgentQuestion {
     pub id: String,
     pub question_pending: bool,
     pub question: Option<crate::Question>,
+    /// The key of the tool call that asks it, where the harness tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
     /// Its answers may carry images.
     pub images_supported: bool,
 }
@@ -298,6 +301,18 @@ pub struct Sent {
     /// title such as `Settings`), closed with Esc so this could go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_panel: Option<String>,
+    /// Its row in the message log, where that took it before the agent got it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<GivenRow>,
+}
+
+/// The message log's row of a message sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GivenRow {
+    /// The row's `source`: with the send's `request`, `given_source` of that.
+    pub source: String,
+    /// The row's `at_ms`; 0 while not known.
+    pub ts_ms: i64,
 }
 
 /// A running agent's new model, effort, or both, by its handle or
@@ -543,6 +558,10 @@ pub struct AgentProgress {
     /// status of earlier ones (no `files`). In memory only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<crate::relayed::LiveEdit>,
+    /// With `content.edits` and `separate_responses`: which record each response of `text` is
+    /// from, as the message log's rows name it (`chat_log_page`'s `source`), in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<crate::Piece>,
     pub turn_id: Option<String>,
     pub schedule_run: Option<String>,
     pub reset: bool,
@@ -574,13 +593,16 @@ pub struct QuestionAnswered {
     pub reason: Option<String>,
 }
 
-/// Allows or denies an agent's approval request.
+/// Allows or denies an agent's approval request, or approves or rejects its plan.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerAgentApproval {
     pub id: String,
     pub approval_id: String,
     pub allow: bool,
+    /// Why a plan is rejected, which its agent reads: for nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 request!(AnswerAgentApproval = "answer_agent_approval" => ApprovalAnswered);

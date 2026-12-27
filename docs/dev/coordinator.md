@@ -18,9 +18,10 @@ These rules are the owner's: change them only when asked.
   `coordinator_status` reads `off`; a coordinator's methods are refused `not_coordinator:`.
 - `vendetta coordinator run` is a mode of the one binary, self-hostable, with its own config
   and state. A coordinator holds metadata and routes. Routing never depends on reading a payload.
-- Of prompts, answers, and messages it stores the workers' message logs alone
-  (`message_logs.rs`), each written by its worker and read by no call. Below 2 GB free it takes
-  only deletions. One for a worker that is off waits there; the copies go at once.
+- Of prompts, answers, and messages it stores the workers' message logs and session files alone
+  (`message_logs.rs`), each written by its worker; the owner's app alone reads the logs, no call the files.
+  Below 4 GB free it takes no session files, below 2 GB only deletions. A chat whose worker is off is not
+  deleted: it may be at work there.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key; the coordinator keeps public keys and token digests only. The same identity
   key may redeem its code again for 60 s until it first links, so a lost answer costs no new code.
@@ -54,6 +55,13 @@ These rules are the owner's: change them only when asked.
   `unwrap_keys`, `KEY_ARGS`); listing keys are wrapped by `WRAPPING`. One about another worker's
   agent is never answered as this worker's: it goes there, or is refused with why
   (`worker_unreachable`, `worker_unsupported`).
+- A call on another worker is one `fleet_call` (`worker/one_call.rs`): the coordinator reads which
+  worker it is for once (`Router::named`), never per method. What it may ask by a worker's name is
+  `WORKER_CALLS` and `reach`; who speaks goes in `origin`, never decided again on the way.
+- A call that changes something carries a request id, scoped to the asking worker, and is asked
+  again when it is cut off. A read is named in `scan::changes_nothing`, so it takes none.
+  `secret_decide` is sent once: a second decision is the owner's.
+- A change to what workers ask each other raises `LINK_PROTOCOL` and `CALLS_PROTOCOL` together.
 - Each worker checks its caller first as for its sandboxes' agents (the table's `Asker`,
   `origin_for_sandbox` for prompts), since the other runs the call as its owner.
   An origin relayed over the coordinator's or a sandbox's link is kept (`relays_decided_origins`).
@@ -67,6 +75,9 @@ Live Activities in the coordinator. Only `vendetta coordinator compare` (`compar
 
 - A read joins copies and never asks a worker. One that is off, silent, or not read keeps its last
   rows, and `computers` says since when and why; it holds up no other's.
+- A worker older than the calls between workers (`registry.current`) is asked nothing, and named as
+  one that needs the update.
+- The joined list decides nothing: a call about an agent goes to its worker, which refuses or takes it.
 - Copies are in memory only. The coordinator keeps no second store of titles: what a worker that is
   off had before the coordinator restarted is in its message log, which follows deletions.
 - One reader a worker asks one list at a time: after the worker's event for it, else every 30 s, and

@@ -116,23 +116,24 @@ fn the_fleets_agents_are_listed_from_what_each_worker_told() {
     lists(&asks, &lab, &["one", "two"]);
 }
 
+/// One from before these lines is still called: its list alone is missing.
 #[test]
 fn a_worker_that_tells_no_agents_is_said_to_need_the_update() {
     let coordinator = Coordinator::start("");
     let lab = StandIn::join(&coordinator, "lab");
     let asker = StandIn::join(&coordinator, "asker");
     let asks = asker.link(&coordinator, refuse_all());
-    let mut hello = lab.hello("stand-in");
-    hello.protocol = vendetta_base::link::agents::PROTOCOL - 1;
-    let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
-    serve::send(&mut socket, &Line::Other(Own::Hello(hello))).unwrap();
-    let welcome = client::answer(&mut socket, WAIT).unwrap();
-    assert!(matches!(welcome, Own::Welcome { .. }), "{welcome:?}");
+    let older = vendetta_base::link::agents::PROTOCOL - 1;
+    let answer: Answer = Arc::new(|method, _| Ok(json!({"answers": method})));
+    let _linked = lab.link_speaking(&coordinator, older, answer);
     let said = wait(
         || "it is not linked".into(),
         || listed(&asks, &lab)["error"].as_str().map(str::to_owned),
     );
     assert!(said.contains("needs the update"), "{said}");
+    let call = json!({"worker": lab.id, "method": "jobs", "params": {}});
+    let answered = asks.call("fleet_call", call).unwrap();
+    assert!(answered.to_string().contains("jobs"), "{answered}");
 }
 
 #[test]
@@ -157,12 +158,54 @@ fn a_burst_of_changes_is_told_together() {
         || "it is not looked at".into(),
         || {
             at.fetch_add(1, Ordering::SeqCst);
-            let _ = link.wake.try_send(Wake::Look);
+            link.wake.look();
             (link.looked.load(Ordering::SeqCst) >= before + 5).then_some(())
         },
     );
     assert!(began.elapsed() >= GATHER * 4, "{:?}", began.elapsed());
     let last = at.load(Ordering::SeqCst).to_string();
-    let _ = link.wake.try_send(Wake::Look);
+    link.wake.look();
     lists(&asks, &lab, &[&last]);
+}
+
+/// Its link is up, and its own list fails: what it told last is not shown as
+/// if it were so now.
+#[test]
+fn a_worker_that_cannot_read_its_agents_is_said_to_after_a_while() {
+    timers(&[
+        ("AGENTS_QUIET", "1000"),
+        ("AGENTS_LOOK", "50"),
+        ("AGENTS_SUM", "50"),
+        ("COORDINATOR_POLL", "50"),
+    ]);
+    let coordinator = Coordinator::start("");
+    let lab = StandIn::join(&coordinator, "lab");
+    let asker = StandIn::join(&coordinator, "asker");
+    let asks = asker.link(&coordinator, refuse_all());
+    let fails = Arc::new(AtomicBool::new(false));
+    let _link = lab.link(&coordinator, {
+        let fails = fails.clone();
+        Arc::new(move |_, _| {
+            anyhow::ensure!(!fails.load(Ordering::SeqCst), "tmux does not answer");
+            Ok(json!({"agents": [agent("p1", "running")]}))
+        })
+    });
+    lists(&asks, &lab, &["running"]);
+    let news = || {
+        let events = asks.events.lock().unwrap();
+        let news = events.iter().filter(|event| **event == Event::Agents);
+        news.count()
+    };
+    let before = news();
+    fails.store(true, Ordering::SeqCst);
+    let said = wait(
+        || "it is still listed".into(),
+        || listed(&asks, &lab)["error"].as_str().map(str::to_owned),
+    );
+    assert!(said.contains("told nothing"), "{said}");
+    wait(|| "no event".into(), || (news() > before).then_some(()));
+    // Read again, the same list is news.
+    fails.store(false, Ordering::SeqCst);
+    lists(&asks, &lab, &["running"]);
+    wait(|| "no event".into(), || (news() > before + 1).then_some(()));
 }

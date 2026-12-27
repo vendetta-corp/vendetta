@@ -228,15 +228,10 @@ fn app(words: &[&str]) -> Result<()> {
 
 /// The linked worker a plugin's connection goes to: the Master's, as the
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
-/// order they enrolled. One that hangs comes last.
+/// order they enrolled. One that needs its update comes after those, as it
+/// reaches none of the others for the plugin, and one that hangs comes last.
 fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
-    let linked = |id: &str| {
-        coordinator
-            .router
-            .link(id)
-            .ok()
-            .filter(|link| !link.closed())
-    };
+    let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut records = coordinator.registry.records();
     records.sort_by_key(|record| record.enrolled_ms);
@@ -253,7 +248,7 @@ fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
             workers.push((id, link));
         }
     }
-    workers.sort_by_key(|(_, link)| link.hangs());
+    workers.sort_by_key(|(id, link)| (link.hangs(), coordinator.registry.current(id).is_err()));
     workers
 }
 
@@ -747,6 +742,9 @@ impl Names {
     }
 }
 
+/// A plugin's connection: what it sends, and what it is sent.
+pub(super) type Taken = (BufReader<UnixStream>, Arc<Mutex<UnixStream>>);
+
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
 pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -762,6 +760,11 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     if method != "hello" {
         refuse("hello must come first".into());
         return Ok(());
+    }
+    // The copies of the message logs are read here, with no worker.
+    let reads = params["plugin"] == super::message_logs::reading::READER;
+    if reads && speaks_for_devices(plugin) {
+        return super::message_logs::reading::serve(coordinator, id, (reader, writer));
     }
     let relays = coordinator
         .relays

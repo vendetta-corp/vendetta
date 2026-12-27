@@ -157,6 +157,11 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "app_snapshot"
                 | "auto_delete_plan"
                 | "caller_identity"
+                | "chat_log"
+                | "chat_log_changes"
+                | "chat_log_chats"
+                | "chat_log_file"
+                | "chat_log_page"
                 | "check_links"
                 | "check_project_file"
                 | "conversation_unsaved"
@@ -197,6 +202,27 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "ui_page"
                 | "ui_set_page"
                 | "worker_status"
+        )
+}
+
+/// Whether a call of another worker's changes nothing here, so that asking it
+/// twice is as good as once: the reads above, and those of its own machine.
+pub(crate) fn changes_nothing(method: &str) -> bool {
+    is_read_method(method)
+        || matches!(
+            method,
+            "agent_instructions"
+                | "agent_place"
+                | "host_list"
+                | "host_options"
+                | "jobs"
+                | "prepare_agent_messages"
+                | "read_agent_file"
+                | "read_agent_file_image"
+                | "read_final"
+                | "sandbox_project_remove_plan"
+                | "sandbox_runtimes"
+                | "wait_for_agent"
         )
 }
 

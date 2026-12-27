@@ -313,6 +313,13 @@ impl Projects {
         places(&self.file.lock().unwrap(), &view)
     }
 
+    /// The tags worker `id` last said it has; none before its first sync.
+    pub(super) fn tags(&self, id: &str) -> Option<Vec<String>> {
+        let file = self.file.lock().unwrap();
+        let mut places = file.places.get(id)?.iter();
+        Some(places.find(|place| place.place == HOST)?.tags.clone())
+    }
+
     /// Drops what a removed worker filed: its checkouts and places.
     pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let mut file = self.file.lock().unwrap();

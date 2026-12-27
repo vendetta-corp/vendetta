@@ -71,6 +71,23 @@ test.describe("secret request cards", () => {
     await expect(page.locator(".toast")).toHaveText(loose("Allowed: Project, 8 h"));
   });
 
+  test("the computers' own card waits on Home, and on a phone over the list, until it is answered", async ({ page }) => {
+    const sent = presses(page);
+    await open(page, "#/");
+    const request = await (await fetch(`${MOCK}/secret?kind=computers`)).text();
+    const c = live(page);
+    await expect(c).toHaveAccessibleName(loose("mac and box ask you to confirm what agents may do"));
+    await expect(c.getByTestId("secret-left")).toHaveCount(0);
+    await expect(answers(page)).toHaveText(["Confirm", "Deny"]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/card-computers-home.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("region", { name: "Your computers" }).getByTestId("secret-card")).toBeInViewport({ ratio: 1 });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/card-computers-phone.png` });
+    await c.getByRole("button", { name: "Confirm" }).click();
+    expect(sent).toEqual([`s:${request}:scope:once`]);
+    await expect(c).toHaveCount(0);
+  });
+
   test("on a phone each part of its heading stays on one line", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await open(page, "#/topic/t4");
@@ -196,7 +213,7 @@ test.describe("secret request cards", () => {
     const request = await card("owner");
     const c = live(page);
     await expect(c.getByText(loose("Needs your approval"))).toBeVisible();
-    await expect(c.getByTestId("secret-title")).toHaveText(loose("Agent “Deploy bot” asks you to confirm what agents may do in your place"));
+    await expect(c.getByTestId("secret-title")).toHaveText(loose("Agent “Deploy bot” asks you to confirm what agents may do"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("trust_project (new)"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("lets it start agents and schedules"));
     await expect(c.getByTestId("secret-changes")).toContainText(within("agents never approve permission prompts"));

@@ -91,7 +91,7 @@ struct MediaViewer: View {
                 }
                 if let item, !gone(item) {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if marks == nil, !item.message.isEmpty, !item.message.hasPrefix("local-") {
+                        if marks == nil, item.takesMarks {
                             Button {
                                 players[item.id]?.pause()
                                 marking = MarkStart(item: item, time: players[item.id]?.time ?? 0)

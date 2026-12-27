@@ -4,6 +4,16 @@ use super::super::*;
 use super::{Command, Target};
 use crate::app_wire::quoted_json;
 
+/// `update` with an id its message keeps if it has to wait, so the worker's log has it once
+/// however often it is tried.
+fn with_request(update: &Incoming) -> Result<Incoming> {
+    let mut update = update.clone();
+    if update.request.is_none() {
+        update.request = Some(vendetta_protocol_rt::process::uuid()?);
+    }
+    Ok(update)
+}
+
 impl Router {
     /// The prompt built from the input and its media, and its guarded submission.
     pub(in super::super) fn submit_input(
@@ -439,10 +449,17 @@ impl Router {
         self.save()?;
         self.active()?;
         delivery_event(DeliveryEvent::Dispatching, update, None);
+        let update = &with_request(update)?;
+        self.name_row(update, &current, &prompt);
         if !images.is_empty() {
             let receipt = self
                 .control
-                .send_image(&current.id, &images, &prompt)
+                .send_image(
+                    &current.id,
+                    &images,
+                    &prompt,
+                    update.request.as_deref().unwrap_or_default(),
+                )
                 .map_err(
                     |error| match sandboxes::SandboxRefused::from_error(&error) {
                         Some(refused) => refused.into(),

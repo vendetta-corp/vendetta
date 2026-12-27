@@ -73,7 +73,8 @@ struct Told {
     leases: u64,
     /// The shared stores' versions: none yet.
     shared: [Option<u64>; 4],
-    settings: Option<u64>,
+    /// The shared settings' version, and its tags they were picked by.
+    settings: Option<(u64, Vec<String>)>,
     installs: Option<u64>,
     schedules: u64,
     credentials: u64,
@@ -142,7 +143,7 @@ impl Session {
         };
         let (link, lines) =
             vendetta_base::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
-        link.set_resumable_pipes(peer_protocol >= 7);
+        link.agreed(peer_protocol);
         {
             let mut active = coordinator.active_sessions.lock().unwrap();
             active.0 += 1;
@@ -165,7 +166,6 @@ impl Session {
             .add(id, name, link.clone(), peer_protocol);
         super::proxies::linked(coordinator, id);
         coordinator.joined.changed(id, None);
-        super::message_logs::linked(&coordinator.message_logs, id, link.clone());
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.
         for event in [
@@ -492,10 +492,19 @@ impl Told {
                 self.shared[index] = Some(version);
             }
         }
-        // Shared settings and placement rules, at first and on each change.
-        if self.settings != Some(coordinator.settings.version()) {
-            let held = coordinator.settings.held();
-            self.settings = Some(held.version);
+        // The shared settings that select it and the placement rules, at first
+        // and on each change of them or of its tags.
+        let Some(record) = coordinator.registry.record(id) else {
+            return Ok(false);
+        };
+        // A host a worker made keeps those it joined with: it picks no others.
+        let said = (!record.made())
+            .then(|| coordinator.projects.tags(id))
+            .flatten();
+        let now = (coordinator.settings.version(), said.unwrap_or(record.tags));
+        if self.settings.as_ref() != Some(&now) {
+            let held = coordinator.settings.held_for(name, &record.os, &now.1);
+            self.settings = Some((held.version, now.1));
             link.send(&Line::Other(Own::SharedSettings {
                 version: held.version,
                 name: name.to_owned(),

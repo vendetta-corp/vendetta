@@ -66,6 +66,13 @@ and Settled, folded; muted chats are left out, except one waiting on an approval
 Chats come first, then pinned projects, then the rest. The Master stays on top either way. Tap a
 section's name to fold it; on the web it stays folded until you open a chat inside it.
 
+**History → All chats** lists every chat with an agent on any of your computers, of any age, also
+one whose agent is gone or left with `/clear`; search it by title, project or computer. A chat opens
+to read, and new messages come in while it is open; **Open chat** goes to the live one. What you
+opened stays on this device until you unpair it. While a computer can't be reached, its chats say as
+of when they are shown; one whose chats can't be read is named above the list. Far behind,
+a chat opens at its newest messages and says so.
+
 Within a project: pinned agents, then those its `vendetta.toml` declares, then other live agents,
 then exited ones; a new agent shows at the top of its group. Rows stay put as messages arrive and
 states change: only pinning, reordering, and an agent starting, exiting, being created, or deleted
@@ -236,6 +243,13 @@ no buttons. Other providers' approvals, and omp's while it has more than one ope
 terminal. A card that can no longer be answered loses its buttons and says why: the agent
 exited, the dialog closed or changed in the terminal, or Vendetta can no longer reach the
 session.
+
+When Claude Code finishes a plan, its card shows the whole plan, with **Approve** and **Reject**.
+Approved, Claude goes on with it in the permission mode it had before planning. **Reject** asks what
+should change; what you write, if anything, reaches Claude, which goes on planning. A plan that
+changes gets a new card. Answer it in its chat or in the terminal; everywhere else it only opens its
+chat. A plan over 48 KB, a subagent's, and one under a company's managed Claude settings or a Claude
+Team or Enterprise login wait in the terminal.
 
 Answers take no press for the first 0.6 seconds after they appear or move, so a press meant for one
 request never answers the next. While a request waits in sight, what comes below it leaves it in

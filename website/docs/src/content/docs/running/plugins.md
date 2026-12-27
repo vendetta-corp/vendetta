@@ -519,8 +519,8 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others
-[Secrets](/building/protocol/#secrets) lists) for a paired device, and delete a conversation the
-owner keeps. No table grants it.
+[Secrets](/building/protocol/#secrets) lists) for a paired device, answer an agent's permission
+dialog, and delete a conversation the owner keeps. No table grants it.
 
 ### Leases
 

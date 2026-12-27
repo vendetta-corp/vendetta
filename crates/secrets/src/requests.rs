@@ -102,6 +102,26 @@ pub(crate) enum Answer {
 const JOIN_LEFT_MS: u64 = 2 * 60 * 1000;
 
 impl Open {
+    /// `request`, undecided, with nothing held for it.
+    pub(crate) fn of(request: SecretRequest) -> Self {
+        Self {
+            request,
+            items: Vec::new(),
+            decision: None,
+            settled_ms: None,
+            held: None,
+            vault: None,
+            answer: None,
+            handing: false,
+            command: None,
+            waiting: 0,
+            counted: false,
+            unheard: false,
+            used: false,
+            from: Vec::new(),
+        }
+    }
+
     /// Whether the call opening `new` can wait on this card: nothing else would get
     /// what the owner gives it, and the owner has time to answer.
     fn takes(&self, new: &Self) -> bool {
@@ -131,6 +151,8 @@ impl Open {
             (Actor::Agent(a), Actor::Agent(b)) => {
                 a.conversation_key == b.conversation_key && a.project == b.project
             }
+            // An agent waits on the card its worker raised of the same.
+            (Actor::Worker { .. }, Actor::Agent(_)) => true,
             (a, b) => a == b,
         };
         same && self.command == other.command
@@ -299,13 +321,26 @@ impl Requests {
         };
         let requester = &new.request.requester;
         let theirs = waiting().filter(|open| together(requester, &open.request.requester));
-        let agents = waiting().filter(|open| open.request.requester != Actor::Owner);
+        let agents = waiting()
+            .filter(|open| !matches!(open.request.requester, Actor::Owner | Actor::Worker { .. }));
         if theirs.count() >= OPEN_MOST
             || (*requester != Actor::Owner && agents.count() >= OPEN_TOTAL)
         {
             return Added::Full;
         }
         Added::New(joined(open.entry(new.request.id.clone()).or_insert(new)))
+    }
+
+    /// Puts up the worker's own card, outside what agents may have open; false
+    /// while it is up already.
+    pub(crate) fn raise(&self, new: Open) -> bool {
+        let mut open = self.open.lock().unwrap();
+        let id = new.request.id.clone();
+        let up = open.get(&id).is_some_and(|open| open.decision.is_none());
+        if !up {
+            open.insert(id, new);
+        }
+        !up
     }
 
     /// Moves the end of an open request.

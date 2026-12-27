@@ -38,6 +38,10 @@ const UNKNOWN_QUIET: Duration = Duration::from_secs(60);
 pub(crate) const GONE: &str = "gone: It is no longer running; nothing was restarted.";
 pub(crate) const BUSY: &str = "busy: It is in a turn, or a question or approval is open; \
      nothing was restarted. Force restarts it anyway.";
+/// As [`BUSY`], of an agent whose state is unknown: the same code, so that Force
+/// is offered.
+const MAYBE_BUSY: &str = "busy: What it is doing is not known, so a turn, a question or an \
+     approval may be open; nothing was restarted. Force restarts it anyway.";
 
 impl Control {
     /// Restarts agent `id` for who asks ([`RestartBy`]).
@@ -94,7 +98,7 @@ impl Control {
         let unknown = !force && agent.state == State::Unknown;
         if unknown {
             if !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
-                return Ok(refused(id, BUSY));
+                return Ok(refused(id, MAYBE_BUSY));
             }
         } else if !force {
             let (state, question, _) = idle_state(&agent, &identity.start);
@@ -182,7 +186,7 @@ impl Control {
             return Ok(refused(id, GONE));
         };
         if unknown && !self.settled_unseen(pane.as_ref(), &agent, &identity.start) {
-            return Ok(refused(id, BUSY));
+            return Ok(refused(id, MAYBE_BUSY));
         }
         let (conversation, process_key) = self.identity_keys(id)?;
         if !owners

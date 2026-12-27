@@ -17,8 +17,8 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
+use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
@@ -37,6 +37,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Inspection {
     pub question: Option<Question>,
+    /// The key of the tool call that asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_call: Option<String>,
     pub images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_submit: Option<bool>,
@@ -89,6 +92,8 @@ struct Response {
     error: Option<String>,
     #[serde(default)]
     question: Option<Question>,
+    #[serde(default)]
+    question_call: Option<String>,
     images_supported: bool,
     #[serde(default)]
     text_supported: bool,
@@ -141,6 +146,9 @@ struct Response {
     /// The rows it saw them stored as.
     #[serde(default)]
     rows: Vec<StoredRow>,
+    /// The permission dialogs it saw the owner answer.
+    #[serde(default)]
+    dialog_ends: Vec<DialogEnd>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +212,8 @@ enum Operation<'a> {
     Approve {
         approval_id: &'a str,
         allow: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<&'a str>,
     },
     Choice {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -592,6 +602,7 @@ pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<b
 pub(super) struct Told {
     pub(super) fates: Vec<(String, Delivery)>,
     pub(super) rows: Vec<StoredRow>,
+    pub(super) dialog_ends: Vec<DialogEnd>,
 }
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
@@ -607,6 +618,7 @@ pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     Ok(Told {
         fates: fates.map(|fate| (fate.id, fate.state)).collect(),
         rows: response.rows,
+        dialog_ends: response.dialog_ends,
     })
 }
 
@@ -645,9 +657,16 @@ pub fn read_approvals(
 
 /// The owner's answer to one of those dialogs, once: the Mod ends the call it asks
 /// about, refused, or, approved, unrun for the agent to make again; omp's
-/// extension closes its dialog as that answer. Accepted only once the bridge
-/// has.
-pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Result<()> {
+/// extension closes its dialog as that answer. A plan is approved for the agent
+/// to go on with, or rejected with the owner's `words`, which nothing else
+/// takes. Accepted only once the bridge has.
+pub fn approve(
+    agent: &Agent,
+    start: &str,
+    approval_id: &str,
+    allow: bool,
+    words: Option<&str>,
+) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native approval target is unavailable"))?;
@@ -661,8 +680,15 @@ pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Re
             "Only the agent's terminal can answer that permission dialog",
         ));
     }
+    if words.is_some() && current.plan.is_none() {
+        return Err(rejection("Only a plan is rejected with words"));
+    }
     let response = client
-        .exchange(Operation::Approve { approval_id, allow })?
+        .exchange(Operation::Approve {
+            approval_id,
+            allow,
+            words,
+        })?
         .context("Native approval outcome is unknown")?;
     ensure!(
         response.submitted == Some(true),
@@ -802,6 +828,7 @@ impl Client {
         );
         Ok(Some(Inspection {
             question: response.question,
+            question_call: response.question_call,
             images_supported: response.images_supported,
             can_submit: response.can_submit,
             text_supported: response.text_supported,

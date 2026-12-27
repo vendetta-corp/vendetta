@@ -222,6 +222,8 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
     let _entered = instance.enter();
     let (_directory, server) = server();
     let stream = UnixStream::connect(server.path()).unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    stream.set_read_timeout(Some(limit)).unwrap();
     // Requests whose replies fill the socket, none of them read.
     let mut requests = format!(
         "{{\"type\":\"request\",\"id\":0,\"method\":\"hello\",\"params\":{{\"plugin\":\"test\",\"protocol\":{PROTOCOL}}}}}\n"
@@ -232,23 +234,20 @@ fn a_client_that_stops_reading_loses_its_connection_by_the_reply_deadline() {
         ));
     }
     let writer = stream.try_clone().unwrap();
+    let (sent, written) = std::sync::mpsc::channel();
     let flood = std::thread::spawn(move || {
-        let _ = (&writer).write_all(requests.as_bytes());
+        let _ = sent.send((&writer).write_all(requests.as_bytes()));
     });
-    // The worker shuts its end once a reply waited past the deadline.
-    let started = std::time::Instant::now();
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let ready = poll(
-        // No events asked: a hangup is always reported, and the worker shuts both ways.
-        &mut [PollFd::new(&stream, PollFlags::empty())],
-        Some(&Timespec {
-            tv_sec: 20,
-            tv_nsec: 0,
-        }),
-    )
-    .unwrap();
-    assert_eq!(ready, 1, "the connection outlived its reply deadline");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // The worker takes no more once its replies fill the socket, and shuts
+    // both ways once one waited past the deadline: the write ends there.
+    let written = written.recv_timeout(limit);
+    let error = written.expect("the connection outlived its reply deadline");
+    assert!(error.is_err(), "every request was taken");
+    // What was answered is there to read, and then the end: a reset where it
+    // closed with requests unread.
+    if let Err(error) = std::io::copy(&mut &stream, &mut std::io::sink()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset, "{error}");
+    }
     drop(stream);
     flood.join().unwrap();
 }
@@ -1215,6 +1214,61 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     supervision.trust("kit", tools, pid, start);
     assert!(report("share_items_report").contains("share_items_report takes"));
     assert!(report("tools_report").contains("tools_report takes"));
+}
+
+/// The plugins that relay the owner answer a permission dialog, as each one's
+/// table makes it; no other plugin, whatever its table says.
+#[test]
+fn a_permission_dialog_is_answered_by_the_owners_own_apps() {
+    vendetta_layers_testing::serve();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
+    let supervision = Supervision::default();
+    let server = Server::bind(
+        directory.path().join("control/test.sock"),
+        directory.path().join("no-tmux"),
+        supervision.clone(),
+    )
+    .unwrap();
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let calls = [
+        (
+            "answer_agent_approval",
+            json!({"id": "none", "approval_id": "a".repeat(32), "allow": true}),
+        ),
+        (
+            "answer_agent_dialog",
+            json!({"id": "none", "dialog_id": "d".repeat(32), "option": 0}),
+        ),
+    ];
+    for (name, table, answers) in [
+        ("app", "", true),
+        ("telegram", "", true),
+        ("discord", "", true),
+        ("telegram", "command = ['/bin/true']", false),
+        ("tailscale", "", false),
+        ("mine", "command = ['/bin/true']", false),
+        (
+            "mine",
+            "command = ['/bin/true']\napproves_secrets = true",
+            false,
+        ),
+    ] {
+        let plugin: vendetta_plugins::Plugin = toml::from_str(table).unwrap();
+        supervision.trust(name, plugin.manifest(name), pid, start.clone());
+        let client = Client::connect(server.path(), name).unwrap();
+        for (method, params) in &calls {
+            match client.call(method, params.clone()) {
+                // Past the check: that agent is not there.
+                Ok(answer) => assert!(answers && answer["rejected"] == true, "{name}: {answer}"),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    assert!(!answers && error.contains("owner_only:"), "{name}: {error}");
+                }
+            }
+        }
+        supervision.revoke(pid, &start);
+    }
 }
 
 /// Set in the copy of this test binary the test below runs as the caller.
@@ -2265,7 +2319,8 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     fs::rename(&tmux_socket, &moved).unwrap();
     let (_, answer) = ask("socketless");
     // A tmux server on another socket meanwhile is not the configured one:
-    // its pane is judged by its holder, as before.
+    // its pane is judged by its holder, as before. A Mac does not say which
+    // path a server listens on, so there any may be the configured one.
     let other = TmuxServer("other.sock".into(), directory.path().to_owned());
     other.run(&[
         "-f",
@@ -2282,12 +2337,15 @@ fn an_owner_call_from_a_tmux_pane_is_judged_by_its_configured_plugin() {
     let (_, elsewhere) = caller(&other, "other-report.sock")("elsewhere");
     // Back, so the test's own server is killed at its end.
     fs::rename(&moved, &tmux_socket).unwrap();
-    assert!(
+    let refused = |answer: &str| {
         answer.contains("owner_only")
-            && answer.contains("no tmux server listens on the socket Vendetta is configured for"),
-        "{answer}"
-    );
-    assert!(elsewhere.starts_with("granted "), "{elsewhere}");
+            && answer.contains("no tmux server listens on the socket Vendetta is configured for")
+    };
+    assert!(refused(&answer), "{answer}");
+    match cfg!(target_os = "macos") {
+        true => assert!(refused(&elsewhere), "{elsewhere}"),
+        false => assert!(elsewhere.starts_with("granted "), "{elsewhere}"),
+    }
 }
 
 /// The coordinator's plugin that reads a `local://` reference on the

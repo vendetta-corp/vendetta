@@ -66,6 +66,9 @@ fn plain_entry(entry: &crate::StatusEntry) -> Value {
 }
 
 impl Transport for FakeTransport {
+    fn owner_not_done(&self, _: &Destination) -> bool {
+        self.0.lock().owner_not_done
+    }
     fn capabilities(&self) -> Capabilities {
         // Read before the lock below: `platform` takes it too.
         let platform = self.platform();
@@ -458,6 +461,9 @@ impl Transport for FakeTransport {
         harness.tracked.push((destination.clone(), id.clone()));
         Ok(id)
     }
+    fn root_chat(&self) -> Option<Destination> {
+        self.0.lock().root.clone()
+    }
     fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
         Some(self.0.lock().shown.as_ref()?.contains(id))
     }
@@ -588,7 +594,7 @@ impl Transport for FakeTransport {
         ensure!(!harness.fail_edit, "lost keyboard edit receipt");
         Ok(())
     }
-    fn send(&mut self, _destination: &Destination, message: &crate::Rendered) -> Result<()> {
+    fn send(&mut self, destination: &Destination, message: &crate::Rendered) -> Result<()> {
         let mut harness = self.0.lock();
         let text = message.payload["text"]
             .as_str()
@@ -624,6 +630,7 @@ impl Transport for FakeTransport {
             return Err(crate::Refused { retry_after }.into());
         }
         harness.sent.push(message.payload.clone());
+        harness.sent_chats.push(destination.clone());
         let quiet = harness.quiet;
         harness.sent_quiet.push(quiet);
         let routine = harness.routine;
