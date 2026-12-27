@@ -1982,6 +1982,40 @@ fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it(
     );
 }
 
+/// Given to the process its worker resumed, or shown as refused with why.
+#[test]
+fn app_a_message_to_an_ended_chat_of_another_worker_is_given_once_or_refused() {
+    for (target, given) in [("$1:@1.%1", true), ("$1:@1.%2", false)] {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        prepare_dead_resume(&harness);
+        resume_elsewhere(&harness, target);
+        let id = app_text(&hub, &topic, "continue there");
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert_eq!(resume_calls(&harness).len(), 1, "{target}");
+        let sent = (
+            "send_message".to_owned(),
+            json!({"id":"resumed","text":"continue there"}),
+        );
+        let expected = if given { vec![sent] } else { vec![] };
+        assert_eq!(mutations(&harness), expected, "{target}");
+        let shown = app_messages(&hub);
+        let shown = shown
+            .iter()
+            .find(|message| message["id"] == id.as_str())
+            .unwrap();
+        if given {
+            assert_eq!(shown["outcome"], "accepted", "{shown}");
+        } else {
+            assert_eq!(shown["outcome"], "rejected", "{shown}");
+            assert!(shown["reason"].is_string(), "{shown}");
+        }
+    }
+}
+
 fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
         page_marks: None,

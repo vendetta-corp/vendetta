@@ -134,6 +134,33 @@ fn resumed_prompt_rejects_same_numeric_target_on_another_physical_server() {
     ));
 }
 
+/// Another worker's agent is known by the pane it has there.
+#[test]
+fn a_prompt_to_an_ended_conversation_of_another_worker_is_given_once() {
+    for (target, given) in [("$1:@1.%1", true), ("$1:@1.%2", false)] {
+        let (_directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        prepare_dead_resume(&harness);
+        resume_elsewhere(&harness, target);
+        update(&mut router, &harness, 1, "continue there", false);
+        for _ in 0..3 {
+            router.tick().unwrap();
+        }
+        assert_eq!(resume_calls(&harness).len(), 1, "{target}");
+        let sent = (
+            "send_message".to_owned(),
+            json!({"id":"resumed","text":"continue there"}),
+        );
+        let expected = if given { vec![sent] } else { vec![] };
+        assert_eq!(mutations(&harness), expected, "{target}");
+        let texts = sent_texts(&harness);
+        let refused = texts
+            .iter()
+            .any(|text| text.starts_with("Nothing was submitted"));
+        assert_eq!(refused, !given, "{target}: {texts:?}");
+    }
+}
+
 #[test]
 fn dead_control_root_and_question_buttons_never_restore() {
     let (_directory, harness, mut router) = fixture("input");
