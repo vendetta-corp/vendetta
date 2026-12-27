@@ -41,6 +41,7 @@ LINK = "crates/protocol/src/rpc/coordinator.rs", r"const LINK_PROTOCOL\w*: u32 =
 LOG = "crates/message-log/src/lib.rs", r"const FORMAT: i64 = \d+"  # the message log and its reader
 RUN = uuid.uuid4().hex  # this deploy, in each machine's state
 SETTLE = float(os.environ.get("VENDETTA_TEST_DEPLOY_SETTLE_MS") or 90_000) / 1000
+LOOK = float(os.environ.get("VENDETTA_TEST_DEPLOY_ANSWER_MS") or 30_000) / 1000
 began = time.monotonic()
 printing = threading.Lock()
 
@@ -162,17 +163,17 @@ class Host:
         given = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
         return subprocess.run(argv, capture_output=True, timeout=limit, cwd=Path.home(), **given)
 
-    def host_sh(self, step, commit, limit, *more):
+    def host_sh(self, step, commit, limit, *more, tries=4):
         """What a step of host.sh says. A call whose connection was lost is made again: the step waits for
         the one that still runs."""
         error = ""
-        for attempt in range(4):
+        for attempt in range(tries):
             if attempt:
                 time.sleep(min(3, SETTLE / 5) * attempt)
             try:
                 done = self.shell(shlex.join(["bash", "-s", "--", step, commit, *more]), HOST_SH.read_bytes(), limit)
             except subprocess.TimeoutExpired:
-                error = f"no answer in {limit} s"
+                error = f"no answer in {limit:g} s"
                 continue
             said, ended, code = done.stdout.decode(errors="replace").rpartition("@@ended ")
             error = done.stderr.decode(errors="replace").strip()
@@ -184,6 +185,16 @@ class Host:
 
     def facts(self, commit=""):
         return parsed(self.host_sh("facts", commit, 120))
+
+    def look(self):
+        """Says what runs there, what a deploy is at and what the services told of in the last half hour.
+        Asked once and briefly: the machines' own watch runs on while someone waits for the deploy's end."""
+        now = parsed(self.host_sh("facts", "", LOOK, tries=1))
+        self.say(f"runs {now['commit'][:9] or 'an unknown commit'}: " + (" ".join(sorted(services(now))) or "nothing"))
+        listed = now["workers"]
+        for worker in (listed["workers"] if isinstance(listed, dict) else listed) or []:
+            self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
+        self.say(self.host_sh("look", "", LOOK, tries=1))
 
     def reach(self):
         """Whether it answers; what runs there is kept in `before`."""
@@ -400,6 +411,10 @@ def others(coordinator, workers, commit):
 
 def deploy(args):
     hosts = machines(args.host, args.ssh)
+    if args.look:
+        answers, failed = together(hosts, Host.reach)
+        _, late = together([host for host in hosts if answers[host.name]], Host.look)
+        return failed | late, [host.name for host in hosts if answers[host.name] is False]
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines
         chosen = None if args.archives or args.back else pool.submit(choose, args.commit)
         answers, failed = together(hosts, Host.reach)
@@ -482,6 +497,7 @@ def deploy(args):
     _, late = together(good, lambda host: host.step("done", commit, 420))
     failed |= late
     _, late = together([host for host in good if int(host.before["people"] or 0)], lambda host: host.people(commit))
+    together(hosts, Host.look)  # its own failure is said, and fails nothing
     if not failed and not args.archives:
         for old in CACHE.iterdir():
             if old.name != commit:
@@ -495,11 +511,14 @@ def main():
     parser.add_argument("--host", action="append", metavar="NAME[=SSH]", help="only this machine; empty SSH: this one")
     parser.add_argument("--ssh", metavar="COMMAND", help="in place of [deploy] ssh_command, as 'tailscale ssh'")
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where; change nothing")
+    parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
     parser.add_argument("--repair", metavar="PROGRAM", help="makes what COMMIT saved readable for the version before: run "
                         "by a machine that goes back, its services stopped; with --try it changes nothing")
     args = parser.parse_args()
+    if args.look and (args.commit or args.back or args.archives or args.repair or args.dry_run):
+        parser.error("--look only looks: it goes with --host and --ssh")
     if args.back and args.dry_run:
         parser.error("--back has no --dry-run: it goes back")
     if args.repair and not Path(args.repair).is_file():
@@ -509,11 +528,11 @@ def main():
     except Failed as error:
         sys.exit(f"deploy: {error}")
     for name in off:
-        say(name, ("NOT PUT BACK" if args.back else "NOT DEPLOYED") + ": it did not answer")
+        say(name, ("NOT PUT BACK" if args.back else "NOT SEEN" if args.look else "NOT DEPLOYED") + ": it did not answer")
     if failed or off:
         sys.exit("deploy: " + "; ".join(filter(None, (failed and "failed on " + ", ".join(failed),
                                                       off and "no answer from " + ", ".join(off)))))
-    say("deploy", "all done")
+    say("deploy", "looked" if args.look else "all done")
 
 
 if __name__ == "__main__":
