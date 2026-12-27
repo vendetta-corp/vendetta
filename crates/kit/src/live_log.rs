@@ -362,19 +362,16 @@ impl<'a> Composer<'a> {
         let (of, places, live) = (self.of, self.places, self.live);
         let (stand, end, now) = (of.stand, places.end, of.now_ms);
         let is_late = memory.due_ms.is_some_and(|due| now > due + LATE_MS);
-        if of.running {
+        // Nothing is waited for before the connection's first changes are answered.
+        let waits = !of.running && of.answered;
+        if !waits {
             memory.quiet_ms = None;
-        } else if is_late || !of.answered {
+        } else if is_late {
             memory.quiet_ms = Some(now);
         }
         let is_whole = stand.read && !stand.catching_up && !stand.failed && stand.as_of.is_none();
-        let quiet_ms = match of.running {
-            true => None,
-            false => {
-                let since = *memory.quiet_ms.get_or_insert(now);
-                (is_whole && of.answered).then_some(since)
-            }
-        };
+        let since = waits.then(|| *memory.quiet_ms.get_or_insert(now));
+        let quiet_ms = since.filter(|_| is_whole);
         memory.waits = Waits {
             all: std::mem::take(&mut memory.waits.all),
             drawing: memory.waits.drawing + 1,

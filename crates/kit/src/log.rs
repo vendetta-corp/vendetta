@@ -1029,7 +1029,11 @@ impl LogBook {
             self.listed = false;
             return changed;
         }
-        computer.answered = true;
+        if !std::mem::replace(&mut computer.answered, true) {
+            // What waits in them for its row is given its time from here on, also with nothing new.
+            let open = computer.held.iter().filter(|(_, held)| held.open);
+            (changed.chats).extend(open.map(|(chat, _)| (worker.into(), chat.clone())));
+        }
         let Some(at) = answer.at else {
             return changed;
         };

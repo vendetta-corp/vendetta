@@ -42,6 +42,14 @@ fn turn(sources: Value, said: Value) -> Value {
 fn read(book: &mut LogBook, rows: &Value) {
     book.connected();
     book.open("w", "c");
+    answer(book, rows);
+    assert!(book.stand("w", "c").read);
+}
+
+/// Answers all `book` asks, of a log whose newest rows are `rows`: whether the app draws the chat
+/// again for it.
+fn answer(book: &mut LogBook, rows: &Value) -> bool {
+    let mut draws = false;
     for _ in 0..10 {
         for ask in book.asks() {
             let at = json!({"epoch": "l", "rev": 9, "seen": 9});
@@ -52,10 +60,11 @@ fn read(book: &mut LogBook, rows: &Value) {
                 "changes" => json!({"at": at}),
                 other => panic!("{other}"),
             };
-            book.answered(&ask.id, &answer.to_string());
+            let changed = book.answered(&ask.id, &answer.to_string());
+            draws |= changed.chats.contains(&("w".into(), "c".into()));
         }
     }
-    assert!(book.stand("w", "c").read);
+    draws
 }
 
 fn row(n: u64, source: &str, text: &str) -> Value {
@@ -304,4 +313,32 @@ fn a_page_read_again_keeps_the_ids_that_are_drawn() {
     read(&mut book, &rows);
     chat.draw_logged("t1", &mut book, 2);
     assert_eq!(ids(&chat), ["c.2", "40~0", "40~1"]);
+}
+
+#[test]
+fn what_never_got_its_row_has_its_minute_again_after_a_reconnect_with_nothing_new() {
+    let mut chat = Chat::new();
+    let mut book = LogBook::default();
+    let lost = json!([{"id": "41", "topic": "t1", "from": "agent", "ts": 6000, "kind": "text",
+        "text": "Lost", "format": "markdown", "sources": ["a/1"], "said": [6000], "log_chat": "c"}]);
+    let mut idle = snapshot(Some("c"), json!([line(0, 1)]), lost);
+    idle["topics"][0]["state"] = "idle".into();
+    let unlogged = |chat: &Chat| chat.drawn("t1").iter().any(|m| m.unlogged);
+    let rows = json!([row(1, "z", "Before")]);
+    chat.apply(&idle);
+    read(&mut book, &rows);
+    assert_eq!(chat.draw_logged("t1", &mut book, 1_000), Some(60_000));
+
+    // The snapshot draws it before the first changes are answered: no minute passes meanwhile.
+    book.connected();
+    chat.apply(&idle);
+    assert_eq!(chat.draw_logged("t1", &mut book, 11_000), None);
+    assert!(answer(&mut book, &rows), "the chat is drawn again");
+    assert_eq!(chat.draw_logged("t1", &mut book, 12_000), Some(60_000));
+    assert!(!unlogged(&chat));
+    // Only the connection's first: later ones with nothing new draw nothing.
+    book.told(Some("w"));
+    assert!(!answer(&mut book, &rows));
+    assert_eq!(chat.draw_logged("t1", &mut book, 72_000), None);
+    assert!(unlogged(&chat));
 }
