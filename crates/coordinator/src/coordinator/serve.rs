@@ -1029,7 +1029,8 @@ pub(super) fn worker_call(
         return whole_call(coordinator, id, contained, params);
     }
     if method == "fleet_delete_later" {
-        return super::waiting_deletions::ask(coordinator, params);
+        let asked = super::waiting_deletions::ask(coordinator, &serde_json::from_value(params)?)?;
+        return Ok(serde_json::to_value(asked)?);
     }
     if method == "fleet_take_back_deletion" {
         return super::waiting_deletions::take_back(coordinator, params);

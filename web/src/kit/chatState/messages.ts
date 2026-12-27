@@ -85,6 +85,11 @@ export function findLocal(state: ChatState, clientId: string): Message | undefin
   return undefined;
 }
 
+/** Whether a send in a chat a snapshot set aside, which no chat shows, still waits for Vendetta; undefined when it is in none. */
+export function asideSending(state: ChatState, clientId: string): boolean | undefined {
+  return engineOf(state).asideSending(clientId);
+}
+
 /** A failed message is only ever resent by the owner, never automatically. */
 export function discard(state: ChatState, clientId: string): ChatState {
   return call(state, (e) => e.discard(clientId))[0];

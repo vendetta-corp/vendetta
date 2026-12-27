@@ -244,6 +244,8 @@ struct RouteDestination: View {
     var body: some View {
         if case .topic(let topic) = route {
             ChatView(topic: topic).id(topic).toolbar(.hidden, for: .tabBar)
+        } else if case .log(let name) = route {
+            LogChatView(name: name).id(name).toolbar(.hidden, for: .tabBar)
         } else {
             screen.tabBarGround()
         }
@@ -251,7 +253,7 @@ struct RouteDestination: View {
 
     @ViewBuilder private var screen: some View {
         switch route {
-        case .topic: EmptyView()
+        case .topic, .log: EmptyView()
         case .project(let project): ProjectView(project: project)
         case .tasks: TasksView()
         case .task(let id): TasksView(open: id)

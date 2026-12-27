@@ -174,6 +174,7 @@ fn a_chat_at_rest_goes_once_its_computer_is_back() {
     let (_back, back) = agent(&pair.b, "back", "words-taken-back");
     let said = ["words-that-go", "words-taken-back"];
     pair.copied(&said);
+    Copies(&pair.coordinator).transcripts(&pair.b, &pair.b_id, &said);
     let [there, back] = [&goes, &back].map(|key| pair.there(key));
     pair.cut();
 
@@ -203,7 +204,10 @@ fn a_chat_at_rest_goes_once_its_computer_is_back() {
     a.0.linked_to(&coordinator.world, "a");
     let copies = Copies(&coordinator);
     for words in said {
-        assert!(copies.holds(words), "{words}");
+        assert!(
+            copies.holds(words) && copies.session_says(&b_id, words),
+            "{words}"
+        );
     }
     let taken = wait(
         || "one is taken back".into(),
@@ -215,7 +219,9 @@ fn a_chat_at_rest_goes_once_its_computer_is_back() {
     coordinator.restore();
     let log = b.state().join("log");
     gone("the chat, on both", || {
-        holds(&log, "words-that-go") || copies.holds("words-that-go")
+        holds(&log, "words-that-go")
+            || copies.holds("words-that-go")
+            || copies.session_says(&b_id, "words-that-go")
     });
     shows(&a, &[]);
     assert!(row(&b, &goes).is_none());
@@ -225,6 +231,7 @@ fn a_chat_at_rest_goes_once_its_computer_is_back() {
         || row(&a, &back).filter(Value::is_null),
     );
     copies.same(&b, &b_id, &["words-taken-back"]);
+    copies.transcripts(&b, &b_id, &["words-taken-back"]);
     assert_eq!(alerts(&b).len(), 0);
 }
 
@@ -323,7 +330,9 @@ fn a_chat_goes_as_its_computer_is_removed_for_good() {
     let pair = Pair::start();
     let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
     let (_stays, _) = agent(&pair.b, "stays", "words-that-stay");
-    pair.copied(&["words-that-go", "words-that-stay"]);
+    let said = ["words-that-go", "words-that-stay"];
+    pair.copied(&said);
+    Copies(&pair.coordinator).transcripts(&pair.b, &pair.b_id, &said);
     let goes = pair.there(&goes);
     pair.cut();
     pair.delete(&goes);
@@ -331,7 +340,9 @@ fn a_chat_goes_as_its_computer_is_removed_for_good() {
     (pair.coordinator).call("coordinator_remove", json!({"id": pair.b_id}));
     shows(&pair.a, &[]);
     let copies = Copies(&pair.coordinator);
-    gone("its copy", || copies.holds("words-that-go"));
+    gone("its copy", || {
+        copies.holds("words-that-go") || copies.session_says(&pair.b_id, "words-that-go")
+    });
     assert!(copies.holds("words-that-stay"));
     assert!(holds(&pair.b.state().join("log"), "words-that-go"));
     // Every app hears that it was deleted, and its row is gone.

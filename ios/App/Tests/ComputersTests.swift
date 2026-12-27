@@ -21,6 +21,7 @@ final class ComputersTests: XCTestCase {
         defaults = UserDefaults(suiteName: suite)
         MockSocket.resetRecords()
         MockList.reset()
+        MockLog.reset()
         setenv("VENDETTA_TEST_FALLBACK_MS", "300", 1)
         setenv("VENDETTA_TEST_RETRY_MS", "600", 1)
         MockFleet.on = true
@@ -828,7 +829,21 @@ final class ComputersTests: XCTestCase {
         computers.choose(try worker(computers, desk))
         await online(computers)
         computers.model.setDraft("for desk", for: "t-running")
+        let left = computers.model
+        left.log.showList()
+        await until("the log's chats") { left.log.list?.chats.isEmpty == false }
+        left.log.hideList()
+        // Kept on this phone, and once more as the pairing ends.
+        let log = LogStore(beside: ComputerStores.at(directory, Computer(id: desk, name: "desk")).persistence)
+        await until("kept") { !log.load().isEmpty }
+        left.log.showList()
+        MockLog.shared.say("c-parity", "One more")
+        try await Task.sleep(for: .milliseconds(300))
+        left.log.hideList()
         computers.model.unpair()
+        XCTAssertNil(left.log.list)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.url.path))
         XCTAssertNil(keychain.load())
         XCTAssertFalse(computers.model.hasCredentials)
         XCTAssertTrue(computers.workers.isEmpty)

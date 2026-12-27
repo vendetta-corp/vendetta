@@ -361,8 +361,7 @@ impl WaitingDeletions {
 
 /// `fleet_delete_later {agent, exited}`: the owner deletes an agent whose worker
 /// is off.
-pub(super) fn ask(coordinator: &Coordinator, params: Value) -> Result<Value> {
-    let asked: DeleteAgent = serde_json::from_value(params)?;
+pub(super) fn ask(coordinator: &Coordinator, asked: &DeleteAgent) -> Result<DeletionAsked> {
     let (worker, agent) = worker_identity(&asked.agent).context("It names no worker's agent")?;
     conversation_identity(agent).context("It names no agent's conversation")?;
     ensure!(
@@ -370,8 +369,7 @@ pub(super) fn ask(coordinator: &Coordinator, params: Value) -> Result<Value> {
         "Its worker is not one of the owner's"
     );
     let now = super::now_ms();
-    let kept = (coordinator.deletions).ask(&asked.agent, asked.exited, now)?;
-    Ok(serde_json::to_value(kept)?)
+    (coordinator.deletions).ask(&asked.agent, asked.exited, now)
 }
 
 /// `fleet_take_back_deletion {agent}`: the owner wants it kept after all.
@@ -530,10 +528,11 @@ fn call(
 
 /// Deletes what is here of conversation `key`, which its worker can't say: its
 /// copied chat, and the app's.
-fn forget(coordinator: &Coordinator, key: &str) -> Result<()> {
+pub(super) fn forget(coordinator: &Coordinator, key: &str) -> Result<()> {
     let (worker, agent) = worker_identity(key).context("Not a worker's key")?;
     let (harness, session) = conversation_identity(agent).context("Not a conversation's")?;
     coordinator.message_logs.forget(worker, harness, session)?;
+    coordinator.deletions.deleted_since(&[key.to_owned()])?;
     coordinator.deleted_chats.add(vec![DeletedConversation {
         conversation: key.to_owned(),
         processes: Vec::new(),

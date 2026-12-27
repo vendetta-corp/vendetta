@@ -51,12 +51,15 @@ pub const CALLS: &[(&str, For)] = &[
     ("lease_fence", For::Owners),
     ("lease_release", For::Owners),
     ("lease_renew", For::Owners),
-    // Its own message log's copy, which no call reads (`message_logs.rs`).
+    // Its own message log's copy, which it alone writes (`message_logs.rs`).
     ("log_anew", For::Owners),
     ("log_at", For::Owners),
     ("log_copy", For::Owners),
     ("log_delete", For::Owners),
     ("log_file", For::Owners),
+    ("log_session_at", For::Owners),
+    ("log_session_pieces", For::Owners),
+    ("log_session_put", For::Owners),
     ("plugin_install_confirm", For::Owners),
     ("plugin_install_retry", For::Owners),
     ("plugin_installs", For::Owners),

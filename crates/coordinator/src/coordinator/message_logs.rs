@@ -1,9 +1,12 @@
-//! The copies of the workers' message logs, one database a worker (docs/dev/coordinator.md).
+//! The copies of the workers' message logs with their session files, a folder a worker
+//! (docs/dev/coordinator.md).
 //!
-//! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
-//! comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
-//! printed lines name workers and counts, never what a chat says: a batch that cannot be read is
-//! refused without the parser's words, which quote it.
+//! A worker writes its own copy, on its link, and nobody else's; only the owner's app reads them
+//! ([`reading`]). Each batch comes with the place it follows on, so what is lost or comes twice
+//! shows at once. Errors and printed lines name workers and counts, never what a chat says: a
+//! batch that cannot be read is refused without the parser's words, which quote it.
+
+pub(super) mod reading;
 
 use super::{link::Link, serve::Coordinator};
 use anyhow::{Result, anyhow, bail};
@@ -16,9 +19,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, Room, Watch};
+use vendetta_message_log::{Changes, Copied, Error, Fill, Gone, NewPiece, Room, Watch};
 
-/// Below this much free no rows and files are taken, so the coordinator's own state still fits.
+/// Below this much free no rows and files are taken, so the coordinator's own state still fits; and
+/// below twice this no session files, so that the messages go on longest.
 /// Each copy sets a little aside for deleting.
 const ROOM: Room = Room {
     accept: 2_000_000_000,
@@ -34,6 +38,7 @@ pub struct MessageLogs {
     room: Room,
     open: Mutex<HashMap<String, Open>>,
     looked: Mutex<Option<Instant>>,
+    readers: reading::Readers,
 }
 
 impl MessageLogs {
@@ -51,6 +56,7 @@ impl MessageLogs {
             room,
             open: Mutex::default(),
             looked: Mutex::default(),
+            readers: Default::default(),
         })
     }
 
@@ -67,11 +73,23 @@ impl MessageLogs {
         let mut open = lock(&open);
         let copied = match &mut *open {
             Some(copied) => copied,
-            none => none.insert(Copied::open(&self.folder.join(worker), self.room)?),
+            none => {
+                let copied = none.insert(Copied::open(&self.folder.join(worker), self.room)?);
+                if copied.short > 0 {
+                    eprintln!(
+                        "Coordinator: {} session files in worker {worker}'s copy were not whole; what is missing is asked for again",
+                        copied.short
+                    );
+                }
+                copied
+            }
         };
         let done = work(copied);
         if let Err(error) = &done
-            && !matches!(error, Error::NotNext | Error::DiskFull)
+            && !matches!(
+                error,
+                Error::NotNext | Error::DiskFull | Error::NoChat | Error::Gone
+            )
         {
             *open = None;
         }
@@ -92,12 +110,16 @@ impl MessageLogs {
                 match self.with(id, |copied| copied.take(&params.changes)) {
                     // The answer says where it stands, and that it is full.
                     Err(Error::NotNext | Error::DiskFull) => {}
-                    taken => taken?,
+                    taken => {
+                        taken?;
+                        self.readers.tell(id);
+                    }
                 }
             }
             "log_delete" => {
                 let params: Delete = read(params, method)?;
                 self.with(id, |copied| copied.delete(&params.gone))?;
+                self.readers.tell(id);
                 return Ok(json!({}));
             }
             "log_file" => {
@@ -115,11 +137,57 @@ impl MessageLogs {
                 }
                 return Ok(json!({}));
             }
+            "log_session_at" => {
+                let params: Session = read(params, method)?;
+                let files = match self.with(id, |copied| copied.session_files(&params.chat)) {
+                    Err(Error::NoChat | Error::Gone) => None,
+                    files => Some(files?),
+                };
+                return Ok(json!({ "files": files }));
+            }
+            "log_session_pieces" => {
+                let params: SessionPieces = read(params, method)?;
+                let pieces = self.with(id, |copied| {
+                    copied.session_pieces(&params.chat, &params.name)
+                })?;
+                return Ok(json!({ "pieces": pieces }));
+            }
+            "log_session_put" => {
+                let params: SessionPut = read(params, method)?;
+                let packed = params
+                    .data
+                    .map(|data| STANDARD.decode(data))
+                    .transpose()
+                    .map_err(|_| unread(method))?;
+                let piece = packed.as_ref().map(|packed| NewPiece {
+                    hash: &params.hash,
+                    packed,
+                });
+                let put = self.with(id, |copied| {
+                    copied.put_session(
+                        &params.chat,
+                        &params.name,
+                        params.from,
+                        piece.as_ref(),
+                        params.modified,
+                    )
+                });
+                let full = matches!(put, Err(Error::DiskFull));
+                let taken = match put {
+                    Err(Error::DiskFull | Error::NotNext | Error::NoChat | Error::Gone) => false,
+                    put => {
+                        put?;
+                        true
+                    }
+                };
+                return Ok(json!({"taken": taken, "full": full}));
+            }
             "log_anew" => {
                 eprintln!(
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
                 );
                 self.with(id, Copied::begin_anew)?;
+                self.readers.tell(id);
             }
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
@@ -131,7 +199,10 @@ impl MessageLogs {
     pub(super) fn forget(&self, worker: &str, harness: &str, conversation: &str) -> Result<()> {
         // One without a copy is not to be given one.
         if self.folder.join(worker).is_dir() {
-            self.with(worker, |copied| copied.forget(harness, conversation))?;
+            self.with(worker, |copied| {
+                copied.delete_conversation(harness, conversation)
+            })?;
+            self.readers.tell(worker);
         }
         Ok(())
     }
@@ -169,6 +240,30 @@ struct File {
     offset: u64,
     /// None when its worker has it no more.
     data: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Session {
+    chat: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPieces {
+    chat: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SessionPut {
+    chat: String,
+    name: String,
+    from: u64,
+    /// Of the piece unpacked, and the piece; none when the file only ends sooner.
+    #[serde(default)]
+    hash: String,
+    data: Option<String>,
+    /// With the last piece.
+    modified: Option<i64>,
 }
 
 fn read<T: DeserializeOwned>(params: Value, method: &str) -> Result<T> {

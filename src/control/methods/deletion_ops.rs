@@ -162,11 +162,7 @@ impl Control {
                     if let Some(Ok(deletion)) = later {
                         return Ok(vendetta_protocol::rpc::teams::AgentDeleted {
                             agent: key.to_owned(),
-                            reason: Some(
-                                "Its computer is off or can't be reached; it is deleted once \
-                                 that is back"
-                                    .into(),
-                            ),
+                            reason: Some(vendetta_protocol::rpc::deletions::DELETED_LATER.into()),
                             deletion: Some(deletion),
                             ..Default::default()
                         });

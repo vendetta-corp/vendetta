@@ -219,6 +219,29 @@ export const keptVoice = {
   },
 };
 
+/** The chats read from the message log, as the kit's book saves them. */
+export const keptLog = {
+  async load(): Promise<string> {
+    try {
+      const saved: unknown = await get("log", state);
+      return typeof saved === "string" ? saved : "";
+    } catch {
+      return "";
+    }
+  },
+  /** Whether it was kept. Without room the older one goes too: it may hold a chat deleted since. */
+  async save(book: string): Promise<boolean> {
+    try {
+      await set("log", book, state);
+      return true;
+    } catch {
+      await keptLog.clear();
+      return false;
+    }
+  },
+  clear: () => del("log", state).catch(() => {}),
+};
+
 /** When a send first went, and as which device: a server knows one again by both, for a day. */
 export interface FirstSent {
   at?: number;
@@ -398,6 +421,12 @@ export class BlobCache {
     del(id, outboxStore).catch(() => {});
     del(id, blobStore).catch(() => {});
     del(id, blobIndex).catch(() => {});
+  }
+
+  /** Forgets the downloads whose IDs start with one of `starts`. */
+  async removeAll(starts: string[]) {
+    const kept = (await keys(blobStore).catch(() => [])) as string[];
+    for (const id of new Set([...this.urls.keys(), ...kept])) if (starts.some((start) => id.startsWith(start))) this.remove(id);
   }
 
   private schedulePrune() {

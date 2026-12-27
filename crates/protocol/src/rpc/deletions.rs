@@ -79,6 +79,10 @@ pub struct BoundChatsDeleted {
     pub left: Vec<String>,
 }
 
+/// Said of a deletion that waits.
+pub const DELETED_LATER: &str =
+    "Its computer is off or can't be reached; it is deleted once that is back";
+
 /// How far a deletion is that the owner asked for while the agent's worker was
 /// off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -31,7 +31,12 @@ pub(super) fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::A
 }
 
 /// `/clear` in `agent`, whose process goes on as conversation `after`, which says `text`.
-fn clear(worker: &Worker, agent: &mut crate::world::Agent, after: &str, text: &str) -> String {
+pub(super) fn clear(
+    worker: &Worker,
+    agent: &mut crate::world::Agent,
+    after: &str,
+    text: &str,
+) -> String {
     let sessions = worker.0.agents_dir().join("fixture-home/sessions/fixture");
     let folder = worker.0.dir.join(&agent.session);
     let header = json!({"type": "session", "id": after, "cwd": folder});
@@ -105,29 +110,78 @@ impl Copies<'_> {
         );
     }
 
+    /// Waits until the copy of `worker` has each transcript of its fixture agents, byte for byte,
+    /// that `texts` are in.
+    pub(super) fn transcripts(&self, worker: &Worker, id: &str, texts: &[&str]) {
+        let sessions = worker.0.run(|| {
+            PathBuf::from(vendetta_instance::var_os("FIXTURE_AGENT_DIR").unwrap()).join("sessions")
+        });
+        let own: Vec<Vec<u8>> = files(&sessions)
+            .into_iter()
+            .filter(|bytes| texts.iter().any(|text| has(bytes, text)))
+            .collect();
+        assert!(!own.is_empty(), "{texts:?} were said");
+        wait(
+            || format!("the copy has the transcripts of {texts:?}"),
+            || {
+                let there = self.sessions(id)?;
+                own.iter().all(|own| there.contains(own)).then_some(())
+            },
+        );
+    }
+
+    /// Every session file in the copy of worker `id`.
+    fn sessions(&self, id: &str) -> Option<Vec<Vec<u8>>> {
+        let copy = taken(&self.folder().join(id));
+        let copy = Copied::open(copy.path(), ROOM).ok()?;
+        let mut all = Vec::new();
+        for chat in copy.log().chats().ok()? {
+            for file in copy.session_files(&chat.id).ok()? {
+                let mut bytes = Vec::new();
+                copy.read_session(&chat.id, &file.name, &mut bytes).ok()?;
+                all.push(bytes);
+            }
+        }
+        Some(all)
+    }
+
+    /// Whether any session file there says `text`: packed, a search of the files finds none.
+    pub(super) fn session_says(&self, id: &str, text: &str) -> bool {
+        self.sessions(id)
+            .is_none_or(|all| all.iter().any(|bytes| has(bytes, text)))
+    }
+
     /// Whether any file of the copies holds `text`.
     pub(super) fn holds(&self, text: &str) -> bool {
         holds(&self.folder(), text)
     }
 }
 
-pub(super) fn holds(folder: &Path, text: &str) -> bool {
+fn has(bytes: &[u8], text: &str) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
+}
+
+/// Every file in `folder`, and in those within.
+fn files(folder: &Path) -> Vec<Vec<u8>> {
     let mut folders = vec![folder.to_owned()];
+    let mut files = Vec::new();
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 folders.push(path);
-            } else if std::fs::read(&path).is_ok_and(|bytes| {
-                bytes
-                    .windows(text.len())
-                    .any(|part| part == text.as_bytes())
-            }) {
-                return true;
+            } else {
+                files.extend(std::fs::read(&path));
             }
         }
     }
-    false
+    files
+}
+
+pub(super) fn holds(folder: &Path, text: &str) -> bool {
+    files(folder).iter().any(|bytes| has(bytes, text))
 }
 
 pub(super) fn gone(what: &str, holds: impl Fn() -> bool) {
@@ -154,6 +208,7 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     // What is said and deleted while the coordinator is away follows, over a restart too.
     let (_two, second) = agent(&a, "two", "to-be-deleted");
     copies.same(&a, &id, &["to-be-deleted"]);
+    copies.transcripts(&a, &id, &["while-linked", "to-be-deleted"]);
     coordinator.cut();
     a.0.reply(&one, "while-cut");
     let deleted = a.owner("delete_agent", json!({ "agent": second }));
@@ -167,7 +222,10 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
         &id,
         &["before-any-coordinator", "while-linked", "while-cut"],
     );
-    gone("the deleted chat, there", || copies.holds("to-be-deleted"));
+    gone("the deleted chat, there", || {
+        copies.holds("to-be-deleted") || copies.session_says(&id, "to-be-deleted")
+    });
+    copies.transcripts(&a, &id, &["while-cut"]);
 
     // Another worker gets its own copy, an empty one; a batch not understood is not quoted.
     let other = StandIn::join(&coordinator, "other");
@@ -206,19 +264,19 @@ fn two_workers_each_keep_and_copy_their_own_agents_words() {
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that
-/// ended; the first is the owner's to keep, and stays on the computer and in the copy.
+/// ended; the first stays on the computer and in the copy until the owner deletes it.
 #[test]
-fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
+fn auto_delete_leaves_the_chat_its_process_ran_before() {
     timers(&[("AUTO_DELETE_FIRST", "500"), ("AUTO_DELETE_CHECK", "500")]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "[auto_delete]\nephemeral_after = \"1m\"\n");
     let id = a.join(&coordinator, "a");
-    let (mut one, before) = agent(&a, "before", "kept-before-clear");
-    a.owner("keep_agents", json!({"agents": [before], "kept": true}));
+    let (mut one, before) = agent(&a, "before", "stays-from-before");
 
     let after = clear(&a, &mut one, "after", "goes-after-clear");
-    copies.same(&a, &id, &["kept-before-clear", "goes-after-clear"]);
+    copies.same(&a, &id, &["stays-from-before", "goes-after-clear"]);
+    copies.transcripts(&a, &id, &["stays-from-before", "goes-after-clear"]);
     a.owner(
         "ephemeral_agents",
         json!({"agents": [after], "ephemeral": true}),
@@ -251,7 +309,16 @@ fn auto_delete_leaves_a_kept_chat_its_process_ran_before() {
     gone("the chat after /clear", || {
         holds(&log, "goes-after-clear") || copies.holds("goes-after-clear")
     });
-    copies.same(&a, &id, &["kept-before-clear"]);
+    copies.same(&a, &id, &["stays-from-before"]);
+    assert!(copies.session_says(&id, "stays-from-before"));
+    assert!(!copies.session_says(&id, "goes-after-clear"));
+    let deleted = a.owner("delete_agent", json!({ "agent": before }));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    gone("the chat before /clear", || {
+        holds(&log, "stays-from-before")
+            || copies.holds("stays-from-before")
+            || copies.session_says(&id, "stays-from-before")
+    });
 }
 
 #[test]
@@ -288,4 +355,29 @@ fn a_full_coordinator_takes_no_rows_and_the_owner_hears_of_it_once() {
     assert_eq!(answer.log().chats().unwrap(), []);
     assert!(!copies.holds("waits-for-room"));
     assert_eq!(told(), 1);
+}
+
+/// The last room is the messages': session files are turned away first, and that holds up none.
+#[test]
+fn messages_go_on_when_there_is_no_more_room_for_session_files() {
+    let disk = rustix::fs::statvfs(std::env::temp_dir()).unwrap();
+    let room = (disk.f_bavail * disk.f_frsize / 4 * 3).to_string();
+    let coordinator = Coordinator::start_with("", &[("VENDETTA_TEST_LOG_ROOM", &room)]);
+    let copies = Copies(&coordinator);
+    let a = Worker::start("a", "");
+    let (one, _) = agent(&a, "one", "with-little-room-0");
+    let id = a.join(&coordinator, "a");
+    let mut texts = vec!["with-little-room-0"];
+    copies.same(&a, &id, &texts);
+    // Each time its files are tried, or wait for their next turn.
+    for text in [
+        "with-little-room-1",
+        "with-little-room-2",
+        "with-little-room-3",
+    ] {
+        a.0.reply(&one, text);
+        texts.push(text);
+        copies.same(&a, &id, &texts);
+    }
+    assert_eq!(copies.sessions(&id).unwrap().len(), 0);
 }

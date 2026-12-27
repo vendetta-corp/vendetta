@@ -42,6 +42,7 @@ import { handleToolDetail, resetToolDetails, toolDetailsRoute } from "./tool_det
 import { elevenLabsClose, elevenLabsMessage, elevenLabsOpen, handleVoice, resetVoice, voiceDropped, voiceRoute, voiceUpgrade } from "./voice";
 import { crowdedRoute } from "./rows";
 import { arrangeChanges, demoChanges } from "./diff";
+import { handleLog, logRoute, resetLog } from "./log";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -75,6 +76,7 @@ function reset() {
   resetStarts();
   resetMedia();
   resetUploads();
+  resetLog();
   teamChoiceSets.length = 0;
   teamUpdates.global = false;
   teamUpdates.overrides.clear();
@@ -198,6 +200,8 @@ function handle(ws: any, frame: J) {
       return handleAgents(ws, frame);
     case "command":
       return handleCommand(ws, frame);
+    case "log":
+      return handleLog(ws, frame);
     case "workers":
       return handleWorkers(frame, (value) => out(ws, JSON.stringify(value)), !!features.admin);
     default:
@@ -788,6 +792,8 @@ const served = Bun.serve<J>({
     }
     const crowded = crowdedRoute(url);
     if (crowded) return crowded;
+    const logged = logRoute(url);
+    if (logged) return logged;
     const uploaded = uploadsRoute(url);
     if (uploaded) return uploaded;
     const media = serveMedia(request, url);
@@ -910,7 +916,8 @@ const served = Bun.serve<J>({
         ws.close();
         return void handle(ws, frame);
       }
-      const key = `${frame.type}.${frame.action}`;
+      // `log.earlier`: a page of the log before the newest one.
+      const key = frame.type === "log" && frame.args?.before !== undefined && "log.earlier" in failures ? "log.earlier" : `${frame.type}.${frame.action}`;
       const respond = () =>
         key in failures ? out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, action: frame.action, ok: false, uncertain: false, message: failures[key].message, ...(failures[key].reason && { reason: failures[key].reason }) })) : handle(ws, frame);
       const lag = delays[key] ?? delays[frame.type] ?? 0;
