@@ -448,12 +448,13 @@ fn step(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Result<bool>
     Ok(went_on)
 }
 
-/// Has `worker` delete `one`, unless it was used since the owner asked.
+/// Has `worker` delete `one`, unless it was used since the owner asked, or is kept
+/// there: a mark says not when it was set, so it may be the owner's later word.
 fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
     // Its clock may differ, and so may this one from what it was then: the earlier counts.
     let ago = super::now_ms().saturating_sub(one.asked_ms).max(0);
     let asked = json!({"agent": one.agent, "exited": one.exited, "asked_ms_ago": ago,
-        "asked_at_ms": one.asked_ms});
+        "asked_at_ms": one.asked_ms, "unless_kept": true});
     let answer = call(coordinator, worker, "delete_agent", asked, one.id.clone())
         .and_then(|answer| Ok(serde_json::from_value::<AgentDeleted>(answer)?));
     match answer {

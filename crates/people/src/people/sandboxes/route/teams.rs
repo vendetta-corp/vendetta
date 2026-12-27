@@ -226,7 +226,12 @@ fn delete_member(
         false
     };
     let entry = exited_entry(links, &key);
-    let result = match forward_keys(control, links, "delete_agent", args, fields, led) {
+    let mut args = args.clone();
+    super::lifecycle::unless_kept(control, &mut args);
+    if led {
+        args["for_manager"] = json!(true);
+    }
+    let result = match forward_keys(control, links, "delete_agent", &args, fields, led) {
         // One its sandbox no longer knows, such as a Master that ended before
         // its first turn, whose chats remain here: the host deletes those.
         Err(error) if !led && is_unknown_agent(&error) => return Ok(None),

@@ -37,6 +37,8 @@ pub trait Handle: crate::people::handle::Handle {
     /// Runs `read` on one scan, taken now unless one is already in scope.
     fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn Handle));
     fn agent_caller(&mut self) -> Result<bool>;
+    /// Whether an owner's call is theirs to the letter, or a plugin's of its own accord.
+    fn decides_for_owner(&self) -> bool;
     fn worker_caller(&self) -> bool;
     fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()>;
     fn create_manager(&mut self, args: &Value) -> Result<Option<String>>;

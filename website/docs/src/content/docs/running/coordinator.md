@@ -732,7 +732,7 @@ Each of your computers copies its message log here, so your chats outlive it: co
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copy both go. If the computer keeps it, as its
-agent is at work or the chat was used since you deleted it, nothing is deleted, and an alert tells
+agent is at work, the chat was used since you deleted it, or you keep the chat there, nothing is deleted, and an alert tells
 you why. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a
 usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the

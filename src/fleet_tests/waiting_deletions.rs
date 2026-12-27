@@ -2,6 +2,7 @@
 //! every app sees it wait and can take it back, and it goes, with both copies
 //! of its history, once the computer confirmed it. One it keeps stays, with why.
 
+use super::delete_elsewhere::end;
 use super::message_logs::{Copies, agent, gone, holds};
 use super::*;
 use std::sync::mpsc;
@@ -277,6 +278,42 @@ fn a_chat_used_again_before_its_computer_is_back_stays() {
     shows(&pair.a, &[]);
     shows(&pair.b, &[]);
     assert!(Copies(&pair.coordinator).holds("words-of-the-used"));
+}
+
+/// The owner's deletion of an ended chat takes a kept one too, but not one they
+/// keep on its computer after they asked, or may have.
+#[test]
+fn a_chat_kept_before_its_computer_is_back_stays() {
+    let pair = Pair::start();
+    let (ended, conversation) = agent(&pair.b, "kept", "words-kept");
+    pair.copied(&["words-kept"]);
+    end(&pair.b, &ended, &conversation);
+    let there = pair.there(&conversation);
+    pair.cut();
+    let args = json!({"agent": there, "exited": true});
+    let answer = pair.a.owner("delete_agent", args.clone());
+    assert_eq!(answer["deletion"]["state"], "waits", "{answer}");
+    let keep = |kept: bool| {
+        let keep = json!({"agents": [conversation], "kept": kept});
+        pair.b.owner("keep_agents", keep);
+    };
+    keep(true);
+    pair.coordinator.restore();
+    shows(&pair.a, &[(&there, "refused")]);
+    let why = waiting(&pair.a)[0].2.clone().unwrap();
+    assert!(why.contains("It is kept"), "{why}");
+    let alert = wait(|| "the owner is alerted".into(), || alerts(&pair.b).pop());
+    let said = alert["text"].as_str().unwrap();
+    assert!(said.starts_with("Not deleted: it is kept"), "{said}");
+    pair.copied(&["words-kept"]);
+
+    // Kept no longer, it goes as they delete it again.
+    keep(false);
+    let answer = pair.a.owner("delete_agent", args);
+    assert_eq!(answer["deleted"], true, "{answer}");
+    shows(&pair.a, &[]);
+    let copies = Copies(&pair.coordinator);
+    gone("its copy", || copies.holds("words-kept"));
 }
 
 /// Removing the computer confirms what waited for it: the copy goes. What is on

@@ -835,6 +835,16 @@ impl Host {
         toml: &str,
         vars: &[(&str, &str)],
     ) -> Self {
+        Self::start_from(name, projects, |_, _| toml.to_owned(), vars)
+    }
+
+    /// [`Self::start_with`], its config made for its instance and folder.
+    pub(crate) fn start_from(
+        name: &str,
+        projects: &[&str],
+        toml: impl FnOnce(&Arc<Instance>, &Path) -> String,
+        vars: &[(&str, &str)],
+    ) -> Self {
         let boxes = Boxes::install();
         let (temp, instance) = super::worker::folders(name);
         for (variable, value) in vars {
@@ -877,6 +887,7 @@ impl Host {
             let id = boxes.record(&tag);
             private_file(&state.join("image.json"), &json!({"tag": tag, "id": id}));
         });
+        let toml = toml(&instance, &dir);
         let toml = format!(
             "{toml}\n[sandboxes]\nruntime = \"{RUNTIME}\"\nimage = \"{PREFIX}sandbox\"\n\
              registry = \"\"\nprefix = \"{PREFIX}\"\nmemory = \"1g\"\n\

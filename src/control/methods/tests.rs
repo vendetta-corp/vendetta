@@ -2092,6 +2092,39 @@ fn who_calls_is_answered_the_same_way_by_every_method_that_asks() {
     assert!(!control.take_starting());
 }
 
+/// Another worker asks for a manager as the owner, whom nothing declared stops.
+#[test]
+fn a_declared_agent_is_refused_to_its_manager_on_another_worker() {
+    use vendetta_agents::agents::{bindings, teams};
+    vendetta_layers_testing::serve();
+    let (dir, instance) = crate::world::worker::folders("declared");
+    let _entered = instance.enter();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut link = Control::new(host)
+        .owner(vendetta_agents::agents::owner::Owner::Always)
+        .coordinator_link(true)
+        .linked_owner(true);
+    let key = vendetta_protocol::conversation_key("boot", "fixture", 7, "11", "declared");
+    let declared = json!([{"folder": "/shop", "id": "writer", "provider": "fixture",
+        "cwd": "/shop", "conversation_key": key, "spec": {}}]);
+    let declared = serde_json::from_value(declared).unwrap();
+    bindings::update(|store| {
+        store.agents = declared;
+        Ok(())
+    })
+    .unwrap();
+    teams::update(|teams| teams.assign("lead", std::slice::from_ref(&key))).unwrap();
+    let answer = link
+        .call("delete_agent", json!({"agent": key, "for_manager": true}))
+        .unwrap();
+    assert_eq!(answer["rejected"], true, "{answer}");
+    assert!(
+        answer["reason"].as_str().unwrap().contains("declares it"),
+        "{answer}"
+    );
+}
+
 #[test]
 fn read_agent_file_requires_owner_even_over_coordinator_link() {
     vendetta_layers_testing::serve();

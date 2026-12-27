@@ -250,7 +250,7 @@ fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Resu
     control.require_owner(name)?;
     let args: DeleteSelection<vendetta_agents::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
-    control.require_kept_deletion(name, &args.plan)?;
+    control.require_kept_deletion(name, &args.plan, false)?;
     let continues = vendetta_agents::agents::deletion::carry_out(
         &args.plan,
         &control.terminals,
@@ -272,7 +272,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     let entry = control.exited_history(&listed)?;
     let plan =
         vendetta_agents::agents::deletion::exited(&control.terminals.server_key()?, entry.clone())?;
-    control.require_kept_deletion(name, &plan)?;
+    control.require_kept_deletion(name, &plan, args.unless_kept)?;
     let topics = plan.entries[0]
         .1
         .iter()
@@ -314,7 +314,7 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
     )?;
     plan.scoped_members = vendetta_protocol_rt::deletion::scope_members(&args.scopes, &panes);
     plan.scopes = args.scopes;
-    control.require_kept_deletion(name, &plan)?;
+    control.require_kept_deletion(name, &plan, false)?;
     let places = plan.places.clone();
     Ok(serde_json::to_value(PlannedSelection { plan, places })?)
 }
@@ -335,7 +335,7 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    control.require_kept_deletion(name, &fresh)?;
+    control.require_kept_deletion(name, &fresh, args.unless_kept)?;
     vendetta_agents::agents::deletion::carry_out(&fresh, &control.terminals, control.caller())?;
     Ok(serde_json::to_value(
         vendetta_protocol::rpc::deletions::HistoryDeleted {},
