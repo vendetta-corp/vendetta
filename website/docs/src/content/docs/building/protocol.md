@@ -296,7 +296,9 @@ publishes `agents` and `history`; messaging retitles live topics and named
 exited ones. The Master, live or exited, is always titled `Master` and refuses
 a name.
 
-`send_message {id, text, require_idle?, origin?}`'s receipt for an accepted prompt adds
+`send_message {id, text, require_idle?, origin?, request?}` takes the sender's own id of
+the message as `request` (1 to 64 letters, digits, `-` or `_`), the same with every try of
+one that was refused, so the message log has it once. Its receipt for an accepted prompt adds
 `prompt`, an id, and `delivery`: `waiting` until the prompt is in the agent's
 input, then `read`, or `dropped` when the agent will never read it, as when
 Claude refuses a held prompt after Escape in its terminal, Codex's turn is stopped

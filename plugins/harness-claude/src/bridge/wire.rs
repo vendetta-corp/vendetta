@@ -476,6 +476,8 @@ pub(super) enum Settlement {
     /// Unsent: Escape in the terminal stopped the session, and Claude takes
     /// nothing from the Mod until someone types there.
     Stopped,
+    /// Unsent: the owner types in Claude's prompt just now.
+    Busy,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,
     /// A Send now interrupt left unsent: the prompts it was for already
