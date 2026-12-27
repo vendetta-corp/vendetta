@@ -797,6 +797,9 @@ pub struct HistoryListing {
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,
+    /// Its worker saves a message its owner sends to this handle, and starts it for that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// Its title is a name the owner gave it.
     pub named: bool,
     pub conversation_key: String,

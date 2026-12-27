@@ -442,6 +442,7 @@ mod tests {
         idle_stopped: bool,
     ) -> HistoryListing {
         HistoryListing {
+            saves_messages: false,
             early_keys: Vec::new(),
             closed: false,
             log_chat: None,
