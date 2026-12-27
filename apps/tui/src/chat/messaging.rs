@@ -167,7 +167,7 @@ impl ChatView {
         if let Some(note) = self
             .model
             .topic(&topic)
-            .and_then(|t| self.model.unreachable(t))
+            .and_then(|t| self.model.read_only(t))
         {
             self.model.toast = Some((note, true));
             return;

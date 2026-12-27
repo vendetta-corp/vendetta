@@ -1690,6 +1690,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_declared_setup(RustBuffer provider, RustB
 RustBuffer uniffi_vendetta_kit_fn_func_declared_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_DELETION_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_DELETION_NOTE
+RustBuffer uniffi_vendetta_kit_fn_func_deletion_note(RustBuffer deletion, int8_t kept, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FILE_NEED_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FILE_NEED_WORDS
 RustBuffer uniffi_vendetta_kit_fn_func_file_need_words(RustBuffer need, RustCallStatus *_Nonnull out_status
@@ -1780,7 +1785,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_launch_default_label(RustBuffer fallback,
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_OUTCOME
-RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, RustBuffer stayed, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_launch_deletion_outcome(RustBuffer deleted, RustBuffer waiting, RustBuffer stayed, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LAUNCH_DELETION_WORDS
@@ -3503,6 +3508,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_declared_setup(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_DECLARED_STATE_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_DECLARED_STATE_LABEL
 uint16_t uniffi_vendetta_kit_checksum_func_declared_state_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_DELETION_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_DELETION_NOTE
+uint16_t uniffi_vendetta_kit_checksum_func_deletion_note(void
     
 );
 #endif

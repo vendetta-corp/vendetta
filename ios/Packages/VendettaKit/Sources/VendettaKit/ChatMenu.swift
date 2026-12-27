@@ -44,6 +44,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
     case stop, delete
+    /// Takes back a deletion that waits for the chat's computer.
+    case takeBack
     // The open chat's bar.
     case photos, refresh, search
     /// Asks the root chat for its agents.
@@ -58,7 +60,7 @@ extension KitMenuChat {
     public static let unknown = KitMenuChat(
         master: false, manager: false, teamUpdates: false, managers: [], muted: false, kept: false, ephemeral: false, snoozed: false, settled: false, declared: false,
         startable: false, starting: false, retry: false, running: false, exited: false, over: false, shared: nil, stopping: false,
-        update: false)
+        update: false, deleteWaits: false, deleteSent: false)
 }
 
 /// One item of a chat's menu, as the kit words it.
@@ -133,13 +135,13 @@ extension ChatAction {
     /// swipe actions.
     public static func items(
         _ kind: ChatMenuKind = .row, for topic: Topic?, interrupt: Bool = false, open: Bool = false, voice: Bool = true,
-        voiceMode: Bool = false, unread: Bool = false, unreachable: Bool = false, pinned: Bool = false, under: String? = nil,
+        voiceMode: Bool = false, unread: Bool = false, unreachable: Bool = false, hostAway: Bool = false, pinned: Bool = false, under: String? = nil,
         names: [String: String] = [:], pending: [ChatAction] = []
     ) -> [[ChatMenuItem]] {
         let chat = topic?.menu ?? .unknown
         let context = KitMenuContext(
             window: open, interrupt: interrupt, voice: voice, voiceMode: voiceMode, unread: unread,
-            unreachable: unreachable, pinned: pinned, under: under, pending: pending.map(\.rawValue), root: topic == nil)
+            unreachable: unreachable, hostAway: hostAway, pinned: pinned, under: under, pending: pending.map(\.rawValue), root: topic == nil)
         let key = MenuKey(kind: kind.kit, chat: chat, context: context, names: names)
         menusLock.lock()
         defer { menusLock.unlock() }
@@ -154,11 +156,11 @@ extension ChatAction {
     /// The actions of `items`, in its sections.
     public static func menu(
         for topic: Topic, interrupt: Bool, open: Bool = false, voice: Bool = true, voiceMode: Bool = false,
-        unread: Bool = false, unreachable: Bool = false, pinned: Bool = false
+        unread: Bool = false, unreachable: Bool = false, hostAway: Bool = false, pinned: Bool = false
     ) -> [[ChatAction]] {
         items(
             for: topic, interrupt: interrupt, open: open, voice: voice, voiceMode: voiceMode, unread: unread,
-            unreachable: unreachable, pinned: pinned
+            unreachable: unreachable, hostAway: hostAway, pinned: pinned
         ).map { $0.map(\.action) }
     }
 }

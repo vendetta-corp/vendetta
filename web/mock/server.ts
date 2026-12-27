@@ -600,6 +600,14 @@ const served = Bun.serve<J>({
       emit({ type: "topic", topic: topics[topic] });
       return new Response("set");
     }
+    if (url.pathname === "/deletion") {
+      // The computer of a chat whose deletion waited was asked (`state=sent`), or kept it (`state=refused`, with `reason`).
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      topics[topic].deletion = { state: url.searchParams.get("state"), computer: "vm", reason: url.searchParams.get("reason") ?? undefined };
+      emit({ type: "topic", topic: topics[topic] });
+      return new Response("set");
+    }
     if (url.pathname === "/reload-pending") {
       // A chat's session waits to reload for new tools, or (with `off`) has reloaded.
       const topic = url.searchParams.get("topic") ?? "";

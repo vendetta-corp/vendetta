@@ -298,6 +298,7 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
     assert!(matches!(view.dialog, Some(Dialog::Delete { .. })));
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.outbox[1]["action"], "delete");
+    assert_eq!(view.model.outbox[1]["args"]["waits"], true);
 }
 
 #[test]
@@ -3141,7 +3142,13 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     assert!(
         acts.iter().all(|act| matches!(
             act,
-            Act::Find | Act::Mute(_) | Act::Read | Act::Usage | Act::Snooze(_) | Act::Settle(_)
+            Act::Find
+                | Act::Mute(_)
+                | Act::Read
+                | Act::Usage
+                | Act::Snooze(_)
+                | Act::Settle(_)
+                | Act::Delete
         )),
         "{acts:?}"
     );
@@ -3154,6 +3161,72 @@ fn a_chat_of_a_worker_out_of_reach_is_read_only() {
     );
     assert!(view.dialog.is_none());
     assert!(view.model.outbox.is_empty());
+}
+
+#[test]
+fn a_deletion_waits_for_its_computer_is_taken_back_and_says_why_it_was_refused() {
+    use chat_actions::Act;
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t2");
+    view.model.outbox.clear();
+    view.model.delete("t2");
+    let request = view.model.outbox[0]["request"].clone();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "agents_result", "request": request, "ok": true,
+               "value": {"waits": true, "computer": "mini"}}),
+    ));
+    // Nothing is deleted yet: the chat stays open.
+    let (said, _) = view.model.toast.take().unwrap();
+    assert!(
+        said.ends_with(" will be deleted when mini is back"),
+        "{said}"
+    );
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+
+    let now = |view: &mut ChatView, state, reason: Option<&str>| {
+        view.model.chat.state.topics.get_mut("t2").unwrap().deletion =
+            Some(vendetta_app_wire::TopicDeletion {
+                state,
+                computer: Some("mini".into()),
+                reason: reason.map(str::to_owned),
+            });
+        view.model.outbox.clear();
+        let lines = drawn(view, 120, 30).join("\n");
+        view.open_chat_menu();
+        let menu = view.chat_menu.take().unwrap();
+        let acts: Vec<_> = menu.entries.into_iter().map(|entry| entry.act).collect();
+        (lines, acts)
+    };
+    let (lines, acts) = now(&mut view, vendetta_app_wire::DeletionState::Waits, None);
+    assert!(
+        lines.contains("Will be deleted when mini is back. "),
+        "{lines}"
+    );
+    assert!(lines.contains("takes it back."), "{lines}");
+    assert!(acts.contains(&Act::TakeBack { refused: false }), "{acts:?}");
+    assert!(!acts.contains(&Act::Delete), "{acts:?}");
+    // Nothing goes to it meanwhile: anything said there would keep it.
+    typed(&mut view, "hello");
+    press(&mut view, KeyCode::Enter);
+    let read = |frame: &serde_json::Value| frame["type"] == "read";
+    assert!(
+        view.model.outbox.iter().all(read),
+        "{:?}",
+        view.model.outbox
+    );
+    view.run_chat_act("t2", Act::TakeBack { refused: false });
+    let asked = view.model.outbox.last().unwrap();
+    assert_eq!(asked["action"], "take_back_deletion");
+    assert_eq!(asked["args"], json!({"topic": "t2"}));
+
+    let why = Some("It is kept; stop keeping it first");
+    let (lines, acts) = now(&mut view, vendetta_app_wire::DeletionState::Refused, why);
+    assert!(
+        lines.contains("Not deleted: it is kept; stop keeping it first"),
+        "{lines}"
+    );
+    assert!(acts.contains(&Act::TakeBack { refused: true }), "{acts:?}");
+    assert!(acts.contains(&Act::Delete), "{acts:?}");
 }
 
 #[test]

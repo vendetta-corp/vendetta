@@ -581,6 +581,37 @@ pub fn session_files_of(provider: &str, session_id: &str) -> Result<Vec<String>>
     Ok(files.filter(|file| !file.is_empty()).collect())
 }
 
+/// When a process of `boot` started: none on Linux for another boot, whose clock is gone.
+pub fn started_ms(boot: &str, start: &str) -> Option<i64> {
+    let known = cfg!(target_os = "macos") || boot == boot_id();
+    known
+        .then(|| vendetta_protocol_rt::process::started_ms(start))
+        .flatten()
+}
+
+/// Whether a process began this conversation, or took it up again, at `at_ms` or later, whether it
+/// runs or ended: it started then, or its first record of it is that late. An error when a journal
+/// can't be read.
+pub fn started_since(conversation: &str, at_ms: i64) -> Result<bool> {
+    started_since_in(&directory(), conversation, at_ms)
+}
+
+fn started_since_in(dir: &Path, conversation: &str, at_ms: i64) -> Result<bool> {
+    let before = unread();
+    let mut runs = std::collections::HashMap::new();
+    for entry in recorded_in(dir, conversation, chrono::Utc::now().timestamp_millis()) {
+        if started_ms(&entry.boot, &entry.process_start).is_some_and(|start| start >= at_ms) {
+            return Ok(true);
+        }
+        let first = runs
+            .entry((entry.boot, entry.pid, entry.process_start))
+            .or_insert(entry.updated_ms);
+        *first = entry.updated_ms.min(*first);
+    }
+    ensure!(unread() == before, "The history can't be read whole");
+    Ok(runs.into_values().any(|first| first >= at_ms))
+}
+
 /// Whether nothing was ever saved of this conversation, so nothing resumes it:
 /// no record of it names a transcript, and its harness, whose transcript holds
 /// the folder a conversation resumes in (`transcript_cwd`), has no file named

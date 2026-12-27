@@ -41,6 +41,7 @@ export type ChatAction =
   | "pause"
   | "stop"
   | "delete"
+  | "takeBack"
   | "photos"
   | "refresh"
   | "search"
@@ -75,6 +76,8 @@ export interface ChatMenuContext {
   unread?: boolean;
   /** Its agent is out of reach (`outOfReach`): read-only. */
   unreachable?: boolean;
+  /** Its computer is what is out of reach (`unreachableWorker`): a Delete waits for it. */
+  hostAway?: boolean;
   /** The owner pinned its agent. */
   pinned?: boolean;
   /** The manager the row is drawn beneath. */

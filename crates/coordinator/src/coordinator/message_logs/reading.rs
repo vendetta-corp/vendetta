@@ -2,7 +2,7 @@
 //! its own, which goes to no worker. No other plugin, person or worker does.
 
 use super::{MessageLogs, lock};
-use crate::coordinator::{plugins::Taken, serve::Coordinator};
+use crate::coordinator::{plugins::Taken, serve::Coordinator, waiting_deletions};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -20,6 +20,7 @@ use vendetta_protocol::{
     rpc::{
         chat_log::{ChatLog, ChatLogs, LogComputer},
         coordinator::WorkerState,
+        deletions::DELETED_LATER,
         teams::{AgentDeleted, DeleteAgent},
     },
     worker_identity,
@@ -215,8 +216,8 @@ fn read(coordinator: &Coordinator, method: &str, params: Value) -> Result<Value>
     })?
 }
 
-/// `delete_agent`: at its worker, which alone can say whether it is at work; and here, what that has
-/// no more.
+/// `delete_agent`: at its worker, which alone can say whether it is at work, once that is back when it
+/// is off; and here, what that has no more.
 fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
     let asked: DeleteAgent = serde_json::from_value(params)?;
     let (id, agent) = worker_identity(&asked.agent).context("It names no worker's agent")?;
@@ -236,21 +237,17 @@ fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
             }
         }
     } else if coordinator.registry.is_owner_worker(id) {
-        bail!(
-            "worker_unreachable: Its computer is off or can't be reached, so its chat stays; delete \
-             it once the computer is back"
-        );
+        return Ok(serde_json::to_value(AgentDeleted {
+            agent: asked.agent.clone(),
+            reason: Some(DELETED_LATER.into()),
+            deletion: Some(waiting_deletions::ask(coordinator, &asked)?),
+            ..Default::default()
+        })?);
     }
-    let Some((harness, session)) = vendetta_protocol::logged_identity(agent) else {
-        bail!("It names no agent's conversation");
-    };
     if !copied(logs)?.iter().any(|copied| copied == id) {
         bail!("unknown_agent: Unknown agent {}", asked.agent);
     }
-    logs.with(id, |copied| -> std::result::Result<(), Error> {
-        copied.delete_conversation(harness, session)
-    })?;
-    logs.readers.tell(id);
+    waiting_deletions::forget(coordinator, &asked.agent)?;
     Ok(serde_json::to_value(AgentDeleted {
         agent: asked.agent.clone(),
         deleted: true,

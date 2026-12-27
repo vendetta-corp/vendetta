@@ -45,6 +45,7 @@ mod runs;
 mod same_rule;
 mod schedules;
 mod tool_detail;
+mod waiting_deletions;
 mod waiting_updates;
 mod workers;
 
@@ -124,8 +125,15 @@ impl Coordinator {
 
     /// As [`Self::start`], with `variables` in its environment.
     pub(crate) fn start_with(extra: &str, variables: &[(&str, &str)]) -> Self {
-        let world =
-            crate::world::coordinator::Coordinator::start_with("coordinator", extra, variables);
+        Self::of(crate::world::coordinator::Coordinator::start_with(
+            "coordinator",
+            extra,
+            variables,
+        ))
+    }
+
+    /// `world` with a relay before it.
+    pub(crate) fn of(world: crate::world::coordinator::Coordinator) -> Self {
         let direct = world.url();
         let relay = Relay::start(direct.trim_start_matches("http://").parse().unwrap());
         Self {

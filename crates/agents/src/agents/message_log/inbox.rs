@@ -91,14 +91,14 @@ pub fn closed(error: &Error) {
     OPEN.1.notify_all();
 }
 
-/// The open log, waited for a little while a worker just started opens it.
+/// The open log, waited for a little while a worker just started opens it; where none is kept, not.
 pub(super) fn log() -> Result<Arc<Mutex<Log>>, Error> {
     let wait = vendetta_protocol::deadline("MESSAGE_LOG_OPEN", OPENS);
     let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
     let soon = |open: &mut Open| match open {
-        Open::Nowhere | Open::Soon(_) => true,
+        Open::Soon(_) => true,
         Open::Yes(log) => log.strong_count() == 0,
-        Open::Full | Open::Never => false,
+        Open::Nowhere | Open::Full | Open::Never => false,
     };
     let waited = OPEN.1.wait_timeout_while(open, wait, soon);
     let (open, _) = waited.unwrap_or_else(PoisonError::into_inner);

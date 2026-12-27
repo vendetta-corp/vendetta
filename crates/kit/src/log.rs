@@ -1176,7 +1176,10 @@ impl LogBook {
     }
 
     fn take_deleted(&mut self, worker: &str, chat: &str, answer: Deleted) -> Changed {
-        let mut changed = Changed::default();
+        let mut changed = Changed {
+            say: (answer.waits).then_some("It will be deleted when its computer is back"),
+            ..Default::default()
+        };
         if answer.deleted
             && let Some(computer) = self.computers.get_mut(worker)
         {
@@ -1343,6 +1346,9 @@ impl LogBook {
 struct Deleted {
     #[serde(default)]
     deleted: bool,
+    /// Its computer is off, and it goes once that is back.
+    #[serde(default)]
+    waits: bool,
 }
 
 fn read<T: serde::de::DeserializeOwned>(value: &str) -> Option<T> {

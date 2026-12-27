@@ -25,10 +25,11 @@ pub(crate) const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
 const WAIT: Duration = Duration::from_secs(30);
-/// Said of a command asked again while its first ask runs.
-pub(crate) const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
-/// Its answer is saved too, as it is only why a manager did not take an update:
-/// the worker that keeps one for a manager here may ask again after a restart.
+/// Its answer is saved too, as it is only what became of the deletion: the
+/// coordinator that keeps one for an agent here may ask again after a restart.
+const DELETE_AGENT: &str = "delete_agent";
+/// So is why a manager did not take an update: the worker that keeps one for a
+/// manager here may ask again likewise.
 const TEAM_UPDATE: &str = "team_update";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
@@ -62,13 +63,14 @@ enum Outcome {
 
 impl Request {
     /// As the file has it: the answer of a method not in
-    /// [`vendetta_protocol_rt::RETRIED`], [`TEAM_UPDATE`] aside, may hold what
-    /// is never saved, and so may any error, so after a restart that command is
-    /// one whose outcome is unknown.
+    /// [`vendetta_protocol_rt::RETRIED`], [`DELETE_AGENT`] and [`TEAM_UPDATE`]
+    /// aside, may hold what is never saved, and so may any error, so after a
+    /// restart that command is one whose outcome is unknown.
     fn saved(&self) -> Self {
         let mut saved = self.clone();
-        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
-            || self.method == TEAM_UPDATE;
+        let method = self.method.as_str();
+        let retried = vendetta_protocol_rt::RETRIED.contains(&method)
+            || [DELETE_AGENT, TEAM_UPDATE].contains(&method);
         match self.outcome {
             Outcome::Done { .. } if !retried => saved.outcome = Outcome::Running,
             Outcome::Failed { .. } => saved.outcome = Outcome::Running,
@@ -160,7 +162,9 @@ pub(crate) fn begin(
     Ok(Some(begun))
 }
 
-use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms};
+use vendetta_protocol::{
+    WORKER_STARTING, now_ms_i64 as now_ms, rpc::coordinator::STILL_RUNS, sandbox_not_ready,
+};
 
 /// An error that leaves the outcome unknown: a lost link's, one that says so, or
 /// that of a service call whose caller went, as the service may have begun.
@@ -320,7 +324,7 @@ impl Ticket {
     /// Records how the command ended: a result is kept, as is an uncertain
     /// error; a refusal (`rejected`) or any other error ran nothing, and is
     /// forgotten so the same command may run again. Of a whole call these are
-    /// kept too, but for a worker's that was only starting.
+    /// kept too, but for a worker's that was only starting, or its sandbox not ready.
     pub(crate) fn finish(mut self, result: &Result<Value>) {
         self.finished = true;
         let outcome = match result {
@@ -335,7 +339,9 @@ impl Ticket {
                 )),
             }),
             Err(error) => Some(format!("{error:#}"))
-                .filter(|said| self.whole && !said.starts_with(WORKER_STARTING))
+                .filter(|said| {
+                    self.whole && !said.starts_with(WORKER_STARTING) && !sandbox_not_ready(said)
+                })
                 .map(|said| Outcome::Failed {
                     error: bounded(said),
                 }),
@@ -395,6 +401,23 @@ mod tests {
         };
         let after = after.unwrap_err().to_string();
         assert!(after.contains("uncertain"), "{after}");
+    }
+
+    /// The coordinator may ask again after a restart: no conversation used since
+    /// is deleted by one deletion twice.
+    #[test]
+    fn a_deletions_answer_is_known_after_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin(DELETE_AGENT, "a").unwrap() else {
+            panic!("asked before");
+        };
+        let answer = json!({"agent": "a", "deleted": true});
+        ticket.finish(&Ok(answer.clone()));
+        let Begin::Answer(again) = ledger(&directory).begin(DELETE_AGENT, "a").unwrap() else {
+            panic!("it ran twice");
+        };
+        assert_eq!(again.unwrap(), answer);
     }
 
     /// Its sender may ask again after a restart, and no manager is told twice.
@@ -536,8 +559,10 @@ mod tests {
         assert_eq!(again, "No file private.txt");
         let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
         assert!(!saved.contains("private"), "{saved}");
-        // One that only started ran nothing, and runs when asked again.
-        whole("b").finish(&Err(anyhow!("{WORKER_STARTING}: not yet")));
+        // One that only started, or whose sandbox did, ran nothing, and runs when asked again.
+        for code in [WORKER_STARTING, "sandbox_unreachable", "sandbox_updating"] {
+            whole("b").finish(&Err(anyhow!("{code}: not yet")));
+        }
         run(&ledger, "b");
     }
 

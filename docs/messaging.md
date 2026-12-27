@@ -116,6 +116,7 @@ Discord layout and behavior:
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal or is being transcribed. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
+| `/undelete` | Take back a deletion that waits for the agent's computer |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |

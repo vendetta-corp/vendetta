@@ -318,6 +318,14 @@ impl Model {
             .then(|| endpoints.unreachable_note(&worker.name))
     }
 
+    /// The note in the composer's place: its deletion that waits, else why it is out of reach.
+    pub(crate) fn read_only(&self, topic: &Topic) -> Option<String> {
+        let deletion = topic.deletion_note().filter(|note| note.instead);
+        deletion
+            .map(|note| note.text)
+            .or_else(|| self.unreachable(topic))
+    }
+
     /// The worker serving directly while the coordinator is silent.
     pub(crate) fn direct(&self) -> Option<Worker> {
         self.endpoints.as_ref().and_then(Endpoints::direct)
@@ -856,6 +864,18 @@ impl Model {
             }
             // A read: no commands, no toast; the next open asks again.
             (Pending::Commands(_), Err(_)) => {}
+            // Its computer is off: the chat stays, and says so itself.
+            (Pending::Delete(topic), Ok(value)) if value["waits"] == true => {
+                let chat = self.topic(topic);
+                let waits = vendetta_kit::launch::WaitingChat {
+                    title: chat.map(|chat| chat.title.clone()).unwrap_or_default(),
+                    computer: value["computer"].as_str().map(str::to_owned),
+                    kept: chat.is_some_and(|chat| chat.kept),
+                };
+                let said = vendetta_kit::launch::deletion_outcome(&[], &[waits], &[]);
+                self.toast = Some((said.text, false));
+                changed.list = true;
+            }
             (Pending::Delete(topic), Ok(value)) => {
                 // Why what it was doing goes on without it.
                 self.toast = Some(match value["continues"].as_str() {
@@ -1087,7 +1107,7 @@ impl Model {
     pub(crate) fn delete(&mut self, topic: &str) {
         self.request(
             Pending::Delete(topic.to_owned()),
-            json!({"type": "agents", "action": "delete", "args": {"topic": topic}}),
+            json!({"type": "agents", "action": "delete", "args": {"topic": topic, "waits": true}}),
             false,
         );
     }
@@ -1237,6 +1257,7 @@ impl Model {
                 Pending::Agent(t, action, _) if t == topic => match action.as_str() {
                     "start_declared" => "start",
                     "set_team_updates" => "teamUpdates",
+                    "take_back_deletion" => "takeBack",
                     action => action,
                 },
                 _ => continue,

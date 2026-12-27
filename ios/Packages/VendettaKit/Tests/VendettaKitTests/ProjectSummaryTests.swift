@@ -94,6 +94,11 @@ final class ProjectSummaryTests: XCTestCase {
             facts.unread = f["unread"].int ?? 0
             facts.starting = f["starting"].bool ?? false
             facts.failed = f["failed"].string
+            let deletion = f["deletion"]
+            if let state = deletion["state"].string {
+                facts.deletion = KitDeletionNote(
+                    state: state, text: deletion["text"].string ?? "", button: deletion["button"].string, instead: deletion["instead"].bool ?? false)
+            }
             facts.deleting = busy["deleting"].bool ?? false
             facts.stopping = busy["stopping"].bool ?? false
             facts.forceStopping = busy["force_stopping"].bool ?? false
@@ -119,6 +124,7 @@ final class ProjectSummaryTests: XCTestCase {
                 case "start": .start
                 case "failed": .failed(want["mark"]["label"].string ?? "")
                 case "busy": .busy(want["mark"]["label"].string ?? "")
+                case "deletes": .deletes(want["mark"]["label"].string ?? "")
                 default: nil
                 }
             XCTAssertEqual(look.mark, mark, name)

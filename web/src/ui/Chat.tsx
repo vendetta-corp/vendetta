@@ -3,7 +3,7 @@ import { ArrowDown, Server, Trash2 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
+import { type DeletionNote, type Message, type Pin, rowMessages, sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
 import { terminalApproval } from "../kit/approval";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import { type RowFacts, outOfReach, rowLook } from "../kit/rowLook";
@@ -488,8 +488,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         <MessageBox topic={topic} info={info} away={unheard} terminal={standing === "approval" && !shared ? terminalApproval(messages, (m) => showsButtons(m, shared)) : undefined}>
+          {topic && info?.deletion && !info.deletion.instead && !voiceHere && <DeletionLine topic={topic} note={info.deletion} />}
           {voiceHere ? (
             <VoicePanel />
+          ) : topic && info?.deletion?.instead ? (
+            <DeletionLine topic={topic} note={info.deletion} />
           ) : topic && info?.ended && info.state === "exited" ? (
             <div className="shared-line ended-line" role="status">
               <span>{info.ended}</span>
@@ -530,5 +533,21 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
+  );
+}
+
+/** What a chat says of its deletion that waits for its computer: in the message box's place while it waits, above it once refused. */
+function DeletionLine({ topic, note }: { topic: string; note: DeletionNote }) {
+  const takingBack = useApp((s) => s.takingBack.has(topic));
+  return (
+    <div className="shared-line ended-line" role="status">
+      <Trash2 size={14} aria-hidden />
+      <span>{note.text}</span>
+      {note.button && (
+        <Button size="sm" disabled={takingBack} onClick={() => void store.takeBackDeletion(topic)}>
+          {note.button}
+        </Button>
+      )}
+    </div>
   );
 }

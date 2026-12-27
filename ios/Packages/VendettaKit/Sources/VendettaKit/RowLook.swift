@@ -9,6 +9,8 @@ public struct RowLook: Equatable, Sendable {
         case start
         case failed(String)
         case busy(String)
+        /// It goes once its computer is back.
+        case deletes(String)
     }
 
     public var state: AgentState
@@ -30,6 +32,8 @@ public struct RowLook: Equatable, Sendable {
         public var unread = 0
         public var starting = false
         public var failed: String?
+        /// What it says of its deletion that waits.
+        public var deletion: KitDeletionNote?
         public var deleting = false
         public var stopping = false
         /// A header names it; a row reads it as stopping.
@@ -56,13 +60,14 @@ public struct RowLook: Equatable, Sendable {
             kept = topic.kept
             starting = topic.starting
             failed = topic.declared?.failed
+            deletion = topic.deletion
             stopping = topic.stoppingMs != nil
         }
 
         var kit: KitRowFacts {
             KitRowFacts(
                 state: state.rawValue, away: away, sandboxDown: sandboxDown, unlinked: unlinked, muted: muted, kept: kept,
-                unread: UInt32(clamping: max(unread, 0)), starting: starting, failed: failed, deleting: deleting, stopping: stopping,
+                unread: UInt32(clamping: max(unread, 0)), starting: starting, failed: failed, deletion: deletion, deleting: deleting, stopping: stopping,
                 forceStopping: forceStopping, restarting: restarting, interrupting: interrupting, renaming: renaming, muting: muting, keeping: keeping,
                 teamUpdating: teamUpdating, header: header)
         }
@@ -78,6 +83,7 @@ public struct RowLook: Equatable, Sendable {
             case "start": .start
             case "failed": .failed(kit.markLabel ?? "")
             case "busy": .busy(kit.markLabel ?? "")
+            case "deletes": .deletes(kit.markLabel ?? "")
             default: nil
             }
         spoken = kit.spoken

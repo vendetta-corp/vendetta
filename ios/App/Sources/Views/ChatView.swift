@@ -236,7 +236,15 @@ struct ChatView: View {
                             .transition(.opacity)
                     } else {
                         MessageBox(topic: topic) {
-                            if let ended = info?.ended {
+                            if let topic, let note = info?.deletion {
+                                DeletionComposerNote(note: note, busy: model.takingBack.contains(topic)) {
+                                    Task { await model.takeBackDeletion(topic: topic) }
+                                }
+                            }
+                            if info?.deletion?.instead == true {
+                                // Anything said there would keep the chat.
+                                EmptyView()
+                            } else if let ended = info?.ended {
                                 // Its conversation can't continue: said before anything is written.
                                 EndedComposerNote(note: ended) { confirmDelete = true }
                             } else if let gone {

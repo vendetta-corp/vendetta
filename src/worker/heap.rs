@@ -5,11 +5,15 @@
 //! worker holds can be read without stopping it or attaching a profiler.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use vendetta_protocol::rpc::control::{Report, Site};
+use vendetta_protocol::rpc::control::Report;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use vendetta_protocol::rpc::control::Site;
 
 /// The mean bytes allocated between two samples.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub const RATE: usize = 256 * 1024;
 /// The deepest stack a sample keeps.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub const DEPTH: usize = 32;
 
 /// The system allocator, sampled where it can be: glibc on Linux.
