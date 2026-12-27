@@ -411,6 +411,8 @@ export class AppStore {
    * Vendetta runs at most once. `again` once it has. @internal
    */
   unanswered = new Map<string, { frame: Record<string, unknown>; again: boolean; server?: string }>();
+  /** Sends with files no connection has carried yet, their files being read: one that drops takes none of them. @internal */
+  preparing = new Set<string>();
   /** Sends a restart lost that this browser could not send again, said once per page load. @internal */
   lostUnsendable = new Set<string>();
   /** Pages' sends waiting for Vendetta to take them, by client ID. @internal */

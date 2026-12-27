@@ -24,7 +24,10 @@ export class SendingSlice {
     // Its photo references show as chips while it goes, as Vendetta's copy will.
     const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page, sameAs);
     if (mentions.length) this.firstSent.set(clientId, { ...this.firstSent.get(clientId), mentions });
-    if (attachments.length) this.record([clientId]);
+    if (attachments.length) {
+      this.record([clientId]);
+      this.preparing.add(clientId);
+    }
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
@@ -62,7 +65,7 @@ export class SendingSlice {
         if (entry) frame.reply_entry = entry;
       }
       await this.sendOwned(frame, clientId);
-    })();
+    })().finally(() => this.preparing.delete(clientId));
     this.scheduleSave();
     return clientId;
   }
