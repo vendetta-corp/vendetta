@@ -56,7 +56,7 @@ const UNLISTED: u32 = 3;
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
 
-pub use given::Sending;
+pub use given::{Sending, give_up};
 
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);

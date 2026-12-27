@@ -1097,7 +1097,12 @@ impl Control {
                                     row,
                                     ..done(FirstOutcome::Sent, None, conversation)
                                 },
-                                Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
+                                Err(why) => {
+                                    if let Some(request) = first.request {
+                                        vendetta_agents::agents::message_log::give_up(request);
+                                    }
+                                    done(FirstOutcome::Refused, Some(why), conversation)
+                                }
                             };
                         }
                         match status["input_blocked_reason"].as_str() {

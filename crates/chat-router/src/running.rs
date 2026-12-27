@@ -61,12 +61,7 @@ impl Router {
             self.state.topics[index].running = full;
             return Err(error);
         }
-        let rest = live.text[live.shown..].trim_start_matches('\n');
-        let marks = vendetta_protocol::marks_at(&live.text, live.text.len() - rest.len());
-        live.text = format!("{marks}{rest}");
-        live.shown = 0;
-        live.sent = None;
-        live.next_edit = None;
+        live.go_on_below();
         Ok(())
     }
 
@@ -161,12 +156,7 @@ impl Router {
                     .show_subagents(destination, &batch.subagents);
             }
             if batch.reset || live.turn_id != batch.turn_id {
-                live.text.clear();
-                live.edits.clear();
-                live.shown = 0;
-                live.sent = None;
-                live.next_edit = None;
-                live.schedule_run = None;
+                live.clear();
             }
             for edit in batch.edits {
                 merge_edit(&mut live.edits, edit);
@@ -186,11 +176,7 @@ impl Router {
             live.schedule_run = if master { batch.schedule_run } else { None };
             live.turn_id = batch.turn_id;
             if !batch.text.is_empty() && live.turn_id.is_some() {
-                live.text.push_str(if live.text.is_empty() {
-                    batch.text.trim_start_matches('\n')
-                } else {
-                    &batch.text
-                });
+                live.push(&batch.text);
                 self.turn_page(index, live)?;
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
                 let before = live.text.len();

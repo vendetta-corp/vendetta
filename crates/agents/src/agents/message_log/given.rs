@@ -41,6 +41,8 @@ enum Word {
     },
     /// Its harness surely never got it; `waits` when its sender tries again.
     Refused { key: Key, id: String, waits: bool },
+    /// Its sender does not try it again after all.
+    GivenUp { key: Key, id: String },
 }
 
 vendetta_instance::instance_local! {
@@ -81,6 +83,19 @@ fn said_to_wait(given: &str) -> bool {
         .iter()
         .flatten()
         .any(|word| matches!(word, Word::Refused { id, waits: true, .. } if id == given))
+}
+
+/// The message its sender names `request` is not tried again: what waits of it is refused.
+pub fn give_up(request: &str) {
+    let tried = TRIED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let tries = tried.iter().filter(|(known, ..)| known == request);
+    let tries: Vec<(Key, String)> = tries
+        .map(|(_, key, id)| (key.clone(), id.clone()))
+        .collect();
+    drop(tried);
+    for (key, id) in tries {
+        say(Word::GivenUp { key, id });
+    }
 }
 
 /// The message an id is of: its last two digits count how often it was given, so that what a
@@ -378,6 +393,11 @@ impl Keeper {
                 } => self.wait_given(&key, &id)?,
                 Word::Refused { key, id, .. } => {
                     self.settle_given(&key, State::Refused, None, |open| open.id == id)?;
+                }
+                Word::GivenUp { key, id } => {
+                    self.settle_given(&key, State::Refused, None, |open| {
+                        open.id == id && open.waits
+                    })?;
                 }
             }
         }

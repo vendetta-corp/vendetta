@@ -1,7 +1,7 @@
 //! Tests for messages given to an agent: which row each is, and what becomes of one with none.
 
 use super::*;
-use crate::agents::message_log::{Sending, given};
+use crate::agents::message_log::{Sending, give_up, given};
 use std::sync::Mutex;
 use vendetta_harness::native::StoredRow;
 use vendetta_message_log::State;
@@ -314,6 +314,30 @@ fn a_message_tried_again_and_again_is_one_row() {
     assert_eq!(all.len(), 2, "{all:?}");
     assert_eq!(all[1], read("row", 0, all[1].1.as_ref().unwrap()));
     assert!(keeper.given.is_empty());
+}
+
+/// A new agent's first message is tried once; one the harness may have got is not refused by that.
+#[test]
+fn a_message_given_up_is_refused_when_it_waits_and_only_then() {
+    let desk = Desk::new("log-given-up");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    let mut send = Sending::of(Some("first".into()));
+    give_in(&mut send, &mut keeper, &agent, "words");
+    send.refused();
+    send.waits();
+    drop(send);
+    let mut sent = Sending::of(Some("gone".into()));
+    give_in(&mut sent, &mut keeper, &agent, "others");
+    drop(sent);
+    keeper.take_given().unwrap();
+    let states = |keeper: &Keeper| messages(keeper).iter().map(|row| row.2).collect::<Vec<_>>();
+    assert_eq!(states(&keeper), [State::Waiting, State::Given]);
+    give_up("first");
+    give_up("gone");
+    keeper.take_given().unwrap();
+    assert_eq!(states(&keeper), [State::Refused, State::Given]);
 }
 
 #[test]
