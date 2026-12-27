@@ -761,8 +761,9 @@ its log before anything prints there.
 
 The machine installs Vendetta `version`, the release of the worker that asks (`v1.2.3`, as
 `install.sh --release` takes it). A worker that is no release's build sends none, but the `commit` it was
-built from, when it knows one: the machine then installs the version its own setup names, else GitHub's
-build of that commit (`scripts/deploy/deploy.py COMMIT --download`). With neither it fails, saying what to do.
+built from, when it knows one: the machine then installs GitHub's build of that commit
+(`scripts/deploy/deploy.py COMMIT --download`). Without one it takes the newest green build of main (the same
+without COMMIT), whose worker also links to an older coordinator, and says so in its log.
 
 It writes `config`, clones `repository`, and opens a terminal session in that clone, by which its
 worker knows where agents start. Then it joins, the code on stdin:

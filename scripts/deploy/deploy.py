@@ -89,7 +89,7 @@ def missing(runs):
 
 
 def built(commit, run):
-    """Whether the build of COMMIT is still kept with its after-merge RUN (5 days)."""
+    """Whether the build of COMMIT is still kept with its after-merge RUN (30 days)."""
     kept = api(f"actions/runs/{run}/artifacts?name=vendetta-{commit}")["artifacts"]
     return any(not artifact["expired"] for artifact in kept)
 

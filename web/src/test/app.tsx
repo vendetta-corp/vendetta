@@ -34,14 +34,22 @@ export interface OpenOptions {
   answersHold?: number;
 }
 
+/** The open page goes, link and all, and saves nothing more: a save it had put off would replace what the next page kept. */
+function closePage() {
+  cleanup();
+  const page = last as { session?: { stop(): void }; over: boolean } | undefined;
+  if (!page) return;
+  page.session?.stop();
+  page.over = true;
+}
+
 /**
  * Opens the app at `route` on fresh fixtures, as `options` say, and waits for the link and the
  * open chat's first page.
  */
 export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1600, height = 1000, before, answersHold = 0 }: OpenOptions = {}) {
   // The last test's page goes, link and all, and with it what the browser kept.
-  cleanup();
-  (last as { session?: { stop(): void } } | undefined)?.session?.stop();
+  closePage();
   globalThis.indexedDB = new IDBFactory();
   await mock("/reset");
   clearSent();
@@ -61,8 +69,7 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
 
 /** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). Without `link`, on a server that does not answer. */
 export async function reloadApp({ link = true } = {}) {
-  cleanup();
-  (last as { session?: { stop(): void } } | undefined)?.session?.stop();
+  closePage();
   return load(0, link);
 }
 

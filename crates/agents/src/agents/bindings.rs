@@ -685,6 +685,26 @@ vendetta_instance::instance_local! {
 }
 
 vendetta_instance::instance_local! {
+    /// The closed run each agent's last start came after, by folder and id. In
+    /// memory: a worker that starts anew has no listing from before it.
+    static OVER: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+}
+
+/// Someone starts `agent`, whose last run was closed: a listing that still
+/// shows that run is not this start's. Noted before the start is saved, so
+/// whoever reads the start knows it.
+pub fn set_over(agent: &Declared, process: &str) {
+    let key = (agent.folder.clone(), agent.id.clone());
+    OVER.lock().unwrap().insert(key, process.to_owned());
+}
+
+/// The closed run `agent`'s last start came after.
+pub fn over(agent: &Declared) -> Option<String> {
+    let key = (agent.folder.clone(), agent.id.clone());
+    OVER.lock().unwrap().get(&key).cloned()
+}
+
+vendetta_instance::instance_local! {
     /// Bumped by every change of a declared agent or a project file's status.
     static GENERATION: AtomicU64 = AtomicU64::new(0);
 }
