@@ -95,6 +95,28 @@ fn a_sandbox_is_asked_only_for_what_changed() {
 }
 
 #[test]
+fn a_new_sandbox_of_a_removed_ones_name_is_not_asked_for_its_chats() {
+    let (_folder, instance) = instance("sandbox-chats-again");
+    let _entered = instance.enter();
+    let linked = linked(&[("list_history", listing(&["a"])), (ASK, Ok(whole("one\n")))]);
+    running(&linked);
+    let links = all_of(&[("m", &linked)]);
+    let mut copier = Copier::new(|| {});
+    copier.pass(&links);
+    assert_eq!(linked.sandbox.asked(ASK).len(), 1);
+
+    let directory = &linked.link.sandbox.directory;
+    crate::people::sandboxes::projects::unmade(directory).unwrap();
+    linked.sandbox.answer("list_history", listing(&["a", "b"]));
+    linked.link.refresh_now(&links);
+    links.chats.events(&[Event::History]);
+    copier.pass(&links);
+    let asked = linked.sandbox.asked(ASK);
+    assert_eq!(asked.len(), 2, "its own alone: {asked:?}");
+    assert_eq!(asked[1]["conversation_key"], conversation("b"));
+}
+
+#[test]
 fn a_sandbox_that_never_answers_holds_no_other_and_rests() {
     let (_folder, instance) = instance("sandbox-chats-held");
     instance.set_var("VENDETTA_TEST_SANDBOX_CHATS_PART_MS", "50");
@@ -145,7 +167,7 @@ fn an_older_image_is_asked_once_and_a_chat_it_refuses_holds_no_other() {
 
     let found = |session: &str| {
         let key = conversation(session);
-        Found::new("m", &key, "m".into(), session, 1, true).unwrap()
+        Found::new(("m", ""), &key, "m".into(), session, 1, true).unwrap()
     };
     assert!(is_due(&found("a")), "it waits for the next image");
     for answer in [

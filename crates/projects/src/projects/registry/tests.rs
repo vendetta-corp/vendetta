@@ -2,7 +2,7 @@
 //! coordinator cache adoption, and record mutations.
 
 use super::records::{merge_from, merge_in, records_in, set_in};
-use super::store::{adopt_in, runs_declared_in};
+use super::store::{adopt_in, bound_elsewhere, runs_declared_in};
 use super::*;
 use vendetta_protocol::rpc::coordinator::{ProjectsSyncReply, WorkerPlace};
 
@@ -511,6 +511,20 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     // Never one on a made host, though it is first by name: the next one does.
     renamed.made = vec!["beta".into()];
     assert!(runs_declared_in(&renamed, &here.id, None));
+    // Its bindings are another worker's while that one runs its file, and
+    // nobody's once no worker has a checkout.
+    let bound = |saved: &Saved, master: Option<&str>| bound_elsewhere(saved, master).len();
+    let binding = serde_json::json!([{"folder": "", "id": "writer", "provider": "claude", "cwd": "", "spec": {}}]);
+    renamed.bindings.insert(here.id.clone(), binding);
+    assert_eq!(bound(&renamed, None), 0);
+    renamed.made.clear();
+    assert_eq!(bound(&renamed, None), 1);
+    assert_eq!(bound(&renamed, Some("zeta")), 0);
+    let mut left = renamed.clone();
+    for record in &mut left.projects {
+        record.checkouts.clear();
+    }
+    assert_eq!(bound(&left, None), 0);
     renamed.made = vec!["zeta".into()];
     assert!(!runs_declared_in(&renamed, &here.id, None));
     assert!(!runs_declared_in(&renamed, &here.id, Some("zeta")));

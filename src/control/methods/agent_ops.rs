@@ -395,20 +395,25 @@ impl Control {
         let idle = matches!(agent.state, State::Idle | State::Input | State::Limited)
             && agent.background.is_none();
         let terminals = self.terminals.clone();
+        let keys = self.identity_keys(id)?;
         // Its conversation's work ends with it; not stopped after all, it is not stopping.
         let terminate = || {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
             let before = stopping::ended(&key);
             stopping::set_ended(&key, Some(EndedBy::Stopped));
+            let noted = stopping::set_closed(&keys.0, &key);
             process.terminate().inspect_err(|_| {
+                if noted {
+                    stopping::unset_closed(&keys.0, &key);
+                }
                 stopping::forget(&key);
                 stopping::set_ended(&key, before);
             })?;
             anyhow::Ok(ended.and_then(|ended| ended.continues(idle)))
         };
-        // A declared agent stopped is paused, whoever stops it.
-        let keys = self.identity_keys(id)?;
-        let continues = if vendetta_agents::agents::bindings::is_declared(&keys.0, &keys.1) {
+        // An agent this worker's file declares is paused at once, whoever stops
+        // it; one another's does, once that finds it closed.
+        let continues = if vendetta_agents::agents::bindings::declared_here(&keys.0, &keys.1) {
             let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             terminate().inspect_err(|_| {

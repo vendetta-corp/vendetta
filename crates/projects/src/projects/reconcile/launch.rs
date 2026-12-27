@@ -169,6 +169,24 @@ impl Reconciler {
                     ),
                 );
             }
+            Err(Failed::Closed(process)) => {
+                // No quick exit of its own.
+                run.quick = 0;
+                bindings::closed_there(&folder, &id, claimed, &process)?;
+            }
+            Err(Failed::Away(error)) => {
+                run.note = Some(format!("{error:#}").chars().take(300).collect());
+                run.waits += 1;
+                run.next = Some(Instant::now() + backoff(run.waits.min(3)));
+                // No start: it takes no turn of the others'.
+                self.starts.pop_back();
+                bindings::update(|store| {
+                    if let Some(agent) = claimed_binding(store, &folder, &id, claimed) {
+                        agent.starting = None;
+                    }
+                    Ok(())
+                })?;
+            }
             Err(Failed::Certain(error)) => {
                 eprintln!("Project files: {folder} {id}: start failed: {error:#}");
                 run.note = Some(format!("{error:#}").chars().take(300).collect());
@@ -498,11 +516,7 @@ impl Reconciler {
         // journals of the week. A worker that cannot be asked fails the call.
         let history = control
             .call("list_history", json!({"conversation_key": conversation}))
-            .map_err(|error| {
-                Failed::Certain(anyhow::anyhow!(
-                    "{worker}'s history cannot be read now: {error:#}"
-                ))
-            })?;
+            .map_err(|error| unread(&worker, &error))?;
         let Some(entry) = history["entries"]
             .as_array()
             .into_iter()
@@ -514,6 +528,9 @@ impl Reconciler {
                 "its conversation is no longer in {worker}'s history"
             )));
         };
+        if let Some(process) = closed_since(declared, &entry) {
+            return Err(Failed::Closed(process.to_owned()));
+        }
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         control
             .call("resume_agent", json!({"id": id}))
@@ -558,7 +575,7 @@ impl Reconciler {
         let link = vendetta_people::people::sandboxes::link::links()
             .and_then(|links| links.get(sandbox))
             .filter(|link| link.known().state == Some(vendetta_protocol::SandboxState::Running))
-            .ok_or_else(|| Failed::Certain(anyhow::anyhow!("{sandbox} is not running")))?;
+            .ok_or_else(|| Failed::Away(anyhow::anyhow!("{sandbox} is not running")))?;
         let inner = vendetta_protocol::sandbox_identity(&conversation)
             .filter(|(name, _)| *name == sandbox)
             .map(|(_, inner)| inner.to_owned())
@@ -570,7 +587,7 @@ impl Reconciler {
                 json!({"conversation_key": inner}),
                 SANDBOX_HISTORY_CALL,
             )
-            .map_err(Failed::Certain)?;
+            .map_err(|error| unread(sandbox, &error))?;
         let listed = |history: &Value, key: &str| {
             history["entries"]
                 .as_array()
@@ -579,10 +596,15 @@ impl Reconciler {
                 .find(|entry| entry["conversation_key"] == key)
                 .cloned()
         };
-        if listed(&kept, &inner).is_none() {
+        let Some(last) = listed(&kept, &inner) else {
             return Err(Failed::Gone(anyhow::anyhow!(
                 "its conversation is no longer in {sandbox}'s history"
             )));
+        };
+        if let Some(process) = closed_since(declared, &last)
+            .and_then(|process| vendetta_protocol::sandbox_key(sandbox, process))
+        {
+            return Err(Failed::Closed(process));
         }
         let control = self.routed().map_err(Failed::Certain)?;
         let history = control
@@ -623,6 +645,11 @@ pub(super) struct Started {
 }
 
 pub(super) enum Failed {
+    /// Someone closed it where it ran, in this run.
+    Closed(String),
+    /// Where it ran could not be asked how it ended: nothing started, and it
+    /// waits until it can be.
+    Away(anyhow::Error),
     /// Nothing started.
     Certain(anyhow::Error),
     /// Something may have: never started again on its own.
@@ -630,6 +657,25 @@ pub(super) enum Failed {
     /// Its conversation is gone from its sandbox: only the owner starts a
     /// fresh one.
     Gone(anyhow::Error),
+}
+
+/// `place`'s history could not be read: the owner reads that it is waited for,
+/// the log why.
+fn unread(place: &str, error: &anyhow::Error) -> Failed {
+    eprintln!("Project files: {place}'s history cannot be read now: {error:#}");
+    Failed::Away(anyhow::anyhow!(
+        "waits for {place}, whose history can't be read now"
+    ))
+}
+
+/// The last run of `declared`'s conversation, where `entry` of the history it
+/// ran on says that one was closed. A start since then wins: a later run seen
+/// in the same boot, or the owner's, which forgot the run it was bound to
+/// (`file::start`).
+pub(super) fn closed_since<'a>(declared: &Declared, entry: &'a Value) -> Option<&'a str> {
+    let known = declared.process_key.as_deref()?;
+    let last = entry["process_key"].as_str()?;
+    (entry["closed"] == true && !bindings::later_in_boot(known, last)).then_some(last)
 }
 
 /// A sandbox's answer as a start's outcome: refused is certain; an ended
