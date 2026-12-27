@@ -10,6 +10,7 @@ use crate::{
 use anyhow::Result;
 use std::{
     collections::HashSet,
+    sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
 use vendetta_harness::wire::Process;
@@ -23,6 +24,105 @@ static DELETED: std::sync::OnceLock<fn(&[DeletedConversation])> = std::sync::Onc
 /// Sets [`DELETED`]'s hook, once per process.
 pub fn on_deleted(hook: fn(&[DeletedConversation])) {
     let _ = DELETED.set(hook);
+}
+
+vendetta_instance::instance_local! {
+    /// The conversations being deleted here.
+    static DELETING: (Mutex<HashSet<String>>, Condvar) = (Mutex::default(), Condvar::new());
+}
+
+/// How long a Delete waits for another of the same conversation. Below what its
+/// callers wait: the coordinator a minute, for more than one conversation.
+const TURN: Duration = Duration::from_secs(30);
+
+/// The turn of conversations to be deleted, until dropped.
+#[derive(Debug)]
+pub struct Deleting(Vec<String>);
+
+impl Deleting {
+    /// Its turn, once no other deletion of it goes on here: a second Delete, or
+    /// the coordinator's of its chats. What there is to delete is read only after.
+    pub fn begin(conversation: &str) -> Result<Self> {
+        Self::within(
+            vec![conversation.to_owned()],
+            vendetta_protocol::deadline("DELETE_TURN", TURN),
+        )
+    }
+
+    /// [`Self::begin`] without waiting: an error while another deletion of it goes on.
+    pub fn now(conversation: &str) -> Result<Self> {
+        Self::within(vec![conversation.to_owned()], Duration::ZERO)
+    }
+
+    /// [`Self::begin`] of all the plan's conversations in one step: with some of
+    /// them taken first, two plans could each wait for the other's.
+    pub fn all_of(plan: &Deletion) -> Result<Self> {
+        let entries = plan.entries.iter();
+        Self::within(
+            entries
+                .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
+                .collect(),
+            vendetta_protocol::deadline("DELETE_TURN", TURN),
+        )
+    }
+
+    fn within(conversations: Vec<String>, limit: Duration) -> Result<Self> {
+        let (going, ended) = &*DELETING;
+        let taken = |going: &HashSet<String>| conversations.iter().any(|one| going.contains(one));
+        let going = going.lock().unwrap_or_else(|poison| poison.into_inner());
+        let (mut going, _) = ended
+            .wait_timeout_while(going, limit, |going| taken(going))
+            .unwrap_or_else(|poison| poison.into_inner());
+        anyhow::ensure!(
+            !taken(&going),
+            "Another Delete of this conversation is still going on; look again in a moment"
+        );
+        going.extend(conversations.iter().cloned());
+        Ok(Self(conversations))
+    }
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        let (going, ended) = &*DELETING;
+        let mut going = going.lock().unwrap_or_else(|poison| poison.into_inner());
+        going.retain(|one| !self.0.contains(one));
+        ended.notify_all();
+    }
+}
+
+/// Whether `conversation` was deleted here for good, as by the Delete whose turn
+/// was before.
+pub fn gone(conversation: &str) -> Result<bool> {
+    Ok(!crate::agents::history::deleted_for_good(&[conversation])?.is_empty())
+}
+
+/// What is left to do of a confirmed plan once it has its turn: without the
+/// conversations deleted for good meanwhile, and none when they were all of
+/// it and none of its panes is there any more.
+pub fn left_of(mut plan: Deletion, terminals: &Terminals) -> Result<Option<Deletion>> {
+    let keys: Vec<String> = plan
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
+        .collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let gone = crate::agents::history::deleted_for_good(&keys)?;
+    if gone.is_empty() {
+        return Ok(Some(plan));
+    }
+    plan.entries
+        .retain(|(entry, _)| !gone.contains(&crate::agents::lifecycle::conversation(entry)));
+    if !plan.entries.is_empty() {
+        return Ok(Some(plan));
+    }
+    let panes = if plan.panes.is_empty() {
+        Vec::new()
+    } else {
+        vendetta_protocol_rt::deletion::pane_keys(&plan.targets, &terminals.panes()?)
+    };
+    let stay = plan.panes.iter().any(|pane| panes.contains(pane));
+    Ok(stay.then_some(plan))
 }
 
 /// A plan for `targets` and `entries`, with the topics and chats bound to each.

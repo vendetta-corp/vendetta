@@ -6,6 +6,7 @@
 //! files stay. Kept conversations, other live ones, those a schedule
 //! remembers, the Master, and a manager with members never go; nor does
 //! anything while any of that cannot be read.
+use crate::agents::deletion::Deleting;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -645,7 +646,10 @@ pub(super) fn pass(
             break;
         };
         let conversation = crate::agents::lifecycle::conversation(&entry);
-        let result = crate::agents::deletion::exited(&server, entry).and_then(|plan| {
+        // Another Delete of it going on, or done since the history was read, is enough.
+        let result = Deleting::now(&conversation).and_then(|_turn| {
+            anyhow::ensure!(!crate::agents::deletion::gone(&conversation)?, "It is gone");
+            let plan = crate::agents::deletion::exited(&server, entry)?;
             crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
         });
         match result {
