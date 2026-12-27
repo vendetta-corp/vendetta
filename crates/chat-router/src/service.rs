@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::services::{
-    BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
+    APP_CHATS, BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
 };
 use vendetta_protocol::{Destination, Event, ServiceCall, Topic, WebClient};
 use vendetta_protocol_rt::{Client, Heartbeat, Kept};
@@ -29,7 +29,7 @@ pub type Pair = fn(&Path, &Endpoint) -> Result<Value>;
 
 /// The app's chats, for the owner: `starts` lists the starting ones, failed
 /// ones too, `delete_start {topic}` deletes one as the app's Delete does, and
-/// `ended_chats` lists the exited ones.
+/// `ended_chats` lists the exited ones; for the worker, `app_chats` lists all it binds.
 pub type Chats = fn(&str, &Value) -> Result<Value>;
 
 /// `starts`: the app's starting chats, failed ones too.
@@ -70,6 +70,10 @@ fn declaration(platform: &str, apps: bool) -> Value {
         methods.push(
             json!({"name": ENDED_CHATS, "callers": ["owner"], "deadline_ms": 2000,
             "max_calls": 4, "max_result": 4 << 20}),
+        );
+        methods.push(
+            json!({"name": APP_CHATS, "deadline_ms": 5000, "max_calls": 1,
+            "max_result": 4 << 20}),
         );
     }
     json!([{"name": platform, "methods": methods}])
@@ -184,7 +188,7 @@ fn answer(
             let apps = apps.context("No method pair")?;
             (apps.pair)(directory, &apps.endpoint)
         }
-        STARTS | DELETE_START | ENDED_CHATS => {
+        STARTS | DELETE_START | ENDED_CHATS | APP_CHATS => {
             let apps = apps.with_context(|| format!("No method {method}"))?;
             (apps.chats)(method, args)
         }
@@ -482,6 +486,10 @@ mod tests {
                 .unwrap();
             assert_eq!(method["callers"], json!(["owner"]));
         }
+        // The worker's own.
+        let chats = methods.as_array().unwrap().iter();
+        let chats = chats.clone().find(|m| m["name"] == APP_CHATS).unwrap();
+        assert!(chats["callers"].is_null());
         let args = json!({"topic": "t1"});
         assert_eq!(
             answer("app", DELETE_START, &args, Some(&apps), directory.path()).unwrap(),

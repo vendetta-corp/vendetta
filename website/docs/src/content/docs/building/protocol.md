@@ -1878,6 +1878,7 @@ it calls them as itself. `pair` is the owner's own to call.
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. The owner may ask too (`callers: ["owner"]`): the chooser's Chats find the app there. |
 | `ended_chats {}` | Owner-only, in the app plugin's `app` service: `{chats: [{conversation_key, title, project, project_id?, provider?, worker?}]}`, the exited chats its [chat list](/building/app-protocol/#chat-list) holds, in list order, at most 2,000; `worker` names another worker of the fleet. The chooser lists those its own history does not. |
+| `app_chats {}` | For the worker alone, in the app plugin's `app` service: `{chats: [{topic, conversation_key, history}]}`, every chat with a conversation. `history` is `shown`; `waits` while its earlier messages have their turn to be read; `lacks` when they could not be read, or an app opened the chat and waits for them. |
 | `pair {}` | Owner-only (`callers: ["owner"]`), in the app plugin's `app` service: a new single-use pairing code, as `vendetta app pair --json` makes, `{code, url, public_url, expires_ms}`: `url` the loopback `ws://HOST:PORT/v1` of `listen` a client on this host reaches, `public_url` the address devices use. |
 | `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`, `pair`, and, for the owner, `starts` (`{starts: [{topic, name, group, created_ms, phase, reason}]}`, its starting chats, failed ones too) and `delete_start {topic}` (one deleted as its `delete` does). The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
@@ -2725,7 +2726,7 @@ workers only (`owner_only:`).
 #### The message log's copy
 
 A worker copies its message log to the coordinator. Each call is about the calling worker's own copy,
-and none reads one. `log_at {heard?}`, `log_copy {changes}`, and `log_anew {}` answer
+and none reads what is in one. `log_at {heard?}`, `log_copy {changes}`, and `log_anew {}` answer
 `{at, wants, gone, full}`: the place the copy stands at (none in a new one), files still to come
 (`[{hash, have}]`), the next chats deleted there that the worker deletes too, until it names the last one's `rev` as
 `heard`, and whether the coordinator has too little room. `changes` holds what changed after its `from`, 500
@@ -2733,7 +2734,10 @@ at most; it is taken only when `from` is where the copy stands, together with it
 another copy, when the worker's log is not the one copied before; the earlier ones stay, but for deleted
 chats. `log_delete {gone}` drops deleted chats ahead of the rest, on a full disk too, and `log_file
 {hash, offset, data}` adds base64 bytes to a file, `data` null when the worker has it no more. A failed
-batch is refused without its words.
+batch is refused without its words. `log_sums {chats}` (ids, 100 at most) answers `{at, chats: {ID: {rows,
+newest, hash}}}`: where the copy stands, and of each chat how many rows it has, their newest change and a
+hash over their keys and change numbers, by which its worker checks about once an hour that nothing is
+missing. A chat deleted there is left out.
 
 A chat's session files, its harness's own, follow the log. `log_session_at {chat}` answers `{files}`, each
 `{name, size, modified}` as the copy has it, `modified` null while the rest is to come, and `files` null

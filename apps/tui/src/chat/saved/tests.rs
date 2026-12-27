@@ -11,16 +11,16 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// The log of two computers: `desk`'s answers, and `attic` can't be reached.
 #[derive(Default)]
-struct Server {
+pub(in crate::chat) struct Server {
     desk: Vec<Value>,
     attic: Vec<Value>,
     /// The rows of `desk`'s chat `long`.
-    rows: Vec<Value>,
+    pub rows: Vec<Value>,
     /// The chats of `desk` told of as described anew.
     changed: Vec<Value>,
     /// Every ask is refused with this.
-    refuses: Option<&'static str>,
-    asked: Vec<String>,
+    pub refuses: Option<&'static str>,
+    pub asked: Vec<String>,
 }
 
 fn at(rev: u64) -> Value {
@@ -32,7 +32,7 @@ fn chat(id: &str, title: &str, ts: i64) -> Value {
         "n": 1, "ts": ts, "read_n": 0})
 }
 
-fn said(n: u64, text: &str) -> Value {
+pub(in crate::chat) fn said(n: u64, text: &str) -> Value {
     let from = if n % 2 == 1 { "owner" } else { "agent" };
     let kind = if n % 2 == 1 { "message" } else { "reply" };
     let id = format!("long.{n}");
@@ -74,16 +74,18 @@ impl Server {
                 let rev = self.rows.len().max(1) + self.changed.len();
                 json!({"rows": new, "chats": self.changed, "at": at(rev as u64)})
             }
+            "file" if args["offset"] == 0 => json!({"data": "bm90ZXM="}),
+            "file" => json!({"data": ""}),
             other => panic!("asked for {other}"),
         }
     }
 
     /// Answers until the view asks for nothing more.
-    fn serve(&mut self, view: &mut ChatView) {
+    pub fn serve(&mut self, view: &mut ChatView) {
         loop {
-            let asks: Vec<Value> = std::mem::take(&mut view.model.outbox);
-            let asks = asks.into_iter().filter(|frame| frame["type"] == "log");
-            let asks: Vec<Value> = asks.collect();
+            let sent = std::mem::take(&mut view.model.outbox).into_iter();
+            let (asks, others): (Vec<Value>, _) = sent.partition(|frame| frame["type"] == "log");
+            view.model.outbox = others;
             if asks.is_empty() {
                 return;
             }
@@ -111,18 +113,18 @@ fn apply(view: &mut ChatView, incoming: Incoming) {
     view.settle(changed);
 }
 
-fn take(view: &mut ChatView, frame: Value) {
+pub(in crate::chat) fn take(view: &mut ChatView, frame: Value) {
     apply(view, Incoming::Frame(frame));
 }
 
-fn told(view: &mut ChatView) {
+pub(in crate::chat) fn told(view: &mut ChatView) {
     take(
         view,
         json!({"type": "events", "seq": 9999, "events": [{"type": "log", "worker": "w1"}]}),
     );
 }
 
-fn press(view: &mut ChatView, code: KeyCode) -> Outcome {
+pub(in crate::chat) fn press(view: &mut ChatView, code: KeyCode) -> Outcome {
     view.key(KeyEvent::new(code, KeyModifiers::empty()))
 }
 
@@ -132,7 +134,7 @@ fn typed(view: &mut ChatView, text: &str) {
     }
 }
 
-fn screen(view: &mut ChatView, width: u16, height: u16) -> String {
+pub(in crate::chat) fn screen(view: &mut ChatView, width: u16, height: u16) -> String {
     let icons = IconSet::detect(Icons::Text);
     let rows = crate::test_support::rows(width, height, |frame| {
         view.draw(frame, frame.area(), &icons, false, None)
@@ -149,7 +151,7 @@ fn all(server: &mut Server) -> ChatView {
     view
 }
 
-fn server() -> Server {
+pub(in crate::chat) fn server() -> Server {
     Server {
         desk: vec![
             chat("long", "Fix the till", 5000),

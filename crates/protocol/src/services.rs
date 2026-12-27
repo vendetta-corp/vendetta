@@ -53,6 +53,30 @@ pub const PAIR: &str = "pair";
 pub const ENDED_CHATS: &str = "ended_chats";
 pub const MAX_ENDED_CHATS: usize = 2000;
 
+/// `app_chats {}`, for the worker alone, in the service of a plugin that serves the apps:
+/// `{chats: [AppChat]}`, its chats that have a conversation, for the message log's check.
+pub const APP_CHATS: &str = "app_chats";
+
+/// A chat of the app and its conversation ([`APP_CHATS`]), whatever worker it runs on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppChat {
+    pub topic: String,
+    pub conversation_key: String,
+    pub history: AppHistory,
+}
+
+/// A chat's earlier messages in the app ([`AppChat`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppHistory {
+    #[default]
+    Shown,
+    /// They have their turn yet: chats nobody opened are read one at a time.
+    Waits,
+    /// They could not be read, or an app opened the chat and waits for them.
+    Lacks,
+}
+
 /// An exited chat the apps list ([`ENDED_CHATS`]), whatever its age or worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedChat {

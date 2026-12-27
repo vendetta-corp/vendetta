@@ -7,7 +7,9 @@
 //! when they fail.
 
 use super::{
+    constant::{found, now_ms},
     files::{Files, Way},
+    findings::Kind,
     forget,
 };
 use anyhow::Context;
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::{Link, ask, link};
-use vendetta_message_log::{Error, Gone, Log, Stands, Want};
+use vendetta_message_log::{Error, Gone, Log, Position, Stands, Sums, Want};
 
 /// What comes shortly after a change goes with it: a big read's, and what is being said now.
 const GATHER: Duration = Duration::from_secs(2);
@@ -34,6 +36,8 @@ const BYTES: usize = 512 * 1024;
 const CALL: Duration = Duration::from_secs(60);
 /// How long a deletion waits for the log to open.
 const OPENS: Duration = Duration::from_secs(60);
+/// The chats compared with the copy in one call.
+const SUMS: usize = 25;
 /// The coordinator is a small computer: it rests as long as it worked, and three times as long
 /// after a piece of a file, which leaves the link to others too.
 const LOG_REST: u32 = 1;
@@ -79,6 +83,13 @@ pub fn changed(said: bool) {
 
 pub(super) fn files_changed() {
     wake(|wake| wake.files = true);
+}
+
+/// The copy is to be compared, once it has caught up.
+pub(super) fn compare(now: Instant) {
+    let wanted = vendetta_base::enrollment::worker_id().is_some();
+    found(|found| found.ask_copy(wanted, link().is_some(), now));
+    changed(false);
 }
 
 /// `log` is the one to copy from.
@@ -238,7 +249,7 @@ fn pass(
     Option<std::result::Result<(), Stop>>,
 ) {
     if changed {
-        match copy(link, told_gone) {
+        match copy_whole(link, told_gone) {
             Ok(true) => files.ask_again(),
             Ok(false) => {}
             Err(stop) => return (Err(stop), None),
@@ -299,7 +310,7 @@ impl Way for Line<'_> {
         if !changed {
             return Ok(());
         }
-        match copy(self.link, self.told_gone) {
+        match copy_whole(self.link, self.told_gone) {
             Ok(false) => Ok(()),
             Ok(true) => Err(Stop::Anew),
             Err(stop) => {
@@ -312,6 +323,93 @@ impl Way for Line<'_> {
     fn full(&self) -> Stop {
         Stop::Full
     }
+}
+
+/// Copies the log, and compares the copy when that was asked for. One that cannot be compared is
+/// copied all the same, and asked for again at the next look.
+fn copy_whole(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop> {
+    let done = copy(link, told_gone);
+    match &done {
+        Ok(_) => {
+            let asked = found(|found| {
+                found.copy_goes(false);
+                found.copy_asked()
+            });
+            if asked {
+                let _ = compare_copy(|chats| {
+                    let there = ask_rested(link, "log_sums", json!({ "chats": chats }), LOG_REST)?;
+                    serde_json::from_value(there).map_err(failed)
+                });
+            }
+        }
+        Err(Stop::Refused) => found(|found| found.copy_goes(true)),
+        Err(_) => {}
+    }
+    done
+}
+
+/// Compares the copy with the log, both as they were where the copy stands: the chats changed since
+/// the last time, and those found to differ or passed over then. `ask` has the copy's sums of some
+/// chats; where it fails, the next time goes on.
+pub(super) fn compare_copy(
+    mut ask: impl FnMut(&[String]) -> std::result::Result<Sums, Stop>,
+) -> std::result::Result<(), Stop> {
+    let (from, mut chats) = found(|found| {
+        let mut chats = found.of(Kind::Copy);
+        chats.append(&mut found.missed_of(Kind::Copy));
+        (found.copied().cloned(), chats)
+    });
+    let log = open()?;
+    chats.extend(lock(&log).changed_after(from.as_ref()).map_err(failed)?);
+    let chats: Vec<String> = chats.into_iter().collect();
+    let mut began = false;
+    // Asked of no chat, it says where it stands.
+    for part in chats
+        .chunks(SUMS)
+        .chain(chats.is_empty().then_some(&[][..]))
+    {
+        let there = ask(part)?;
+        let at = there.at.clone().context("the copy stands nowhere")?;
+        let log = lock(&log);
+        // An error where the log is another one by now.
+        log.changes(Some(&at), 0, 0).map_err(failed)?;
+        if !std::mem::replace(&mut began, true) {
+            found(|found| found.copy_compares(at.clone(), &chats));
+        }
+        same(&log, &at, part, &there).map_err(failed)?;
+        drop(log);
+        found(|found| found.save());
+    }
+    found(|found| found.copy_compared(now_ms()));
+    Ok(())
+}
+
+/// Whether each of `chats` has the rows in the log that it has `there`, in a copy that stands at
+/// `at`.
+pub(super) fn same(
+    log: &Log,
+    at: &Position,
+    chats: &[String],
+    there: &Sums,
+) -> vendetta_message_log::Result<()> {
+    for chat in chats {
+        let here = match log.sum(chat) {
+            Err(Error::NoChat | Error::Gone) => {
+                found(|found| found.forget(chat));
+                continue;
+            }
+            // What changed since is still to be copied: the next time compares it.
+            Ok(here) if here.newest > at.rev => {
+                found(|found| found.missed(Kind::Copy, chat));
+                continue;
+            }
+            here => here?,
+        };
+        // One deleted there is told by the copy itself.
+        let wrong = there.chats.get(chat).is_some_and(|there| *there != here);
+        found(|found| found.looked(Kind::Copy, chat, wrong, Instant::now()));
+    }
+    Ok(())
 }
 
 /// Copies the log until nothing is left to copy; whether the copy has lost files it had. `told_gone`
@@ -348,7 +446,13 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<bool, Stop
             Err(error) => return Err(failed(error)),
             Ok(step) if !step.changes.is_empty() => {
                 let step = serde_json::to_value(step).map_err(failed)?;
-                pass.call("log_copy", json!({ "changes": step }))?
+                let before = stands.at.as_ref().map(|at| at.rev);
+                let stands = pass.call("log_copy", json!({ "changes": step }))?;
+                // Refused over and over, it goes nowhere.
+                if stands.at.as_ref().map(|at| at.rev) > before {
+                    found(|found| found.copy_goes(false));
+                }
+                stands
             }
             Ok(_) if !stands.wants.is_empty() => {
                 for want in &stands.wants {
