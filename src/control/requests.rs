@@ -394,6 +394,21 @@ mod tests {
         assert!(after.contains("uncertain"), "{after}");
     }
 
+    /// Its sender may ask again after a restart, and no manager is told twice.
+    #[test]
+    fn a_team_updates_answer_is_known_after_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin(TEAM_UPDATE, "a").unwrap() else {
+            panic!("asked before");
+        };
+        ticket.finish(&Ok(json!({"refused": null})));
+        let Begin::Answer(again) = ledger(&directory).begin(TEAM_UPDATE, "a").unwrap() else {
+            panic!("told twice");
+        };
+        assert_eq!(again.unwrap(), json!({"refused": null}));
+    }
+
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
         match ledger.begin("send_message", id).unwrap() {
             Begin::Run(ticket) => ticket,

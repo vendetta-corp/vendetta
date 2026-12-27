@@ -76,13 +76,13 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
     ]);
     let coordinator = Coordinator::start("");
     let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
-    // The fixture harness is served once per process, outside any worker's
-    // instance: it finds A's transcripts through the process's own.
-    // SAFETY: this test's process alone, set before any harness reads it.
-    unsafe { std::env::set_var("FIXTURE_AGENT_DIR", a.0.agents_dir().join("fixture-home")) };
     a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     let (lead, conversation) = agent(&b, "lead");
+    // The fixture harness is served once per process, in the first worker that
+    // reads it: whichever that is, it finds A's transcripts.
+    let home = a.0.agents_dir().join("fixture-home");
+    b.0.instance.set_var("FIXTURE_AGENT_DIR", home);
     let manager = vendetta_protocol::worker_key(&b_id, &conversation).unwrap();
     let (member, own) = agent(&a, "member");
     wait(
@@ -178,7 +178,8 @@ fn an_update_waits_for_its_managers_worker_and_is_told_once() {
         || {
             b.call("list_agents", json!({}))["agents"]
                 .as_array()?
-                .is_empty()
+                .iter()
+                .all(|listed| listed["session_id"] != "lead")
                 .then_some(())
         },
     );

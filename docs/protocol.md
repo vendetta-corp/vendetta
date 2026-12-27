@@ -2589,7 +2589,8 @@ says who speaks, for `send_message`, `send_image`, `create_agent`, and `deliver_
 asking worker decided it; without one the words are `unconfirmed`. The worker that runs the call
 keeps its answer under `request_id`, a refusal too, whatever its method, as for
 [retried commands](#retried-commands), and gives it to the same asking worker alone. A refusal,
-and the answer of a method not listed there, is never saved: after a restart it is uncertain.
+and the answer of a method not listed there (but for `team_update`), is never saved: after a
+restart it is uncertain.
 
 A worker on a [host](#hosts) another worker made is refused each of these `provisioned_host:`,
 and reaches no other worker, but for what is its own: `coordinator_app`, `lease_acquire`

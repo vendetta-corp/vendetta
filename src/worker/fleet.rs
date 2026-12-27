@@ -1978,6 +1978,12 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
 /// again, under the same request ID: the relay's other notices wait meanwhile.
 const TELL_TIME: Duration = Duration::from_secs(15);
 
+// Asked again for as long as an update is kept, that worker still knows its ID.
+const _: () = assert!(
+    vendetta_agents::agents::relay::KEEP.as_millis()
+        < crate::control::requests::KEPT_MS.unsigned_abs() as u128
+);
+
 /// Asks `manager`'s worker once to tell it the team update `text`, under `id`.
 pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::agents::relay::Told {
     use vendetta_agents::agents::relay::Told;

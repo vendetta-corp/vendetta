@@ -3,10 +3,11 @@
 //! owner: events close together go in one prompt per manager, through
 //! `send_message`'s guards, so the managers can tell the owner what matters.
 //! An event no manager takes goes back to be the owner's alert. One for a
-//! manager on another worker waits for that worker (`away.rs`). A muted manager in others' teams is a member like any: its events
-//! reach its own managers only, never one further up. A finished turn, a
-//! question, or an error a manager was told of and has not acted on since is
-//! told again once, `[teams] remind_after` later.
+//! manager on another worker waits for that worker (`away.rs`). A muted manager
+//! in others' teams is a member like any: its events reach its own managers
+//! only, never one further up. A finished turn, a question, or an error a
+//! manager was told of and has not acted on since is told again once,
+//! `[teams] remind_after` later.
 
 mod away;
 mod notice;
