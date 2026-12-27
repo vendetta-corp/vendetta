@@ -135,6 +135,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 
 - **Text** goes to the topic's agent while it is idle, ready, or running, as a
   normal prompt and never an interrupt. In the root chat it goes to the Master.
+  While the agent waits for an approval, or Vendetta can't tell what it is doing, the
+  message waits and then goes by itself.
   Telegram reacts 👍 when the agent accepts a message and 👎 when it rejects one.
   A message the agent accepted but will never read, as when Claude drops it after
   Escape in its terminal or Codex's turn is stopped before it, turns 👎 with a "Not delivered" notice (Discord gives

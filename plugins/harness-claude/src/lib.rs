@@ -27,8 +27,8 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Background, Command, HiddenInput, LogOnly, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES,
-    Message, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
+    Background, Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
+    OtherForm, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
     TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
     wire::{AccountLimits, Asks},
@@ -606,8 +606,11 @@ impl Plugin for Claude {
         call_inputs(value)
     }
 
-    fn log_only(&self, value: &Value) -> Option<LogOnly> {
-        log_only(value)
+    fn other_forms(&self, value: &Value) -> Vec<OtherForm> {
+        match other_form(value) {
+            Some(form) => vec![form],
+            None => tagged(value),
+        }
     }
 
     fn holds_words(&self, value: &Value) -> bool {
@@ -1121,10 +1124,10 @@ fn by(origin: &Value) -> By {
     }
 }
 
-/// What Claude keeps in forms history passes over: a shell line (`!ls`), a command that needs no
+/// What Claude keeps in forms of its own: a shell line (`!ls`), a command that needs no
 /// agent, a prompt that begins with a tag or came while it worked, and another session's message;
 /// and the command Vendetta has it load its mod with.
-fn log_only(value: &Value) -> Option<LogOnly> {
+fn other_form(value: &Value) -> Option<OtherForm> {
     if !root(value) {
         return None;
     }
@@ -1138,37 +1141,20 @@ fn log_only(value: &Value) -> Option<LogOnly> {
         let meta = queued["isMeta"] == true || value["isMeta"] == true;
         let said = is_said(&text) || text.is_empty() && !images.is_empty();
         return match by(&queued["origin"]) {
-            By::Owner if said && !meta => Some(LogOnly::Prompt { text, images }),
-            By::Other if is_said(&text) => Some(LogOnly::Told(text)),
+            By::Owner if said && !meta => Some(prompt(text, images, &queued["origin"])),
+            By::Other if is_said(&text) => Some(OtherForm::Told(text)),
             _ => None,
         };
     }
     if value["type"] == "system" {
         let text = value["content"].as_str()?;
         let command = value["subtype"] == "local_command" && text.starts_with("<command-name>");
-        return command.then(|| LogOnly::Command(text.to_owned()));
+        return command.then(|| OtherForm::Command(text.to_owned()));
     }
     let origin = &value["origin"];
     if value["type"] == "user" && origin["kind"] == "peer" {
         let text = content_text(&value["message"]["content"]);
-        return (by(origin) == By::Other).then_some(LogOnly::Told(text));
-    }
-    if tool_result(value) {
-        let tagged = steered_texts(value)
-            .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
-        let tagged: Vec<_> = tagged.map(|(text, _)| without_reminder(text)).collect();
-        let others = |text: &&str| OTHERS.iter().any(|tag| text.starts_with(tag));
-        let text = tagged.join("\n");
-        return if tagged.is_empty() {
-            None
-        } else if tagged.iter().all(others) {
-            Some(LogOnly::Told(text))
-        } else {
-            Some(LogOnly::Prompt {
-                text,
-                images: Vec::new(),
-            })
-        };
+        return (by(origin) == By::Other).then_some(OtherForm::Told(text));
     }
     let content = reminder_content(value)?;
     let text = content_text(content);
@@ -1176,26 +1162,61 @@ fn log_only(value: &Value) -> Option<LogOnly> {
         && origin["name"] == "vendetta"
         && text.starts_with("<command-name>/reload-plugins</command-name>")
     {
-        return Some(LogOnly::Reload);
+        return Some(OtherForm::Reload);
     }
     // History shows that whatever it begins with.
     if given(value) {
         return None;
     }
     if text.starts_with("<bash-input>") {
-        return Some(LogOnly::Command(text));
+        return Some(OtherForm::Command(text));
     }
     if text.starts_with('<') && is_said(&text) {
         return match by(origin) {
-            By::Owner => Some(LogOnly::Prompt {
-                text,
-                images: content_images(content),
-            }),
-            By::Other => Some(LogOnly::Told(text)),
+            By::Owner => Some(prompt(text, content_images(content), origin)),
+            By::Other => Some(OtherForm::Told(text)),
             By::Nobody => None,
         };
     }
     None
+}
+
+/// What came mid-turn and begins with a tag, but for what the Mod marks as given: others' words,
+/// then what the owner pasted, then words that may be Claude's own.
+fn tagged(value: &Value) -> Vec<OtherForm> {
+    if !tool_result(value) {
+        return Vec::new();
+    }
+    let texts = steered_texts(value)
+        .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
+    let (told, owners): (Vec<_>, Vec<_>) = texts
+        .map(|(text, _)| without_reminder(text))
+        .partition(|text| OTHERS.iter().any(|tag| text.starts_with(tag)));
+    let (pasted, unknown): (Vec<_>, Vec<_>) =
+        (owners.into_iter()).partition(|text| text.starts_with(PASTED));
+    let told = (!told.is_empty()).then(|| OtherForm::Told(told.join("\n")));
+    let owners = [(pasted, true), (unknown, false)].into_iter();
+    let owners = owners
+        .filter(|(texts, _)| !texts.is_empty())
+        .map(|(texts, shown)| OtherForm::Prompt {
+            text: texts.join("\n"),
+            images: Vec::new(),
+            shown,
+        });
+    told.into_iter().chain(owners).collect()
+}
+
+/// How Claude stores text pasted into a prompt.
+const PASTED: &str = "<pasted_content";
+
+/// The owner's prompt. Behind any other tag may be words of Claude's own that are not known here:
+/// shown only when its `origin` names who gave it.
+fn prompt(text: String, images: Vec<MessageImage>, origin: &Value) -> OtherForm {
+    OtherForm::Prompt {
+        shown: !text.starts_with('<') || text.starts_with(PASTED) || origin["kind"].is_string(),
+        text,
+        images,
+    }
 }
 
 /// A prompt that came while Claude worked.
@@ -1203,12 +1224,15 @@ fn queued_prompt(attachment: &Value) -> bool {
     attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
 }
 
-/// `text` without the reminder Claude put behind it.
+/// `text` without the reminders Claude put behind it.
 fn without_reminder(text: &str) -> &str {
-    let reminder = (text.trim_end().ends_with("</system-reminder>"))
-        .then(|| text.rfind("\n<system-reminder>"))
-        .flatten();
-    text[..reminder.unwrap_or(text.len())].trim()
+    let mut text = text.trim();
+    while text.ends_with("</system-reminder>")
+        && let Some(start) = text.rfind("\n<system-reminder>")
+    {
+        text = text[..start].trim();
+    }
+    text
 }
 
 /// The words of a message's content, but for Claude's reminders.

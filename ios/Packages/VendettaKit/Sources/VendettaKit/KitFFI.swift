@@ -826,6 +826,11 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     func upsert(messages: [KitMessage])  -> KitReport
     
     /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+    func wentElsewhere(clientId: String, server: String?)  -> Bool
+    
+    /**
      * Notes the server a send is written to (`Chat::went_to`).
      */
     func wentTo(clientId: String, server: String?)  -> KitReport
@@ -1404,6 +1409,18 @@ open func upsert(messages: [KitMessage]) -> KitReport  {
     return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_upsert(self.uniffiClonePointer(),
         FfiConverterSequenceTypeKitMessage.lower(messages),$0
+    )
+})
+}
+    
+    /**
+     * Whether a send went to another server than `server` (`Message::went_elsewhere`).
+     */
+open func wentElsewhere(clientId: String, server: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_went_elsewhere(self.uniffiClonePointer(),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionString.lower(server),$0
     )
 })
 }
@@ -32753,6 +32770,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_upsert() != 55923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_went_elsewhere() != 61079) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_went_to() != 55399) {
