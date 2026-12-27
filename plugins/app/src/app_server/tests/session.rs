@@ -258,6 +258,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
     let chat = app.create("✓ Master", Some(&chats)).unwrap();
     let bound = |destination: &crate::Destination, key: &str, master: bool| crate::Chat {
         early_keys: Vec::new(),
+        log_chat: None,
         process_key_spent: false,
         destination: destination.clone(),
         conversation_key: key.into(),

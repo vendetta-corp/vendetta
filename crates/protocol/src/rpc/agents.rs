@@ -814,6 +814,9 @@ pub struct HistoryListing {
     pub created_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<crate::Declared>,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// Supervised plugins' annotations, by plugin, then key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub annotations: BTreeMap<String, BTreeMap<String, Value>>,

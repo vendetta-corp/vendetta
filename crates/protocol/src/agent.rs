@@ -362,6 +362,9 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub annotations:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,

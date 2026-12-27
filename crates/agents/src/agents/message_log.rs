@@ -10,6 +10,7 @@
 mod check;
 mod copier;
 mod given;
+mod listed;
 mod part;
 pub mod reading;
 #[cfg(test)]
@@ -60,6 +61,7 @@ pub use given::Sending;
 type Key = (String, String);
 
 pub use copier::{changed, linked};
+pub use listed::{listed, mark};
 pub use used::told_since;
 
 pub(crate) fn directory() -> PathBuf {
@@ -108,6 +110,12 @@ vendetta_instance::instance_local! {
     static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
 }
 
+fn publish(event: &vendetta_protocol::Event) {
+    if let Some(publish) = PUBLISH.get() {
+        publish(event);
+    }
+}
+
 /// Tells the worker's clients through its events when the log has something new.
 pub fn publish_with(publisher: Publisher) {
     let _ = PUBLISH.set(publisher);
@@ -125,7 +133,7 @@ pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     Ok(kept)
 }
 
-/// Rests, or until a deletion is noted or a message given.
+/// Rests, or until a deletion is noted, a message given, or an agent listed with another name.
 fn rest(time: Duration) {
     let noted = NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner());
     drop(NOTED.1.wait_timeout_while(noted, time, |noted| !*noted));
@@ -333,6 +341,8 @@ impl Keeper {
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
         };
+        let chats = keeper.chats.iter();
+        listed::opened(chats.map(|(key, chat)| (key.clone(), chat.id.clone())));
         keeper.find_given()?;
         Ok(keeper)
     }
@@ -347,11 +357,9 @@ impl Keeper {
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
             copier::changed();
-            if let Some(publish) = PUBLISH.get() {
-                publish(&vendetta_protocol::Event::ChatLog {
-                    worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
-                });
-            }
+            publish(&vendetta_protocol::Event::ChatLog {
+                worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
+            });
         }
         Ok(rest)
     }
@@ -360,6 +368,7 @@ impl Keeper {
         let now = Instant::now();
         self.delete_noted()?;
         self.take_given()?;
+        self.take_listed(now)?;
         if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
@@ -465,7 +474,32 @@ impl Keeper {
         if whole {
             self.delete_missed()?;
         }
+        // A title may come after the last line, and a transcript that stays the same is not read.
+        let known: Vec<Key> = self.chats.keys().cloned().collect();
+        known.iter().try_for_each(|key| self.describe(key))?;
         self.look(|_| true);
+        Ok(())
+    }
+
+    /// Takes the names of agents the worker listed since; one not known here is listed at once.
+    fn take_listed(&mut self, now: Instant) -> Result<(), Error> {
+        for key in listed::take_changed() {
+            if self.targets.contains_key(&key) {
+                self.describe(&key)?;
+            } else if !self.without.contains(&key.0) {
+                self.next_list = now;
+            }
+        }
+        Ok(())
+    }
+
+    /// Has the log's chat of a conversation, if any, say its project and title as they are now.
+    fn describe(&mut self, key: &Key) -> Result<(), Error> {
+        if self.chats.contains_key(key)
+            && let Some(target) = self.targets.get(key).cloned()
+        {
+            self.chat(key, &target, None)?;
+        }
         Ok(())
     }
 
@@ -643,17 +677,21 @@ impl Keeper {
                 moved_from: None,
             },
         };
-        for (field, now) in [
-            (&mut chat.project, &target.project),
-            (&mut chat.title, &target.title),
+        let listed = listed::named(key).unwrap_or_default();
+        for (field, listed, recorded) in [
+            (&mut chat.project, listed.project, &target.project),
+            (&mut chat.title, listed.title, &target.title),
         ] {
+            let now = Some(listed).filter(|name| !name.is_empty());
+            let now = now.unwrap_or_else(|| recorded.clone());
             if !now.is_empty() {
-                *field = Some(now.clone());
+                *field = Some(now);
             }
         }
         if known != Some(&chat) {
             copier::lock(&self.log).put_chat(&chat)?;
             self.chats.insert(key.clone(), chat.clone());
+            listed::kept(key, Some(&chat.id));
         }
         Ok(chat.id)
     }
@@ -740,6 +778,7 @@ impl Keeper {
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);
+        listed::kept(key, None);
         Ok(())
     }
 

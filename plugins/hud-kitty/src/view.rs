@@ -265,6 +265,7 @@ mod tests {
             kept: false,
             ephemeral: false,
             annotations: Default::default(),
+            log_chat: None,
             picture: None,
             deletes_ms: None,
             quiet: false,
