@@ -3510,8 +3510,9 @@ public struct WireLogComputers: Codable, Equatable, Sendable {
 public struct WireLogChat: Codable, Equatable, Sendable {
 	public let id: String
 	public let harness: String
-	/// The app chat of its conversation, when there is one.
-	public let topic: String?
+	/// Its conversation's name, the one its live chat has as `fleet_key`: the same after a log is
+	/// lost and made anew, when `id` is another. Absent for a chat with no conversation.
+	public let fleet_key: String?
 	public let project: String?
 	public let title: String?
 	public let created: Int64
@@ -3521,10 +3522,10 @@ public struct WireLogChat: Codable, Equatable, Sendable {
 	/// Read up to this place.
 	public let read_n: UInt64
 
-	public init(id: String, harness: String, topic: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
+	public init(id: String, harness: String, fleet_key: String?, project: String?, title: String?, created: Int64, n: UInt64, ts: Int64, read_n: UInt64) {
 		self.id = id
 		self.harness = harness
-		self.topic = topic
+		self.fleet_key = fleet_key
 		self.project = project
 		self.title = title
 		self.created = created
@@ -3668,8 +3669,10 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 	/// Ask after this next; at once with `more`.
 	public let at: WireLogPlace?
 	public let more: Bool?
+	/// As a computer's `earlier`, with `at`.
+	public let earlier: UInt32?
 
-	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?) {
+	public init(behind: Bool?, anew: Bool?, rows: [WireLogRow]?, chats: [WireLogChat]?, gone: [String]?, at: WireLogPlace?, more: Bool?, earlier: UInt32?) {
 		self.behind = behind
 		self.anew = anew
 		self.rows = rows
@@ -3677,6 +3680,7 @@ public struct WireLogChanges: Codable, Equatable, Sendable {
 		self.gone = gone
 		self.at = at
 		self.more = more
+		self.earlier = earlier
 	}
 }
 

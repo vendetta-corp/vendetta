@@ -361,10 +361,11 @@ def main():
         first = {}
         for command in COMMANDS:
             for text in (command, f'behind {command[1:]}'):
-                request = str(uuid.uuid4())
-                first[request] = text
-                sent = control.call('send_message', {'id': saving()['id'], 'text': text, 'request': request})
-                assert sent.get('submitted'), (text, sent)
+                # The one behind goes without a request, as an agent's: it is saved under an id of the worker's.
+                named = {'request': str(uuid.uuid4())} if text == command else {}
+                sent = control.call('send_message', {'id': saving()['id'], 'text': text, **named})
+                assert sent.get('submitted') and named.get('request') in (None, sent['prompt']), (text, sent)
+                first[sent['prompt']] = text
         rows = wait(lambda: settled(first), lambda: open_ones(first), timeout=150, step=1)
         assert {row for row, _ in rows.values()} == {'read'}, {first[r]: row for r, row in rows.items()}
         print(f'PASS a text goes behind each of {", ".join(COMMANDS)}', flush=True)

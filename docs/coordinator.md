@@ -734,7 +734,7 @@ Each of your computers copies its message log here, so your chats outlive it: co
 with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
 copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
 versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
-its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
+its own. A computer sends them at 500 KB a second at most, so the first copy may take hours. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. A chat you delete while its computer is off stays until the computer is back and
 confirms it; then the computer's own history and the copies all go. If the computer keeps it, as its
 agent is at work, the chat was used or started again since you deleted it, or you keep the chat there, nothing is

@@ -448,6 +448,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     vendetta_agents::agents::idle_members::observe(&mut agents, now_ms);
     vendetta_agents::agents::annotations::mark(&mut agents);
     vendetta_agents::agents::waiting_deletions::mark(&mut agents);
+    vendetta_agents::agents::message_log::mark(&mut agents);
     if scan_id != 0
         && pub_gen == crate::control::server::published()
         && state_gen == state_generation()
@@ -1264,6 +1265,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 created_ms: None,
                 declared: None,
                 annotations: Default::default(),
+                log_chat: None,
                 picture: None,
                 sandbox: None,
                 worker: None,
@@ -1307,6 +1309,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         vendetta_agents::agents::early_keys::mark(&mut entries);
         vendetta_agents::agents::annotations::mark(&mut entries);
         vendetta_agents::agents::waiting_deletions::mark(&mut entries);
+        vendetta_agents::agents::message_log::mark(&mut entries);
         let mut listing = json!({ "entries": entries });
         vendetta_people::people::remote::sort_history(&mut listing);
         if let Some(sorted) = listing["entries"].as_array()
@@ -1406,6 +1409,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             created_ms: None,
             declared: None,
             annotations: Default::default(),
+            log_chat: None,
             picture: None,
             sandbox: None,
             worker: None,
@@ -1446,6 +1450,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::early_keys::mark(&mut entries);
     vendetta_agents::agents::annotations::mark(&mut entries);
     vendetta_agents::agents::waiting_deletions::mark(&mut entries);
+    vendetta_agents::agents::message_log::mark(&mut entries);
     let mut listing = json!({ "entries": entries });
     // This worker's own, not among the entries.
     let left_out: Vec<&str> = keys

@@ -55,7 +55,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   const says = view && store.log.says(worker, chat, nothing, stand?.as_of === undefined ? "" : formatMoment(new Date(stand.as_of)));
   const title = says?.title ?? "";
   const about = says?.chat;
-  const live = useApp((s) => (about?.topic && s.state.topics[about.topic] ? about.topic : undefined));
+  const live = useApp((s) => (about?.fleet_key ? Object.values(s.state.topics).find((topic) => topic.fleetKey === about.fleet_key)?.id : undefined));
   const instead = says?.instead;
   const again = (
     <Button size="sm" variant="secondary" onClick={() => store.log.retry(worker, chat)}>

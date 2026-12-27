@@ -189,16 +189,13 @@ def main():
             assert told['header'] == '/model' and told['question'].startswith('Switch model?'), told
             assert 'The organization asks before haiku' in told['question'] and told['answer']['picks'] == 2, told
             held = send('asks', 'SYNTHETIC UNDER THE QUESTION')
-            assert held.get('rejected') is True and held['reason'] == 'terminal_prompt', held
+            assert held.get('delivery') == 'waiting' and held['reason'] == 'terminal_prompt', held
             tmux('send-keys', '-t', 'asks', 'Enter')
             wait(state_is('asks', 'idle'), lambda: f'The answered switch did not end:\n{screen("asks")}', timeout=20)
             assert dialog('asks') is None
-            sent = send('asks', 'SYNTHETIC AFTER THE QUESTION')
-            assert sent.get('submitted') is True, sent
-            model = wait(lambda: model_of('SYNTHETIC AFTER THE QUESTION'), 'The message never went', timeout=20)
+            model = wait(lambda: model_of('SYNTHETIC UNDER THE QUESTION'), 'The message never went', timeout=20)
             assert 'haiku' in model, model
-            assert model_of('SYNTHETIC UNDER THE QUESTION') is None
-            print("PASS a question an organization's hook asks is told with its choices, and holds input until answered")
+            print("PASS a question an organization's hook asks is told with its choices, and a message waits until it is answered")
 
             slow = root / 'slow'
             slow.touch()

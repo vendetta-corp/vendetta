@@ -122,6 +122,7 @@ fn answer(shared: &Shared, action: &str, args: wire::LogArgs) -> Result<Value> {
                 gone: changes.gone,
                 at: changes.at.map(place),
                 more: changes.more,
+                earlier: changes.earlier,
             })
         }
         "file" => {
@@ -214,9 +215,10 @@ fn chats(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<wire::L
         known.insert(named, chat.conversation.clone());
     }
     drop(known);
-    let state = shared.hub.lock();
+    let own = (!worker.is_empty()).then_some(worker);
     let chats = chats.into_iter().map(|chat| wire::LogChat {
-        topic: (chat.conversation.as_ref()).and_then(|key| state.log_topic(worker, key)),
+        fleet_key: (chat.conversation.as_ref())
+            .map(|key| vendetta_protocol::reference::place_hash(key, own)),
         id: chat.id,
         harness: chat.harness,
         project: chat.project,
