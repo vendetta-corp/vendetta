@@ -336,6 +336,17 @@ linked workers, 20 status writes and history changes a second for 10 s:
 - A client reading `list_agents`, `list_history` and `overview` after each of its worker's own
   changes, 58 reads each: 58 → 1 relayed asks of each.
 
+## Agents go to the coordinator as they change
+
+A worker tells the coordinator the agents that changed, at most every 500 ms, and the coordinator
+answers the others from its copies (`base::link::agents`, `coordinator/agents.rs`). Most `agents`
+events of a worker change nothing in its list: of 793 looks in 5 minutes at 21 live agents, 3 found
+an entry changed. Two linked workers in one process, 50 agents of 1.4 KB on one with 6 events and
+0.1 changes a second, the other's list read after each event, 60 s, both links:
+
+- To the coordinator 20.7 MB → 20 KB, from it 22.0 MB → 436 KB: the whole list for each change, to
+  a worker that reads it.
+
 ## After a restart, read and send only what is lacking
 
 The app plugin keeps messages in memory only, so a restart loses every chat's history. It reads
