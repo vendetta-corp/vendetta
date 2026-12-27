@@ -248,6 +248,9 @@ struct Computer {
     unsure: bool,
     /// Cancelled before they came.
     never: Vec<Value>,
+    /// It refuses the next send that reaches it; and how many it refused so.
+    refuses: bool,
+    refused: usize,
 }
 
 impl Computer {
@@ -282,6 +285,13 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
             computer.sent.push(request.clone());
             if computer.full {
                 return Err("the disk is full".into());
+            }
+            if computer.refuses && !computer.away {
+                computer.refuses = false;
+                computer.refused += 1;
+                return Ok(
+                    json!({"id": params["id"], "submitted": false, "rejected": true, "reason": "busy"}),
+                );
             }
             if computer.away || computer.saves {
                 if computer.away {
@@ -759,4 +769,38 @@ fn a_slow_computer_holds_up_no_other_after_a_restart() {
     until(&mut router, &harness, |h| h.lost == ["request-1"]);
     assert_eq!(router.state.owed.len(), before - 1);
     drop(slow);
+}
+
+/// The refusal of a cancelled message's last try says nothing of an earlier one, whose answer was
+/// lost: its worker is asked, and one that ran is not told as cancelled.
+#[test]
+fn a_message_cancelled_as_its_last_try_was_refused_is_told_as_its_worker_says() {
+    for ran in [true, false] {
+        let (directory, there, harness) = desk();
+        let mut router = at_desk(&directory, &harness);
+        router.send_timeout = Duration::from_secs(3);
+        there.lock().unwrap().saves = true;
+        there.lock().unwrap().keeps = ran.then_some("read");
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        if !ran {
+            there.lock().unwrap().has.clear();
+        }
+        press_cancel(&harness, &router, 2, "1");
+        let cancels = |h: &Harness| h.waits.last() == Some(&("1".into(), CANCELS.into()));
+        until(&mut router, &harness, cancels);
+        there.lock().unwrap().refuses = true;
+        is_back(&there);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !(router.sending.is_empty() && router.state.owed.is_empty()) {
+            assert!(Instant::now() < end, "{ran}");
+            router.tick().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(there.lock().unwrap().refused, 1, "{ran}");
+        assert_eq!(ends_cancelled(&harness.lock()), !ran, "{ran}");
+        let told = sent_text(&harness);
+        let went = told.iter().any(|text| text.contains("It already went"));
+        assert_eq!(went, ran, "{told:?}");
+    }
 }
