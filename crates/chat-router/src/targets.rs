@@ -430,7 +430,7 @@ impl Router {
     }
 
     /// Whether history lists the conversation as running.
-    fn history_running(&mut self, key: &str) -> Result<bool> {
+    pub(super) fn history_running(&mut self, key: &str) -> Result<bool> {
         let history = self.call("list_history", json!({"conversation_key": key}))?;
         Ok(history["entries"].as_array().is_some_and(|entries| {
             entries

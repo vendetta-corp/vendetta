@@ -84,7 +84,7 @@ export function Composer({
   clearPending: () => void;
   /** Its model and effort open Usage, where they change. */
   onUsage?: () => void;
-  /** How full its context is opens the agent's details, as the chat's title does. */
+  /** How full its context is opens the agent's details, as Details in the chat's menu does. */
   onDetails?: () => void;
 }) {
   const [text, setText] = useState(() => store.draft(topic));

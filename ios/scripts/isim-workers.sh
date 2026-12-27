@@ -30,7 +30,7 @@ readonly_chat() {
   until_says "vm offline"
   to "openurl vendetta://topic/t-running"
   until_says "vm isn't linked to the coordinator"
-  look readonly; to "shot $out/readonly.png; tapid chat-actions"
+  look readonly; to "shot $out/readonly.png; tapid chat-title"
   until_has menu-Unmute
   look menu; to "shot $out/menu.png"
 }

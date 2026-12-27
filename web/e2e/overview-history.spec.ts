@@ -1,6 +1,6 @@
 // Schedules dialog checks, deleting from History, and chat pictures (an upload needs a browser canvas). The rest: src/ui/overview-history.test.tsx.
 import { expect } from "@playwright/test";
-import { MOCK, open, row, test, showChats, showHistory } from "./helpers";
+import { chatTitle, MOCK, open, row, showChats, showHistory, test } from "./helpers";
 
 test("says a one-time run has passed instead of adding it", async ({ page }) => {
   await open(page, "#/schedules/vendetta");
@@ -93,7 +93,7 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
   await expect(header).toHaveText("🚀");
   await expect(row(page, "Checkout copy").locator(".chat-picture")).toHaveText("🚀");
   // From the chat's own menu, a header emoji is the picture at once.
-  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page, "Checkout copy").click();
   await page.getByRole("menuitem", { name: "Change picture…" }).click();
   await expect(field).toHaveValue("");
   await expect(dialog.getByRole("button", { name: "🚀", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -158,7 +158,7 @@ test("sets a chat's picture to an emoji or an uploaded image wherever the chat s
 
 test("gives Master's chat a picture, but not the root chat", async ({ page }) => {
   await open(page, "#/topic/master");
-  await page.getByRole("main", { name: "Master" }).getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page, "Master").click();
   await expect(page.getByRole("menuitem", { name: "Rename…" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Change picture…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "🤖", exact: true }).click();
@@ -166,7 +166,7 @@ test("gives Master's chat a picture, but not the root chat", async ({ page }) =>
   await expect(row(page, "Master").locator(".chat-picture")).toHaveText("🤖");
   await expect(page.locator(".chat__head .chat-picture")).toHaveText("🤖");
   await page.goto("/#/root");
-  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page).click();
   await expect(page.getByRole("menuitem", { name: "Agents" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Change picture…" })).toHaveCount(0);
 });

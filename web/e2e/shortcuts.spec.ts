@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, keyShown, open, row, sentFrames, settled, test, showHistory } from "./helpers";
+import { chatTitle, keyShown, MOCK, open, row, sentFrames, settled, showHistory, test } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 
@@ -229,7 +229,7 @@ test.describe("on a computer", () => {
 
   test("buttons and menus show no keys of their own", async ({ page }) => {
     await open(page, "#/topic/t4");
-    await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+    await chatTitle(page).click();
     await expect(page.getByRole("menuitem", { name: "Search in chat" })).not.toContainText("/");
     await page.keyboard.press("Escape");
   });

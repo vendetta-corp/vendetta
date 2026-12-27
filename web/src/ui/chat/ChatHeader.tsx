@@ -1,11 +1,11 @@
-// A chat's title bar. At its left the agent's state, name and where it runs: one button, which opens what there
-// is to know of the agent. At its right how much of the chat shows, search, the side panel and the chat's actions.
-import { ArrowUpRight, ChevronDown, MoreHorizontal, PanelRightClose, PanelRightOpen, Play, Search, TriangleAlert, X } from "lucide-react";
-import type { RefObject } from "react";
+// A chat's title bar. At its left the agent's state, name and where it runs: one button, which opens the chat's
+// menu, its whole name first. At its right how much of the chat shows, search and the side panel.
+import { ArrowUpRight, ChevronDown, PanelRightClose, PanelRightOpen, Play, Search, TriangleAlert, X } from "lucide-react";
+import { type RefObject, useCallback, useRef } from "react";
 import { type Topic, startable } from "../../kit/models";
-import { type ChatAction as ShareAction } from "../../kit/sharing";
+import { type ChatAction as ShareAction, groupTitle } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
-import { type ChatMode, store } from "../../model/store";
+import { type ChatMode, store, useApp } from "../../model/store";
 import { Button, ChatMarks, ChatPicture, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, failedStart, marksSay, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { usePhone } from "../viewport";
 
@@ -27,8 +27,7 @@ export function ChatHeader({
   finding,
   onToggleFinding,
   block,
-  details,
-  onDetails,
+  onMenu,
   menu,
   menuItems,
   barBadge,
@@ -50,12 +49,10 @@ export function ChatHeader({
   chatMode: ChatMode;
   finding: string | null;
   onToggleFinding: () => void;
-  /** The title's place, which its agent's details open under. */
+  /** The title, under which its menu opens. */
   block: RefObject<HTMLDivElement | null>;
-  /** Its agent's details are open. */
-  details: boolean;
-  /** Opens them, or closes them again. */
-  onDetails: () => void;
+  /** Opens the menu under the title, or closes it. */
+  onMenu: () => void;
   menu: ReturnType<typeof useMenu>;
   menuItems: MenuItem[];
   barBadge: boolean;
@@ -64,6 +61,17 @@ export function ChatHeader({
   const place = usePlace(info);
   const phone = usePhone();
   const { state, dimmed } = useShown(info);
+  const title = useRef<HTMLButtonElement>(null);
+  // Closed from within, as by Escape or a choice, the title has the focus again.
+  const { close } = menu;
+  const closed = useCallback(() => {
+    if (document.activeElement?.closest(".menu-layer")) title.current?.focus({ preventScroll: true });
+    close();
+  }, [close]);
+  const project = useApp((s) => (info?.group && s.state.groups[info.group] ? groupTitle(s.state.groups[info.group]) : undefined));
+  // What is known of what it is for: its project, and whom it works for.
+  const line = [project, place.find((part) => part.kind === "manager")?.text].filter(Boolean).join(" · ");
+
   const failed = failedStart(info);
 
   return (
@@ -72,26 +80,24 @@ export function ChatHeader({
         {info && <span className="chat__glyph"><TopicGlyph topic={info} state={state} /></span>}
         <div className="chat__lines">
           <div className="chat__name">
-            {info ? (
-              <>
-                <ChatPicture avatar={info.avatar} />
-                <h1>
-                  {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says what the marks mean. */}
-                  <button type="button" dir="auto" className="chat__about" aria-haspopup="dialog" aria-expanded={details} title={[`${name}: host, model, usage, team`, ...marksSay(info)].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={onDetails}>
-                    {name}
-                  </button>
-                </h1>
-                <ChatMarks topic={info} untitled only={phone ? "muted" : undefined} />
-                {failed ? (
-                  <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={failed} />
-                ) : (
-                  busy && <Spinner size={13} label={busy} className="chat__busy" />
-                )}
-                <ChevronDown size={14} className="chat__chevron" aria-hidden />
-              </>
+            {info && <ChatPicture avatar={info.avatar} />}
+            <h1>
+              {/* The button's own area is the whole block, its state, marks and place included, so its tooltip says the whole name and what the marks mean. */}
+              <button ref={title} type="button" dir="auto" className="chat__about" aria-haspopup="menu" aria-expanded={menu.open} title={[name, ...(info ? marksSay(info) : []), ...(barBadge && updateLabel ? [updateLabel] : [])].join("\n")} onPointerEnter={() => void (store.launchOptions || store.refreshLaunchOptions())} onClick={onMenu}>
+                {name}
+                {barBadge && <span className="visually-hidden">, 1 update available</span>}
+              </button>
+            </h1>
+            {info && <ChatMarks topic={info} untitled only={phone ? "muted" : undefined} />}
+            {failed ? (
+              <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={failed} />
             ) : (
-              <h1>{name}</h1>
+              busy && <Spinner size={13} label={busy} className="chat__busy" />
             )}
+            <span className="chat__arrow" aria-hidden>
+              <ChevronDown size={14} />
+              {barBadge && <span className="more-badge">1</span>}
+            </span>
           </div>
           {info ? (
             <span className="place-marks">
@@ -156,17 +162,9 @@ export function ChatHeader({
               onClick={() => store.toggleInspector()}
             />
           )}
-          <span className="chat__more-wrap">
-            <Button variant="ghost" label={barBadge ? "More (1 update available)" : "More"} icon={<MoreHorizontal size={17} />} onClick={menu.fromButton} />
-            {barBadge && (
-              <span className="more-badge" title={updateLabel} aria-hidden>
-                1
-              </span>
-            )}
-          </span>
         </div>
       )}
-      {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}
+      {menu.at && <Menu items={menuItems} at={menu.at} onClose={closed} head={{ name, line: line || undefined }} opener={block} />}
     </header>
   );
 }

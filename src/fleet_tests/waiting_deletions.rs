@@ -305,14 +305,7 @@ fn a_chat_whose_agent_is_not_listed_yet_or_at_all_stays() {
     let socket = b.tmux_socket().to_str().unwrap().to_owned();
     std::fs::write(b.0.config(), config.replace(&socket, "/nowhere/tmux.sock")).unwrap();
     let b = b.restart();
-    use vendetta_agents::agents::harness_plugins::{await_declared, configure, undeclared};
-    b.0.run(|| {
-        let kept = vendetta_protocol_rt::state_directory().join("harnesses");
-        configure(&kept, &["harness-late".to_owned()], &[]);
-        await_declared(std::time::Instant::now() + Duration::from_secs(600));
-        crate::control::server::begin_listing();
-        assert!(undeclared());
-    });
+    b.still_starts();
     coordinator.restore();
     b.0.linked_to(&coordinator.world, "b");
     let ask = json!({"key": there, "method": "delete_agent", "request_id": "once",
@@ -325,7 +318,7 @@ fn a_chat_whose_agent_is_not_listed_yet_or_at_all_stays() {
     assert_eq!(alerts(&b).len(), 0);
 
     // It knows all it will ever see, and the coordinator asks again by itself.
-    b.0.run(|| await_declared(std::time::Instant::now()));
+    b.started();
     shows(&a, &[(&there, "refused")]);
     let why = waiting(&a)[0].2.clone().unwrap();
     assert!(why.starts_with("It still runs"), "{why}");

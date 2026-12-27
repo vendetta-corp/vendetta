@@ -1332,6 +1332,10 @@ impl Router {
         if !self.state.topics[index].closed && self.restarting(index) {
             return Ok(false);
         }
+        // It runs, though no list has it, as while its worker starts: no exit either.
+        if !self.state.topics[index].closed && self.history_running(&key)? {
+            return Ok(false);
+        }
         // Its history says first: a worker or sandbox that can't be asked proves
         // no exit, so what the chat shows and its open cards stay as they are.
         let exited = if self.state.topics[index].closed {

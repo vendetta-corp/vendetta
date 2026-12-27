@@ -974,9 +974,14 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Why worker `name` gave no history: what the coordinator says of it, by its name.
+/// Why worker `name` gave no history: what the coordinator says of it, by its name. One that
+/// just started says so itself, and is asked again.
 fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
-    if format!("{error:#}").starts_with("worker_unreachable: ") {
+    let said = format!("{error:#}");
+    if ["worker_unreachable: ", "worker_starting: "]
+        .iter()
+        .any(|code| said.starts_with(code))
+    {
         return error;
     }
     let name = if name.is_empty() { "its worker" } else { name };
