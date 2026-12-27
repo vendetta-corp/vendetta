@@ -89,12 +89,14 @@ impl Control {
     /// one not proved unused since the owner asked is refused too.
     pub(super) fn delete_agent(
         &mut self,
-        key: &str,
-        exited: bool,
-        asked_ms_ago: Option<i64>,
+        asked: &vendetta_protocol::rpc::teams::DeleteAgent,
     ) -> Result<vendetta_protocol::rpc::teams::AgentDeleted> {
-        // Before anything that takes a while: it would seem asked later.
-        let asked_ms = asked_ms_ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let (key, exited) = (asked.agent.as_str(), asked.exited);
+        // Before anything that takes a while: it would seem asked later. An earlier time only keeps
+        // more.
+        let ago = asked.asked_ms_ago;
+        let ago = ago.map(|ago| chrono::Utc::now().timestamp_millis() - ago.max(0));
+        let asked_ms = ago.into_iter().chain(asked.asked_at_ms).min();
         let rejected = |reason: &str| vendetta_protocol::rpc::teams::AgentDeleted {
             agent: key.to_owned(),
             deleted: false,
@@ -141,10 +143,8 @@ impl Control {
                 key,
                 "delete_agent",
                 serde_json::to_value(vendetta_protocol::rpc::teams::DeleteAgent {
-                    agent: key.to_owned(),
                     caller: None,
-                    exited,
-                    asked_ms_ago,
+                    ..asked.clone()
                 })?,
             );
             let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = match answer {

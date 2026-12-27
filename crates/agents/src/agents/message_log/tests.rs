@@ -724,6 +724,21 @@ fn what_is_said_to_a_chat_after_the_delete_counts_as_use() {
             approved("Go on.\n\nThe plan as the user edited it:\nLess"),
         ),
         (
+            "an edit changed before it was accepted",
+            None,
+            approved("Edited.\n\nThe user modified your proposed changes before accepting them."),
+        ),
+        (
+            "one that only its record says was changed",
+            None,
+            result(json!({"toolUseResult": {"userModified": true}})),
+        ),
+        (
+            "an edit accepted as it was",
+            UNUSED,
+            result(json!({"toolUseResult": {"userModified": false}})),
+        ),
+        (
             "a notice that waits",
             UNUSED,
             queue("<task-notification>Done</task-notification>"),
