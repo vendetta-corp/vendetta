@@ -1138,10 +1138,11 @@ pub fn conversations(all: bool) -> Vec<Entry> {
 /// Those of `keys` that a journal records, at any age, though a listing may
 /// give another conversation of its process, as after `/clear`.
 pub fn recorded_of(keys: &[&str]) -> Vec<String> {
+    let keys: std::collections::HashSet<&str> = keys.iter().copied().collect();
     let now = chrono::Utc::now().timestamp_millis();
     let mut found: Vec<String> =
         load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
-            keys.iter().any(|key| entry.is_conversation(key))
+            keys.contains(entry.conversation().as_str())
         })
         .iter()
         .map(Entry::conversation)

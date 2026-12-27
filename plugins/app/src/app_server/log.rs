@@ -614,23 +614,23 @@ fn parted(shared: &Shared, topic: &str) -> Result<Option<Parted>> {
         },
     )?;
     let shown = shared.hub.lock().shown_replies(topic);
-    let logged = page.rows.iter();
-    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
-    let from = page.rows.first().map(|row| row.at_ms).filter(|_| page.more);
     let until = crate::app_devices::now_ms() - SETTLED.as_millis() as i64;
-    Ok(Some(count(shown, logged.collect(), from, until)))
+    Ok(Some(count(shown, &page, until)))
 }
 
-/// How many replies are shown alone, and logged alone, of the time both reach back to. A reply's
-/// time differs a little between the two.
-fn count(
-    shown: Vec<(i64, String)>,
-    logged: Vec<(i64, String)>,
-    from: Option<i64>,
-    until: i64,
-) -> Parted {
+/// How many replies are shown alone, and logged alone, of the time both reach back to: where the log
+/// has more than its `page`, that of the first reply there. Other rows may be of long before those
+/// around them, as a decision noted late is. A reply's time differs a little between the two.
+fn count(shown: Vec<(i64, String)>, page: &rpc::LogPage, until: i64) -> Parted {
+    let logged = page.rows.iter();
+    let logged = logged.filter_map(|row| Some((row.at_ms, log_anchor(row)?)));
+    let logged: Vec<(i64, String)> = logged.collect();
     let oldest = shown.iter().map(|(at, _)| *at).min().unwrap_or(until);
-    let from = from.unwrap_or(i64::MIN).max(oldest);
+    let reaches = match page.more {
+        true => logged.first().map_or(until, |(at, _)| *at),
+        false => i64::MIN,
+    };
+    let from = reaches.max(oldest);
     let ids = |of: &[(i64, String)]| -> BTreeSet<String> {
         of.iter().map(|(_, anchor)| anchor.clone()).collect()
     };
@@ -650,21 +650,39 @@ mod tests {
 
     #[test]
     fn replies_in_one_of_the_two_alone_are_counted_where_both_reach() {
-        let of = |replies: &[(i64, &str)]| -> Vec<_> {
+        let shown = |replies: &[(i64, &str)]| -> Vec<_> {
+            let anchor = vendetta_protocol::reference::reply_anchor;
             let replies = replies.iter();
-            replies
-                .map(|(at, anchor)| (*at, (*anchor).into()))
-                .collect()
+            replies.map(|(at, text)| (*at, anchor(text))).collect()
         };
-        let logged = of(&[(1, "old"), (10, "a"), (20, "b"), (30, "c"), (99, "new")]);
+        let page = |rows: &[(i64, &str, &str)], more: bool| rpc::LogPage {
+            rows: (rows.iter())
+                .map(|(at_ms, kind, text)| rpc::LogRow {
+                    at_ms: *at_ms,
+                    kind: (*kind).into(),
+                    text: (*text).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+            ..Default::default()
+        };
+        let reply = |at: i64, text: &'static str| (at, "reply", text);
+        let (a, b, c) = (reply(10, "a"), reply(20, "b"), reply(30, "c"));
+        let all = page(&[reply(1, "old"), a, b, c, reply(99, "new")], false);
         // Before what the chat shows, and too new to be sure of.
-        let same = of(&[(10, "a"), (21, "b"), (30, "c")]);
-        assert_eq!(count(same, logged.clone(), None, 50), (0, 0));
-        let other = of(&[(10, "a"), (25, "x"), (30, "c")]);
-        assert_eq!(count(other, logged.clone(), None, 50), (1, 1));
-        // Older than the log's page reaches.
-        let long = of(&[(2, "older"), (10, "a"), (20, "b"), (30, "c")]);
-        assert_eq!(count(long, logged[1..].to_vec(), Some(10), 50), (0, 0));
+        let same = shown(&[(10, "a"), (21, "b"), (30, "c")]);
+        assert_eq!(count(same, &all, 50), (0, 0));
+        let other = shown(&[(10, "a"), (25, "x"), (30, "c")]);
+        assert_eq!(count(other, &all, 50), (1, 1));
+        // Older than the log's page reaches, also where that begins with a notice of long before.
+        let long = || shown(&[(5, "older"), (10, "a"), (20, "b"), (30, "c")]);
+        assert_eq!(count(long(), &page(&[a, b, c], true), 50), (0, 0));
+        let late = (3, "notice", "");
+        assert_eq!(count(long(), &page(&[late, b, c], true), 50), (0, 0));
+        assert_eq!(count(long(), &page(&[late, b], true), 50), (1, 0));
+        // Without a reply the page says nothing of them.
+        assert_eq!(count(long(), &page(&[late], true), 50), (0, 0));
     }
 
     #[test]

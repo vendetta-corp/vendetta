@@ -206,3 +206,38 @@ fn the_daily_check_names_what_differs_once_it_stays_so() {
     assert_eq!(state.daily_check(agree, day), None);
     assert_eq!(state.daily_check(agree, day + minute), None);
 }
+
+#[test]
+fn the_worker_is_told_every_chat_with_a_conversation_and_how_its_history_stands() {
+    let (_directory, hub, mut app) = hub();
+    let ids = [(); 6].map(|()| topic(&mut app).thread.unwrap());
+    let [read, waits, deleted, opened, failed, _unbound] = ids.each_ref().map(String::as_str);
+    // Before the router said which are bound, none is known to have no conversation.
+    assert!(hub.lock().app_chats().is_err());
+    let mut state = hub.lock();
+    state.set_chats(vec![
+        bound(read, "a"),
+        bound(waits, "b"),
+        bound(deleted, "c"),
+        bound(opened, "d"),
+        bound(failed, "e"),
+    ]);
+    state.persisted.topics.get_mut(deleted).unwrap().deleted = true;
+    state.set_histories_waiting(&HashSet::from([read, waits, opened, failed]));
+    state.set_history_read(read);
+    state.open_history(opened);
+    state.set_history_failed(failed, true);
+    let mut chats = state.app_chats().unwrap();
+    chats.sort_by(|one, other| one.conversation_key.cmp(&other.conversation_key));
+    use vendetta_protocol::services::AppHistory::{Lacks, Shown, Waits};
+    let told: Vec<_> = (chats.iter())
+        .map(|chat| (chat.topic.as_str(), chat.history))
+        .collect();
+    let expected = [
+        (read, Shown),
+        (waits, Waits),
+        (opened, Lacks),
+        (failed, Lacks),
+    ];
+    assert_eq!(told, expected);
+}

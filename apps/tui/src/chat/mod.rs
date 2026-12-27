@@ -17,6 +17,7 @@ pub(crate) mod hosts;
 pub(crate) mod images;
 pub(crate) mod keymap;
 pub(crate) mod list;
+mod live;
 pub(crate) mod markdown;
 pub(crate) mod model;
 pub(crate) mod naming;
@@ -545,6 +546,10 @@ impl ChatView {
         }
         self.model.ask_busy_tool_details_again();
         self.model.log_again();
+        if self.model.live_due() {
+            self.generation += 1;
+            changed.open = true;
+        }
         let delivered = self.deliver();
         self.settle(changed) || delivered
     }
@@ -569,6 +574,9 @@ impl ChatView {
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, mut changed: Changed) -> bool {
+        if changed.open {
+            self.model.draw_live();
+        }
         self.model.log_ask();
         self.flush();
         if changed.any() {
