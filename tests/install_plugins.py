@@ -189,8 +189,10 @@ def release():
         # What build.yml builds in parts is every package, each once.
         names = lambda *part: subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'packages', *part],
                                              capture_output=True, text=True, check=True).stdout.replace('-p', '').split()
-        parts = [names(part) for part in re.search(r'^ +part: \[(.*?)\]', (ROOT / '.github/workflows/build.yml').read_text(), re.M)[1].split(', ')]
-        assert all(parts) and sorted(sum(parts, [])) == sorted(names()), parts
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        for split in (re.search(r'^ +part: \[(.*?)\]', build, re.M)[1].split(', '), re.findall(r'apple-darwin, part: (\S+),', build)):
+            parts = [names(part) for part in split]
+            assert parts and all(parts) and sorted(sum(parts, [])) == sorted(names()), (split, parts)
         # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
         assert archives == [f'vendetta-core-{target}.tar.gz', f'vendetta-plugins-{target}.tar.gz'], archives

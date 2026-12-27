@@ -10,7 +10,7 @@ on:
     outputs:
       artifact:
         value: ${{ jobs.pack.outputs.artifact }}
-  workflow_dispatch:  # a branch's: `gh workflow run build.yml --ref BRANCH`; never a pull request's, as it takes two Macs
+  workflow_dispatch:  # a branch's: `gh workflow run build.yml --ref BRANCH`; never a pull request's, as it takes three Macs
 permissions:
   contents: read
 concurrency:
@@ -28,8 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin]
-        part: [1/2, 2/2]  # of the five Macs GitHub gives at once, two
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+        part: [1/2, 2/2]
         include:
           # Debian 12's glibc (2.36): runs on it and on everything newer.
           - target: x86_64-unknown-linux-gnu
@@ -38,13 +38,15 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             container: debian:bookworm
-          # An Intel Mac builds for Apple silicon, with the same Xcode: GitHub is short of the others.
-          - target: aarch64-apple-darwin
-            runner: macos-15-intel
+          # An Intel Mac builds for Apple silicon, with the same Xcode: GitHub is short of the others. It is slower,
+          # so in three parts, of the five Macs GitHub gives at once.
+          - {target: aarch64-apple-darwin, part: 1/3, runner: macos-15-intel}
+          - {target: aarch64-apple-darwin, part: 2/3, runner: macos-15-intel}
+          - {target: aarch64-apple-darwin, part: 3/3, runner: macos-15-intel}
     name: ${{ matrix.target }} ${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
