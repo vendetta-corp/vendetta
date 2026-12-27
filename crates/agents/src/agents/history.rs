@@ -703,52 +703,13 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-/// What names a conversation its process left behind by `/clear` or `/resume`, so that it stays when
-/// the one after it is deleted.
-#[derive(Default)]
-pub(crate) struct Spared {
-    kept: std::sync::Arc<crate::agents::kept::Kept>,
-    /// The provider and session each schedule reuses or targets.
-    scheduled: Vec<(String, String)>,
-}
-
-impl Spared {
-    /// None when any of it cannot be read: every one left behind stays then.
-    pub(crate) fn now() -> Option<Self> {
-        let kept = crate::agents::kept::checked().ok()?;
-        let schedules = crate::agents::auto_delete::schedules().ok()?.into_iter();
-        Some(Self {
-            kept,
-            scheduled: schedules
-                .map(|(_, provider, session)| (provider, session))
-                .collect(),
-        })
-    }
-
-    fn names(&self, agent: &(String, String, u32, String), session: &str) -> bool {
-        let (boot, provider, pid, start) = agent;
-        let key = vendetta_protocol::conversation_key(boot, provider, *pid, start, session);
-        let process = vendetta_protocol::process_key(boot, provider, *pid, start);
-        crate::agents::kept::is_kept(&self.kept, &key, &process)
-            || (self.scheduled.iter()).any(|(of, target)| of == provider && target == session)
-    }
-}
-
-/// Deletes `entry`'s conversation from the history, and with it those its process ran before, which
-/// `/clear` or `/resume` left behind: nothing names them any more, so their rows in the message log
-/// go now. One that something does name ([`Spared`]) keeps its rows.
 pub fn delete(entry: &Entry) -> Result<()> {
-    let gone = delete_from(&directory(), entry, Spared::now().as_ref())?;
-    let _ = crate::agents::message_log::forget(&gone);
-    Ok(())
+    delete_from(&directory(), entry)
 }
 
-/// The conversations no entry is left of, but for those `spared` names, or all left behind without it.
-pub(crate) fn delete_from(
-    dir: &Path,
-    entry: &Entry,
-    spared: Option<&Spared>,
-) -> Result<Vec<String>> {
+/// Its process goes from the history whole. One that `/clear` or `/resume` left there before is not
+/// deleted by that: it stays in the message log, a chat of its own.
+pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
@@ -774,9 +735,6 @@ pub(crate) fn delete_from(
     }
     let mut journals = Vec::new();
     let mut left_by = Vec::new();
-    let mut ran = vec![(entry.agent_key(), entry.session_id.clone())];
-    let mut listed = std::collections::HashSet::new();
-    let mut unread = false;
     for file in fs::read_dir(dir)?.flatten() {
         let path = file.path();
         if path.extension().is_none_or(|extension| extension != "json")
@@ -785,7 +743,6 @@ pub(crate) fn delete_from(
             continue;
         }
         let Some(mut entries) = read_journal(&path) else {
-            unread = true;
             continue;
         };
         let before = entries.len();
@@ -810,38 +767,13 @@ pub(crate) fn delete_from(
                         deleted_ms: now,
                     });
                 }
-                ran.push((saved.agent_key(), saved.session_id.clone()));
                 false
             } else {
-                listed.insert((saved.provider.clone(), saved.session_id.clone()));
                 true
             }
         });
         if entries.len() != before {
             journals.push((path, entries));
-        }
-    }
-    // One of another process stays, as may one of a journal not read.
-    ran.retain(|(agent, session)| {
-        !session.is_empty()
-            && (*session == entry.session_id
-                || !unread
-                    && !listed.contains(&(agent.1.clone(), session.clone()))
-                    && spared.is_some_and(|spared| !spared.names(agent, session)))
-    });
-    let mut gone = Vec::new();
-    for (agent, session) in ran {
-        let known = |item: &Deleted| item.agent.1 == agent.1 && item.session_id == session;
-        if !removed.iter().any(known) {
-            removed.push(Deleted {
-                agent: agent.clone(),
-                session_id: session.clone(),
-                deleted_ms: now,
-            });
-        }
-        let key = vendetta_protocol::conversation_key("", &agent.1, agent.2, &agent.3, &session);
-        if !gone.contains(&key) {
-            gone.push(key);
         }
     }
     save(dir, "deleted", &removed)?;
@@ -860,7 +792,7 @@ pub(crate) fn delete_from(
         }
     }
     lock.0.sync_all()?;
-    Ok(gone)
+    Ok(())
 }
 
 // Each writer has a bounded journal. Atomic replacement keeps readers away from
