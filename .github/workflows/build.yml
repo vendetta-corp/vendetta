@@ -38,8 +38,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             container: debian:bookworm
+          # An Intel Mac builds for Apple silicon, with the same Xcode: GitHub is short of the others.
           - target: aarch64-apple-darwin
-            runner: macos-15
+            runner: macos-15-intel
     name: ${{ matrix.target }} ${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
@@ -70,6 +71,13 @@ jobs:
           .github/scripts/retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs
           .github/scripts/retry sh /tmp/rustup.sh -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          built=target/release
+          if [ "$RUNNER_OS" = macOS ]; then
+            .github/scripts/retry "$HOME/.cargo/bin/rustup" target add "$TARGET"
+            built=target/$TARGET/release
+            echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
+          fi
+          echo "BUILT=$built" >> "$GITHUB_ENV"
       # The dependencies, the same for every part: the first saves them.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -92,15 +100,17 @@ jobs:
           cargo build --release --locked --timings "${packages[@]}"
           # A tar: artifacts keep no modes.
           mkdir out
-          find target/release -maxdepth 1 -type f -name 'vendetta*' ! -name '*.d' -perm -u+x -exec basename {} \; \
-            | tar -czf "out/$TARGET-${PART%/*}.tar.gz" -C target/release -T -
+          find "$BUILT" -maxdepth 1 -type f -name 'vendetta*' ! -name '*.d' -perm -u+x -exec basename {} \; \
+            | tar -czf "out/$TARGET-${PART%/*}.tar.gz" -C "$BUILT" -T -
           tar -tzf "out/$TARGET-${PART%/*}.tar.gz"
           echo "NAME=$TARGET-${PART%/*}" >> "$GITHUB_ENV"
-      # On the kind of machine they are for. The others are started by the worker alone, and take no --version.
+      # On the kind of machine they are for; an Intel Mac cannot start a Mac's. The other programs are started by
+      # the worker alone, and take no --version.
       - name: The programs start
+        if: runner.os == 'Linux'
         timeout-minutes: 2
         run: |
-          cd target/release
+          cd "$BUILT"
           for program in vendetta vendetta-tui vendetta-web; do
             [ ! -e "$program" ] || "./$program" --version
           done
@@ -109,6 +119,23 @@ jobs:
           trap 'kill $!' EXIT
           curl -fsS --max-time 10 --retry 10 --retry-max-time 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8742/ \
             | grep -F '<html data-apart ' > /dev/null
+      # What a Mac refuses to start: another kind of program, one with no valid signature (the linker's own), one
+      # for a newer macOS, one that needs a library only the runner has.
+      - name: The programs are for Apple silicon
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          mkdir check
+          tar -xzf "out/$TARGET-${PART%/*}.tar.gz" -C check
+          for program in check/vendetta*; do
+            is() { [ "$2" = "$3" ] || { echo "${program#*/}: $1 is '$2', not '$3'"; exit 1; }; }
+            is architecture "$(lipo -archs "$program")" arm64
+            is 'the oldest macOS' "$(vtool -show-build "$program" | awk '$1 == "minos" { print $2 }')" "$MACOSX_DEPLOYMENT_TARGET"
+            is 'a library outside macOS' "$(otool -L "$program" | awk 'NR > 1 && $1 !~ "^(/usr/lib|/System/Library)/" { print $1 }')" ''
+            codesign --verify --strict "$program"
+          done
+          echo "$(ls check | wc -l) programs"
+          rm -r check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: part-${{ env.NAME }}
