@@ -221,6 +221,8 @@ pub struct Harness {
     pub resume_state_path: Option<PathBuf>,
     pub after_read: Option<Vec<Value>>,
     pub fail_discovery: bool,
+    /// After so many listings more, one fails, as on a connection that ended.
+    pub fail_listing_after: Option<usize>,
     pub fail_input: bool,
     /// `read_agent_messages` fails, as for an agent another worker cannot read.
     pub fail_messages: bool,

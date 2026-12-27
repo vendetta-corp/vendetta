@@ -180,8 +180,8 @@ class Host:
             if ended and code.strip() == "0":
                 return said.strip()
             if ended:
-                raise Failed(f"{step}: {(said.strip() + chr(10) + error).strip()[-1500:]}")
-        raise Failed(f"{step}: the connection was lost: {error[-300:]}")
+                raise Failed(f"{step}: {(said.strip() + chr(10) + nameless(error)).strip()[-1500:]}")
+        raise Failed(f"{step}: the connection was lost: {nameless(error)[-300:]}")
 
     def facts(self, commit=""):
         return parsed(self.host_sh("facts", commit, 120))
@@ -189,19 +189,30 @@ class Host:
     def look(self):
         """Says what runs there, what a deploy is at and what the services told of in the last half hour.
         Asked once and briefly: the machines' own watch runs on while someone waits for the deploy's end."""
-        now = parsed(self.host_sh("facts", "", LOOK, tries=1))
-        self.say(f"runs {now['commit'][:9] or 'an unknown commit'}: " + (" ".join(sorted(services(now))) or "nothing"))
-        listed = now["workers"]
-        for worker in (listed["workers"] if isinstance(listed, dict) else listed) or []:
-            self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
-        self.say(self.host_sh("look", "", LOOK, tries=1))
+        try:
+            said = self.host_sh("look", "", LOOK, tries=1)
+            self.say(said)
+            if "coordinator" not in said.partition("\n")[0]:
+                return
+            workers = parsed(self.host_sh("facts", "", LOOK, tries=1))["workers"]
+            if workers is None:
+                raise Failed("the coordinator does not say which computers it sees")
+            for worker in workers:
+                self.say(f"sees {worker.get('name') or worker['id']} {worker.get('state')} on {(worker.get('revision') or '?')[:9]}")
+        except (Failed, OSError, subprocess.SubprocessError):
+            raise
+        except Exception as error:  # an answer of another shape ends no deploy
+            raise Failed(f"look: an answer it can't read ({type(error).__name__})")
+
+    def answers(self):
+        try:
+            return not self.ssh or self.shell("true", limit=30).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
     def reach(self):
         """Whether it answers; what runs there is kept in `before`."""
-        try:
-            if self.ssh and self.shell("true", limit=30).returncode:
-                return False
-        except subprocess.TimeoutExpired:
+        if not self.answers():
             return False
         self.before = self.facts()
         self.asked, _, self.open = self.before["state"].partition(" ")
@@ -238,7 +249,7 @@ class Host:
             if done.returncode == 0:
                 break
             if last:
-                raise Failed(f"copy: {done.stderr.decode(errors='replace').strip()[-300:]}")
+                raise Failed(f"copy: {nameless(done.stderr.decode(errors='replace').strip())[-300:]}")
         # A copy of the message log needs the worker stopped: only when the version may change its format.
         was = self.before["commit"]
         self.log = [] if was and (form := says(commit, LOG)) is not None and says(was, LOG) == form else ["log"]
@@ -332,6 +343,11 @@ class Host:
         self.say("people updated")
 
 
+def nameless(error):
+    """What ssh said, without the address it said it of."""
+    return re.sub(r"\S*@\S+|\bhost(name)? \S+|\S*\b\d+(\.\d+){3}\b\S*|\S*(:[0-9a-f]*){3,}\S*|\S+\.ts\.net\S*", "…", error)
+
+
 def parsed(text):
     """What host.sh's `facts` said, by its headings."""
     if "@@end" not in text:
@@ -342,6 +358,11 @@ def parsed(text):
             facts[key] = json.loads(facts.get(key) or "null")
         except ValueError:
             facts[key] = None
+    listed = facts["workers"].get("workers") if isinstance(facts["workers"], dict) else facts["workers"]
+    whole = isinstance(listed, list) and all(isinstance(worker, dict) and "id" in worker for worker in listed)
+    facts["workers"] = listed if whole else None
+    for key in ("link", "agents"):
+        facts[key] = facts[key] if isinstance(facts[key], dict) else None
     for key in ("plugins", "pids", "replaced", "differs", "services"):
         facts[key] = facts.get(key, "").split()
     return facts
@@ -398,7 +419,7 @@ def others(coordinator, workers, commit):
                 raise Failed("the coordinator does not say what its workers run")
             time.sleep(min(3, SETTLE / 5))
             continue
-        seen = {worker["id"]: worker for worker in (listed["workers"] if isinstance(listed, dict) else listed)}
+        seen = {worker["id"]: worker for worker in listed}
         wrong = {}
         for host in workers:
             worker = seen.get((host.after["link"] or {}).get("worker_id"))
@@ -412,7 +433,7 @@ def others(coordinator, workers, commit):
 def deploy(args):
     hosts = machines(args.host, args.ssh)
     if args.look:
-        answers, failed = together(hosts, Host.reach)
+        answers, failed = together(hosts, Host.answers)
         _, late = together([host for host in hosts if answers[host.name]], Host.look)
         return failed | late, [host.name for host in hosts if answers[host.name] is False]
     with ThreadPoolExecutor(1) as pool:  # beside the look at the machines

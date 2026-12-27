@@ -384,6 +384,9 @@ pub fn open_with(
             }
             "list_agents" => {
                 ensure!(!harness.fail_discovery, "discovery unavailable");
+                let left = harness.fail_listing_after.take();
+                ensure!(left != Some(0), "Control connection is closed");
+                harness.fail_listing_after = left.map(|left| left - 1);
                 if let Some(listing) = harness.listings.pop_front() {
                     if harness.listings.is_empty()
                         && let Some(stop) = &harness.stop_after_listings
