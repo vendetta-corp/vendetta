@@ -1019,9 +1019,6 @@ pub(super) fn worker_call(
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
-    if method == "fleet_delete_later" {
-        return super::message_logs::delete_later(coordinator, &params);
-    }
     if method.starts_with("log_") {
         return super::message_logs::call(coordinator, id, method, params);
     }
