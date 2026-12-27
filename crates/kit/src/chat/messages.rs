@@ -79,12 +79,16 @@ impl Chat {
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
     }
 
-    /// [`Self::find_local`], or the owner's send in a chat set aside (`unclaimed`), which no chat shows.
+    /// The owner's send in a chat set aside (`unclaimed`), which no chat shows.
+    pub fn find_aside(&self, client_id: &str) -> Option<&Message> {
+        let mut aside = self.state.unclaimed.values().flatten();
+        aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// [`Self::find_local`], or [`Self::find_aside`].
     pub fn find_send(&self, client_id: &str) -> Option<&Message> {
-        self.find_local(client_id).or_else(|| {
-            let mut aside = self.state.unclaimed.values().flatten();
-            aside.find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
-        })
+        self.find_local(client_id)
+            .or_else(|| self.find_aside(client_id))
     }
 
     /// What is held, each with its chat's conversation (`app_wire::known_key`), the newest of each

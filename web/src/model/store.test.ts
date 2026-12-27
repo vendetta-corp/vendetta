@@ -80,6 +80,7 @@ vi.mock("./storage", () => ({
 
 import { persistence, writeHere } from "./storage";
 import { AppStore, UNCONFIRMED, appLink, parseRoute, routePath } from "./store";
+import { CHAT_AWAY } from "./store/types";
 import { uiBusyKey } from "./slices/ui";
 
 const made: AppStore[] = [];
@@ -1182,26 +1183,68 @@ describe("the owner's sends", () => {
     }
   });
 
-  it("still go when a snapshot sets their chat aside as their file goes up", async () => {
-    const { store, checked } = sending("written");
+  /** A just-started coordinator names the chat by another ID, which it alone takes, and by no key until `back`. */
+  function chatAway(store: AppStore) {
     const [topic] = snapshot.topics;
     receive(store, { ...snapshot, topics: [{ ...topic, fleet_key: "conversation-a" }] });
-    let uploaded = () => {};
-    vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
-    const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
-    await settled();
-    // A just-started coordinator names the chat by another ID, and by no key yet.
-    receive(store, { ...snapshot, epoch: "f", topics: [{ ...topic, id: "t2" }] });
-    expect(Object.values(store.state.messages).flat()).toEqual([]);
-    uploaded();
-    await settled();
-    await settled();
-    expect(sends(checked).map((frame) => frame.client_id)).toEqual([clientId]);
-    // Its answer finds it, and it shows so once a chat has its key.
+    const session = (store as unknown as { session: { sendChecked: (frame: Record<string, unknown>) => Promise<string> } }).session;
+    const write = session.sendChecked;
+    session.sendChecked = async (frame) => {
+      const delivery = await write(frame);
+      if (!store.state.topics[String(frame.topic)]) receive(store, { type: "send_failed", client_id: frame.client_id, message: "That chat is gone" });
+      return delivery;
+    };
+    return {
+      leaves: () => {
+        receive(store, { ...snapshot, epoch: "f", topics: [{ ...topic, id: "t2" }] });
+        expect(Object.values(store.state.messages).flat()).toEqual([]);
+      },
+      back: () => receive(store, { type: "topic", seq: 2, topic: { ...topic, id: "t2", fleet_key: "conversation-a" } }),
+    };
+  }
+
+  it("go to their chat's new ID, or read Not sent, when a snapshot sets it aside as their file goes up", async () => {
+    for (const early of [true, false]) {
+      const { store, checked } = sending("written");
+      const { leaves, back } = chatAway(store);
+      let uploaded = () => {};
+      vi.spyOn(store.videoUploads, "upload").mockImplementation(() => new Promise<void>((resolve) => (uploaded = resolve)));
+      const clientId = store.send("Hi", "t1", undefined, [{ kind: "video", mime: "video/mp4", data: new Blob(["v"]) }])!;
+      await settled();
+      leaves();
+      if (early) back();
+      uploaded();
+      await settled();
+      await settled();
+      if (!early) {
+        expect(sends(checked)).toEqual([]);
+        back();
+        const [message] = store.state.messages.t2;
+        expect(message).toMatchObject({ clientId, delivery: "failed", error: CHAT_AWAY });
+        expect(store.mayRunTwice(message)).toBe(false);
+        void store.resend(message);
+        await settled();
+        uploaded();
+        await settled();
+        await settled();
+      }
+      expect(sends(checked)).toMatchObject([{ client_id: clientId, topic: "t2" }]);
+      expect(store.state.messages.t2).toMatchObject([{ clientId, delivery: "sending" }]);
+    }
+  });
+
+  it("taken as their file goes up again go no more, and offer no Send again, when their chat is set aside and another server serves", async () => {
+    const { store, checked, clientId, again, ends } = await clipAgain();
+    const { leaves, back } = chatAway(store);
+    await again();
     receive(store, { type: "sent", client_id: clientId, id: "m1" });
-    receive(store, { type: "topic", seq: 2, topic: { ...topic, id: "t2", fleet_key: "conversation-a" } });
+    store.direct = desk;
+    leaves();
+    await ends();
+    expect(sends(checked)).toHaveLength(1);
+    back();
     expect(store.state.messages.t2).toMatchObject([{ id: "m1", clientId }]);
-    expect(store.state.messages.t2[0].delivery).not.toBe("sending");
+    expect(["failed", "sending"]).not.toContain(store.state.messages.t2[0].delivery);
   });
 
   it("held for this server do not go by themselves to another that stands in for it", async () => {

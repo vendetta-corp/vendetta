@@ -9,7 +9,7 @@ import { type SendDelivery } from "../session";
 import { keptVoice, writeHere } from "../storage";
 import { UploadFailed, UploadStopped, uploads as uploaded } from "../upload";
 import type { AppStore } from "../store";
-import { type LostSend, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
+import { type LostSend, CHAT_AWAY, type Outgoing, PAGE_MARKS_AGAIN, PAGE_SEND_DROPPED, type PageOrigin, type ReplyTarget, type RequestOutcome, UNCONFIRMED, uploadId, uploads } from "./types";
 
 export class SendingSlice {
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
@@ -33,9 +33,12 @@ export class SendingSlice {
       else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
       if (page) frame.page = page.blob;
       if (attachments.length) {
-        // Taken meanwhile, as the chat shows, it goes no more; one a restart lost does, and one
-        // no chat shows, as when a snapshot sets its chat aside.
-        const going = () => (chat.findLocal(this.state, clientId)?.delivery ?? "sending") === "sending";
+        // Taken meanwhile, it goes no more, in a chat a snapshot set aside too; one a restart lost
+        // does, and one found nowhere.
+        const going = () => {
+          const shown = chat.findLocal(this.state, clientId);
+          return shown ? shown.delivery === "sending" : (chat.asideSending(this.state, clientId) ?? true);
+        };
         try {
           await this.uploadFiles(attachments, (fraction) => this.setUploading(clientId, fraction), clientId);
         } catch (error) {
@@ -49,6 +52,10 @@ export class SendingSlice {
         this.setUploading(clientId, undefined);
         frame.attachments = await uploads(attachments);
         if (!this.lostUploading.delete(clientId) && !going()) return;
+        // Its chat may have another ID by now, or none while it is set aside.
+        const shown = chat.findLocal(this.state, clientId);
+        if (shown) frame.topic = shown.topic ?? null;
+        else if (chat.asideSending(this.state, clientId) !== undefined) return this.failLocal(clientId, CHAT_AWAY);
       }
       await this.sendOwned(frame, clientId);
     })();

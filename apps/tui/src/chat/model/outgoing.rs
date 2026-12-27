@@ -66,6 +66,9 @@ pub(crate) enum Arrived {
     Preview { blob: String, bytes: Vec<u8> },
 }
 
+/// Why a send whose chat the server just started without did not go.
+const CHAT_AWAY: &str = "Its chat was away. Not sent.";
+
 /// How many recent sends keep their files and mentions, for Send again.
 pub(super) const SENDS_KEPT: usize = 64;
 
@@ -514,7 +517,14 @@ impl Model {
                     // It may have run before: the owner's to send again.
                     return self.fail_sending(&client_id, vendetta_kit::chat::UNCONFIRMED);
                 }
-                self.write_send(client_id, sending.frame);
+                let mut frame = sending.frame;
+                // Its chat may have another ID by now, or none while it is set aside.
+                if let Some(shown) = self.chat.find_local(&client_id) {
+                    frame["topic"] = json!(shown.topic);
+                } else if self.chat.find_aside(&client_id).is_some() {
+                    return self.fail_sending(&client_id, CHAT_AWAY);
+                }
+                self.write_send(client_id, frame);
             }
             return Changed::default();
         }
