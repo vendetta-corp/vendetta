@@ -165,11 +165,18 @@ pub fn usage_bands() -> Vec<u32> {
     crate::live::USAGE_BANDS.to_vec()
 }
 
-/// How full an agent's context window is, in words (`live::context_words`).
-#[cfg(feature = "ffi")]
-#[uniffi::export]
-pub fn context_words(percent: u32) -> Option<String> {
-    crate::live::context_words(percent)
+/// How full an agent's context window is, beside its model (`live::context_figure`).
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = contextFigure))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn context_figure(percent: u32) -> String {
+    crate::live::context_figure(percent)
+}
+
+/// The same for a screen reader (`live::context_label`).
+#[cfg_attr(feature = "wasm", wasm_bindgen(js_name = contextLabel))]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn context_label(percent: u32) -> String {
+    crate::live::context_label(percent)
 }
 
 /// What waits to be sent, in words (`queued::summary`): `items` in the queue, `dropped` that a

@@ -2064,9 +2064,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Its harness's permission mode (`default`, `plan`, …) as it reports it,
 	/// for the composer; absent where the harness reports none.
 	public let permission_mode: String?
-	/// When the model or effort its agent's next prompt runs with last changed:
-	/// a client that shows them reads `info` again when this moves; live state,
-	/// never history.
+	/// When the model or effort its agent's next prompt runs with last changed, or
+	/// its context was compacted: a client that shows them reads `info` again when
+	/// this moves; live state, never history.
 	public let choice_ms: Int64?
 	/// While its agent compacts its conversation, as its harness says: when that
 	/// began. Clients say "Compacting…" where they show it at work, whatever its
