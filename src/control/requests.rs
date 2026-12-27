@@ -4,7 +4,9 @@
 //! lost connection) is answered with its first result and runs nothing.
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
 //! ran nothing; a `Running` left by a restart answers uncertain. IDs and
-//! results only: never a prompt's text. Kept a day, at most 1024.
+//! results only: never a prompt's text. Kept a day, at most 1024. A call of
+//! another worker's (`fleet_call`) is remembered whatever its method; what a
+//! method not among those answers is kept in memory alone.
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +24,8 @@ const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
 const WAIT: Duration = Duration::from_secs(30);
+/// Said of a command asked again while its first ask runs.
+pub(crate) const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
 
@@ -46,6 +50,21 @@ enum Outcome {
     Uncertain {
         error: String,
     },
+}
+
+impl Request {
+    /// As the file has it: the answer of a method not in
+    /// [`vendetta_protocol_rt::RETRIED`] may hold what is never saved, so
+    /// after a restart that command is one whose outcome is unknown.
+    fn saved(&self) -> Self {
+        let mut saved = self.clone();
+        if matches!(self.outcome, Outcome::Done { .. })
+            && !vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
+        {
+            saved.outcome = Outcome::Running;
+        }
+        saved
+    }
 }
 
 /// The worker's retried commands, saved in `path` (none in tests).
@@ -95,16 +114,19 @@ pub(crate) fn open_worker() -> Arc<Ledger> {
 }
 
 /// Takes `request_id` out of a retried method's `params`, checked: what the
-/// call does under it. `None` for other methods, a call without one, or
-/// outside the worker, where it just runs.
-pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
-    if !vendetta_protocol_rt::RETRIED.contains(&method) {
-        return Ok(None);
-    }
-    let Some(id) = params
+/// call does under it, or under `whole`, another worker's for its whole call.
+/// `None` for other methods, a call without one, or outside the worker, where
+/// it just runs.
+pub(crate) fn begin(
+    method: &str,
+    params: &mut Value,
+    whole: Option<String>,
+) -> Result<Option<Begin>> {
+    let own = params
         .as_object_mut()
-        .and_then(|object| object.remove("request_id"))
-    else {
+        .filter(|_| vendetta_protocol_rt::RETRIED.contains(&method))
+        .and_then(|object| object.remove("request_id"));
+    let Some(id) = whole.map(Value::String).or(own) else {
         return Ok(None);
     };
     let Some(id) = id
@@ -179,7 +201,8 @@ impl Ledger {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let raw = serde_json::to_vec(requests)?;
+        let saved: Vec<Request> = requests.iter().map(Request::saved).collect();
+        let raw = serde_json::to_vec(&saved)?;
         if sync {
             return vendetta_protocol_rt::write_private(path, &raw);
         }
@@ -210,7 +233,7 @@ impl Ledger {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         return Ok(Begin::Answer(Err(anyhow!(
-                            "{method} under request_id {id} is still running; ask again under the same ID for its result"
+                            "{method} under request_id {id} {STILL_RUNS}"
                         ))));
                     }
                     #[cfg(test)]
@@ -412,13 +435,13 @@ mod tests {
     #[test]
     fn request_ids_are_checked_and_taken_out() {
         let mut params = json!({"id":"x","request_id":"a\nb"});
-        assert!(begin("send_message", &mut params).is_err());
+        assert!(begin("send_message", &mut params, None).is_err());
         let mut params = json!({"id":"x","request_id":"r"});
         // Outside the worker it just runs, without the field.
-        assert!(begin("send_message", &mut params).unwrap().is_none());
+        assert!(begin("send_message", &mut params, None).unwrap().is_none());
         assert_eq!(params, json!({"id":"x"}));
         let mut params = json!({"request_id":"r"});
-        assert!(begin("list_agents", &mut params).unwrap().is_none());
+        assert!(begin("list_agents", &mut params, None).unwrap().is_none());
         assert_eq!(params, json!({"request_id":"r"}));
     }
 }

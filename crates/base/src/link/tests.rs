@@ -500,7 +500,7 @@ fn a_call_that_never_went_says_the_coordinator_is_unreachable() {
     let instance = vendetta_instance::Instance::new("unsent");
     let _entered = instance.enter();
     let asked = |link: &Arc<Link>| {
-        let error = ask(link, "fleet_host", json!({}), Duration::from_secs(10)).unwrap_err();
+        let error = ask(link, "fleet_call", json!({}), Duration::from_secs(10)).unwrap_err();
         assert!(error.is::<Unsent>(), "{error:#}");
         format!("{error:#}")
     };

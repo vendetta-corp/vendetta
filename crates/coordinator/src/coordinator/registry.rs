@@ -17,8 +17,8 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker, WorkerState,
-        valid_worker_id,
+        CALLS_PROTOCOL, LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, RolloutLeftOut, Worker,
+        WorkerState, valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -306,6 +306,7 @@ impl Registry {
 
     pub fn list(&self) -> Vec<Worker> {
         let live = self.live.lock().unwrap().clone();
+        let spoken = self.spoken.lock().unwrap().clone();
         let silent: HashMap<String, String> = (self.addresses.lock().unwrap().iter())
             .filter(|(_, address)| !address.answers)
             .map(|(id, address)| (id.clone(), address.url.clone()))
@@ -321,10 +322,10 @@ impl Registry {
                 os: record.os.clone(),
                 arch: record.arch.clone(),
                 tags: record.tags.clone(),
-                state: if live.contains_key(&record.id) {
-                    WorkerState::Linked
-                } else {
-                    WorkerState::Unreachable
+                state: match spoken.get(&record.id) {
+                    _ if !live.contains_key(&record.id) => WorkerState::Unreachable,
+                    Some(protocol) if *protocol < CALLS_PROTOCOL => WorkerState::NeedsUpdate,
+                    _ => WorkerState::Linked,
                 },
                 last_seen_ms: record.last_seen_ms,
                 build: BuildInfo {
@@ -521,6 +522,19 @@ impl Registry {
         self.live.lock().unwrap().contains_key(id)
     }
 
+    /// Refuses worker `id` while it is linked by a Vendetta older than calls
+    /// between workers take ([`CALLS_PROTOCOL`]): nothing but its update goes
+    /// over that link.
+    pub fn current(&self, id: &str) -> Result<()> {
+        let spoken = self.spoken.lock().unwrap().get(id).copied();
+        ensure!(
+            !self.linked(id) || spoken.is_none_or(|protocol| protocol >= CALLS_PROTOCOL),
+            "worker_unreachable: {} needs the update: its Vendetta is older than the coordinator's",
+            self.name(id).unwrap_or_default()
+        );
+        Ok(())
+    }
+
     /// A worker's `hello`: its link session, once its token checks.
     pub fn link(&self, hello: &LinkHello) -> Result<u64> {
         ensure!(
@@ -603,6 +617,13 @@ impl Registry {
         let records = self.records.lock().unwrap();
         let record = records.iter().find(|record| record.id == id)?;
         Some(record.name.clone())
+    }
+
+    /// The id of the enrolled worker `name`.
+    pub fn id_of(&self, name: &str) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let record = records.iter().find(|record| record.name == name)?;
+        Some(record.id.clone())
     }
 
     /// Whether worker `id` is enrolled directly as one of the owner's workers

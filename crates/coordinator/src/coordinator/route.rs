@@ -22,9 +22,9 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use vendetta_people::people::remote::{FLEET, Wrapping};
+use vendetta_people::people::remote::{Wrapping, run_time};
 use vendetta_protocol::reach::{Reach, reach};
-use vendetta_protocol::rpc::coordinator::WORKER_UNCERTAIN;
+use vendetta_protocol::rpc::coordinator::{FleetCall, WORKER_UNCERTAIN, valid_worker_id};
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
@@ -49,9 +49,18 @@ pub(crate) const LISTINGS: &[&str] = &[
     "secret_requests",
 ];
 
+/// What one worker asks of another by its name or id, beside what `reach` says
+/// runs where it is asked ([`Reach::At`]) or on who gave the id it names
+/// ([`Reach::Given`]).
+const WORKER_CALLS: &[&str] = &[
+    "create_agent",
+    "read_final",
+    "run_schedule",
+    "trigger_schedule",
+];
 /// What another worker asks of the Master's: starting it, and the command
 /// feed's prompt to it.
-pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
+const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
@@ -60,16 +69,6 @@ const LISTING_TIME: Duration = Duration::from_secs(10);
 /// in a test.
 fn cards_time() -> Duration {
     vendetta_protocol::deadline("SECRET_CARDS", Duration::from_secs(2))
-}
-
-/// How long a worker has for `method`, a call on what it has itself, as a
-/// sandbox's start. `VENDETTA_TEST_FLEET_HOST_MS` in a test.
-fn host_time(method: &str) -> Duration {
-    match method {
-        // A page someone waits for.
-        "page_state" | "read_page" | "save_page_state" => FLEET.timeout(method, &Value::Null),
-        _ => vendetta_protocol::deadline("FLEET_HOST", FLEET.long),
-    }
 }
 
 /// How one worker's answers are made safe for another: every key wrapped
@@ -157,6 +156,7 @@ impl Router {
         let sessions = self.sessions.lock().unwrap();
         let link = sessions.get(id).map(|session| session.link.clone());
         drop(sessions);
+        self.registry.current(id)?;
         link.with_context(|| match self.registry.name(id) {
             Some(name) => {
                 format!("worker_unreachable: {name} is not linked to the coordinator now")
@@ -219,27 +219,8 @@ impl Router {
     ) -> Result<Value> {
         match method {
             "fleet_list" => self.list(caller, owner_caller, params),
-            "fleet_call" => self.call(owner_caller, params),
-            "fleet_create" => self.create(caller, params),
-            "fleet_schedule" => self.schedule(caller, params),
-            "fleet_host" => self.host(owner_caller, params),
-            "fleet_final" => self.final_text(params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
-    }
-
-    /// The full text of a reply on worker `worker`, its reference that
-    /// worker's own again; the answer wrapped as its.
-    fn final_text(&self, params: Value) -> Result<Value> {
-        let worker = params["worker"]
-            .as_str()
-            .context("fleet_final names a worker")?;
-        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let link = self.link(worker)?;
-        let within = Duration::from_secs(60);
-        let mut result = passed(&mut leased(&link, false)?, "read_final", args, within)?;
-        WRAPPING.wrap(worker, &mut result);
-        Ok(result)
     }
 
     fn list(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
@@ -291,74 +272,102 @@ impl Router {
         Ok(json!({"workers": workers}))
     }
 
-    /// A call about one worker's agent or entry, named by its wrapped `key`:
-    /// a handle in its arguments is that worker's own for it again. Or one
-    /// about what a worker gave an id itself, named by `worker`.
-    fn call(&self, owner_caller: bool, params: Value) -> Result<Value> {
-        let method = params["method"]
-            .as_str()
-            .context("fleet_call names a method")?;
-        let (id, agent) = match params["worker"].as_str() {
-            Some(worker) => {
-                anyhow::ensure!(
-                    matches!(reach(method), Some(Reach::Given(_))),
-                    "Not a call for a worker itself: {method}"
-                );
-                (worker, None)
-            }
-            None => {
-                let key = params["key"].as_str().context("fleet_call names a key")?;
-                let (id, inner) =
+    /// The worker `call` is for, by its id: read once, from the agent's key or
+    /// the call itself, `master` being the Master's. Refused when it is not one
+    /// to ask so.
+    pub fn named(&self, call: &FleetCall, master: Option<&str>) -> Result<String> {
+        let method = call.method.as_str();
+        let (id, may) = match (&call.key, &call.worker, call.master) {
+            (Some(key), None, false) => {
+                let (id, _) =
                     worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
-                (id, Some(inner))
+                let own = ["hello", "proxy_call"].contains(&method) || method.starts_with("fleet_");
+                (id.to_owned(), !own)
             }
+            (None, Some(worker), false) => {
+                let may = WORKER_CALLS.contains(&method)
+                    || matches!(reach(method), Some(Reach::At | Reach::Given(_)));
+                let id = match valid_worker_id(worker) || !may {
+                    true => worker.clone(),
+                    false => self.registry.id_of(worker).with_context(|| {
+                        format!("worker_unreachable: no worker {worker} is linked")
+                    })?,
+                };
+                (id, may)
+            }
+            (None, None, true) => {
+                let master = master.context("master_unknown: no worker runs the Master")?;
+                (master.to_owned(), MASTER_CALLS.contains(&method))
+            }
+            _ => bail!("fleet_call names an agent, a worker, or the Master's worker"),
         };
-        anyhow::ensure!(
-            method != "hello" && !method.starts_with("fleet_") && method != "proxy_call",
-            "Not a call for an agent: {method}"
+        let what = match (&call.key, &call.worker) {
+            (Some(_), _) => "an agent",
+            (_, None) => "the Master",
+            (_, Some(worker)) if valid_worker_id(worker) => "a worker itself",
+            _ => "a worker by its name",
+        };
+        ensure!(may, "Not a call for {what}: {method}");
+        Ok(id)
+    }
+
+    /// Worker `caller`'s `call` on worker `to` ([`Self::named`]), one round trip
+    /// there: its keys and prompts by that worker's own names, and its answer's
+    /// by the fleet's. Its request id is made `caller`'s own, so that no two
+    /// workers' meet where they are remembered.
+    pub fn call(
+        &self,
+        caller: &str,
+        owner_caller: bool,
+        to: &str,
+        mut call: FleetCall,
+    ) -> Result<Value> {
+        ensure!(
+            !call.master || caller != to,
+            "master_here: this worker runs the Master itself"
         );
-        let history = params["history"] == true;
-        let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        unwrap_keys(id, &mut args)?;
-        WRAPPING.unwrap_prompts(id, method, &mut args);
-        // Asked by a router between its chats' messages, as what an agent does now is (`FLEET`).
-        let within = match method {
-            "prompts" | "list_history" => LISTING_TIME,
-            _ => FLEET.timeout(method, &args),
-        };
-        // Its handle there is part of the call's time.
-        let mut result = deadline::by(Instant::now() + within, || -> Result<Value> {
-            let lease = self.link(id).and_then(|link| leased(&link, owner_caller));
+        if call.params.is_null() {
+            call.params = json!({});
+        }
+        let method = call.method.clone();
+        unwrap_keys(to, &mut call.params)?;
+        // A manager on any worker: that worker's own key unwrapped, as the
+        // teams it shares hold it.
+        if method == "create_agent"
+            && let Some(Value::String(manager)) = call.params.get_mut("managed_by")
+            && let Some((owner, inner)) = worker_identity(manager)
+            && owner == to
+        {
+            *manager = inner.to_owned();
+        }
+        WRAPPING.unwrap_prompts(to, &method, &mut call.params);
+        let within = run_time(&method, &call.params);
+        let asked = serde_json::to_value(FleetCall {
+            key: (call.key.as_deref())
+                .and_then(worker_identity)
+                .map(|(_, inner)| inner.to_owned()),
+            worker: None,
+            master: false,
+            request_id: call.request_id.map(|id| scoped(caller, &id)),
+            ..call
+        })?;
+        let mut answer = deadline::by(Instant::now() + within, || {
+            let lease = self.link(to).and_then(|link| leased(&link, owner_caller));
             let mut lease = match lease {
                 // A contained worker is told no other's name, nor whether it is enrolled.
-                Err(_) if !owner_caller => {
-                    bail!(
-                        "worker_unreachable: its worker can't be reached through the coordinator now"
-                    )
-                }
+                Err(_) if !owner_caller => bail!(
+                    "worker_unreachable: its worker can't be reached through the coordinator now"
+                ),
                 lease => lease?,
             };
-            if let Some(inner) = agent
-                && args.get("id").is_some()
-            {
-                let id = vendetta_people::people::remote::inner_handle(
-                    |method, params| {
-                        let listing = lease.call(method, params, Duration::from_secs(30));
-                        // Asking for its handle ran nothing, answered or not.
-                        listing.map_err(|error| match vendetta_protocol_rt::uncertain(&error) {
-                            true => unsent(&error),
-                            false => refused(error),
-                        })
-                    },
-                    inner,
-                    history,
-                )?;
-                args["id"] = json!(id);
-            }
-            passed(&mut lease, method, args, within)
+            passed(&mut lease, "fleet_call", asked, within)
         })?;
-        WRAPPING.wrap_answer(id, method, &mut result);
-        Ok(result)
+        // The caller's own keys stay its own, and of what a worker has itself
+        // one call answers with a key.
+        if to != caller && (reach(&method) != Some(Reach::At) || method == "adopt_declared") {
+            WRAPPING.wrap_answer(to, &method, &mut answer);
+        }
+        Ok(answer)
     }
 
     /// Contained worker `caller`'s one `fleet_call`: a team update to a
@@ -369,7 +378,7 @@ impl Router {
         shared: &Stores,
         caller: &str,
         host: &str,
-        params: &Value,
+        call: FleetCall,
     ) -> Result<Value> {
         let refused = |why: &str| {
             format!(
@@ -377,14 +386,14 @@ impl Router {
                 vendetta_protocol::rpc::hosts::PROVISIONED_HOST
             )
         };
-        let told = (params["method"] == policy::TO_OTHERS)
-            .then(|| serde_json::from_value::<TeamUpdate>(params["params"].clone()).ok())
+        let told = (call.method == policy::TO_OTHERS)
+            .then(|| serde_json::from_value::<TeamUpdate>(call.params.clone()).ok())
             .flatten()
             .filter(|told| {
                 told.update
                     && told.name == Own::TeamUpdate.name()
                     && told.request.is_none()
-                    && params["key"] == told.manager.as_str()
+                    && call.key.as_ref() == Some(&told.manager)
             })
             .with_context(|| refused("tells another worker's agents team updates alone"))?;
         // It tells its own managers itself; carried, each would wait on it.
@@ -404,10 +413,14 @@ impl Router {
             host: Some(host.to_owned()),
             ..told
         };
-        self.call(
-            false,
-            json!({"key": told.manager, "method": policy::TO_OTHERS, "params": told}),
-        )
+        let update = FleetCall {
+            method: policy::TO_OTHERS.to_owned(),
+            params: serde_json::to_value(&told)?,
+            key: Some(told.manager),
+            request_id: call.request_id,
+            ..Default::default()
+        };
+        self.call(caller, false, &self.named(&update, None)?, update)
     }
 
     /// Counts an update of `caller`'s to `manager` at `now`, unless that is
@@ -428,115 +441,6 @@ impl Router {
             sent.push_back(now);
         }
         may
-    }
-
-    /// A call for the Master, on worker `master`, which runs it: `{method,
-    /// params}`, `method` one of [`MASTER_CALLS`].
-    pub fn master(&self, caller: &str, master: &str, params: Value) -> Result<Value> {
-        let method = params["method"].as_str().unwrap_or_default();
-        anyhow::ensure!(
-            MASTER_CALLS.contains(&method),
-            "Not a call for the Master: {method}"
-        );
-        anyhow::ensure!(
-            caller != master,
-            "master_here: this worker runs the Master itself"
-        );
-        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let link = self.link(master)?;
-        let within = FLEET.timeout(method, &args);
-        let mut result = passed(&mut leased(&link, false)?, method, args, within)?;
-        WRAPPING.wrap(master, &mut result);
-        Ok(result)
-    }
-
-    /// `create_agent` on the worker named `worker`: the caller itself when it
-    /// is named, as a worker that did not know its own name would.
-    fn create(&self, caller: &str, params: Value) -> Result<Value> {
-        let name = params["worker"]
-            .as_str()
-            .context("fleet_create names a worker")?;
-        let (id, link) = self
-            .sessions
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(_, session)| session.name == name)
-            .map(|(id, session)| (id.clone(), session.link.clone()))
-            .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
-        let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        unwrap_keys(&id, &mut args)?;
-        // A manager on any worker: that worker's own key unwrapped, as the
-        // teams it shares hold it.
-        if let Some(Value::String(manager)) = args.get_mut("managed_by")
-            && let Some((owner, inner)) = worker_identity(manager)
-            && owner == id
-        {
-            *manager = inner.to_owned();
-        }
-        let within = FLEET.timeout("create_agent", &args);
-        let mut result = passed(&mut leased(&link, false)?, "create_agent", args, within)?;
-        // The caller's own keys stay its own.
-        if id != caller {
-            WRAPPING.wrap(&id, &mut result);
-        }
-        Ok(result)
-    }
-}
-
-impl Router {
-    /// A call on a schedule that runs on worker `{worker}` (its id), there:
-    /// running it now.
-    fn schedule(&self, caller: &str, params: Value) -> Result<Value> {
-        let worker = params["worker"]
-            .as_str()
-            .context("fleet_schedule names a worker")?;
-        let method = params["method"].as_str().unwrap_or_default();
-        anyhow::ensure!(
-            SCHEDULE_CALLS.contains(&method),
-            "Not a call on another worker's schedule: {method}"
-        );
-        anyhow::ensure!(worker != caller, "This worker runs that schedule itself");
-        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let link = self.link(worker)?;
-        let mut result = passed(&mut leased(&link, false)?, method, args, FLEET.long)?;
-        WRAPPING.wrap(worker, &mut result);
-        Ok(result)
-    }
-}
-
-impl Router {
-    /// A call about what worker `{worker}` (its name) has, there: its hosts,
-    /// sandboxes, and jobs. `{method, params}`, `method` one that runs on the
-    /// worker it names. The asking worker checked that its caller is the owner;
-    /// the named worker runs it as the owner's.
-    fn host(&self, owner_caller: bool, params: Value) -> Result<Value> {
-        let name = params["worker"]
-            .as_str()
-            .context("fleet_host names a worker")?;
-        let method = params["method"].as_str().unwrap_or_default();
-        anyhow::ensure!(
-            reach(method) == Some(Reach::At),
-            "Not a call for a worker by its name: {method}"
-        );
-        let (id, link) = self
-            .sessions
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(_, session)| session.name == name)
-            .map(|(id, session)| (id.clone(), session.link.clone()))
-            .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
-        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let within = host_time(method);
-        let mut answer = deadline::by(Instant::now() + within, || {
-            passed(&mut leased(&link, owner_caller)?, method, args, within)
-        })?;
-        // The one of these calls that answers with a key.
-        if method == "adopt_declared" {
-            WRAPPING.wrap_answer(&id, method, &mut answer);
-        }
-        Ok(answer)
     }
 }
 
@@ -617,8 +521,12 @@ fn passed(lease: &mut Lease, method: &str, args: Value, within: Duration) -> Res
     })
 }
 
-/// What one worker asks of another's schedule.
-pub(crate) const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
+/// Request `id` of worker `caller`'s, as the worker that remembers it knows it.
+fn scoped(caller: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{caller}\0{id}"));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.
 fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {
@@ -771,8 +679,10 @@ mod tests {
         let router = Router::new(Arc::new(registry.unwrap()));
         let of_worker = |method, params| {
             let call = json!({"worker": "00112233aabbccdd", "method": method, "params": params});
-            let error = router.handle("mac", true, "fleet_call", call).unwrap_err();
-            format!("{error:#}")
+            let call: FleetCall = serde_json::from_value(call).unwrap();
+            let named = router.named(&call, None);
+            let answer = named.and_then(|to| router.call("mac", true, &to, call));
+            format!("{:#}", answer.unwrap_err())
         };
         for (method, params) in [
             ("prompts", json!({"prompts": ["5f-1"]})),

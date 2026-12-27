@@ -16,6 +16,7 @@ pub(crate) mod heap;
 pub(crate) mod leases;
 pub(crate) mod live;
 pub(crate) mod notifications;
+pub(crate) mod one_call;
 pub(crate) mod origin;
 pub(crate) mod proxies;
 pub(crate) mod relay;

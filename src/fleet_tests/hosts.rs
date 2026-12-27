@@ -164,7 +164,7 @@ fn a_workers_host_is_its_own_and_contained() {
     assert!(unknown.contains("worker_unreachable"), "{unknown}");
     // The coordinator passes on host calls only.
     let other = error(link_c.call(
-        "fleet_host",
+        "fleet_call",
         json!({"worker": "e", "method": "list_agents", "params": {}}),
     ));
     assert!(

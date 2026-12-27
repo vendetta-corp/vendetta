@@ -20,7 +20,7 @@ use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::{Event, secrets::Changed};
+use vendetta_protocol::{Event, rpc::coordinator::CALLS_PROTOCOL, secrets::Changed};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -159,7 +159,9 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.router.add(id, name, link.clone());
+        if peer_protocol >= CALLS_PROTOCOL {
+            coordinator.router.add(id, name, link.clone());
+        }
         super::proxies::linked(coordinator, id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.

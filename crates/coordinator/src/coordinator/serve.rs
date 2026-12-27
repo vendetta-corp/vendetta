@@ -43,7 +43,8 @@ use vendetta_base::{
     park::{Park, Pool},
 };
 use vendetta_protocol::rpc::coordinator::{
-    ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls, WorkerSetIcon,
+    FleetCall, ListWorkersReply, PluginInstallConfirm, PluginInstallRetry, PluginInstalls,
+    WorkerSetIcon,
 };
 
 /// How long a new connection has to say its first line.
@@ -934,9 +935,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>, slot: Slot) -> Result
             .installs
             .report(&id, &hello_name(coordinator, &id), plugins);
     }
-    let peer_protocol = hello
-        .protocol
-        .min(vendetta_protocol::rpc::coordinator::LINK_PROTOCOL);
+    let peer_protocol = hello.protocol;
     Ok(Session::start(
         socket,
         coordinator,
@@ -1002,60 +1001,31 @@ pub(super) fn worker_call(
     params: Value,
 ) -> Result<Value> {
     let contained = super::policy::admit(coordinator, id, method)?;
-    if method == "fleet_call" && contained {
-        let host = hello_name(coordinator, id);
-        return (coordinator.router).team_update(&coordinator.shared, id, &host, &params);
+    // An older one asks in words of its own: it hears of its update, and why.
+    if method.starts_with("fleet_") {
+        coordinator.registry.current(id)?;
     }
-    if method == "fleet_master" {
-        let master = coordinator
-            .master
-            .resolve(&coordinator.registry)
-            .context("master_unknown: no worker runs the Master")?;
-        return coordinator.router.master(id, &master.id, params);
+    if method == "fleet_call" {
+        return whole_call(coordinator, id, contained, params);
     }
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
-    // A worker removed from the fleet has no conversations any more; one that
-    // is only not linked now is refused below.
-    if method == "fleet_call"
-        && params["method"] == "list_history"
-        && let Some((worker, _)) = params["key"]
-            .as_str()
-            .and_then(vendetta_protocol::worker_identity)
-        && !coordinator
-            .registry
-            .records()
-            .iter()
-            .any(|record| record.id == worker)
-    {
-        return Ok(json!({"entries": []}));
-    }
     if method == "fleet_list" && contained {
         return Ok(json!({"workers": []}));
     }
-    if method.starts_with("fleet_") {
-        let _joining = (method == "fleet_create")
-            .then(|| joining(coordinator, &params))
-            .flatten();
+    if method == "fleet_list" {
         let asked = params["method"] == "list_projects";
-        let on = params["worker"].as_str().unwrap_or_default().to_owned();
         // Before the call and after: one may leave, or join, while it is asked.
-        let checked = method == "fleet_create" || (method == "fleet_list" && asked);
-        let made_now = || {
-            if checked {
-                made_workers(coordinator)
-            } else {
-                Vec::new()
-            }
+        let mut made = if asked {
+            made_workers(coordinator)
+        } else {
+            Vec::new()
         };
-        let mut made = made_now();
         let mut answer = (coordinator.router).handle(id, !contained, method, params)?;
-        made.extend(made_now());
-        match method {
-            "fleet_list" if asked => leave_out_made_runs(&made, &mut answer),
-            "fleet_create" => refuse_made_run(&made, &on, &answer)?,
-            _ => {}
+        if asked {
+            made.extend(made_workers(coordinator));
+            leave_out_made_runs(&made, &mut answer);
         }
         return Ok(answer);
     }
@@ -1178,17 +1148,44 @@ fn said(record: &Value) -> usize {
         .sum()
 }
 
-/// While an owner's worker has an agent started on a contained one for a
-/// manager's team (`fleet_create` with `managed_by`), that worker may add it.
-fn joining<'a>(coordinator: &'a Coordinator, params: &Value) -> Option<super::shared::Joining<'a>> {
-    let manager = params["params"]["managed_by"].as_str()?;
-    let name = params["worker"].as_str()?;
-    let (id, _, _) = coordinator
-        .router
-        .all()
-        .into_iter()
-        .find(|(_, known, _)| known == name)?;
-    Some(coordinator.shared.joining(&id, manager))
+/// Worker `id`'s `fleet_call`: one whole call on the worker it names. A
+/// `contained` one tells a manager of its agents a team update, and no more.
+fn whole_call(
+    coordinator: &Coordinator,
+    id: &str,
+    contained: bool,
+    params: Value,
+) -> Result<Value> {
+    let router = &coordinator.router;
+    let call: FleetCall = match serde_json::from_value(params) {
+        // What it may say is told by what it may do, before how it says it.
+        Err(_) if contained => FleetCall::default(),
+        call => call?,
+    };
+    if contained {
+        let host = hello_name(coordinator, id);
+        return router.team_update(&coordinator.shared, id, &host, call);
+    }
+    let master = coordinator.master.resolve(&coordinator.registry);
+    let to = router.named(&call, master.as_ref().map(|master| master.id.as_str()))?;
+    // A worker removed from the fleet has no conversations any more; one that
+    // is only not linked now is refused.
+    if call.method == "list_history" && coordinator.registry.name(&to).is_none() {
+        return Ok(json!({"entries": []}));
+    }
+    if call.method != "create_agent" {
+        return router.call(id, true, &to, call);
+    }
+    // While an agent starts on a contained worker for a manager's team, that
+    // worker may add it.
+    let _joining = (call.params["managed_by"].as_str())
+        .map(|manager| coordinator.shared.joining(&to, manager));
+    // Before the call and after: one may leave, or join, while it is asked.
+    let mut made = made_workers(coordinator);
+    let answer = router.call(id, true, &to, call)?;
+    made.extend(made_workers(coordinator));
+    refuse_made_run(&made, &to, &answer)?;
+    Ok(answer)
 }
 
 /// The contained workers' ids and names.
@@ -1218,16 +1215,16 @@ fn leave_out_made_runs(made: &[(String, String)], answer: &mut Value) {
     }
 }
 
-/// Refuses the answer of `name`, one of the contained workers `made`, that it
+/// Refuses the answer of worker `id`, one of the contained workers `made`, that it
 /// makes a run for a launch: the launch is asked again on the place such an
 /// answer names, whichever it is.
-fn refuse_made_run(made: &[(String, String)], name: &str, answer: &Value) -> Result<()> {
+fn refuse_made_run(made: &[(String, String)], id: &str, answer: &Value) -> Result<()> {
+    let made = made.iter().find(|(known, _)| known == id);
     ensure!(
-        answer["job"].is_null()
-            || answer["clone"].is_object()
-            || !made.iter().any(|(_, known)| known == name),
-        "{}: {name} runs on a host another worker made, and makes no runs",
-        vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        answer["job"].is_null() || answer["clone"].is_object() || made.is_none(),
+        "{}: {} runs on a host another worker made, and makes no runs",
+        vendetta_protocol::rpc::hosts::PROVISIONED_HOST,
+        made.map_or(id, |(_, name)| name)
     );
     Ok(())
 }
