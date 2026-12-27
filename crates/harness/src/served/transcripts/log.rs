@@ -235,10 +235,11 @@ fn said(
         .into_iter()
         .map(|text| LogSaid::Thinking { text })
         .collect();
-    let prompt = |text| LogSaid::Prompt {
+    let prompt = |(text, given)| LogSaid::Prompt {
         text,
         images: Vec::new(),
         command: false,
+        given,
     };
     said.extend(provider.steered_prompts(value).into_iter().map(prompt));
     let is_error = provider.is_error(value);
@@ -248,6 +249,7 @@ fn said(
                 text,
                 images: Vec::new(),
                 command: true,
+                given: false,
             },
             LogOnly::Told => LogSaid::Notice { what: Noted::Told },
             LogOnly::Reload => LogSaid::Notice {
@@ -268,6 +270,7 @@ fn said(
                 text: typed(provider, value),
                 images: Vec::new(),
                 command: true,
+                given: false,
             },
             HiddenInput::Interrupt | HiddenInput::StepStop => LogSaid::Notice {
                 what: Noted::Interrupted,
@@ -282,6 +285,7 @@ fn said(
             text,
             images: provider.prompt_images(value),
             command: false,
+            given: provider.is_given(value),
         });
     } else if provider.is_final_record(value) {
         if let Some(mut message) = provider.parse_final(value, context)? {
@@ -316,6 +320,7 @@ fn said(
                 text: String::new(),
                 images,
                 command: false,
+                given: provider.is_given(value),
             });
         }
     }

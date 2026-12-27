@@ -449,6 +449,10 @@ impl Plugin for Claude {
         root(value) && value["type"] == "user" && continuation(value)
     }
 
+    fn is_given(&self, value: &Value) -> bool {
+        given(value)
+    }
+
     fn checks_links(&self) -> bool {
         true
     }
@@ -602,7 +606,7 @@ impl Plugin for Claude {
         log_only(value)
     }
 
-    fn steered_prompts(&self, value: &Value) -> Vec<String> {
+    fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
         steered(value)
     }
 
@@ -835,6 +839,16 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too.
+fn given(value: &Value) -> bool {
+    let origin = &value["origin"];
+    user(value)
+        && origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && origin["asUser"] == true
+}
+
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
 /// passes on are.
 fn continuation(value: &Value) -> bool {
@@ -863,8 +877,9 @@ fn tool_result(value: &Value) -> bool {
 /// that joins a tool result mid-turn.
 const STEERED: &str = "The user sent a new message while you were working:\n";
 
-/// The prompts a root tool result carries, delivered mid-turn.
-fn steered(value: &Value) -> Vec<String> {
+/// The prompts a root tool result carries, delivered mid-turn, and whether each has the Mod's
+/// mark, the line end it closes with (`rows.js`): Claude keeps none after a typed one.
+fn steered(value: &Value) -> Vec<(String, bool)> {
     if !tool_result(value) {
         return Vec::new();
     }
@@ -874,10 +889,10 @@ fn steered(value: &Value) -> Vec<String> {
         .flatten()
         .filter(|block| block["type"] == "text")
         .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
-        .map(str::trim)
+        .map(|text| (text.trim(), text.ends_with('\n')))
         // Tagged input, such as another session's message, is not a prompt.
-        .filter(|text| !text.is_empty() && !text.starts_with('<'))
-        .map(str::to_owned)
+        .filter(|(text, given)| !text.is_empty() && (*given || !text.starts_with('<')))
+        .map(|(text, given)| (text.to_owned(), given))
         .collect()
 }
 
@@ -1073,7 +1088,7 @@ fn log_only(value: &Value) -> Option<LogOnly> {
         return said(origin).then_some(LogOnly::Told);
     }
     let text = reminder_content(value)?.as_str()?.trim_start();
-    if text.starts_with("<bash-input>") {
+    if text.starts_with("<bash-input>") && !given(value) {
         return Some(LogOnly::Command(text.to_owned()));
     }
     let reload = origin["kind"] == "plugin"

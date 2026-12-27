@@ -435,6 +435,22 @@ impl Router {
             .is_none_or(|harness| harness.has(Capability::Transcripts))
     }
 
+    /// Whether a chat that waited for its history has none to be read any more. One whose harness,
+    /// listed only now, keeps none says so.
+    fn passes_over(&mut self, index: usize) -> bool {
+        if self.lacks_history(index) {
+            return false;
+        }
+        let topic = &self.state.topics[index];
+        if !self.history_shown.contains(&topic.conversation_key)
+            && let Some(destination) = topic.destination.clone()
+        {
+            let transport = self.transport.unrecorded();
+            transport.history_failed(&destination, false);
+        }
+        true
+    }
+
     /// The chat of a conversation, while it has one.
     fn history_chat(&self, key: &str) -> Option<(usize, Destination)> {
         self.state
@@ -611,7 +627,7 @@ impl Router {
             let Some((index, _)) = self.history_chat(&key) else {
                 continue;
             };
-            if !self.lacks_history(index) {
+            if self.passes_over(index) {
                 continue;
             }
             // A running one is read as such; it may end before that.
@@ -647,7 +663,7 @@ impl Router {
             let Some((index, _)) = self.history_chat(&key) else {
                 continue;
             };
-            if running(&key).is_some() || !self.lacks_history(index) {
+            if self.passes_over(index) || running(&key).is_some() {
                 continue;
             }
             // Read again should it fail; passed over once it is read.

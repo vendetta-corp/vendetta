@@ -9,12 +9,15 @@
 
 mod check;
 mod copier;
+mod given;
 mod part;
 #[cfg(test)]
 mod tests;
 mod used;
 
-use crate::agents::{harness_link, history, history::Recorded as _};
+use crate::agents::{
+    discovery::Agent, harness_link, history, history::Recorded as _, interactive, interactive::Told,
+};
 use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -49,6 +52,8 @@ const REST: u32 = 9;
 const LONGEST_REST: Duration = Duration::from_secs(5);
 /// What a chat says whose transcript was gone before the log was kept.
 const HISTORY_GONE: &str = "history_gone";
+
+pub use given::Sending;
 
 /// A conversation by its harness and the harness's own id.
 type Key = (String, String);
@@ -86,9 +91,14 @@ pub(super) fn forget(gone: &[String]) -> std::io::Result<()> {
             done = Err(error);
         }
     }
+    wake();
+    done
+}
+
+/// Ends the thread's rest.
+fn wake() {
     *NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
     NOTED.1.notify_all();
-    done
 }
 
 /// Whether the log has a chat of `conversation`.
@@ -105,7 +115,7 @@ pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
         .any(|chat| chat.harness == harness && chat.conversation.as_deref() == Some(session)))
 }
 
-/// Rests, or until a deletion is noted.
+/// Rests, or until a deletion is noted or a message given.
 fn rest(time: Duration) {
     let noted = NOTED.0.lock().unwrap_or_else(|poison| poison.into_inner());
     drop(NOTED.1.wait_timeout_while(noted, time, |noted| !*noted));
@@ -138,6 +148,7 @@ pub fn start() -> std::io::Result<()> {
                         continue;
                     }
                 };
+                given::open(true);
                 let error = loop {
                     if vendetta_instance::ended() {
                         return;
@@ -147,6 +158,7 @@ pub fn start() -> std::io::Result<()> {
                         Err(error) => break error,
                     }
                 };
+                given::open(false);
                 tell_once(&mut told, &error);
                 // Opened again, it is as its last whole write left it.
                 drop(keeper);
@@ -221,6 +233,8 @@ struct Target {
     title: String,
     updated_ms: i64,
     live: bool,
+    /// Its agent's process, by pid and start.
+    process: Option<(u32, String)>,
 }
 
 /// A transcript's length and time.
@@ -248,6 +262,9 @@ struct Keeper {
     differing: HashSet<Key>,
     /// Harnesses with no log yet.
     without: HashSet<String>,
+    /// Messages given and not read yet, and how a harness's bridge is asked for them.
+    given: BTreeMap<Key, given::Messages>,
+    asks: fn(&Agent, &str) -> Option<Told>,
     /// Until every transcript was read to its end once; whether one could not be, and how much was.
     reading: bool,
     failed: bool,
@@ -269,7 +286,7 @@ impl Keeper {
         });
         let log = Arc::new(Mutex::new(log));
         copier::opened(&log);
-        Ok(Self {
+        let mut keeper = Self {
             chats: named.collect(),
             log,
             told: 0,
@@ -280,6 +297,8 @@ impl Keeper {
             checked: HashMap::new(),
             differing: HashSet::new(),
             without: HashSet::new(),
+            given: BTreeMap::new(),
+            asks: |agent, start| interactive::told(agent, start).ok(),
             reading: true,
             failed: false,
             bytes: 0,
@@ -288,7 +307,9 @@ impl Keeper {
             next_list: now,
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
-        })
+        };
+        keeper.find_given()?;
+        Ok(keeper)
     }
 
     fn log(&self) -> MutexGuard<'_, Log> {
@@ -308,11 +329,13 @@ impl Keeper {
     fn work(&mut self) -> Result<Duration, Error> {
         let now = Instant::now();
         self.delete_noted()?;
+        self.take_given()?;
         if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
             self.next_look = now + vendetta_protocol::timer("MESSAGE_LOG_LOOK", LOOK);
             self.look(|target| target.live);
+            self.follow_given()?;
         }
         // Too little room: the transcripts wait, and deletions keep theirs.
         let next = self.queue.front().cloned();
@@ -401,6 +424,7 @@ impl Keeper {
             let target = Target {
                 path,
                 live: runs && !entry.process_exited(),
+                process: Some((entry.pid, entry.process_start)),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
                 title: entry.title,
@@ -486,13 +510,18 @@ impl Keeper {
                 return Ok(false);
             }
         };
+        let Some(tied) = self.tied(key, &part)? else {
+            // The next look reads it again.
+            return Ok(false);
+        };
         let chat = self.chat(key, &target, Some(&part.path))?;
         let (more, to) = (part.more, part.to);
         let new = to > part.from;
         self.bytes += to - part.from;
         // Under the name it is asked by, whatever links its harness resolved.
         let path = there.map_or_else(|| part.path.clone(), |(path, _)| path.to_owned());
-        part::keep(&mut self.log(), &chat, &path, part)?;
+        part::keep(&mut self.log(), &chat, &path, part, &tied)?;
+        self.given_read(key, &tied);
         if there.is_none()
             && let Some(target) = self.targets.get_mut(key)
         {
@@ -633,6 +662,7 @@ impl Keeper {
         self.checked.remove(key);
         self.read.remove(key);
         self.differing.remove(key);
+        self.given.remove(key);
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
         self.chats.remove(key);
@@ -681,6 +711,10 @@ impl Keeper {
         }
         Ok(())
     }
+}
+
+fn session_key(agent: &Agent) -> Key {
+    (agent.provider.as_str().to_owned(), agent.session_id.clone())
 }
 
 fn session(key: &Key, hint: Option<&Path>) -> SessionRef {

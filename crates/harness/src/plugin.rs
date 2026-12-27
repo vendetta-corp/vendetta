@@ -848,8 +848,14 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// Prompts a record's tool result carries, delivered mid-turn.
-    fn steered_prompts(&self, _value: &Value) -> Vec<String> {
+    /// Whether a record is a prompt Vendetta's Mod gave: by its mark, never its words.
+    fn is_given(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// Prompts a record's tool result carries, delivered mid-turn, and whether Vendetta's Mod
+    /// gave each, by its mark.
+    fn steered_prompts(&self, _value: &Value) -> Vec<(String, bool)> {
         Vec::new()
     }
 
