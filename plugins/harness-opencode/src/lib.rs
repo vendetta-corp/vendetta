@@ -6,7 +6,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use vendetta_harness::{Extension, ExtensionFile, Plugin, ResumeTarget, Unattended};
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services,
+    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Refusals, Services,
     SharedServer, TitleStep,
 };
 
@@ -58,9 +58,15 @@ impl Plugin for OpenCode {
                 ..Detect::default()
             },
             efforts: Vec::new(),
-            short_flags: [("--model".into(), "-m".into())].into(),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
-            refusals: Default::default(),
+            refusals: Refusals {
+                model: Some(
+                    "OpenCode takes no model at launch: pick it with /models in its terminal"
+                        .into(),
+                ),
+                ..Refusals::default()
+            },
             status_source: "plugin".into(),
             logins: vec![vendetta_protocol::LoginProvider::Native],
             open_transcript_prefix: None,
@@ -107,13 +113,6 @@ impl Plugin for OpenCode {
         tools::register(&tools::tools_folder()?, request)
     }
 
-    fn tools_reload(
-        &self,
-        request: &vendetta_harness::wire::ReloadRequest,
-    ) -> Result<vendetta_harness::wire::Reloaded> {
-        tools::reload(request)
-    }
-
     fn tools_import(
         &self,
         request: &vendetta_harness::wire::ImportRequest,
@@ -150,7 +149,7 @@ fn extension_in(dir: &Path) -> Extension {
             ),
             file("vendetta.ts", include_str!("../integrations/opencode.ts")),
         ],
-        next: "OpenCode 2 loads it by itself.",
+        next: "OpenCode 2 loads it; restart a terminal that still shows no state.",
     }
 }
 

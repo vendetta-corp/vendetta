@@ -56,7 +56,11 @@ export function createReporter() {
         writeFileSync(temporary, JSON.stringify({ provider: "opencode", pid: process.pid, process_start: processStart,
           session_id: id, ...status, updated_ms }), { mode: 0o600 });
         renameSync(temporary, path(id));
-      } catch { return; /* Observability must never interrupt the agent. */ }
+      } catch {
+        // Observability must never interrupt the agent, nor name a session the terminal has left.
+        if (session !== id) this.remove();
+        return;
+      }
       last = signature; lastState = state; since = updated_ms;
       if (session !== undefined && session !== id) remove(session);
       session = id;

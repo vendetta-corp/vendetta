@@ -110,7 +110,7 @@ restart_stale_when_idle = false
 # env = { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1" }
 # models = ["opus", "sonnet"]
 [harnesses.opencode]
-# env = { OPENCODE_PERMISSION = '"allow"' }
+# args = ["--auto"]
 
 [notifications]
 # The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.
@@ -226,7 +226,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Telegram albums: one prompt after 2s quiet; max 10 members/40 MiB document data.
 # Native images: max 10 including references/16 MiB total, 8 MiB per image.
 # Failed/late/interrupted albums are not replayed. Provider approvals stay local.
-# Restart/resume omp or restart OpenCode after integration upgrades.
+# Restart/resume omp after integration upgrades.
 # The Master runs in Chats, the project Vendetta makes and keeps itself, in
 # ~/.local/share/vendetta/master; every agent started without a project is a chat
 # there, each in a folder of its own under ~/.local/share/vendetta/chats.
