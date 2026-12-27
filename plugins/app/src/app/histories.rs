@@ -15,6 +15,7 @@ use super::known::Known;
 use super::state::{older_limit, older_result, order_key};
 use super::*;
 use vendetta_app_wire::copies::{Copies, EARLY_MS, Shown, pair};
+use vendetta_protocol::rpc::conversation::GivenRow;
 
 /// How recently a chat was active for its history to be read before an app opens it.
 const RECENT_MS: i64 = 24 * 60 * 60 * 1000;
@@ -42,6 +43,8 @@ pub(crate) struct Histories {
     /// Chats nobody opened that did nothing lately: read, and only their newest message kept
     /// here and sent. One that is opened is read again whole.
     tails: HashSet<String>,
+    /// The owner's messages whose row of the message log their entry named: another entry, another row.
+    rows_by_entry: HashSet<String>,
     /// Pages of earlier messages apps wait for.
     pub(super) pages: Vec<Page>,
     /// The chats whose Retry the router has not taken yet.
@@ -198,6 +201,7 @@ impl State {
 
     /// A chat lets go of its oldest message.
     pub(super) fn let_go(&mut self, message: &wire::Message) {
+        self.histories.rows_by_entry.remove(&message.id);
         self.copies.remove(&message.id);
         self.went_again.retain(|_, last| *last != message.id);
         if let Some(topic) = &message.topic
@@ -211,6 +215,7 @@ impl State {
     pub(crate) fn drop_messages(&mut self, topic: &str) {
         let gone = self.messages.remove(&Some(topic.to_owned()));
         for message in gone.into_iter().flatten() {
+            self.histories.rows_by_entry.remove(&message.id);
             self.copies.remove(&message.id);
             self.went_again.retain(|_, last| *last != message.id);
         }
@@ -615,6 +620,37 @@ impl State {
         entries
             .filter_map(|(message, paired)| paired.is_none().then_some(message))
             .collect()
+    }
+
+    /// The owner's messages of a chat name the rows of the entries they stand for, `rows`: what is
+    /// sent where no bridge tells the log of it has no other name for its row.
+    pub(super) fn name_rows_of_entries(
+        &mut self,
+        topic: &Option<String>,
+        rows: &HashMap<String, GivenRow>,
+    ) {
+        let messages = self.messages.get(topic).into_iter().flatten();
+        let own = messages.filter(|m| m.from == Sender::Owner && !m.history);
+        let named: Vec<(String, GivenRow)> = own
+            .filter_map(|message| {
+                let mut entries = self.copies.get(&message.id)?.ids();
+                let row = entries.find_map(|entry| rows.get(entry))?;
+                Some((message.id.clone(), row.clone()))
+            })
+            .collect();
+        for (id, row) in named {
+            self.name_row_of_entry(topic, &id, &row);
+        }
+    }
+
+    /// The same of one message; a name its send got stays.
+    pub(super) fn name_row_of_entry(&mut self, topic: &Option<String>, id: &str, row: &GivenRow) {
+        let by_entry = self.histories.rows_by_entry.contains(id);
+        let message = self.message_mut(topic, id);
+        if message.is_some_and(|message| message.sources.is_empty() || by_entry) {
+            self.histories.rows_by_entry.insert(id.to_owned());
+            self.input_row(topic, id, Some(row));
+        }
     }
 
     /// An agent's live message takes the place of the transcript entries it stands for. The

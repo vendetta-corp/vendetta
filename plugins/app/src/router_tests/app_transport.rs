@@ -1406,6 +1406,44 @@ fn app_chats_keep_messages_a_turn_joined_as_they_were_sent() {
     }
 }
 
+/// Where no bridge names a message's row as it is sent, its transcript entry does: without that a
+/// chat drawn from the log shows both for good.
+#[test]
+fn app_names_the_row_of_what_was_sent_once_the_transcript_has_it() {
+    // Alone, and two the harness took as one prompt.
+    for sent in [&["Fix it"][..], &["Fix it", "Then tag it"]] {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+        for text in sent {
+            app_text(&hub, &topic, text);
+            router.tick().unwrap();
+        }
+        let rows = || -> Vec<Value> {
+            let messages = app_messages(&hub).into_iter();
+            let own = messages.filter(|message| message["from"] == "owner");
+            own.map(|message| json!([message["sources"], message["said"]]))
+                .collect()
+        };
+        assert_eq!(rows(), vec![json!([null, null]); sent.len()]);
+        let at = now_ms();
+        harness.lock().transcript_history = vec![json!({"owner":true,"text":sent.join("\n"),
+            "ts_ms":at,"key":7,"source":"record/0"})];
+        let before = hub.lock().recorded().len();
+        commentary(&harness, "turn-1", "On it");
+        router.tick().unwrap();
+        assert_eq!(app_owner_texts(&hub), sent);
+        assert_eq!(rows(), vec![json!([["record/0"], [at]]); sent.len()]);
+        // An app that has them is told by an edit of each.
+        let told = hub.lock().recorded().split_off(before).into_iter();
+        let told = told.map(|(_, event)| serde_json::from_str::<Value>(&event).unwrap());
+        let named = |event: &Value| {
+            event["type"] == "edit" && event["message"]["sources"] == json!(["record/0"])
+        };
+        assert_eq!(told.filter(named).count(), sent.len());
+    }
+}
+
 #[test]
 fn app_history_shows_each_prompt_a_turn_joined_with_its_sender() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
@@ -2958,6 +2996,7 @@ Photo 2 plot.png
     let reopened = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
     let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
     let entry = crate::HistoryEntry {
+        source: None,
         owner: true,
         text: prompt.to_owned(),
         ts_ms: 1_700_000_000_000,
@@ -3470,6 +3509,7 @@ Video 1 intro.mp4
     // Its history copy shares that key, so the live message stands for it;
     // after a restart the copy reads the transcripts back, without audio.
     let entry = crate::HistoryEntry {
+        source: None,
         owner: true,
         anchor: None,
         text: sent[0].clone(),

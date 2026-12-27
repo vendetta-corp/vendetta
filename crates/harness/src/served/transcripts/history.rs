@@ -10,10 +10,11 @@ use std::{
 };
 
 use super::super::Kit;
+use super::log::{record_source, words_part};
 use super::progress::agent_text;
 use super::scan::{attach_images, continued, links_continued, sent_back_maybe};
 use super::{complete_end, stamp};
-use crate::wire::{HistoryContent, HistoryEntry};
+use crate::wire::{HistoryContent, HistoryEntry, row_source};
 use crate::{
     Background, HiddenInput, NotYet, OtherForm, ParseContext, ProgressItem, TurnEvent, hash_bytes,
 };
@@ -451,13 +452,26 @@ fn scan_history(
                 });
             }
         }
+        // What the message log calls the row of each of the record's prompts.
+        let source = |part: u32| {
+            let context = ParseContext {
+                line_start,
+                line_hash: key,
+                blob_root,
+                text_end: usize::MAX,
+            };
+            Some(row_source(&record_source(provider, &value, &context), part))
+        };
         // Prompts delivered mid-turn, inside a tool result, as typed ones are.
-        for (index, (text, _)) in provider.steered_prompts(&value).into_iter().enumerate() {
+        let steered = provider.steered_prompts(&value);
+        let first = words_part(provider, &value) - steered.len() as u32;
+        for (index, (text, _)) in steered.into_iter().enumerate() {
             shown.push(HistoryEntry {
                 owner: true,
                 text,
                 ts_ms,
                 key: key.wrapping_add(index as u64 + 1),
+                source: source(first + index as u32),
                 joined,
                 ..Default::default()
             });
@@ -505,6 +519,7 @@ fn scan_history(
                 text,
                 ts_ms,
                 key,
+                source: source(words_part(provider, &value)),
                 joined,
                 ..Default::default()
             })

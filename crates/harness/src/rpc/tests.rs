@@ -41,6 +41,7 @@ fn entry(text: &str) -> HistoryEntry {
         interrupted: false,
         error: true,
         record: Some("r".into()),
+        source: Some("s/0".into()),
         joined: true,
     }
 }

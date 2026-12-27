@@ -449,3 +449,30 @@ fn a_computer_whose_log_cannot_be_read_holds_up_no_other() {
     desk.add(row(2, "reply", 2_000, "After"));
     desk.joined("its list stands still", preview("After"));
 }
+
+/// One chat whose row cannot be read is asked for again later, and the rest goes on meanwhile.
+#[test]
+fn an_unreadable_row_does_not_end_the_follower_s_connection() {
+    // SAFETY: this test's own process, before any other thread reads its environment.
+    unsafe { std::env::set_var("VENDETTA_TEST_LIVE_LOG_AGAIN_MS", "50") };
+    let rows = vec![row(1, "reply", i64::MAX / 2, "Before")];
+    let known = Arc::new(AtomicBool::new(false));
+    let there = known.clone();
+    let desk = Desk::with(true, rows, move |method, _| match method {
+        "chat_log" if !there.load(Ordering::Acquire) => Some(Reply::Ok(json!({"computers": []}))),
+        "chat_log_row" => Some(Reply::Err("The log cannot be read".into())),
+        _ => None,
+    });
+    let read = desk.reply("First", "s1", 1_000);
+    desk.reply("Second", "s2", 2_000);
+    let read = [(Some(desk.topic.clone()), read.parse().unwrap())];
+    desk.hub().lock().mark_reads(&read).unwrap();
+    known.store(true, Ordering::Release);
+    desk.tell();
+    wait_for("it is not asked for again", || {
+        (desk.worker.called("chat_log_row").len() > 2).then_some(())
+    });
+    let followed = desk.worker.called("subscribe").into_iter();
+    let followed = followed.filter(|params| params.to_string().contains("chat_log"));
+    assert_eq!(followed.count(), 1);
+}

@@ -36,6 +36,8 @@ struct Follower {
     own: String,
     /// When a computer whose log could not be read is asked again.
     again: Option<Instant>,
+    /// The chats there whose read row is asked for again then.
+    later: Vec<(String, wire::ChatInLog)>,
 }
 
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
@@ -70,6 +72,9 @@ impl Follower {
         }
         if self.all || self.again.is_some_and(|again| again <= Instant::now()) {
             self.again = None;
+            for (topic, log) in self.later.drain(..) {
+                shared.hub.lock().still_unplaced(topic, &log);
+            }
             self.computers(shared)?;
             self.all = false;
         }
@@ -79,7 +84,7 @@ impl Follower {
                 self.stands.remove(&worker);
             }
         }
-        place_reads(shared)?;
+        self.place_reads(shared)?;
         let mut wait = Duration::from_secs(1);
         while let Some(event) = self
             .events
@@ -173,6 +178,44 @@ impl Follower {
         }
         Ok(())
     }
+
+    /// Finds up to which row the chats were read whose messages are not all read: by the time of the last
+    /// one that was, as a row and a message share no number.
+    fn place_reads(&mut self, shared: &Shared) -> Result<()> {
+        let unplaced = shared.hub.lock().unplaced_reads();
+        let mut unplaced = unplaced.into_iter();
+        while let Some((topic, log, until_ms)) = unplaced.next() {
+            let asked = rpc::ChatLogRow {
+                worker: log.worker.clone(),
+                chat: log.chat.clone(),
+                key: None,
+                until_ms: Some(until_ms),
+            };
+            let found: rpc::OneLogRow = match log::call(shared, &asked) {
+                Ok(found) => found,
+                Err(error) if error.is::<Answered>() => {
+                    self.passed_over(error)?;
+                    self.later.push((topic, log));
+                    continue;
+                }
+                Err(error) => {
+                    let mut state = shared.hub.lock();
+                    state.still_unplaced(topic, &log);
+                    for (topic, log, _) in unplaced {
+                        state.still_unplaced(topic, &log);
+                    }
+                    return Err(error);
+                }
+            };
+            if let Some(n) = found.row.and_then(|row| row.n) {
+                shared
+                    .hub
+                    .lock()
+                    .place_read(&topic, &log, n.cast_unsigned());
+            }
+        }
+        Ok(())
+    }
 }
 
 fn list(shared: &Shared, worker: &str) -> Result<()> {
@@ -220,39 +263,6 @@ fn kept(shared: &Shared, worker: &str, chats: Vec<rpc::LogChat>) -> Vec<(String,
         Some((state.log_key(worker, &conversation)?, kept))
     });
     kept.collect()
-}
-
-/// Finds up to which row the chats were read whose messages are not all read: by the time of the last
-/// one that was, as a row and a message share no number.
-fn place_reads(shared: &Shared) -> Result<()> {
-    let unplaced = shared.hub.lock().unplaced_reads();
-    let mut unplaced = unplaced.into_iter();
-    while let Some((topic, log, until_ms)) = unplaced.next() {
-        let asked = rpc::ChatLogRow {
-            worker: log.worker.clone(),
-            chat: log.chat.clone(),
-            key: None,
-            until_ms: Some(until_ms),
-        };
-        let found: rpc::OneLogRow = match log::call(shared, &asked) {
-            Ok(found) => found,
-            Err(error) => {
-                let mut state = shared.hub.lock();
-                state.still_unplaced(topic, &log);
-                for (topic, log, _) in unplaced {
-                    state.still_unplaced(topic, &log);
-                }
-                return Err(error);
-            }
-        };
-        if let Some(n) = found.row.and_then(|row| row.n) {
-            shared
-                .hub
-                .lock()
-                .place_read(&topic, &log, n.cast_unsigned());
-        }
-    }
-    Ok(())
 }
 
 /// The newest row a device read of a chat, when it names one of the log the chat has now.
