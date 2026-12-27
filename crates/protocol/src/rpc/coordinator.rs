@@ -20,7 +20,7 @@ use serde_json::Value;
 pub const LINK_PROTOCOL_MIN: u32 = 6;
 pub const LINK_PROTOCOL: u32 = 8;
 /// The oldest link protocol calls between workers go over: a worker that
-/// speaks an older one is linked for its update alone.
+/// speaks an older one hears of the coordinator alone, its update first.
 pub const CALLS_PROTOCOL: u32 = 8;
 
 /// A change that needs the coordinator while the link is down.
@@ -82,7 +82,7 @@ pub fn valid_worker_id(id: &str) -> bool {
 pub enum WorkerState {
     Linked,
     /// Linked, by a Vendetta older than [`CALLS_PROTOCOL`]: it hears of its
-    /// update, and nothing else reaches it.
+    /// update, and no other worker reaches it.
     NeedsUpdate,
     #[default]
     Unreachable,

@@ -523,8 +523,8 @@ impl Registry {
     }
 
     /// Refuses worker `id` while it is linked by a Vendetta older than calls
-    /// between workers take ([`CALLS_PROTOCOL`]): nothing but its update goes
-    /// over that link.
+    /// between workers take ([`CALLS_PROTOCOL`]): no call of theirs goes over
+    /// that link, only what the coordinator itself tells it.
     pub fn current(&self, id: &str) -> Result<()> {
         let spoken = self.spoken.lock().unwrap().get(id).copied();
         ensure!(
@@ -751,7 +751,7 @@ impl Registry {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicUsize};
 
@@ -783,7 +783,7 @@ mod tests {
         (registry, events)
     }
 
-    fn record(id: &str, name: &str) -> Record {
+    pub(in crate::coordinator) fn record(id: &str, name: &str) -> Record {
         Record {
             id: id.into(),
             name: name.into(),
@@ -795,7 +795,7 @@ mod tests {
         }
     }
 
-    fn hello(id: &str, token: &str, build: &str) -> LinkHello {
+    pub(in crate::coordinator) fn hello(id: &str, token: &str, build: &str) -> LinkHello {
         LinkHello {
             worker_id: id.into(),
             token: token.into(),
