@@ -114,6 +114,14 @@ pub(super) fn resolve_entry(
         let history = conversation_history(client, reference)?;
         found = matching(&history["entries"], scope == Scope::Exited);
     }
+    // In the worker's words, which a sandbox's update takes for resumed.
+    if found.is_empty() && scope == Scope::Exited {
+        let live = client.call("list_agents", json!({}))?;
+        ensure!(
+            matching(&live["agents"], false).is_empty(),
+            "Conversation is already running"
+        );
+    }
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => bail!(match scope {
