@@ -156,7 +156,7 @@ extension AppModel {
     func uiFilter(_ plugin: String, _ page: String) -> UiFilter {
         let key = Self.uiKey(plugin, page)
         if let filter = uiFilters[key] { return filter }
-        let kept = (UserDefaults.standard.object(forKey: "ui:\(key)") as? Data).flatMap { try? JSONDecoder().decode(UiFilter.self, from: $0) }
+        let kept = (defaults.object(forKey: "ui:\(key)") as? Data).flatMap { try? JSONDecoder().decode(UiFilter.self, from: $0) }
         return kept ?? UiFilter()
     }
 
@@ -167,7 +167,7 @@ extension AppModel {
         uiFilters[key] = filter
         if let data = uiPages[key]?.data { uiPages[key]?.layouts = data.layouts(filter) }
         if filter.kept != old.kept {
-            UserDefaults.standard.set(try? JSONEncoder().encode(filter.kept), forKey: "ui:\(key)")
+            defaults.set(try? JSONEncoder().encode(filter.kept), forKey: "ui:\(key)")
         }
     }
 
@@ -193,7 +193,7 @@ extension AppModel {
         let key = Self.treeKey(plugin, page, node)
         guard open != uiOpenTrees.contains(key) else { return }
         if open { uiOpenTrees.insert(key) } else { uiOpenTrees.remove(key) }
-        UserDefaults.standard.set(uiOpenTrees.sorted(), forKey: "ui-open-trees")
+        defaults.set(uiOpenTrees.sorted(), forKey: "ui-open-trees")
     }
 
     // MARK: Clicks
@@ -314,8 +314,8 @@ extension AppModel {
     func pageMarks(_ plugin: String, _ page: String) -> PageMarkDrafts {
         let key = Self.uiKey(plugin, page)
         if let held = uiMarks[key] { return held }
-        let stored = UserDefaults.standard.object(forKey: PageMarks.key(plugin: plugin, page: page)) as? Data
-        let text = UserDefaults.standard.string(forKey: PageMarks.key(plugin: plugin, page: page) + ":text") ?? ""
+        let stored = defaults.object(forKey: PageMarks.key(plugin: plugin, page: page)) as? Data
+        let text = defaults.string(forKey: PageMarks.key(plugin: plugin, page: page) + ":text") ?? ""
         return PageMarkDrafts(marks: PageMarks.kept(stored), text: text)
     }
 
@@ -331,11 +331,11 @@ extension AppModel {
         uiMarks[key] = drafts
         let stored = PageMarks.key(plugin: plugin, page: page)
         if drafts.isEmpty {
-            UserDefaults.standard.removeObject(forKey: stored)
-            UserDefaults.standard.removeObject(forKey: stored + ":text")
+            defaults.removeObject(forKey: stored)
+            defaults.removeObject(forKey: stored + ":text")
         } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(drafts.marks), forKey: stored)
-            UserDefaults.standard.set(drafts.text, forKey: stored + ":text")
+            defaults.set(try? JSONEncoder().encode(drafts.marks), forKey: stored)
+            defaults.set(drafts.text, forKey: stored + ":text")
         }
     }
 

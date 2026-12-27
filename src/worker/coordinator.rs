@@ -713,6 +713,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     let resumable = negotiated >= 7;
     link.set_resumable_pipes(resumable);
+    let telling = super::fleet_agents::Telling::start(&link, hooks, negotiated)?;
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
@@ -816,6 +817,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 } => super::shared_settings::told(&name, &entries, &placement),
                 Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
+                Own::AgentsAgain {} => telling.again(),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect {
                     s,
@@ -889,7 +891,10 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 }
             }
             for event in &events {
-                link.event(event);
+                match event {
+                    Event::Agents => telling.changed(),
+                    event => link.event(event),
+                }
             }
             // This worker's own devices, whenever they change: the
             // coordinator adopts them.

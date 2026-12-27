@@ -273,8 +273,8 @@ extension AppModel {
 
     static let markSendsKey = "markSends"
 
-    static func loadMarkSends() -> [String: MarkSend] {
-        guard let data = UserDefaults.standard.object(forKey: markSendsKey) as? Data,
+    static func loadMarkSends(_ defaults: UserDefaults = .standard) -> [String: MarkSend] {
+        guard let data = defaults.object(forKey: markSendsKey) as? Data,
             let sends = try? JSONDecoder().decode([String: MarkSend].self, from: data)
         else { return [:] }
         return sends
@@ -282,9 +282,9 @@ extension AppModel {
 
     private func saveMarkSends() {
         if markSends.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
+            defaults.removeObject(forKey: Self.markSendsKey)
         } else if let data = try? JSONEncoder().encode(markSends) {
-            UserDefaults.standard.set(data, forKey: Self.markSendsKey)
+            defaults.set(data, forKey: Self.markSendsKey)
         }
     }
 
@@ -321,9 +321,9 @@ extension AppModel {
     static let sendDropped = "The connection dropped before Vendetta confirmed it. Check the chat before sending again."
 
     /// Whether Send again may run a message twice: another server serves than
-    /// the one it went to, which never confirmed it.
+    /// the one it went to, which never confirmed it, or would not know it again.
     func mayRunTwice(_ message: Message) -> Bool {
-        message.clientId.map { state.mayRunTwice(clientId: $0, server: directId) } ?? false
+        message.clientId.map { !knownAgain($0) || state.mayRunTwice(clientId: $0, server: directId) } ?? false
     }
 
     /// What Send again says first of a send nothing confirmed.
@@ -572,6 +572,7 @@ extension AppModel {
         }
         change { $0.discard(clientId: client) }
         unanswered[client] = nil
+        forgetAttempt(client)
         localUploads[client] = nil
         release(message)
         releaseHeld(client)
@@ -651,7 +652,7 @@ extension AppModel {
         var replace = false
         if session == nil {
             guard let credentials = keychain.load() else { return false }
-            connect(url: credentials.server, credentials: .token(credentials.token))
+            connect(url: address(credentials), credentials: .token(credentials.token))
         } else if !foreground, isOnline {
             replace = true
         }

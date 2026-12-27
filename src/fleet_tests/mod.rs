@@ -6,6 +6,7 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod agents;
 mod app_delete;
 mod app_relay;
 mod cards;
@@ -39,6 +40,7 @@ mod schedules;
 mod tool_detail;
 mod workers;
 
+use crate::worker::fleet_agents::{Wake, tell};
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -47,7 +49,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -572,9 +574,21 @@ impl StandIn {
         }
     }
 
-    /// Links it, answering the coordinator's channels with `answer`.
+    /// Links it, answering the coordinator's channels with `answer`, and
+    /// telling the agents its `list_agents` gives, as a worker does.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_telling(coordinator, answer, true)
+    }
+
+    /// [`Self::link`], its agents told only when `telling`.
+    pub(crate) fn link_telling(
+        &self,
+        coordinator: &Coordinator,
+        answer: Answer,
+        telling: bool,
+    ) -> Linked {
         let _entered = self.instance.enter();
+        let lists = answer.clone();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
             &mut socket,
@@ -618,8 +632,23 @@ impl StandIn {
         let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, on_event);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let (wake, woken) = std::sync::mpsc::sync_channel(8);
+        let looked = Arc::new(AtomicUsize::new(0));
+        if telling {
+            let (link, looked) = (link.clone(), looked.clone());
+            vendetta_instance::Builder::new()
+                .name("stand-in agents".into())
+                .spawn(move || {
+                    tell(&link, &woken, &mut || {
+                        looked.fetch_add(1, Ordering::SeqCst);
+                        lists("list_agents", json!({}))
+                    })
+                })
+                .unwrap();
+        }
         {
             let (link, heard, stop) = (link.clone(), heard.clone(), stop.clone());
+            let wake = wake.clone();
             vendetta_instance::Builder::new()
                 .name("stand-in link".into())
                 .spawn(move || {
@@ -631,6 +660,9 @@ impl StandIn {
                         &link,
                         &lines,
                         |own| {
+                            if matches!(own, Own::AgentsAgain {}) {
+                                let _ = wake.try_send(Wake::Whole);
+                            }
                             heard.0.lock().unwrap().push(own);
                             heard.1.notify_all();
                             Ok(())
@@ -648,6 +680,8 @@ impl StandIn {
             heard,
             stop,
             calls,
+            wake,
+            looked,
             instance: self.instance.clone(),
         };
         // Welcomed before the coordinator routes to it: answered, it does.
@@ -665,9 +699,30 @@ pub(crate) struct Linked {
     heard: Arc<(Mutex<Vec<Own>>, Condvar)>,
     stop: Arc<AtomicBool>,
     calls: Arc<vendetta_base::link::Calls>,
+    wake: std::sync::mpsc::SyncSender<Wake>,
+    /// How often its agents were looked at to tell them.
+    looked: Arc<AtomicUsize>,
 }
 
 impl Linked {
+    /// Its agents changed: it tells them, and the coordinator has heard it.
+    pub(crate) fn tells(&self) {
+        // The first look's line is sent once the second begins.
+        for _ in 0..2 {
+            let before = self.looked.load(Ordering::SeqCst);
+            let _ = self.wake.try_send(Wake::Look);
+            wait(
+                || "its agents are not looked at".into(),
+                || (self.looked.load(Ordering::SeqCst) != before).then_some(()),
+            );
+        }
+        // Answered after the lines before it.
+        let _ = self.call(
+            "fleet_list",
+            json!({"method": "list_sandboxes", "params": {}}),
+        );
+    }
+
     /// A call on a channel of its own, as a worker's lease calls are.
     pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.instance

@@ -84,6 +84,8 @@ pub(super) fn line(own: &Own) -> Option<For> {
     match own {
         // Pipes to its own proxy targets, and for the owner's the library.
         Own::Connect { .. } | Own::ResumePipe { .. } | Own::ResumedPipe { .. } => Some(For::Every),
+        // Its own list, which the owner's workers read.
+        Own::Agents(_) => Some(For::Every),
         // The owner's devices and read markers, and what the fleet installs.
         Own::Paired { .. } | Own::Reads { .. } | Own::PluginsState(_) => Some(For::Owners),
         // A connection's first line, answered before any link.
@@ -115,7 +117,8 @@ pub(super) fn line(own: &Own) -> Option<For> {
         | Own::Shared { .. }
         | Own::Schedules { .. }
         | Own::SharedSettings { .. }
-        | Own::Installs(_) => None,
+        | Own::Installs(_)
+        | Own::AgentsAgain {} => None,
     }
 }
 
