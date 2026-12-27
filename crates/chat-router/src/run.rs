@@ -50,7 +50,7 @@ impl Runtime {
         master: vendetta_protocol::Master,
         idle_timeout: IdleTimeoutSettings,
         voice: VoiceSettings,
-        public_url: Option<String>,
+        web: Option<vendetta_protocol::WebClient>,
     ) -> Result<Self> {
         let directory = serving.directory.clone();
         let control = serving.control.clone();
@@ -114,7 +114,7 @@ impl Runtime {
                         router.configure_sessions(master.sessions.clone());
                         router.configure_idle_timeout(idle_timeout);
                         router.configure_voice(voice);
-                        router.configure_web_links(public_url.clone());
+                        router.configure_web_links(web.clone());
                         // Without the hold, alerts go out on their own time.
                         router.configure_alert_hold(holds_alerts
                             && client.call("hold_alerts", serde_json::json!({})).is_ok());
@@ -180,7 +180,10 @@ impl Runtime {
                                     eprintln!("{name} messaging available again after {}s", since.elapsed().as_secs());
                                 }
                                 // Core changes wake at once; local deadlines use the bound.
-                                if !inbox.has_events() {
+                                if router.leaves_input() {
+                                    // Its transport gives it again at once.
+                                    pause(&shutdown, TICK);
+                                } else if !inbox.has_events() {
                                     inbox.wait(seen, TICK);
                                 }
                             }
@@ -270,8 +273,12 @@ fn tell_owner_unreadable(control: &std::path::Path, name: &str, reason: &str) {
 }
 
 fn rest(shutdown: &AtomicBool) {
+    pause(shutdown, crate::timer("ROUTER_REST", REST));
+}
+
+fn pause(shutdown: &AtomicBool, time: Duration) {
     if !shutdown.load(Ordering::Acquire) {
-        thread::park_timeout(crate::timer("ROUTER_REST", REST));
+        thread::park_timeout(time);
     }
 }
 

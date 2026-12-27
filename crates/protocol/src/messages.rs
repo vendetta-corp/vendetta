@@ -327,6 +327,17 @@ impl InputBlockReason {
         )
     }
 
+    /// Whether the message, nothing of it typed, may go at a later try: the
+    /// state is not known this moment, the harness's bridge settles, someone
+    /// types there just now, or something is in front of the message box.
+    pub fn may_pass(self) -> bool {
+        self.holds_terminal()
+            || matches!(
+                self,
+                Self::Busy | Self::NativeInspection | Self::UnknownState | Self::Approval
+            )
+    }
+
     /// The reason a receipt's code names; `None` for a code that is none of them.
     pub fn from_code(code: &str) -> Option<Self> {
         serde_json::from_value(code.into()).ok()

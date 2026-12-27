@@ -818,8 +818,8 @@ pub(crate) struct App {
     inbox: Option<Arc<Inbox>>,
     /// Where pages a reply links must live to travel with it.
     pages: PathBuf,
-    /// The endpoint's `public_url`, whose web links to pages attach them too.
-    public_url: Option<String>,
+    /// Where the endpoint's web links open; those to pages attach them too.
+    web: Option<vendetta_protocol::WebClient>,
     /// What is delivered now belongs to a quiet turn: no push.
     quiet: bool,
     /// What is delivered now answers a team update: its final reply is routine.

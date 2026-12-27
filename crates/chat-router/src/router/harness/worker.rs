@@ -26,7 +26,13 @@ pub fn open_with(
     let worker = harness.clone();
     let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
-        harness.calls.push((name.into(), args.clone()));
+        let mut noted = args.clone();
+        if name == "send_message" {
+            let request = noted.as_object_mut().unwrap().remove("request");
+            let request = request.map(|request| request.as_str().unwrap().to_owned());
+            harness.sent_as.extend(request);
+        }
+        harness.calls.push((name.into(), noted));
         if !super::super::is_observation(name) {
             harness.record_effect(name);
         }
@@ -378,6 +384,9 @@ pub fn open_with(
             }
             "list_agents" => {
                 ensure!(!harness.fail_discovery, "discovery unavailable");
+                let left = harness.fail_listing_after.take();
+                ensure!(left != Some(0), "Control connection is closed");
+                harness.fail_listing_after = left.map(|left| left - 1);
                 if let Some(listing) = harness.listings.pop_front() {
                     if harness.listings.is_empty()
                         && let Some(stop) = &harness.stop_after_listings

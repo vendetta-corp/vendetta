@@ -224,6 +224,37 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     assert!(!app.input_delivery(&destination, &mine, None).unwrap());
 }
 
+/// A Stop follows what was sent before it, also what the router already holds.
+#[test]
+fn a_stop_is_queued_behind_what_waits_in_its_chat() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    hub.submit(OwnerInput {
+        page_marks: None,
+        preamble: None,
+        postscript: None,
+        device: None,
+        client_id: "c".into(),
+        topic: topic.clone(),
+        text: Some("also check the logs".into()),
+        reply_to: None,
+        progress_item: None,
+        page: None,
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    })
+    .unwrap();
+    hub.stop_waiting(1, "another");
+    assert_eq!(hub.lock().incoming.len(), 1);
+    hub.stop_waiting(1, topic.as_deref().unwrap());
+    let state = hub.lock();
+    let (sent, stop) = (&state.incoming[0], &state.incoming[1]);
+    assert_eq!(stop.callback.as_ref().unwrap().data, crate::STOP_WAITING);
+    assert_eq!(stop.destination, destination);
+    assert!(stop.sequence > sent.sequence && stop.authorized);
+}
+
 #[test]
 fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     let (_directory, hub, mut app) = hub();
@@ -603,4 +634,39 @@ fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
             .to_string()
             .contains("no longer available")
     );
+}
+
+#[test]
+fn a_new_router_says_anew_what_waits_among_what_the_last_one_left() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let send = |client: &str| {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: client.into(),
+            device: None,
+            topic: destination.thread.clone(),
+            text: Some("synthetic".into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap()
+    };
+    let (taken, left) = (send("a"), send("b"));
+    hub.lock().incoming.pop_front().unwrap();
+    for message in [&taken, &left] {
+        app.input_delivery(&destination, message, Some(wire::Receipt::Waiting))
+            .unwrap();
+    }
+    app.set_inbox(Arc::new(crate::inbox::Inbox::default()));
+    let state = hub.lock();
+    let receipt = |id: &str| state.message(&destination.thread, id).unwrap().receipt;
+    assert_eq!(receipt(&taken), Some(wire::Receipt::Waiting));
+    assert_eq!(receipt(&left), None);
+    assert_eq!(state.incoming.len(), 1);
 }

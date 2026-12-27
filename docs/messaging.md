@@ -250,7 +250,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - **Links to other agents**: an agent can link another agent's chat, or one of its
   replies, as `vendetta://conversation/…` (the `vendetta` skill tells it how). The
   app opens them in place. Discord links to that channel or reply message; otherwise
-  the link goes to the web client when `[plugins.app] public_url` is set,
+  the link goes to the web client ([Links](apps.md#links)) when `[plugins.app] public_url` is set,
   and is shown as its label alone without it.
 
 **Muted agents** keep their topics current, but Telegram delivers their messages
@@ -284,6 +284,13 @@ for it, up to 30 seconds.
 [plugins.telegram.voice]   # and the same in [plugins.discord] and [plugins.app]
 max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 ```
+
+## When the agents can't be reached
+
+A message sent while Vendetta can't reach its agents, as when a computer's connection just
+dropped, waits and says so. It goes by itself, once and in the order you sent it, also after
+the messaging service restarts. `/stop`, or Stop in the apps, takes it back before it goes.
+A message to a deleted chat is refused.
 
 ## Stopping and deleting
 

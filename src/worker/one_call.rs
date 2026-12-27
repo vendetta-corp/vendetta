@@ -10,9 +10,10 @@ use std::{
 };
 use vendetta_base::link::{Link, Unsent, ask, link};
 use vendetta_people::people::remote::{inner_handle, wait_time};
+use vendetta_protocol::WORKER_STARTING;
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
 use vendetta_protocol::rpc::coordinator::{
-    COORDINATOR_UNREACHABLE, FleetCall, WORKER_REMOVED, WORKER_UNCERTAIN,
+    CALLS_PROTOCOL, COORDINATOR_UNREACHABLE, FleetCall, WORKER_REMOVED, WORKER_UNCERTAIN,
 };
 use vendetta_protocol_rt::{deadline, uncertain};
 
@@ -23,8 +24,13 @@ const REASK: Duration = Duration::from_secs(10);
 /// How often it is asked while the link, or the worker's, is still down.
 const AGAIN: Duration = Duration::from_millis(200);
 
-/// Sends `call` once, and waits for its answer at most `within`.
+/// Sends `call` once, and waits for its answer at most `within`. A coordinator
+/// that speaks a link protocol older than whole calls is asked nothing.
 pub(crate) fn send_once(link: &Arc<Link>, call: &FleetCall, within: Duration) -> Result<Value> {
+    ensure!(
+        link.protocol() >= CALLS_PROTOCOL,
+        "{COORDINATOR_UNREACHABLE}: the coordinator needs the update"
+    );
     ask(link, "fleet_call", serde_json::to_value(call)?, within)
 }
 
@@ -81,6 +87,7 @@ pub(crate) fn settles(error: &anyhow::Error) -> bool {
         COORDINATOR_UNREACHABLE,
         "coordinator_busy",
         "worker_unreachable",
+        WORKER_STARTING,
     ];
     !cut_off(error)
         && !error.is::<Unsent>()
@@ -162,6 +169,25 @@ mod tests {
         assert!(refused.contains("only the coordinator's"), "{refused}");
         let elsewhere = json!({"method": "jobs", "worker": "other"});
         assert!(arrived(true, elsewhere).is_err());
+    }
+
+    /// It is updated first, and the caller hears so.
+    #[test]
+    fn a_coordinator_older_than_whole_calls_is_sent_none() {
+        let accept = Box::new(|| anyhow::bail!("not asked"));
+        let (link, _lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        link.agreed(CALLS_PROTOCOL - 1);
+        let call = FleetCall {
+            method: "send_message".into(),
+            params: json!({"id": "", "text": "hello"}),
+            ..Default::default()
+        };
+        let refused = send(&link, call).unwrap_err().to_string();
+        assert!(
+            refused.contains("the coordinator needs the update"),
+            "{refused}"
+        );
+        assert!(!link.has_queued());
     }
 
     #[test]

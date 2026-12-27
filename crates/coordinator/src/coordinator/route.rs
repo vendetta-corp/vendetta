@@ -158,10 +158,17 @@ impl Router {
         }
     }
 
-    pub fn link(&self, id: &str) -> Result<Arc<Link>> {
+    /// Worker `id`'s link, whatever Vendetta it runs: for what the coordinator
+    /// tells it of its own.
+    pub fn linked(&self, id: &str) -> Option<Arc<Link>> {
         let sessions = self.sessions.lock().unwrap();
-        let link = sessions.get(id).map(|session| session.link.clone());
-        drop(sessions);
+        sessions.get(id).map(|session| session.link.clone())
+    }
+
+    /// Worker `id`'s link for another's call, refused to one that needs its
+    /// update.
+    pub fn link(&self, id: &str) -> Result<Arc<Link>> {
+        let link = self.linked(id);
         self.registry.current(id)?;
         link.with_context(|| match self.registry.name(id) {
             Some(name) => {
@@ -171,7 +178,7 @@ impl Router {
         })
     }
 
-    /// Every linked worker: `(id, name, link)`.
+    /// Every linked worker, those that need their update too: `(id, name, link)`.
     pub fn all(&self) -> Vec<(String, String, Arc<Link>)> {
         self.others("")
     }
@@ -236,7 +243,8 @@ impl Router {
             "Not a listing the fleet serves: {method}"
         );
         let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
-        let others = self.others(caller);
+        let mut others = self.others(caller);
+        others.retain(|(id, _, _)| self.registry.current(id).is_ok());
         let within = match method.as_str() {
             SECRET_REQUESTS => cards_time(),
             _ => LISTING_TIME * 2,
@@ -307,13 +315,7 @@ impl Router {
             }
             _ => bail!("fleet_call names an agent, a worker, or the Master's worker"),
         };
-        let what = match (&call.key, &call.worker) {
-            (Some(_), _) => "an agent",
-            (_, None) => "the Master",
-            (_, Some(worker)) if valid_worker_id(worker) => "a worker itself",
-            _ => "a worker by its name",
-        };
-        ensure!(may, "Not a call for {what}: {method}");
+        ensure!(may, "Not a call for the one it names: {method}");
         Ok(id)
     }
 
@@ -611,6 +613,40 @@ mod tests {
         assert_eq!(wrapped(false, "project_files"), json!({"files": []}));
     }
 
+    /// The coordinator's proxies and plugins start with the first worker that
+    /// links, its update still to come; no other worker's call reaches it.
+    #[test]
+    fn one_that_needs_its_update_is_linked_for_the_coordinator_alone() {
+        use super::super::registry::tests::{hello, record};
+        let dir = tempfile::tempdir().unwrap();
+        let build = vendetta_protocol::BuildInfo::default();
+        let file = dir.path().join("workers.json");
+        let registry = Arc::new(Registry::open(file, build, Box::new(|_| {})).unwrap());
+        let id = "00112233aabbccdd";
+        registry.enroll(record(id, "old"), "token").unwrap();
+        let spoken = vendetta_protocol::rpc::coordinator::CALLS_PROTOCOL - 1;
+        let hello = vendetta_protocol::rpc::coordinator::LinkHello {
+            protocol: spoken,
+            ..hello(id, "token", "b1")
+        };
+        registry.link(&hello).unwrap();
+        let router = Router::new(registry);
+        let (link, lines) = Link::new(
+            vendetta_link::Side::Listener,
+            Box::new(|| bail!("no channel of the worker's")),
+            Box::new(|_| {}),
+        );
+        router.add(id, "old", link);
+        assert!(router.linked(id).is_some());
+        assert_eq!(router.all().len(), 1);
+        let refused = format!("{:#}", router.link(id).err().unwrap());
+        assert!(refused.contains("old needs the update"), "{refused}");
+        let asked = json!({"method": "list_agents", "params": {}});
+        let listed = router.handle("mac", true, "fleet_list", asked).unwrap();
+        assert_eq!(listed, json!({"workers": []}));
+        assert!(lines.try_recv().is_none(), "it was asked");
+    }
+
     /// A worker's link that ends with a channel said hello on, and nothing
     /// asked over it yet: the worker is out of reach, in the coordinator's
     /// words. A refusal in the worker's own stays as it said it.
@@ -725,9 +761,6 @@ mod tests {
             assert!(unlinked.starts_with("worker_unreachable:"), "{unlinked}");
         }
         let agents = of_worker("send_message", json!({"id": "a", "text": "x"}));
-        assert!(
-            agents.starts_with("Not a call for a worker itself"),
-            "{agents}"
-        );
+        assert!(agents.starts_with("Not a call for the one"), "{agents}");
     }
 }

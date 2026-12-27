@@ -34,6 +34,7 @@ pub mod shared_keys;
 pub mod sharing;
 mod shortcuts;
 pub mod tasks;
+pub mod web;
 mod wire;
 
 pub use agent::{
@@ -71,7 +72,7 @@ pub use messages::{
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{fleet_page, linked_page, page_link, page_of, percent_decode, web_base};
+pub use pages::{fleet_page, page_of, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
@@ -84,6 +85,7 @@ pub use services::{
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use vendetta_app_wire::CHATS;
+pub use web::WebClient;
 pub use wire::{
     AgentLifecycle, BuildInfo, Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe,
     Topic, Welcome, read_frame, read_frame_within, socket_path_in, state_key, write_frame,

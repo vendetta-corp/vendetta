@@ -29,6 +29,8 @@ SSH = """#!/bin/bash
 export HOME="$T/$1" XDG_RUNTIME_DIR="$T"
 case "$2" in *" $(cat "$T/drop" 2>/dev/null || echo none) "*)
     rm "$T/drop"; bash -c "cd; $2" >/dev/null 2>&1 & sleep 1; kill -9 $!; exit 255;; esac
+[ ! -e "$T/refuse" ] || { echo "ssh: connect to host 100.64.0.7 port 22: Connection refused by me@lap.net" >&2; [ "$2" = true ] || exit 255; }
+case "$2" in *" look "*) [ ! -e "$T/hang" ] || { echo "$1" >> "$T/hung"; exec sleep 60; };; esac  # sleep-ok: hangs until it is given up
 exec bash -c "cd; $2"
 """
 UNAME = """#!/bin/bash
@@ -73,11 +75,20 @@ case "$1" in
     kickstart) job="$HOME/units/${3##*.}"; [ -e "$job" ] && echo "$RANDOM$RANDOM" > "$job";;
 esac
 """
+JOURNALCTL = """#!/bin/bash
+[ ! -e "$T/no journal" ] || exit 1
+printf '%s\n' "A chat's history could not be read (refused), read again in 4 s" "A chat's history could not be read (refused), read again in 9 s" \
+    "Not resumed Dentist letter (claude:0a1b): its turn could not be read" "chat 14 sent" \
+    "vendetta-tools: could not start" "vendetta-dentist: could not start" "Plugin dentist exited; it failed" \
+    "Owner: agent_stop for Dentist letter (claude:0a1b), allowed on its card, failed" "Dentist letter: message log: disk full"
+"""
 DF = """#!/bin/bash
 echo head; echo "disk 0 0 $([ -e "$T/full" ] && echo 100 || echo 99999999) 0 /"
 """
 VENDETTA = """#!/bin/bash
 # built from COMMIT
+[ ! -e "$T/stuck" ] || exec sleep 60  # sleep-ok: a worker that answers nothing
+[ "$*" != "coordinator workers --json" ] || [ ! -e "$T/odd" ] || { cat "$T/odd"; exit; }
 case "$*" in
     "coordinator status --json") printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
     "coordinator workers --json")
@@ -95,6 +106,7 @@ INSTALL = """#!/bin/bash
 install_web() { rm -rf "$HOME/.local/share/vendetta/web"; mkdir -p "$HOME/.local/share/vendetta/web"; cp "$1/dist/"* "$HOME/.local/share/vendetta/web/"; }
 save_record() { printf 'plugins = "%s"\\nsource = "%s"\\nrevision = "%s"\\n' "$2" "$3" "$4" > "$1"; }
 install_launch_agent() { echo "$RANDOM$RANDOM" > "$HOME/units/$1"; }
+record_value() { ! grep -q '#' "$1" || { echo "cannot read plugins" >&2; return 1; }; }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -e; from="${VENDETTA_RELEASE_URL#file://}"; new="$HOME/.local/new"; mkdir "$new"
     tar -xzf "$from"/vendetta-core-*.tar.gz -C "$new"; mv "$new/vendetta" "$HOME/.local/bin/vendetta"; rmdir "$new"
@@ -184,7 +196,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="vendetta-deploy-") as folder:
         top = Path(folder).resolve()
         for name, text in (("ssh", SSH), ("uname", UNAME), ("systemctl", SYSTEMCTL), ("readlink", READLINK), ("gh", GH),
-                           ("launchctl", LAUNCHCTL), ("df", DF), ("systemd-run", SYSTEMD_RUN),
+                           ("launchctl", LAUNCHCTL), ("df", DF), ("journalctl", JOURNALCTL), ("systemd-run", SYSTEMD_RUN),
                            ("sqlite3", SQLITE.replace("REAL", shutil.which("sqlite3") or "sqlite3-is-missing")), ("ldd", "#!/bin/bash\n")):
             write(top / "bin" / name, text)
         os.environ.update(T=str(top), PATH=f"{top}/bin:{os.environ['PATH']}", XDG_CONFIG_HOME=str(top / "config"),
@@ -274,6 +286,11 @@ def main() -> None:
         (top / "full").touch()
         assert "the disk is too full" in deploy(ok=False)
         (top / "full").unlink()
+        record = lap / ".config/vendetta/install.toml"
+        text = record.read_text()
+        record.write_text(text.replace('"app"', '"app" # note'))
+        assert "cannot read plugins" in deploy(ok=False)
+        record.write_text(text)
         all_run(OLD)
 
         # A version whose plugin fails: every machine goes back, and what it installed is gone.
@@ -311,6 +328,48 @@ def main() -> None:
         assert [folder.name for folder in (top / "me/.cache/vendetta-deploy-downloads").iterdir()] == [NEW]
         assert (desk / "people.calls").exists() and not (lap / "people.calls").exists()
         assert "nothing to do" in deploy()
+        # What each says of itself and, with a log, its faults, counted: after a deploy, and when only looked at.
+        for said_by in (out, deploy("--look", ok=False)):
+            assert f"no deploy is open; the last, {NEW[:9]}: install ended" in said_by, said_by
+            for told in ("2 A chat's history: could not be read", "1 Not resumed: failed", "1 Owner: failed", "1 vendetta-tools: could not start",
+                         "1 another line: could not start", "1 another line: failed", "1 another line: message log"):
+                assert told in said_by, said_by
+            assert "sent" not in said_by and "dentist" not in said_by.lower() and "0a1b" not in said_by, said_by
+            assert f"sees desk linked on {NEW[:9]}" in said_by, said_by
+        assert "asleep       NOT SEEN" in said_by, said_by
+        (top / "no journal").touch()
+        assert "its journal could not be read" in deploy("--look", ok=False)
+        (top / "no journal").unlink()
+        assert "--look only looks" in deploy("--look", "--back", NEW, "--host", "lap", ok=False)
+        # One that hangs once it was reached is asked once, and holds no one up.
+        (top / "hang").touch()
+        os.environ["VENDETTA_TEST_DEPLOY_ANSWER_MS"] = "2000"
+        assert "FAILED: look: the connection was lost: no answer in 2 s" in deploy("--look", "--host", "lap", ok=False)
+        assert (top / "hung").read_text() == "lap\n", "a look is tried once"
+        (top / "hang").unlink()
+        # A worker that hangs answers nothing, and its machine's deploy and faults are said at once all the same.
+        (top / "stuck").touch()
+        said_by = deploy("--look", "--host", "desk")
+        assert "no deploy is open" in said_by and "1 Not resumed: failed" in said_by, said_by
+        said_by = deploy("--look", "--host", "edge", ok=False)
+        assert "1 Not resumed: failed" in said_by and "FAILED: facts: the connection was lost: no answer in 2 s" in said_by, said_by
+        (top / "stuck").unlink()
+        # An answer of another shape, and ssh's own error, which names the address.
+        for odd in ('["desk"]', '{"workers": 3}', '7', 'no JSON'):
+            (top / "odd").write_text(odd)
+            said_by = deploy("--look", "--host", "edge", ok=False)
+            assert "no deploy is open" in said_by and "FAILED: the coordinator does not say" in said_by, said_by
+        (top / "odd").write_text('[{"id": "desk", "revision": 7}]')
+        assert "FAILED: look: an answer it can't read (TypeError)" in deploy("--look", "--host", "edge", ok=False)
+        (top / "odd").unlink()
+        (top / "refuse").touch()
+        said_by = deploy("--look", "--host", "lap", ok=False)
+        assert "Connection refused" in said_by and "100.64" not in said_by and "lap.net" not in said_by, said_by
+        (top / "refuse").unlink()
+        programs = re.findall(r"^bin vendetta-([a-z-]+)", (ROOT / "integrations/binaries.txt").read_text(), re.M)
+        known = re.search(r'^known="(.*?)"', (ROOT / "scripts/deploy/host.sh").read_text(), re.M | re.S)[1]
+        assert set(known.replace("\\\n", "").split()) == set(programs), "host.sh's `known` is not binaries.txt's"
+        del os.environ["VENDETTA_TEST_DEPLOY_ANSWER_MS"]
         # What it may restart, and no other: a micro VM ends with every agent in it.
         assert (desk / "units" / VM).read_text() == vm and VM not in (desk / "calls").read_text()
         assert (desk / "units" / ANN).read_text() != "31 1\n"

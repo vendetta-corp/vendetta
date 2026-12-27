@@ -68,10 +68,15 @@ fn messages_wait_while_the_state_is_unknown_and_go_once_in_order() {
     );
 }
 
-/// The bridge refused it, nothing typed: it goes at the next try.
+/// The bridge refused it, or the owner types there: it goes at the next try.
 #[test]
 fn a_message_refused_as_the_bridge_settles_waits_and_goes_once() {
-    for reason in [None, Some("native_inspection"), Some("unknown_state")] {
+    for reason in [
+        None,
+        Some("native_inspection"),
+        Some("unknown_state"),
+        Some("busy"),
+    ] {
         let (_directory, harness, mut router) = fixture("running");
         router.tick().unwrap();
         harness.lock().input_receipt = refused(reason);
@@ -131,6 +136,11 @@ fn a_message_a_ready_agent_refuses_waits_on_and_is_tried_less_often() {
         harness.lock().input_receipt = None;
         ticks(&mut router, 3);
         assert_eq!(sent_prompts(&harness).len(), 3 + usize::from(!telegram));
+        // The worker knows by its name that each is a try of the same one.
+        let sent_as = harness.lock().sent_as.clone();
+        assert_eq!(sent_as.len(), sent_prompts(&harness).len());
+        let names: HashSet<String> = sent_as.into_iter().collect();
+        assert_eq!(names.len(), 1, "{names:?}");
         assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
     }
 }

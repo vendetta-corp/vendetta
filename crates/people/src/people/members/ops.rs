@@ -162,7 +162,8 @@ pub(super) fn add(
         "\n{name} is ready: {}\n\
          Their agents run in their sandbox projects only.\n\
          Their phone needs tailnet access to this host (invite them or share the machine).",
-        system::web_url(&public_url)
+        vendetta_protocol::WebClient::new(&public_url, admin.web_address.as_deref())
+            .map_or_else(|| public_url.clone(), |web| web.home())
     );
     if tailnet.is_none() {
         println!(

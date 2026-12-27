@@ -2,6 +2,7 @@
 
 ```sh
 scripts/deploy/deploy.py --dry-run     # what would be installed where; changes nothing
+scripts/deploy/deploy.py --look        # what runs, an open deploy, and the services' faults; also printed after each deploy
 scripts/deploy/deploy.py               # the newest commit of main that GitHub built and found good
 scripts/deploy/deploy.py COMMIT --host desk
 ```
@@ -46,7 +47,8 @@ ssh = "me@coordinator.example"
 - **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the
   [web client](apps.md#at-an-address-of-its-own) there, copy `vendetta-web` in once, then `vendetta web setup`.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
-  the commit when it is clean and on no branch; else it says so.
+  the commit when it is clean and on no branch; else it says so. Without a checkout, add the plugin to `plugins`
+  in `~/.config/vendetta/install.toml`, and the next deploy installs it.
 
 TestFlight builds and rounds built on your own machine:
 

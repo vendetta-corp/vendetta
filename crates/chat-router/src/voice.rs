@@ -377,6 +377,9 @@ impl Router {
         }
         // Checked again as before, once the recordings are heard.
         let fresh = self.target(key, root);
+        if fresh.as_ref().is_err_and(|error| self.unlisted(error)) {
+            return self.hold_unlisted(&update);
+        }
         // Restarted meanwhile, its conversation goes on in the new process; or
         // the same one is listed from another worker's side now.
         if let Ok(fresh) = &fresh
@@ -615,7 +618,10 @@ impl Router {
         let _ = self
             .effect()?
             .clear_keyboard(&retry.destination, &retry.message_id);
-        self.handle(&retry.update)
+        match self.handle(&retry.update) {
+            Err(error) if unlisted::untaken(&error) => self.hold_unlisted(&retry.update),
+            handled => handled,
+        }
     }
 
     /// A marked send's second pass, as its first came: from a held prompt
@@ -627,7 +633,11 @@ impl Router {
         });
         self.save()?;
         // Settled as the main loop settles a failed update, and reported to it.
-        let failure = match self.handle_input(update, initial) {
+        let mut handled = self.handle_input(update, initial);
+        if handled.as_ref().is_err_and(unlisted::untaken) {
+            handled = self.hold_unlisted(update);
+        }
+        let failure = match handled {
             Ok(()) => {
                 delivery_event(DeliveryEvent::Handled, update, None);
                 None

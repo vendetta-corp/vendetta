@@ -21,6 +21,27 @@ Elsewhere: [voice notes, Listen, voice mode, and calls](https://docs.vendetta.sh
 [keys and search](https://docs.vendetta.sh/using/search-keyboard/), and
 [muting, unread, alerts, and Live Activities](notifications.md).
 
+## Which computer the iPhone app is on
+
+Paired with a [coordinator](coordinator.md), the iPhone app shows under the list's title what it is
+connected to: the coordinator, or one of its computers. Tap it, or **Settings → Computer**, to choose
+another, the coordinator first. One without an address (`public_url` in its `[plugins.app]`) can't be
+chosen.
+
+Once you chose, the app stays there, across relaunches too. When that one can't be reached, a banner
+says so and offers the others, and the app keeps trying the chosen one. Before a choice it falls back to
+a worker [by itself](coordinator.md#when-the-coordinator-is-down).
+
+Chats, drafts and unsent files are kept for each computer, and show again when you go back to it.
+Messages it has not confirmed, uploads and shares wait for it too: when you go back they go on, never
+twice. One held for a day, left when the app closed, or sent before you paired the iPhone again shows
+as not confirmed, with **Send again**.
+Notifications and Live Activities come from the coordinator wherever the app is connected: the app
+connects to it for a moment whenever iOS gives it a new token for them. While the coordinator can't be
+reached they may stop; opening the app tries again, and **Settings** says whether the iPhone is
+registered. Tapping a notification opens its chat where you are, if that computer lists it too; else the
+app switches to the computer that sent it, and says so. Before a choice, a tap never switches.
+
 ## Chats
 
 Each chat's row says:
@@ -141,7 +162,7 @@ A chat's menu holds, among others:
 Agents link other chats, or one reply in one, as `vendetta://conversation/…`. Tapping
 one opens that chat at the reply and highlights it, whether the agent that wrote it runs
 in a sandbox, on this worker or on another. A chat's address in the web client,
-`?conversation=HASH&reply=ANCHOR`, does the same.
+`?conversation=HASH&reply=ANCHOR`, does the same, as does its link [with a `web_address`](#links).
 
 ## Sending
 
@@ -276,7 +297,7 @@ agent rewrites stays pinned. Ready-made pages are [apps](marketplace.md).
 
 Agents link a page by the web link `vendetta page link FILE` prints. In a terminal it
 opens the page in the web client; in the apps, in the chat. With a coordinator that
-runs an app, the link opens there, whichever worker made the page. `vendetta page check FILE`
+runs an app, the link names it, whichever worker made the page. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
 
@@ -346,6 +367,27 @@ above. Then open it and pair each browser with your coordinator or a computer.
 - Once paired, the page reaches only the servers it is paired with, their computers, and one more while
   you pair with it.
 - After an update it restarts by itself, and the next load is the new version.
+
+### Links
+
+With `web_address` set, every web link opens there and says which server it is about: those agents and
+Vendetta write to pages, chats, and changes, those Telegram and Discord get, and those that pair a
+browser, other people's included. Without it, a link opens the server's own web client.
+
+```
+https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE
+```
+
+- What follows `#` stays in the browser, so no web server's log holds a pairing code. The page takes the
+  code out of the address as it opens.
+- A link about another server you are paired with opens in that tab alone; the next one opens on the
+  server you chose.
+- When the browser isn't paired with that server, the page says so and offers to pair. It pairs only when
+  you press **Pair**.
+- A server is known by the address it was paired at, and a coordinator's computer by the one it has now.
+  Paired under another name or port, it reads as not paired.
+- The iPhone app opens these page links, and pairs with these pairing links, from the version that came
+  with them on: update it before you set `web_address`.
 
 ### Home
 

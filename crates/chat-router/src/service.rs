@@ -17,7 +17,7 @@ use std::{
 use vendetta_protocol::services::{
     BOUND_TOPICS, BoundTopic, ENDED_CHATS, ENDPOINT, Endpoint, PAIR,
 };
-use vendetta_protocol::{Destination, Event, ServiceCall, Topic};
+use vendetta_protocol::{Destination, Event, ServiceCall, Topic, WebClient};
 use vendetta_protocol_rt::{Client, Heartbeat, Kept};
 
 /// The largest checkpoint read; the router keeps its own under this.
@@ -129,18 +129,25 @@ pub fn start(
 }
 
 /// The address devices use for this worker's app endpoint, where the worker
-/// moved it (`app_address`); `None` without a worker or an answer, and then
-/// the configured `public_url` is.
-pub fn address_in_use(control: &Path, plugin: &str) -> Option<String> {
+/// moved it (`app_address`), and the web app's; `None` without a worker or an
+/// answer, and then the configured `public_url` is.
+pub fn address_in_use(control: &Path, plugin: &str) -> Option<(String, Option<String>)> {
     let client = Client::connect(control, plugin).ok()?;
     let answer = client
         .call_timeout("app_address", json!({}), Duration::from_secs(3))
         .ok()?;
     client.close();
-    answer["url"]
+    let url = answer["url"]
         .as_str()
-        .filter(|url| url.starts_with("wss://"))
-        .map(str::to_owned)
+        .filter(|url| url.starts_with("wss://"))?;
+    let web_address = answer["web_address"].as_str();
+    Some((url.to_owned(), web_address.map(str::to_owned)))
+}
+
+/// Where links to this worker's app endpoint open, for a plugin that has no endpoint itself.
+pub fn web_client(control: &Path, plugin: &str) -> Option<WebClient> {
+    let (url, web_address) = address_in_use(control, plugin)?;
+    WebClient::new(&url, web_address.as_deref())
 }
 
 /// Reads one call and answers it, once.
@@ -453,6 +460,7 @@ mod tests {
             endpoint: Endpoint {
                 listen: "127.0.0.1:8790".into(),
                 public_url: "wss://host.example/v1".into(),
+                web_address: None,
             },
             pair: paired,
             chats: |method, args| Ok(json!({"method": method, "args": args})),

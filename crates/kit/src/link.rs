@@ -126,8 +126,12 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `vendetta://pair?url=wss://…&code=…`, as `vendetta app pair` prints it.
+/// `vendetta://pair?url=wss://…&code=…`, as `vendetta app pair` prints it, or
+/// the web app's `https://WEB/#/at/HOST/pair/CODE`.
 pub fn pairing_link(text: &str, loopback_plain: bool) -> Option<Pairing> {
+    if let Some((host, route)) = crate::page_links::at_server(text) {
+        return pairing(host, route.strip_prefix("pair/")?, loopback_plain);
+    }
     let query = text.trim().strip_prefix("vendetta://pair?")?;
     let query = query.split('#').next().unwrap_or_default();
     let field = |name: &str| {

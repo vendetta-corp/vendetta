@@ -5,8 +5,9 @@
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
 //! ran nothing; a `Running` left by a restart answers uncertain. IDs and
 //! results only: never a prompt's text. Kept a day, at most 1024. A call of
-//! another worker's (`fleet_call`) is remembered whatever its method; what a
-//! method not among those answers is kept in memory alone.
+//! another worker's (`fleet_call`) is remembered whatever its method, and its
+//! refusal too; what a method not among those answers, and why one was
+//! refused, is kept in memory alone.
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,6 +50,10 @@ enum Outcome {
     Done {
         result: Value,
     },
+    /// Another worker's whole call that failed so: never saved.
+    Failed {
+        error: String,
+    },
     /// Its outcome is uncertain, as this says.
     Uncertain {
         error: String,
@@ -57,15 +62,17 @@ enum Outcome {
 
 impl Request {
     /// As the file has it: the answer of a method not in
-    /// [`vendetta_protocol_rt::RETRIED`], [`TEAM_UPDATE`] aside, may hold what is never saved, so
-    /// after a restart that command is one whose outcome is unknown.
+    /// [`vendetta_protocol_rt::RETRIED`], [`TEAM_UPDATE`] aside, may hold what
+    /// is never saved, and so may any error, so after a restart that command is
+    /// one whose outcome is unknown.
     fn saved(&self) -> Self {
         let mut saved = self.clone();
-        if matches!(self.outcome, Outcome::Done { .. })
-            && !vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
-            && self.method != TEAM_UPDATE
-        {
-            saved.outcome = Outcome::Running;
+        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
+            || self.method == TEAM_UPDATE;
+        match self.outcome {
+            Outcome::Done { .. } if !retried => saved.outcome = Outcome::Running,
+            Outcome::Failed { .. } => saved.outcome = Outcome::Running,
+            _ => {}
         }
         saved
     }
@@ -95,6 +102,9 @@ pub(crate) struct Ticket {
     ledger: Arc<Ledger>,
     method: String,
     id: String,
+    /// Another worker's whole call: asked again only after a cut, so its first
+    /// answer is its answer, a refusal too.
+    whole: bool,
     finished: bool,
 }
 
@@ -130,6 +140,7 @@ pub(crate) fn begin(
         .as_object_mut()
         .filter(|_| vendetta_protocol_rt::RETRIED.contains(&method))
         .and_then(|object| object.remove("request_id"));
+    let of_whole = whole.is_some();
     let Some(id) = whole.map(Value::String).or(own) else {
         return Ok(None);
     };
@@ -142,10 +153,14 @@ pub(crate) fn begin(
     let Some(ledger) = INSTALLED.get() else {
         return Ok(None);
     };
-    ledger.begin(method, id).map(Some)
+    let mut begun = ledger.begin(method, id)?;
+    if let Begin::Run(ticket) = &mut begun {
+        ticket.whole = of_whole;
+    }
+    Ok(Some(begun))
 }
 
-use vendetta_protocol::now_ms_i64 as now_ms;
+use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms};
 
 /// An error that leaves the outcome unknown: a lost link's, or one that says so.
 fn uncertain(error: &anyhow::Error) -> bool {
@@ -230,7 +245,7 @@ impl Ledger {
             match found {
                 None => break,
                 Some(Outcome::Done { result }) => return Ok(Begin::Answer(Ok(result))),
-                Some(Outcome::Uncertain { error }) => {
+                Some(Outcome::Failed { error } | Outcome::Uncertain { error }) => {
                     return Ok(Begin::Answer(Err(anyhow!("{error}"))));
                 }
                 Some(Outcome::Running) => {
@@ -271,6 +286,7 @@ impl Ledger {
             ledger: self.clone(),
             method: method.to_owned(),
             id: id.to_owned(),
+            whole: false,
             finished: false,
         }))
     }
@@ -300,11 +316,12 @@ impl Ledger {
 impl Ticket {
     /// Records how the command ended: a result is kept, as is an uncertain
     /// error; a refusal (`rejected`) or any other error ran nothing, and is
-    /// forgotten so the same command may run again.
+    /// forgotten so the same command may run again. Of a whole call these are
+    /// kept too, but for a worker's that was only starting.
     pub(crate) fn finish(mut self, result: &Result<Value>) {
         self.finished = true;
         let outcome = match result {
-            Ok(value) if value["rejected"] == true => None,
+            Ok(value) if value["rejected"] == true && !self.whole => None,
             Ok(value) => Some(Outcome::Done {
                 result: value.clone(),
             }),
@@ -314,7 +331,11 @@ impl Ticket {
                     self.method
                 )),
             }),
-            Err(_) => None,
+            Err(error) => Some(format!("{error:#}"))
+                .filter(|said| self.whole && !said.starts_with(WORKER_STARTING))
+                .map(|said| Outcome::Failed {
+                    error: bounded(said),
+                }),
         };
         self.ledger.end(&self.method, &self.id, outcome);
     }
@@ -461,6 +482,25 @@ mod tests {
             "Agent exit could not be observed; outcome is uncertain, do not retry"
         )));
         assert!(answer(&ledger, "b").is_err());
+    }
+
+    #[test]
+    fn a_whole_calls_refusal_is_its_answer_and_is_never_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let whole = |id| {
+            let mut ticket = run(&ledger, id);
+            ticket.whole = true;
+            ticket
+        };
+        whole("a").finish(&Err(anyhow!("No file private.txt")));
+        let again = answer(&ledger, "a").unwrap_err().to_string();
+        assert_eq!(again, "No file private.txt");
+        let saved = std::fs::read_to_string(directory.path().join(FILE)).unwrap();
+        assert!(!saved.contains("private"), "{saved}");
+        // One that only started ran nothing, and runs when asked again.
+        whole("b").finish(&Err(anyhow!("{WORKER_STARTING}: not yet")));
+        run(&ledger, "b");
     }
 
     #[test]

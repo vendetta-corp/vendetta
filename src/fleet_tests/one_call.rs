@@ -114,7 +114,12 @@ fn a_request_id_is_its_workers_own() {
     let kept = |id: &str| json!({"key": key, "method": "mark", "params": {}, "request_id": id});
     let unknown = format!("{:#}", from_x.call("fleet_call", kept("two")).unwrap_err());
     assert!(unknown.contains("mark"), "{unknown}");
-    assert!(remembered(&b).iter().all(|one| one["method"] != "mark"));
+    // Refused there once, it is refused so again, and the file has no reason.
+    let again = format!("{:#}", from_x.call("fleet_call", kept("two")).unwrap_err());
+    assert_eq!(again, unknown);
+    let marks = remembered(&b);
+    let mut marks = marks.iter().filter(|one| one["method"] == "mark");
+    assert_eq!(marks.next().unwrap()["outcome"], "running");
 }
 
 /// Who speaks is said by the worker that asks, and B's agent reads it so.
@@ -209,6 +214,8 @@ fn a_worker_older_than_the_call_needs_the_update() {
         );
     }
     let listing = json!({"method": "list_agents", "params": {}});
+    let listed = asks.call("fleet_list", listing.clone()).unwrap();
+    assert_eq!(listed, json!({"workers": []}));
     let own = format!("{:#}", slept.call("fleet_list", listing).unwrap_err());
     assert!(own.contains("old needs the update"), "{own}");
     // Updated, it is one of the fleet again.

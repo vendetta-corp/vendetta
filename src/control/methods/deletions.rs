@@ -175,6 +175,8 @@ fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result
     let requests = listed
         .iter()
         .zip(exited.iter().copied())
+        // One that ran again since is no deleted one: its chat and changes stay.
+        .filter(|(request, _)| !request.ran_again)
         .map(|(request, process_exited)| vendetta_protocol::Deletion {
             process_exited,
             provider: request.entry.provider.clone(),

@@ -139,6 +139,8 @@ pub mod status;
 mod targets;
 #[path = "../topics.rs"]
 pub(crate) mod topics;
+#[path = "../unlisted.rs"]
+mod unlisted;
 #[path = "../unnamed.rs"]
 mod unnamed;
 #[path = "../usage.rs"]
@@ -340,6 +342,7 @@ pub struct Router {
     /// Each `/stop` sent while its agent's state was not known, by
     /// conversation: carried out once it is (`waiting.rs`).
     held_stops: HashMap<String, waiting::HeldStop>,
+    untaken: std::collections::BTreeMap<i64, unlisted::Left>,
     /// How long that is waited for.
     pub(crate) stop_wait: std::time::Duration,
     /// How long held input waits for an agent nothing lists or proves gone.
@@ -461,8 +464,8 @@ pub struct Router {
     /// chat, the newest listing of each conversation reported shown.
     shown: Option<HashMap<String, i64>>,
     chats: chats::Chats,
-    /// The app endpoint's `public_url`, for web links to references.
-    web_url: Option<String>,
+    /// Where web links to the app endpoint open, for references and changes.
+    web: Option<vendetta_protocol::WebClient>,
 }
 
 impl Router {
@@ -597,6 +600,7 @@ impl Router {
             unread_wait: std::time::Duration::from_secs(15),
             passing_wait: std::time::Duration::from_secs(5),
             held_stops: HashMap::new(),
+            untaken: Default::default(),
             stop_wait: std::time::Duration::from_secs(30),
             lost_wait: waiting::LOST_WAIT,
             outlived: HashSet::new(),
@@ -655,14 +659,14 @@ impl Router {
             shared: shared::Shared::new(),
             shown: None,
             chats: chats::Chats::default(),
-            web_url: None,
+            web: None,
         })
     }
 
-    /// The app endpoint's `public_url`: references that open nowhere else
+    /// Where the app endpoint's web links open: references that open nowhere else
     /// link to the web client there.
-    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
-        self.web_url = public_url;
+    pub(crate) fn configure_web_links(&mut self, web: Option<vendetta_protocol::WebClient>) {
+        self.web = web;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat

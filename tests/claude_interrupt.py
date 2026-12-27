@@ -308,7 +308,18 @@ def main():
         tmux('send-keys', '-t', 'interrupt', 'C-u')
         tmux('send-keys', '-t', 'interrupt', '-l', DRAFT)
         wait(lambda: box() == DRAFT, lambda: f'The draft did not show: {box()!r}\n{screen()}')
+        def entered(text):
+            """The owner's message, sent until nobody types there any more, as the router does."""
+            def sent():
+                receipt = call('send_message', {'id': agent['id'], 'text': text})
+                return receipt.get('reason') != 'busy' and receipt
+            return wait(sent, lambda: f'The message box stayed busy:\n{screen()}', timeout=20, every=1)
+
+        # They typed just now: the message leaves the box alone.
         receipt = call('send_message', {'id': agent['id'], 'text': MANY_LINES})
+        assert receipt.get('rejected') is True and receipt.get('reason') == 'busy', f'{receipt}\n{screen()}'
+        assert box() == DRAFT, f'{box()!r}\n{screen()}'
+        receipt = entered(MANY_LINES)
         assert receipt.get('submitted') is True and receipt.get('delivery') == 'read', \
             f'After Escape the owner\'s message did not go: {receipt}\n{screen()}\n{kinds}'
         wait(lambda: LATER_REPLY in screen(), lambda: f'The owner\'s message did not run:\n{screen()}\n{kinds}', timeout=60)
@@ -389,7 +400,7 @@ def main():
             # The owner's command goes on from there, as their prompt does.
             compacting.clear()
             text = '/compact' if typed_there else LATER
-            receipt = call('send_message', {'id': agent['id'], 'text': text})
+            receipt = entered(text)
             assert receipt.get('submitted') is True, f'{receipt}\n{screen()}'
             wait(lambda: kinds.count('compact') > compacts or kinds.count('later') > later,
                  lambda: f'The owner\'s {text} did not run:\n{screen()}\n{kinds}', timeout=60)

@@ -230,13 +230,7 @@ fn app(words: &[&str]) -> Result<()> {
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
 /// order they enrolled. One that hangs comes last.
 fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
-    let linked = |id: &str| {
-        coordinator
-            .router
-            .link(id)
-            .ok()
-            .filter(|link| !link.closed())
-    };
+    let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut records = coordinator.registry.records();
     records.sort_by_key(|record| record.enrolled_ms);
@@ -348,8 +342,12 @@ fn answered(
             })
             .map_err(Into::into),
         ),
-        // The coordinator's app keeps its own `public_url`, not a worker's address.
-        "app_address" => Some(Ok(json!({}))),
+        // The coordinator's app keeps its own `public_url`, not a worker's address. With a
+        // web app its links open there, those of the chat services it runs too.
+        "app_address" => Some(Ok(match &coordinator.web_address {
+            Some(web) => json!({ "url": coordinator.app_url, "web_address": web }),
+            None => json!({}),
+        })),
         _ => None,
     }
 }

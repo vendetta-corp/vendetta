@@ -29,7 +29,7 @@ struct UITestScenario {
     }
 
     @MainActor
-    func makeModel() -> AppModel {
+    func makeComputers() -> Computers {
         // `-UITestKeepData NAME` keeps the chats and kept files across launches.
         let name = Self.argument("-UITestKeepData").map { "uitest-\($0)" } ?? "uitest-\(UUID().uuidString)"
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -40,11 +40,10 @@ struct UITestScenario {
         if Self.argument("-UITestKeepData") == nil {
             UserDefaults.standard.removeObject(forKey: BarLayout.storageKey)
             UserDefaults.standard.removeObject(forKey: NavPage.storageKey)
+            Computers.keys.forEach(UserDefaults.standard.removeObject)
         }
-        let model = AppModel(
-            factory: MockServer(), keychain: MemoryCredentialStore(credentials),
-            persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
-            blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
+        let computers = Computers(factory: MockServer(), keychain: MemoryCredentialStore(credentials)) { .at(base, $0) }
+        let model = computers.model
         // Each launch starts with no page marks drafted, as kept drafts outlive the mock's data.
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("ui-marks:") {
             UserDefaults.standard.removeObject(forKey: key)
@@ -80,7 +79,7 @@ struct UITestScenario {
             }
         }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
-        return model
+        return computers
     }
 }
 
@@ -106,6 +105,8 @@ enum MockFleet {
     /// The owner's icons, by worker id.
     nonisolated(unsafe) static var icons: [String: String] = [:]
     nonisolated(unsafe) static var down = false
+    /// desk takes this device's token no more.
+    nonisolated(unsafe) static var refuses = false
     /// The coordinator's sockets, to close when it goes down. Sockets connect off the main
     /// thread while tests take the coordinator down on it: the list is only touched under `lock`
     /// (a concurrent change crashed the test host, #245).
@@ -117,6 +118,12 @@ enum MockFleet {
 
     private struct Weak { weak var socket: MockSocket? }
 
+    /// The app's own times again, after a test that moves to a worker sooner: tests share one process.
+    static func resetTimers() {
+        unsetenv("VENDETTA_TEST_FALLBACK_MS")
+        unsetenv("VENDETTA_TEST_RETRY_MS")
+    }
+
     static func isWorker(_ url: URL) -> Bool { url.host?.hasPrefix("desk.") == true }
 
     /// A socket to `url`, or nil while the coordinator is down.
@@ -127,7 +134,8 @@ enum MockFleet {
         }
         return lock.withLock {
             if down { return false }
-            coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
+            // Not an earlier test's: dropped with these, it would come back during the next one.
+            if on { coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)] }
             return true
         }
     }

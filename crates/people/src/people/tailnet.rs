@@ -350,6 +350,7 @@ pub fn app_address() -> ui::Address {
     ui::Address {
         url: Some(in_use(moved.as_ref(), &endpoint.public_url)),
         port: endpoint.port(),
+        web_address: endpoint.web_address,
     }
 }
 
