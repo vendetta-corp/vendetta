@@ -2,7 +2,7 @@
 //! harnesses. Until then an agent it does not list is not known yet, to nobody gone: its
 //! project's file leaves it, and what is asked of it waits and goes through.
 
-use super::reopen_elsewhere::{agent, cli, live, writer};
+use super::reopen_elsewhere::{agent, cli, live};
 use super::*;
 use vendetta_protocol::{worker_identity, worker_key};
 
@@ -74,7 +74,7 @@ impl Pair {
     }
 
     /// The agent of B's `conversation` as A lists it.
-    fn from_a(&self, conversation: &str) -> Option<Value> {
+    fn listed_on_a(&self, conversation: &str) -> Option<Value> {
         let key = worker_key(&self.b_id, conversation).unwrap();
         let listed = self.a.call("list_agents", json!({}));
         let mut agents = listed["agents"].as_array()?.iter();
@@ -137,11 +137,18 @@ fn a_declared_agent_is_left_while_its_computer_starts() {
     // Long enough for the starts it would fail with.
     pair.meanwhile(3000, || {
         let now = state();
-        assert!(now["state"] != "failed", "{now}, with {}", alerts());
+        assert_ne!(now["state"], "failed", "{now}, with {}", alerts());
         assert_eq!(alerts(), alerted);
     });
     pair.whole(&own);
-    writer(&pair.a, folder, "running");
+    // Listed again, it runs on, and nothing says any more that it was waited for.
+    let mut told = Value::Null;
+    pair.meanwhile(5000, || {
+        told = state();
+        assert_ne!(told["state"], "failed", "{told}, with {}", alerts());
+    });
+    assert_eq!(told["state"], "running", "{told}");
+    assert!(told["reason"].is_null(), "{told}");
     let after = live(&pair.b, &own).unwrap();
     assert_eq!(after["process_key"], before["process_key"]);
     assert_eq!(alerts(), alerted);
@@ -214,7 +221,7 @@ fn what_a_computer_runs_is_not_known_while_it_starts() {
     timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
     let pair = Pair::start(None);
     let (_works, own) = agent(&pair.b, "works");
-    wait(|| "A lists it".into(), || pair.from_a(&own));
+    wait(|| "A lists it".into(), || pair.listed_on_a(&own));
     let runs = |pair: &Pair| {
         let others = pair.a.0.run(crate::worker::fleet::others_running);
         let its = others.of(&pair.b_id)?;
@@ -243,7 +250,7 @@ fn a_conversation_that_runs_unlisted_is_not_gone() {
     pair.b.started();
     wait(
         || "A hears that B does not list it".into(),
-        || pair.from_a(&own).is_none().then_some(()),
+        || pair.listed_on_a(&own).is_none().then_some(()),
     );
     for (worker, key) in [(&pair.b, &own), (&pair.a, &key)] {
         let history = worker.call("list_history", json!({"conversation_key": key}));
