@@ -273,6 +273,7 @@ pub(super) enum Ask {
 
 impl Ask {
     pub(super) fn read(method: &str, args: &Value) -> Result<Self> {
+        ensure!(args.is_object(), "{method} takes an object");
         Ok(match method {
             "chat_people" => Self::People(Deserialize::deserialize(args)?),
             "person_notes" => Self::List(Deserialize::deserialize(args)?),
@@ -376,6 +377,14 @@ mod tests {
     }
 
     const KEY: &str = "sandbox:proj:claude:conversation:abc";
+
+    #[test]
+    fn a_call_about_notes_takes_an_object() {
+        for method in ["chat_people", "person_notes"] {
+            assert!(Ask::read(method, &serde_json::json!({"conversation_key": KEY})).is_ok());
+            assert!(Ask::read(method, &serde_json::json!([KEY])).is_err());
+        }
+    }
 
     #[test]
     fn a_note_is_kept_privately_and_listed_in_order() {
