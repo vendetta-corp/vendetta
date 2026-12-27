@@ -514,7 +514,7 @@ fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
     // Its bindings are another worker's while that one runs its file, and
     // nobody's once no worker has a checkout.
     let bound = |saved: &Saved, master: Option<&str>| bound_elsewhere(saved, master).len();
-    let binding = serde_json::json!([{"folder": "", "id": "writer"}]);
+    let binding = serde_json::json!([{"folder": "", "id": "writer", "provider": "claude", "cwd": "", "spec": {}}]);
     renamed.bindings.insert(here.id.clone(), binding);
     assert_eq!(bound(&renamed, None), 0);
     renamed.made.clear();
