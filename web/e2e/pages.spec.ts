@@ -327,14 +327,14 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   expect(await settled()).toBeCloseTo(before, 0);
 });
 
-test("a page link opens its page full size once connected, bound to its chat", async ({ page }) => {
+test("a link in another chat opens its page full size, bound to the page's own chat", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await page.goto("/?page=2026-10-31-training-log#/topic/t4");
+  const address = new URL("/?page=2026-10-31-training-log", page.url()).href;
+  expect((await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent(`Log it: [Today's log](${address})`)}`)).ok).toBe(true);
+  await page.getByRole("main").getByRole("link", { name: "Today's log", exact: true }).click();
   const viewer = page.getByRole("dialog", { name: "Training log" });
   const frame = viewer.frameLocator("iframe");
   await expect(frame.getByRole("button", { name: "Log set" })).toBeVisible();
-  // The address loses the link, so a reload doesn't open it again.
-  await expect(page).toHaveURL(/\/#\/topic\/t4$/);
   await frame.getByRole("button", { name: "Log set" }).click();
   await expect(frame.getByRole("status")).toHaveText("Saved");
   await frame.getByRole("button", { name: "Send to coach" }).click();
@@ -348,20 +348,23 @@ test("a page link opens its page full size once connected, bound to its chat", a
 
 test("a page link waits through pairing, and a page without a chat keeps its state but cannot send", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
-  await page.goto("/?page=2026-10-31-stretches");
+  // As the page at a server's own address sends it on.
+  await page.goto("/");
+  await page.goto(`/#/at/${new URL(page.url()).host}/view/2026-10-31-stretches`);
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
   await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).last().click();
-  const viewer = page.getByRole("dialog", { name: "Stretches" });
-  const frame = viewer.frameLocator("iframe");
+  const viewer = page.getByRole("main", { name: "Stretches" });
+  const frame = viewer.frameLocator(".page-view__frame iframe");
   await frame.getByLabel("Hips, 60 seconds a side").check();
   await expect(frame.getByRole("status")).toHaveText("Saved");
   await frame.getByRole("button", { name: "Done" }).click();
   await expect(frame.getByRole("status")).toHaveText("Not sent: This page was opened from a link without its chat, so it cannot send to an agent");
   await expect(viewer.getByRole("button", { name: "Pin to chat" })).toHaveCount(0);
-  await viewer.getByRole("button", { name: "Close" }).click();
-  await page.goto("/?page=2026-10-31-stretches");
-  await expect(page.getByRole("dialog", { name: "Stretches" }).frameLocator("iframe").getByLabel("Hips, 60 seconds a side")).toBeChecked();
+  await page.goto("/#/tasks");
+  await expect(viewer).toHaveCount(0);
+  await page.goto("/#/view/2026-10-31-stretches");
+  await expect(frame.getByLabel("Hips, 60 seconds a side")).toBeChecked();
 });
 
 test("a link in a message opens the page the reply carries, or the one Vendetta's address names", async ({ page }) => {

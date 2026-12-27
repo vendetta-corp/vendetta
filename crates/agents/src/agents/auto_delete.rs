@@ -743,6 +743,12 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     continue;
                 };
                 if let Err(error) = tick(control, &heartbeat, full) {
+                    // It knows its agents soon, and nothing was judged yet.
+                    if full && format!("{error:#}").starts_with(vendetta_protocol::WORKER_STARTING)
+                    {
+                        next = Instant::now() + Duration::from_secs(1);
+                        continue;
+                    }
                     eprintln!("Auto-delete: pass stopped: {error:#}");
                 }
             }

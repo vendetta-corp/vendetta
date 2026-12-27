@@ -9,7 +9,7 @@ scripts/deploy/deploy.py COMMIT --download   # only downloads and checks its bui
 ```
 
 Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose
-`after-merge` run on main is green, downloads the programs it built (kept 5 days), and checks them.
+`after-merge` run on main is green, downloads the programs it built (kept 30 days), and checks them.
 Every machine gets them beside its install, which nothing touches until all of them are ready. Then the
 computers install at the same time, their sandboxes move to the new image, and the coordinator comes last. Running agents
 are not waited for, except people's: they go on through the worker's restart.

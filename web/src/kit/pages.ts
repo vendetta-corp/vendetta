@@ -25,22 +25,9 @@ export function pinOf(pins: Pin[] | undefined, blob: { id: string; fileName?: st
   return at === undefined ? undefined : pins[at];
 }
 
-/** The page a `?page=<name>` address names, as agents link pages for the desktop. */
-export function linkedPageName(search: string): string | undefined {
-  const name = new URLSearchParams(search).get("page")?.trim();
-  return name || undefined;
-}
-
-/** The address without its `?page=` parameter, once the page it named is open. */
-export function withoutPageLink(href: string): string {
-  const url = new URL(href);
-  url.searchParams.delete("page");
-  return url.pathname + url.search + url.hash;
-}
-
 /**
  * The page a link in a message names, by the kit: a `file://` link's `.html`
- * file, or the web client's root with `?page=`.
+ * file, or a server's own address with `?page=`.
  */
 export function pageLinkTarget(href: string): { name: string; web: boolean; origin?: string } | undefined {
   const name = kit.pageLinkName(href);

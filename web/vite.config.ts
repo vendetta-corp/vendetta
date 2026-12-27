@@ -92,6 +92,8 @@ export default defineConfig({
     proxy: {
       "/v1": { target: backend, ws: true },
       "/media": { target: backend.replace(/^ws/, "http") },
+      // The mock's ElevenLabs (mock/voice.ts): the page reaches its own server's host alone.
+      "/elevenlabs": { target: backend, ws: true },
     },
   },
   // Icons inline. Fonts are files the browser fetches only for the scripts and weights a page

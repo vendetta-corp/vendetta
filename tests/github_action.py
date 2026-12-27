@@ -2,7 +2,7 @@
 """The action that makes a GitHub Actions job a run (integrations/github-action), its script run
 here with a stand-in `vendetta`, installer and `claude`, and a tmux server of its own: what Vendetta
 sent is masked before anything else and never printed; the release asked for is installed, else GitHub's
-build of the commit asked for, with a stand-in `gh`, or why not is said; the worker is
+build of the commit asked for, else its newest of main, with a stand-in `gh`, or why not is said; the worker is
 stopped until it joined; the code goes on stdin; the first agent's exit code decides the job, and
 the fleet's agents hold no runner; it leaves once. No agent gets the job's own files or OIDC token.
 
@@ -36,11 +36,14 @@ case "$*" in
         echo "Joined $3 as worker w1" ;;
     "coordinator leave") echo "tools is not installed: it does not run"; echo "Left the coordinator; this worker works alone." ;;
     "notify start") env >"$STAND/worker-env" ;;
+    "coordinator status --json") cat "$STAND/link" ;;
     "agent list") cat "$STAND/agents.json" ;;
 esac
 '''
 COMMIT = "1e041af52" + "7" * 31
-# GitHub's answers about COMMIT: its green run on main, and that run's build, whose archive is `kit`.
+NEWEST = "2f11a2ea4" + "8" * 31
+# GitHub's answers about COMMIT and NEWEST, main's newest: each one's green run on main, and that run's build,
+# whose archive is `kit`. With a file `commit-gone` COMMIT has no build, or is unknown as the file says.
 GH = r'''#!/bin/sh
 echo "gh $GH_REPO $GH_TOKEN $*" >>"$STAND/gh-log"
 [ ! -e "$STAND/gh-fails" ] || { cat "$STAND/gh-fails" >&2; exit 1; }
@@ -48,10 +51,12 @@ for last; do :; done
 case "$*" in
     "run download"*) cp "$STAND/build/"* "$last" ;;
     *head_sha=*) echo '{"workflow_runs": [{"id": 7, "path": ".github/workflows/after-merge.yml", "conclusion": "success"}]}' ;;
+    *workflows/after-merge.yml/runs*) echo '{"workflow_runs": [{"id": 8, "head_sha": "NEWEST"}]}' ;;
+    *artifacts*COMMIT) if [ -e "$STAND/commit-gone" ]; then echo '{"artifacts": []}'; else cat "$STAND/artifacts"; fi ;;
     *artifacts*) cat "$STAND/artifacts" ;;
-    *commits*) echo "{\"sha\": \"${last##*/}\"}" ;;
+    *commits/COMMIT) [ ! -s "$STAND/commit-gone" ] || { cat "$STAND/commit-gone" >&2; exit 1; }; echo '{"sha": "COMMIT"}' ;;
 esac
-'''
+'''.replace("COMMIT", COMMIT).replace("NEWEST", NEWEST)
 GET = r'''echo "get $VENDETTA_VERSION${VENDETTA_RELEASE_URL:+ from $VENDETTA_RELEASE_URL} $*" >>"$STAND/log"
 command -v claude >/dev/null || exit 1
 [ ! -e "$STAND/get-fails" ] || { echo "no such release"; exit 1; }
@@ -83,6 +88,7 @@ class Job:
         # No service manager: the worker is `vendetta notify`'s.
         self.program("bin/systemctl", "#!/bin/sh\nexit 1\n")
         self.agents([])
+        (self.root / "link").write_text('{"state": "linked"}')
         self.spec = {"name": "github-login", "repository": "https://github.com/acme/shop.git",
                      "version": "v1.2.3", "config": "[plugins.terminal-tmux]\n",
                      "enroll": {"url": URL, "code": CODE, "worker_name": "github-login", "tags": []},
@@ -188,15 +194,11 @@ def installs_the_release_asked_for(job):
     assert "no such release" in said and "Vendetta v1.2.3 could not be installed" in said, said
 
 
-def takes_its_own_release_when_none_is_asked_for(job):
-    job.asks(COMMIT)
-    job.step("install", ACTION_REF="v4.5.6")
-    assert job.log()[0].startswith("get v4.5.6 --"), job.log()
-
-
 def installs_githubs_build_of_the_commit_asked_for(job):
     job.asks(COMMIT)
-    assert job.step("install", GH_TOKEN="jobs-own") == "Vendetta main-1e041af52 is installed.\n"
+    assert job.step("install", GH_TOKEN="jobs-own") == (
+        "Taking GitHub's build main-1e041af52: the Vendetta that started this run runs it.\n"
+        "Vendetta main-1e041af52 is installed.\n")
     folder = job.home / ".cache/vendetta-deploy-downloads" / COMMIT
     assert job.log()[0] == f"get main-1e041af52 from file://{folder} --plugins tmux --yes", job.log()
     assert (folder / "vendetta-kit.tar.gz").read_text() == "kit"
@@ -204,33 +206,51 @@ def installs_githubs_build_of_the_commit_asked_for(job):
     assert all(line.startswith("gh vendetta-corp/vendetta jobs-own ") for line in asked), asked
 
 
-def says_what_to_do_without_a_build(job):
-    def says(*words, ref="", later=False):
-        said = job.step("install", success=False, ACTION_REF=ref)
+def installs_the_newest_build_without_that_one(job):
+    folder = job.home / ".cache/vendetta-deploy-downloads" / NEWEST
+    for commit, gone, why in (
+            (None, "", "the Vendetta that started this run names neither a release nor a commit"),
+            (COMMIT, "", "(GitHub keeps no build of 1e041af52: "),
+            (COMMIT, f"gh: No commit found for SHA: {COMMIT} (HTTP 422)", "(No commit found for SHA: 1e041af52"),
+            (COMMIT, "gh: Bad Gateway (HTTP 502)", "runs (Bad Gateway (HTTP 502))."),
+    ):
+        job.asks(commit)
+        (job.root / "commit-gone").write_text(gone)
+        first, last = job.step("install").splitlines()
+        assert first.startswith("Taking GitHub's build main-2f11a2ea4: ") and why in first, first
+        assert last == "Vendetta main-2f11a2ea4 is installed.", last
+        assert job.log()[-2] == f"get main-2f11a2ea4 from file://{folder} --plugins tmux --yes", job.log()
+
+
+def says_what_to_do_without_any_build(job):
+    def says(*words, later=False):
+        said = job.step("install", success=False)
         errors = [line for line in said.splitlines() if line.startswith("::error::")]
         assert len(errors) == 1 and len(errors[0]) <= 309, said  # what the worker shows of it
         assert all(word in errors[0] for word in words), said
-        assert ("after @" in errors[0]) == (bool(ref) and not later), "a workflow that uses its own checkout's has no @"
-        assert errors[0].endswith("): start it again in a while") == later, said
+        todo = "start it again in a while" if later else "install a release of Vendetta on the computer that started it"
+        assert errors[0].endswith(f"): {todo}"), said
         assert not job.log(), "nothing is installed"
 
-    for ref in ("", "main"):
-        job.asks(None)
-        says("names neither a release nor a commit GitHub built: install a release", ref=ref)
-        job.asks(COMMIT)
+    for commit in (None, COMMIT):
+        job.asks(commit)
         (job.root / "artifacts").write_text('{"artifacts": [{"expired": true}]}')
-        says("GitHub's build of 1e041af52", "GitHub keeps no build of 1e041af52", "update Vendetta there", ref=ref)
+        says("no commit of main has a green `after-merge` run and a build")
         (job.root / "artifacts").write_text('{"artifacts": [{"expired": false}]}')
         (job.root / "build/SHA256SUMS").write_text("0" * 64 + "  vendetta-kit.tar.gz\n")
-        says("vendetta-kit.tar.gz does not match SHA256SUMS", ref=ref, later=True)
+        says("vendetta-kit.tar.gz does not match SHA256SUMS", later=True)
         for down in ("gh: Bad Gateway (HTTP 502)", "gh: API rate limit exceeded for installation. (HTTP 403)",
                      "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"):
             (job.root / "gh-fails").write_text(down)
-            says(down.splitlines()[-1].removeprefix("gh: "), ref=ref, later=True)
+            says(down.splitlines()[-1].removeprefix("gh: "), later=True)
+        # The cause comes last, after a long address or anything else.
+        runs = "https://api.github.com/repos/vendetta-corp/vendetta/actions/workflows/after-merge.yml/runs?event=push&branch=main"
+        (job.root / "gh-fails").write_text(f'Get "{runs}&status=success&per_page=20": dial tcp 192.0.2.6:443: i/o timeout')
+        says("from GitHub (dial tcp 192.0.2.6:443: i/o timeout)", later=True)
+        (job.root / "gh-fails").write_text("x" * 200 + ": unexpected EOF")
+        says("from GitHub (", later=True)
         (job.root / "gh-fails").write_text("gh: one\ngh: Resource not accessible by integration (HTTP 403) " + "x" * 300)
-        says("not accessible by integration (HTTP 403)", ref=ref)
-        (job.root / "gh-fails").write_text(f"gh: No commit found for SHA: {COMMIT} (HTTP 422)")
-        says(f"runs (No commit found for SHA: {COMMIT} (HTTP 422)): update", ref=ref)
+        says("not accessible by integration (HTTP 403)")
         (job.root / "gh-fails").unlink()
 
 
@@ -375,13 +395,47 @@ def ends_when_it_cannot_join(job):
     assert "vendetta notify start" not in job.log()
 
 
-CHECKS = [hides_all_of_it, installs_the_release_asked_for, takes_its_own_release_when_none_is_asked_for,
-          installs_githubs_build_of_the_commit_asked_for, says_what_to_do_without_a_build,
+def ends_when_it_never_links(job):
+    job.step("install")
+    link = job.root / "link"
+    for state in ('{"state": "unreachable"}', None):  # none: the status command fails
+        link.unlink()
+        if state:
+            link.write_text(state)
+        said = job.step("agents", success=False, VENDETTA_TEST_RUN_LINK_S="1")
+        error = next(line for line in said.splitlines() if line.startswith("::error::"))
+        assert "did not link it within 1 seconds: it was away, or may be too old" in error and len(error) <= 309, said
+        assert "Start the agent again" in error and "waiting for an agent" not in said, said
+        job.close()
+        link.touch()
+
+
+def waits_until_it_links(job):
+    job.step("install")
+    link, asked = job.root / "link", lambda: job.log().count("vendetta coordinator status --json")
+    link.unlink()
+    process = job.start("agents", VENDETTA_TEST_RUN_FIRST_S="1")
+    try:
+        until("a status that failed is asked for again", lambda: asked() > 2)
+        link.write_text('{"state": "linking"}')
+        seen = asked()
+        until("a link being made is asked for again", lambda: asked() > seen + 2)
+        assert process.poll() is None and "vendetta agent list" not in job.log(), "it waits for its link first"
+        link.write_text('{"state": "linked"}')
+        output, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert "Joined: waiting for an agent." in output and "No agent started here" in output, output
+
+
+CHECKS = [hides_all_of_it, installs_the_release_asked_for, installs_githubs_build_of_the_commit_asked_for,
+          installs_the_newest_build_without_that_one, says_what_to_do_without_any_build,
           one_agent("0", 0, "The agent is done."), one_agent("3", 1, "exit code 3"),
           one_agent("TERM", 0, "The agent was stopped."), tells_how_an_agent_ended_that_no_look_saw,
           tells_how_an_agent_ended_whose_output_waits, has_tmux_look_for_an_end_it_missed,
           says_what_tmux_knows_of_an_end_it_cannot_tell,
-          ends_when_no_agent_comes, ends_when_it_cannot_join]
+          ends_when_no_agent_comes, ends_when_it_cannot_join, ends_when_it_never_links,
+          waits_until_it_links]
 
 
 def run(at):
