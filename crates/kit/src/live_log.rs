@@ -435,6 +435,9 @@ impl<'a> Composer<'a> {
                     }
                 } else if is_open(message) {
                     self.carded.extend(call);
+                    if let Some(row) = row {
+                        self.marks.push((row, Mark::Carded));
+                    }
                     self.last.push(at);
                 } else if !is_decided && !stand.more {
                     // As a piece whose row never comes.
@@ -939,3 +942,7 @@ fn fill(message: &mut Message, live: &Message) {
 #[cfg(test)]
 #[path = "live_log_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "live_log_walk_tests.rs"]
+mod walk_tests;
