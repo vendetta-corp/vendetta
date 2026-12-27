@@ -1726,8 +1726,8 @@ struct SocketFixture {
 }
 impl SocketFixture {
     fn new() -> Self {
-        // Short enough for a socket's path on macOS too.
-        let directory = vendetta_protocol_rt::dirs::of_test_process(&nonce().unwrap()[..8]);
+        let directory =
+            std::env::temp_dir().join(format!("vendetta-bridge-test-{}", nonce().unwrap()));
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&directory)
@@ -2656,8 +2656,7 @@ fn writable(records: &Path) {
 #[test]
 fn an_unwritable_or_missing_record_folder_does_not_exit_the_helper_and_recovers() {
     let dir = tempfile::tempdir().unwrap();
-    // macOS's temporary folder lies behind a symlink, which `private_dir` refuses.
-    let records = dir.path().canonicalize().unwrap().join("native");
+    let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
     host.hook = records.join("claude-native-999999999-1-2-2.json");
@@ -2706,8 +2705,7 @@ fn an_unwritable_or_missing_record_folder_does_not_exit_the_helper_and_recovers(
 #[test]
 fn a_failed_write_is_retried_within_beat_even_when_state_reverts() {
     let dir = tempfile::tempdir().unwrap();
-    // macOS's temporary folder lies behind a symlink, which `private_dir` refuses.
-    let records = dir.path().canonicalize().unwrap().join("native");
+    let records = dir.path().join("native");
     private_dir(&records).unwrap();
     let mut host = host();
     host.hook = records.join("claude-native-999999999-1-2-2.json");
