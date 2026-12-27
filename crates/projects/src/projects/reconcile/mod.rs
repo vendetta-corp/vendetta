@@ -395,7 +395,7 @@ impl Reconciler {
             new_roots = !self.roots.is_subset(&before);
         }
         // Before any file applies: bindings this worker now runs, taken up.
-        self.hand_over(heartbeat);
+        self.hand_over(heartbeat)?;
         let restarts: Vec<_> = std::mem::take(&mut *bindings::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);

@@ -90,15 +90,30 @@ struct Closed {
     process: String,
 }
 
-/// Notes that someone closes run `process` of `conversation`, or with
-/// `closed` false that it runs on after all. A record that can't be written
-/// never keeps an agent from being stopped.
-pub fn set_closed(conversation: &str, process: &str, closed: bool) {
-    let dir = vendetta_protocol_rt::state_directory();
+/// Notes that someone closes run `process` of `conversation`: whether this
+/// close wrote that, not one before it. A record that can't be written never
+/// keeps an agent from being stopped.
+pub fn set_closed(conversation: &str, process: &str) -> bool {
     let declared = |run: &Closed| super::bindings::is_declared(&run.conversation, &run.process);
-    if let Err(error) = note_closed(&dir, conversation, process, closed, declared) {
+    note(conversation, process, true, declared)
+}
+
+/// The run a close noted runs on after all.
+pub fn unset_closed(conversation: &str, process: &str) {
+    note(conversation, process, false, |_| false);
+}
+
+fn note(
+    conversation: &str,
+    process: &str,
+    closed: bool,
+    declared: impl Fn(&Closed) -> bool,
+) -> bool {
+    let dir = vendetta_protocol_rt::state_directory();
+    note_closed(&dir, conversation, process, closed, declared).unwrap_or_else(|error| {
         eprintln!("Closed agents: not recorded: {error:#}");
-    }
+        false
+    })
 }
 
 fn note_closed(
@@ -107,12 +122,15 @@ fn note_closed(
     process: &str,
     closed: bool,
     declared: impl Fn(&Closed) -> bool,
-) -> Result<()> {
+) -> Result<bool> {
     vendetta_protocol_rt::private_state_directory(dir)?;
     let lock = vendetta_protocol_rt::open_state_file(dir, CLOSED_LOCK, true)?;
     lock.lock()?;
     // One that can't be read is begun anew, or no later close would last.
     let mut runs: Vec<Closed> = super::bindings::load(dir, CLOSED).unwrap_or_default();
+    if closed == runs.iter().any(|run| run.process == process) {
+        return Ok(false);
+    }
     runs.retain(|run| run.process != process && run.conversation != conversation);
     if closed {
         if runs.len() >= MOST_CLOSED {
@@ -123,7 +141,8 @@ fn note_closed(
             process: process.to_owned(),
         });
     }
-    super::bindings::save(dir, CLOSED, &runs)
+    super::bindings::save(dir, CLOSED, &runs)?;
+    Ok(true)
 }
 
 /// Marks each of a history's `entries` whose last run someone closed.
@@ -295,14 +314,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let note = |conversation: &str, process: &str, closed: bool| {
             let declared = |run: &Closed| run.conversation == "declared";
-            note_closed(dir.path(), conversation, process, closed, declared).unwrap();
+            note_closed(dir.path(), conversation, process, closed, declared).unwrap()
         };
         let kept = || -> Vec<String> {
             let runs: Vec<Closed> = super::super::bindings::load(dir.path(), CLOSED).unwrap();
             runs.into_iter().map(|run| run.process).collect()
         };
-        note("declared", "first", true);
-        note("declared", "second", true);
+        assert!(note("declared", "first", true));
+        assert!(note("declared", "second", true));
+        // A second close of the same run wrote nothing it could take back.
+        assert!(!note("declared", "second", true));
         note("other", "runs on", true);
         note("other", "runs on", false);
         assert_eq!(kept(), ["second"]);

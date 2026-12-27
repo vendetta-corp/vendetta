@@ -3,7 +3,7 @@
 use super::agents::listed;
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
-use super::launch::{Failed, await_listed, brief_note, never_showed};
+use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
 use super::state::{bind, claim_of, claim_start, cwd_in, record_seen, stopped_in};
 use super::*;
 use vendetta_protocol::prompt_lines::Own;
@@ -233,6 +233,26 @@ fn a_binding_moves_between_workers_as_each_names_it() {
     let again = taken_binding(back, "/a/shop", a, "a").unwrap();
     assert_eq!(again.conversation_key, on_b.conversation_key);
     assert_eq!(again.place, on_b.place);
+}
+
+#[test]
+fn a_closed_run_counts_unless_a_later_one_of_the_same_boot_was_seen() {
+    let run =
+        |boot: &str, start: u64| vendetta_protocol::process_key(boot, "omp", 7, &start.to_string());
+    let closed = |known: Option<String>, last: &str| {
+        let mut declared = bound("/a/shop", None);
+        declared.process_key = known;
+        let entry = json!({"process_key": last, "closed": true});
+        closed_since(&declared, &entry).is_some()
+    };
+    let last = run("second", 5);
+    assert!(closed(Some(last.clone()), &last));
+    assert!(closed(Some(run("second", 3)), &last));
+    // The run known is of before the computer restarted.
+    assert!(closed(Some(run("first", 90)), &last));
+    assert!(!closed(Some(run("second", 9)), &last));
+    // The owner started it since.
+    assert!(!closed(None, &last));
 }
 
 #[test]

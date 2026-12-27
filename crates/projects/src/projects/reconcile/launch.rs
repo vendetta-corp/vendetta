@@ -516,11 +516,7 @@ impl Reconciler {
         // journals of the week. A worker that cannot be asked fails the call.
         let history = control
             .call("list_history", json!({"conversation_key": conversation}))
-            .map_err(|error| {
-                Failed::Away(anyhow::anyhow!(
-                    "{worker}'s history cannot be read now: {error:#}"
-                ))
-            })?;
+            .map_err(|error| unread(&worker, &error))?;
         let Some(entry) = history["entries"]
             .as_array()
             .into_iter()
@@ -591,7 +587,7 @@ impl Reconciler {
                 json!({"conversation_key": inner}),
                 SANDBOX_HISTORY_CALL,
             )
-            .map_err(Failed::Away)?;
+            .map_err(|error| unread(sandbox, &error))?;
         let listed = |history: &Value, key: &str| {
             history["entries"]
                 .as_array()
@@ -663,13 +659,23 @@ pub(super) enum Failed {
     Gone(anyhow::Error),
 }
 
+/// `place`'s history could not be read: the owner reads that it is waited for,
+/// the log why.
+fn unread(place: &str, error: &anyhow::Error) -> Failed {
+    eprintln!("Project files: {place}'s history cannot be read now: {error:#}");
+    Failed::Away(anyhow::anyhow!(
+        "waits for {place}, whose history can't be read now"
+    ))
+}
+
 /// The last run of `declared`'s conversation, where `entry` of the history it
-/// ran on says that one was closed. A start since then wins: a later run seen,
-/// or the owner's, which forgot the run it was bound to (`file::start`).
-fn closed_since<'a>(declared: &Declared, entry: &'a Value) -> Option<&'a str> {
+/// ran on says that one was closed. A start since then wins: a later run seen
+/// in the same boot, or the owner's, which forgot the run it was bound to
+/// (`file::start`).
+pub(super) fn closed_since<'a>(declared: &Declared, entry: &'a Value) -> Option<&'a str> {
     let known = declared.process_key.as_deref()?;
     let last = entry["process_key"].as_str()?;
-    (entry["closed"] == true && !bindings::later_run(known, last)).then_some(last)
+    (entry["closed"] == true && !bindings::later_in_boot(known, last)).then_some(last)
 }
 
 /// A sandbox's answer as a start's outcome: refused is certain; an ended

@@ -1,6 +1,7 @@
 //! A project file's agent placed on another worker is stopped, named and deleted
 //! alike from each computer: A runs the file, B its agent, and C neither. A stop
-//! lasts until someone starts the agent again, though A was off when it was made.
+//! lasts until someone starts the agent again, though A was off when it was made,
+//! or never comes back and B runs the file from then on.
 
 use super::reopen_elsewhere::{gone, live, writer};
 use super::*;
@@ -17,13 +18,15 @@ fn a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed() {
         ("PROJECT_FETCH", "500"),
         ("SANDBOX_GONE", "300"),
     ]);
+    // SAFETY: as in `timers`.
+    unsafe { std::env::set_var("VENDETTA_TEST_FAST_RESTARTS", "1") };
     let forge = Forge::new();
     let url = forge.repo("team/shop", &[("vendetta.toml", FILE)]);
     let coordinator = Coordinator::start("");
     let [a, b] = ["a", "b"].map(|name| Worker::with_tmux(name, Some(&forge), |_| String::new()));
     let c = Worker::start("c", "");
     let checkouts = [&a, &b].map(|worker| worker.0.dir.join("shop"));
-    a.join(&coordinator, "a");
+    let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     c.join(&coordinator, "c");
     for (worker, checkout) in [(&a, &checkouts[0]), (&b, &checkouts[1])] {
@@ -133,4 +136,14 @@ fn a_declared_agent_on_another_worker_stays_stopped_wherever_it_is_closed() {
         || "it runs again".into(),
         || live(&b, own).filter(|agent| process(agent) != process(&before)),
     );
+
+    // A never comes back: B takes the file over, and what was closed meanwhile.
+    writer(&a, folder, "running");
+    a.0.stop_now().unwrap();
+    let closed = b.0.as_agent(&callers[1], "close_agent", json!({"id": own}));
+    assert_eq!(closed.unwrap()["terminated"], true);
+    gone(&[(&b, own)]);
+    coordinator.call("coordinator_remove", json!({"id": a_id}));
+    writer(&b, checkouts[1].to_str().unwrap(), "paused");
+    assert_eq!(live(&b, own), None);
 }

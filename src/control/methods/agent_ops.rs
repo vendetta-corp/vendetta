@@ -401,9 +401,11 @@ impl Control {
             let ended = stopping::begin(&key, &provider, &stopped, &*terminals);
             let before = stopping::ended(&key);
             stopping::set_ended(&key, Some(EndedBy::Stopped));
-            stopping::set_closed(&keys.0, &key, true);
+            let noted = stopping::set_closed(&keys.0, &key);
             process.terminate().inspect_err(|_| {
-                stopping::set_closed(&keys.0, &key, false);
+                if noted {
+                    stopping::unset_closed(&keys.0, &key);
+                }
                 stopping::forget(&key);
                 stopping::set_ended(&key, before);
             })?;

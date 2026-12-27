@@ -398,6 +398,17 @@ pub fn later_run(key: &str, known: &str) -> bool {
     }
 }
 
+/// Whether process `key` started after `known` in the same boot: across boots
+/// which came first can't be told.
+pub fn later_in_boot(key: &str, known: &str) -> bool {
+    match (run_of(key), run_of(known)) {
+        (Some((boot, start)), Some((known_boot, known_start))) => {
+            boot == known_boot && start > known_start
+        }
+        _ => false,
+    }
+}
+
 /// The worker it ran on says someone stopped its last run, `process`: paused,
 /// as a stop here pauses one. Only while the start's claim holds.
 pub fn closed_there(folder: &str, id: &str, claimed: i64, process: &str) -> Result<()> {
