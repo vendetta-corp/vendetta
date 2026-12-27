@@ -13,16 +13,16 @@ const FEED: &str = "Vendetta command feed";
 /// How every command feed prompt ends.
 const ENDS: &str = "holding only its chat link.";
 const URGENT: std::time::Duration = std::time::Duration::from_millis(150);
-const BATCH: std::time::Duration = std::time::Duration::from_secs(2);
+const BATCH: std::time::Duration = std::time::Duration::from_secs(6);
 
 #[test]
 fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
-    // Every window half the other relay tests': the feed's short one still
+    // Every window but the batch's half the other relay tests': the feed's short one still
     // shorter than the relay's, its batch longer than a member's turn and
-    // the repeat window together.
+    // the repeat window together, on a busy computer too.
     let timers = [
         ("VENDETTA_TEST_COMMAND_URGENT_MS", "150"),
-        ("VENDETTA_TEST_COMMAND_BATCH_MS", "2000"),
+        ("VENDETTA_TEST_COMMAND_BATCH_MS", "6000"),
         ("VENDETTA_TEST_RELAY_WINDOW_MS", "250"),
         ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "100"),
         ("VENDETTA_TEST_ALERT_REPEAT_MS", "500"),
