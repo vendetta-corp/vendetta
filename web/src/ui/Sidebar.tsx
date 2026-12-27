@@ -184,7 +184,7 @@ function ChatsList({ by, query, scope, onNewAgent, onResume, onConfirm }: { by: 
       )}
       {/* A narrow window has no Home beside the list: what waits in no chat is answered here. */}
       {narrow && !searching && own.length > 0 && (
-        <section className="list__cards" aria-label="Needs you">
+        <section className="list__cards" aria-label="Your computers">
           <WaitingCards cards={own} />
         </section>
       )}

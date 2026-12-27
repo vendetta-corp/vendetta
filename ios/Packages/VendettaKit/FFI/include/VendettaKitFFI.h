@@ -492,6 +492,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_unread_upto(void*_Nonnull pt
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_upsert(void*_Nonnull ptr, RustBuffer messages, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WAITING_CARDS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WAITING_CARDS
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_waiting_cards(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WENT_ELSEWHERE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_WENT_ELSEWHERE
 int8_t uniffi_vendetta_kit_fn_method_chatengine_went_elsewhere(void*_Nonnull ptr, RustBuffer client_id, RustBuffer server, RustCallStatus *_Nonnull out_status
@@ -2395,7 +2400,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_secret_quoted(RustBuffer text, RustCallSt
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SECRET_TIME_LEFT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SECRET_TIME_LEFT
-RustBuffer uniffi_vendetta_kit_fn_func_secret_time_left(int64_t expires_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_secret_time_left(RustBuffer expires_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SHARING_ACCESSIBILITY
@@ -5236,6 +5241,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_unread_upto(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UPSERT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_UPSERT
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_upsert(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_WAITING_CARDS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_WAITING_CARDS
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_waiting_cards(void
     
 );
 #endif

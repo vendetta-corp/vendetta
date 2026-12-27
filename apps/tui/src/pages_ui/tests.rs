@@ -1681,9 +1681,21 @@ fn what_waits_in_the_workers_settings_is_listed_read_whole_and_confirmed() {
     press(&mut screen, KeyCode::Char('1'));
     let shown = draw(&screen, 140, 40);
     assert!(
-        shown.contains("Confirm what agents may do on mac and box?") && shown.contains("--one"),
+        shown.contains("Confirm what agents may do?")
+            && shown.contains("mac and box")
+            && shown.contains("--one"),
         "{shown}"
     );
+    // One that comes while it is read is not in the yes.
+    let others = json!([{"request": "00112233aabbccdd.r-own", "name": "box"},
+        {"request": "44112233aabbccdd.r-own", "name": "vm"}]);
+    sender
+        .send(Read {
+            secrets: Some(asked(vec![crate::secrets_ui::tests::raised(others)])),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
     press(&mut screen, KeyCode::Enter);
     assert_eq!(
         wait(&log, "secret_decide"),

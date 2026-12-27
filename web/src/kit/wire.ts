@@ -246,7 +246,8 @@ export interface SecretChange {
 }
 
 /**
- * What a confirmation applies: config's secrets, or what agents may do.
+ * What a confirmation applies: config's secrets, or what agents may do in
+ * the owner's place.
  */
 export interface SecretConfirm {
 	/** What the card names after "asks you to confirm", in the server's words. */
@@ -259,7 +260,7 @@ export interface SecretConfirm {
 	command?: boolean;
 }
 
-/** The agent that asks. */
+/** The agent that asks, or the computers that raised the card themselves. */
 export interface SecretRequester {
 	/** The agent's title. */
 	name: string;
@@ -271,6 +272,11 @@ export interface SecretRequester {
 	worker?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
+	/**
+	 * No agent asks: the computers whose own settings wait for the owner, one
+	 * card for all with the same change; empty for one that has no name.
+	 */
+	computers?: string[];
 }
 
 /** An item a read asks for, as its password manager describes it. */
@@ -358,8 +364,8 @@ export interface SecretCard {
 	 * Only while open: the settling edit drops it.
 	 */
 	command?: string;
-	/** When it expires undecided. */
-	expires_ms: number;
+	/** When it expires undecided; absent for one that waits until it is decided. */
+	expires_ms?: number;
 	/** The ways to allow, the first the default. */
 	choices: SecretChoice[];
 	/** Deny's button. */

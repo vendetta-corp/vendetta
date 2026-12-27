@@ -159,7 +159,7 @@ impl Screen {
         if self
             .confirming
             .as_ref()
-            .is_some_and(|(id, _)| !listed.contains(id.as_str()))
+            .is_some_and(|(request, _)| !listed.contains(request.id.as_str()))
         {
             self.confirming = None;
         }
@@ -230,7 +230,8 @@ impl Screen {
             return;
         }
         if choice == crate::secrets_ui::Choice::Read {
-            self.confirming = Some((id.to_owned(), crate::secrets_ui::reading(&request)));
+            let reading = crate::secrets_ui::reading(&request);
+            self.confirming = Some((request, reading));
             return;
         }
         if choice == crate::secrets_ui::Choice::Allow(Scope::Always) {

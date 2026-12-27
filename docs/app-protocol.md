@@ -1001,19 +1001,23 @@ topic state and a notice.
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
 `save`), for a value only the owner has (`vendetta secret ask`, or a browser tool's
 `type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
-[Secrets](protocol.md#secrets)) or what agents may do in the owner's place (`vendetta owner
-confirm`), its chat gets a card: a message with
-`secret` and buttons. One from an agent with no chat here goes to the root chat. It
+[Secrets](protocol.md#secrets)), its chat gets a card: a message with
+`secret` and buttons. One from an agent with no chat here goes to the root chat, as does
+[the card a computer raises itself](protocol.md#a-workers-own-card) for what agents may do in the owner's place and
+what they launch with. Clients show that one, while open, at the top of Needs you, in their list where they have no home page beside it, and count it there
+(`crates/kit/src/secret_card.rs` `waiting`). Computers that wait for the same share one card; as one comes or goes the card is
+edited, its buttons new. A card
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
 Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
-asks you to confirm config's secrets"), the agent's title and an ask's label quoted as
+asks you to confirm config's secrets", "mac and box ask you to confirm what agents may do"), the agent's title and an ask's label quoted as
 its own words, never the reason or command. `secret`:
 
-- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
-  when it expires undecided, 10 minutes after it was made.
-- `requester` `{name, provider?, project?, sandbox?, worker?, person?}`: the agent, `name` its
-  title, `worker` the name of another worker it runs on.
+- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms?`,
+  when it expires undecided, 10 minutes after it was made; absent for one that waits until it is decided.
+- `requester` `{name, provider?, project?, sandbox?, worker?, person?, computers?}`: the agent, `name` its
+  title, `worker` the name of another worker it runs on; or `computers`, the names of those that raised
+  the card themselves, empty for one without a name.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new

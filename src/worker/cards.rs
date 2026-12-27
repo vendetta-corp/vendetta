@@ -43,7 +43,16 @@ fn others() -> Vec<(String, String)> {
     let workers = super::coordinator::workers().workers.into_iter();
     workers
         .filter(|worker| me.as_ref() != Some(&worker.id))
-        .map(|worker| (worker.id, plain(&worker.name)))
+        .map(|worker| {
+            let name = plain(&worker.name);
+            // On a card every worker has a name.
+            let name = if name.trim().is_empty() {
+                worker.id.clone()
+            } else {
+                name
+            };
+            (worker.id, name)
+        })
         .collect()
 }
 
@@ -149,7 +158,9 @@ pub fn requests(
         });
     }
     for (id, name, result) in answered {
-        own.requests.extend(theirs(&id, &plain(&name), result));
+        let named = plain(&name);
+        let named = if named.trim().is_empty() { &id } else { &named };
+        own.requests.extend(theirs(&id, named, result));
     }
     if let Some(only) = only {
         own.requests.retain(|request| request.id == only);

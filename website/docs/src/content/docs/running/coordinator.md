@@ -555,13 +555,20 @@ by variable: a worker can give a shared variable another value, but not remove i
 already running takes a change at its next restart.
 
 Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
-the last ones you confirmed there. Have an agent on that worker run `vendetta owner confirm`: a
-card in its chat, in the Vendetta app on any device or the chooser on any of your workers, shows
-every argument and variable that changes, values included, and takes your confirm for that
-worker. In a terminal there, the same command asks you directly.
+the last ones you confirmed there. The worker asks by itself: a card under **Needs you** in the
+Vendetta app, and among the chooser's **secret requests** on any of your workers, shows every
+argument and variable that changes, values included. Workers with the very same change share one
+card, which names them, and one confirm serves them all; one that can't be reached then, or
+comes back with another value, asks again on its own. The card stays until you decide or the change is taken back, and a newer
+change replaces it. Denied, the same change doesn't ask again: `vendetta owner confirm` in a
+terminal on that worker still does.
+
+A worker whose record of what you confirmed is lost or damaged starts agents without shared
+launch settings until you confirm them again, and its card says so.
 
 Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
-`--api-key`, is refused, a `pass://` reference too: set it in that worker's own `config.toml`.
+`--api-key`, is refused, a `pass://` reference too, and so is a value that begins as a known
+provider's key does, such as `sk-ant-`: set it in that worker's own `config.toml`.
 
 | Whose agents | Take them |
 |---|---|

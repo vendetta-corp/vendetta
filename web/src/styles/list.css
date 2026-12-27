@@ -81,6 +81,13 @@
   align-content: start;
 }
 
+/* What waits in the computers' own settings, over the chats of a narrow window's list. */
+.list__cards {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-xs);
+}
+
 /* MARK: Sections: a small grey name with its count, folded or opened by a tap */
 
 .band__title {

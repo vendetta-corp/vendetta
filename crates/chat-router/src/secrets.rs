@@ -661,14 +661,8 @@ fn missed(request: &SecretRequest, missed: &[contract::Missed]) -> Vec<String> {
 
 /// The workers that raised `request` themselves, by name; none that has no name.
 fn computers(request: &SecretRequest) -> Vec<String> {
-    let Actor::Worker { name, also } = &request.requester else {
-        return Vec::new();
-    };
-    let also = also.iter().map(|other| &other.name);
-    name.iter()
-        .chain(also)
-        .map(|name| shown(name, MAX_NAME))
-        .collect()
+    let names = request.requester.computers();
+    names.iter().map(|name| shown(name, MAX_NAME)).collect()
 }
 
 const AWAY: &str =

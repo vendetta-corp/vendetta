@@ -247,9 +247,9 @@ fn one_yes_confirms_the_same_change_on_every_worker() {
     same["requester"] = json!({"kind": "worker"});
     let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
     let hears = heard.clone();
-    let _link = c.link(
+    let link = c.link(
         &coordinator,
-        asking(json!([same]), move |decision| {
+        asking(json!([same.clone()]), move |decision| {
             hears.lock().unwrap().push(decision);
             bail!("secrets_expired: no open request with that id")
         }),
@@ -289,6 +289,27 @@ fn one_yes_confirms_the_same_change_on_every_worker() {
     );
     a.owner("secret_decide", allow(&both[1]));
     assert_eq!(taken(d), ["--one"]);
+    // One that went, and is back with another value, asks anew, by a card that names it alone.
+    drop(link);
+    let mut other = same;
+    let confirm = &mut other["confirm"];
+    for change in confirm["changes"].as_array_mut().unwrap() {
+        change["detail"] = json!(change["detail"].as_str().unwrap().replace("--one", "--two"));
+    }
+    let rows: Vec<vendetta_protocol::secrets::ConfigChange> =
+        serde_json::from_value(confirm["changes"].clone()).unwrap();
+    let hash = vendetta_protocol::secrets::changes_hash(&rows);
+    confirm["hash"] = json!(hash);
+    other["id"] = json!(vendetta_protocol::secrets::raised_request_id(&hash));
+    let _link = c.link(&coordinator, asking(json!([other]), |_| Ok(json!({}))));
+    wait(
+        || format!("c asks anew: {:?}", cards(a)),
+        || {
+            let (cards, _) = cards(a);
+            let names: Vec<_> = cards.iter().map(raised_by).collect();
+            (names == [vec!["c"]] && cards[0].to_string().contains("--two")).then_some(())
+        },
+    );
 }
 
 /// Shown and decided on another worker, a card keeps the rules of the one whose

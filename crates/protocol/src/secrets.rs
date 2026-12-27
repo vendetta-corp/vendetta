@@ -1027,6 +1027,20 @@ pub enum Actor {
     },
 }
 
+impl Actor {
+    /// The workers whose own settings a card waits in, by name, each one of
+    /// them: none for one alone that has no name.
+    pub fn computers(&self) -> Vec<String> {
+        let Actor::Worker { name, also } = self else {
+            return Vec::new();
+        };
+        let named = name.clone().filter(|name| !name.trim().is_empty());
+        let own = named.or_else(|| (!also.is_empty()).then(|| "this computer".to_owned()));
+        let others = also.iter().map(|other| other.name.clone());
+        own.into_iter().chain(others).collect()
+    }
+}
+
 /// Another worker one card stands for, and that worker's own request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

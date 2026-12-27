@@ -56,6 +56,10 @@ pub enum Command {
         /// A project grant's minutes (480 by default, at most 7 days).
         #[arg(long)]
         minutes: Option<u32>,
+        /// Another computer's request the same card stands for, as `vendetta secret
+        /// requests` prints it; can be repeated.
+        #[arg(long, value_name = "ID")]
+        also: Vec<String>,
     },
     /// Grants in force.
     Grants {
@@ -293,36 +297,17 @@ pub fn command(command: Command) -> Result<()> {
             deny: _,
             scope,
             minutes,
+            also,
         } => {
             let listed: RequestsAnswer = serde_json::from_value(
                 client.call(wire::SECRET_REQUESTS, json!({"request": request}))?,
             )?;
-            let mut open = listed.requests.first().cloned();
-            // A worker's own card stands for every worker with the same change.
-            if open
-                .as_ref()
-                .is_some_and(|found| matches!(found.requester, Actor::Worker { .. }))
-            {
-                let all: RequestsAnswer =
-                    serde_json::from_value(client.call(wire::SECRET_REQUESTS, json!({}))?)?;
-                open = all
-                    .requests
-                    .into_iter()
-                    .find(|card| card.id == request || also(card).any(|other| other == request))
-                    .or(open);
-            }
-            let cards = open.as_ref();
-            let others: Vec<&str> = cards
-                .into_iter()
-                .flat_map(|card| std::iter::once(card.id.as_str()).chain(also(card)))
-                .filter(|id| *id != request)
-                .collect();
-            let access = open.as_ref().map(|found| found.access);
+            let open = listed.requests.first();
+            let access = open.map(|found| found.access);
             let mut params = json!({"request": request, "allow": allow, "scope": scope,
-                "minutes": minutes, "also": others});
+                "minutes": minutes, "also": also});
             if allow && access == Some(wire::Access::Ask) {
                 let label = open
-                    .as_ref()
                     .and_then(|found| found.ask.as_ref())
                     .map(|ask| ask.label.clone())
                     .unwrap_or_default();
@@ -742,8 +727,9 @@ fn request_text(request: &SecretRequest) -> String {
         for change in &confirm.changes {
             out.push_str(&format!("    {}: {}\n", change.title, change.detail));
         }
+        let others: String = also(request).map(|id| format!(" --also {id}")).collect();
         out.push_str(&format!(
-            "    vendetta secret decide {} --allow | --deny\n",
+            "    vendetta secret decide {}{others} --allow | --deny\n",
             request.id
         ));
         return out;
@@ -796,11 +782,10 @@ fn granted_word(granted: &GrantedBy) -> &'static str {
 fn actor_text(actor: &Actor) -> String {
     match actor {
         Actor::Owner => "owner".into(),
-        Actor::Worker { name, also } => {
-            let mut names: Vec<&str> = also.iter().map(|other| other.name.as_str()).collect();
-            names.insert(0, name.as_deref().unwrap_or("Vendetta"));
-            names.join(", ")
-        }
+        Actor::Worker { .. } => match actor.computers() {
+            names if names.is_empty() => "Vendetta".into(),
+            names => names.join(", "),
+        },
         Actor::Plugin { name, path } if path.is_empty() => format!("plugin {name}"),
         Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
         Actor::Agent(agent) => {

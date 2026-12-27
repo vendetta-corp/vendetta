@@ -434,7 +434,7 @@ public struct WireSecretConfirm: Codable, Equatable, Sendable {
 	}
 }
 
-/// The agent that asks.
+/// The agent that asks, or the computers that raised the card themselves.
 public struct WireSecretRequester: Codable, Equatable, Sendable {
 	/// The agent's title.
 	public let name: String
@@ -446,14 +446,18 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let worker: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
+	/// No agent asks: the computers whose own settings wait for the owner, one
+	/// card for all with the same change; empty for one that has no name.
+	public let computers: [String]?
 
-	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?) {
+	public init(name: String, provider: String?, project: String?, sandbox: String?, worker: String?, person: String?, computers: [String]?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.sandbox = sandbox
 		self.worker = worker
 		self.person = person
+		self.computers = computers
 	}
 }
 
@@ -592,8 +596,8 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// The command it will run, cut to 200 characters; the agent's words too.
 	/// Only while open: the settling edit drops it.
 	public let command: String?
-	/// When it expires undecided.
-	public let expires_ms: Int64
+	/// When it expires undecided; absent for one that waits until it is decided.
+	public let expires_ms: Int64?
 	/// The ways to allow, the first the default.
 	public let choices: [WireSecretChoice]
 	/// Deny's button.
@@ -601,7 +605,7 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// Absent while open.
 	public let decision: WireSecretDecision?
 
-	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
+	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64?, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
 		self.request = request
 		self.access = access
 		self.requester = requester

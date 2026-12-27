@@ -139,15 +139,17 @@ pub(crate) fn reading(request: &SecretRequest) -> crate::approvals::Reading {
     let title = confirm.map_or("", |confirm| confirm.title.as_str());
     let place = match &request.requester {
         Actor::Agent(agent) => agent.worker.clone(),
-        Actor::Worker { .. } => Some(computers(request)),
         _ => None,
     };
+    // Every worker the yes is for, as a row: the question is cut to its line.
+    let on = matches!(request.requester, Actor::Worker { .. })
+        .then(|| ("On".to_owned(), computers(request)));
     let place = place.map_or(String::new(), |worker| format!(" on {worker}"));
     let changes = confirm.iter().flat_map(|confirm| &confirm.changes);
     crate::approvals::Reading::lines(
         format!("Confirm {title}{place}?"),
-        changes
-            .map(|change| (change.title.clone(), change.detail.clone()))
+        on.into_iter()
+            .chain(changes.map(|change| (change.title.clone(), change.detail.clone())))
             .collect(),
     )
 }
@@ -186,15 +188,7 @@ pub(crate) fn card_key(request: &SecretRequest) -> Option<String> {
 
 /// The workers whose own settings wait on `request`'s card, as one name.
 pub(crate) fn computers(request: &SecretRequest) -> String {
-    let names: Vec<String> = match &request.requester {
-        Actor::Worker { name, also } => {
-            let others = also.iter().map(|other| Some(other.name.clone()));
-            let all = std::iter::once(name.clone()).chain(others);
-            all.flatten().filter(|name| !name.is_empty()).collect()
-        }
-        _ => Vec::new(),
-    };
-    vendetta_kit::secret_card::computers(&names)
+    vendetta_kit::secret_card::computers(&request.requester.computers())
 }
 
 /// The other workers' requests `request`'s card stands for.
