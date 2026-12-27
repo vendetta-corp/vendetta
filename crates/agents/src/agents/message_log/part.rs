@@ -244,7 +244,8 @@ pub(super) fn another(origin: &Origin) -> bool {
 
 /// Who sent the prompt `entry`, where its words do not say it: as the worker remembers, else as
 /// its row had it. A sending names one message: with the same words said since, by one in the log
-/// or in `before`, that was it, and this may be the owner's.
+/// or in `before`, that was it, and this may be the owner's. So was the row that the log itself made
+/// of what the same one sent, whenever it was noted.
 fn find_sender(
     log: &Log,
     chat: &str,
@@ -256,24 +257,30 @@ fn find_sender(
     let mut data = told(content.data.take());
     if content.sender.is_none() && data.get("command") != Some(&true.into()) {
         let (text, at_ms) = (content.text.trim(), content.at_ms);
-        let mut origin = None;
-        for (sender, sent_ms) in senders(text, at_ms) {
+        let sent = senders(text, at_ms);
+        let same = match sent.is_empty() {
+            true => Vec::new(),
+            false => log.messages(chat, text, at_ms)?,
+        };
+        let same: Vec<&Row> = (same.iter())
+            .filter(|row| row.source.as_ref() != Some(&entry.source))
+            .collect();
+        let here = before.iter().filter(|before| {
+            before.kind == Kind::Message
+                && before.source != entry.source
+                && before.content.text.trim() == text
+        });
+        let here: Vec<i64> = here.map(|before| before.content.at_ms).collect();
+        let is_free = |(sender, sent_ms): &(Origin, i64)| {
             let since = sent_ms - NOTED_MS..=at_ms;
-            let is_it = |source: Option<&Source>, words: &str, said_ms: i64| {
-                source != Some(&entry.source) && since.contains(&said_ms) && words.trim() == text
+            let made = |row: &Row| {
+                row.request.is_some()
+                    && told(row.data.clone()).get("origin") == Some(&json!(sender))
             };
-            let here = before.iter().any(|entry| {
-                let said = &entry.content;
-                entry.kind == Kind::Message && is_it(Some(&entry.source), &said.text, said.at_ms)
-            });
-            let spent = here
-                || (log.messages(chat, since.clone())?.iter())
-                    .any(|row| is_it(row.source.as_ref(), &row.text, row.at_ms));
-            if !spent {
-                origin = Some(sender);
-                break;
-            }
-        }
+            !here.iter().any(|said_ms| since.contains(said_ms))
+                && !(same.iter()).any(|row| since.contains(&row.at_ms) || made(row))
+        };
+        let origin = sent.into_iter().find(is_free).map(|(sender, _)| sender);
         let origin = match origin {
             Some(origin) => json!(origin),
             None => {

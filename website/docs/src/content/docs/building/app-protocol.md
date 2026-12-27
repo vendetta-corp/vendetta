@@ -1528,19 +1528,19 @@ A row has `key`, its name, which never changes; `n`, its place, absent while a m
 `message` is what to draw, a [message](#synchronization) with the ID `CHAT.KEY`; a tool call,
 question, approval or notice has a `name`, and `failed` once it ended. A question's or plan's row has
 a `message` too, with what it asks, where the harness records it. The files, voice and recordings of a
-message come with it while the app's server keeps them.
+message come with it while the app's server keeps them; one kept later, as a converted video, brings
+the row again in `changes`, with the same `rev`.
 
 `log {worker?}` tells a connection that asked for the log that `worker`'s, or any, has something new:
 once, until it asks again.
 
 #### A live chat from the log
 
-The server fills `sources`, `said`, `call`, and a row's `source` and `line`; `log`, which all else
-hangs on, it doesn't set yet. A chat whose topic has `log` `{worker, chat}` is drawn from that
+A chat whose topic has `log` `{worker, chat}` is drawn from that
 chat's rows, then what comes live and is no row yet. Without it, also when a later `topic` event
 leaves it out, the chat is drawn from `messages` as above. It is set only once the log, or its copy
-where the app asks, can answer for that chat. A chat can get another `log`: `log_chat` beside a place `n`,
-and on a live message beside `sources` or `call`, says which `chat` it is of. An `edit`
+where the app asks, can answer for that chat, and never with `[plugins.app] chats_from_log` off. A chat can get another `log`: `log_chat` beside a place `n`,
+and on a live message beside `sources` or `call`, says which `chat` it is of; an empty one is of no chat kept. An `edit`
 that brings a message its first `sources` brings its `log_chat` too; no `progress` event does. A live message of another
 than the topic's now is not drawn, but an open card.
 
@@ -1554,7 +1554,10 @@ than the topic's now is not drawn, but an open card.
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
   log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
-  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then. While a row has no `n`, the live message, if
+  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then: the `log` event of
+  that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
+  just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
+  `message` has the files of all. While a row has no `n`, the live message, if
   held, is drawn in its place, with Cancel and Send now. A slash command that
   is saved as a row names it like any message; one that is not names none.
 - **What the row draws** is its own `message`, whole. What that lacks it takes from the live messages
@@ -1594,11 +1597,11 @@ than the topic's now is not drawn, but an open card.
   words and open cards come live for every chat, and show in place of `preview`.
 - **Reading.** `read` takes `n` and `log_chat`, the place of the newest row read, beside `upto`, the
   newest live message that is no row. "Mark as read" from a list sends the line's `newest_n` as `n`, also
-  for a chat this device never opened. The `read` event has all three. An `n` of another `log_chat` than
+  for a chat this device never opened, without `upto` where it holds no message. The `read` event has all three. An `n` of another `log_chat` than
   the chat has now moves nothing. Whichever a device sends, the server moves both marks: a live message
   that was read is not unread again as a row, nor a row's live message.
 - **Naming a row.** `reply_to` takes `CHAT.KEY`. `agents conversation` answers a link with `log`,
-  also where no app chat has the conversation.
+  also where no app chat has the conversation; then with `reason` too, for an app that shows no log.
 
 ### Providers
 

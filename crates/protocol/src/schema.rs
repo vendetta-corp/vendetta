@@ -85,6 +85,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::chat_log::ChatLogChats>(),
         typed::<rpc::chat_log::ChatLogFile>(),
         typed::<rpc::chat_log::ChatLogPage>(),
+        typed::<rpc::chat_log::ChatLogRow>(),
         typed::<rpc::desktop::ChooserFocusMaster>(),
         typed::<rpc::desktop::ChooserShown>(),
         typed::<rpc::agents::CloseAgent>(),

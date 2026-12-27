@@ -90,6 +90,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
     let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
     let mut app = App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
     let entry = crate::HistoryEntry {
+        source: None,
         owner: false,
         text: text.clone(),
         ts_ms: 1_700_000_000_000,
@@ -312,6 +313,7 @@ fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
         .map(|(index, path)| {
             let text = format!("Reply {index} [file]({})", path.display());
             crate::HistoryEntry {
+                source: None,
                 owner: false,
                 anchor: Some(vendetta_protocol::reference::reply_anchor(&text)),
                 text,
@@ -603,6 +605,7 @@ fn spoken_text_comes_back_from_history_exactly() {
         .iter()
         .enumerate()
         .map(|(index, said)| crate::HistoryEntry {
+            source: None,
             owner: true,
             anchor: None,
             text: format!("{said}\n\n{block}"),
@@ -730,6 +733,7 @@ fn history_tracks_are_decided_within_the_budget_per_tick() {
     }
     let anchor = vendetta_protocol::reference::reply_anchor(&text);
     let entries = vec![crate::HistoryEntry {
+        source: None,
         owner: false,
         anchor: Some(anchor),
         text,

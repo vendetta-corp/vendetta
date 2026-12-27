@@ -143,6 +143,8 @@ fn a_held_text_waits_for_the_other_chats_send() {
             held: Default::default(),
             again: None,
             missed: 0,
+            why: receipts::AWAY,
+            cancel: false,
             dropped: false,
         });
         set_state(&harness, "idle");
@@ -151,7 +153,8 @@ fn a_held_text_waits_for_the_other_chats_send() {
         reply
             .send(crate::router::input::Sent {
                 result: Ok(json!({"id": "live-a", "submitted": true})),
-                standing: None,
+                standing: Default::default(),
+                back: None,
             })
             .unwrap();
         ticks(&mut router, 3);

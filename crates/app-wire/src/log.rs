@@ -174,7 +174,8 @@ pub struct ChatInLog {
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChatLine {
     pub topic: String,
-    /// The newest message outside a folded routine run, in one line; absent while there is none.
+    /// The newest message outside a folded routine run, or at all in a chat of those alone, in one
+    /// line; absent while there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
     /// When that was said, else when the chat was made.
