@@ -1042,9 +1042,19 @@ fn executable(path: &Path) -> bool {
 
 /// The names of the provisioners installed in `beside` and on `PATH`, sorted.
 pub fn installed(beside: Option<&Path>) -> Vec<String> {
+    // A test's own stand in for whatever this computer has.
+    #[cfg(feature = "test-hooks")]
+    if let names @ [_, ..] = &IN_PROCESS
+        .lock()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()[..]
+    {
+        return names.to_vec();
+    }
     let path = vendetta_instance::var_os("PATH").unwrap_or_default();
-    #[allow(unused_mut)]
-    let mut names: std::collections::BTreeSet<String> = beside
+    let names: std::collections::BTreeSet<String> = beside
         .map(Path::to_path_buf)
         .into_iter()
         .chain(std::env::split_paths(&path))
@@ -1057,8 +1067,6 @@ pub fn installed(beside: Option<&Path>) -> Vec<String> {
             executable(&entry.path()).then(|| name.to_owned())
         })
         .collect();
-    #[cfg(feature = "test-hooks")]
-    names.extend(IN_PROCESS.lock().unwrap().keys().cloned());
     names.into_iter().collect()
 }
 
