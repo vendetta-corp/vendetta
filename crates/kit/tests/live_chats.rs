@@ -24,7 +24,7 @@ fn snapshot(log: Option<&str>, lines: Value, messages: Value) -> Value {
 
 fn line(unread: u32, read_n: u64) -> Value {
     json!({"topic": "t1", "preview": "The last row", "active_ms": 5000, "unread": unread,
-        "read_n": read_n, "log_chat": "c"})
+        "read_n": read_n, "newest_n": 7, "log_chat": "c"})
 }
 
 fn event(seq: u64, kind: &str, mut fields: Value) -> Value {
