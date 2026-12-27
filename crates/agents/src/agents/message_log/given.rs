@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
+    hash_bytes,
     native::StoredRow,
     wire::{LogPart, LogRecord, LogSaid},
 };
@@ -74,6 +75,13 @@ fn say(word: Word) -> bool {
 pub(super) fn message_of(id: &str) -> String {
     let message = id.get(..id.len().saturating_sub(2));
     format!("{}00", message.unwrap_or_default())
+}
+
+/// What a worker that saved no messages names the row of one sent under `request`.
+pub(super) fn older_name(request: &str) -> String {
+    let high = hash_bytes(request.as_bytes());
+    let low = hash_bytes(format!("message {request}").as_bytes()) >> 8;
+    format!("{high:016x}{low:014x}00")
 }
 
 /// The first comes again after more attempts than a harness remembers.
@@ -306,6 +314,21 @@ impl Keeper {
                     }
                     // It may have gone before that was written.
                     self.log().give(&chat.id, row.key, None)?;
+                }
+                // One of the inbox names its process as it is given: an older worker, which knows
+                // no inbox, only marked this one, or gave it in a row of its own.
+                if kept.as_ref().is_some_and(|kept| kept.to.is_none()) {
+                    let own = self.log().sent(&older_name(&request))?;
+                    let went = own.is_some_and(|own| {
+                        !matches!(own.state, Some(State::Waiting | State::Refused))
+                    });
+                    let to = if went {
+                        State::MayHaveArrived
+                    } else {
+                        State::Waiting
+                    };
+                    self.log().settle(&chat.id, row.key, to, None)?;
+                    continue;
                 }
                 let id = attempt_of(row.data.as_deref()).unwrap_or_else(|| request.clone());
                 let to = kept.as_ref().and_then(|kept| kept.to.clone());

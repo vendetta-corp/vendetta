@@ -191,8 +191,8 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     match inbox::find(request) {
         Ok(Some(message)) => return Ok(Some(stands(control, &args.id, &message))),
         Ok(None) => {}
-        Err(Error::DiskFull) => return Ok(Some(refused(&args.id, InputBlockReason::DiskFull))),
         Err(Error::Damaged | Error::Newer(_)) => return Ok(None),
+        // An earlier try may have saved it, also where the full disk keeps the log closed.
         Err(error) => return Err(error.into()),
     }
     if let Some(origin) = &args.origin

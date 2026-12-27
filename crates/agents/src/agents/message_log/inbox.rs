@@ -55,7 +55,7 @@ pub(super) fn opened(log: &Arc<Mutex<Log>>) {
 }
 
 /// It takes none for now, as `error` says.
-pub(super) fn closed(error: &Error) {
+pub fn closed(error: &Error) {
     is(match error {
         Error::DiskFull => Open::Full,
         Error::Damaged | Error::Newer(_) => Open::Never,

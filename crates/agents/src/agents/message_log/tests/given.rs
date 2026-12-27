@@ -462,6 +462,49 @@ fn a_message_of_the_inbox_waits_goes_back_and_is_read_under_its_request() {
     assert!(inbox::unsettled().unwrap().is_empty());
 }
 
+/// A worker from before the inbox marks what waits as given when it starts, and gives none of it. One
+/// sent to it again under its request it gives in a row of its own.
+#[test]
+fn what_an_older_worker_only_marked_as_given_still_waits() {
+    let desk = Desk::new("log-given-older");
+    let _entered = desk.instance.enter();
+    let keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let requests = ["first", "behind", "went", "refused"];
+    let taken = requests.map(|request| {
+        let taken = inbox::accept(&agent, request, request, &kept(false)).unwrap();
+        keeper.log().give(&taken.chat, taken.key, None).unwrap();
+        taken
+    });
+    for (request, state) in [("went", State::Given), ("refused", State::Refused)] {
+        let own = vendetta_message_log::Message {
+            request: given::older_name(request),
+            why: None,
+            content: crate::agents::message_log::part::prompt(1, request.into()),
+        };
+        let mut log = keeper.log();
+        let row = log.accept(&taken[0].chat, &own).unwrap();
+        log.give(&taken[0].chat, row.key, None).unwrap();
+        if state != State::Given {
+            log.settle(&taken[0].chat, row.key, state, None).unwrap();
+        }
+    }
+    drop(keeper);
+    let mut keeper = desk.giving();
+    let states = requests.map(|request| state(request).0);
+    let (waits, unsure) = (State::Waiting, State::MayHaveArrived);
+    assert_eq!(states, [waits, waits, unsure, waits]);
+    // It goes now as any that waits, and names its process, so the next worker follows it.
+    let mut send = Sending::kept(inbox::find("first").unwrap().unwrap(), false);
+    assert!(send.give(&agent, &start, "").unwrap().is_some());
+    drop(send);
+    keeper.take_given().unwrap();
+    drop(keeper);
+    let _keeper = desk.giving();
+    assert_eq!(state("first").0, State::Given);
+    assert!(inbox::find("first").unwrap().unwrap().its_process_runs());
+}
+
 #[test]
 fn a_message_given_just_before_its_chat_was_deleted_goes_with_it() {
     let desk = Desk::new("log-given-deleted");

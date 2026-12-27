@@ -122,9 +122,13 @@ impl Router {
         });
         self.state.owed = owed;
         let mut settled = Vec::new();
+        let mut unsure = Vec::new();
         for owed in self.state.owed.iter().filter(|owed| owed.ask) {
-            if self.owed_key(owed).is_none() {
-                settled.push((owed.clone(), None));
+            match self.owed_key(owed) {
+                // Its computer was removed, and may have run it.
+                Some(key) if self.chats.deleted.contains(key) => unsure.push(owed.clone()),
+                Some(_) => {}
+                None => settled.push((owed.clone(), None)),
             }
         }
         let mut away = Vec::new();
@@ -152,6 +156,24 @@ impl Router {
         for (destination, message) in away {
             self.show_away(&destination, &message)?;
         }
+        for owed in unsure {
+            self.state
+                .owed
+                .retain(|other| other.sequence != owed.sequence);
+            self.save()?;
+            self.end_held(&owed.destination, &owed.message, None);
+            if self.transport.capabilities().owner_chat {
+                let transport = self.effect()?;
+                let _ = transport.acknowledge_input(
+                    &owed.destination,
+                    &owed.message,
+                    InputOutcome::Rejected,
+                );
+            }
+            if !self.notice_pending(&owed.destination) {
+                let _ = self.notice(&owed.destination, input::UNCONFIRMED);
+            }
+        }
         for (owed, standing) in settled {
             self.state
                 .owed
@@ -177,13 +199,11 @@ impl Router {
         self.ask_owed()
     }
 
-    /// The conversation to ask about `owed`: none once its chat is gone, or the computer it was on.
+    /// The conversation to ask about `owed`: none once its chat is gone.
     fn owed_key(&self, owed: &Owed) -> Option<&String> {
         let mut topics = self.state.topics.iter();
         let topic = topics.find(|topic| topic.destination.as_ref() == Some(&owed.destination));
-        topic
-            .map(|topic| &topic.conversation_key)
-            .filter(|key| !self.chats.deleted.contains(*key))
+        topic.map(|topic| &topic.conversation_key)
     }
 
     /// Asks the workers for what the process before left, beside this thread: one that is slow
