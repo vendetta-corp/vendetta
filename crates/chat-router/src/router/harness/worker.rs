@@ -495,6 +495,19 @@ pub fn open_with(
                 if let Some(reply) = harness.delete_agent_reply.clone() {
                     return reply.map_err(anyhow::Error::msg);
                 }
+                let its = |entry: &&Value| entry["conversation_key"] == args["agent"];
+                if args["unless_kept"] == true
+                    && harness
+                        .history
+                        .iter()
+                        .find(its)
+                        .is_some_and(|its| its["kept"] == true)
+                {
+                    return Ok(
+                        json!({"agent": args["agent"], "deleted": false, "rejected": true,
+                        "reason": "It is kept; stop keeping it first"}),
+                    );
+                }
                 harness.lifecycle.push("conversation deleted");
                 harness
                     .history
@@ -517,8 +530,18 @@ pub fn open_with(
                     harness.lifecycle.push("deletion failed");
                     anyhow::bail!("Deletion journal is full");
                 }
-                harness.lifecycle.push("conversation deleted");
                 let key = args["plan"]["conversation_key"].clone();
+                let its = |entry: &&Value| entry["conversation_key"] == key;
+                let kept = harness
+                    .history
+                    .iter()
+                    .find(its)
+                    .is_some_and(|its| its["kept"] == true);
+                ensure!(
+                    args["unless_kept"] != true || !kept,
+                    "owner_only: the owner keeps this conversation"
+                );
+                harness.lifecycle.push("conversation deleted");
                 harness
                     .history
                     .retain(|entry| entry["conversation_key"] != key);

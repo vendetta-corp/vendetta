@@ -724,6 +724,7 @@ fn project_remove(control: &mut dyn Handle, plan: &str) -> Result<Value> {
                     deletion,
                     &terminals,
                     std::process::id(),
+                    false,
                 ) {
                     eprintln!(
                         "Removing {}: a conversation stays: {error:#}",
