@@ -53,6 +53,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             policy_wait: false,
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
             turn: None,
             unseen: None,
             question_call: None,

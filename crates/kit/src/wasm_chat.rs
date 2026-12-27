@@ -321,6 +321,7 @@ fn topic(t: &Topic) -> Value {
     set("turnStartedMs", json!(t.turn_started_ms));
     set("permissionMode", json!(t.permission_mode));
     set("choiceMs", json!(t.choice_ms));
+    set("compactingMs", json!(t.compacting_ms));
     set("stoppingMs", json!(t.stopping_ms));
     set("staleBuild", json!(t.stale_build));
     set("deletion", json!(t.deletion_note()));

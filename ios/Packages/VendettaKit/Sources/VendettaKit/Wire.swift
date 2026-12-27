@@ -2068,6 +2068,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// a client that shows them reads `info` again when this moves; live state,
 	/// never history.
 	public let choice_ms: Int64?
+	/// While its agent compacts its conversation, as its harness says: when that
+	/// began. Clients say "Compacting…" where they show it at work, whatever its
+	/// `state`; its messages stay as they are. Live state, never history.
+	public let compacting_ms: Int64?
 	/// When the owner's Stop reached its agent, while it has not exited: clients
 	/// show it stopping, and Force stop (`agents force_stop`) once
 	/// `FORCE_STOP_AFTER_MS` passed; live state, never history.
@@ -2140,7 +2144,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// worker knows them (the `diff` plugin's changes); live state, never history.
 	public let git: WireTopicGit?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, team_updates: Bool?, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, permission_mode: String?, choice_ms: Int64?, compacting_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletion: WireTopicDeletion?, log: WireChatInLog?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?, provider: String?, snoozed_until_ms: Int64?, settled: WireSettled?, git: WireTopicGit?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2165,6 +2169,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.turn_started_ms = turn_started_ms
 		self.permission_mode = permission_mode
 		self.choice_ms = choice_ms
+		self.compacting_ms = compacting_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
 		self.deletion = deletion

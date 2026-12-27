@@ -1,10 +1,9 @@
-// Chat header overflow menu: icons, pending flags, actions, and phone view choices.
-import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+// The menu under a chat's title: icons, pending flags, actions, and phone view choices.
+import { AudioLines, Bell, BellMinus, BellOff, BellRing, Bookmark, BookmarkOff, Flame, Gauge, Hand, ImageIcon, Images, Infinity as Lasting, Info, MailOpen, Pencil, Pin as PinIcon, PinOff, Play, RefreshCw, RotateCw, Search, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Undo2, UserPlus, Users, UsersRound } from "lucide-react";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { type ChatAction, type ChatMenuItem, chatMenu } from "../../kit/chatMenu";
 import { type ChatState } from "../../kit/chatState";
 import { type Topic, unreachableWorker } from "../../kit/models";
-import { belowButton } from "../../kit/press";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { type Confirmation, type MenuItem, separator, useMenu } from "../common";
 import { chatTarget, deleteConfirmation, renameConfirmation, restartAgent, stopConfirmation, stopItem, useStopControl, useUpdateLabel } from "../chatActions";
@@ -58,6 +57,7 @@ export function useChatBarMenu({
   unreadCount,
   starting,
   interrupting,
+  onDetails,
   onRefresh,
   onPhotos,
   onSearch,
@@ -78,6 +78,8 @@ export function useChatBarMenu({
   unreadCount: number;
   starting: boolean;
   interrupting: boolean;
+  /** What there is to know of its agent. */
+  onDetails: () => void;
   onRefresh: () => void;
   onPhotos: () => void;
   onSearch: () => void;
@@ -89,17 +91,15 @@ export function useChatBarMenu({
   onConfirm: (c: Confirmation) => void;
 }) {
   const menu = useMenu();
-  // Alt+.: this chat's actions, under its More button, ↑↓ and Enter to pick.
-  useShortcut(
-    "chatActions",
-    () => {
-      if (menu.open) return menu.close();
-      const more = document.querySelector<HTMLElement>(".chat__head button[aria-label^='More']");
-      if (!more) return false;
-      menu.openAt(belowButton(more.getBoundingClientRect()));
-    },
-    !!topic,
-  );
+  const block = useRef<HTMLDivElement>(null);
+  const { open, close, openAt } = menu;
+  const toggle = useCallback(() => {
+    const title = block.current?.getBoundingClientRect();
+    if (open || !title) return close();
+    openAt({ x: title.left, y: title.bottom + 6 });
+  }, [open, close, openAt]);
+  // Alt+.: the same menu, ↑↓ and Enter to pick.
+  useShortcut("chatActions", () => (block.current ? toggle() : false), !!topic);
 
   const teamUpdatingThis = useApp((s) => !!topic && s.teamUpdating.has(topic));
   const mutingThis = useApp((s) => !!topic && s.muting.has(topic));
@@ -212,7 +212,7 @@ export function useChatBarMenu({
     () => chatMenu(info, { voiceMode: voiceOn, unread: barUnread, unreachable: away, hostAway, pinned: agentPinned, root: !topic, pending: barPendingKey ? (barPendingKey.split(" ") as ChatAction[]) : [] }, {}, "bar"),
     [info, voiceOn, barUnread, away, hostAway, agentPinned, topic, barPendingKey],
   );
-  // A waiting update, which leads the menu, is counted on its button.
+  // A waiting update, which leads the chat's actions, is counted on the title.
   const barBadge = barSections.some((section) => section.some((item) => item.badge));
   const barItem = ({ action, title: label, destructive, enabled, badge, checked }: ChatMenuItem): MenuItem[] => {
     if (action === "plugins") return pluginItems;
@@ -230,7 +230,8 @@ export function useChatBarMenu({
         ]
       : [];
   const barItems = barSections.flatMap((section, i) => [...(i ? [separator] : []), ...section.flatMap(barItem)]);
-  const menuItems = [...viewItems, ...(viewItems.length && barItems.length ? [separator] : []), ...barItems];
+  const details: MenuItem[] = info ? [{ label: "Details", icon: <Info size={15} />, onSelect: onDetails }, separator] : [];
+  const menuItems = [...details, ...viewItems, ...(viewItems.length && barItems.length ? [separator] : []), ...barItems];
 
-  return { menu, menuItems, barBadge, updateLabel };
+  return { menu, block, toggle, menuItems, barBadge, updateLabel };
 }

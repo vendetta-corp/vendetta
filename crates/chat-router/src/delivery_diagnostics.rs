@@ -11,8 +11,6 @@ use std::{fmt, io::Write, panic::Location};
 pub enum Refusal {
     /// The chat was deleted.
     Deleted,
-    /// An earlier notice to this chat is still uncertain.
-    NoticePending,
     /// Voice with text, photos, or a question answer.
     MixedVoice,
     /// A slash command with media or a reply.

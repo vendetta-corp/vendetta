@@ -604,6 +604,8 @@ export class NativeBridge {
     this.waitingOn = null;
     // Whether dialogs are known by Claude's state alone (register.js).
     this.dialogsByState = false;
+    // Compactions of the main conversation under way.
+    this.compactions = 0;
     this.busy = false;
     this.waits = 0;
     this.waitingBeats = 0;
@@ -1173,6 +1175,7 @@ export class NativeBridge {
         ? { unseen: { ...commandDialog(this.command), id: this.command.dialog, question: SWITCH_QUESTION } } : {}),
       ...(this.switched && !this.suspended ? { switch: { id: this.switched.id, running: this.switched.running, took: this.switched.last?.name } } : {}),
       background: this.suspended ? [] : this.background(),
+      ...(this.compactions && !this.suspended ? { compacting: true } : {}),
       ...(this.limit && !this.suspended ? { limit: this.limit } : {}),
       ...(this.authFailed && !this.suspended ? { auth_failed: true } : {}),
       // The permission mode and the turn's id, which changes as each turn starts: tokens only.

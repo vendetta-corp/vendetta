@@ -288,6 +288,7 @@ pub(super) type Said = Option<(
     String,
     i64,
     Option<i64>,
+    Option<i64>,
 )>;
 pub(super) type Stamp = (u64, u64, i64, i64);
 /// The records as last read, by path.
@@ -347,6 +348,7 @@ pub(super) fn statuses_read(
                     record.detail,
                     record.updated_ms,
                     record.choice_ms,
+                    record.compacting_ms,
                 )
             });
         read.insert(file, (stamp, said));
@@ -358,7 +360,9 @@ pub(super) fn statuses_read(
         .iter()
         .filter_map(|(file, (_, said))| {
             let said = said.as_ref()?;
-            Some((file, &said.0, said.1, &said.2, &said.3, said.4, said.5))
+            Some((
+                file, &said.0, said.1, &said.2, &said.3, said.4, said.5, said.6,
+            ))
         })
         .collect();
     fingerprint(&entries)
@@ -616,6 +620,7 @@ pub(super) fn scan_agents(
     // This worker's own agents afresh; the fleet's, read through the
     // coordinator, only after another worker's Agents event: a status
     // record written here changes none of theirs.
+    let start = super::start_now();
     let found = host.backends();
     let mut kinds = vendetta_agents::agents::terminal::plugin_kinds().into_iter();
     let complete = !vendetta_agents::agents::harness_plugins::undeclared()
@@ -624,7 +629,7 @@ pub(super) fn scan_agents(
         return;
     };
     if complete {
-        super::listed();
+        super::listed(start);
     }
     let mut agents: Vec<Value> = listing["agents"].as_array().cloned().unwrap_or_default();
     // Typed terminal input resets inactivity without touching a transcript.

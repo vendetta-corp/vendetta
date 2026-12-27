@@ -17,7 +17,7 @@ const card = async (page: Page) => {
 const item = async (page: Page) => { await page.getByText("Composer loses the draft when the link drops mid-send").first().click(); await page.getByRole("button", { name: /Send to agent/ }).first().waitFor(); };
 const usageTab = async (page: Page) => { await page.getByRole("tab", { name: /^Usage/ }).click(); await page.getByRole("combobox", { name: "Switch model" }).waitFor(); };
 const usage = async (page: Page) => {
-  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.locator("button.chat__about").last().click();
   await page.getByText("Usage & context").first().click();
   await page.getByRole("combobox", { name: "Switch model" }).waitFor();
 };

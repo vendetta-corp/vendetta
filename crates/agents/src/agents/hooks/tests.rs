@@ -30,6 +30,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: Some(1),
         turn: None,
         unseen: None,
         question_call: None,
@@ -56,6 +57,8 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     assert_eq!(records[0].state, State::Unknown);
     assert_eq!(records[0].session_id, "native-session");
     assert_eq!(records[0].activity, None);
+    // What it was at when its helper died is over, as far as anyone knows.
+    assert_eq!(records[0].compacting_ms, None);
     // Marked stale, with when its Mod last reported.
     assert!(records[0].stale);
     assert_eq!(records[0].heartbeat_ms, record.heartbeat_ms);
@@ -87,6 +90,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
         turn: None,
         unseen: None,
         question_call: None,
@@ -145,6 +149,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
         turn: None,
         unseen: None,
         question_call: None,
@@ -197,6 +202,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
         turn: None,
         unseen: None,
         question_call: None,
@@ -258,6 +264,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
         turn: None,
         unseen: None,
         question_call: None,
@@ -323,6 +330,7 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
         policy_wait: false,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
         turn: None,
         unseen: None,
         question_call: None,

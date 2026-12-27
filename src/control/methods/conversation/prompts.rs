@@ -307,7 +307,11 @@ fn send_once(
                         ..Sent::refused(&args.id)
                     })?)
                 }
-                _ => Err(error),
+                _ if vendetta_agents::agents::interactive::never_went(&error) => Err(error),
+                // Written, and no answer says that it was not taken.
+                _ => Err(error.context(vendetta_protocol_rt::Uncertain(
+                    "The agent may have the message".into(),
+                ))),
             },
         };
     };

@@ -64,6 +64,8 @@ pub(crate) struct TranscriptView {
     /// When this chooser first saw the turn run: its clock's start while the
     /// worker has given none, as the apps count it.
     pub seen_running_ms: Option<i64>,
+    /// Since when the agent compacts its conversation, its turn running or not.
+    pub compacting_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
     /// `[tui] chat_width`: the widest the text runs, centered past it; 0
@@ -254,12 +256,18 @@ pub(crate) fn drawn(
         }
         out.quiet(under.get(&Some(row.id.as_str())));
     }
-    if running {
-        let since = models::turn_start(
-            messages,
-            view.turn_started_ms,
-            view.seen_running_ms.unwrap_or(now_ms),
-        );
+    if running || view.compacting_ms.is_some() {
+        let since = view.compacting_ms.unwrap_or_else(|| {
+            models::turn_start(
+                messages,
+                view.turn_started_ms,
+                view.seen_running_ms.unwrap_or(now_ms),
+            )
+        });
+        let at = match view.compacting_ms {
+            Some(_) => vendetta_kit::chat_row::COMPACTING,
+            None => "Working",
+        };
         let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
         out.ticks(next_second(since, now_ms));
         if !out.lines.is_empty() {
@@ -267,7 +275,7 @@ pub(crate) fn drawn(
         }
         out.lines.push(Line::from(vec![
             Span::styled("● ", Style::default().fg(YELLOW)),
-            Span::styled(format!("Working · {elapsed}"), dim()),
+            Span::styled(format!("{at} · {elapsed}"), dim()),
         ]));
     }
     let Drawing {

@@ -190,6 +190,9 @@ pub(crate) struct Prompt {
     pub(crate) request: Option<String>,
     /// The files its text names, by their paths there.
     pub(crate) files: Vec<String>,
+    /// It was sent once its agent had ended or was being stopped: its worker starts that again for
+    /// it, or gives it to the one that runs its conversation by then.
+    pub(crate) ended: bool,
 }
 
 impl Backend {
@@ -463,20 +466,32 @@ impl Backend {
                     let agents = listed["agents"].as_array()?;
                     let agent = agents.iter().find(|agent| {
                         agent["conversation_key"] == conversation_key
-                            && agent["process_key"] == process_key
+                            && (prompt.ended || agent["process_key"] == process_key)
                     })?;
                     agent["id"].as_str().map(str::to_owned)
                 };
-                let (fresh, listed) = loop {
+                let (fresh, id) = loop {
                     let asked = client.open_sibling().and_then(|fresh| {
                         let Some(fresh) = fresh else { return Ok(None) };
                         let left = by.saturating_duration_since(Instant::now());
                         let listed = fresh.call_timeout("list_agents", json!({}), left)?;
+                        let mut id = listed_here(&listed);
                         anyhow::ensure!(
-                            listed["partial"] != true || listed_here(&listed).is_some(),
+                            listed["partial"] != true || id.is_some(),
                             "The worker's agents are not all listed yet"
                         );
-                        Ok(Some((fresh, listed)))
+                        if id.is_none() && prompt.ended {
+                            let args = json!({"conversation_key": conversation_key});
+                            let left = by.saturating_duration_since(Instant::now());
+                            let past = fresh.call_timeout("list_history", args, left)?;
+                            let mut entries = past["entries"].as_array().into_iter().flatten();
+                            let entry = entries.find(|entry| {
+                                entry["conversation_key"] == conversation_key
+                                    && entry["saves_messages"] == true
+                            });
+                            id = entry.and_then(|entry| entry["id"].as_str().map(str::to_owned));
+                        }
+                        Ok(Some((fresh, id)))
                     });
                     match asked {
                         Ok(Some(asked)) => break asked,
@@ -501,7 +516,7 @@ impl Backend {
                         }
                     }
                 };
-                let fresh_id = listed_here(&listed)
+                let fresh_id = id
                     // Its agent may be gone since a try nobody answered, which
                     // the worker may have saved: it says.
                     .or_else(|| tried.then(|| expected_id.to_owned()));

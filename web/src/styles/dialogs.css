@@ -247,12 +247,39 @@
   color: var(--ink-2);
 }
 .menu__badge.more-badge {
-  position: static;
   flex: none;
 }
 .menu__hint {
   font-size: var(--text-xs);
   color: var(--ink-3);
+}
+/* What the menu is about: its whole name, to read and to select. As wide as its name needs, wherever it opens. */
+.menu-layer:not(.has-side):has(> .menu > .menu__head) {
+  width: max-content;
+}
+.menu:has(> .menu__head) {
+  max-width: min(360px, calc(100vw - 16px));
+}
+.menu__head {
+  margin-bottom: 4px;
+  padding: 6px var(--space-xs) var(--space-xs);
+  border-bottom: 1px solid var(--line);
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.menu__name {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.menu__line {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .menu__title {
   padding: 6px 10px 4px;

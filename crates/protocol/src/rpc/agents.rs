@@ -714,6 +714,10 @@ pub struct Described {
     /// harness says: `agent_info` names them, read again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
+    /// While it compacts its conversation, as its harness says: when that began,
+    /// whatever its state reads meanwhile. What was said stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_ms: Option<i64>,
     /// Its worker saves a message sent with a `request` before it gives it.
@@ -793,6 +797,9 @@ pub struct HistoryListing {
     pub starting: bool,
     /// This connection resumed it.
     pub resumed: bool,
+    /// Its worker saves a message its owner sends to this handle, and starts it for that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// Its title is a name the owner gave it.
     pub named: bool,
     pub conversation_key: String,
