@@ -289,11 +289,10 @@ def main():
         assert [addresses.get(name, {}).get('state') for name in ('a', 'b')] == ['linked', 'linked'], fresh.get('workers')
         again.close()
         print('PASS the snapshot names every worker\'s app endpoint and that it is linked')
-        # The coordinator's page reaches a worker directly, as it does while the coordinator is down.
-        page = f'https://coordinator.example.invalid:{app_port}'
-        waiting.wait(lambda: connect(workers['a']['port'], page), 'A takes the coordinator\'s page', 30).close()
-        assert not connect(workers['a']['port'], f'{page}.example.com')
-        print('PASS a worker takes its coordinator\'s page and no other')
+        # A worker takes the web app's page, here the one open on its own computer; the coordinator has none.
+        waiting.wait(lambda: connect(workers['a']['port'], 'http://127.0.0.1:8742'), 'A takes the web app\'s page', 30).close()
+        assert not connect(workers['a']['port'], f'https://coordinator.example.invalid:{app_port}')
+        print('PASS a worker takes the web app\'s page and not one at its coordinator\'s address')
         # Over workers with chats of their own, a fresh coordinator shows one chat per conversation.
         def snapshot_now():
             look = connect(app_port)
