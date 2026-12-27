@@ -32,8 +32,18 @@ pub trait Above: Send + Sync {
         provider: &str,
         logins: &vendetta_base::logins::Logins,
     ) -> Vec<String>;
-    /// Where the agents this worker starts on its host take `login`.
-    fn host_login(&self, login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login;
+    /// Where the agents this worker starts on its host take their logins, as set.
+    fn host_login(&self) -> vendetta_base::logins::Login;
+    /// Whether they take `login` from this worker all the same.
+    fn falls_back(&self, login: vendetta_protocol::LoginProvider) -> bool;
+    /// `logins` of a start of `provider` here, without what placement rules
+    /// deny of those in `fallen`, the ones that fell back.
+    fn unfallen(
+        &self,
+        provider: &str,
+        logins: vendetta_base::logins::Logins,
+        fallen: &[vendetta_protocol::LoginProvider],
+    ) -> vendetta_base::logins::Logins;
     /// Whether the coordinator said it has no `login`.
     fn coordinator_lacks(&self, login: vendetta_protocol::LoginProvider) -> bool;
     /// Whether the coordinator's proxy serves its logins now.
@@ -116,8 +126,19 @@ pub fn stand_in() {
         fn models_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()
         }
-        fn host_login(&self, _: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
+        fn host_login(&self) -> vendetta_base::logins::Login {
             vendetta_base::logins::Login::Own
+        }
+        fn falls_back(&self, _: vendetta_protocol::LoginProvider) -> bool {
+            false
+        }
+        fn unfallen(
+            &self,
+            _: &str,
+            logins: vendetta_base::logins::Logins,
+            _: &[vendetta_protocol::LoginProvider],
+        ) -> vendetta_base::logins::Logins {
+            logins
         }
         fn coordinator_lacks(&self, _: vendetta_protocol::LoginProvider) -> bool {
             false

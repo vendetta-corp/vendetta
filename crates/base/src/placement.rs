@@ -134,6 +134,29 @@ pub fn denying<'a>(
         .filter(|rule| rule.harnesses().1)
 }
 
+/// `logins` of a start of `harness` on `place`, where the ones in `fallen` fell
+/// back to its own as the coordinator lacks them: one a rule denies as its own
+/// is the coordinator's again.
+pub fn unfallen(
+    rules: Rules<'_>,
+    place: &Place,
+    harness: &str,
+    logins: Logins,
+    fallen: &[LoginProvider],
+) -> Logins {
+    let mut start = Start { logins, pick: None };
+    // Each round puts one back.
+    while let Some(rule) = denying(rules, place, harness, &start) {
+        let denied = fallen.iter().find(|login| {
+            rule.login.get(login) == Some(&Login::Own)
+                && start.logins.get(login) == Some(&Login::Own)
+        });
+        let Some(login) = denied else { break };
+        start.logins.insert(*login, Login::Coordinator);
+    }
+    start.logins
+}
+
 /// Why `rule` denies `harness` on `place`: its `reason`, else one naming
 /// the rule's config.
 pub fn reason(rules: Rules<'_>, rule: &Rule, harness: &str, place: &Place) -> String {
@@ -271,13 +294,12 @@ pub fn check(
     choices: &Choices,
     start: &Start,
 ) -> Result<(), Refusal> {
-    let verdict = verdict(rules, place, harness, choices);
-    if let Some(why) = &verdict.denied {
-        return Err(harness_refusal(harness, place, why));
-    }
     let Some(rule) = denying(rules, place, harness, start) else {
         return Ok(());
     };
+    if let Some(why) = &verdict(rules, place, harness, choices).denied {
+        return Err(harness_refusal(harness, place, why));
+    }
     let why = reason(rules, rule, harness, place);
     // The login it names: the rule's own where it names one this start
     // takes, else the pick.
@@ -477,6 +499,48 @@ mod tests {
             os: Some(os),
             ..On::default()
         })
+    }
+
+    /// A kept start is judged as it is, though no new one could start.
+    #[test]
+    fn a_start_no_rule_denies_goes_where_every_new_one_is_denied() {
+        let rules = [Rule {
+            login: BTreeMap::from([(Claude, Login::Own)]),
+            ..rule(true, &["*"], None)
+        }];
+        let mut choices = omp();
+        choices
+            .offered
+            .retain(|one| *one != (Claude, Login::Coordinator));
+        let judged = verdict(own(&rules), &mac(), "omp", &choices);
+        assert!(judged.denied.is_some(), "{judged:?}");
+        let mut kept = choices.defaults.clone();
+        assert!(check(own(&rules), &mac(), "omp", &choices, &kept).is_err());
+        kept.logins.insert(Claude, Login::Coordinator);
+        assert_eq!(check(own(&rules), &mac(), "omp", &choices, &kept), Ok(()));
+    }
+
+    /// A login that fell back goes back only where a rule denies it as its own.
+    #[test]
+    fn a_fallen_login_is_put_back_only_where_its_own_is_denied() {
+        let both = Logins::from([(Claude, Login::Own), (Codex, Login::Own)]);
+        let after = |denied: &[(LoginProvider, Login)], fallen: &[LoginProvider]| {
+            let rules = [Rule {
+                login: denied.iter().copied().collect(),
+                ..rule(true, &["*"], None)
+            }];
+            let start = both.clone();
+            let logins = unfallen(own(&rules), &mac(), "omp", start, fallen);
+            [logins[&Claude], logins[&Codex]]
+        };
+        use Login::{Coordinator, Own};
+        assert_eq!(
+            after(&[(Claude, Own)], &[Claude, Codex]),
+            [Coordinator, Own]
+        );
+        assert_eq!(after(&[(Claude, Own)], &[Codex]), [Own, Own]);
+        assert_eq!(after(&[(Claude, Coordinator)], &[Claude]), [Own, Own]);
+        assert_eq!(after(&[], &[Claude, Codex]), [Own, Own]);
     }
 
     #[test]

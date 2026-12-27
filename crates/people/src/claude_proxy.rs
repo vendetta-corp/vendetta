@@ -16,10 +16,11 @@ use std::{
 };
 use vendetta_base::logins::Login;
 use vendetta_base::settings::claude::{Default, Settings};
+use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::ui::{
-    ClaudeDefault, ClaudeReserve, ClaudeSources, ClaudeStatus, ClaudeTargetLogin,
+    ClaudeDefault, ClaudeReserve, ClaudeSource, ClaudeSources, ClaudeStatus, ClaudeTargetLogin,
     ClaudeTargetState, CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport,
-    ProxyTargetList, ReserveState,
+    ProxyTargetList, ReserveState, SIGNED_OUT,
 };
 
 /// Where a sandbox sees its target's folder: what the admin shares.
@@ -120,13 +121,11 @@ pub(crate) fn default_login() -> Login {
     }
 }
 
-/// [`default_login`] for `login` of the agents this worker starts on its host:
-/// `auto` takes none the coordinator said it lacks.
-pub(crate) fn host_default(login: vendetta_protocol::LoginProvider) -> Login {
-    match default_setting() {
-        Default::Auto if coordinator_lacks(login) => Login::Own,
-        _ => default_login(),
-    }
+/// Whether `auto` would give the coordinator's `login`, which it lacks.
+pub(crate) fn auto_lacks(login: LoginProvider) -> bool {
+    default_setting() == Default::Auto
+        && vendetta_base::proxies::claude()
+        && coordinator_lacks(login)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -511,9 +510,11 @@ fn valid(report: &Value) -> bool {
 /// the next. Returns whether it changed.
 /// `from` is the connection of this worker's own plugin; none is the coordinator's.
 pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
+    let source = &report.source;
     let report = serde_json::to_value(report)?;
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
     let Some(from) = from else {
+        keep_lacks(source);
         return Ok(COORDINATOR.keep(report));
     };
     let mut reporter = REPORTER.lock().unwrap();
@@ -521,21 +522,47 @@ pub fn report(report: &ProxyReport, from: Option<u64>) -> Result<bool> {
     Ok(REPORT.keep(report))
 }
 
-/// Whether the coordinator's proxy last said that it has no `login`; not
-/// before it said, nor of one it has not looked for.
-pub fn coordinator_lacks(login: vendetta_protocol::LoginProvider) -> bool {
-    use vendetta_protocol::LoginProvider::{Claude, Codex, Google, Native};
-    let Some(report) = COORDINATOR.get() else {
-        return false;
-    };
-    let source = &report["source"];
-    let said = match login {
-        Claude => source,
-        Codex => &source["codex"],
-        Google => &source["agy"],
-        Native => return false,
-    };
-    said["present"] == false
+vendetta_instance::instance_local! {
+    /// The logins the coordinator lacks: it looked, and there is none.
+    static LACKS: std::sync::Mutex<std::collections::BTreeSet<LoginProvider>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+}
+
+/// Keeps which logins the coordinator's `source` says it lacks. One it could
+/// not tell of, or did not look for, stays as it last said.
+fn keep_lacks(source: &ClaudeSource) {
+    let codex = source.codex.as_ref();
+    let agy = source.agy.as_ref();
+    let mut lacks = LACKS.lock().unwrap();
+    for (login, said) in [
+        (
+            LoginProvider::Claude,
+            Some((source.present, &source.refresh)),
+        ),
+        (
+            LoginProvider::Codex,
+            codex.map(|one| (one.present, &one.refresh)),
+        ),
+        (
+            LoginProvider::Google,
+            agy.map(|one| (one.present, &one.refresh)),
+        ),
+    ] {
+        match said {
+            Some((true, _)) => {
+                lacks.remove(&login);
+            }
+            Some((false, refresh)) if refresh.as_deref() == Some(SIGNED_OUT) => {
+                lacks.insert(login);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether the coordinator has no `login`, as it last could tell.
+pub fn coordinator_lacks(login: LoginProvider) -> bool {
+    LACKS.lock().unwrap().contains(&login)
 }
 
 /// A kept report, as it was given.
@@ -563,6 +590,7 @@ pub fn forget(from: u64) {
 /// The coordinator no longer runs the Claude proxy for this worker.
 pub fn forget_coordinator() {
     COORDINATOR.forget();
+    LACKS.lock().unwrap().clear();
 }
 
 vendetta_instance::instance_local! {
@@ -727,12 +755,14 @@ pub fn status_answer() -> ClaudeStatus {
     let listed = current_targets().unwrap_or_default();
     let reserve = reserve(&listed);
     let standing_in = (reserve.as_ref()).is_some_and(|one| one.state == ReserveState::InUse);
+    let falls_back = crate::proxies::falls_back(LoginProvider::Claude);
     let mut targets = Vec::new();
     // Joined, this worker's own agents on their own login: no proxy, but a row.
     if coordinator_state != CoordinatorProxy::Off
-        && !listed
-            .iter()
-            .any(|target| target.id == vendetta_base::proxies::HOST)
+        && (falls_back
+            || !listed
+                .iter()
+                .any(|target| target.id == vendetta_base::proxies::HOST))
         && !vendetta_base::settings::person::is_person()
     {
         targets.push(ClaudeTargetLogin {
@@ -749,6 +779,7 @@ pub fn status_answer() -> ClaudeStatus {
     for target in listed
         .iter()
         .filter(|target| target.claude && target.kind != "host")
+        .filter(|target| !(falls_back && target.id == vendetta_base::proxies::HOST))
     {
         let stands_in = standing_in && target.reserve;
         let report = match target.login {

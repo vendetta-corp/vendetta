@@ -504,15 +504,25 @@ fn sandbox_bridge(provider: &str) -> Option<Bridge> {
         .flatten()
 }
 
-/// Where the agents this worker starts on its host take `login`: from the
-/// source Sharing names, else [`crate::claude_proxy::host_default`].
-pub fn host_login(login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
+/// The source Sharing names for the agents this worker starts on its host.
+fn host_named() -> Option<vendetta_base::logins::Login> {
     let store = crate::people::sharing::store::read(&vendetta_protocol_rt::state_directory())
         .unwrap_or_default();
     let items =
         crate::people::sharing::resolve::resolve_in(&store, &crate::people::sharing::To::Host);
     crate::people::sharing::resolve::claude_source(&items)
-        .unwrap_or_else(|| crate::claude_proxy::host_default(login))
+}
+
+/// Where the agents this worker starts on its host take their logins, as
+/// Sharing or `[claude] login` sets it.
+pub fn host_login() -> vendetta_base::logins::Login {
+    host_named().unwrap_or_else(crate::claude_proxy::default_login)
+}
+
+/// Whether they take `login` from this worker all the same: `auto` gives
+/// none that the coordinator lacks.
+pub fn falls_back(login: vendetta_protocol::LoginProvider) -> bool {
+    crate::claude_proxy::auto_lacks(login) && host_named().is_none()
 }
 
 #[cfg(test)]

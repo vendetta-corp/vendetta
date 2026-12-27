@@ -155,7 +155,9 @@ fn state(state: catalog::State) -> wire::SharingState {
 /// coordinator, or a source named).
 fn login(store: &Store, to: &To) -> wire::SharingLogin {
     let default = match to {
-        To::Host => crate::claude_proxy::host_default(vendetta_protocol::LoginProvider::Claude),
+        To::Host if crate::claude_proxy::auto_lacks(vendetta_protocol::LoginProvider::Claude) => {
+            vendetta_base::logins::Login::Own
+        }
         _ => crate::claude_proxy::default_login(),
     };
     let named = super::resolve::claude_source(&resolve_in(store, to));

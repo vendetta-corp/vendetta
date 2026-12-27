@@ -51,7 +51,7 @@
       "properties": {
         "login": {
           "default": "auto",
-          "description": "`auto`: the coordinator's while joined to one that runs it, else this\nworker's own; `own` or `coordinator` always.",
+          "description": "`auto`: the coordinator's while joined to one that runs it, else this\nworker's own, which its own agents also take where the coordinator has\nno such login; `own` or `coordinator` always.",
           "oneOf": [
             {
               "enum": [
@@ -62,7 +62,7 @@
             },
             {
               "const": "auto",
-              "description": "The coordinator's proxy while joined to one that runs it, else this worker's.",
+              "description": "The coordinator's proxy while joined to one that runs it, else this\nworker's; its own agents, this worker's too where the coordinator has none.",
               "type": "string"
             }
           ],

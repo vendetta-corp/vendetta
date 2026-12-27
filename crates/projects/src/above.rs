@@ -69,8 +69,21 @@ impl vendetta_agents::agents::above::Above for Areas {
         vendetta_people::proxies::models_environment(provider, logins)
     }
 
-    fn host_login(&self, login: vendetta_protocol::LoginProvider) -> vendetta_base::logins::Login {
-        vendetta_people::proxies::host_login(login)
+    fn host_login(&self) -> vendetta_base::logins::Login {
+        vendetta_people::proxies::host_login()
+    }
+
+    fn falls_back(&self, login: vendetta_protocol::LoginProvider) -> bool {
+        vendetta_people::proxies::falls_back(login)
+    }
+
+    fn unfallen(
+        &self,
+        provider: &str,
+        logins: vendetta_base::logins::Logins,
+        fallen: &[vendetta_protocol::LoginProvider],
+    ) -> vendetta_base::logins::Logins {
+        crate::rules::unfallen_here(provider, logins, fallen)
     }
 
     fn coordinator_lacks(&self, login: vendetta_protocol::LoginProvider) -> bool {

@@ -49,15 +49,19 @@ The owner's rules: change only when asked; add new ones here.
   worker's, so one place refreshes it. The target's `claude@own` or `claude@coordinator` entry
   names it (a project's, else its person's, else Everyone's; the admin's projects and `host`
   only their own), else `[claude] login` (`auto`: the coordinator's while joined to one that
-  runs the proxy).
+  runs the proxy). Under `auto` the host's agents take a login of their own where the
+  coordinator has none (`people::proxies::falls_back`), unless a placement rule denies it.
+- "Has none" means it looked: the report's `refresh` is `signed_out`. A locked keychain, a
+  file half written, or a keyring read with `secret-tool` (which says the same of a locked
+  one) is `present: false` alone, and the worker keeps what it last knew.
 - A joined worker's own plugin serves targets on its login, and is the reserve for the
   coordinator's: renewed though idle, one request a connection. The host's agents on this
   worker's login use its `claude` login directly.
 
 ### Codex and Antigravity
 
-- Each follows the host's Claude login source: only while `host` takes the coordinator's login
-  does the worker launch them on the bridge, added at launch, never kept. The bridge binds
+- Each follows the host's Claude login source, as set, and falls back on its own (above):
+  only while `host` takes the coordinator's login does the worker launch them on the bridge, added at launch, never kept. The bridge binds
   127.0.0.1 only and drops a connection whose first request lacks its key.
 - Codex: placeholder `CODEX_ACCESS_TOKEN` (`at-vendetta-…`, kept 0600) and `-c` base URLs. The
   proxy reads only token, account, and plan from `auth.json`, never writes it (Codex's
@@ -67,7 +71,7 @@ The owner's rules: change only when asked; add new ones here.
 - agy: `CLOUD_CODE_URL`, `USER_INFO_OVERRIDE_URL`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, and the
   key (`vendetta-agy-…`) in agy's token file with a far expiry, so agy never refreshes it. A
   token file holding another login is never touched (agy then runs on it, unbridged); the key
-  leaves once the host takes its own login. The proxy reads only token and expiry, never
+  leaves once the host is set to its own login, never because the coordinator signed out. The proxy reads only token and expiry, never
   writes the keyring or file, and forwards only `POST /v1internal:METHOD` for `agy::METHODS`
   and `GET /userinfo`.
 - A target gets Codex and agy only where its `codex` and `agy` flags say: the host's agents

@@ -38,23 +38,59 @@ fn in_sandbox(provider: LoginProvider) -> Login {
     }
 }
 
+/// Where `provider`'s agents take `login` as set, whether or not the
+/// coordinator has it.
+pub fn set(provider: &str, login: LoginProvider) -> Login {
+    // The harness's own login is never routed.
+    if login == LoginProvider::Native {
+        return Login::Own;
+    }
+    if vendetta_base::settings::sandboxes::inside() {
+        return in_sandbox(login);
+    }
+    crate::agents::harnesses::configured_logins(provider)
+        .get(&login)
+        .copied()
+        .unwrap_or_else(|| crate::agents::above::above().host_login())
+}
+
+/// The logins of `provider` that fall back to this worker's own, as the
+/// coordinator lacks them: none in a sandbox, nor one the config names.
+pub fn fallen(provider: &str) -> Vec<LoginProvider> {
+    if vendetta_base::settings::sandboxes::inside() {
+        return Vec::new();
+    }
+    let configured = crate::agents::harnesses::configured_logins(provider);
+    let mut fallen = uses(provider);
+    fallen.retain(|login| {
+        *login != LoginProvider::Native
+            && !configured.contains_key(login)
+            && crate::agents::above::above().falls_back(*login)
+    });
+    fallen
+}
+
 /// Where `provider`'s agents take their logins unless a create names others.
 pub fn defaults(provider: &str) -> Logins {
-    let inside = vendetta_base::settings::sandboxes::inside();
-    let configured = crate::agents::harnesses::configured_logins(provider);
-    uses(provider)
+    let fallen = fallen(provider);
+    let logins = uses(provider)
         .into_iter()
         .map(|login| {
-            let source = match configured.get(&login) {
-                // The harness's own login is never routed.
-                _ if login == LoginProvider::Native => Login::Own,
-                _ if inside => in_sandbox(login),
-                Some(source) => *source,
-                None => crate::agents::above::above().host_login(login),
-            };
-            (login, source)
+            let own = fallen.contains(&login);
+            (
+                login,
+                if own {
+                    Login::Own
+                } else {
+                    set(provider, login)
+                },
+            )
         })
-        .collect()
+        .collect();
+    if fallen.is_empty() {
+        return logins;
+    }
+    crate::agents::above::above().unfallen(provider, logins, &fallen)
 }
 
 /// Whether a create may name where a login comes from: on the host, while
@@ -103,7 +139,7 @@ pub fn default_taken(provider: &str) -> Taken {
 
 /// The sources a start of `provider` may take for `login` here: native's
 /// and a sandbox's only their default; else its own, and the
-/// coordinator's while it serves one, or where the config names it.
+/// coordinator's while it serves one, or where that is the default.
 pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
     let default = defaults(provider)
         .get(&login)
