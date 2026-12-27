@@ -60,15 +60,17 @@ pub use harness::{
     TitleStep,
 };
 pub use keys::{
-    conversation_identity, conversation_key, key_provider, on_its_worker, peer_identity, peer_key,
-    process_identity, process_key, prompt_sandbox, prompt_worker, relayed_key, sandbox_identity,
-    sandbox_key, sandbox_name, sandbox_prompt, sandbox_target, serialized_key, valid_person_name,
-    valid_sandbox_name, worker_identity, worker_key, worker_prompt,
+    conversation_identity, conversation_key, key_provider, logged_identity, logged_key,
+    on_its_worker, peer_identity, peer_key, process_identity, process_key, prompt_sandbox,
+    prompt_worker, relayed_key, sandbox_identity, sandbox_key, sandbox_name, sandbox_prompt,
+    sandbox_target, serialized_key, valid_person_name, valid_sandbox_name, worker_identity,
+    worker_key, worker_prompt,
 };
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
-    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
+    MAX_PROGRESS_TEXT_BYTES, MessageImage, Piece, ProgressContent, SOURCE_MARK, THINKING,
+    given_source, hash_bytes, marks_at, put_pieces, response_marks, response_of, take_pieces,
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};

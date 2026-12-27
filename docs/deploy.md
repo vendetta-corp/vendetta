@@ -2,14 +2,16 @@
 
 ```sh
 scripts/deploy/deploy.py --dry-run     # what would be installed where; changes nothing
+scripts/deploy/deploy.py --look        # what runs, an open deploy, and the services' faults; also printed after each deploy
 scripts/deploy/deploy.py               # the newest commit of main that GitHub built and found good
 scripts/deploy/deploy.py COMMIT --host desk
 ```
 
 Run it in a checkout, on any of your machines, with `gh` logged in. It takes a commit whose
 `after-merge` run on main is green, downloads the programs it built (kept 5 days), and checks them.
-Every machine gets them beside its install, which nothing touches until all of them are ready; then all
-install at the same time. Running agents are not waited for: they go on through the worker's restart.
+Every machine gets them beside its install, which nothing touches until all of them are ready. Then the
+computers install at the same time, their sandboxes move to the new image, and the coordinator comes last. Running agents
+are not waited for, except people's: they go on through the worker's restart.
 
 ```toml
 # ~/.config/vendetta/config.toml
@@ -27,29 +29,65 @@ ssh = "me@coordinator.example"
 - **Only forward:** without COMMIT, a machine whose version did not come before the chosen one is left alone.
 - **Checked after the install:** the programs and what runs are the commit's, the worker, the scheduler, the
   coordinator and people's workers run if they did before, plugins run and the worker is linked as before, its
-  agents are listed, and the coordinator sees each worker on the commit.
+  agents are listed, the coordinator sees each worker it saw before, and the web app at an address of its own answers.
 - **What restarts:** those services alone. Agents go on, those in micro VMs too.
 - **A check fails:** that machine goes back to what it ran. By hand: `deploy.py --back COMMIT`, the last one
-  deployed there.
+  deployed there; the coordinator goes back first.
 - **Nobody is left to check:** a machine goes back by itself when the deploy has not said within 15 minutes of the
   install that all is well: `deploy.py` was stopped, or its machine sleeps or is offline. A restart of the machine ends that watch.
-- **A version whose files the one before cannot read:** `--repair PROGRAM` is copied along and run on going back,
-  with the services stopped. `PROGRAM --try` must change nothing; it is run before the install.
+- **Is going back free?** `deploy.py --back COMMIT --dry-run` says so and changes nothing. It names the chats with
+  messages on their way or not read by their agents yet: let them go out, or cancel them, first. It also counts the
+  updates that wait for a manager on another computer: once the coordinator is new they go out by themselves.
+- **What the version before cannot read** is taken out on going back, with the services stopped, by `scripts/deploy/repair.py`,
+  which every deploy copies along: messages on their way to their computer, the mark that a stop or deletion under way
+  was of a kept agent, open cards that stand for several computers (a change to `agents_may` then waits for `vendetta
+  owner confirm` on each, and shared launch settings are not known there), and the note that a computer was removed
+  for good, whose chats show again. It says which chats (of a person's, how many), and leaves each file as it was
+  beside it, `NAME.before-back-DATE`. The version before says in each chat that a message may not have arrived. A
+  repair that fails or takes over 2 minutes keeps nothing stopped: `deploy.py --look` says what failed, and `--back
+  COMMIT` does it again.
+  `--repair PROGRAM` takes its place; `PROGRAM --try`, run before the install, must change nothing.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.
 - **Chats** are never put back; a copy of before is in `~/.cache/vendetta-deploy/COMMIT/before/chats`, with the
   message log's database only when the new version may use another format: that copy stops the worker for a moment.
 - **A machine is off:** it is left out and named, and the deploy ends with an error; run it again later.
-- **The coordinator** is found by itself, and goes first only when the link between it and the workers changed.
+- **The coordinator** is found by itself. It stays as it is, and is named, while a computer it knows is older or off, or a
+  sandbox still runs the old image because its agents are at work: those would refuse the messages a newer one sends.
+  Run the deploy again later. Where a version's calls between computers need a newer coordinator, nothing is
+  installed unless the run has the coordinator and every older computer it knows (update the one it names, or remove it
+  from the coordinator), all answer, and no agent in a sandbox is at work. A deploy that ends without the coordinator
+  says that the updated computers cannot call each other until it is run again, or put back.
+- **Sandboxes in micro VMs** are not looked at, only those in containers: see yourself that agents in a micro VM rest.
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
-  run has ended.
+  run has ended. While one of their agents is at work, nothing is installed anywhere.
 - **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the
   [web client](apps.md#at-an-address-of-its-own) there, copy `vendetta-web` in once, then `vendetta web setup`.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
   the commit when it is clean and on no branch; else it says so. Without a checkout, add the plugin to `plugins`
   in `~/.config/vendetta/install.toml`, and the next deploy installs it.
 
-TestFlight builds and rounds built on your own machine:
+## The iPhone app
+
+```sh
+scripts/deploy/iphone.py [COMMIT]      # to TestFlight; --dry-run says which commit, and whether GitHub built its app
+```
+
+GitHub builds the app unsigned when asked, which can wait long for a Mac; when it finds none, run it again later. The
+machine that holds the App Store files signs and uploads it; the files stay there. An app built with another Xcode than
+`ios-app.yml` names is not signed.
+
+```toml
+[deploy.testflight]
+sign_ssh = "me@signing.example"         # none: this machine
+signing_dir = "~/appstore/signing"      # these three are paths there, described below
+asc_key_json = "~/appstore/key.json"
+asc_key_file = "~/appstore/AuthKey.p8"
+```
+
+It needs `rcodesign`, `openssl`, `zip` and `python3` there.
+
+## Rounds built on your own machine
 
 `scripts/deploy/round.sh` runs a release round from a clean worktree using `[deploy]` in `~/.config/vendetta/config.toml` (or `--config PATH`). The worker does not read `[deploy]`. Each round runs from a copy of `scripts/deploy` taken when it starts, so a checkout that moves during the round, or a detached step that runs later, keeps the scripts the round began with.
 

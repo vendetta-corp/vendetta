@@ -21,6 +21,7 @@ import type * as Wire from "../kit/wire";
 import { AlertPlayer } from "./alerts";
 import { apart } from "./apart";
 import { CommandLine } from "./commandLine";
+import { LogReader } from "./log";
 import { MarkStore } from "./marks";
 import { MediaGrants } from "./media";
 import * as webPush from "./push";
@@ -136,8 +137,10 @@ export class AppStore {
   firstSent = new Map<string, FirstSent>();
   /** Tells the other tabs on this server which sends the owner discarded. @internal */
   discards = "BroadcastChannel" in globalThis ? new BroadcastChannel(`vendetta-discards${here && `.${here}`}`) : undefined;
-  /** Held sends going again by themselves, which they may for a day. @internal */
-  byItself = new Set<string>();
+  /** Sends going again that this server would know: whether it still does is asked once their files are up. @internal */
+  askAgain = new Set<string>();
+  /** Those a restart lost, though the chat may show them taken, until their files are up. @internal */
+  lostUploading = new Set<string>();
   /** The device Vendetta knows this browser as: another pairing is another. @internal */
   device: string | undefined;
   /** This page's pairing ended, or it only made one: nothing more is saved here. @internal */
@@ -180,6 +183,8 @@ export class AppStore {
   historyEtag?: string;
   historyError?: string;
   historyLoading = false;
+  /** The chats read from the message log. */
+  readonly log: LogReader = new LogReader(this);
   /** Every project colour the server keeps, as `project_colors` last said. */
   projectColors?: Wire.ProjectColor[];
   /** Every project's vendetta.toml, as the server last listed or pushed them. */
@@ -474,13 +479,13 @@ export class AppStore {
       this.hasCredentials = true;
       this.device = stored.device;
     }
-    // Another tab ended this pairing: what this one shows goes with it.
-    if (apart && stored)
-      window.addEventListener("storage", ({ key }) => {
-        if (this.over || (key !== null && key !== "vendetta.servers") || placeHere()) return;
-        this.over = true;
-        location.reload();
-      });
+    // Another tab ended this pairing: what this one shows goes with it, and is not kept again.
+    window.addEventListener("storage", ({ key }) => {
+      const named = key === null || key === (apart ? "vendetta.servers" : "vendetta.credentials");
+      if (!named || this.over || !this.hasCredentials || credentials.load()) return;
+      this.over = true;
+      location.reload();
+    });
     if (this.discards) this.discards.onmessage = ({ data }) => this.discarded(String(data));
     void keptVoice.load().then((saved) => {
       const known = new Set(this.kept.map((k) => k.clientId));

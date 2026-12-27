@@ -1,7 +1,6 @@
 # Development hooks
 
-This repository's own hooks for the agents working in it. One checker,
-`scripts/dev-hooks/check.py`, holds the rules; each harness calls it:
+One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls it:
 
 - Claude Code: `.claude/settings.json`. A global gitignore may ignore `.claude/`: it is tracked, so
   edit in place and `git add -f` a new file there.

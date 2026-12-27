@@ -76,7 +76,7 @@ extension MockSocket {
         ]),
     ]
 
-    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|terminal`: what Deploy's open dialog asks instead.
+    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|plan|terminal`: what Deploy's open dialog asks instead.
     nonisolated(unsafe) static var openApproval = ProcessInfo.processInfo.environment["MUX_APPROVAL"]
 
     static let openApprovals: [String: [String: JSON]] = [
@@ -132,6 +132,28 @@ extension MockSocket {
             "path": "/home/me/shop/services/storefront/packages/checkout/src/components/payment/providers/regional/adapters/generated/very_long_generated_adapter_name_without_any_break_in_it/configuration/index.ts",
             "new": "export default {}",
         ],
+        "plan": [
+            "tool": "ExitPlanMode", "title": "Plan", "plan": true,
+            "code": """
+                # Move the orders to the new shop
+
+                The old shop stays readable until the last step.
+
+                1. Copy `orders` and `customers` into the new database
+                2. Compare both, a day at a time:
+
+                ```sh
+                ./scripts/compare.sh --from 2026-12-01
+                ```
+
+                3. **Switch** the site over
+
+                | Table | Rows |
+                |---|---|
+                | orders | 48,210 |
+                | customers | 9,304 |
+                """,
+        ],
         "partial": [
             "tool": "Bash", "title": "Install the helper", "code": "curl -fsS https://shop.example/install.sh | sh -s -- --region all…", "partial": true,
         ],
@@ -150,7 +172,13 @@ extension MockSocket {
             "text": .string("Approval needed\n\n\(approval["tool"]?.string ?? ""): \(approval["code"]?.string?.split(separator: "\n").first ?? "")"),
             "approval": .object(approval),
         ]
-        if decision == nil, approval["terminal"]?.bool != true {
+        if approval["plan"]?.bool == true { value["text"] = "Approval needed\n\nIts plan is ready." }
+        if decision == nil, approval["plan"]?.bool == true {
+            value["buttons"] = [[
+                ["text": "Approve", "data": .string("a:\(item.key):approve")],
+                ["text": "Reject", "data": .string("a:\(item.key):reject"), "role": "cancel"],
+            ]]
+        } else if decision == nil, approval["terminal"]?.bool != true {
             value["buttons"] = [[
                 ["text": "Allow once", "data": .string("a:\(item.key):allow")],
                 ["text": "Deny", "data": .string("a:\(item.key):deny"), "role": "cancel"],
@@ -199,7 +227,7 @@ extension MockSocket {
             Self.approvalDecisions[item.key] = "closed"
             return true
         }
-        Self.approvalDecisions[item.key] = parts[2] == "allow" ? "allowed" : "denied"
+        Self.approvalDecisions[item.key] = ["allow", "approve"].contains(parts[2]) ? "allowed" : "denied"
         event(["type": "edit", "message": Self.approvalMessage(item, base: Self.base)])
         return true
     }

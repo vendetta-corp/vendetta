@@ -24,6 +24,7 @@ export {
 export { type Effect, type RequestResult, apply } from "./chatState/frames";
 export {
   addOutgoing,
+  asideSending,
   discard,
   displayName,
   failLocal,
@@ -36,6 +37,7 @@ export {
   referenceTopic,
   mayRunTwice,
   removeWhere,
+  replyEntry,
   wentTo,
 } from "./chatState/messages";
 export {
@@ -85,6 +87,7 @@ export {
   rows,
   spokenText,
   turnStart,
+  waitingCards,
 } from "./chatState/rows";
 export {
   type Band,

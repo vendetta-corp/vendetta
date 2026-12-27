@@ -7,8 +7,8 @@
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use vendetta_protocol::secrets::{
-    Access, Actor, AgentRef, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, RequestsAnswer,
-    Scope, SecretRequest, SecretValue, VaultName,
+    Access, Actor, AgentRef, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideAnswer, DecideArgs,
+    RequestsAnswer, Scope, SecretRequest, SecretValue, UNTIL_DECIDED_MS, VaultName,
 };
 
 /// The open requests `secret_requests` lists, oldest first, and the workers
@@ -52,14 +52,20 @@ pub(crate) enum Choice {
     Deny,
     /// An ask's: type the value, masked, then send it.
     Answer,
+    /// A confirmation of what agents may do: read whole, then confirmed.
+    Read,
     /// A save's other vaults, to pick one before allowing.
     Vault,
 }
 
 /// A request's answers in the card's order, the keys as on an approval:
 /// 1 its default scope, 2 Deny, then its other scopes with Always last (it
-/// asks first), then, for a save with a choice, the vault.
+/// asks first), then, for a save with a choice, the vault. What agents may
+/// do is read whole before it is confirmed: a card's lines are cut.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
+    if confirms_agents(request) {
+        return vec![Choice::Read, Choice::Deny];
+    }
     if request.access == Access::Ask {
         return vec![Choice::Answer, Choice::Deny];
     }
@@ -119,6 +125,35 @@ fn is_command(request: &SecretRequest) -> bool {
         .is_some_and(|confirm| confirm.subject == ConfirmSubject::Command)
 }
 
+fn confirms_agents(request: &SecretRequest) -> bool {
+    request
+        .confirm
+        .as_ref()
+        .is_some_and(|confirm| confirm.subject == ConfirmSubject::OwnerAgents)
+}
+
+/// All a confirmation applies, to read before the yes: its question, and each
+/// change, a title over its detail.
+pub(crate) fn reading(request: &SecretRequest) -> crate::approvals::Reading {
+    let confirm = request.confirm.as_ref();
+    let title = confirm.map_or("", |confirm| confirm.title.as_str());
+    let place = match &request.requester {
+        Actor::Agent(agent) => agent.worker.clone(),
+        _ => None,
+    };
+    // Every worker the yes is for, as a row: the question is cut to its line.
+    let on = matches!(request.requester, Actor::Worker { .. })
+        .then(|| ("On".to_owned(), computers(request)));
+    let place = place.map_or(String::new(), |worker| format!(" on {worker}"));
+    let changes = confirm.iter().flat_map(|confirm| &confirm.changes);
+    crate::approvals::Reading::lines(
+        format!("Confirm {title}{place}?"),
+        on.into_iter()
+            .chain(changes.map(|change| (change.title.clone(), change.detail.clone())))
+            .collect(),
+    )
+}
+
 /// A choice's words on `request`'s card.
 pub(crate) fn label_on(request: &SecretRequest, choice: Choice) -> String {
     match (request.access, choice) {
@@ -136,15 +171,31 @@ pub(crate) fn label(choice: Choice) -> String {
         Choice::Allow(Scope::Project) => format!("Project, {}", hours(DEFAULT_PROJECT_MINUTES)),
         Choice::Allow(Scope::Always) => "Always…".into(),
         Choice::Deny => "Deny".into(),
+        Choice::Read => "Read and confirm…".into(),
         Choice::Vault => "Other vault…".into(),
     }
 }
 
-/// The conversation that asked, when an agent did.
-pub(crate) fn asker(request: &SecretRequest) -> Option<&str> {
+/// Whose card `request` goes on: its agent's conversation, or a card of its
+/// own for what waits in the workers' own settings.
+pub(crate) fn card_key(request: &SecretRequest) -> Option<String> {
     match &request.requester {
-        Actor::Agent(agent) => Some(&agent.conversation_key),
+        Actor::Agent(agent) => Some(agent.conversation_key.clone()),
+        Actor::Worker { .. } => Some(format!("worker:{}", request.id)),
         _ => None,
+    }
+}
+
+/// The workers whose own settings wait on `request`'s card, as one name.
+pub(crate) fn computers(request: &SecretRequest) -> String {
+    vendetta_kit::secret_card::computers(&request.requester.computers())
+}
+
+/// The other workers' requests `request`'s card stands for.
+fn also(request: &SecretRequest) -> Vec<String> {
+    match &request.requester {
+        Actor::Worker { also, .. } => also.iter().map(|other| other.request.clone()).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -212,14 +263,14 @@ pub(crate) fn asks(
         if answered.contains(&request.id) {
             continue;
         }
-        let Some(key) = asker(request) else {
+        let Some(key) = card_key(request) else {
             continue;
         };
-        if let Some(ask) = asks.get_mut(key) {
+        if let Some(ask) = asks.get_mut(&key) {
             ask.more += 1;
             continue;
         }
-        asks.insert(key.to_owned(), ask(request, picked.get(&request.id)));
+        asks.insert(key, ask(request, picked.get(&request.id)));
     }
     asks
 }
@@ -252,12 +303,17 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
             let confirm = request.confirm.as_ref();
             (
                 format!(
-                    "Asks you to confirm {}",
+                    "{} you to confirm {}",
+                    if also(request).is_empty() {
+                        "Asks"
+                    } else {
+                        "Ask"
+                    },
                     confirm.map_or("config's secrets", |confirm| confirm.title.as_str())
                 ),
                 match confirm.map(|confirm| confirm.subject) {
                     Some(ConfirmSubject::OwnerAgents) => {
-                        "config.toml · [owner] agents_may: what agents do in your place"
+                        "what agents do in your place, and what they launch with"
                     }
                     Some(ConfirmSubject::Command) => "owner-only command · runs once, as you",
                     _ => "config.toml · what it lets agents and plugins read",
@@ -328,6 +384,9 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
 
 /// How long a request has left, in words.
 pub(crate) fn left(expires_ms: u64, now_ms: i64) -> String {
+    if expires_ms >= UNTIL_DECIDED_MS {
+        return "waits until you decide".into();
+    }
     let seconds = (i64::try_from(expires_ms).unwrap_or(i64::MAX) - now_ms).max(0) / 1000;
     match seconds {
         0 => "expiring".into(),
@@ -361,6 +420,7 @@ pub(crate) fn decide_with(
         Choice::Answer if value.is_some() => (true, None),
         Choice::Answer => return Err("Type the value first.".into()),
         Choice::Deny => (false, None),
+        Choice::Read => return Err("Read it first.".into()),
         Choice::Vault => return Err("Pick the vault first.".into()),
     };
     let vault = match (allow, save_vault(request, picked)) {
@@ -374,10 +434,16 @@ pub(crate) fn decide_with(
         minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
         vault,
         value,
+        also: also(request),
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
     drop(args);
-    call("secret_decide", params).map_err(|error| refused(request, &error))?;
+    let answer = call("secret_decide", params).map_err(|error| refused(request, &error))?;
+    let missed = missed(request, &answer);
+    if !missed.is_empty() {
+        let done = if allow { "Confirmed" } else { "Denied" };
+        return Ok(format!("{done} {what}, but not on {missed}"));
+    }
     match (request.access, allow) {
         (Access::Ask, true) => return Ok(format!("Sent {what}.")),
         (Access::Confirm, true) if is_command(request) => return Ok(format!("Allowed {what}.")),
@@ -412,14 +478,30 @@ pub(crate) fn decide_with(
     })
 }
 
+/// The workers of a card for several that did not take the answer, each with
+/// why; each keeps a card of its own.
+fn missed(request: &SecretRequest, answer: &Value) -> String {
+    let Actor::Worker { also, .. } = &request.requester else {
+        return String::new();
+    };
+    let answer: DecideAnswer = serde_json::from_value(answer.clone()).unwrap_or_default();
+    let missed = answer.missed.iter().map(|missed| {
+        let other = also.iter().find(|other| other.request == missed.request);
+        let name = other.map_or_else(|| computers(request), |other| other.name.clone());
+        format!("{name}: {}", missed.why)
+    });
+    missed.collect::<Vec<_>>().join("; ")
+}
+
 /// A decision that failed, in the owner's words.
 fn refused(request: &SecretRequest, error: &str) -> String {
     use vendetta_protocol::{rpc::coordinator::WORKER_UNCERTAIN, secrets::ErrorCode};
     let worker = match &request.requester {
-        Actor::Agent(agent) => agent.worker.as_deref(),
+        Actor::Agent(agent) => agent.worker.clone(),
+        Actor::Worker { .. } => Some(computers(request)),
         _ => None,
     };
-    let worker = worker.unwrap_or("the worker");
+    let worker = worker.as_deref().unwrap_or("the worker");
     let (code, why) = error.split_once(": ").unwrap_or_default();
     match ErrorCode::of(error) {
         Some(ErrorCode::Expired) => "That request expired before your answer.".into(),

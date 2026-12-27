@@ -3,7 +3,7 @@
 //! `type`, which [`tagged`] adds; the schema names each frame's type. Not
 //! `#[typeshare]`: clients build and read these frames by hand.
 
-use crate::{Mark, PageMark, ProgressItemTarget, Refusal};
+use crate::{Mark, PageMark, ProgressItemTarget, Refusal, Rev};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
@@ -135,9 +135,13 @@ pub struct SendRequest {
     pub topic: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
-    /// A message in the same chat, or one response of a running turn as `{id}~{index}`.
+    /// A message in the same chat, one response of a running turn as `{id}~{index}`, or a log
+    /// row as its message's ID, `CHAT.KEY`.
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// The transcript entry the message `reply_to` names stands for, if the device knows it.
+    #[serde(default)]
+    pub reply_entry: Option<String>,
     #[serde(default)]
     pub progress_item: Option<ProgressItemTarget>,
     /// The chats, tasks, and photos the text names as `@Name`.
@@ -220,8 +224,9 @@ pub struct Press {
     /// A secret save's vault, as the owner saw it picked.
     #[serde(default)]
     pub vault: Option<String>,
-    /// A secret ask's answer, with its choice: what the owner typed. Kept
-    /// nowhere; its `Debug` shows only its length.
+    /// A secret ask's answer, with its choice, or why a plan is rejected, with
+    /// Reject: what the owner typed. Kept nowhere; its `Debug` shows only its
+    /// length.
     #[serde(default)]
     pub value: Option<crate::SecretText>,
     /// The device's own ID for the press, 1 to 64 bytes.
@@ -236,6 +241,10 @@ pub struct ReadRequest {
     pub topic: Option<String>,
     #[serde(default)]
     pub upto: Option<String>,
+    #[serde(default)]
+    pub n: Option<Rev>,
+    #[serde(default)]
+    pub log_chat: Option<String>,
     /// Up to 2000 chats.
     #[serde(default)]
     pub reads: Option<Vec<ReadMark>>,
@@ -249,6 +258,14 @@ pub struct ReadMark {
     /// The message ID read up to.
     #[serde(default)]
     pub upto: Option<String>,
+    /// In a chat with a `log`, the place of the newest row read; beside `upto`, which is then the
+    /// newest live message that is no row.
+    #[serde(default)]
+    pub n: Option<Rev>,
+    /// The chat in the log `n` is a place of, its `LogChat::id`: a chat can get another. Without
+    /// it, or of another than the chat has now, `n` moves nothing.
+    #[serde(default)]
+    pub log_chat: Option<String>,
 }
 
 // Blobs and media.
@@ -748,6 +765,51 @@ pub struct NotesArgs {
     /// `add`'s people named, by name.
     #[serde(default)]
     pub mentions: Option<Vec<String>>,
+}
+
+/// `log`: chats read from the message log.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LogRequest {
+    #[serde(default)]
+    pub request: Option<String>,
+    /// `computers`, `chats`, `page`, `changes`, `file` or `delete`.
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub args: LogArgs,
+}
+
+/// A `log` action's arguments.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LogArgs {
+    /// The computer, for all but `computers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// `page`'s and `delete`'s chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// `chats`: those after this one, its `ts` and `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<(crate::Millis, String)>,
+    /// `page`: the rows before this place, else the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<crate::Rev>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// `page`: so many rows were missing between those the app had, and it reads the chat again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<u32>,
+    /// `changes`: what came after this place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<crate::LogPlace>,
+    /// `changes`: the chats whose rows to send, 32 at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
+    /// `file`'s hash, and where its part begins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<crate::Rev>,
 }
 
 /// `{kind}_result`: the answer to an action request.

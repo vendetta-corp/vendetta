@@ -254,6 +254,7 @@ extension AppModel {
         dropUnanswered()
         keychain.clear()
         persistence.clear()
+        log.clear()
         blobs.clear()
         replace(ChatState())
         history = []
@@ -458,6 +459,8 @@ extension AppModel {
         } else {
             defaults.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
         }
+        // One came, went, or dropped off.
+        log.refresh()
     }
 
     func workerNames(_ topics: [Topic]) -> [String] {
@@ -615,6 +618,7 @@ extension AppModel {
                 settleSend(id, .uncertain(Self.sendDropped))
             }
         }
+        log.linkChanged()
         switch state {
         case .online:
             onlineCount += 1
@@ -657,6 +661,7 @@ extension AppModel {
             receiveUploadStatus(event)
             observeInspection(event)
             takeVoice(event)
+            if event["type"] == "log" { log.told(event["worker"].string) }
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
         // Applied in place; only what the engine says changed redraws, so a
@@ -908,6 +913,7 @@ extension AppModel {
     func flush() {
         saveTask?.cancel()
         persistence.saveNow(chat.reading)
+        log.saveNow()
     }
 
     /// Frames go out in the order they are sent, all at one priority so none passes another on its way to the session.
@@ -969,6 +975,7 @@ extension AppModel {
     private func dropUnanswered() {
         for client in Array(uploadTasks.keys) { stopUploading(client) }
         unanswered = [:]
+        lostUploading = []
         attempts = [:]
         defaults.removeObject(forKey: Self.attemptsKey)
         for id in Array(unansweredRequests.keys) { settle(id, .uncertain(Self.droppedReply)) }

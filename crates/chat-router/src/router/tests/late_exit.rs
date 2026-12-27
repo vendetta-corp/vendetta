@@ -503,6 +503,67 @@ fn a_collected_input_refused_before_it_was_sent_says_so() {
     assert_eq!(said(&harness, "uncertain"), 0);
 }
 
+/// A conversation the owner keeps once they sent /delete stays; one they kept
+/// already goes, as they asked for that one.
+#[test]
+fn a_conversation_kept_after_its_deletion_was_asked_stays() {
+    for before in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("running", true);
+        harness.lock().agents[0]["kept"] = json!(before);
+        router.tick().unwrap();
+        harness.lock().close_stopping = true;
+        say(&mut router, &harness, 10, "/delete");
+        router.handle(&delete_click(&router, true)).unwrap();
+        exit(&harness);
+        harness.lock().history[0]["kept"] = json!(true);
+        router.tick().unwrap();
+        let deleted = harness.lock().lifecycle.clone();
+        assert!(router.state.topics[0].pending.is_none());
+        if before {
+            assert_eq!(deleted, ["conversation deleted"]);
+            continue;
+        }
+        assert!(deleted.is_empty(), "{deleted:?}");
+        assert!(!router.state.topics[0].deleted);
+        assert_eq!(
+            said(
+                &harness,
+                "nothing was deleted: the owner keeps this conversation"
+            ),
+            1
+        );
+    }
+}
+
+/// Whether the owner keeps it can't be told when its deletion can't be planned:
+/// its chat stays, until they send /delete again.
+#[test]
+fn a_late_deletion_that_cannot_be_planned_keeps_its_chat() {
+    let (_directory, harness, mut router) = stopping("/delete");
+    exit(&harness);
+    harness.lock().history[0]["kept"] = json!(true);
+    harness.lock().refuse_history_plan = true;
+    router.tick().unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert!(harness.lock().deleted_topics.is_empty());
+    let topic = &router.state.topics[0];
+    assert!(topic.pending.is_none() && !topic.deleted);
+    assert_eq!(said(&harness, "nothing was deleted: "), 1);
+    say(&mut router, &harness, 11, "/delete");
+    router.handle(&delete_click(&router, true)).unwrap();
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+    assert!(router.state.topics[0].deleted);
+}
+
+/// An older version reads no field it doesn't know: `kept` is saved only when
+/// it says something.
+#[test]
+fn a_late_deletion_is_saved_without_a_mark_that_is_not_there() {
+    let (directory, _harness, _router) = stopping("/delete");
+    let saved = std::fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(saved.contains("terminate") && !saved.contains("\"kept\""));
+}
+
 #[test]
 fn a_late_deletion_that_fails_is_said_and_not_tried_again() {
     let (directory, harness, mut router) = stopping("/delete");

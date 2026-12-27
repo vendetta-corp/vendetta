@@ -1096,6 +1096,14 @@ impl ChatEngine {
         })
     }
 
+    /// Whether a send went to another server than `server` (`Message::went_elsewhere`).
+    pub fn went_elsewhere(&self, client_id: String, server: Option<String>) -> bool {
+        self.with(|chat| {
+            chat.find_local(&client_id)
+                .is_some_and(|m| m.went_elsewhere(server.as_deref()))
+        })
+    }
+
     /// Sends still unconfirmed fail, but for those `keep` names: the ones
     /// the app sends once more when it reconnects.
     pub fn fail_unconfirmed(&self, keep: Vec<String>) -> KitFailed {
@@ -1318,7 +1326,7 @@ pub struct KitChatRows {
     pub interrupted: Vec<String>,
 }
 
-fn kit_rows(list: &[Message], day_starts: &[i64], drawn: rows::ChatRows) -> KitChatRows {
+pub(crate) fn kit_rows(list: &[Message], day_starts: &[i64], drawn: rows::ChatRows) -> KitChatRows {
     let day = crate::row_look::day_of(day_starts);
     let days = crate::row_look::days(&drawn, &day);
     let looks = crate::row_look::looks(list, &drawn, &day);

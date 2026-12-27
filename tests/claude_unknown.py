@@ -247,7 +247,8 @@ def main():
             moving = ask(MOVED)
             assert moving['cwd'] != before['cwd'], f'It did not go to its worktree: {moving}\n{screen()}'
             bridge.write_text(silent)
-            again = wait(lambda: (a := listed()) and a['pid'] != moving['pid'] and not a['starting'] and a,
+            # The new one's Mod is silent too: its conversation is known by its start alone.
+            again = wait(lambda: (a := listed()) and a['pid'] != moving['pid'] and a['session_id'] and a,
                          lambda: f'The silent one was not restarted: {listed()}\n{screen()}', timeout=120)
             assert again['conversation_key'] == before['conversation_key'], (before, again)
             reload(again, source)

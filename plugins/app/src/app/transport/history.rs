@@ -61,6 +61,141 @@ fn joins<'a>(sends: impl Iterator<Item = &'a str>, text: &str) -> bool {
     })
 }
 
+/// A transcript entry as the chat shows it, with the media its reply carries (`blobs`); none
+/// for one that shows nothing.
+pub(crate) fn entry_message(
+    hub: &Hub,
+    state: &State,
+    topic: &Option<String>,
+    entry: &crate::HistoryEntry,
+    blobs: Vec<wire::BlobRef>,
+) -> Option<wire::Message> {
+    // Prompts Vendetta delivered show as the owner wrote them; a photo
+    // alone is already in the chat as the photo. One someone else
+    // sent in the owner's place shows as it was sent.
+    // A marked prompt reads back its marks; the text is what precedes them.
+    let paged = (entry.owner && entry.origin.is_none())
+        .then(|| crate::page_marks::parse(&entry.text))
+        .flatten();
+    let marked = (entry.owner && entry.origin.is_none() && paged.is_none())
+        .then(|| crate::marks::parse(&entry.text))
+        .flatten();
+    let (text, page) = if entry.owner && entry.origin.is_some() {
+        (entry.text.trim().to_owned(), None)
+    } else if let Some(read) = &paged {
+        (
+            owner_text(read.before)
+                .map(|(text, _)| text)
+                .unwrap_or_default(),
+            None,
+        )
+    } else if let Some(read) = &marked {
+        // Spoken text comes back exactly as it went.
+        if read.voice.message {
+            (read.before.to_owned(), None)
+        } else {
+            owner_text(read.before).unwrap_or_default()
+        }
+    } else if entry.owner {
+        owner_text(&entry.text)?
+    } else {
+        (entry.text.clone(), None)
+    };
+    let mut message = wire::Message::new(
+        history_id(entry.ts_ms, entry.key).to_string(),
+        topic.clone(),
+        if entry.owner {
+            Sender::Owner
+        } else {
+            Sender::Agent
+        },
+        entry.ts_ms,
+        Kind::Text,
+        text,
+    );
+    message.page = page;
+    if let Some(read) = paged {
+        message.page_marks = read.shown;
+        message.same.push(crate::page_marks::key(read.block));
+    }
+    if let Some(read) = marked {
+        let media = hub.media();
+        message.marked = read
+            .items
+            .iter()
+            .map(|item| {
+                let mut reference = media.blob_ref(&item.id).unwrap_or_else(|| gone(item));
+                // The tracks its marks named: from the store while kept.
+                reference.subtitles = item
+                    .tracks
+                    .iter()
+                    .map(|track| {
+                        media
+                            .track_of(topic.as_deref(), &item.id, &track.id)
+                            .and_then(|kept| media.subtitles(&[kept]).pop())
+                            .unwrap_or_else(|| wire::Subtitle {
+                                id: track.id.clone(),
+                                file_name: track.file_name.clone(),
+                                role: track.role,
+                                label: track.label.clone(),
+                                language: None,
+                                cues: 0,
+                            })
+                    })
+                    .collect();
+                reference
+            })
+            .collect();
+        message.marks = read.marks;
+        message.same.push(crate::marks::key(read.block));
+        // Spoken notes and text come back as transcripts, without audio.
+        if read.voice.message {
+            message.spoken.push(wire::Spoken {
+                mark: None,
+                blob: None,
+                transcript: Some(std::mem::take(&mut message.text)),
+            });
+        }
+        message
+            .spoken
+            .extend(
+                read.voice
+                    .notes
+                    .into_iter()
+                    .map(|(mark, transcript)| wire::Spoken {
+                        mark: Some(mark),
+                        blob: None,
+                        transcript: Some(transcript),
+                    }),
+            );
+    }
+    if entry.response {
+        // Text between steps shows as a turn's response, like live progress.
+        message.format = TextFormat::Progress;
+        message.responses = vec![std::mem::take(&mut message.text)];
+        if entry.thinking {
+            message.thinking = vec![0];
+        }
+    } else if !entry.owner {
+        message.format = TextFormat::Markdown;
+        message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
+        // Its photos and videos ride on it, keyed as their live messages are.
+        if let Some(anchor) = &message.anchor {
+            for blob in blobs {
+                message.same.push(wire::media_key(anchor, &blob.id));
+                message.blobs.push(blob);
+            }
+        }
+    } else if let Some(origin) = &entry.origin {
+        message.format = TextFormat::Markdown;
+        message.origin = Some(state.wire_origin(origin));
+    }
+    message.history = true;
+    crate::app_wire::derive(&mut message);
+    state.link_refs(&mut message);
+    Some(message)
+}
+
 impl App {
     pub(super) fn show_spoken(
         &mut self,
@@ -125,6 +260,7 @@ impl App {
                 id: message_id.to_owned(),
                 receipt: delivery,
                 cancellable: false,
+                reason: None,
             });
             drop(state);
             self.hub.changed.notify_all();
@@ -192,7 +328,16 @@ impl App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         let Some(message) = state.message_mut(&topic, message_id) else {
-            return Ok(false);
+            let Some(mut held) = state.followed(&topic, message_id).cloned() else {
+                return Ok(false);
+            };
+            if held.reason.as_deref() != Some(why) {
+                held.reason = Some(why.into());
+                state.follow_by_id(held);
+                drop(state);
+                self.hub.changed.notify_all();
+            }
+            return Ok(true);
         };
         if message.from != Sender::Owner || message.receipt != Some(wire::Receipt::Waiting) {
             return Ok(false);
@@ -204,141 +349,6 @@ impl App {
             self.hub.changed.notify_all();
         }
         Ok(true)
-    }
-
-    /// A transcript entry as the chat shows it, with the media its reply carries (`blobs`); none
-    /// for one that shows nothing.
-    fn entry_message(
-        &self,
-        state: &State,
-        topic: &Option<String>,
-        entry: &crate::HistoryEntry,
-        blobs: Vec<wire::BlobRef>,
-    ) -> Option<wire::Message> {
-        // Prompts Vendetta delivered show as the owner wrote them; a photo
-        // alone is already in the chat as the photo. One someone else
-        // sent in the owner's place shows as it was sent.
-        // A marked prompt reads back its marks; the text is what precedes them.
-        let paged = (entry.owner && entry.origin.is_none())
-            .then(|| crate::page_marks::parse(&entry.text))
-            .flatten();
-        let marked = (entry.owner && entry.origin.is_none() && paged.is_none())
-            .then(|| crate::marks::parse(&entry.text))
-            .flatten();
-        let (text, page) = if entry.owner && entry.origin.is_some() {
-            (entry.text.trim().to_owned(), None)
-        } else if let Some(read) = &paged {
-            (
-                owner_text(read.before)
-                    .map(|(text, _)| text)
-                    .unwrap_or_default(),
-                None,
-            )
-        } else if let Some(read) = &marked {
-            // Spoken text comes back exactly as it went.
-            if read.voice.message {
-                (read.before.to_owned(), None)
-            } else {
-                owner_text(read.before).unwrap_or_default()
-            }
-        } else if entry.owner {
-            owner_text(&entry.text)?
-        } else {
-            (entry.text.clone(), None)
-        };
-        let mut message = wire::Message::new(
-            history_id(entry.ts_ms, entry.key).to_string(),
-            topic.clone(),
-            if entry.owner {
-                Sender::Owner
-            } else {
-                Sender::Agent
-            },
-            entry.ts_ms,
-            Kind::Text,
-            text,
-        );
-        message.page = page;
-        if let Some(read) = paged {
-            message.page_marks = read.shown;
-            message.same.push(crate::page_marks::key(read.block));
-        }
-        if let Some(read) = marked {
-            let media = self.hub.media();
-            message.marked = read
-                .items
-                .iter()
-                .map(|item| {
-                    let mut reference = media.blob_ref(&item.id).unwrap_or_else(|| gone(item));
-                    // The tracks its marks named: from the store while kept.
-                    reference.subtitles = item
-                        .tracks
-                        .iter()
-                        .map(|track| {
-                            media
-                                .track_of(topic.as_deref(), &item.id, &track.id)
-                                .and_then(|kept| media.subtitles(&[kept]).pop())
-                                .unwrap_or_else(|| wire::Subtitle {
-                                    id: track.id.clone(),
-                                    file_name: track.file_name.clone(),
-                                    role: track.role,
-                                    label: track.label.clone(),
-                                    language: None,
-                                    cues: 0,
-                                })
-                        })
-                        .collect();
-                    reference
-                })
-                .collect();
-            message.marks = read.marks;
-            message.same.push(crate::marks::key(read.block));
-            // Spoken notes and text come back as transcripts, without audio.
-            if read.voice.message {
-                message.spoken.push(wire::Spoken {
-                    mark: None,
-                    blob: None,
-                    transcript: Some(std::mem::take(&mut message.text)),
-                });
-            }
-            message
-                .spoken
-                .extend(
-                    read.voice
-                        .notes
-                        .into_iter()
-                        .map(|(mark, transcript)| wire::Spoken {
-                            mark: Some(mark),
-                            blob: None,
-                            transcript: Some(transcript),
-                        }),
-                );
-        }
-        if entry.response {
-            // Text between steps shows as a turn's response, like live progress.
-            message.format = TextFormat::Progress;
-            message.responses = vec![std::mem::take(&mut message.text)];
-            if entry.thinking {
-                message.thinking = vec![0];
-            }
-        } else if !entry.owner {
-            message.format = TextFormat::Markdown;
-            message.anchor = entry.anchor.clone().filter(|anchor| valid_anchor(anchor));
-            // Its photos and videos ride on it, keyed as their live messages are.
-            if let Some(anchor) = &message.anchor {
-                for blob in blobs {
-                    message.same.push(wire::media_key(anchor, &blob.id));
-                    message.blobs.push(blob);
-                }
-            }
-        } else if let Some(origin) = &entry.origin {
-            message.format = TextFormat::Markdown;
-            message.origin = Some(state.wire_origin(origin));
-        }
-        message.history = true;
-        crate::app_wire::derive(&mut message);
-        state.link_refs(&mut message);
-        Some(message)
     }
 
     /// The messages of `entries` the chat doesn't show yet, oldest first. A live message there
@@ -356,7 +366,7 @@ impl App {
             .filter(|(_, entry)| !shown.contains(&history_id(entry.ts_ms, entry.key).to_string()))
             .filter_map(|(index, entry)| {
                 let blobs = media.remove(&index).unwrap_or_default();
-                self.entry_message(state, topic, entry, blobs)
+                entry_message(&self.hub, state, topic, entry, blobs)
             })
             .collect();
         let messages = state.unpaired(topic, messages);

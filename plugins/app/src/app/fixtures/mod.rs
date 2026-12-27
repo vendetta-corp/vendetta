@@ -27,6 +27,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
     let (state, name) = parse_name(name);
     let project = group.map(|_| "vendetta");
     wire::Topic {
+        log: None,
         id: id.into(),
         title: wire::clean_title(name, project),
         state,
@@ -125,6 +126,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
     wire::frame(
         "snapshot",
         &Snapshot {
+            lines: Vec::new(),
             epoch: epoch.into(),
             seq,
             device: "d1".into(),
@@ -300,6 +302,7 @@ fn receipts_restart() -> Value {
         id: id.into(),
         receipt: Some(wire::Receipt::Waiting),
         cancellable: true,
+        reason: Some("Waiting: the agent's computer doesn't answer".into()),
     };
     let mut restarted = snapshot("b", 1, vec![chat.clone()], Vec::new());
     restarted["waiting"] = json!([waiting("401")]);
@@ -324,6 +327,7 @@ fn receipts_restart() -> Value {
                 &wire::MessageReceipt {
                     receipt: Some(wire::Receipt::Read),
                     cancellable: false,
+                    reason: None,
                     ..waiting("404")
                 },
             ),
@@ -506,6 +510,7 @@ fn muted() -> Value {
         new: None,
         args: None,
         partial: false,
+        plan: false,
         reason: None,
         agent: None,
         terminal: false,

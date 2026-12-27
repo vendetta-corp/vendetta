@@ -297,13 +297,21 @@ input[type="range"].seek:disabled {
 .page-frame--full {
   height: 100%;
 }
-/* Over the page until it says how tall it is. */
+.page-frame__hold {
+  position: relative;
+}
+.page-frame__hold--full {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+/* Over the page until it is ready: it hides the page, and takes the presses meant for none. */
 .page-frame__loading {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  pointer-events: none;
+  background: var(--panel);
 }
 /* A page's title is the agent's words, not a section label: as written. */
 .dialog--page .dialog__head h2 {
@@ -332,7 +340,8 @@ input[type="range"].seek:disabled {
   min-height: 0;
   display: flex;
 }
-.dialog--page .page-frame--full {
+.dialog--page .page-frame--full,
+.page-view__frame .page-frame--full {
   flex: 1;
   height: auto;
 }
@@ -618,10 +627,6 @@ input[type="range"].seek:disabled {
   flex: 1;
   min-height: 0;
   display: flex;
-}
-.page-view__frame > .page-frame--full {
-  flex: 1;
-  height: auto;
 }
 .page-view__frame > .page-card__loading,
 .page-view__frame > .page-card__missing,

@@ -7,10 +7,8 @@ The kit holds the shared logic: `vendetta_kit::diffs` (hunks, trees, drafts) and
 
 ## Links
 
-- `on: {url}`: https only, ≤ 2,000 chars, opened outside the app.
 - A `button` with `back: true` returns to the page this one was opened from; where the
   app's own back does (iOS, the web on a phone, the chooser's Esc) it isn't drawn.
-- `vendetta://page/PLUGIN/PAGE` in a chat message's Markdown opens that plugin's page.
 
 ## Elements
 
@@ -54,10 +52,8 @@ line comments, and Send to agent).
 
 ## Pages on request
 
-`ui_set_contributions` may name `on_demand` page id prefixes. Opening an unpublished page
-with one asks the plugin (`ui_wanted {plugin, page}`) and waits ≤ 8 s, else it is gone. A
-plugin keeps ≤ 32 such pages beside its 8 others and evicts the least recently wanted
-itself; the worker refuses more.
+`on_demand` prefixes: the public reference. A plugin keeps ≤ 32 such pages beside its 8 others and
+evicts the least recently wanted itself; the worker refuses more.
 
 `fresh` prefixes are rebuilt on every whole read (open, not patch): the worker asks and
 waits ≤ 8 s for a republish, then serves what it has. Use it for unwatched views, such as

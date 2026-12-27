@@ -369,7 +369,7 @@ pub(crate) fn remove_command(name: &str) -> Result<()> {
         .with_context(|| format!("No worker {name} is enrolled"))?;
     client.call("coordinator_remove", serde_json::json!({"id": worker.id}))?;
     println!(
-        "Removed {} ({}): its token is refused.",
+        "Removed {} ({}): its token is refused, and its chats go from every app. Its conversations stay on it.",
         worker.name, worker.id
     );
     Ok(())
@@ -390,7 +390,7 @@ pub(crate) fn workers_command(json: bool) -> Result<()> {
             "{}  {}  {}  {} {}{}",
             worker.name,
             worker.id,
-            state.as_str().unwrap_or_default(),
+            state.as_str().unwrap_or_default().replace('_', " "),
             worker.build.version,
             worker.build.build.get(..12).unwrap_or(&worker.build.build),
             if worker.outdated { "  outdated" } else { "" }

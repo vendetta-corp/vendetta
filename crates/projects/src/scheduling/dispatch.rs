@@ -402,6 +402,7 @@ pub fn dispatch(
     schedule: &Schedule,
 ) -> Result<Value> {
     let schedule = &renamed(schedule);
+    vendetta_agents::agents::harnesses::reread();
     // A harness its plugin declared since this scheduler started, as on a
     // sandbox's first start, is known to the run; any other says so below.
     let _ = vendetta_agents::agents::harness_link::while_starting(&schedule.provider, || {

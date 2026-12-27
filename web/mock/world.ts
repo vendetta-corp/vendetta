@@ -51,7 +51,7 @@ export function demoSubagents(at: number): J[] {
 export const topics: Record<string, J> = {
   master: { id: "master", title: "Master", state: "idle", group: "g-chats", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
-  t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
+  t1: { id: "t1", fleet_key: "fleet-t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   // A manager: Web client parity and Resumed audit are its team.
   t2: { id: "t2", title: "Fix the HUD resize", state: "question", group: "g-mux", master: false, manager: true, read: "0", created_ms: now - 200 * minute },
   // Waiting on approval, its session reloads for new tools the admin shared once it is idle.
@@ -226,7 +226,7 @@ export function derive(message: J): J {
   if (!out.responses) delete out.thinking;
   if (out.buttons) {
     out.buttons = out.buttons.map((row: J[]) =>
-      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^[ak]:.*:deny$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
+      row.map((b) => ({ ...b, role: b.data.startsWith("x:") && b.data.endsWith(":yes") ? "destructive" : /^(cancel|no)$/i.test(b.text) || /^(a:.*:reject|[ak]:.*:deny)$/.test(b.data) || b.data.endsWith(":no") ? "cancel" : undefined })),
     );
   }
   const parts: string[] = out.responses ?? [out.kind === "voice" ? out.transcript ?? "" : out.text];

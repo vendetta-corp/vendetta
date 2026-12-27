@@ -264,9 +264,10 @@ pub(super) fn resume_for_input(
 /// Whether `agent` is the process `resume_agent`'s receipt launched, as the
 /// app's send checks it: a sandbox's by its sandbox and the process the
 /// receipt names (its server and pane are the host's attach pane), a host
-/// one by its exact server and pane.
+/// one by its exact server and pane, which another worker's agent has listed
+/// under `worker`.
 pub(super) fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
-    match vendetta_protocol::sandbox_identity(key) {
+    match vendetta_protocol::sandbox_identity(vendetta_protocol::on_its_worker(key)) {
         Some((sandbox, _)) => {
             receipt["sandbox"]["name"] == sandbox
                 && agent["sandbox"]["name"] == sandbox
@@ -275,6 +276,10 @@ pub(super) fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
                     .is_none_or(|process| agent["process_key"] == process)
         }
         None => {
+            let (terminal, session) = match &agent["worker"] {
+                Value::Null => (agent, "tmux_session_id"),
+                worker => (worker, "session"),
+            };
             agent["sandbox"].is_null()
                 && receipt["server_key"]
                     .as_str()
@@ -282,9 +287,9 @@ pub(super) fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
                 && receipt["target"].as_str().is_some_and(|target| {
                     format!(
                         "{}:{}.{}",
-                        agent["tmux_session_id"].as_str().unwrap_or_default(),
-                        agent["window"].as_str().unwrap_or_default(),
-                        agent["pane"].as_str().unwrap_or_default()
+                        terminal[session].as_str().unwrap_or_default(),
+                        terminal["window"].as_str().unwrap_or_default(),
+                        terminal["pane"].as_str().unwrap_or_default()
                     ) == target
                 })
         }

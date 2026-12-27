@@ -18,6 +18,9 @@ struct ApprovalCardView: View {
     /// The Allow that waits on the dialog of a call not shown whole, and since when it asks.
     @State private var allowing: Choice?
     @State private var asksSince = ContinuousClock.now
+    /// The dialog a plan's Reject asks in, and what is typed there.
+    @State private var rejecting = false
+    @State private var why = ""
 
     var body: some View {
         Group {
@@ -30,9 +33,9 @@ struct ApprovalCardView: View {
             }
         }
         .frame(maxWidth: 520, alignment: .leading)
-        .onChange(of: message.buttons) { _, _ in (pressed, allowing) = (nil, nil) }
-        .onChange(of: card) { _, _ in allowing = nil }
-        .onChange(of: buttons) { _, _ in allowing = nil }
+        .onChange(of: message.buttons) { _, _ in (pressed, allowing, rejecting) = (nil, nil, false) }
+        .onChange(of: card) { _, _ in (allowing, rejecting) = (nil, false) }
+        .onChange(of: buttons) { _, _ in (allowing, rejecting) = (nil, false) }
         .alert(
             card.partial?.confirm ?? "", isPresented: Binding(get: { allowing != nil }, set: { if !$0 { allowing = nil } }),
             presenting: allowing
@@ -46,6 +49,15 @@ struct ApprovalCardView: View {
         } message: { _ in
             Text(card.partial?.note ?? "")
         }
+        .modifier(AsksWords(title: "Reject the plan", form: "reject \(message.id)", start: "", text: $why, isPresented: $rejecting) {
+            TextField("What should change? Optional.", text: $why, axis: .vertical).accessibilityIdentifier("approval-why")
+            Button("Reject") {
+                if let reject = message.buttons.joined().first(where: { Self.asksWhy($0, card) }) { press(reject, words: Self.words(why)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The agent goes on planning with what you write.")
+        })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(card.open ? "approval-card" : "approval-settled")
         .onAppear { if card.open && message.edited == nil { Haptics.attention() } }
@@ -64,18 +76,24 @@ struct ApprovalCardView: View {
     /// What the provider asked to run: its title, then the call.
     @ViewBuilder private var call: some View {
         CallMaker(card: card)
-        Text(card.title)
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(Quiet.ink)
-            .unhyphenated()
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("approval-title")
+        if let plan = card.plan {
+            MarkdownView(text: plan)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("approval-plan")
+        } else {
+            Text(card.title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(Quiet.ink)
+                .unhyphenated()
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("approval-title")
+        }
         ApprovalCall(card: card)
     }
 
     private var header: some View {
         AskHeader {
-            if card.titled {
+            if card.titled || card.plan != nil {
                 KindIcon(symbol: ToolIcon.symbol(card.kind), color: Color(uiColor: Quiet.kindUI(card.kind)))
                 Text(card.tool).font(.footnote).foregroundStyle(Quiet.ink2).unhyphenated()
                     .fixedSize(horizontal: false, vertical: true)
@@ -118,21 +136,22 @@ struct ApprovalCardView: View {
 
     static func symbol(_ outcome: String?) -> String {
         switch outcome {
-        case .some(let text) where text.hasPrefix("Allowed"): "checkmark.circle"
-        case "Denied": "xmark.circle"
+        case .some(let text) where text.hasPrefix("Allowed") || text == "Approved": "checkmark.circle"
+        case "Denied", "Rejected": "xmark.circle"
         default: "minus.circle"
         }
     }
 
     static func tone(_ outcome: String?) -> Color {
         switch outcome {
-        case .some(let text) where text.hasPrefix("Allowed"): Quiet.liveInk
-        case "Denied": Quiet.alarmInk
+        case .some(let text) where text.hasPrefix("Allowed") || text == "Approved": Quiet.liveInk
+        case "Denied", "Rejected": Quiet.alarmInk
         default: Quiet.muted
         }
     }
 
     private func answer(_ button: Choice) {
+        if Self.asksWhy(button, card) { return rejecting = true }
         guard Self.asksFirst(button, card) else { return press(button) }
         asksSince = .now
         allowing = button
@@ -143,13 +162,24 @@ struct ApprovalCardView: View {
         card.partial != nil && ChoiceRole(button) != .cancel && ChoiceRole(button) != .destructive && !button.data.hasSuffix(":deny")
     }
 
+    /// Whether `button` rejects a plan, which first asks what should change.
+    static func asksWhy(_ button: Choice, _ card: ApprovalCard) -> Bool {
+        card.plan != nil && ChoiceRole(button) == .cancel
+    }
+
+    /// What goes with a plan's rejection: nothing where nothing was typed, and no more than Vendetta takes.
+    static func words(_ typed: String) -> String? {
+        let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? nil : String(String.UnicodeScalarView(words.unicodeScalars.prefix(4_000)))
+    }
+
     static func stood(since: ContinuousClock.Instant) -> Bool {
         ContinuousClock.now - since >= .milliseconds(Kit.constants.answerGuardMs)
     }
 
-    private func press(_ button: Choice) {
+    private func press(_ button: Choice, words: String? = nil) {
         pressed = button.data
-        model.press(button, on: message)
+        model.press(button, on: message, value: words)
         // A press the server answers only with a toast must not lock the card.
         Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)

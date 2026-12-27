@@ -56,6 +56,7 @@ pub fn run(plugin: &'static dyn Plugin) -> ExitCode {
                 vendetta_protocol_rt::print_error(&error);
             } else {
                 eprintln!("{error:#}");
+                vendetta_protocol_rt::leave_error(&error);
             }
             ExitCode::FAILURE
         }

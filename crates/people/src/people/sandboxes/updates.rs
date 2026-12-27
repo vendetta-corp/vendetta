@@ -151,7 +151,8 @@ pub(crate) const LEFT: &str = "Not resumed ";
 pub(super) struct Restore {
     /// Conversations resumed on the same conversation after.
     keys: Vec<String>,
-    /// Agents that had no turn yet, named as not resumed.
+    /// Agents with no transcript found, named as not resumed: they had no
+    /// turn yet, or it could not be found or read.
     lost: Vec<String>,
     /// A Master ran: its worker's `start_master` starts it again, turn or
     /// not, as nothing else does on a person's worker.
@@ -203,7 +204,7 @@ pub(super) fn running_conversations(sandbox: &str) -> Restore {
 /// project file's reconciler got there first) is back.
 pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Restore) {
     for agent in &restore.lost {
-        println!("{LEFT}{agent}: it had no turn yet, so no conversation to resume");
+        println!("{LEFT}{agent}: no transcript of it was found");
     }
     if restore.master {
         start_master(&sandbox.name);

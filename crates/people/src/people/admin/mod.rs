@@ -720,7 +720,7 @@ fn project_remove(control: &mut dyn Handle, plan: &str) -> Result<Value> {
                 publish(Event::Agents);
             }
             for deletion in &deletions {
-                if let Err(error) = vendetta_agents::agents::deletion::carry_out(
+                if let Err(error) = vendetta_agents::agents::deletion::carry_out_removed(
                     deletion,
                     &terminals,
                     std::process::id(),

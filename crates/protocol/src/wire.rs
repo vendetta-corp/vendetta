@@ -155,6 +155,12 @@ pub enum Event {
     /// On a coordinator: a worker enrolled, linked, went unreachable, or was
     /// removed; reread `list_workers`.
     Workers,
+    /// The message log has something new, on a coordinator the copy of worker `worker`'s;
+    /// read it on with `chat_log_changes`.
+    ChatLog {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        worker: String,
+    },
     /// Supervised plugins only (topic `agent_lifecycle`): an agent's process
     /// appeared in the worker's scan, launched by it or found running. Comes
     /// for every running agent when a plugin subscribes.
@@ -225,6 +231,7 @@ impl Event {
             Self::Activity { .. } => Topic::Activity,
             Self::Coordinator => Topic::Coordinator,
             Self::Workers => Topic::Workers,
+            Self::ChatLog { .. } => Topic::ChatLog,
             Self::AgentStarted(_) | Self::AgentExited(_) => Topic::AgentLifecycle,
             Self::Resync => Topic::Resync,
         }
@@ -272,6 +279,7 @@ pub enum Topic {
     Activity,
     Coordinator,
     Workers,
+    ChatLog,
     AgentLifecycle,
     Resync,
 }

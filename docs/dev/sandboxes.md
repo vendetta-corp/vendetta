@@ -1,6 +1,6 @@
 # Sandboxes
 
-Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crates/link`. Rules: [people.md](people.md); tests: [people-tests.md](people-tests.md).
+`people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crates/link`. Rules: [people.md](people.md); tests: [people-tests.md](people-tests.md).
 
 ## Provisioners
 
@@ -49,4 +49,7 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 - Each pipe direction holds its window unacked at most.
 - Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
 - A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
+- Its chats' transcripts are copied out part by part (`sandboxes/chats.rs`), never while nothing changed, on a thread of their own: a sandbox that doesn't answer costs one bounded call, then a backoff. The store (`agents::message_log::sandboxes`) takes every byte as untrusted: no name or path from inside is used as one, each field and each total is bounded, and a transcript written anew begins another copy.
+- The log files a sandbox's conversation by its whole wrapped key (`logged_identity`), so an id made inside never names another's chat. Its rows are written once: only a call without an end still gets one.
+- Nothing said through its link deletes a chat from the log; only the owner's or its manager's Delete does, by the name it was asked with.
 - Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a silently refused connection's token and backs off 1 s, doubling to 30 s, when asking the worker for a caller token.

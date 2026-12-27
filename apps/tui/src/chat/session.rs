@@ -80,6 +80,8 @@ pub(crate) struct Settings {
     /// This worker's id in the fleet, whose entry falls back to `local`.
     pub own_worker: Option<String>,
     pub credentials: Credentials,
+    /// The device those credentials are, as the server knows it; none until it is paired.
+    pub device: String,
     /// The device file to keep the pairing in; tests keep none.
     pub keep: bool,
     /// When a coordinator pairing falls back to a worker and tries again.
@@ -93,7 +95,7 @@ pub(crate) struct Settings {
 /// What the chat view starts from, as the worker's control socket says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Plan {
-    Ready(Settings),
+    Ready(Box<Settings>),
     /// The app plugin is off: the words to show.
     Off(String),
     Failed(String),
@@ -130,16 +132,17 @@ fn local_url(endpoint: &Value) -> Option<String> {
 pub(crate) fn plan(wanted: Option<&str>) -> Plan {
     if let Ok(url) = std::env::var(URL_ENV) {
         let token = std::env::var(TOKEN_ENV).unwrap_or_default();
-        return Plan::Ready(Settings {
+        return Plan::Ready(Box::new(Settings {
             url: url.clone(),
             local: Some(url),
             own_worker: None,
             credentials: Credentials::Token(token),
+            device: String::new(),
             keep: false,
             timers: Timers::default(),
             live_diffs: true,
             host: None,
-        });
+        }));
     }
     let saved = load_device();
     let plan = match wanted {
@@ -178,30 +181,31 @@ fn plan_to(
         bail!(why);
     }
     let url = host.url.clone().expect("it has an app");
-    let token = match saved {
-        Some(saved) => saved.token,
+    let device = match saved {
+        Some(saved) => saved,
         // This computer's app pairs the terminal, for every computer of the owner's.
         None => match plan_with(Ok(control), None)? {
             Plan::Ready(here) => {
-                let token = pair_here(&here)?;
+                let device = pair_here(&here)?;
                 let paired = Instant::now();
                 loop {
                     std::thread::sleep(SPREADS_EVERY);
-                    if answers(&url, &token) || paired.elapsed() >= SPREADS_WITHIN {
+                    if answers(&url, &device.token) || paired.elapsed() >= SPREADS_WITHIN {
                         break;
                     }
                 }
-                token
+                device
             }
             other => return Ok(other),
         },
     };
     let own = known.into_iter().find(|host| host.here);
-    Ok(Plan::Ready(Settings {
+    Ok(Plan::Ready(Box::new(Settings {
         url,
         local: None,
         own_worker: own.map(|host| host.id).filter(|id| !id.is_empty()),
-        credentials: Credentials::Token(token),
+        credentials: Credentials::Token(device.token),
+        device: device.device,
         keep: true,
         // The owner chose it: no fallback, however long it is down.
         timers: Timers {
@@ -210,25 +214,26 @@ fn plan_to(
         },
         live_diffs: true,
         host: Some(host),
-    }))
+    })))
 }
 
-/// Pairs with this computer's app and keeps the device; its token.
-fn pair_here(here: &Settings) -> Result<String> {
+/// Pairs with this computer's app and keeps the device.
+fn pair_here(here: &Settings) -> Result<Device> {
     let first = first_frame(&here.credentials, &Resume::default(), true, true);
     let paired = first_answer(&here.url, &first, &["paired"])
         .context("Could not pair with the app plugin")?;
     let token = paired["token"]
         .as_str()
         .context("The app plugin gave no token")?;
+    let device = Device {
+        token: token.to_owned(),
+        device: paired["device"].as_str().unwrap_or_default().to_owned(),
+        url: here.url.clone(),
+    };
     if here.keep {
-        save_device(&Device {
-            token: token.to_owned(),
-            device: paired["device"].as_str().unwrap_or_default().to_owned(),
-            url: here.url.clone(),
-        })?;
+        save_device(&device)?;
     }
-    Ok(token.to_owned())
+    Ok(device)
 }
 
 fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device>) -> Result<Plan> {
@@ -237,16 +242,17 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
         // Paired already: the app answers without the worker's word.
         Err(_) if saved.is_some() => {
             let saved = saved.expect("checked");
-            return Ok(Plan::Ready(Settings {
+            return Ok(Plan::Ready(Box::new(Settings {
                 url: saved.url.clone(),
                 local: Some(saved.url),
                 own_worker: None,
                 credentials: Credentials::Token(saved.token),
+                device: saved.device,
                 keep: true,
                 timers: Timers::default(),
                 live_diffs: true,
                 host: None,
-            }));
+            })));
         }
         Err(error) => {
             return Err(error.context(
@@ -268,16 +274,17 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
             .ok()
             .and_then(|endpoint| local_url(&endpoint))
             .unwrap_or(saved.url);
-        return Ok(Plan::Ready(Settings {
+        return Ok(Plan::Ready(Box::new(Settings {
             url: local.clone(),
             local: Some(local),
             own_worker,
             credentials: Credentials::Token(saved.token),
+            device: saved.device,
             keep: true,
             timers: Timers::default(),
             live_diffs: true,
             host: None,
-        }));
+        })));
     }
     let paired = control.call(
         "service_call",
@@ -301,7 +308,7 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
         .filter(|url| !url.is_empty())
         .context("The app plugin gave no endpoint")?;
     // The pairing is this worker's, and so is every link after it.
-    Ok(Plan::Ready(Settings {
+    Ok(Plan::Ready(Box::new(Settings {
         url: url.to_owned(),
         local: Some(url.to_owned()),
         own_worker,
@@ -309,11 +316,12 @@ fn plan_with(control: Result<vendetta_protocol_rt::Client>, saved: Option<Device
             code: code.to_owned(),
             device_name: device_name(),
         },
+        device: String::new(),
         keep: true,
         timers: Timers::default(),
         live_diffs: true,
         host: None,
-    }))
+    })))
 }
 
 /// The link's state, as the view shows it.
@@ -339,8 +347,9 @@ pub(crate) enum Incoming {
     /// The kit's endpoints as they stand: which serves now, the paired
     /// worker, and the fleet's workers, for what is out of reach.
     Endpoint(Box<Reach>),
-    /// The device was paired: its token is kept, or `error` says why not.
+    /// This is `device` now, paired: its token is kept, or `error` says why not.
     Paired {
+        device: String,
         error: Option<String>,
     },
 }
@@ -782,7 +791,10 @@ impl Connection {
                     .keep
                     .then(|| save_device(&device).err().map(|e| format!("{e:#}")))
                     .flatten();
-                let _ = self.reporter.report(Incoming::Paired { error });
+                let _ = self.reporter.report(Incoming::Paired {
+                    device: device.device,
+                    error,
+                });
             }
             if matches!(kind.as_str(), "snapshot" | "welcome") {
                 self.endpoints.serving(frame["self_worker"].as_str());
@@ -1062,6 +1074,7 @@ mod tests {
                 code: "123456".into(),
                 device_name: "Terminal on box".into(),
             },
+            device: String::new(),
             keep: false,
             timers: Timers::default(),
             live_diffs: true,
@@ -1076,7 +1089,7 @@ mod tests {
             );
             first
         });
-        assert_eq!(pair_here(&here).unwrap(), "new");
+        assert_eq!(pair_here(&here).unwrap().token, "new");
         assert!(app.join().unwrap().contains("123456"));
     }
 
@@ -1228,6 +1241,7 @@ mod tests {
                 local: None,
                 own_worker: None,
                 credentials: Credentials::Token("t".into()),
+                device: String::new(),
                 keep: false,
                 timers: Timers::default(),
                 live_diffs: true,

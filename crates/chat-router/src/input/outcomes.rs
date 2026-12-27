@@ -25,6 +25,9 @@ impl Router {
             && fresh.process_key == current.process_key
         {
             self.active()?;
+            if self.goes_saved(update, &fresh) {
+                return Ok(true);
+            }
             if self.hold_behind_state(index, update, &fresh)? {
                 return Ok(false);
             }
@@ -309,6 +312,10 @@ impl Router {
         let Err(error) = result else {
             return result;
         };
+        // It says nothing of the input, which waits.
+        if self.unlisted(&error) {
+            return Err(error.context(unlisted::Untaken));
+        }
         // A stop is no failure of the input: its claim stays, and the next run tells the owner.
         self.active()?;
         delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));

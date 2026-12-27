@@ -92,7 +92,7 @@ struct Plugins {
 }
 
 fn main() {
-    // tmux's pipe for a pane: no config, no worker, gone in a moment.
+    // tmux's pipe for a pane: no config, no worker, gone once the plugin has it.
     let args: Vec<String> = std::env::args().collect();
     if let [_, tap, socket, pane] = &args[..]
         && tap == "tap"

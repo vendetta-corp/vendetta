@@ -4680,6 +4680,7 @@ dependencies = [
  "clap",
  "libc",
  "resvg",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -5415,9 +5416,11 @@ dependencies = [
 name = "vendetta-message-log"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "rusqlite",
  "rustix",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "vendetta-safe-fs",

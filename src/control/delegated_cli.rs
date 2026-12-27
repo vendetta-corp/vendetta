@@ -1,5 +1,6 @@
 //! `vendetta owner`: what agents may do in the owner's place
-//! (`[owner] agents_may`), and the owner's confirm of it.
+//! (`[owner] agents_may`), the coordinator's shared launch settings that
+//! wait, and the owner's confirm of both.
 
 use super::delegated::{NEVER, does};
 use anyhow::{Context, Result, bail};
@@ -10,14 +11,16 @@ use vendetta_protocol_rt::Client;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum Command {
-    /// [owner] agents_may: what each name lets agents do, what is in force, and what waits for you
+    /// [owner] agents_may: what each name lets agents do, what is in force, and what waits for
+    /// you, changed shared launch settings included
     Status {
         /// Print JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Review and confirm [owner] agents_may as it stands. From an agent, asks the owner on
-    /// a card in its chat; exits 75 with the request while they have not answered.
+    /// Review and confirm [owner] agents_may as it stands, and changed launch settings the
+    /// coordinator shares (a harness's args and env). From an agent, waits for the owner's
+    /// answer on their card; exits 75 with the request while they have not answered.
     Confirm {
         /// Confirm without asking, after reviewing `vendetta owner status`.
         #[arg(long)]
@@ -104,7 +107,22 @@ pub(crate) fn text(state: &OwnerAgentsState) -> String {
     if !unnamed.is_empty() {
         out.push_str(&format!("It may also name: {}\n", unnamed.join(", ")));
     }
+    if let Some(launch) = &state.launch {
+        out.push_str("\nThe coordinator's shared launch settings changed:\n");
+        for change in &launch.changes {
+            out.push_str(&format!("  {}: {}\n", change.title, change.detail));
+        }
+    }
     out
+}
+
+/// What waits for the owner, in a few words; nothing, empty.
+fn waits(state: &OwnerAgentsState) -> String {
+    let mut waiting = state.pending.clone();
+    if state.launch.is_some() {
+        waiting.push("the shared launch settings".into());
+    }
+    waiting.join(", ")
 }
 
 /// Whether to confirm: `--yes`, or the owner's y at a terminal.
@@ -154,11 +172,9 @@ pub fn run(command: Command) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&state)?);
             } else {
                 print!("{}", text(&state));
-                if !state.pending.is_empty() {
-                    println!(
-                        "Waiting for you: {}. Confirm with `vendetta owner confirm`.",
-                        list(&state.pending)
-                    );
+                let waits = waits(&state);
+                if !waits.is_empty() {
+                    println!("Waiting for you: {waits}. Confirm with `vendetta owner confirm`.");
                 }
             }
         }
@@ -169,7 +185,7 @@ pub fn run(command: Command) -> Result<()> {
             json,
         } => {
             let state = client.request(&OwnerAgents {})?;
-            if state.pending.is_empty() && request.is_none() {
+            if waits(&state).is_empty() && request.is_none() {
                 if !json {
                     print!("{}", text(&state));
                     println!("Nothing waits for your confirmation.");
@@ -179,7 +195,7 @@ pub fn run(command: Command) -> Result<()> {
             if !json && request.is_none() {
                 print!("{}", text(&state));
             }
-            // An agent: the owner confirms on a card in its chat. Anyone else
+            // An agent: the owner confirms on the worker's card. Anyone else
             // is refused `secret_confirm`, which is for agents alone.
             let probe = SecretConfirmArgs {
                 subject: ConfirmSubject::OwnerAgents,
@@ -201,13 +217,19 @@ pub fn run(command: Command) -> Result<()> {
                 println!("Not confirmed.");
                 return Ok(());
             }
+            let launch = state.launch.map(|launch| launch.hash);
+            let confirmed_launch = launch.is_some();
             let state = client.request(&OwnerAgentsConfirm {
                 agents_may: state.configured,
+                launch,
             })?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&state)?);
             } else {
                 println!("Confirmed. In force: {}.", list(&state.effective));
+                if confirmed_launch {
+                    println!("Agents started from now on take the shared launch settings.");
+                }
             }
         }
         Command::Run { .. } => unreachable!("handled above"),

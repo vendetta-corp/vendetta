@@ -13,6 +13,7 @@ Vendetta makes no compatibility guarantee between releases: a release may change
 - After Escape in Claude's terminal, your message from the apps, Telegram, or Discord continues the chat, as if you typed it there. A draft in the terminal's message box stays. Messages from agents and schedules still don't go through until you write.
 - A Claude agent that stays unknown after an update reads its state again by itself. If it can't, it is restarted at rest, in the same conversation. An agent you started by hand is left alone, and its chat says what you can do; so is one whose login was renewed.
 - The apps no longer miss new messages, or a whole chat, after a worker's link to the coordinator drops. The coordinator's app, ntfy, and webhooks keep running when a link drops or hangs.
+- What is said in a [sandbox](/running/sandboxes/#its-chats) is kept on its computer, as other chats are: you read it while the sandbox is stopped and after it is removed, until you delete the chat. Update your sandboxes to have it.
 - After a restart, a chat whose history isn't loaded yet says "Loading history" instead of "No messages yet". The chat you open loads first.
 - The same words sent twice, as "continue" or "yes", show each time in the apps after a reconnect.
 - A GitHub run on `ubuntu-24.04` no longer sometimes fails with "The agent ended, and how is not known" once its agent has ended.

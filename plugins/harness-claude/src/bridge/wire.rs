@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 use vendetta_harness::Reported;
+use vendetta_harness::edits::key_of;
 use vendetta_harness::native::{self, Approval, Delivery, Naming, Usage};
 use vendetta_harness::status::Background;
 use vendetta_harness::wire::ToolCall;
@@ -49,7 +50,11 @@ pub(super) struct WireSnapshot {
     pub(super) state: State,
     pub(super) can_submit: bool,
     #[serde(default)]
+    pub(super) keeps_ids: Option<Value>,
+    #[serde(default)]
     pub(super) question: Option<Value>,
+    #[serde(default)]
+    pub(super) question_call: Option<Value>,
     #[serde(default)]
     pub(super) todos: Option<Value>,
     #[serde(default)]
@@ -289,7 +294,11 @@ pub(super) struct Snapshot {
     pub(super) cwd: String,
     pub(super) state: State,
     pub(super) can_submit: bool,
+    /// The Mod knows a message that comes again by its id.
+    pub(super) keeps_ids: bool,
     pub(super) question: Option<Question>,
+    /// The key of the call that asks it.
+    pub(super) question_call: Option<String>,
     pub(super) todos: Option<TodoSnapshot>,
     pub(super) todos_supported: bool,
     /// Its subagents' calls in flight, as the Mod sends them.
@@ -336,7 +345,9 @@ impl Snapshot {
             cwd: wire.cwd,
             state: wire.state,
             can_submit: wire.can_submit,
+            keeps_ids: part::<bool>(wire.keeps_ids).unwrap_or(false),
             question: part(wire.question),
+            question_call: token(wire.question_call).map(|id| key_of(&id)),
             todos: part(wire.todos),
             todos_supported: wire.todos_supported,
             tools: part(wire.tools).unwrap_or_default(),
@@ -370,7 +381,8 @@ fn approvals(sent: Vec<Value>) -> Vec<Approval> {
     sent.into_iter()
         .take(native::MAX_APPROVALS)
         .filter_map(|value| {
-            let approval: Approval = serde_json::from_value(value).ok()?;
+            let mut approval: Approval = serde_json::from_value(value).ok()?;
+            approval.call = approval.call.map(|id| key_of(&id));
             approval.validate().ok()?;
             // With the comma or bracket after it.
             let bytes = serde_json::to_vec(&approval).ok()?.len() + 1;
@@ -511,6 +523,18 @@ pub(super) struct Fate {
     pub(super) id: String,
     pub(super) state: Delivery,
 }
+/// A permission dialog that ended, whose transcript does not say so; `owner` when they are known to
+/// have answered it.
+#[derive(Deserialize)]
+pub(super) struct Ended {
+    pub(super) v: u8,
+    pub(super) session_id: String,
+    pub(super) call: String,
+    pub(super) tool: String,
+    pub(super) allowed: bool,
+    pub(super) subagent: bool,
+    pub(super) owner: bool,
+}
 /// The row Claude stored messages as, each its `part` of it (`rows.js`).
 #[derive(Deserialize)]
 pub(super) struct Stored {
@@ -569,6 +593,8 @@ pub(super) enum Operation {
     Approve {
         approval_id: String,
         allow: bool,
+        #[serde(default)]
+        words: Option<String>,
     },
     Withdraw {
         prompt: String,

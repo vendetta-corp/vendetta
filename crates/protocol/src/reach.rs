@@ -29,7 +29,8 @@ pub enum Reach {
     /// or a secret request, which these may ask of another's.
     Given(Asker),
     /// It runs on the worker `at` names, for the owner only (`jobs` for this
-    /// worker's agents too), else on this one.
+    /// worker's agents too, and what `[owner] agents_may` names where both
+    /// workers let agents), else on this one.
     At,
     /// It is this worker's alone, and why.
     Here(&'static str),
@@ -125,6 +126,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "read_agent_question",
             "read_agent_todos",
             "restart_agent",
+            "resume_agent",
             "send_image",
             "send_message",
             "wait_for_agent",
@@ -149,8 +151,6 @@ const TABLE: &[(Reach, &[&str])] = &[
     (Agent(ID_OR_CONVERSATION, Owner), &["set_agent_choice"]),
     (Agent(&["conversation_key"], Owner), &["read_agent_tool"]),
     (Agent(&["key"], Owner), &["agent_instructions"]),
-    // The reconciler resumes the declared agents it placed elsewhere.
-    (Agent(ID, OwnerOrWorker), &["resume_agent"]),
     (
         Agent(&["agents"], Owner),
         &["ephemeral_agents", "keep_agents"],
@@ -166,7 +166,10 @@ const TABLE: &[(Reach, &[&str])] = &[
         &["conversation_unsaved"],
     ),
     (Given(Anyone), &["prompts"]),
-    (Given(OwnerOrWorker), &["cancel_alert", "cancel_prompt"]),
+    (
+        Given(OwnerOrWorker),
+        &["cancel_alert", "cancel_prompt", "edit_prompt"],
+    ),
     (Given(Owner), &["secret_decide"]),
     // Listings merged across the workers.
     (
@@ -223,6 +226,7 @@ const TABLE: &[(Reach, &[&str])] = &[
     (
         Fleet,
         &[
+            "coordinator_compare",
             "coordinator_invite",
             "coordinator_remove",
             "coordinator_status",
@@ -441,6 +445,7 @@ const TABLE: &[(Reach, &[&str])] = &[
             "schedule_upsert",
             "set_declared",
             "team_update",
+            "transcript_part",
         ],
     ),
     // docs/dev/coordinator.md, "Behavior to preserve".
@@ -463,6 +468,16 @@ const TABLE: &[(Reach, &[&str])] = &[
             "sharing_set",
             "sharing_sources",
             "unshare",
+        ],
+    ),
+    (
+        Here("a computer reads its own message log alone; the coordinator has the copies"),
+        &[
+            "chat_log",
+            "chat_log_changes",
+            "chat_log_chats",
+            "chat_log_file",
+            "chat_log_page",
         ],
     ),
     (
@@ -627,6 +642,7 @@ mod tests {
             "record_prompt",
             "report_shown",
             "team_update",
+            "transcript_part",
         ],
         // An agent's, which its handler sends on or the coordinator records.
         &[

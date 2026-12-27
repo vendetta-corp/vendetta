@@ -4,7 +4,7 @@ Hooks: `$CODEX_HOME/hooks.json`; titles: `session_index.jsonl` beside `sessions/
 
 ## Behavior to preserve
 
-The owner's rules: change them only when asked; add new ones here.
+The owner's rules: change only when asked; add new ones here.
 
 - A hook records no prompt, answer, tool name, or tool argument, and never reports another
   thread's event. Sub-agents are read from their rollouts, never written.

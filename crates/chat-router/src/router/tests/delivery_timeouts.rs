@@ -240,6 +240,7 @@ fn pending_delivery_timeout_never_retires_agent_mutations() {
         Pending::Terminate {
             sequence: 1,
             delete: false,
+            kept: false,
         },
         Pending::DeleteTopic { sequence: 1 },
     ] {

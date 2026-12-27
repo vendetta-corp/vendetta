@@ -1,6 +1,6 @@
 # Workflows
 
-Rules for `workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/src/rpc/workflows.rs`. Guide: `docs/workflows.md`; design and decisions: `docs/dev/plans/workflows.md`; methods: docs/protocol.md, "Workflows".
+`workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/src/rpc/workflows.rs`. Guide: `docs/workflows.md`; design and decisions: `docs/dev/plans/workflows.md`; methods: docs/protocol.md, "Workflows".
 
 ## Where things live
 
