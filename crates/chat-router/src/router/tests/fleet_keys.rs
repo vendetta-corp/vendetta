@@ -807,3 +807,62 @@ fn a_delete_waits_for_a_computer_that_is_off_and_is_taken_back() {
     assert_eq!(waits(&harness), None);
     assert!(harness.lock().waiting_deletions.is_empty());
 }
+
+/// Worker B relays Ana's and Bob's chats too, Ana's first in the list. While she is away, only
+/// her other chat waits with it; where only one chat is refused, none does.
+#[test]
+fn a_person_who_is_away_holds_up_only_their_own_notes() {
+    for (why, hers) in [
+        ("peer_unreachable: ana is not linked", 1),
+        ("not_shared: only a shared chat has notes between people", 2),
+    ] {
+        let (_directory, harness, mut router) = fixture("idle");
+        let key = |person: Option<&str>, session: &str| {
+            let inner = vendetta_protocol::serialized_key("conversation", &["omp", session]);
+            let own = match person {
+                Some(person) => vendetta_protocol::peer_key(person, &inner).unwrap(),
+                None => inner,
+            };
+            vendetta_protocol::relayed_key(B, &own).unwrap()
+        };
+        let keys = [
+            key(Some("ana"), "1"),
+            key(Some("ana"), "2"),
+            key(None, "3"),
+            key(Some("bob"), "4"),
+        ];
+        {
+            let mut h = harness.lock();
+            h.away_from_worker = true;
+            h.workers = Some(json!({"workers": [{"id": B, "name": "beta", "state": "linked"}]}));
+            h.agents = (keys.iter().enumerate())
+                .map(|(at, key)| {
+                    let mut agent = project_agent("project", &at.to_string());
+                    let process = ["boot", "omp", &(at + 1).to_string(), "1"];
+                    let process = vendetta_protocol::serialized_key("process", &process);
+                    agent["conversation_key"] = json!(key);
+                    agent["process_key"] = json!(on(B, &process));
+                    agent["shares"] = json!([{"id": "s-1", "person": "cleo", "name": "Cleo"}]);
+                    agent
+                })
+                .collect();
+            h.fail_person_notes = Some(why);
+            h.fail_person_notes_of = "ana";
+        }
+        router.tick().unwrap();
+        assert_eq!(router.state.topics.len(), keys.len());
+        router.set_inbox(Arc::default());
+        for _ in 0..5 {
+            router.tick().unwrap();
+        }
+        let h = harness.lock();
+        let asked: Vec<&str> = (h.calls.iter())
+            .filter(|(name, _)| name == "person_notes")
+            .map(|(_, args)| args["conversation_key"].as_str().unwrap())
+            .collect();
+        assert_eq!(asked[0], keys[0], "{why}");
+        let times = |key: &String| asked.iter().filter(|asked| *asked == key).count();
+        assert_eq!(times(&keys[0]) + times(&keys[1]), hers, "{why}: {asked:?}");
+        assert_eq!((times(&keys[2]), times(&keys[3])), (1, 1), "{why}");
+    }
+}
