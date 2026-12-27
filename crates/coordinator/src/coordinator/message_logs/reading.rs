@@ -1,7 +1,7 @@
 //! The owner's app reads the copies here, whether or not a computer is linked: on a connection of
 //! its own, which goes to no worker. No other plugin, person or worker does.
 
-use super::{DELETE, MessageLogs, delete_later, lock};
+use super::{MessageLogs, lock};
 use crate::coordinator::{plugins::Taken, serve::Coordinator};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use std::{
         Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::UNIX_EPOCH,
+    time::{Duration, UNIX_EPOCH},
 };
 use vendetta_agents::agents::message_log::reading::{Source, answer, worker};
 use vendetta_message_log::Error;
@@ -27,6 +27,8 @@ use vendetta_protocol::{
 
 /// The name in the hello of the app's connections that read the copies.
 pub(crate) const READER: &str = "message-log";
+/// How long a worker has to delete an agent: it may have to stop it first.
+const DELETE: Duration = Duration::from_secs(120);
 
 /// Which copies have something new, for each connection that follows them.
 #[derive(Default)]
@@ -207,17 +209,12 @@ fn read(coordinator: &Coordinator, method: &str, params: Value) -> Result<Value>
     })?
 }
 
-/// `delete_agent`: at its worker, or once that is back; and here, also what that has no more.
+/// `delete_agent`: at its worker, which alone can say whether it is at work; and here, what that has
+/// no more.
 fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
     let asked: DeleteAgent = serde_json::from_value(params)?;
     let (id, agent) = worker_identity(&asked.agent).context("It names no worker's agent")?;
     let logs = &coordinator.message_logs;
-    let deleted = |continues: Option<&str>| AgentDeleted {
-        agent: asked.agent.clone(),
-        deleted: true,
-        continues: continues.map(Into::into),
-        ..Default::default()
-    };
     if let Ok(link) = coordinator.router.link(id) {
         let answer = link
             .lease()?
@@ -233,9 +230,10 @@ fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
             }
         }
     } else if coordinator.registry.is_owner_worker(id) {
-        delete_later(coordinator, &json!({ "agent": asked.agent }))?;
-        let later = "Its computer is off, and deletes it once it is back";
-        return Ok(serde_json::to_value(deleted(Some(later)))?);
+        bail!(
+            "worker_unreachable: Its computer is off or can't be reached, so its chat stays; delete \
+             it once the computer is back"
+        );
     }
     let Some((harness, session)) = vendetta_protocol::conversation_identity(agent) else {
         bail!("It names no agent's conversation");
@@ -247,5 +245,9 @@ fn delete(coordinator: &Coordinator, params: Value) -> Result<Value> {
         copied.delete_conversation(harness, session)
     })?;
     logs.readers.tell(id);
-    Ok(serde_json::to_value(deleted(None))?)
+    Ok(serde_json::to_value(AgentDeleted {
+        agent: asked.agent.clone(),
+        deleted: true,
+        ..Default::default()
+    })?)
 }

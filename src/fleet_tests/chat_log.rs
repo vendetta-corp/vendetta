@@ -111,18 +111,30 @@ fn the_app_reads_and_deletes_every_chat_kept_whether_its_computer_is_on_or_off()
     let page = json!({"worker": id, "chat": chat(&after)});
     assert!(app.call("chat_log_page", page).is_err());
 
-    // Off, its copy is there still, and can be deleted.
+    // Off, its copy is there still and stays: only the computer can say whether it is at work.
     coordinator.cut();
     wait(
         || "B is off".into(),
         || listed(&app)[0]["as_of_ms"].as_i64().map(drop),
     );
+    let refused = app.call("delete_agent", json!({"agent": there(&before)}));
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("its chat stays"), "{refused}");
     let page = json!({"worker": id, "chat": chat(&before)});
     let copied: LogPage = ask(&app, "chat_log_page", page);
     assert_eq!(texts(&copied), ["Go", "said-before-clear"]);
-    let deleted = app.call("delete_agent", json!({"agent": there(&before)}));
-    assert_eq!(deleted.unwrap()["deleted"], true);
-    assert!(!copies.holds("said-before-clear"));
+
+    coordinator.restore();
+    wait(
+        || "the chat is deleted once B is back".into(),
+        || {
+            let deleted = app.call("delete_agent", json!({"agent": there(&before)}));
+            (deleted.ok()?["deleted"] == true).then_some(())
+        },
+    );
+    gone("the chat before /clear", || {
+        holds(&log, "said-before-clear") || copies.holds("said-before-clear")
+    });
     let chats: LogChats = ask(&app, "chat_log_chats", json!({"worker": id}));
     assert_eq!(chats.chats, []);
 }
