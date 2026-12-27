@@ -6,8 +6,8 @@ the Mod installed, and a synthetic loopback model. The project has a command,
 /probe, whose body carries a marker. Sent while a tool runs, the command is
 accepted, never joins the running turn as text, and runs exactly once after
 the turn ends: the model reads its body, with its arguments, in a request of
-its own. It settles at once, shows above Claude's prompt until then, and the
-session takes other prompts meanwhile. Sent idle, it runs at once. A /compact whose
+its own. It settles at once, shows above Claude's prompt until then, and a prompt
+sent after it is taken at once and goes after it, in order. Sent idle, it runs at once. A /compact whose
 summary takes longer than the helper's deadline is accepted while it runs, and a prompt
 sent meanwhile waits held and reaches the model once it has compacted. Nothing touches
 the terminal.
@@ -223,8 +223,8 @@ def main():
             # Accepted by the Mod's hold, not left to the helper's deadline.
             assert settled < 1.5, f'The command settled only at the helper deadline: {receipt}'
 
-            # The session takes another prompt while the command waits.
-            send(MEANWHILE)
+            # Another prompt is taken while the command waits, and goes after it.
+            assert send(MEANWHILE).get('delivery') == 'waiting'
             wait(lambda: f'/probe {BUSY_ARG}' in screen(),
                  lambda: f'The held command is not shown above the prompt:\n{screen()}', timeout=5)
             assert not carrying(BUSY_ARG), 'Read before the turn ended'
@@ -235,12 +235,15 @@ def main():
             first = carrying(BUSY_ARG)[0]
             assert PROBE in first, f'The command ran as text, not as itself: {first[-400:]}'
             assert f'/probe {BUSY_ARG}' not in carrying(TOOL_ID)[0], 'The command joined the turn as text'
-            assert MEANWHILE in carrying(TOOL_ID)[0], 'The prompt sent after the command did not join the tool result'
-            wait(idle, lambda: f'Claude did not end the command\'s turn:\n{screen()}')
+            assert MEANWHILE not in first, 'The prompt sent after the command went before it'
+            wait(lambda: carrying(MEANWHILE),
+                 lambda: f'The prompt sent after the command never reached the model:\n{screen()}')
+            wait(idle, lambda: f'Claude did not end the prompt\'s turn:\n{screen()}')
             with lock:
                 last = requests[-1]
             assert last.count(f'{PROBE} {BUSY_ARG}') == 1, 'The mid-turn command ran more than once'
-            assert len(carrying(f'{PROBE} {BUSY_ARG}')) == 1, 'The mid-turn command ran more than once'
+            # Its own request, and the prompt's after it, whose history has it.
+            assert len(carrying(f'{PROBE} {BUSY_ARG}')) == 2, 'The mid-turn command ran more than once'
 
             # /compact outlasts the helper's deadline: accepted while it runs, never
             # uncertain, and a prompt sent meanwhile goes once it has compacted.
@@ -265,7 +268,7 @@ def main():
                      lambda m=marker: f'{m!r} never reached the model:\n{screen()}', timeout=60)
                 wait(idle, lambda: f'Claude did not end the backslash turn:\n{screen()}', timeout=60)
         print('PASS a slash command sent to a Claude session runs at once idle, and sent mid-turn '
-              'settles at once, leaves the session taking prompts, and runs once after the turn ends; '
+              'settles at once, runs once after the turn ends, and goes before a prompt sent after it; '
               'a long /compact is accepted and a prompt sent meanwhile goes after it')
     finally:
         if control is not None:
