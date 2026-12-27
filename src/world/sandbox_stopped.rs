@@ -2,8 +2,8 @@
 //!
 //! - they read exited from the host's copy, and a send is refused with
 //!   `sandbox_stopped`;
-//! - `resume_agent` starts the sandbox and resumes one there, and names the
-//!   process also of one that ended before a listing had it;
+//! - `resume_agent` starts the sandbox and resumes one there, and says at once
+//!   that one ended before a listing had it;
 //! - `vendetta agent send` to one resumes it inside, then sends once;
 //! - `delete_history` takes the plan as `plan_history_deletion` gave it,
 //!   and the entry is never listed again;
@@ -490,36 +490,16 @@ fn a_resumed_agent_that_ends_at_once_is_not_waited_for() {
         exited = entry(&host, &agent["conversation_key"]).unwrap_or(Value::Null);
         exited["exited"] == true
     });
-    // Each agent's status record is named by its pid.
-    let hooks = host
-        .inside(NAME)
-        .run(vendetta_agents::agents::hooks::directory);
-    let pids = || -> std::collections::BTreeSet<u64> {
-        let files = std::fs::read_dir(&hooks).unwrap().flatten();
-        files
-            .filter_map(|file| file.path().file_stem()?.to_str()?.parse().ok())
-            .collect()
-    };
-    let before = pids();
-    let (resumed, took) = std::thread::scope(|scope| {
-        let resuming = scope.spawn(|| {
-            let began = std::time::Instant::now();
-            let resumed = host
-                .worker
-                .call("resume_agent", json!({"id": exited["id"]}));
-            (resumed.unwrap(), began.elapsed())
-        });
-        let mut started = None;
-        wait("the resumed agent starts", || {
-            started = pids().difference(&before).next().copied();
-            started.is_some()
-        });
-        super::project_file::kill(&json!({"pid": started}));
-        resuming.join().unwrap()
-    });
+    // Its agents' folder: the resumed one ends once it has reported.
+    std::fs::write(host.home(NAME).join(".local/state/world/ends"), "").unwrap();
+    let began = std::time::Instant::now();
+    let resumed = host
+        .worker
+        .call("resume_agent", json!({"id": exited["id"]}));
+    let (resumed, took) = (resumed.unwrap_err().to_string(), began.elapsed());
     assert!(took.as_secs() < 10, "{took:?}");
     assert!(
-        resumed["process_key"].is_string() && resumed["process_key"] != agent["process_key"],
+        resumed.contains("It ended right after it was resumed"),
         "{resumed}"
     );
 }

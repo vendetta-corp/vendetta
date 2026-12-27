@@ -425,3 +425,38 @@ fn an_agent_that_names_its_conversation_after_the_listing_is_still_stopped() {
         .unwrap();
     assert_eq!(closed["terminated"], true, "{closed}");
 }
+
+/// Its first prompt came after Delete was asked: that conversation is not the
+/// one to delete, so the agent runs on.
+#[test]
+fn a_delete_leaves_an_agent_that_began_its_first_conversation() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    world.status(&agent, json!({"session_id": "", "state": "idle"}));
+    let mut process = String::new();
+    wait("listed", || {
+        let listed = world.listed(&agent).unwrap_or_default();
+        process = listed["process_key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        !process.is_empty()
+    });
+    let mut worker = world.worker();
+    let mut listed = Value::Null;
+    wait("listed with no conversation", || {
+        let listing = worker.call("list_agents", json!({})).unwrap();
+        listed = (listing["agents"].as_array().unwrap().iter())
+            .find(|listed| listed["process_key"] == process.as_str())
+            .cloned()
+            .unwrap_or_default();
+        listed["session_id"] == "" && listed["state"] == "idle"
+    });
+    world.status(&agent, json!({"session_id": "first", "state": "running"}));
+    let deleted = worker.stop_and_delete(&process, &[listed], true).unwrap();
+    assert!(
+        deleted.is_err_and(|why| why.contains("changed while being stopped")),
+        "deleted with its first conversation"
+    );
+    assert!(world.listed(&agent).is_some(), "stopped");
+}

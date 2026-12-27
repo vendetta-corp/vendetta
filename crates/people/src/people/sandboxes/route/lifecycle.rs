@@ -463,8 +463,8 @@ pub(super) fn resume(
     let before = last_run(&link, &target.key).map(|(process, _)| process);
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
-    // The resumed process, once the sandbox lists it, or its history has it as
-    // exited: one that ended before a listing saw it is in none.
+    // The resumed process, once the sandbox lists it. One that ended before a
+    // listing saw it is in none: the history has it as exited.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let mut process = None;
     while process.is_none() && std::time::Instant::now() < deadline {
@@ -476,11 +476,13 @@ pub(super) fn resume(
                 .find(|agent| text(agent, "conversation_key") == target.key)
                 .map(|agent| text(agent, "process_key").to_owned());
         }
-        if process.is_none() && before.is_some() {
-            process = last_run(&link, &target.key)
-                .filter(|(last, exited)| *exited && before.as_ref() != Some(last))
-                .map(|(last, _)| last);
-        }
+        let last = (process.is_none() && before.is_some())
+            .then(|| last_run(&link, &target.key))
+            .flatten();
+        ensure!(
+            !last.is_some_and(|(last, exited)| exited && before != Some(last)),
+            "It ended right after it was resumed, so nothing runs in this conversation now"
+        );
         if process.is_none() {
             std::thread::sleep(Duration::from_millis(250));
         }

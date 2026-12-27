@@ -664,9 +664,11 @@ fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(
-        control.close_agent(&args.id, args.guard_state)?,
-    )?)
+    Ok(serde_json::to_value(control.close_agent(
+        &args.id,
+        args.guard_state,
+        None,
+    )?)?)
 }
 
 fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

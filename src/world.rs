@@ -1057,6 +1057,10 @@ pub(crate) fn agent_main() {
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), &status).unwrap();
+    // With `ends`, a resume exits as soon as it has reported.
+    if resumed.is_some() && dir.join("ends").exists() {
+        std::process::exit(1);
+    }
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
     if resumed.is_some() && dir.join("crash").exists() {

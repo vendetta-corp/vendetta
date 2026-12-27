@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -1313,7 +1313,8 @@ its own agents' do, read from the sandbox's activity feed.
   refused (`sandbox_unsupported`).
 - `resume_agent` of a sandbox conversation starts the sandbox if it is stopped. Its
   receipt adds `sandbox`, `conversation_key`, and the resumed agent's `process_key`
-  (`null` if it neither was listed nor ended within 20 s).
+  (`null` if it was not listed within 20 s). It fails at once for an agent that ended before
+  it was listed.
 - `read_agent_messages` for a sandbox agent never has `image_refs`: the sandbox loads
   every referenced image itself, under the same rules and bounds, and returns it in
   `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `sandbox`; `read_final` reads it
