@@ -246,9 +246,7 @@ impl Router {
                         InputOutcome::Rejected,
                     );
                 }
-                if !self.notice_pending(&owed.destination) {
-                    let _ = self.notice(&owed.destination, "A message here did not reach the agent before it was closed, so it was not sent. Send it again to start the agent.");
-                }
+                let _ = self.notice(&owed.destination, "A message here did not reach the agent before it was closed, so it was not sent. Send it again to start the agent.");
                 continue;
             }
             let again = self
