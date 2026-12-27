@@ -2175,7 +2175,8 @@ One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
   `alert.subtitle`), and names its chat and message (`topic`, `message`), and the chat's
-  `fleet_key` when its topic has one; a root-chat
+  `fleet_key` when its topic has one. A worker's APNs notices and clears also name it
+  (`worker`, its `self_worker`), as their ids are its own; a coordinator's name none. A root-chat
   alert or timer is titled "From NAME", `NAME` its `origin`'s `name`, instead.
 - A tapped notice opens its chat: the chat with its `fleet_key` first, since a coordinator
   pushes for the whole fleet with its own `topic` ids, else the chat with its `topic` when
