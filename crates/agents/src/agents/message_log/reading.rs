@@ -149,6 +149,7 @@ pub fn own(method: &str, params: Value) -> Result<Value> {
                 worker: id,
                 at: source.place()?,
                 as_of_ms: None,
+                failed: false,
             }],
         })?);
     }

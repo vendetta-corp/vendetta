@@ -84,6 +84,9 @@ struct Computer {
     /// The log asked has not come as far as this.
     #[serde(skip)]
     behind: bool,
+    /// The server can't read its log.
+    #[serde(skip)]
+    failed: bool,
 }
 
 impl Computer {
@@ -207,7 +210,7 @@ pub struct Changed {
 pub struct LogBook {
     computers: BTreeMap<String, Computer>,
     opened: u64,
-    /// The computers were listed on this connection.
+    /// The computers were asked for on this connection, and nothing says to ask again.
     #[serde(skip)]
     listed: bool,
     #[serde(skip)]
@@ -271,11 +274,12 @@ impl LogBook {
 
     /// The `log` event: `worker` has something new, or any may have.
     pub fn told(&mut self, worker: Option<&str>) {
+        let known = |worker| self.computers.get(worker).is_some_and(|of| of.at.is_some());
         match worker {
-            Some(worker) if self.computers.contains_key(worker) => {
+            Some(worker) if known(worker) => {
                 self.failed.retain(|about| about.worker() != Some(worker));
             }
-            // One not known yet, or any.
+            // One not known yet, or known to have had nothing; or any.
             _ => {
                 self.failed.clear();
                 self.listed = false;
@@ -428,7 +432,11 @@ impl LogBook {
             self.asked += 1;
             let id = format!("log-{}", self.asked);
             let action = match &about {
-                About::Computers => "computers",
+                About::Computers => {
+                    // What is told from here on may be after the answer.
+                    self.listed = true;
+                    "computers"
+                }
                 About::Chats(_) => "chats",
                 About::Changes(worker) => {
                     // What is told from here on is asked for after this.
@@ -478,15 +486,21 @@ impl LogBook {
                 }
                 changed.chats = self.open_chats(worker);
             }
-            About::Computers | About::Chats(_) => {}
+            About::Computers => self.listed = false,
+            About::Chats(_) => {}
         }
         if about.is_followed() {
-            let times = self.refused.entry(about.clone()).or_default();
-            changed.again_ms = Some((AGAIN_MS << (*times).min(16)).min(LONGEST_MS));
-            *times += 1;
+            changed.again_ms = Some(self.pause(&about));
         }
         self.failed.insert(about);
         changed
+    }
+
+    /// How long until what was refused once more is asked for again.
+    fn pause(&mut self, about: &About) -> u32 {
+        let times = self.refused.entry(about.clone()).or_default();
+        *times += 1;
+        (AGAIN_MS << (*times - 1).min(16)).min(LONGEST_MS)
     }
 
     fn open_chats(&self, worker: &str) -> BTreeSet<(String, String)> {
@@ -522,7 +536,12 @@ impl LogBook {
         match taken {
             Some(mut changed) => {
                 self.under_way.remove(id);
-                if self.refused.remove(&about).is_some()
+                let unread = |of: &Computer| of.failed && of.at.is_none();
+                if about == About::Computers && self.computers.values().any(unread) {
+                    self.listed = false;
+                    changed.again_ms = Some(self.pause(&about));
+                    self.failed.insert(about);
+                } else if self.refused.remove(&about).is_some()
                     && let About::Changes(worker) = &about
                 {
                     changed.chats.append(&mut self.open_chats(worker));
@@ -534,11 +553,11 @@ impl LogBook {
     }
 
     fn take_computers(&mut self, answer: LogComputers) -> Changed {
-        self.listed = true;
         let mut changed = Changed::default();
         // One the server does not have keeps what is here: another may.
         for listed in answer.computers {
             let computer = self.computers.entry(listed.worker.clone()).or_default();
+            computer.failed = listed.failed;
             if (&computer.name, computer.as_of) != (&listed.name, listed.as_of) {
                 (computer.name, computer.as_of) = (listed.name, listed.as_of);
                 changed.list = true;

@@ -90,6 +90,34 @@ fn whole(log: &Log) -> Vec<(Chat, Vec<Row>, Vec<Row>)> {
     all.collect()
 }
 
+/// As every copy was made before its place named the openings before it.
+#[test]
+fn a_copy_of_an_earlier_version_is_read_and_goes_on() {
+    let mut pair = pair();
+    say(&mut pair.home, "a", "before");
+    pair.copy(100, 1);
+    for begun in [true, false] {
+        let old = "CREATE TABLE old AS SELECT epoch, rev, seen FROM copied; DROP TABLE copied;
+             CREATE TABLE copied (epoch TEXT NOT NULL, rev INTEGER NOT NULL, seen INTEGER NOT NULL);";
+        pair.copy.now.db.execute_batch(old).unwrap();
+        if begun {
+            let place = "INSERT INTO copied SELECT * FROM old";
+            pair.copy.now.db.execute_batch(place).unwrap();
+        }
+        pair.copy.now.db.execute_batch("DROP TABLE old").unwrap();
+        pair.reopen();
+        assert_eq!(pair.copy.position().unwrap().is_some(), begun);
+        assert_eq!(pair.copy.answer().unwrap().at.is_some(), begun);
+        let page = pair.copy.log().read_page("a", None, 9, 9000);
+        assert_eq!(page.unwrap().rows.len(), 1);
+        if begun {
+            say(&mut pair.home, "a", "after");
+            pair.copy(100, 1);
+            pair.same();
+        }
+    }
+}
+
 #[test]
 fn a_copy_goes_on_from_where_it_stands() {
     let mut pair = pair();

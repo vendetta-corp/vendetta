@@ -1484,8 +1484,8 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
-- `computers` → `{computers: [{worker, name?, at?, as_of?}]}`: `as_of` is when one that can't be
-  reached was last there.
+- `computers` → `{computers: [{worker, name?, at?, as_of?, failed?}]}`: `as_of` is when one that can't be
+  reached was last there; one that `failed` can't be read now.
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. A chat has `topic` when there is an app chat of it.
 - `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the

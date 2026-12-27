@@ -28,6 +28,9 @@ pub struct LogComputer {
     /// When the computer was last there, if it can't be reached now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of_ms: Option<i64>,
+    /// Its copy can't be read now; the others can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// A place in a log's changes. A reader keeps it as it got it and gives it back.

@@ -79,6 +79,15 @@ impl Log {
         self.gone.push((rev, chat.into()));
     }
 
+    /// A copy that has nothing yet.
+    fn empty() -> Self {
+        Self {
+            copy: true,
+            most: 1000,
+            ..Self::default()
+        }
+    }
+
     fn stands(&self) -> (String, u64) {
         (self.epoch.clone(), self.rev)
     }
@@ -147,8 +156,12 @@ impl Log {
         let args = &ask.args;
         let chat = args.chat.as_deref().unwrap_or_default();
         match ask.action {
-            "computers" => json!({"computers":
-                [{"worker": HERE, "name": "Here", "at": self.place(self.rev)}]}),
+            "computers" => {
+                let at = (!self.epoch.is_empty()).then(|| self.place(self.rev));
+                json!({"computers": [{"worker": HERE, "name": "Here", "at": at}]})
+            }
+            // It has no chat to read.
+            _ if self.epoch.is_empty() => Value::Null,
             "chats" => {
                 let mut chats: Vec<_> = self.chats.keys().map(|id| self.chat(id)).collect();
                 chats.sort_by_key(|chat| std::cmp::Reverse((chat.ts, chat.id.clone())));
@@ -612,6 +625,63 @@ fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
     app.shows(&log, 4);
 }
 
+/// The coordinator lists a computer once it is linked, and its copy may have nothing yet.
+#[test]
+fn a_computer_listed_before_its_copy_has_anything_is_asked_about_again() {
+    let mut log = Log::new(1).copied();
+    for late in [false, true] {
+        let mut app = App::default();
+        app.book.connected();
+        app.book.open(HERE, CHAT);
+        let mut asks = app.book.asks();
+        let ask = asks.remove(0);
+        let empty = Log::empty().answer(&ask).to_string();
+        asks.iter()
+            .for_each(|ask| drop(app.answer(&mut Log::empty(), ask)));
+        // The first batch comes before the answer, or after it.
+        if late {
+            app.book.told(Some(HERE));
+        }
+        app.book.answered(&ask.id, &empty);
+        if !late {
+            app.settle(&mut Log::empty());
+            app.book.told(Some(HERE));
+        }
+        app.settle(&mut log);
+        assert_eq!(app.kept(), [CHAT], "{late}");
+        log.say(CHAT);
+        app.told(&mut log);
+        app.shows(&log, log.rows.len());
+    }
+
+    // Refused, it is asked again too.
+    let mut app = App::default();
+    let ask = app.book.asks().remove(0);
+    app.book.failed(&ask.id);
+    app.book.again();
+    app.settle(&mut log);
+    assert_eq!(app.kept(), [CHAT]);
+}
+
+/// One computer's log can't be read, the others' can.
+#[test]
+fn a_computer_that_cannot_be_read_hides_no_other_and_is_asked_about_again() {
+    let mut log = Log::new(1);
+    let mut app = App::default();
+    let pauses = [0, 1].map(|_| {
+        let ask = app.book.asks().remove(0);
+        let mut answer = log.answer(&ask);
+        let computers = answer["computers"].as_array_mut().unwrap();
+        computers.push(json!({"worker": "broken", "failed": true}));
+        let changed = app.book.answered(&ask.id, &answer.to_string());
+        app.settle(&mut log);
+        assert_eq!(app.kept(), [CHAT]);
+        app.book.again();
+        changed.again_ms
+    });
+    assert_eq!(pauses, [Some(2_000), Some(4_000)]);
+}
+
 /// A computer's log and its copy, and an app that goes between them: whatever comes when, and
 /// whatever is refused, in the end the chat is as the log has it.
 #[test]
@@ -627,11 +697,11 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
     for walk in 0..walks {
         let mut log = Log::new(next(130) as u64 + 1);
         log.most = [1000, 7][next(2)];
-        let mut copy = log.copied();
+        let mut copy = [log.copied(), Log::empty()][next(2)].clone();
         let mut app = App::default();
         app.book.connected();
         app.book.open(HERE, CHAT);
-        let (mut on_copy, mut told) = (false, true);
+        let (mut on_copy, mut told) = (next(2) == 0, true);
         let mut answers: Vec<(String, Option<String>)> = Vec::new();
         for _ in 0..next(120) {
             let stood = [log.stands(), copy.stands()];

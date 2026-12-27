@@ -2227,6 +2227,8 @@ export interface LogComputer {
 	at?: LogPlace;
 	/** It can't be reached: its chats are as they were then. */
 	as_of?: number;
+	/** Its log can't be read now; the others can. */
+	failed?: boolean;
 }
 
 /** `computers`' answer. */

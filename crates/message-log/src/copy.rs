@@ -89,6 +89,12 @@ impl Copied {
     fn open_no(folder: &Path, no: u32, room: Room) -> Result<Self> {
         let now = Log::open(&folder.join(no.to_string()), room)?;
         now.db.execute_batch(COPIED)?;
+        // A copy begun before places named the openings before them.
+        let past = "SELECT 1 FROM pragma_table_info('copied') WHERE name = 'past'";
+        if !now.db.prepare(past)?.exists([])? {
+            let add = "ALTER TABLE copied ADD COLUMN past TEXT NOT NULL DEFAULT '[]'";
+            now.db.execute_batch(add)?;
+        }
         now.db.execute_batch(SMALL)?;
         let mut missing = BTreeMap::new();
         {
