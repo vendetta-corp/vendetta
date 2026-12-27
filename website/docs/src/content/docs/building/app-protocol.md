@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -2011,7 +2011,8 @@ A reference link names an agent's chat or one final reply in it:
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.
 - `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
-  the web client, `<web base>` as for [pages](#pages).
+  the web client, `<web base>` as for [pages](#pages); with a `web_address`,
+  `<web address>/#/at/HOST/conversation/HASH[/reply/ANCHOR]`.
 
 Agents write them as Markdown links, `[Login fix is done](vendetta://…)`, and
 messages list them in `refs`. Tapping one, a client opens the chat it holds whose
@@ -2049,8 +2050,15 @@ A page's web link is `<web base>/?page=<name>`: `<web base>` is
 `[plugins.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
 `.html`, URL-encoded; `vendetta page link FILE` prints it. On a worker whose
-coordinator runs an app, the base is that app's and the name `WORKER~<page>`. In
-a final reply, a web link with exactly that base, or the base of the agent's own
+coordinator runs an app, the base is that app's and the name `WORKER~<page>`.
+
+With `[plugins.app] web_address`, web links open in the web app there:
+`<web address>/#/at/HOST/ROUTE`, `HOST` the base's host and port, `ROUTE`
+`view/<name>` for a page, `conversation/…` for a chat, `p/diff/<change>` for a
+change, `pair/<code>` to pair, and empty for the server itself. The base is then
+what `HOST` names. A server at plain `ws://` keeps its own links.
+
+In a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link
 does, with the same limits. Clients open such a link to a page the message does
 not carry with `open`, which reads a page of another worker or of a sandbox

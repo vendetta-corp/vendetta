@@ -183,6 +183,13 @@ pub fn app_url(plugins: &toml::Table) -> Option<String> {
     app_endpoint(app.get("public_url")?.as_str()?)
 }
 
+/// The web app's address these `[plugins]` tables name, where links to that endpoint open.
+pub fn web_address(plugins: &toml::Table) -> Option<String> {
+    app_url(plugins)?;
+    let app = plugins.get(vendetta_plugins::APP)?;
+    Some(app.get("web_address")?.as_str()?.to_owned())
+}
+
 /// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
 pub fn app_endpoint(url: &str) -> Option<String> {
     let (scheme, rest) = url.trim_end_matches('/').split_once("://")?;
@@ -231,6 +238,17 @@ mod tests {
             None
         );
         assert_eq!(app_url(&plugins("")), None);
+        let web = |raw: &str| web_address(&plugins(raw));
+        let address = "web_address = 'https://web.example'\n";
+        assert_eq!(
+            web(&format!(
+                "[plugins.app]\npublic_url = 'wss://fleet.example/v1'\n{address}"
+            ))
+            .as_deref(),
+            Some("https://web.example")
+        );
+        // Without the endpoint there is no server for its links to name.
+        assert_eq!(web(&format!("[plugins.app]\n{address}")), None);
     }
 
     #[test]
