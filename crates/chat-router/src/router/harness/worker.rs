@@ -463,6 +463,11 @@ pub fn open_with(
                     "gone": harness.gone.0 && !elsewhere,
                     "project_removed": harness.gone.1 && !elsewhere,
                 });
+                if (args["conversation_key"].as_str())
+                    .is_some_and(|key| harness.deleted.contains(key))
+                {
+                    gone["deleted"] = json!(true);
+                }
                 if let Some(ended) = harness.ended.get(key) {
                     gone["ended"] = json!(ended);
                 }

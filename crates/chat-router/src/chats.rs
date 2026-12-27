@@ -14,7 +14,10 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-use vendetta_protocol::reference::{self, Reference};
+use vendetta_protocol::{
+    reference::{self, Reference},
+    rpc::agents::Gone,
+};
 
 /// How long a mute or keep made here stands against listings that do not
 /// show it yet.
@@ -43,6 +46,9 @@ pub(super) struct Chats {
     pub(super) ended: HashMap<String, (Option<&'static str>, Instant)>,
     /// Those a pass had no room to read yet ([`MAX_ENDED_READ`]).
     pub(super) unread: HashSet<String>,
+    /// Those of [`Self::ended`] another worker proved deleted there, or whose
+    /// worker was removed: their chats go ([`Router::drop_deleted`]).
+    deleted: HashSet<String>,
 }
 
 /// What a listing says of a conversation's chat.
@@ -381,15 +387,14 @@ impl Router {
     /// Why each bound exited chat the listings leave out can't continue, by
     /// conversation: those its worker's history no longer resumes, each worker's
     /// read together, each again after [`ENDED_RECHECK`], or [`UNHEARD_RECHECK`].
-    /// A person's or sandbox's is theirs to say, and in a worker's own chats
-    /// another worker's too; a worker that did not answer changes nothing.
+    /// A person's or sandbox's is theirs to say; a worker that did not answer
+    /// changes nothing.
     fn ended_chats(
         &mut self,
         agents: &[Agent],
         listed: &HashMap<String, Flags>,
     ) -> HashMap<String, &'static str> {
         use vendetta_protocol::{on_its_worker, worker_identity};
-        let away = self.transport.capabilities().away_from_worker;
         let unlisted: HashMap<String, String> = self
             .state
             .topics
@@ -400,13 +405,13 @@ impl Router {
                 bound(topic)
                     && !listed.contains_key(key)
                     && listing(agents, topic).is_none()
-                    && (away || worker_identity(key).is_none())
                     && vendetta_protocol::sandbox_identity(own).is_none()
                     && vendetta_protocol::peer_identity(own).is_none()
             })
             .map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
             .collect();
         self.chats.ended.retain(|key, _| unlisted.contains_key(key));
+        (self.chats.deleted).retain(|key| unlisted.contains_key(key));
         let now = Instant::now();
         let due = unlisted.keys().filter(|key| {
             self.chats
@@ -447,7 +452,11 @@ impl Router {
                 let (why, after) = if resumes.contains(key.as_str()) {
                     (None, ENDED_RECHECK)
                 } else if whole {
-                    (Some(self.ended_sentence(&unlisted[key])), ENDED_RECHECK)
+                    let gone = self.control.chat_gone(key, &unlisted[key]);
+                    if gone.deleted && worker.is_some() {
+                        self.chats.deleted.insert(key.clone());
+                    }
+                    (Some(Self::ended_sentence(&gone)), ENDED_RECHECK)
                 } else {
                     let before = self.chats.ended.get(key).and_then(|(why, _)| *why);
                     (before, UNHEARD_RECHECK)
@@ -473,10 +482,31 @@ impl Router {
         self.chats.ended.get(key).and_then(|(why, _)| *why)
     }
 
+    /// Deletes the chats of conversations deleted on their own worker, or whose
+    /// worker was removed: nobody else tells this one, or it was off then. One
+    /// with something uncertain or waiting stays until that is settled.
+    pub(super) fn drop_deleted(&mut self) -> Result<()> {
+        // An interrupted update is told first.
+        if self.chats.deleted.is_empty() || self.state.update.is_some() {
+            return Ok(());
+        }
+        let gone: Vec<usize> = (0..self.state.topics.len())
+            .filter(|&index| {
+                let topic = &self.state.topics[index];
+                bound(topic)
+                    && self.chats.deleted.contains(&topic.conversation_key)
+                    && !self.busy(index)
+            })
+            .collect();
+        for index in gone {
+            self.delete_bound_topic(index, 0)?;
+        }
+        Ok(())
+    }
+
     /// Why a conversation its history no longer resumes can't continue, said
     /// plainly: what the person can do from here.
-    pub(super) fn ended_sentence(&self, process_key: &str) -> &'static str {
-        let gone = self.control.process_gone(process_key);
+    pub(super) fn ended_sentence(gone: &Gone) -> &'static str {
         match (gone.gone, gone.project_removed) {
             (true, true) => {
                 "This conversation's project was removed; delete it or start a new chat"

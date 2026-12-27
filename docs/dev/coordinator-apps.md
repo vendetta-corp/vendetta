@@ -57,7 +57,8 @@ worker (the Master's first) and are served there, in the worker's process, as pl
   coordinator (`fleet_chats_deleted`; `deleted-untold.json` until answered), which keeps them
   (`deleted-chats.json`) until the worker its app is on deleted their chats. One whose worker does
   not answer waits; one that runs again in a process the deletion never knew keeps its chats and
-  marks.
+  marks. Every other app finds out by itself: of a chat no listing has, its router asks the
+  chat's worker (`process_gone`), and of a removed worker the coordinator answers.
 - A worker's newer link closes its older one at once; a reused channel number belongs to the
   newest stream alone.
 

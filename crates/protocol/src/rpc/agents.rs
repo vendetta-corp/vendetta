@@ -226,6 +226,10 @@ pub struct IdleStatus {
 #[serde(deny_unknown_fields)]
 pub struct ProcessGone {
     pub process_key: String,
+    /// The conversation a chat has of it, for `deleted` to know a deletion
+    /// under a later process too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
 }
 
 request!(ProcessGone = "process_gone" => Gone);
@@ -236,7 +240,8 @@ pub struct Gone {
     pub gone: bool,
     /// Its sandbox's project was removed.
     pub project_removed: bool,
-    /// Its conversation was deleted here, once it exited.
+    /// Its conversation was deleted there, once it exited, or the owner removed
+    /// its computer from the coordinator.
     #[serde(default, skip_serializing_if = "off")]
     pub deleted: bool,
     /// How the worker ended it, or is ending it now; none for an exit of its

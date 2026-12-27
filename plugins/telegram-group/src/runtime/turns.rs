@@ -197,7 +197,14 @@ fn was_left(feed: &dyn WorkerClient, agents: &[AgentInfo], process_key: &str) ->
         return Ok(true);
     }
     let process_key = process_key.to_owned();
-    let gone = worker_request(feed, &ProcessGone { process_key }, RPC_TIMEOUT)?;
+    let gone = worker_request(
+        feed,
+        &ProcessGone {
+            process_key,
+            conversation_key: None,
+        },
+        RPC_TIMEOUT,
+    )?;
     Ok(gone.deleted || gone.project_removed)
 }
 

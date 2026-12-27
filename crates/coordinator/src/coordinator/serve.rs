@@ -1031,6 +1031,22 @@ pub(super) fn worker_call(
     {
         return Ok(json!({"entries": []}));
     }
+    // So its chats go from every app, as those of a deleted one.
+    if method == "fleet_call"
+        && params["method"] == "process_gone"
+        && let Some((worker, _)) = params["key"]
+            .as_str()
+            .and_then(vendetta_protocol::worker_identity)
+        && coordinator.registry.removed(worker)
+    {
+        return Ok(serde_json::to_value(
+            vendetta_protocol::rpc::agents::Gone {
+                gone: true,
+                deleted: true,
+                ..Default::default()
+            },
+        )?);
+    }
     if method == "fleet_list" && contained {
         return Ok(json!({"workers": []}));
     }

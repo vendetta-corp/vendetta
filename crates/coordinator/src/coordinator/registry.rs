@@ -721,6 +721,13 @@ impl Registry {
         Ok(true)
     }
 
+    /// Whether worker `id` was removed or left, and has not joined again; never
+    /// a run's, whose end removes it.
+    pub fn removed(&self, id: &str) -> bool {
+        let enrolled = self.records.lock().unwrap().iter().any(|one| one.id == id);
+        !enrolled && self.former.lock().unwrap().iter().any(|one| one.id == id)
+    }
+
     /// A worker leaving with its own token.
     pub fn leave(&self, id: &str, token: &str) -> Result<()> {
         let known = Self::authentic(&self.records.lock().unwrap(), id, token).is_some();

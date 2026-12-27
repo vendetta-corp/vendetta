@@ -303,6 +303,8 @@ pub struct Harness {
     pub history_refused_once_stopped: Option<&'static str>,
     /// What `process_gone` answers: proven gone, and because its project was removed.
     pub gone: (bool, bool),
+    /// The conversations `process_gone` says were deleted on their worker.
+    pub deleted: HashSet<String>,
     /// How `process_gone` says each process was ended, by its key.
     pub ended: HashMap<String, &'static str>,
     /// Linked to a coordinator, as `coordinator_status` answers.

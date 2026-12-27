@@ -57,6 +57,7 @@ fn process_gone(_control: &mut Control, _name: &str, arguments: Value) -> Result
     let deleted = match vendetta_protocol::process_identity(&args.process_key) {
         Some((boot, provider, pid, start)) if gone => {
             history::process_deleted(boot, provider, pid, start)?
+                || history::deleted_for_good(&args.process_key, args.conversation_key.as_deref())?
         }
         _ => false,
     };

@@ -174,6 +174,9 @@ changes has no commit, so its build is compared instead, and that differs on eve
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
 tells you to run `remove` on the coordinator.
 
+Once a worker left or was removed, its chats go from the other workers' and the coordinator's
+apps. Its agents and conversations stay on it.
+
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
 agents are its own again, never doubled. While it is gone, its chats are not listed.

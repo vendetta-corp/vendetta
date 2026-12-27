@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 lead: false
 ---
 
@@ -180,6 +180,9 @@ changes has no commit, so its build is compared instead, and that differs on eve
 `leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
 tells you to run `remove` on the coordinator.
+
+Once a worker left or was removed, its chats go from the other workers' and the coordinator's
+apps. Its agents and conversations stay on it.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its

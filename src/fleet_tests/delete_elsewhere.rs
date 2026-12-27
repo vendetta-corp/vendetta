@@ -227,3 +227,57 @@ fn another_workers_answer_names_none_but_its_own_conversation() {
         "{refused}"
     );
 }
+
+/// What every other worker's app asks before a chat of it goes: B's word that it
+/// deleted the conversation, or the coordinator's that the owner removed B.
+#[test]
+fn a_deletion_is_proved_to_other_workers_for_good_and_a_removed_worker_counts_as_one() {
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Worker::start("b", ""));
+    a.join(&coordinator, "a");
+    let b_id = b.join(&coordinator, "b");
+    let on_b = |key: &str| vendetta_protocol::worker_key(&b_id, key).unwrap();
+    let deleted = |conversation: &str, process: &str| {
+        let args = json!({"conversation_key": on_b(conversation), "process_key": on_b(process)});
+        a.call("process_gone", args)["deleted"] == true
+    };
+    let ended = |name: &str| {
+        let (run, conversation) = agent(&b, name);
+        end(&b, &run, &conversation);
+        let entry = &history(&b, &conversation)[0];
+        let process = entry["process_key"].as_str().unwrap().to_owned();
+        (conversation, process)
+    };
+    let (gone, process) = ended("gone");
+    let (stays, other) = ended("stays");
+    // A process of it from before the last start, as an app that was off knows.
+    let earlier =
+        vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "omp", 1, "1");
+    assert!(!deleted(&gone, &process) && !deleted(&gone, &earlier));
+    let done = b.owner("delete_agent", json!({"agent": gone, "exited": true}));
+    assert_eq!(done["deleted"], true, "{done}");
+    // The week's notes are gone; the receipt is not.
+    let notes = b.0.run(vendetta_agents::agents::history::directory);
+    let _ = std::fs::remove_file(notes.join("deleted.json"));
+    assert!(deleted(&gone, &process) && deleted(&gone, &earlier));
+    assert!(!deleted(&stays, &other) && !deleted(&stays, &earlier));
+    // Run again since, and ended: nobody deleted what it says now.
+    let (run, again) = agent(&b, "gone");
+    assert_eq!(again, gone);
+    run.kill();
+    wait(
+        || "its later process exited".into(),
+        || (!run.alive()).then_some(()),
+    );
+    assert!(!deleted(&gone, &earlier));
+
+    coordinator.call("coordinator_remove", json!({"id": b_id}));
+    wait(
+        || "B's chats count as deleted".into(),
+        || {
+            let args = json!({"conversation_key": on_b(&stays), "process_key": on_b(&other)});
+            let said = a.try_owner("process_gone", args).ok()?;
+            (said["deleted"] == true).then_some(())
+        },
+    );
+}

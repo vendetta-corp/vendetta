@@ -355,7 +355,17 @@ impl Backend {
     /// its project was removed, and how its worker ended it. Any failure is
     /// "no proof".
     pub(crate) fn process_gone(&self, process_key: &str) -> Gone {
-        self.call("process_gone", json!({"process_key": process_key}))
+        self.gone(json!({"process_key": process_key}))
+    }
+
+    /// [`Self::process_gone`] of a chat's process, `deleted` also when its
+    /// conversation was under a later one.
+    pub(crate) fn chat_gone(&self, conversation_key: &str, process_key: &str) -> Gone {
+        self.gone(json!({"process_key": process_key, "conversation_key": conversation_key}))
+    }
+
+    fn gone(&self, args: Value) -> Gone {
+        self.call("process_gone", args)
             .and_then(|reply| Ok(serde_json::from_value(reply)?))
             .unwrap_or_default()
     }

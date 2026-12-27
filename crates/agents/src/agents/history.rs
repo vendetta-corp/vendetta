@@ -506,6 +506,35 @@ pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Res
     process_deleted_in(&directory(), &agent)
 }
 
+/// Whether a deletion's receipt, kept for good, names this process, or its
+/// `conversation` under another, with no journal left of it: one that ran again
+/// since has one.
+pub fn deleted_for_good(process: &str, conversation: Option<&str>) -> Result<bool> {
+    use crate::agents::lifecycle::{State, directory, list};
+    let requests = list(&directory())?;
+    let mut receipts = requests.iter().filter(|request| {
+        matches!(
+            request.state,
+            State::Ready | State::Uncertain | State::Deleted
+        )
+    });
+    if receipts
+        .clone()
+        .any(|request| request.process_key == process)
+    {
+        return Ok(true);
+    }
+    let Some(conversation) = conversation else {
+        return Ok(false);
+    };
+    let before = unread();
+    Ok(
+        receipts.any(|request| request.conversation_key == conversation)
+            && recorded_of(&[conversation]).is_empty()
+            && unread() == before,
+    )
+}
+
 /// The transcript the history last recorded for this conversation, if any.
 pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
