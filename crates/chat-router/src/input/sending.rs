@@ -3,6 +3,7 @@
 use super::super::*;
 use super::{InFlightSend, Sent};
 use crate::app_wire::Receipt;
+use crate::backend::Prompt;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
 pub(super) struct SendTarget<'a> {
@@ -183,7 +184,7 @@ impl Router {
         standing: Option<Option<Value>>,
     ) -> Result<Option<Result<Value>>> {
         let send = &self.sending[index];
-        let (Err(error), Some(text), Some(request)) =
+        let (Err(error), Some(prompt), Some(request)) =
             (&outcome, send.again.clone(), send.update.request.clone())
         else {
             return Ok(Some(outcome));
@@ -206,7 +207,7 @@ impl Router {
         if over || self.stopped(&agent.process_key) {
             return Ok(Some(outcome));
         }
-        let rx = self.spawn_send(&agent, &text, Some(&request), true)?;
+        let rx = self.spawn_send(&agent, prompt, true)?;
         let send = &mut self.sending[index];
         send.receiver = Some(rx);
         let why = send.why;
@@ -221,20 +222,18 @@ impl Router {
         Ok(None)
     }
 
-    /// Sends `text` to the worker of `agent` off this thread, `tried` if it went
+    /// Sends `prompt` to the worker of `agent` off this thread, `tried` if it went
     /// before, and asks how it stands there if nothing came of it.
     fn spawn_send(
         &mut self,
         agent: &Agent,
-        text: &str,
-        request: Option<&str>,
+        prompt: Prompt,
         tried: bool,
     ) -> Result<std::sync::mpsc::Receiver<Sent>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let control = self.control.clone();
         let inbox = self.observed.inbox().cloned();
-        let (agent, text) = (agent.clone(), text.to_owned());
-        let request = request.map(str::to_owned);
+        let agent = agent.clone();
         let send_timeout = self.send_timeout;
         vendetta_instance::Builder::new()
             .name("send-message".into())
@@ -243,10 +242,10 @@ impl Router {
                     &agent.id,
                     &agent.conversation_key,
                     &agent.process_key,
-                    (&text, request.as_deref()),
+                    &prompt,
                     (send_timeout, tried),
                 );
-                let standing = match (&result, &request) {
+                let standing = match (&result, &prompt.request) {
                     (Err(_), Some(request)) => {
                         control.standing(&agent.conversation_key, std::slice::from_ref(request))
                     }
@@ -303,8 +302,8 @@ impl Router {
                 self.sending[index].missed = 0;
                 self.owe_cancel(update.sequence, false)?;
                 self.notice(&update.destination, receipts::not_withdrawn(&why))?;
-                let text = self.sending[index].again.clone().unwrap_or_default();
-                let rx = self.spawn_send(&agent, &text, update.request.as_deref(), true)?;
+                let prompt = self.sending[index].again.clone().unwrap_or_default();
+                let rx = self.spawn_send(&agent, prompt, true)?;
                 self.sending[index].receiver = Some(rx);
                 return Ok(None);
             }
@@ -399,19 +398,20 @@ impl Router {
     }
 
     /// Whether `update` goes to the worker of `agent` whatever that agent does,
-    /// and waits there, saved: a message of words and files that nothing sent
-    /// before it waits here ahead of.
+    /// and waits there, saved: a message of words, photos and files that nothing
+    /// sent before it waits here ahead of. An album is one, by its first member.
     pub(in super::super) fn goes_saved(&self, update: &Incoming, agent: &Agent) -> bool {
         let key = &agent.conversation_key;
         Self::request_of(update, agent).is_some()
             && update.callback.is_none()
             && update.reply_to.is_none()
-            && update.photo.is_none()
-            && update.reply_photo.is_none()
-            && update.voice.is_none()
-            && update.reply_voice.is_none()
-            && update.marks.is_none()
-            && update.media_group_id.is_none()
+            && !std::iter::once(update)
+                .chain(&update.album)
+                .any(|member| member.voice.is_some() || member.reply_voice.is_some())
+            && update
+                .marks
+                .as_ref()
+                .is_none_or(|marks| marks.clips.is_empty())
             && !waiting::stopping(agent)
             && !self.held_prompts.contains_key(key)
             && !self.held_stops.contains_key(key)
@@ -423,7 +423,7 @@ impl Router {
         (update, own): (&Incoming, bool),
         key: &str,
         current: &Agent,
-        prompt: &str,
+        (text, files): (String, Vec<String>),
         voice_transcript: Option<String>,
         cut: Vec<(&'static str, Option<u32>, u32)>,
     ) -> Result<()> {
@@ -431,7 +431,7 @@ impl Router {
         if own.is_none() && !self.has(current.provider.as_str(), Capability::ScreenPrompts) {
             let receipt = self.call(
                 "send_message",
-                json!({"id": current.id, "text": prompt, "request": update.request}),
+                json!({"id": current.id, "text": text, "request": update.request}),
             );
             return self.finish_send_message(
                 SendTarget {
@@ -449,9 +449,14 @@ impl Router {
         }
         self.active()?;
         self.commit_durable()?;
-        let rx = self.spawn_send(current, prompt, own.as_deref(), false)?;
+        let prompt = Prompt {
+            text,
+            request: own,
+            files,
+        };
+        let rx = self.spawn_send(current, prompt.clone(), false)?;
         let wait = self.send_wait(current);
-        let again = own.is_some().then(|| prompt.to_owned());
+        let again = prompt.request.is_some().then_some(prompt);
         let answered = match rx.recv_timeout(wait) {
             // Its worker says how it stands (`answer_of`).
             Ok(sent) if sent.result.is_err() && again.is_some() => {

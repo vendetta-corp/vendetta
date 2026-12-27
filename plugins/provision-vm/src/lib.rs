@@ -721,6 +721,7 @@ impl Vms {
                 name.clone(),
                 HostInfo {
                     status,
+                    reason: None,
                     cpus: record.cpus,
                     memory: record.memory,
                     disk: record.disk,
