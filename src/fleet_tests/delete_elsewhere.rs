@@ -382,8 +382,13 @@ fn a_conversation_kept_just_now_stays_on_another_worker() {
     let declare = |declared: Value| {
         use vendetta_agents::agents::bindings;
         let agents = serde_json::from_value(declared).unwrap();
-        b.0.run(|| bindings::update(|store| Ok(store.agents = agents)))
-            .unwrap();
+        b.0.run(|| {
+            bindings::update(|store| {
+                store.agents = agents;
+                Ok(())
+            })
+        })
+        .unwrap();
     };
     declare(
         json!([{"folder": "/shop", "id": "plain", "provider": "fixture", "cwd": "/shop",
