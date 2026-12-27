@@ -215,6 +215,9 @@ impl Control {
                     // Another Delete may have taken all there was of it.
                     let _turn = Deleting::begin(key)?;
                     ensure!(deletion::gone(key)?, "unknown_agent: Unknown agent {key}");
+                    // A copy of the message log may have it still, when this one was lost
+                    // before the deletion was copied: it is noted and told again.
+                    deletion::forgotten(key, Vec::new(), false)?;
                     return Ok(vendetta_protocol::rpc::teams::AgentDeleted {
                         agent: key.to_owned(),
                         deleted: true,
