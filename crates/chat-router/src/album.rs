@@ -118,6 +118,13 @@ impl Router {
             .chain(behind.map(|input| &mut input.update.album_target))
     }
 
+    /// Every member of the albums being collected, and what waits behind them.
+    pub(super) fn collected(&self) -> impl Iterator<Item = &Incoming> {
+        let behind = self.deferred_inputs.iter().map(|input| &input.update);
+        let members = self.albums.iter().flat_map(|album| &album.members);
+        members.chain(behind)
+    }
+
     /// Whether `update` belongs to an album whose first members were taken: it stays whole.
     pub(super) fn collects(&self, update: &Incoming) -> bool {
         self.albums.iter().any(|album| {

@@ -15,10 +15,12 @@ reads dropped and never runs. Escape over a /compact, sent by Vendetta or typed
 there, has the next one from an agent refused with the same reason, and the owner's
 /compact and prompt run.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -146,8 +148,19 @@ def reply(text, request):
     return anthropic_model.tool(*tool) if tool else answer
 
 
+def running(marker):
+    """The processes whose command line has `marker`."""
+    return [int(pid) for pid in subprocess.run(['pgrep', '-f', marker], capture_output=True, text=True).stdout.split()]
+
+
 def slow_tool_running():
-    return subprocess.run(['pgrep', '-f', MARKER], capture_output=True).returncode == 0
+    return bool(running(MARKER))
+
+
+def slow_tool_started():
+    """The tool's program itself runs, not only the shell, whose command line has it quoted: a program
+    the shell is just starting outlives Claude's own stop, a fault of Claude's (#1001)."""
+    return bool(running(rf'sleep\(120\) {MARKER}'))
 
 
 def assert_stopped(receipt):
@@ -228,7 +241,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': WORKING})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -243,7 +256,7 @@ def main():
         # next one Claude had queued ran, and the turn went on to the model.
         receipt = call('send_message', {'id': agent['id'], 'text': PAIR})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The first tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The first tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -257,7 +270,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': STREAMING})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The streamed tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The streamed tool never started:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         started = time.monotonic()
         receipt = call('interrupt_agent', {'id': agent['id']})
@@ -274,7 +287,7 @@ def main():
 
         receipt = call('send_message', {'id': agent['id'], 'text': ESCAPED})
         assert receipt.get('submitted') is True, receipt
-        wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
+        wait(slow_tool_started, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
         # A prompt Vendetta sent meanwhile is held for the tool's result.
         held = call('send_message', {'id': agent['id'], 'text': HELD})
@@ -418,8 +431,9 @@ def main():
         if rpc is not None:
             rpc.close()
         tmux_end.kill_server(['tmux', '-S', socket])
-        subprocess.run(['pkill', '-f', MARKER], capture_output=True)
-        subprocess.run(['pkill', '-f', QUEUED], capture_output=True)
+        for pid in running(MARKER) + running(QUEUED):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
         QUEUED_STARTED.unlink(missing_ok=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)

@@ -22,6 +22,7 @@ import { QuickVoiceNote } from "./Composer";
 import { MessageRow } from "./MessageRow";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { LACKS } from "./chat/Reader";
+import { useLogged } from "./chat/useLogged";
 import { type SwipeAction, type SwipeSet } from "./touch";
 import { UsageDialog } from "./Usage";
 import { allows } from "../kit/sharing";
@@ -29,7 +30,9 @@ import { SnoozeDialog, lifecycleIcons, runLifecycle, snoozeItem } from "./lifecy
 
 /** The end of a conversation, shown beside a row's menu. */
 function ChatPreview({ topic }: { topic: string }) {
-  const messages = useApp((s) => s.state.messages[topic]);
+  const live = useApp((s) => s.state.messages[topic]);
+  const logged = useLogged(topic);
+  const messages = logged ? logged.drawn : live;
   // Each resolved question as one message, its pages inside, and how each row draws: worked out as its messages change.
   // A running turn's status stays out, as the chat shows it in its bar.
   const running = useApp((s) => s.state.topics[topic]?.state === "running");
@@ -37,7 +40,8 @@ function ChatPreview({ topic }: { topic: string }) {
   const drawn = useMemo(() => chat.rows(store.state, topic, { rows: 12, showThinking: true, showToolCalls: true, running }), [messages, topic, running, zone]);
   const shown = drawn.shown;
   const name = useApp((s) => (s.state.topics[topic]?.master ? "Master" : chat.displayName(s.state, topic)));
-  const history = useApp((s) => s.state.topics[topic]?.history);
+  const failed = useApp((s) => s.state.topics[topic]?.history);
+  const history = logged ? undefined : failed;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -56,7 +60,7 @@ function ChatPreview({ topic }: { topic: string }) {
           })
         ) : (
           <p className="muted">
-            {history === "failed" ? "Couldn't load this chat's history." : history ? (LACKS[history] ? `${LACKS[history]}.` : "Loading history…") : "No messages yet."}
+            {history === "failed" ? "Couldn't load this chat's history." : history ? (LACKS[history] ? `${LACKS[history]}.` : "Loading history…") : (logged && !logged.stand?.read && logged.says(true)?.instead?.title) || "No messages yet."}
           </p>
         )}
       </div>

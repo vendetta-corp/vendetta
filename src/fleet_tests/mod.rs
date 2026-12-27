@@ -164,6 +164,17 @@ impl Coordinator {
         self.relay.cut(false);
     }
 
+    /// The next `links` are refused as by a coordinator of link protocol 6
+    /// to 7, which this one then replaces.
+    pub(crate) fn older_for(&self, links: usize) {
+        self.relay.older.store(links, Ordering::Release);
+    }
+
+    /// The link protocols [`Self::older_for`] refused.
+    pub(crate) fn refused(&self) -> Vec<u32> {
+        self.relay.refused.lock().unwrap().clone()
+    }
+
     /// Its workers' links stay open and carry nothing, as with a frozen
     /// coordinator, until `held` is false.
     pub(crate) fn hold(&self, held: bool) {
@@ -176,6 +187,8 @@ struct Relay {
     address: std::net::SocketAddr,
     cut: AtomicBool,
     held: AtomicBool,
+    older: AtomicUsize,
+    refused: Mutex<Vec<u32>>,
     open: Mutex<Vec<TcpStream>>,
 }
 
@@ -186,6 +199,8 @@ impl Relay {
             address: listener.local_addr().unwrap(),
             cut: AtomicBool::new(false),
             held: AtomicBool::new(false),
+            older: AtomicUsize::new(0),
+            refused: Mutex::default(),
             open: Mutex::new(Vec::new()),
         });
         let shared = relay.clone();
@@ -193,6 +208,11 @@ impl Relay {
             for outer in listener.incoming().flatten() {
                 if shared.cut.load(Ordering::Acquire) {
                     let _ = outer.shutdown(Shutdown::Both);
+                    continue;
+                }
+                if shared.older.load(Ordering::Acquire) > 0 {
+                    shared.refuse(outer);
+                    shared.older.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
                 let Ok(inner) = TcpStream::connect(inner) else {
@@ -232,6 +252,23 @@ impl Relay {
             }
         });
         relay
+    }
+
+    /// Answers a worker's hello as an older coordinator's `Registry::link` does.
+    fn refuse(&self, outer: TcpStream) {
+        outer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut socket = tungstenite::accept(outer).unwrap();
+        let Ok(Some(Line::Other(Own::Hello(hello)))) = serve::receive(&mut socket) else {
+            panic!("no hello");
+        };
+        let error = format!(
+            "This coordinator speaks link protocol 6..=7, not {}",
+            hello.protocol
+        );
+        self.refused.lock().unwrap().push(hello.protocol);
+        serve::send(&mut socket, &Line::Other(Own::Refused { error })).unwrap();
+        // Until the worker has read it and hangs up.
+        let _ = serve::receive(&mut socket);
     }
 
     fn cut(&self, cut: bool) {

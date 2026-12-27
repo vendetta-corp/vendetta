@@ -1159,3 +1159,14 @@ fn command(text: &str) -> Vec<ToolField> {
         depth: 0,
     }]
 }
+
+#[test]
+fn what_never_got_its_row_in_the_log_says_so() {
+    let mut messages = [agent("1", "Kept."), agent("2", "Lost.")];
+    messages[1].unlogged = true;
+    let (_, lines) = draw(&messages, &TranscriptView::default(), 60, false);
+    let at = |text: &str| lines.iter().position(|line| line.contains(text)).unwrap();
+    assert_eq!(at("Not in the message log"), at("Lost.") + 1);
+    let marks = lines.iter().filter(|line| line.contains("message log"));
+    assert_eq!(marks.count(), 1);
+}

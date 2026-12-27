@@ -126,6 +126,8 @@ export interface Report {
   chats: ChatReport[];
   failed?: string[];
   upto?: number | null;
+  n?: number;
+  logChat?: string;
 }
 
 /** The copy with what the report says changed; the same copy when nothing did, and each untouched part the same object. */

@@ -322,9 +322,13 @@ fn exited_entry(links: &Arc<Links>, key: &str) -> Option<vendetta_agents::agents
     })
 }
 
-/// Why a chat of a stopped sandbox is not deleted.
+/// Why a chat of a stopped sandbox, or of an older one, is not deleted.
 pub(super) fn stays(error: anyhow::Error) -> anyhow::Error {
     let said = error.to_string();
+    // It would delete one started again since: it is asked once it is updated.
+    if said.contains("unknown field `unused_since_ms`") {
+        return anyhow::anyhow!("sandbox_updating: its sandbox needs the update");
+    }
     let Some((name, why)) = said
         .strip_prefix("sandbox_stopped: ")
         .and_then(|said| said.split_once(' '))
@@ -344,4 +348,30 @@ pub(super) fn is_unknown_agent(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| cause.to_string().starts_with("unknown_agent:"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::rpc::teams::DeleteAgent;
+
+    /// An older sandbox knows no `unused_since_ms`, and would delete a chat started again.
+    #[test]
+    fn a_waiting_deletion_waits_for_a_sandbox_to_be_updated() {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Older {
+            #[serde(rename = "agent")]
+            _agent: String,
+        }
+        let asked = DeleteAgent {
+            agent: "a".into(),
+            unused_since_ms: Some(1),
+            ..Default::default()
+        };
+        let asked = serde_json::to_value(asked).unwrap();
+        let refused = serde_json::from_value::<Older>(asked).unwrap_err();
+        let said = stays(anyhow::anyhow!("delete_agent: {refused}")).to_string();
+        assert!(vendetta_protocol::sandbox_not_ready(&said), "{said}");
+    }
 }

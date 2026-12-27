@@ -254,6 +254,52 @@ fn a_listing_asks_once_per_repository_and_says_which_stopped() {
 }
 
 #[test]
+fn a_run_that_failed_says_what_its_job_told_first() {
+    let stand = Stand::new();
+    stand.started(41);
+    stand.create("github-a").unwrap();
+    let ended = |conclusion: &str| {
+        let runs = json!({"workflow_runs": [
+            {"id": 41, "status": "completed", "conclusion": conclusion}]});
+        stand.answers(&format!("GET {API}/actions/runs"), 200, runs);
+    };
+    let plain = json!({"github-a": {"status": "stopped"}});
+    ended("cancelled");
+    let asked = stand.read("argv").lines().count();
+    assert_eq!(stand.hosts().unwrap(), plain);
+    assert_eq!(stand.read("argv").lines().count(), asked + 1);
+
+    // GitHub does not say why: it is over all the same.
+    ended("failure");
+    assert_eq!(stand.hosts().unwrap(), plain);
+    let jobs = json!({"jobs": [
+        {"id": 8, "conclusion": "success"}, {"id": 9, "conclusion": "failure"}]});
+    stand.answers(&format!("GET {API}/actions/runs/41/jobs"), 200, jobs);
+    let told = |level: &str, message: &str| json!({"annotation_level": level, "message": message});
+    let mut annotations = vec![
+        told("failure", "Process completed with exit code 1."),
+        told("warning", "Cache reservation failed"),
+    ];
+    let path = format!("GET {API}/check-runs/9/annotations");
+    stand.answers(&path, 200, json!(annotations));
+    assert_eq!(stand.hosts().unwrap(), plain);
+    // As GitHub lists them: the newest first.
+    let first = "fatal: Authentication failed for 'https://github.com/acme/shop/'";
+    let next = "The process '/usr/bin/git' failed with exit code 128";
+    annotations.extend([told("failure", next), told("failure", first)]);
+    stand.answers(&path, 200, json!(annotations));
+    let why = json!({"github-a": {"status": "stopped", "reason": first}});
+    assert_eq!(stand.hosts().unwrap(), why);
+
+    // Whoever waited for it has asked by then.
+    let change = |runs: &mut Runs| {
+        *runs.get_mut("github-a").unwrap().over.as_mut().unwrap() -= ASKED_WHY;
+    };
+    stand.github.kept.update(change).unwrap();
+    assert_eq!(stand.hosts().unwrap(), plain);
+}
+
+#[test]
 fn one_wrong_completed_ends_no_run_and_an_ended_one_is_not_kept_for_good() {
     let stand = Stand::new();
     stand.started(41);

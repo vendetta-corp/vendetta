@@ -16,6 +16,7 @@ use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
 use vendetta_kit::start::{KitStartPlace, start_place, start_view};
 use vendetta_ui_common::icons::IconSet;
 
+pub(crate) mod live;
 pub(crate) mod log;
 pub(crate) use log::Name;
 mod outgoing;
@@ -399,6 +400,7 @@ impl Model {
         };
         if (link == Link::Online) != self.online() {
             changed.log = self.log_link(link == Link::Online);
+            changed.merge(self.live_link());
         }
         if link != Link::Online && self.link == Link::Online {
             // Sends the old connection carried hear nothing more: each goes
@@ -1488,11 +1490,13 @@ impl Model {
     /// Marks the chat read up to its newest agent message, as the apps do
     /// on opening it and scrolling to its end.
     pub(crate) fn mark_read(&mut self, topic: &str) {
-        if let Some(upto) = self.chat.mark_all_read(Some(topic))
+        // One not open, as from the agents' list, is read to its end.
+        let all = self.open.as_deref() != Some(topic);
+        if let Some(mut mark) = self.read_mark(topic, all)
             && self.online()
         {
-            self.outbox
-                .push(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            mark["type"] = json!("read");
+            self.outbox.push(mark);
         }
     }
 
@@ -1508,9 +1512,7 @@ impl Model {
     pub(crate) fn mark_read_covering(&mut self, topic: &str) {
         let mut reads = Vec::new();
         for topic in self.markable(topic) {
-            if let Some(upto) = self.chat.mark_all_read(Some(&topic)) {
-                reads.push(json!({"topic": topic, "upto": upto.to_string()}));
-            }
+            reads.extend(self.read_mark(&topic, true));
         }
         if !reads.is_empty() && self.online() {
             self.outbox.push(json!({"type": "read", "reads": reads}));
@@ -1522,9 +1524,7 @@ impl Model {
         let topics: Vec<String> = self.chat.state.topics.keys().cloned().collect();
         let mut reads = Vec::new();
         for topic in topics {
-            if let Some(upto) = self.chat.mark_all_read(Some(&topic)) {
-                reads.push(json!({"topic": topic, "upto": upto.to_string()}));
-            }
+            reads.extend(self.read_mark(&topic, true));
         }
         for chunk in reads.chunks(2000) {
             self.outbox.push(json!({"type": "read", "reads": chunk}));
@@ -1536,6 +1536,9 @@ impl Model {
     pub(crate) fn load_older(&mut self, topic: &str) -> bool {
         if !self.online() {
             return false;
+        }
+        if self.chat.log_of(Some(topic)).is_some() {
+            return self.older_live(topic);
         }
         let Some(before) = self.chat.load_older(Some(topic)) else {
             return false;
@@ -1549,6 +1552,7 @@ impl Model {
     /// for at once, not first when the owner scrolls.
     fn ask_newest(&mut self) {
         if let Some(topic) = self.open.clone()
+            && self.chat.log_of(Some(&topic)).is_none()
             && self.chat.list(&topic).is_empty()
         {
             self.load_older(&topic);

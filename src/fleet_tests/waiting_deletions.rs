@@ -741,6 +741,91 @@ fn a_sandboxs_chat_waits_for_its_computer_too() {
     gone("its copy", || copies.holds("words-of-a-sandbox"));
 }
 
+/// A computer that comes back with an older Vendetta would delete a chat that was started
+/// again: it is not asked before its update.
+#[test]
+fn a_deletion_waits_until_its_computer_has_its_update() {
+    use vendetta_protocol::rpc::coordinator::DELETIONS_PROTOCOL;
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let [older, other] = ["b", "c"].map(|name| StandIn::join(&coordinator, name));
+    let conversation = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let [there, elsewhere] = [&older, &other].map(|worker| {
+        let key = worker_key(&worker.id, &conversation).unwrap();
+        a.owner("delete_agent", json!({"agent": key}));
+        key
+    });
+    let asked = Arc::new(Mutex::new(0));
+    let answers = || -> Answer {
+        let asked = asked.clone();
+        Arc::new(move |method, params| match method {
+            "delete_agent" => {
+                *asked.lock().unwrap() += 1;
+                Ok(json!({"agent": params["agent"], "deleted": true}))
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    };
+    let link = older.link_speaking(&coordinator, DELETIONS_PROTOCOL - 1, answers());
+    // The older one's is looked at first.
+    let _other = other.link(&coordinator, answers());
+    shows(&a, &[(&there, "waits")]);
+    assert_eq!(*asked.lock().unwrap(), 1, "{elsewhere} alone");
+    drop(link);
+    off(&coordinator, "b");
+    let _link = older.link(&coordinator, answers());
+    shows(&a, &[]);
+    assert_eq!(*asked.lock().unwrap(), 2);
+}
+
+/// Its computer is back before the chat's sandbox is: that is no answer yet, so it is asked
+/// again under the same ID, and nobody hears of it.
+#[test]
+fn a_deletion_waits_for_its_sandbox_to_be_ready() {
+    timers(&[("DELETION_AGAIN", "100"), ("DELETION_ALERT", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let inner = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let key = vendetta_protocol::sandbox_key("demo", &inner).unwrap();
+    let there = worker_key(&b.id, &key).unwrap();
+    a.owner("delete_agent", json!({"agent": there}));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let state = vendetta_coordinator::coordinator::state_directory;
+    let state = coordinator.world.run(state);
+    let _link = b.link(&coordinator, {
+        let heard = heard.clone();
+        Arc::new(move |method, params| {
+            let mut heard = heard.lock().unwrap();
+            match method {
+                "delete_agent" => {
+                    let kept = std::fs::read(state.join("waiting-deletions.json"))?;
+                    let kept: Value = serde_json::from_slice(&kept)?;
+                    heard.push(kept["value"][0]["id"].clone());
+                    match heard.len() {
+                        1 => bail!("sandbox_unreachable: demo's state is not read yet"),
+                        2 => bail!("sandbox_updating: demo is being updated"),
+                        _ => Ok(json!({"agent": params["agent"], "deleted": true})),
+                    }
+                }
+                "alert" => {
+                    heard.push(json!("alert"));
+                    Ok(json!({}))
+                }
+                _ => bail!("The stand-in serves no {method}"),
+            }
+        })
+    });
+    shows(&a, &[]);
+    let heard = heard.lock().unwrap();
+    assert!(
+        heard[0].is_string() && heard[..] == vec![heard[0].clone(); 3],
+        "{heard:?}"
+    );
+}
+
 /// Cut off while it deletes one, a worker is asked for it again under the same
 /// ID; one whose restart left it unknown is asked anew, and says it is gone.
 #[test]
@@ -780,7 +865,7 @@ fn a_deletion_cut_off_is_asked_again_until_it_is_known() {
     );
     let params = heard.recv_timeout(WAIT).unwrap();
     assert_eq!(params["agent"], conversation);
-    assert!(params["asked_at_ms"].is_i64() && params["asked_ms_ago"].is_i64());
+    assert!(params["unused_since_ms"].is_i64() && params["asked_ms_ago"].is_i64());
     shows(&a, &[(&there, "sent")]);
     let late = a.owner("take_back_deletion", json!({"agent": there}));
     assert_eq!(late["taken_back"], false, "{late}");

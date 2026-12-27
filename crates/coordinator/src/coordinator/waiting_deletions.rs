@@ -4,7 +4,8 @@
 //! conversation. An agent's own Delete never waits.
 //!
 //! - Nothing is deleted, here either, before the worker says so: only it knows
-//!   whether the agent is at work. It is asked whenever it is linked, by one
+//!   whether the agent is at work. It is asked whenever it is linked by a version
+//!   that keeps a chat started again (`DELETIONS_PROTOCOL`), by one
 //!   whole call under one request ID, which its ledger answers after a restart
 //!   too. The ID changes only when the first ask's end is unknown there, or
 //!   another Delete had the conversation's turn: asked anew, it is deleted, or
@@ -39,14 +40,14 @@ use vendetta_message_log::Gone;
 use vendetta_protocol::{
     logged_identity,
     rpc::{
-        coordinator::{FleetCall, WORKER_REMOVED},
+        coordinator::{DELETIONS_PROTOCOL, FleetCall, WORKER_REMOVED},
         deletions::{
             DELETE_GOES_ON, DeletedConversation, DeletionAsked, DeletionTakenBack,
             TakeBackDeletion, WaitingDeletion, WaitingState,
         },
         teams::{AgentDeleted, DeleteAgent},
     },
-    worker_identity,
+    sandbox_not_ready, worker_identity,
 };
 
 /// The most kept; the oldest refused ones go for another.
@@ -502,6 +503,12 @@ fn copied(coordinator: &Coordinator, one: &Deletion) -> Result<()> {
     Ok(())
 }
 
+/// Whether `worker` can be asked now: an older one would delete a chat that was started again.
+fn takes(coordinator: &Coordinator, worker: &str) -> bool {
+    coordinator.registry.speaks(worker, DELETIONS_PROTOCOL)
+        && coordinator.router.link(worker).is_ok()
+}
+
 /// Asks each worker for what waits for it once it is linked, for as long as the
 /// coordinator runs: each on a thread of its own, as one may have to stop the
 /// agent first.
@@ -511,7 +518,7 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) {
         eprintln!("Coordinator: some deletions stay until it starts again: {error:#}");
     }
     loop {
-        let worker = deletions.next(|worker| coordinator.router.link(worker).is_ok());
+        let worker = deletions.next(|worker| takes(coordinator, worker));
         let spawned = vendetta_instance::Builder::new()
             .name("coordinator deletion".into())
             .spawn({
@@ -559,6 +566,10 @@ fn step(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Result<bool>
         }
         return Ok(told);
     }
+    // Another link of it, by its older version, may have come meanwhile.
+    if !takes(coordinator, worker) {
+        return Ok(false);
+    }
     // Taken back meanwhile, it is not among them any more.
     if !deletions.sent(one)? {
         return Ok(true);
@@ -580,7 +591,7 @@ fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
     // Its clock may differ, and so may this one from what it was then: the earlier counts.
     let ago = super::now_ms().saturating_sub(one.asked_ms).max(0);
     let asked = json!({"agent": one.agent, "exited": one.exited, "asked_ms_ago": ago,
-        "asked_at_ms": one.asked_ms, "unless_kept": true});
+        "unused_since_ms": one.asked_ms, "unless_kept": true});
     let answer = call(coordinator, worker, "delete_agent", asked, one.id.clone())
         .and_then(|answer| Ok(serde_json::from_value::<AgentDeleted>(answer)?));
     match answer {
@@ -599,6 +610,10 @@ fn delete(coordinator: &Coordinator, worker: &str, one: &Deletion) -> Answer {
             }
             // Removed for good, `worker_removed` ends it; one that left may be back.
             if said.starts_with(WORKER_REMOVED) {
+                return Answer::None { may_run: false };
+            }
+            // It answers this until its sandbox runs again, and remembers none of it.
+            if sandbox_not_ready(&said) {
                 return Answer::None { may_run: false };
             }
             if said.contains("is uncertain") || said.starts_with(DELETE_GOES_ON) {

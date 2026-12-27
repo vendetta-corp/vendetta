@@ -20,7 +20,7 @@ use vendetta_base::{
     link::{Driver, Handler, Lines, Link, Pass},
     park::{self, Connection},
 };
-use vendetta_protocol::{Event, secrets::Changed};
+use vendetta_protocol::{Event, rpc::coordinator::LINK_PROTOCOL, secrets::Changed};
 
 /// Passes one turn on the pool runs at most while messages keep coming;
 /// past them the link is due at once, behind the jobs already waiting.
@@ -105,7 +105,7 @@ impl Session {
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
             proxies,
-            protocol: (peer_protocol >= 7).then_some(peer_protocol),
+            protocol: (peer_protocol >= 7).then_some(LINK_PROTOCOL),
         });
         if let Err(error) = send(&mut socket, &welcome) {
             super::serve::ended(&mut socket, coordinator, id, session);

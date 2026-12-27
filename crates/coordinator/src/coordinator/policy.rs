@@ -60,6 +60,7 @@ pub const CALLS: &[(&str, For)] = &[
     ("log_session_at", For::Owners),
     ("log_session_pieces", For::Owners),
     ("log_session_put", For::Owners),
+    ("log_sums", For::Owners),
     ("plugin_install_confirm", For::Owners),
     ("plugin_install_retry", For::Owners),
     ("plugin_installs", For::Owners),

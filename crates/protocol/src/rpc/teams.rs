@@ -389,9 +389,10 @@ pub struct DeleteAgent {
     /// How long ago the owner asked, when its computer was off then: refused if it is not proved unused since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_ms_ago: Option<i64>,
-    /// When that was, by the clock of whoever noted it. The earlier of the two counts: either clock may be wrong.
+    /// When that was, by the clock of whoever noted it: refused if it was used or started again
+    /// since. The earlier of the two counts: either clock may be wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked_at_ms: Option<i64>,
+    pub unused_since_ms: Option<i64>,
     /// Refused if the owner keeps it, `exited` too: asked for one who does not speak for them. The
     /// worker or sandbox that has it decides, by what is kept there now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

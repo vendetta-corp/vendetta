@@ -81,10 +81,22 @@ impl App {
         if removed {
             state.persisted.group_names.remove(from);
         }
-        if moved.is_empty() && !removed {
-            return Ok(());
+        if !moved.is_empty() || removed {
+            state.save()?;
         }
-        state.save()?;
+        // What waits for the router finds its chat by its group too.
+        for update in &mut state.incoming {
+            let Destination { thread, group, .. } = &mut update.destination;
+            if group.as_deref() == Some(from)
+                && threads.is_none_or(|threads| {
+                    thread
+                        .as_ref()
+                        .is_some_and(|thread| threads.contains(thread))
+                })
+            {
+                *group = Some(into.to_owned());
+            }
+        }
         for topic in moved.iter().filter(|topic| !topic.deleted) {
             state.emit_topic(topic);
         }
