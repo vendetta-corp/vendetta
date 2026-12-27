@@ -195,7 +195,7 @@ In the list:
 | F2 / Delete | Rename / delete |
 | Ctrl+o | The agent's terminal pane; another worker's or a sandbox's: its screen, read-only |
 | Alt+. | The chat's actions: snooze (an hour, tonight, tomorrow morning, or a time you type as `18:30` or `2026-12-24 09:00`), settle, and unsnooze or unsettle; pin, mute, keep, picture, managers, usage, team model and effort, restart, plugins' items |
-| g, then a letter | A plugin page, by the letter the web client gives it |
+| g, then a letter | A plugin page, by the letter the web app gives it |
 | Ctrl+t | Connect to the coordinator or another computer |
 | n | New agent in the selected project |
 

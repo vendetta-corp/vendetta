@@ -285,7 +285,7 @@ pub fn start(
         watch_worker: true,
         coordinator: app_server::coordinator::own_app(),
     });
-    // References that open nowhere else link to the web client there.
+    // References that open nowhere else link to the web app.
     let web = settings.web_client();
     Runtime::start(
         serving,

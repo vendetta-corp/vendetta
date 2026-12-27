@@ -703,6 +703,7 @@ test("unpairing forgets the marked pictures: paired again, a reply reads its pho
   await expect(page.getByLabel("Pairing code")).toBeVisible();
   holdFetches = true;
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).last().click();
   await page.goto("/#/topic/t4");
   const marked = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Marks" }).last();

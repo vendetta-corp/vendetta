@@ -7,6 +7,7 @@ test("pairs with a code and shows the chat list", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Pair with Vendetta" })).toBeVisible();
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
   await expect(row(page, "Web client parity")).toBeVisible();
@@ -17,18 +18,17 @@ test("refuses a wrong pairing code", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.getByLabel("Pairing code").fill("ABCDE-FGHJK-LMNPQ-RSTUV");
+  await page.getByLabel("Server", { exact: true }).fill(`ws://${new URL(page.url()).host}`);
   await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("not valid");
 });
 
-test("asks only for the code on its own endpoint; another server is one press away", async ({ page }) => {
+test("a code alone asks for its server", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await expect(page.getByLabel("Pairing code")).toBeVisible();
-  await expect(page.getByLabel("Server", { exact: true })).toHaveCount(0);
-  const origin = new URL(page.url());
-  await page.getByRole("button", { name: `Another server… (now ${origin.host})` }).click();
-  await expect(page.getByLabel("Server", { exact: true })).toHaveValue("");
+  await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Enter the server too, or paste the whole link.");
 });
 
 test("one field takes a whole pairing link, which carries its server", async ({ page }) => {
@@ -40,11 +40,12 @@ test("one field takes a whole pairing link, which carries its server", async ({ 
   await expect(row(page, "Master")).toBeVisible();
 });
 
-test("a pairing link opened in the browser pairs at once", async ({ page }) => {
+test("a pairing link opened in the browser fills itself in, and Pair pairs", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   const origin = new URL(page.url());
   await page.goto(`/?pair=${encodeURIComponent(`vendetta://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`)}`);
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
 });
 

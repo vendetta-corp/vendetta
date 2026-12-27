@@ -1,6 +1,6 @@
 # Tasks and Personal Hub
 
-![The web client's tasks, grouped by project](images/web-tasks.png)
+![The web app's tasks, grouped by project](images/web-tasks.png)
 
 Tasks come from one plugin that serves the [`tasks` service](protocol.md#tasks). The chooser,
 apps, Telegram and Discord Master messages, and the HUD show them while it runs. Vendetta

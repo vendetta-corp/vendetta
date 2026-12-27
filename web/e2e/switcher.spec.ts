@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import { open, row, test } from "./helpers";
 
 test("a chat opened inside a folded project and team is shown selected in the list, and back lands on the one before", async ({ page }) => {
-  await open(page, "#/topic/t4", { collapsedProjects: JSON.stringify(["g-mux"]), foldedTeams: JSON.stringify(["t2"]), projectLimit: "1" });
+  await open(page, "#/topic/t4", { "mock.collapsedProjects": JSON.stringify(["g-mux"]), "mock.foldedTeams": JSON.stringify(["t2"]), projectLimit: "1" });
   await expect(row(page, "Web client parity")).toHaveCount(0);
   await page.keyboard.press("Control+k");
   await page.keyboard.type("web client");

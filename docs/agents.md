@@ -143,7 +143,7 @@ Claude's startup message says whether it is on.
   Claude's, Codex's and omp's lists are renewed when something asks for them and they are an
   hour old, without using a model: that ask gets the list as it was, and one after the renewal
   the new list. omp's renewal also runs the `!command`s its `models.yml` takes keys from. The
-  chooser asks every few seconds. The iPhone app and the web client ask each time you open a
+  chooser asks every few seconds. The iPhone app and the web app ask each time you open a
   new chat, and again when they reconnect, so after a quiet spell a new model may show only
   the second time. Codex's list waits while its login is within an hour of its expiry, until
   Codex refreshes it. Offline, the last lists stay. Any model may be typed.

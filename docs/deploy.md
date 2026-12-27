@@ -45,7 +45,7 @@ ssh = "me@coordinator.example"
 - **People** on a machine are updated after it (`vendetta people update`), once the commit's `sandbox-image`
   run has ended.
 - **A coordinator's machine** gets only the programs it already has in `~/.local/bin`: to serve the
-  [web client](apps.md#at-an-address-of-its-own) there, copy `vendetta-web` in once, then `vendetta web setup`.
+  [web app](apps.md#web-app) there, copy `vendetta-web` in once, then `vendetta web setup`.
 - **Plugins:** `vendetta plugin install` builds from the checkout the install came from, which a deploy moves to
   the commit when it is clean and on no branch; else it says so. Without a checkout, add the plugin to `plugins`
   in `~/.config/vendetta/install.toml`, and the next deploy installs it.
@@ -70,7 +70,6 @@ Worktrees (`deploy`, `deploy-ios`, `deploy-agent`, `testflight`) are derived as 
 role = "local"                             # primary host running the round
 build = true
 install = true
-web = true
 
 # Optional: remote SSH host (e.g. a coordinator host).
 # Active-request gating, binary swaps, their verification and rollbacks stream scripts/deploy/remote_*.sh over SSH.
@@ -83,7 +82,6 @@ web = true
 # remote_stage_dir = "~/src/vendetta-remote"
 # unit = "vendetta-coordinator.service"
 # unit_file = "integrations/vendetta-coordinator.service"
-# web = true                               # sync built web/dist to this host
 
 # Optional: a remote worker that installs from its own checkout (`./install.sh`), over SSH
 # when `ssh` is set, else through an ephemeral Vendetta agent on `place`.
@@ -149,7 +147,7 @@ Secrets are referenced through `vendetta secret` (`pass://...`) or as paths to f
 
 These steps go on after the round ends. Each log under `deploy/logs` ends with its result: `agent-<place>-<tag>.log` with `agent-done 0` or `agent-done 1`, `tf-<tag>.log` with `tf-done 0` or `tf-done 1`. The people update (`people-<tag>.log`) and the iOS checks (`ios-<tag>.log`) do the same. A failed step sounds an alert in the chat of the agent that ran the round, or in the root chat when none did, and the round prints one that could not start.
 
-- An update succeeds when `install.sh` ended with status 0 and built the web client if the host installs it (which needs Bun and `wasm-bindgen` there), the `launchd_labels` are loaded, and the worker is linked at the commit.
+- An update succeeds when `install.sh` ended with status 0, the `launchd_labels` are loaded, and the worker is linked at the commit.
 - An update waits up to an hour for the host's agents to end their turns, and goes ahead without their answer only after about a minute in which the service manager there (systemd or launchd) shows no process for a worker service that is enabled or active. A worker that keeps crashing takes a few minutes. Otherwise nothing is installed, and the log says why.
 - After a failed update, running a round again at the same commit installs again: over SSH also when it left the worker down, through an agent only while the worker is linked.
 - A TestFlight build covers every `ios/` change since the last one App Store Connect accepted, so the round after a failed build makes up for it.

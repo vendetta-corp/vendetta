@@ -25,7 +25,7 @@
 
 Vendetta finds the Claude Code, Codex, omp, OpenCode, and Antigravity CLI sessions on your
 computer, in tmux or a plain terminal, and gives each one a chat in the iPhone app, the
-web client, Telegram, or Discord. Answer a question, approve a command, or start new work
+web app, Telegram, or Discord. Answer a question, approve a command, or start new work
 from wherever you are. At your desk, `vendetta tui` shows which agents are working and
 which are waiting, and jumps to any of them.
 

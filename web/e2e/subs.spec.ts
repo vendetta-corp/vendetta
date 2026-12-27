@@ -98,7 +98,7 @@ test("captions start off, follow the chosen track at the play head, and stay cho
   await tile.getByRole("button", { name: "Captions, On-screen text · EN" }).click();
   await page.getByRole("menuitemradio", { name: "Off" }).click();
   await expect(tile.getByTestId("captions")).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("vendetta.captionChoices"))).toBe("{}");
+  expect(await page.evaluate(() => localStorage.getItem("vendetta.mock.captionChoices"))).toBe("{}");
   expect(errors).toEqual([]);
 });
 

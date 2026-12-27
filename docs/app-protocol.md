@@ -4,21 +4,20 @@ The `app` messaging transport serves one WebSocket endpoint, `/v1`, on a
 loopback address. A private proxy (for example `tailscale serve`) provides TLS.
 Every frame is a JSON text message. IDs are decimal strings. The message,
 topic, and other payload types are defined in
-`crates/app-wire/src/lib.rs`, which generates the web client's
+`crates/app-wire/src/lib.rs`, which generates the web app's
 `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
-Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
-client from `[plugins.app] web` (by default
-`~/.local/share/vendetta/web` when it holds `index.html`), so the page and its
-WebSocket share an origin. Only regular files inside that folder are served.
-`/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
-or without a web folder.
+On the same port, plain HTTP `GET` and `HEAD` requests to `/` get a page that leads a browser, and
+an old web link, to the [web app](apps.md#web-app) at `web_address`, or says how to run one;
+`/icon-180.png` is its icon, by which the web app tells a server that refuses it from one that is off.
+`/media/…` streams [photos, videos, and audio](#photos-videos-and-audio).
 
 A browser names the page a request comes from in `Origin`. `/v1` and `/media/…` take the page of:
 
 - the address the request came to: over `https` when the proxy says so (`X-Forwarded-Proto: https`,
   as Tailscale does), over `http` only at `localhost` or an IP address;
-- `public_url`, `[plugins.app] web_address`, or the coordinator's app.
+- `[plugins.app] web_address`, or `vendetta-web` on the same computer, `http://127.0.0.1:8742` or
+  `http://localhost:8742`.
 
 Any other, `null` too, gets `403` before the WebSocket opens, and counts as no failed attempt. A client that
 is no browser sends no `Origin` and needs none. An allowed page reads `/media/…` across addresses
@@ -2003,8 +2002,8 @@ A reference link names an agent's chat or one final reply in it:
 - `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
   the reply's trimmed text as `vendetta agent messages` returns it.
-- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
-  the web client, `<web base>` as for [pages](#pages); with a `web_address`,
+- `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same as a
+  web link, `<web base>` as for [pages](#pages); with a `web_address`,
   `<web address>/#/at/HOST/conversation/HASH[/reply/ANCHOR]`.
 
 Agents write them as Markdown links, `[Login fix is done](vendetta://…)`, and

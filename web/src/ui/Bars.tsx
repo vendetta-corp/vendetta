@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
 import { clock } from "../kit/time";
-import { placeHere } from "../model/servers";
+import { placeHere, places } from "../model/servers";
 import { Speaker } from "../model/speech";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
@@ -45,7 +45,7 @@ export function ConnectionBanner() {
   if (link.kind === "online" || link.kind === "idle") return null;
   if (shutOut && link.kind !== "refused") return <ShutOutBanner host={shutOut} />;
   // Said until it answers, through each new try: one that was online may only have blinked.
-  if (link.kind !== "refused" && misses > (store.wasOnline ? 1 : 0))
+  if (link.kind !== "refused" && misses > (store.wasOnline ? 1 : 0) && places().length > 1)
     return (
       <button type="button" className="banner banner--button banner--error" onClick={() => store.showServers(true)}>
         <WifiOff size={14} aria-hidden /> Can't reach {placeHere()?.name} · choose another

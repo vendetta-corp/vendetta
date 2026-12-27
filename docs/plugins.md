@@ -221,7 +221,7 @@ machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-servic
 its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator` set and a
 `coordinator.toml` on this host, it serves the [coordinator](coordinator.md#set-up-a-coordinator)'s
 `listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). With `web` set, it serves
-[`vendetta-web`](apps.md#at-an-address-of-its-own)'s port 8742 too. Every 30 seconds it checks
+[`vendetta-web`](apps.md#web-app)'s port 8742 too. Every 30 seconds it checks
 that each name answers with an HTTPS request from this host. A Service name belongs to
 the whole tailnet, so the default names carry this host's tailnet name (HOST in
 `HOST.tailnet.ts.net`): `vendetta-workstation` and `vendetta-workstation-ana` on `workstation`.

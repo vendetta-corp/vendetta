@@ -147,8 +147,8 @@ An app connects to the host it was paired with; the [chooser](chooser.md#chats) 
 computer, or to the one you name. Paired with the coordinator, it shows
 every worker's chats live, falls back to a worker while the coordinator is down, and
 returns once it answers; in the iPhone app you can
-[choose the computer](apps.md#which-computer-the-iphone-app-is-on) instead, and the web app
-[at an address of its own](apps.md#at-an-address-of-its-own) stays where you put it.
+[choose the computer](apps.md#which-computer-the-iphone-app-is-on) instead, and the
+[web app](apps.md#web-app) stays where you put it.
 Paired with one worker, it stays there, and works in every worker's chats all the same
 while that worker is linked. A chat whose worker can't be reached stays listed, marked
 unreachable, and read-only: you can open and read it, pin, mute, and mark it read.

@@ -30,7 +30,9 @@ export function Pairing() {
   }, [error]);
   const pair = (target: PairingLink | undefined) => {
     if (!target) {
-      store.pairingError = "That isn't a Vendetta pairing code.";
+      // A code alone doesn't say whose it is.
+      const bare = !server.trim() && enteredPairing(code, "a.example");
+      store.pairingError = bare ? "Enter the server too, or paste the whole link." : "That isn't a Vendetta pairing code.";
       store.changed();
       return;
     }

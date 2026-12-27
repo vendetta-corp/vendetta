@@ -1,12 +1,12 @@
-// The open line's microphone under the page policy the app plugin serves the
-// client with (web/policy.txt, as plugins/app/src/app_web.rs serves it), not the dev server's none: the
+// The open line's microphone under the page policy `vendetta-web` serves the web app
+// with (web/policy.txt, by crates/web/src/serve.rs), not the dev server's none: the
 // line hears the browser's own fake microphone, and every way the microphone
 // or voice detection fails says so on the line.
 import { readFileSync } from "node:fs";
 import { type Page, expect } from "@playwright/test";
 import { commandMode, open, test } from "./helpers";
 
-// A worker's own page: no coordinator's workers to reach.
+// No other server for the page to reach.
 const POLICY = readFileSync(new URL("../policy.txt", import.meta.url), "utf8").trim().replaceAll(" {workers}", "");
 
 /**

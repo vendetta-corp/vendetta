@@ -175,7 +175,7 @@ test("no time left shows until the last minute of the limit", async ({ page }) =
 
 test("keeps the voice limit Vendetta last said in this browser", async ({ page }) => {
   await open(page, "#/topic/t5");
-  const saved = () => page.evaluate(() => localStorage.getItem("vendetta.voiceMaxSeconds"));
+  const saved = () => page.evaluate(() => localStorage.getItem("vendetta.mock.voiceMaxSeconds"));
   await expect.poll(saved).toBe("900");
   await fetch(`${MOCK}/features?voice_max_seconds=120`);
   await page.reload();

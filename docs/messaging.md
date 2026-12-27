@@ -250,7 +250,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - **Links to other agents**: an agent can link another agent's chat, or one of its
   replies, as `vendetta://conversation/…` (the `vendetta` skill tells it how). The
   app opens them in place. Discord links to that channel or reply message; otherwise
-  the link goes to the web client ([Links](apps.md#links)) when `[plugins.app] public_url` is set,
+  the link goes to the web app ([Links](apps.md#links)) when `[plugins.app] public_url` is set,
   and is shown as its label alone without it.
 
 **Muted agents** keep their topics current, but Telegram delivers their messages
