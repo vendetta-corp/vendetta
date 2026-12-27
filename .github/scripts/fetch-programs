@@ -13,7 +13,7 @@ mkdir -p "$dir"
 sleep "${FETCH_FIRST:-210}"
 while [ "$(left)" -gt 0 ]; do
   # Those of an earlier day are listed after they are gone.
-  ready=$(gh api "$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name] | contains(["programs-1", "programs-2"])')
+  ready=$(timeout 30 gh api "$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name] | contains(["programs-1", "programs-2"])')
   if [ "$ready" = true ]; then
     for try in 1 2 3; do
       [ "$(left)" -gt 0 ] || break
@@ -29,7 +29,7 @@ while [ "$(left)" -gt 0 ]; do
   fi
   asked=$((asked + 1))
   if [ $((asked % 4)) = 1 ]; then
-    over=$(gh api "$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | test("programs [12]/2$")) and .status == "completed") | .conclusion] | if any(. != "success") then "failed" elif length == 2 then "built" else "" end')
+    over=$(timeout 30 gh api "$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | test("programs [12]/2$")) and .status == "completed") | .conclusion] | if any(. != "success") then "failed" elif length == 2 then "built" else "" end')
     [ "$over" != failed ] || { echo 'a programs job did not end well'; exit 1; }
     # Built, and yet not there, twice: this run is an old one, begun again without them.
     [ "$over" != built ] || gone=$((gone + 1))

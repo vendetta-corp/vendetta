@@ -50,7 +50,7 @@ impl Runtime {
         master: vendetta_protocol::Master,
         idle_timeout: IdleTimeoutSettings,
         voice: VoiceSettings,
-        public_url: Option<String>,
+        web: Option<vendetta_protocol::WebClient>,
     ) -> Result<Self> {
         let directory = serving.directory.clone();
         let control = serving.control.clone();
@@ -114,7 +114,7 @@ impl Runtime {
                         router.configure_sessions(master.sessions.clone());
                         router.configure_idle_timeout(idle_timeout);
                         router.configure_voice(voice);
-                        router.configure_web_links(public_url.clone());
+                        router.configure_web_links(web.clone());
                         // Without the hold, alerts go out on their own time.
                         router.configure_alert_hold(holds_alerts
                             && client.call("hold_alerts", serde_json::json!({})).is_ok());

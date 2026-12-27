@@ -2,7 +2,8 @@
 # packages DIR PACKAGE...: installs Ubuntu packages with what DIR keeps of an earlier install (its packages and
 # apt's lists), and leaves there what this one used (.github/actions/packages). With WHOLE=true DIR is this very
 # list's: no mirror is asked. Else the lists are fetched, and those packages DIR does not have.
-# DIR is used only when packages-check finds it Ubuntu's, else the mirror is asked for all.
+# DIR is used only when packages-check finds it Ubuntu's, else the mirror is asked for all. `kept` is put out
+# when DIR is new, and good to save.
 set -euo pipefail
 dir=$1 here=${0%/*} var=${PACKAGES_VAR:-/var} keyring=${PACKAGES_KEYRING:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}
 shift
@@ -38,4 +39,9 @@ for release in "$lists"/*_InRelease; do
 done
 du -sh "$dir"/*
 # None is kept that the next run would not take.
-"$here/packages-check" "$dir" || { echo '::warning::packages: nothing is kept'; rm -rf "$dir"; }
+if "$here/packages-check" "$dir"; then
+  echo kept=true >> "${GITHUB_OUTPUT:-/dev/null}"
+else
+  echo '::warning::packages: nothing is kept'
+  rm -rf "$dir"
+fi

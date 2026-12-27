@@ -163,8 +163,8 @@ export class ConnectionSlice {
 
   async unpair(this: AppStore) {
     for (const forget of this.unpairHooks) forget();
-    // Turned on in another tab since this one opened, they end too.
-    const pushed = this.pushEnabled || pushesOn();
+    // As it is now: another tab may have turned them on, or given them to another server, since this one opened.
+    const pushed = pushesOn();
     const unsubscribed = pushed ? webPush.unsubscribe().catch(() => {}) : undefined;
     if (pushed) writeLocal("webPush", false);
     this.pushEnabled = false;
@@ -476,6 +476,8 @@ export class ConnectionSlice {
     if (frame.type === "welcome") this.fetchAgain();
     if (frame.type === "welcome" || frame.type === "snapshot") void this.sendHeld();
     this.settleHeld();
+    // A worker that stands in for the paired server may not know a chat just started.
+    if (events.some((event) => (event.type === "snapshot" && !this.direct) || event.type === "topic_deleted")) this.forgetGone(stateBefore);
     this.reconcileKept();
     this.marks.settle();
     if (frame.type === "snapshot") this.marks.prune();

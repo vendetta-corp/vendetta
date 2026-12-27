@@ -77,3 +77,38 @@ export function ServersDialog() {
     </Dialog>
   );
 }
+
+/** A link about a server this page can't just open: one not paired with, or one that pairs. Nothing happens until the owner says so. */
+export function LinkDialog() {
+  const link = useApp((s) => s.asking);
+  if (!link) return null;
+  const { host, code, place } = link;
+  const stay = () => store.answerLink();
+  const other = place && place.key !== here ? place : undefined;
+  return (
+    <Dialog
+      title={place ? `Already paired with ${place.name}` : "Not paired with this server"}
+      onClose={stay}
+      className="dialog--confirm"
+      footer={
+        <>
+          <Button onClick={stay}>Stay on {placeHere()?.name}</Button>
+          {place && <Button onClick={() => store.answerLink("pair")}>Pair again</Button>}
+          {other && (
+            <Button variant="primary" onClick={() => store.answerLink("open")}>
+              Open {other.name}
+            </Button>
+          )}
+          {!place && (
+            <Button variant="primary" onClick={() => store.answerLink("pair")}>
+              Pair with it
+            </Button>
+          )}
+        </>
+      }
+    >
+      <p>{place ? <>The link pairs this browser with <b>{host}</b>, which it can use already.</> : <>The link is about <b>{host}</b>, and this browser isn't paired with it.</>}</p>
+      {!place && <p className="muted">{code ? "Pair only if you know who sent you the link." : "To open it, pair first: you need a pairing link or code from that server."}</p>}
+    </Dialog>
+  );
+}

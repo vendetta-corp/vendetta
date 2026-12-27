@@ -139,6 +139,8 @@ pub struct Coordinator {
     pub installs: Arc<super::installs::Installs>,
     /// Deleted agents whose chats its app may still hold.
     pub deleted_chats: super::deleted_chats::DeletedChats,
+    /// The workers' message logs, copied.
+    pub message_logs: Arc<super::message_logs::MessageLogs>,
     /// Whether it runs an app of its own.
     pub runs_app: bool,
     /// Where that app is relayed to, while it is connected.
@@ -153,6 +155,8 @@ pub struct Coordinator {
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
+    /// The web app's, where links to it open.
+    pub web_address: Option<String>,
     /// `[[shared]]` and `[[placement]]`, told every link (`settings.rs`).
     pub settings: super::settings::SharedSettings,
     /// The `{ secret }` references `coordinator.toml`'s plugin tables name,
@@ -254,6 +258,9 @@ pub fn serve() -> Result<()> {
             state.join("installs.json"),
         )?),
         deleted_chats: super::deleted_chats::DeletedChats::open(state.join("deleted-chats.json"))?,
+        message_logs: Arc::new(super::message_logs::MessageLogs::open(
+            state.join("message-logs"),
+        )?),
         runs_app: vendetta_plugins::enabled_plugins(&super::plugins::plugins(&config)?)
             .any(|(name, _)| name == vendetta_plugins::APP),
         app_relay: Default::default(),
@@ -262,6 +269,7 @@ pub fn serve() -> Result<()> {
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
         app_url: super::app_url(&config.plugins),
+        web_address: super::web_address(&config.plugins),
         settings: super::settings::SharedSettings::new(
             super::config_path(),
             config.shared.clone(),
@@ -1016,6 +1024,12 @@ pub(super) fn worker_call(
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
+    if method == "fleet_delete_later" {
+        return super::message_logs::delete_later(coordinator, &params);
+    }
+    if method.starts_with("log_") {
+        return super::message_logs::call(coordinator, id, method, params);
+    }
     // A worker removed from the fleet has no conversations any more; one that
     // is only not linked now is refused below.
     if method == "fleet_call"
@@ -1097,7 +1111,11 @@ pub(super) fn worker_call(
     match method {
         // Asked once per link; a worker whose coordinator predates it hears
         // "Unknown method" and knows of no app.
-        "coordinator_app" => return Ok(json!({ "app_url": coordinator.app_url })),
+        "coordinator_app" => {
+            return Ok(json!({
+                "app_url": coordinator.app_url, "web_address": coordinator.web_address,
+            }));
+        }
         // What its app shows of the fleet, kept for while the link is down.
         "list_workers" => {
             let mut workers = coordinator.registry.list();

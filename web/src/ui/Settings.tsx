@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { apart, inPolicy } from "../model/apart";
-import { choose, lastPlace, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
+import { choose, lastPlace, linked, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
@@ -24,8 +24,9 @@ export function Pairing() {
   const here = sameOriginServer(location);
   // Served from a Vendetta endpoint, the page is its own server: only the code is asked.
   const servedHere = !apart && /^https?:$/.test(location.protocol);
-  const [server, setServer] = useState("");
-  const [code, setCode] = useState("");
+  // A link about a server not paired with yet fills it in; Pair is pressed.
+  const [server, setServer] = useState(linked?.host ?? "");
+  const [code, setCode] = useState(linked?.code ?? "");
   const [busy, setBusy] = useState(false);
   const [otherServer, setOtherServer] = useState(!servedHere);
   useEffect(() => {
@@ -79,7 +80,12 @@ export function Pairing() {
         </h1>
         <div className="pairing__intro">
           <h2>Pair with Vendetta</h2>
-          <p>Ask whoever set up Vendetta for you for a pairing link or code.</p>
+          {linked && (
+            <p>
+              The link you opened is about <b>{linked.host}</b>, and this browser isn't paired with it yet.
+            </p>
+          )}
+          {!linked?.code && <p>Ask whoever set up Vendetta for you for a pairing link or code.</p>}
         </div>
         <form
           className="form"

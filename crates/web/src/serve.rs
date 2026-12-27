@@ -56,8 +56,8 @@ impl Site {
     }
 
     /// Answers the one request `stream` brings, then closes.
-    pub(crate) fn answer(&self, mut stream: TcpStream) -> Result<()> {
-        let head = read_head(&mut stream)?;
+    pub(crate) fn answer(&self, stream: &TcpStream) -> Result<()> {
+        let head = read_head(stream)?;
         stream.set_write_timeout(Some(STALLED))?;
         let mut line = head.lines().next().unwrap_or_default().split(' ');
         let (method, target) = (
@@ -68,19 +68,13 @@ impl Site {
         if method != "GET" && method != "HEAD" {
             let headers = [plain, ("Allow", "GET, HEAD")];
             let body = b"Only GET and HEAD";
-            return respond(&mut stream, "405 Method Not Allowed", &headers, body, false);
+            return respond(stream, "405 Method Not Allowed", &headers, body, false);
         }
         let head_only = method == "HEAD";
         let path = target.split(['?', '#']).next().unwrap_or_default();
         let path = if path == "/" { "/index.html" } else { path };
         let Some(file) = self.files.iter().find(|file| file.path == path) else {
-            return respond(
-                &mut stream,
-                "404 Not Found",
-                &[plain],
-                b"Not found",
-                head_only,
-            );
+            return respond(stream, "404 Not Found", &[plain], b"Not found", head_only);
         };
         let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
         // The built files' names change with their content.
@@ -106,11 +100,11 @@ impl Site {
                 body = file.gzip.get_or_init(|| gzip(file.body));
             }
         }
-        respond(&mut stream, "200 OK", &headers, body, head_only)
+        respond(stream, "200 OK", &headers, body, head_only)
     }
 }
 
-fn read_head(stream: &mut TcpStream) -> Result<String> {
+fn read_head(mut stream: &TcpStream) -> Result<String> {
     let deadline = Instant::now() + HEAD_DEADLINE;
     let mut head = Vec::new();
     let mut buffer = [0; 1024];
@@ -186,7 +180,7 @@ fn content_type(extension: &str) -> &'static str {
 }
 
 fn respond(
-    stream: &mut TcpStream,
+    mut stream: &TcpStream,
     status: &str,
     headers: &[(&str, &str)],
     body: &[u8],
@@ -239,7 +233,8 @@ mod tests {
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (server, _) = listener.accept().unwrap();
         client.write_all(request).unwrap();
-        let _ = site.answer(server);
+        let _ = site.answer(&server);
+        drop(server);
         let mut answer = Vec::new();
         client.read_to_end(&mut answer).unwrap();
         let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") else {

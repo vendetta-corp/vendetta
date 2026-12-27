@@ -796,10 +796,19 @@ install_record() {
     printf '%s/vendetta/install.toml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
 }
 
-# KEY's string in the install record FILE; nothing when absent.
+# KEY's string in the install record FILE; nothing when absent. A line in another form fails: read as
+# nothing, `plugins` would remove them all.
 record_value() {
     [[ -f "$1" ]] || return 0
-    sed -n "s/^$2 = \"\\(.*\\)\"\$/\\1/p" "$1" | sed 's/\\"/"/g; s/\\\\/\\/g' | head -n 1
+    local line
+    line="$(grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" | head -n 1)" || true
+    [[ -n "$line" ]] || return 0
+    if ! grep -qE "^$2 = \"([^\"\\]|\\\\.)*\"\$" <<<"$line"; then
+        printf '%s: cannot read "%s". Write it as %s = "...", with nothing after it.\n' "$1" "$line" "$2" >&2
+        return 1
+    fi
+    line="${line#*\"}"
+    sed 's/\\"/"/g; s/\\\\/\\/g' <<<"${line%\"}"
 }
 
 # Writes the install record FILE: the groups chosen, and the checkout and commit built from,
@@ -1002,8 +1011,8 @@ main() {
         chosen="$(all_plugins "$groups")"
     elif [[ -n "$asked" ]]; then
         chosen="$plugins"
-    elif [[ -f "$record" ]] && grep -q '^plugins = ' "$record"; then
-        chosen="$(record_value "$record" plugins)"
+    elif [[ -f "$record" ]] && grep -qE '^[[:space:]]*plugins[[:space:]]*=' "$record"; then
+        chosen="$(record_value "$record" plugins)" || return 1
     else
         chosen="$(default_plugins "$groups")"
         if [[ -e "$bin/vendetta" ]]; then

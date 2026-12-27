@@ -26,8 +26,16 @@ impl Coordinator {
     /// Starts coordinator `name`, `toml` following its `[coordinator]` table
     /// (whose `listen` it sets), once its control socket answers.
     pub(crate) fn start(name: &str, toml: &str) -> Self {
+        Self::start_with(name, toml, &[])
+    }
+
+    /// As [`Self::start`], with `variables` in its environment.
+    pub(crate) fn start_with(name: &str, toml: &str, variables: &[(&str, &str)]) -> Self {
         vendetta_layers_testing::serve();
         let (dir, instance) = super::worker::folders(name);
+        for (variable, value) in variables {
+            instance.set_var(variable, value);
+        }
         // A free port now; nothing else in this test binds one after it.
         let listen = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|free| free.local_addr())

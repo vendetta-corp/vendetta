@@ -50,7 +50,8 @@ pub struct Settings {
     pub web_push: web_push::WebPushSettings,
     /// The `https://` address of the web app when it is served apart from this
     /// endpoint. Its page may use this endpoint, beside the endpoint's own page and
-    /// its coordinator's; browsers' pages from anywhere else are refused.
+    /// its coordinator's; browsers' pages from anywhere else are refused. Links to
+    /// chats, pages, and changes, and those that pair a browser, open there.
     #[serde(default)]
     #[schemars(with = "String", extend("x-shared" = true))]
     pub web_address: Option<String>,
@@ -167,12 +168,25 @@ impl Settings {
         }
     }
 
+    /// Where links to this endpoint open.
+    pub fn web_client(&self) -> Option<vendetta_protocol::WebClient> {
+        self.app().web_client()
+    }
+
     /// The endpoint devices pair with, which the worker may move.
     pub fn endpoint(&self) -> vendetta_protocol::services::Endpoint {
         vendetta_protocol::services::Endpoint {
             listen: self.listen.to_string(),
             public_url: self.public_url.clone(),
+            web_address: self.web_address.clone(),
         }
+    }
+}
+
+impl AppSettings {
+    /// Where links to the endpoint open.
+    pub fn web_client(&self) -> Option<vendetta_protocol::WebClient> {
+        vendetta_protocol::WebClient::new(&self.public_url, self.web_address.as_deref())
     }
 }
 
@@ -259,7 +273,8 @@ pub fn start(
     validate(&settings, &master)?;
     let master = app_server::coordinator::fleet_master(master, app_server::coordinator::own_app());
     // Devices, links, and pages use the address the worker moved it to.
-    if let Some(url) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN) {
+    if let Some((url, _)) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN)
+    {
         settings.public_url = url;
     }
     let _ = PUBLIC_URL.set(settings.public_url.clone());
@@ -278,7 +293,7 @@ pub fn start(
         coordinator: app_server::coordinator::own_app(),
     });
     // References that open nowhere else link to the web client there.
-    let public_url = Some(settings.public_url.clone());
+    let web = settings.web_client();
     Runtime::start(
         serving,
         vendetta_chat_router::run::Platform {
@@ -292,7 +307,7 @@ pub fn start(
         master,
         settings.idle_timeout,
         settings.voice.notes(),
-        public_url,
+        web,
     )
 }
 
@@ -315,6 +330,7 @@ mod tests {
         let endpoint = vendetta_protocol::services::Endpoint {
             listen: "127.0.0.1:8790".into(),
             public_url: "wss://host.example/v1".into(),
+            web_address: None,
         };
         let before = vendetta_protocol::now_ms_i64() as u64;
         let answer = pair(&directory, &endpoint).unwrap();
