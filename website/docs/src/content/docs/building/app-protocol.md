@@ -1487,7 +1487,8 @@ while they run as one plain message.
 Every chat kept, whatever its age, also one left by `/clear` or `/resume`: on a computer its own
 log's, on the coordinator every computer's, also while that is off. Beside the chats above, which
 the apps still draw. The kit's `LogBook` holds it all: it says which `log` requests to send, takes
-each answer and the `log` event, and gives the rows, the list and how a chat stands.
+each answer and the `log` event, and gives the rows, the list and how a chat stands
+(`jumped`: over 2,000 rows were new, so it shows the newest and the reader's place is gone).
 
 `log {request, action, args}` replies `log_result {request, action, ok, value?, message?}`:
 
@@ -1501,7 +1502,8 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
 - `file {worker, hash, offset?}` → `{data?}`, base64, 512 KB at a time.
-- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does.
+- `delete {worker, chat}` → `{deleted, message?}`: that chat alone, everywhere, as Delete does;
+  refused while its computer is off.
 
 A row has `key`, its name, which never changes; `n`, its place, absent while a message waits; and
 `rev`: a later one replaces the row with its `key`. Order is by `n`, then the waiting ones by `key`.
