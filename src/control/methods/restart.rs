@@ -199,7 +199,7 @@ impl Control {
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
-        let declared = vendetta_agents::agents::bindings::is_declared(keys[0], keys[1]);
+        let declared = vendetta_agents::agents::bindings::declared_here(keys[0], keys[1]);
         let paused = if declared {
             vendetta_agents::agents::bindings::pause(&keys)?
         } else {

@@ -1269,6 +1269,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 created_ms: None,
                 declared: None,
                 annotations: Default::default(),
+                closed: false,
                 log_chat: None,
                 picture: None,
                 sandbox: None,
@@ -1310,6 +1311,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         );
         vendetta_agents::agents::auto_delete::mark(&mut entries, master);
         vendetta_agents::agents::bindings::mark(&mut entries);
+        vendetta_agents::agents::stopping::mark_closed(&mut entries);
         vendetta_agents::agents::early_keys::mark(&mut entries);
         vendetta_agents::agents::annotations::mark(&mut entries);
         vendetta_agents::agents::message_log::mark(&mut entries);
@@ -1412,6 +1414,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             created_ms: None,
             declared: None,
             annotations: Default::default(),
+            closed: false,
             log_chat: None,
             picture: None,
             sandbox: None,
@@ -1450,6 +1453,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     vendetta_agents::agents::auto_delete::mark(&mut entries, master);
     vendetta_agents::agents::bindings::mark(&mut entries);
+    vendetta_agents::agents::stopping::mark_closed(&mut entries);
     vendetta_agents::agents::early_keys::mark(&mut entries);
     vendetta_agents::agents::annotations::mark(&mut entries);
     vendetta_agents::agents::message_log::mark(&mut entries);

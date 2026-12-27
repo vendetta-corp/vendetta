@@ -314,7 +314,10 @@ impl Server {
         vendetta_people::secrets::worker().install(server.publisher(), stopping);
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());
-        vendetta_agents::agents::bindings::install(vendetta_projects::projects::registry::name);
+        vendetta_agents::agents::bindings::install(
+            vendetta_projects::projects::registry::name,
+            vendetta_projects::projects::registry::bindings_elsewhere,
+        );
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
         #[cfg(test)]
         {

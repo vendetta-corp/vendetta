@@ -488,6 +488,13 @@ pub fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
         agent.paused = false;
         agent.idle_stopped = false;
         agent.failed = None;
+        // Closed where it runs, away from here: this start is later than that.
+        if agent.process_key.as_deref().is_some_and(|key| {
+            vendetta_protocol::worker_identity(key).is_some()
+                || vendetta_protocol::sandbox_identity(key).is_some()
+        }) {
+            agent.process_key = None;
+        }
         // One that never named its conversation starts a fresh one.
         if agent.session_id.is_none() {
             agent.process_key = None;

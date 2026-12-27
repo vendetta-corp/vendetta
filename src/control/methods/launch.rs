@@ -821,7 +821,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // Whoever resumes a declared one ends its pause; the worker on its own only
     // wakes one stopped while idle.
     let keys = [conversation.as_str(), process.as_str()];
-    let declared = if !vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
+    let declared = if !vendetta_agents::agents::bindings::declared_here(&conversation, &process) {
         None
     } else if control.worker_caller() {
         let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
