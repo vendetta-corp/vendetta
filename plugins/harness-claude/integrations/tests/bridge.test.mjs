@@ -3796,7 +3796,7 @@ test('an approval waits two minutes from Claude\'s next answer; a person-only to
     await harness.invoke('classic.PermissionRequest', { tool_name: 'Bash', tool_input: { command }, agent_id: 'child' }, async () => ({}));
     const shown = await harness.stateWhere(state => state.state === 'approval');
     assert.deepEqual({ ...shown.approvals[0], id: '' }, { id: '', tool: 'Bash', input: { command }, full: { command },
-      whole: true, reason: null, agent: 'unnamed', terminal: true });
+      whole: true, reason: null, agent: 'unnamed', terminal: true, call: 'child-bash' });
     harness.poll(approve(shown.approvals[0].id, true));
     assert.equal((await settledWhere(harness, harness.settles.length + 1)).status, 'rejected');
     assert.equal(harness.states.at(-1).state, 'approval', 'its call goes on waiting');
