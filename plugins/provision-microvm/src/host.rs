@@ -121,6 +121,7 @@ impl Vms<'_> {
                 name.clone(),
                 HostInfo {
                     status,
+                    reason: None,
                     cpus: machine.cpus,
                     memory: machine.memory,
                     disk: machine.disk,
