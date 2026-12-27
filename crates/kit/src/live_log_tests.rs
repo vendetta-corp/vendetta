@@ -448,6 +448,27 @@ fn a_card_stands_by_its_call_and_goes_with_its_answer() {
 }
 
 #[test]
+fn a_question_is_its_card_while_that_shows_and_then_what_its_row_asks() {
+    let mut chat = Drawing::new();
+    let mut asks = said(2, "question", "k1", "Which color?");
+    asks.name = Some("AskUserQuestion".into());
+    let open = live(
+        json!({"id": "60", "text": "Which color?", "format": "question", "call": "k1",
+        "buttons": [[{"text": "Red", "data": "a"}]],
+        "question": {"review": false, "prompt": "Which color?", "multi": false, "freeform": false,
+            "options": [], "actions": [], "extras": [], "submits_on_pick": true}}),
+    );
+    let rows = |asks: &LogRow| [said(1, "message", "u1", "Paint it"), asks.clone()];
+    let shown = chat.says(&rows(&asks), std::slice::from_ref(&open));
+    assert_eq!(shown, ["c.1: Paint it", "60: Which color?"]);
+    asks.failed = Some(false);
+    let answered = live(json!({"id": "60", "text": "Red", "call": "k1",
+        "answered": {"cancelled": false, "items": []}}));
+    let shown = chat.says(&rows(&asks), &[answered]);
+    assert_eq!(shown, ["c.1: Paint it", "c.2: Which color?"]);
+}
+
+#[test]
 fn another_log_chats_messages_go_but_an_open_card() {
     let mut chat = Drawing::new();
     let live = [

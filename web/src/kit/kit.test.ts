@@ -223,9 +223,9 @@ describe("chat state", () => {
     let state = loaded();
     expect(chat.unread(state, "t1")).toBe(1);
     expect(chat.totalUnread(state)).toBe(2);
-    let marker: number | undefined;
+    let marker: chat.ReadMark | undefined;
     [state, marker] = chat.markAllRead(state, "t1");
-    expect(marker).toBe(100);
+    expect(marker).toEqual({ upto: "100" });
     expect(chat.markAllRead(state, "t1")[1]).toBeUndefined();
     state = step(state, { type: "read", seq: 6, topic: "t3", upto: "200" });
     expect(chat.totalUnread(state)).toBe(0);

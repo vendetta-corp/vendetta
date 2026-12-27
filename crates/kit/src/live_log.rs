@@ -518,6 +518,10 @@ impl<'a> Composer<'a> {
             self.edited(&mut message);
             return vec![Unit::Tool(Box::new(message))];
         }
+        // Its card says what it asks.
+        if source.is_some_and(|source| self.carded.contains(source)) {
+            return Vec::new();
+        }
         if let Some(message) = log_view::message(&self.of.log.worker, row) {
             // One response of a turn, said between its calls.
             let mut message = match message
@@ -542,10 +546,6 @@ impl<'a> Composer<'a> {
         }
         if row.kind == "notice" && row.name.as_deref() == Some("interrupted") {
             return vec![Unit::Interrupted];
-        }
-        // Its card says it.
-        if source.is_some_and(|source| self.carded.contains(source)) {
-            return Vec::new();
         }
         self.line(row).into_iter().collect()
     }

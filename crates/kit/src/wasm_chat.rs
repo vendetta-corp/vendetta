@@ -702,13 +702,15 @@ impl WebChatEngine {
     }
 
     /// Marks a chat read to its newest message; the report's `upto` is the marker to send, if it
-    /// advanced, and `n` and `logChat` those of a chat of the message log (`Chat::mark_rows_read`).
+    /// advanced, and `n` and `logChat` those of a chat of the message log (`Chat::mark_rows_read`),
+    /// with `all` also past what is drawn of it.
     #[wasm_bindgen(js_name = markAllRead)]
-    pub fn mark_all_read(&mut self, topic: Option<String>) -> String {
+    pub fn mark_all_read(&mut self, topic: Option<String>, all: bool) -> String {
+        let rows = self.chat.mark_rows_read(topic.as_deref(), all);
         let upto = self.chat.mark_all_read(topic.as_deref());
         let mut extra = Map::new();
         extra.insert("upto".into(), json!(upto));
-        if let Some((n, log_chat)) = self.chat.mark_rows_read(topic.as_deref()) {
+        if let Some((n, log_chat)) = rows {
             extra.insert("n".into(), json!(n));
             extra.insert("logChat".into(), json!(log_chat));
         }
@@ -834,6 +836,37 @@ impl WebChatEngine {
     pub fn draw_logged(&mut self, topic: &str, book: &mut KitLogBook, now_ms: f64) -> Option<f64> {
         let again_ms = self.chat.draw_logged(topic, &mut book.0, now_ms as i64);
         again_ms.map(|ms| ms as f64)
+    }
+
+    /// How much text each message a chat draws has, oldest first.
+    #[wasm_bindgen(js_name = drawnSizes)]
+    pub fn drawn_sizes(&self, topic: Option<String>) -> Vec<u32> {
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
+        list.iter().map(|m| m.text.len() as u32).collect()
+    }
+
+    /// When the oldest and the newest of them were said; empty without any.
+    #[wasm_bindgen(js_name = drawnSpan)]
+    pub fn drawn_span(&self, topic: Option<String>) -> Vec<f64> {
+        let list = self.chat.drawn(&chat::key(topic.as_deref()));
+        let times = || list.iter().map(|m| m.ts as f64);
+        let span = times().reduce(f64::min).zip(times().reduce(f64::max));
+        span.map_or_else(Vec::new, |(from, to)| vec![from, to])
+    }
+
+    /// Where a message a chat draws stands among them.
+    #[wasm_bindgen(js_name = drawnAt)]
+    pub fn drawn_at(&self, topic: Option<String>, id: &str) -> Option<u32> {
+        let at = self.chat.drawn_at(&chat::key(topic.as_deref()), id)?;
+        Some(at as u32)
+    }
+
+    /// The messages a chat draws that have attachments, as JSON.
+    #[wasm_bindgen(js_name = drawnMedia)]
+    pub fn drawn_media(&self, topic: Option<String>) -> String {
+        let list = self.chat.drawn(&chat::key(topic.as_deref())).iter();
+        let media: Vec<_> = list.filter(|m| !m.blobs.is_empty()).map(message).collect();
+        serde_json::to_string(&media).unwrap_or_default()
     }
 
     /// How many rows a chat's messages from `from` on draw.

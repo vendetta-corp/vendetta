@@ -1,8 +1,8 @@
 //! Reference links, `vendetta://conversation/HASH` for an agent's chat and
 //! `…/reply/ANCHOR` for one final reply in it (`docs/protocol.md`), and the
 //! chat and message one names among those the apps hold.
-use crate::chat::{State, key};
-use crate::models::{AgentState, Topic};
+use crate::chat::State;
+use crate::models::{AgentState, Message, Topic};
 use serde::Serialize;
 use vendetta_app_wire as wire;
 pub use vendetta_app_wire::conversation::{
@@ -137,9 +137,8 @@ pub fn topic_of(state: &State, hash: &str, linked: &[wire::Ref]) -> Option<Strin
 
 /// The message a reply's anchor names in a chat: the newest carrying it, else
 /// the newest final reply without one whose text gives it.
-pub fn reply(state: &State, topic: Option<&str>, anchor: &str) -> Option<String> {
+pub fn reply(messages: &[Message], anchor: &str) -> Option<String> {
     let anchor = anchor.to_ascii_lowercase();
-    let messages = state.messages.get(&key(topic))?;
     messages
         .iter()
         .rev()
@@ -267,15 +266,15 @@ mod tests {
         assert_eq!(topic_of(&state, other, &[]).as_deref(), Some("t2"));
         assert_eq!(topic_of(&state, &"1".repeat(32), &[]), None);
         assert_eq!(
-            reply(&state, Some("t1"), &ANCHOR.to_uppercase()).as_deref(),
+            reply(&state.messages["t1"], &ANCHOR.to_uppercase()).as_deref(),
             Some("3")
         );
         // One kept from before anchors, by its text.
         assert_eq!(
-            reply(&state, Some("t1"), &reply_anchor("Later")).as_deref(),
+            reply(&state.messages["t1"], &reply_anchor("Later")).as_deref(),
             Some("4")
         );
-        assert_eq!(reply(&state, Some("t1"), &"0".repeat(16)), None);
+        assert_eq!(reply(&state.messages["t1"], &"0".repeat(16)), None);
     }
 
     #[test]

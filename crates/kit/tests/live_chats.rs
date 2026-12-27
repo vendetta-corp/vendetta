@@ -20,7 +20,7 @@ fn snapshot(log: Option<&str>, lines: Value, messages: Value) -> Value {
 
 fn line(unread: u32, read_n: u64) -> Value {
     json!({"topic": "t1", "preview": "The last row", "active_ms": 5000, "unread": unread,
-        "read_n": read_n, "log_chat": "c"})
+        "read_n": read_n, "newest_n": 7, "log_chat": "c"})
 }
 
 fn event(seq: u64, kind: &str, mut fields: Value) -> Value {
@@ -168,15 +168,20 @@ fn reading_moves_the_rows_mark_of_the_chat_it_has_now() {
     let mut chat = Chat::new();
     let mut book = LogBook::default();
     chat.apply(&snapshot(Some("c"), json!([line(2, 1)]), json!([])));
-    assert_eq!(chat.mark_rows_read(TOPIC), None);
+    assert_eq!(chat.mark_rows_read(TOPIC, false), None);
     read(
         &mut book,
         &json!([row(2, "z", "Before"), row(3, "a/0", "One")]),
     );
     chat.draw_logged("t1", &mut book, 2);
-    assert_eq!(chat.mark_rows_read(TOPIC), Some((3, "c".into())));
+    assert_eq!(chat.mark_rows_read(TOPIC, false), Some((3, "c".into())));
     assert_eq!(chat.unread(TOPIC), 0);
-    assert_eq!(chat.mark_rows_read(TOPIC), None);
+    assert_eq!(chat.mark_rows_read(TOPIC, false), None);
+    // From the list, with what is not drawn here.
+    chat.apply(&event(2, "chat_line", line(1, 3)));
+    assert_eq!(chat.mark_rows_read(TOPIC, false), None);
+    assert_eq!(chat.mark_rows_read(TOPIC, true), Some((7, "c".into())));
+    chat.apply(&event(3, "chat_line", line(0, 3)));
     // Another device's.
     let read_n = |chat: &Chat| chat.state.lines["t1"].read_n;
     let told = |seq, n, of: &str| {
@@ -186,8 +191,8 @@ fn reading_moves_the_rows_mark_of_the_chat_it_has_now() {
             json!({"topic": "t1", "upto": "0", "n": n, "log_chat": of}),
         )
     };
-    chat.apply(&told(2, 9, "old"));
+    chat.apply(&told(4, 9, "old"));
     assert_eq!(read_n(&chat), 3);
-    chat.apply(&told(3, 5, "c"));
+    chat.apply(&told(5, 5, "c"));
     assert_eq!(read_n(&chat), 5);
 }

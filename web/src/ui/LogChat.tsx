@@ -1,8 +1,7 @@
 // One chat read from the message log: its messages as a chat draws them, to read only.
-import { CircleHelp, Info, MessageSquareText, ShieldQuestion, Wrench } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MessageSquareText } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readerZone } from "../kit/chatState";
-import type { LogLine } from "../kit/log";
 import type { Message } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import type { LogView } from "../model/log";
@@ -10,15 +9,9 @@ import { store, useApp } from "../model/store";
 import { chatMedia } from "../model/viewer";
 import { ConnectionBanner } from "./Bars";
 import { MessageRow, RoutineRunRow } from "./MessageRow";
+import { LogLines, LogNotices, linesUnder } from "./chat/LogLines";
 import { Reader, dayLabel } from "./chat/Reader";
-import { Button, Empty, PlaceLine, QuietLine, Spinner } from "./common";
-
-const LINE_ICON: Record<LogLine["kind"], ReactNode> = {
-  tools: <Wrench size={14} className="quiet-line__mark" aria-hidden />,
-  question: <CircleHelp size={14} className="quiet-line__mark" aria-hidden />,
-  approval: <ShieldQuestion size={14} className="quiet-line__mark" aria-hidden />,
-  note: <Info size={14} className="quiet-line__mark" aria-hidden />,
-};
+import { Button, Empty, PlaceLine, Spinner } from "./common";
 
 export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   const view = useApp((s) => s.log.view(worker, chat));
@@ -36,11 +29,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
     [view, worker, chat, showThinking, showToolCalls, mode, zone],
   );
   const gallery = useMemo(() => chatMedia(drawn?.shown ?? [], chat), [drawn, chat]);
-  const lines = useMemo(() => {
-    const under = new Map<string | null, LogLine[]>();
-    for (const line of drawn?.lines ?? []) under.set(line.after, [...(under.get(line.after) ?? []), line]);
-    return under;
-  }, [drawn]);
+  const lines = useMemo(() => linesUnder(drawn?.lines), [drawn]);
   const [reading, setReading] = useState<Message>();
   const onRead = useCallback((m: Message) => setReading(m), []);
   const [routineOpen, setRoutineOpen] = useState<ReadonlySet<string>>(new Set());
@@ -62,15 +51,6 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
       Try again
     </Button>
   );
-  const quiet = (after: string | null) =>
-    lines.get(after)?.map((line) => (
-      <div key={line.id} className="chat__item">
-        <QuietLine mark={LINE_ICON[line.kind]} lead={line.lead}>
-          {line.what && <span className="quiet-line__what">{line.what}</span>}
-        </QuietLine>
-      </div>
-    ));
-
   return (
     <main className="chat log-chat" aria-label={title}>
       <header className="chat__head">
@@ -91,17 +71,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
         </div>
       </header>
       <ConnectionBanner />
-      {says?.above.map((notice) =>
-        notice.again ? (
-          <button key={notice.title} type="button" className="banner banner--button" onClick={() => store.log.retry(worker, chat)}>
-            {notice.title}
-          </button>
-        ) : (
-          <div key={notice.title} className="banner" role="status">
-            {notice.loading && <Spinner size={14} label={notice.title} />} {notice.title}
-          </div>
-        ),
-      )}
+      <LogNotices notices={says?.above} onAgain={() => store.log.retry(worker, chat)} />
       <div className="chat__scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat__column" ref={column}>
           {instead && (
@@ -122,7 +92,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
               {loadingOlder ? "Loading earlier messages" : "Show earlier messages"}
             </button>
           )}
-          {quiet(null)}
+          <LogLines lines={lines.get(null)} />
           {drawn?.rows.map((row, index) => {
             const run = drawn.routine.get(row.id);
             const render = (message: Message, look = drawn.looks.get(message.id)) => look && <MessageRow key={message.id} message={message} look={look} gallery={gallery} onRead={onRead} onJump={onJump} />;
@@ -143,7 +113,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
                   render(row.message)
                 )}
               </div>
-              {quiet(row.id)}
+              <LogLines lines={lines.get(row.id)} />
               </Fragment>
             );
           })}

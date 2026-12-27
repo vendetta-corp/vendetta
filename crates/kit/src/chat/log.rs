@@ -68,17 +68,33 @@ impl Chat {
         }))
     }
 
-    /// Marks the rows read of a chat of the log: the place of the newest and the chat it is of, to
-    /// send with the newest live message's ID. None without a row here past the last one read.
-    pub fn mark_rows_read(&mut self, topic: Option<&str>) -> Option<(u64, String)> {
+    /// Marks the rows read of a chat of the log with something unread, up to the newest drawn, or
+    /// with `all` to the newest there is: its place and the chat it is of, to send with the newest
+    /// live message's ID. None where that is not past the last one read.
+    pub fn mark_rows_read(&mut self, topic: Option<&str>, all: bool) -> Option<(u64, String)> {
         let topic = topic?;
         self.line(Some(topic))?;
-        let newest = self.logged.get(topic).and_then(|l| l.newest.clone());
+        let drawn = self.logged.get(topic).and_then(|l| l.newest.clone());
         let line = self.state.lines.get_mut(topic)?;
-        let newest = newest.filter(|(n, chat)| *chat == line.log_chat && *n > line.read_n)?;
-        (line.read_n, line.unread) = (newest.0, 0);
+        let drawn = drawn.filter(|(_, chat)| *chat == line.log_chat);
+        let drawn = drawn.map_or(0, |(n, _)| n);
+        let newest = if all { drawn.max(line.newest_n) } else { drawn };
+        if newest <= line.read_n || line.unread == 0 {
+            return None;
+        }
+        (line.read_n, line.unread) = (newest, 0);
         self.changes.topics.insert(topic.to_owned());
-        Some(newest)
+        Some((newest, line.log_chat.clone()))
+    }
+
+    /// The drawn message a reply's anchor names in a chat (`references::reply`).
+    pub fn reference_reply(&self, topic: Option<&str>, anchor: &str) -> Option<String> {
+        crate::references::reply(self.drawn(&super::key(topic)), anchor)
+    }
+
+    /// Where a message drawn in a chat stands among them.
+    pub fn drawn_at(&self, k: &str, id: &str) -> Option<usize> {
+        self.drawn(k).iter().position(|message| message.id == id)
     }
 
     /// The messages a chat shows: those drawn from the log for one of its chats.
