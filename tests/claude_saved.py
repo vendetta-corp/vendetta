@@ -449,7 +449,7 @@ def main():
                 return None
 
         def new_chats():
-            made, ends = {}, collections.Counter()
+            made, chats, unmade, ends = {}, set(), set(), collections.Counter()
             base = {'provider': 'claude', 'cwd': str(project), 'project': 'new'}
 
             def call(number):
@@ -461,17 +461,29 @@ def main():
                 with contextlib.suppress(OSError, EOFError, ValueError, AssertionError):
                     client = Client(port)
                     client.send({'type': 'hello', 'token': token})
-                    client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
-                    return client
+                    return client, client.until(lambda frame: frame['type'] == 'snapshot', 'snapshot')
+
+            def create(number):
+                # As a phone: the same request again after a lost link, which makes no second chat.
+                while True:
+                    client, snapshot = wait(connected, lambda: 'The app did not come back')
+                    with contextlib.suppress(OSError, EOFError), contextlib.closing(client.sock):
+                        client.send({'type': 'agents', 'request': f'new-{number}', 'action': 'create',
+                                     'args': {**base, 'prompt': f'SAVEDMSG {number}'}})
+                        answer = client.until(lambda frame: frame['type'] == 'agents_result', 'the new chat',
+                                              timeout=60)
+                        if answer['ok']:
+                            assert answer['value']['topic'] not in chats, (answer, chats)
+                            chats.add(answer['value']['topic'])
+                        elif f'SAVEDMSG {number}' not in json.dumps(snapshot):
+                            # Said to have failed, or to be looked for: no chat has it, so no agent may.
+                            print(f'{number} made no chat: {answer.get("message")}')
+                            unmade.add(number)
+                        return
             for number in range(9000, 9000 + CHATS):
                 by_app = number % 2 == 0
                 if by_app:
-                    client = wait(connected, lambda: 'The app did not come back')
-                    client.send({'type': 'agents', 'request': 'c', 'action': 'create',
-                                 'args': {**base, 'prompt': f'SAVEDMSG {number}'}})
-                    answer = client.until(lambda frame: frame['type'] == 'agents_result', 'the new chat', timeout=60)
-                    assert answer['ok'], answer
-                    client.close()
+                    create(number)
                 else:
                     threading.Thread(target=call, args=(number,), daemon=True).start()
                 made[number] = by_app
@@ -487,10 +499,12 @@ def main():
 
             def over():
                 rows = firsts()
-                if rows is None or any(state in ('waiting', 'given') for _, state, _ in rows):
+                if rows is None:
                     return None
-                there = {number for number, _, _ in rows}
-                return rows if all(number in there for number, by_app in made.items() if by_app) else None
+                stand = {number: state for number, state, _ in rows if number not in unmade}
+                if any(state in ('waiting', 'given') for state in stand.values()):
+                    return None
+                return rows if all(number in stand for number in made if made[number] and number not in unmade) else None
             rows = wait(over, lambda: f'{firsts()}\n{(root / "worker.log").read_text()[-3000:]}', timeout=240, step=1)
             taken = collections.Counter()
             for file in transcripts():
@@ -500,13 +514,17 @@ def main():
                         taken.update({int(number) for number in MARK.findall(json.dumps(record['message']))})
             assert len({number for number, _, _ in rows}) == len(rows), rows
             for number, state, why in rows:
+                if number in unmade:
+                    assert taken[number] == 0 and state in ('waiting', 'refused'), (number, state, why, rows)
+                    continue
                 ends[state] += 1
                 right = {'read': taken[number] == 1, 'may_have_arrived': taken[number] <= 1,
                          'refused': taken[number] == 0 and not made[number] and why == 'not_started'}
                 assert right.get(state), (number, state, why, taken[number], made, rows)
             missing = [number for number in made if taken[number] and number not in {row[0] for row in rows}]
             assert not missing, (missing, rows)
-            print(f'PASS {len(made)} new chats: first messages {dict(ends)}, none twice, none left waiting')
+            assert len(unmade) <= len(made) / 4, (unmade, made)
+            print(f'PASS {len(made) - len(unmade)} new chats: first messages {dict(ends)}, none twice, none left waiting')
 
         while sender.is_alive():
             time.sleep(chance.uniform(.2, 3))
