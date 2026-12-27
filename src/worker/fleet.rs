@@ -695,6 +695,9 @@ const KEPT: &[(&str, &[Event])] = &[
 ];
 /// How long a kept answer serves at most: past an event lost on the way.
 const KEPT_FOR: Duration = Duration::from_secs(10);
+/// As long for the agents, whose changes come in order over the link that ends
+/// when one is lost.
+const AGENTS_KEPT_FOR: Duration = Duration::from_secs(60);
 /// How many answers are kept, by method and arguments.
 const KEPT_MAX: usize = 32;
 
@@ -730,11 +733,15 @@ pub(crate) fn forget_kept(event: Option<&Event>) {
 /// asked now is kept under; `None` for a listing never kept.
 fn kept(method: &str, args: &Value) -> Option<(String, Result<Listed, u64>)> {
     let (method, _) = KEPT.iter().find(|(kept, _)| *kept == method)?;
+    let within = match *method {
+        "list_agents" => AGENTS_KEPT_FOR,
+        _ => KEPT_FOR,
+    };
     let key = format!("{method}\0{args}");
     let kept = KEPT_ANSWERS.lock().unwrap();
     let generation = kept.generations.get(method).copied().unwrap_or_default();
     let answer = match kept.answers.get(&key) {
-        Some((at, asked, answer)) if *at == generation && asked.elapsed() < KEPT_FOR => {
+        Some((at, asked, answer)) if *at == generation && asked.elapsed() < within => {
             Ok(answer.clone())
         }
         _ => Err(generation),

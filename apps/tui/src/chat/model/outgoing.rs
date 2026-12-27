@@ -17,6 +17,8 @@ pub(super) struct Sending {
     uploads: Vec<Upload>,
     /// The server knew it for the one it may have as its uploads began.
     known: bool,
+    /// A restart lost it, though the chat may show it taken.
+    pub(super) lost: bool,
 }
 
 struct Upload {
@@ -63,6 +65,9 @@ pub(crate) enum Arrived {
     /// An image's bytes for its inline preview.
     Preview { blob: String, bytes: Vec<u8> },
 }
+
+/// Why a send whose chat the server just started without did not go.
+const CHAT_AWAY: &str = "Its chat was away. Not sent.";
 
 /// How many recent sends keep their files and mentions, for Send again.
 pub(super) const SENDS_KEPT: usize = 64;
@@ -210,6 +215,9 @@ impl Model {
             &attachments,
             &mentions,
         );
+        if let Some(sending) = self.sending.get_mut(client_id) {
+            sending.lost = true;
+        }
         true
     }
 
@@ -393,6 +401,7 @@ impl Model {
                 frame,
                 uploads,
                 known,
+                lost: false,
             };
             self.sending.insert(client_id.clone(), sending);
         }
@@ -431,7 +440,7 @@ impl Model {
     fn known_here(&self, client_id: &str) -> bool {
         let server = self.server();
         let server = server.as_deref().unwrap_or(vendetta_kit::chat::PAIRED);
-        let message = self.chat.find_local(client_id);
+        let message = self.chat.find_send(client_id);
         let elsewhere = message.is_some_and(|m| m.went_to.iter().any(|to| to != server));
         self.known_again(client_id) && !elsewhere
     }
@@ -475,7 +484,19 @@ impl Model {
         }) else {
             return Changed::default();
         };
+        // One found nowhere wasn't taken: it still goes.
+        let going = self
+            .chat
+            .find_send(&client_id)
+            .is_none_or(|m| m.delivery == Some(models::Delivery::Sending));
         let sending = self.sending.get_mut(&client_id).expect("found");
+        if !going && !sending.lost {
+            // Taken meanwhile, by its first attempt: it neither goes nor fails.
+            self.sending.remove(&client_id);
+            self.attempts.remove(&client_id);
+            self.settled(&client_id);
+            return Changed::default();
+        }
         let upload = &mut sending.uploads[at];
         if let Some(message) = status["message"].as_str() {
             // The server no longer holds it: once more from the start.
@@ -496,7 +517,14 @@ impl Model {
                     // It may have run before: the owner's to send again.
                     return self.fail_sending(&client_id, vendetta_kit::chat::UNCONFIRMED);
                 }
-                self.write_send(client_id, sending.frame);
+                let mut frame = sending.frame;
+                // Its chat may have another ID by now, or none while it is set aside.
+                if let Some(shown) = self.chat.find_local(&client_id) {
+                    frame["topic"] = json!(shown.topic);
+                } else if self.chat.find_aside(&client_id).is_some() {
+                    return self.fail_sending(&client_id, CHAT_AWAY);
+                }
+                self.write_send(client_id, frame);
             }
             return Changed::default();
         }

@@ -6,6 +6,7 @@
 //! (`proxies.rs`), windowed as `vendetta_link::pipes` carries them.
 //! One thread owns the WebSocket ([`drive`]); everything else queues lines.
 
+pub mod agents;
 mod calls;
 mod driver;
 mod forward;

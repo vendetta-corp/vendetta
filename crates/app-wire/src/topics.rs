@@ -96,6 +96,12 @@ pub struct Topic {
     /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_build: Option<StaleBuild>,
+    /// The chat is kept in the message log: an app draws it from there, and of what comes live only
+    /// what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness
+    /// keeps no log, it runs in a sandbox, someone else shares it, or the server took this back, which
+    /// it may do at any time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<ChatInLog>,
     /// Its conversation's history could not be read from its transcript
     /// (`failed`), or is not read yet, as after a restart or `retry_history`
     /// (`retrying`); absent once read. Clients show "Couldn't load this chat's
