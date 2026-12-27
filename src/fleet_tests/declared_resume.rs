@@ -149,6 +149,30 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         a.0.as_agent(&caller, "resume_agent", json!({"id": bound}))
             .unwrap_err();
     assert!(refused.to_string().starts_with("declared: "), "{refused:#}");
+    // A third worker asks the others' project files.
+    let c = Worker::start("c", "");
+    c.join(&coordinator, "c");
+    let caller = c.0.start_agent(&c.0.dir, "c-caller");
+    wait(
+        || "C lists it".into(),
+        || {
+            c.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .any(|agent| agent["conversation_key"] == bound.as_str())
+                .then_some(())
+        },
+    );
+    let refused =
+        c.0.as_agent(&caller, "resume_agent", json!({"id": bound}))
+            .unwrap_err();
+    assert!(refused.to_string().starts_with("declared: "), "{refused:#}");
+    let closed =
+        c.0.as_agent(&caller, "close_agent", json!({"id": bound}))
+            .unwrap();
+    assert_eq!(closed["rejected"], true, "{closed}");
+    super::coordinator::leave(&c);
+    drop(c);
     // B's other agent, the one that filed the project, with its own record.
     let other = wait(
         || format!("B's other agent recorded: {:?}", agents(&b)),

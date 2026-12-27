@@ -109,7 +109,7 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
         };
         let args = naming(method, names, &wrapped);
         let before = remote.heard.lock().unwrap().len();
-        if asker != Asker::Anyone {
+        if matches!(asker, Asker::Owner | Asker::OwnerOrWorker) {
             let refused =
                 a.0.as_agent(&caller, method, args.clone())
                     .expect_err(method);
@@ -188,6 +188,46 @@ fn every_call_about_another_workers_agent_runs_on_its_worker() {
             "{method}: {error:#}"
         );
     }
+}
+
+/// A worker from before `for_agent` refuses an agent's call that says it.
+#[test]
+fn a_worker_that_does_not_know_who_asks_needs_the_update() {
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let other = StandIn::join(&coordinator, "other");
+    let remote = Remote::new(7);
+    let answer = remote.answer();
+    let _linked = other.link(
+        &coordinator,
+        Arc::new(move |method, params| {
+            if params["for_agent"] == true {
+                bail!("unknown field `for_agent`, expected `id`");
+            }
+            answer(method, params)
+        }),
+    );
+    let wrapped = vendetta_protocol::worker_key(&other.id, &remote.conversation).unwrap();
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    wait(
+        || "A lists the other worker's agent".into(),
+        || {
+            a.call("list_agents", json!({}))["agents"]
+                .as_array()?
+                .iter()
+                .any(|agent| agent["conversation_key"] == wrapped.as_str())
+                .then_some(())
+        },
+    );
+    let refused =
+        a.0.as_agent(&caller, "resume_agent", json!({"id": wrapped}))
+            .unwrap_err();
+    assert_eq!(
+        format!("{refused:#}"),
+        "worker_unsupported: that computer needs the update"
+    );
+    a.owner("resume_agent", json!({"id": wrapped}));
 }
 
 /// Of another worker's jobs an agent reads those a launch starts there, which

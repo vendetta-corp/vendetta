@@ -7,7 +7,7 @@ use super::*;
 const TEXT: &str = "sent to the ended member";
 
 /// Its own live agent of `conversation`.
-fn live(worker: &Worker, conversation: &str) -> Option<Value> {
+pub(super) fn live(worker: &Worker, conversation: &str) -> Option<Value> {
     worker.call("list_agents", json!({}))["agents"]
         .as_array()?
         .iter()
@@ -16,7 +16,7 @@ fn live(worker: &Worker, conversation: &str) -> Option<Value> {
 }
 
 /// Agent `name` of `worker` in its tmux session, idle after a reply, and its conversation.
-fn agent(worker: &Worker, name: &str) -> (crate::world::Agent, String) {
+pub(super) fn agent(worker: &Worker, name: &str) -> (crate::world::Agent, String) {
     let folder = worker.0.dir.join(name);
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let agent = worker
@@ -47,7 +47,7 @@ fn end(agent: &crate::world::Agent, workers: &[(&Worker, &str)]) {
 }
 
 /// Waits until each of `workers` lists the conversation exited.
-fn gone(workers: &[(&Worker, &str)]) {
+pub(super) fn gone(workers: &[(&Worker, &str)]) {
     for (worker, key) in workers {
         wait(
             || format!("{key} listed exited"),
@@ -81,7 +81,7 @@ fn cli(worker: &Worker, args: &[&str]) -> Result<()> {
 
 /// The agent `writer` a trusted `vendetta.toml` of `worker`'s declares, as
 /// its project's listing has it once in `state`.
-fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
+pub(super) fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
     let listed = || {
         worker.call("project_files", json!({}))["files"]
             .as_array()?
@@ -95,6 +95,39 @@ fn writer(worker: &Worker, folder: &str, state: &str) -> Value {
     wait(
         || format!("the declared agent {state}: {:?}", listed()),
         || listed().filter(|agent| agent["state"] == state),
+    )
+}
+
+/// Trusts the `vendetta.toml` in `checkout` on `worker`: the conversation of
+/// its agent `writer`, once that runs.
+pub(super) fn declared(worker: &Worker, checkout: &str) -> String {
+    // An agent in the checkout files its project.
+    worker.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": checkout}),
+    );
+    let hash = wait(
+        || "it reads the project file".into(),
+        || {
+            worker.call("project_files", json!({}))["files"]
+                .as_array()?
+                .iter()
+                .find(|file| file["folder"] == checkout)?["hash"]
+                .as_str()
+                .map(str::to_owned)
+        },
+    );
+    worker.owner(
+        "trust_project",
+        json!({"folder": checkout, "trusted": true, "hash": hash}),
+    );
+    wait(
+        || "the declared agent's conversation is known".into(),
+        || {
+            writer(worker, checkout, "running")["conversation_key"]
+                .as_str()
+                .map(str::to_owned)
+        },
     )
 }
 
@@ -189,30 +222,8 @@ fn a_declared_agent_of_another_worker_is_resumed_by_the_owner_alone() {
     let b_id = b.join(&coordinator, "b");
     let lead = a.0.start_agent(&a.0.dir, "a-lead");
     let theirs = b.0.start_agent(&b.0.dir, "b-bystander");
-    // An agent in the checkout files its project.
-    b.owner("create_agent", json!({"provider": "fixture", "cwd": shop}));
-    let file = wait(
-        || "B reads the project file".into(),
-        || {
-            b.call("project_files", json!({}))["files"]
-                .as_array()?
-                .iter()
-                .find(|file| file["hash"].is_string())
-                .cloned()
-        },
-    );
-    let folder = file["folder"].as_str().unwrap();
-    b.owner(
-        "trust_project",
-        json!({"folder": folder, "trusted": true, "hash": file["hash"]}),
-    );
-    let key = wait(
-        || "the declared agent's conversation is known".into(),
-        || {
-            let bound = writer(&b, folder, "running");
-            bound["conversation_key"].as_str().map(str::to_owned)
-        },
-    );
+    let folder = shop.to_str().unwrap();
+    let key = declared(&b, folder);
     b.owner("close_agent", json!({"id": key}));
     writer(&b, folder, "paused");
     let known = vendetta_protocol::worker_key(&b_id, &key).unwrap();
