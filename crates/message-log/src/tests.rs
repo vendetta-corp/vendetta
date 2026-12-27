@@ -128,16 +128,16 @@ fn a_message_read_as_a_row_of_its_own_is_one_with_it() {
     sent.content.data = Some("{}".into());
     let sent = log.accept("a", &sent).unwrap();
     // It waits; and what was read before it was sent is another.
-    assert!(log.join("a", sent.key).unwrap().is_none());
+    assert!(log.join("a", sent.key, None).unwrap().is_none());
     log.give("a", sent.key, None).unwrap();
-    assert!(log.join("a", sent.key).unwrap().is_none());
+    assert!(log.join("a", sent.key, None).unwrap().is_none());
     let mut read = entry("stored", Kind::Message);
     read.content.text = "one".into();
     read.content.at_ms = sent.at_ms + 1;
     log.append("a", &[read.clone(), entry("answer", Kind::Reply)], None)
         .unwrap();
     let at = log.position().unwrap();
-    let one = log.join("a", sent.key).unwrap().unwrap();
+    let one = log.join("a", sent.key, None).unwrap().unwrap();
     assert_eq!((one.n, one.state), (Some(2), Some(State::Read)));
     assert_eq!((one.at_ms, one.data.as_deref()), (sent.at_ms, Some("{}")));
     assert_eq!(log.sent("one").unwrap().unwrap().key, one.key);
@@ -159,7 +159,7 @@ fn a_message_read_as_a_row_of_its_own_is_one_with_it() {
     // The session read again changes nothing.
     let at = log.position().unwrap();
     log.append("a", &[read], None).unwrap();
-    assert!(log.join("a", one.key).unwrap().is_none());
+    assert!(log.join("a", one.key, None).unwrap().is_none());
     assert_eq!(log.position().unwrap(), at);
 }
 

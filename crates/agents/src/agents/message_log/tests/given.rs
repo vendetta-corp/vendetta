@@ -1034,3 +1034,42 @@ fn what_an_older_worker_saw_read_is_the_message_and_what_it_did_not_see_may_have
         keeper.given.clear();
     }
 }
+
+/// The bridge names the record, whatever its words: also of several that went as one.
+#[test]
+fn what_an_older_worker_wrote_is_the_message_its_bridge_names() {
+    let desk = Desk::new("log-inbox-named");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let (agent, start) = agent(true);
+    let ids = ["alone", "first", "second"].map(|request| {
+        let taken = inbox::accept(&agent, request, request, &kept(false)).unwrap();
+        let mut send = Sending::kept(taken, false);
+        send.give(&agent, &start, "").unwrap().unwrap()
+    });
+    keeper.take_given().unwrap();
+    // The older one reads without a tie. The same words were typed too.
+    keeper.given.clear();
+    desk.write(&[
+        desk.prompt("typed", "alone", false),
+        desk.prompt("row", "alone", true),
+        desk.prompt("both", "first\n\nsecond", true),
+    ]);
+    desk.read(&mut keeper);
+    drop(keeper);
+
+    let mut keeper = desk.giving();
+    let [alone, first, second] = &ids;
+    tell(
+        &[(alone, "row", 0), (first, "both", 0), (second, "both", 1)],
+        &[],
+    );
+    keeper.follow_given().unwrap();
+    let all = messages(&keeper);
+    assert!(all.contains(&(Some(("typed".into(), 0)), None, State::Read)));
+    assert!(all.contains(&read("row", 0, "alone")));
+    assert!(all.contains(&read("both", 0, "first")));
+    assert!(all.contains(&read("both", 1, "second")));
+    assert_eq!(inbox::find("first").unwrap().unwrap().text, "first");
+    assert!(keeper.given.is_empty());
+}

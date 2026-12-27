@@ -112,8 +112,9 @@ impl Log {
 
     /// Makes one of two rows, when a reader that knew no requests wrote the given message `key` as
     /// a row of its own: that row stays, with the message's request and data, and the other is left
-    /// empty. None when no row has its words since it was sent.
-    pub fn join(&mut self, chat: &str, key: i64) -> Result<Option<Row>> {
+    /// empty. It is the row of `source`, or where that is not known the first with its words since it
+    /// was sent. None when there is no such row.
+    pub fn join(&mut self, chat: &str, key: i64, source: Option<&Source>) -> Result<Option<Row>> {
         let no = chat_no(&self.db, chat)?;
         let sent = by_key(&self.db, no, key)?;
         if sent.state != Some(State::Given) || sent.request.is_none() {
@@ -126,7 +127,10 @@ impl Log {
                  AND NOT row.erased ORDER BY row.n",
             (no, sent.at_ms),
         )?;
-        let is_it = |row: &Row| row.text.trim() == sent.text.trim();
+        let is_it = |row: &Row| match source {
+            Some(source) => row.source.as_ref() == Some(source),
+            None => row.text.trim() == sent.text.trim(),
+        };
         let Some(read) = since.into_iter().find(is_it) else {
             return Ok(None);
         };

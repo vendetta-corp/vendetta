@@ -343,7 +343,7 @@ impl Message {
         let is_last = log.sent(&self.request)?.is_some_and(|row| {
             row.key == self.key && attempt_of(row.data.as_deref()) == self.attempt
         });
-        let read = is_last && log.join(&self.chat, self.key)?.is_some();
+        let read = is_last && log.join(&self.chat, self.key, None)?.is_some();
         drop(log);
         if read {
             changed();

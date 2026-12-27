@@ -23,7 +23,7 @@ use vendetta_harness::{
     native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
-use vendetta_message_log::{Error, Log, Source, State};
+use vendetta_message_log::{Content, Entry, Error, Kind, Log, Source, State};
 use vendetta_protocol::given_source;
 use vendetta_protocol::rpc::conversation::GivenRow;
 
@@ -561,7 +561,10 @@ impl Keeper {
                 inbox::changed();
             }
             // An older worker may have read it, and wrote it as a row of its own.
-            if open.kept && to == State::MayHaveArrived && log.join(&chat.id, open.row)?.is_some() {
+            if open.kept
+                && to == State::MayHaveArrived
+                && log.join(&chat.id, open.row, None)?.is_some()
+            {
                 continue;
             }
             match log.settle(&chat.id, open.row, to, why) {
@@ -669,6 +672,7 @@ impl Keeper {
         let keys: Vec<Key> = self.given.keys().cloned().collect();
         for key in keys {
             self.ask(&key)?;
+            self.join_named(&key)?;
             self.place_ran(&key)?;
             let Some(messages) = self.given.get(&key) else {
                 continue;
@@ -717,6 +721,52 @@ impl Keeper {
             } else {
                 self.queue.push_back(key);
             }
+        }
+        Ok(())
+    }
+
+    /// A message of the inbox whose record was written before it was known as that: an older worker
+    /// knows no inbox. Its bridge names the record all the same.
+    fn join_named(&mut self, key: &Key) -> Result<(), Error> {
+        let (Some(messages), Some(chat)) = (self.given.get_mut(key), self.chats.get(key)) else {
+            return Ok(());
+        };
+        let mut log = copier::lock(&self.log);
+        let mut joined = Vec::new();
+        for open in messages.open.iter().filter(|open| open.kept) {
+            let Some(row) = messages.rows.iter().find(|row| row.id == open.name) else {
+                continue;
+            };
+            let source = |part: u32| Source {
+                id: row.row.clone(),
+                part: part.into(),
+            };
+            let own = source(row.part);
+            if log.find(&chat.id, &own)?.is_some() {
+                if log.join(&chat.id, open.row, Some(&own))?.is_none() {
+                    continue;
+                }
+            } else if log.find(&chat.id, &source(0))?.is_some() {
+                // Several went as one record, written as one row.
+                let part = Entry {
+                    source: own,
+                    kind: Kind::Message,
+                    request: Some(open.request.clone()),
+                    content: Content::default(),
+                };
+                log.append(&chat.id, &[part], None)?;
+            } else {
+                continue;
+            }
+            joined.push(open.request.clone());
+        }
+        drop(log);
+        if !joined.is_empty() {
+            messages.open.retain(|open| !joined.contains(&open.request));
+            inbox::changed();
+        }
+        if messages.open.is_empty() {
+            self.given.remove(key);
         }
         Ok(())
     }
@@ -821,7 +871,7 @@ impl Keeper {
                 row.id.clone_from(&open.request);
             }
         }
-        // A record already in the log keeps the row it has.
+        // A record already in the log keeps the row it has, and so does a message.
         let chat = self.chats.get(key).map(|chat| chat.id.clone());
         let mut kept = Vec::with_capacity(tied.len());
         for row in tied {
@@ -829,10 +879,14 @@ impl Keeper {
                 id: row.row.clone(),
                 part: row.part.into(),
             };
-            if match &chat {
-                Some(chat) => self.log().find(chat, &source)?.is_none(),
-                None => true,
-            } {
+            let sent = self.log().sent(&row.id)?;
+            let has_row = sent.is_some_and(|sent| sent.source.is_some());
+            if !has_row
+                && match &chat {
+                    Some(chat) => self.log().find(chat, &source)?.is_none(),
+                    None => true,
+                }
+            {
                 kept.push(row);
             }
         }
