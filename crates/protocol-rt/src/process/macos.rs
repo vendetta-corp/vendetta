@@ -459,7 +459,7 @@ pub fn alive(pid: u32) -> bool {
 
 /// `KERN_PROCARGS2`: the argument count, the executable's path and NUL
 /// padding, then each argument and environment entry, each ending in NUL.
-fn arguments(pid: u32) -> Option<(Vec<u8>, Vec<u8>)> {
+fn raw_arguments(pid: u32) -> Option<Vec<u8>> {
     let mut most: c_int = 0;
     let mut length = mem::size_of::<c_int>();
     let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
@@ -495,7 +495,11 @@ fn arguments(pid: u32) -> Option<(Vec<u8>, Vec<u8>)> {
         return None;
     }
     buffer.truncate(length);
-    parse_arguments(&buffer)
+    Some(buffer)
+}
+
+fn arguments(pid: u32) -> Option<(Vec<u8>, Vec<u8>)> {
+    parse_arguments(&raw_arguments(pid)?)
 }
 
 fn parse_arguments(buffer: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -554,7 +558,8 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
 
 /// The program's path; with " (deleted)" after it, as Linux names it, when
 /// the file there is no longer the one the process runs (a reinstall
-/// replaced or removed it).
+/// replaced or removed it). One with several hard links goes by the name it
+/// was started under: the kernel gives whichever was looked at last.
 pub fn executable(pid: u32) -> Option<PathBuf> {
     let path = program_path(pid)?;
     Some(match replaced(pid, &path) {
@@ -563,8 +568,24 @@ pub fn executable(pid: u32) -> Option<PathBuf> {
             named.push(" (deleted)");
             PathBuf::from(named)
         }
-        false => path,
+        false => started_as(pid, &path).unwrap_or(path),
     })
+}
+
+/// The hard link to the program at `path` that process `pid` was started by.
+fn started_as(pid: u32, path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let file = std::fs::metadata(path).ok()?;
+    if file.nlink() < 2 {
+        return None;
+    }
+    let started = raw_arguments(pid)?;
+    let started = started.get(4..)?.split(|byte| *byte == 0).next()?;
+    // Started by a relative path, it is most often still in that folder.
+    let started = cwd(pid)?.join(std::ffi::OsStr::from_bytes(started));
+    let started = std::fs::canonicalize(started).ok()?;
+    let named = std::fs::metadata(&started).ok()?;
+    ((named.dev(), named.ino()) == (file.dev(), file.ino())).then_some(started)
 }
 
 fn program_path(pid: u32) -> Option<PathBuf> {

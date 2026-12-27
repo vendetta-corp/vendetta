@@ -327,12 +327,7 @@ pub fn recover_prepared(directory: &Path, request: &Request) -> Result<bool> {
     if used {
         return Ok(false);
     }
-    let gone = crate::agents::history::delete_from(
-        &history,
-        &entry,
-        crate::agents::history::Spared::now().as_ref(),
-    )?;
-    let _ = crate::agents::message_log::forget(&gone);
+    crate::agents::history::delete_from(&history, &entry)?;
     match transition(directory, &request.id, State::Prepared, State::Ready) {
         Ok(()) => Ok(true),
         Err(error) => {

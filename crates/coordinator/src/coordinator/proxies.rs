@@ -327,7 +327,7 @@ fn ask_all(
 /// Tells worker `id` its part of a report, on a thread of its own: the
 /// plugin never waits on a worker.
 fn tell(coordinator: &Coordinator, id: &str, method: &'static str, part: Value) {
-    let Ok(link) = coordinator.router.link(id) else {
+    let Some(link) = coordinator.router.linked(id) else {
         return;
     };
     let id = id.to_owned();

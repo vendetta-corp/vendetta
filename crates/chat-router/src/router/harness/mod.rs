@@ -141,6 +141,8 @@ pub struct Harness {
     pub opened_histories: Vec<Destination>,
     /// How long each page asked of a worker may still take; it hands over none.
     pub silent_pages: Option<Vec<std::time::Duration>>,
+    /// The platform's root chat, when it has one.
+    pub root: Option<Destination>,
     /// The worker's fired alerts, newest first.
     pub alerts: Vec<Value>,
     /// The conversations the worker says nothing was ever saved of.
@@ -342,6 +344,7 @@ pub struct Harness {
     pub native_images: HashSet<String>,
     pub reject_answer: bool,
     pub answer_receipt: Option<Value>,
+    pub question_call: Option<String>,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,

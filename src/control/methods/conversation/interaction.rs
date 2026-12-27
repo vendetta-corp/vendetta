@@ -25,10 +25,14 @@ pub(super) fn read_agent_question(
     let images_supported = inspection
         .as_ref()
         .is_some_and(|inspection| inspection.images_supported);
+    let (question, call) = inspection.map_or((None, None), |inspection| {
+        (inspection.question, inspection.question_call)
+    });
     Ok(serde_json::to_value(AgentQuestion {
         id: args.id,
         question_pending: agent.question_pending,
-        question: inspection.and_then(|inspection| inspection.question),
+        call: call.filter(|_| question.is_some()),
+        question,
         images_supported,
     })?)
 }

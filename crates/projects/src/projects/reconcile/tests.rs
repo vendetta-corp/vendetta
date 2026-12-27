@@ -325,6 +325,14 @@ fn await_listed_polls_freshly_while_listed_reuses_scans() {
         fn tell_team_update(&mut self, _: &str, _: &str) -> Option<String> {
             unreachable!()
         }
+        fn tell_elsewhere(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> vendetta_agents::agents::relay::Told {
+            unreachable!()
+        }
     }
     impl Handle for SpyHandle {
         fn close_idle_declared(

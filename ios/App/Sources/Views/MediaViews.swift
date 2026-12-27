@@ -66,6 +66,9 @@ struct MediaItem: Identifiable, Equatable {
         self.group = group ?? message
     }
 
+    /// It came in a message of a chat that takes marks: not one still on its way, nor one of the message log.
+    var takesMarks: Bool { !message.isEmpty && !message.hasPrefix("local-") && !blob.id.hasPrefix("log:") }
+
     /// Every photo, video, and audio file of `messages`, oldest first, each once.
     static func list(_ messages: [Message]) -> [MediaItem] {
         var seen: Set<String> = []
@@ -754,7 +757,7 @@ struct AudioFileRow: View {
     /// The reply it came in, which Marks holds; nil where it can't be marked.
     private var markable: [MediaItem]? {
         guard !staticMessages, !blob.isGone, let item = chatMedia.first(where: { $0.id == blob.id }),
-            !item.message.isEmpty, !item.message.hasPrefix("local-")
+            item.takesMarks
         else { return nil }
         return chatMedia.filter { $0.group == item.group }
     }

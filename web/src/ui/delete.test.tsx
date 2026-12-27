@@ -69,7 +69,7 @@ test("several chosen chats go with one confirmation; one refused is said with ho
   expect(dialog).toHaveTextContent(SEVERAL);
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("toolbar", { name: "Selected agents" })).toBeNull());
-  await waitFor(() => expect(document.querySelector(".toast--error")).toHaveTextContent("Deleted 1 of 2; It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted."), { timeout: 10_000 });
+  await waitFor(() => expect(document.querySelector(".toast--error")).toHaveTextContent("Deleted 1 of 2. Release notes was not deleted: It is working, asking, or waiting on an approval; wait for it, or interrupt it first."), { timeout: 10_000 });
   await waitFor(rowGone("Checkout copy"));
   expect(row("Release notes")).toBeInTheDocument();
 });

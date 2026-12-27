@@ -177,9 +177,15 @@ fn entry(source: Source, at_ms: i64, said: LogSaid) -> Entry {
             content.text = text;
             Kind::Thinking
         }
-        LogSaid::Call { name, asks, input } => {
+        LogSaid::Call {
+            name,
+            asks,
+            input,
+            line,
+        } => {
             content.text = name;
             data.insert("input".into(), input);
+            data.insert("line".into(), line.into());
             match asks {
                 Some(Asks::Question) => Kind::Question,
                 Some(Asks::Approval) => Kind::Approval,

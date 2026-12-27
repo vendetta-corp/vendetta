@@ -848,6 +848,11 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.fresh())
+                    && let Some(call) = &snapshot.question_call
+                {
+                    response["question_call"] = json!(call);
+                }
                 response["approvals"] = match &self.snapshot {
                     Some(snapshot) if self.fresh() => json!(snapshot.approvals),
                     _ => json!([]),

@@ -159,16 +159,20 @@ extension ChatScroll {
         return frame.minY < top
     }
 
-    /// The entry at the top of what shows, and how far below the offset it starts.
-    func topRow() -> (id: String, offset: CGFloat)? {
-        guard let view, let index = layout.first(below: view.contentOffset.y + view.adjustedContentInset.top) else { return nil }
-        let id = layout.ids[index]
-        guard let frame = layout.frame(of: id) else { return nil }
-        return (id, frame.minY - view.contentOffset.y)
+    /// The entries from the top of what shows on, and how far below the offset each starts: the first holds the reader's
+    /// place, the next where that one is gone, as a line of tool calls is once the calls before them are here.
+    func topRows() -> [(id: String, offset: CGFloat)] {
+        guard let view, let first = layout.first(below: view.contentOffset.y + view.adjustedContentInset.top) else { return [] }
+        return layout.ids[first...].prefix(8).compactMap { id in
+            layout.frame(of: id).map { (id, $0.minY - view.contentOffset.y) }
+        }
     }
 
-    func restore(_ anchor: (id: String, offset: CGFloat)) {
-        guard let view, let frame = layout.frame(of: anchor.id) else { return }
+    func restore(_ anchors: [(id: String, offset: CGFloat)]) {
+        // What says that older ones load stays on top of them.
+        let kept = anchors.filter { layout.index[$0.id] != nil }
+        guard let view, let anchor = kept.first(where: { $0.id != Self.older }) ?? kept.first, let frame = layout.frame(of: anchor.id)
+        else { return }
         set(frame.minY - anchor.offset, clamped: !view.isDragging && !view.isDecelerating)
     }
 

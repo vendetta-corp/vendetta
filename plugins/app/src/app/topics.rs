@@ -13,6 +13,7 @@ impl State {
             .as_deref()
             .and_then(|group| self.group_label(group));
         wire::Topic {
+            log: None,
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
             state,
@@ -1213,7 +1214,7 @@ impl State {
     }
 
     /// Worker `id`'s name, as `list_workers` last gave it.
-    fn worker_name(&self, id: &str) -> Option<&str> {
+    pub(crate) fn worker_name(&self, id: &str) -> Option<&str> {
         // Both lists are `list_workers`' own order.
         self.worker_ids
             .iter()

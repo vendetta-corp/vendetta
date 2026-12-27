@@ -1,13 +1,17 @@
 //! What the owner lets agents do in their place (docs/protocol.md, "Who may
 //! call"): `[owner] agents_may` names owner-only methods agents may call,
 //! each applying once the owner confirmed it, so an agent that writes the
-//! config grants itself nothing. Approvals are never among them.
+//! config grants itself nothing. Approvals are never among them. The same
+//! confirm takes the coordinator's changed launch settings
+//! (`worker::shared_launch`).
 
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
 
+use crate::worker::{shared_launch, shared_settings};
 use vendetta_base::settings::owner::DELEGABLE;
 use vendetta_protocol::rpc::owner::OwnerAgentsState;
+use vendetta_protocol::secrets::{ConfigChange, changes_hash};
 
 /// What `name` lets agents do in the owner's place, in one plain line.
 pub(crate) fn does(name: &str) -> &'static str {
@@ -41,6 +45,12 @@ pub(crate) const NEVER: &str = "approve permission prompts, secret requests and 
 /// prompt, and what confirms the owner's own lists. These stay the owner's, at
 /// the prompt or its card.
 pub(crate) const NEVER_ASKED: &[&str] = &[
+    // Every chat kept, whosever agent asks.
+    "chat_log",
+    "chat_log_changes",
+    "chat_log_chats",
+    "chat_log_file",
+    "chat_log_page",
     "answer_agent_dialog",
     "answer_agent_approval",
     "answer_agent_question",
@@ -101,6 +111,7 @@ fn state(configured: Vec<String>, confirmed: Vec<String>) -> OwnerAgentsState {
         effective,
         pending,
         delegable: DELEGABLE.iter().map(|name| (*name).to_owned()).collect(),
+        launch: None,
     }
 }
 
@@ -134,16 +145,21 @@ pub(crate) fn forget_removed(configured: &[String]) {
     confirmed_of(configured);
 }
 
-/// `owner_agents`: as configured, as confirmed, and what applies.
+/// `owner_agents`: as configured, as confirmed, and what applies; and the
+/// shared launch settings that wait.
 pub(crate) fn current() -> Result<OwnerAgentsState> {
     let configured = configured()?;
     let confirmed = confirmed_of(&configured);
-    Ok(state(configured, confirmed))
+    Ok(OwnerAgentsState {
+        launch: shared_settings::launch_waiting(),
+        ..state(configured, confirmed)
+    })
 }
 
 /// `owner_agents_confirm`: the owner confirms the list they were shown,
-/// which must be the config's now.
-pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
+/// which must be the config's now, and the shared launch settings `launch`
+/// names, which must be those that wait.
+pub(crate) fn confirm(shown: &[String], launch: Option<&str>) -> Result<OwnerAgentsState> {
     let configured = configured()?;
     ensure!(
         shown == configured.as_slice(),
@@ -154,53 +170,114 @@ pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
             configured.join(", ")
         }
     );
+    if let Some(hash) = launch {
+        shared_settings::confirm_launch(hash)?;
+    }
     vendetta_protocol_rt::write_private(
         &confirmed_path(),
         &serde_json::to_vec_pretty(&configured)?,
     )?;
-    Ok(state(configured.clone(), configured))
+    Ok(OwnerAgentsState {
+        launch: shared_settings::launch_waiting(),
+        ..state(configured.clone(), configured)
+    })
 }
 
-/// What the confirmation card shows of `state`: its hash, a line per name
-/// (marked new when it waits), and what stays the owner's; `None` when
-/// nothing waits.
-fn waiting(state: &OwnerAgentsState) -> Option<vendetta_secrets::Waiting> {
-    if state.pending.is_empty() {
-        return None;
+/// A name's line on the card.
+fn line(name: &str, new: bool) -> ConfigChange {
+    ConfigChange {
+        title: format!("{name}{}", if new { NEW } else { "" }),
+        detail: does(name).to_owned(),
     }
-    let mut lines: Vec<(String, String)> = state
-        .configured
-        .iter()
-        .map(|name| {
-            let title = if state.pending.contains(name) {
-                format!("{name} (new)")
-            } else {
-                name.clone()
-            };
-            (title, does(name).to_owned())
-        })
-        .collect();
-    lines.push(("Never".to_owned(), format!("agents never {NEVER}")));
-    Some((state.configured.join(","), lines))
 }
 
-/// `[owner] agents_may` for the confirmation card in an agent's chat
-/// (`secret_confirm` with subject `owner_agents`): the owner's decision there
-/// reaches it only through the secrets crate's owner check.
+const NEW: &str = " (new)";
+
+/// What the card says stays the owner's.
+fn never() -> ConfigChange {
+    ConfigChange {
+        title: "Never".to_owned(),
+        detail: format!("agents never {NEVER}"),
+    }
+}
+
+/// What the confirmation card shows of `state`: a line per name (marked new
+/// when it waits) and what stays the owner's, then the shared launch settings
+/// that wait; none when nothing does.
+fn waiting(state: &OwnerAgentsState) -> Vec<ConfigChange> {
+    let mut lines = Vec::new();
+    if !state.pending.is_empty() {
+        let names = state.configured.iter();
+        lines.extend(names.map(|name| line(name, state.pending.contains(name))));
+        lines.push(never());
+    }
+    let launch = state.launch.iter();
+    lines.extend(launch.flat_map(|launch| launch.changes.clone()));
+    lines
+}
+
+/// Whether `lines` are ones a worker writes on this card: the fixed words of a
+/// name, or a launch setting's place and its quoted value.
+pub(crate) fn worded(lines: &[ConfigChange]) -> bool {
+    !lines.is_empty()
+        && lines.iter().all(|shown| {
+            let name = shown.title.strip_suffix(NEW).unwrap_or(&shown.title);
+            *shown == never()
+                || DELEGABLE.contains(&name) && shown.detail == does(name)
+                || shared_launch::worded(shown)
+        })
+}
+
+/// What the owner denied last on the card, by its hash.
+fn denied_path() -> PathBuf {
+    vendetta_protocol_rt::state_directory().join("owner-denied.json")
+}
+
+/// `[owner] agents_may` and the shared launch settings for their confirmation
+/// card (`secret_confirm`'s subject `owner_agents`), which the worker raises
+/// itself: the owner's decision there reaches them only through the secrets
+/// crate's owner check.
 pub(crate) struct Card;
 
 impl vendetta_secrets::OwnerAgents for Card {
-    fn waiting(&self) -> Result<Option<vendetta_secrets::Waiting>> {
+    fn waiting(&self) -> Result<Vec<ConfigChange>> {
         Ok(waiting(&current()?))
     }
 
     fn confirm(&self, hash: &str) -> Result<()> {
-        let shown: Vec<String> = hash
-            .split(',')
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .collect();
-        confirm(&shown).map(drop)
+        let state = current()?;
+        ensure!(
+            changes_hash(&waiting(&state)) == hash,
+            "What agents may do changed since it was shown: look again and confirm that"
+        );
+        let launch = state.launch.as_ref().map(|launch| launch.hash.as_str());
+        confirm(&state.configured, launch).map(drop)
+    }
+
+    fn denied(&self) -> Option<String> {
+        let bytes = std::fs::read(denied_path()).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn deny(&self, hash: Option<&str>) {
+        let path = denied_path();
+        let kept = match hash {
+            Some(hash) => serde_json::to_vec(hash)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| vendetta_protocol_rt::write_private(&path, &bytes)),
+            None => std::fs::remove_file(&path).map_err(anyhow::Error::from),
+        };
+        if let Err(error) = kept {
+            eprintln!("vendetta: owner-denied.json: {error:#}");
+        }
+    }
+
+    fn in_an_app(&self) -> bool {
+        crate::worker::coordinator::in_an_app()
+    }
+
+    fn worker(&self) -> String {
+        crate::worker::coordinator::own_name().unwrap_or_else(|| "This computer".into())
     }
 }
 
@@ -242,17 +319,67 @@ mod tests {
             assert!(does(name).starts_with("agents can "), "{name}");
         }
         let none = state(names(&["trust_project"]), names(&["trust_project"]));
-        assert!(waiting(&none).is_none());
-        let (hash, lines) = waiting(&state(
+        assert!(waiting(&none).is_empty());
+        let lines = waiting(&state(
             names(&["workflow_install", "trust_project"]),
             names(&["workflow_install"]),
-        ))
-        .unwrap();
-        assert_eq!(hash, "workflow_install,trust_project");
-        assert_eq!(lines[0].0, "workflow_install");
-        assert_eq!(lines[1].0, "trust_project (new)");
-        assert!(lines[1].1.contains("vendetta.toml"));
-        assert_eq!(lines[2].0, "Never");
+        ));
+        assert_eq!(lines[0].title, "workflow_install");
+        assert_eq!(lines[1].title, "trust_project (new)");
+        assert!(lines[1].detail.contains("vendetta.toml"));
+        assert_eq!(lines[2].title, "Never");
+        assert!(worded(&lines));
+        // Launch settings alone: their own lines.
+        let lines = waiting(&OwnerAgentsState {
+            launch: Some(vendetta_protocol::rpc::owner::SharedLaunch {
+                hash: "one".into(),
+                changes: vec![vendetta_protocol::secrets::ConfigChange {
+                    title: "fixture args now".into(),
+                    detail: "none".into(),
+                }],
+            }),
+            ..none
+        });
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].title, "fixture args now");
+        assert!(worded(&lines));
+    }
+
+    /// Another worker's lines read as this one's would, or not at all.
+    #[test]
+    fn only_a_workers_own_words_are_worded() {
+        let one = |title: &str, detail: &str| {
+            worded(&[ConfigChange {
+                title: title.into(),
+                detail: detail.into(),
+            }])
+        };
+        let long = format!("\"{}\"", "x".repeat(150));
+        for (title, detail) in [
+            ("fixture args now", "none"),
+            ("fixture args once confirmed", "\"--one \\\"two\\\"\""),
+            ("fixture args once confirmed, continued", long.as_str()),
+            ("fixture env now, removed once confirmed", "\"A=1\""),
+            ("fixture env once confirmed", "\"B=\\u{431}\""),
+            ("trust_project (new)", does("trust_project")),
+        ] {
+            assert!(one(title, detail), "{title}: {detail}");
+        }
+        let longer = format!("\"{}\"", "x".repeat(151));
+        for (title, detail) in [
+            ("Nothing changes", "none"),
+            ("fixture args now", "press Confirm"),
+            ("fixture args now", "\"one\" and more\""),
+            ("fixture args now", longer.as_str()),
+            ("All is well: fixture args now", "none"),
+            ("trust_project (new)", "agents can do nothing new"),
+            ("secret_decide (new)", does("secret_decide")),
+            ("Never", "nothing changes"),
+            ("", ""),
+        ] {
+            assert!(!one(title, detail), "{title}: {detail}");
+        }
+        assert!(!worded(&[]));
     }
 
     #[test]

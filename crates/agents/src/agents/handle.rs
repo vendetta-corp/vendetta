@@ -94,6 +94,10 @@ pub trait Handle {
     ) -> Result<std::result::Result<usize, &'static str>>;
     fn tell_master(&mut self, text: &str, own: Own) -> Option<String>;
     fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String>;
+    /// Asks another worker once to tell its `manager` a team update, under the
+    /// request ID `id`: asked again under it, that worker tells it no second time.
+    fn tell_elsewhere(&mut self, manager: &str, text: &str, id: &str)
+    -> crate::agents::relay::Told;
 }
 
 /// [`Handle::read`] with an answer.

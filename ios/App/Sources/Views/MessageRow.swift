@@ -10,7 +10,8 @@ struct MessageRow: View, Equatable {
     var look: MessageLook
     var latest: Bool
     var running: Bool
-    var reply: (Message) -> Void
+    /// None in a chat to read only.
+    var reply: ((Message) -> Void)?
     var open: (Message) -> Void
     var toggle: (() -> Void)? = nil
     /// A resolved question menu's thread: the pages of its question, shown as one.
@@ -89,12 +90,12 @@ struct MessageRow: View, Equatable {
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
-                        QuestionCardView(card: card, message: message, reply: reply, buttons: buttons, note: look.askedNote)
+                        QuestionCardView(card: card, message: message, reply: reply ?? { _ in }, buttons: buttons, note: look.askedNote)
                     } else if !readOnly {
                         ChoiceButtons(message: message)
                     }
                 }
-                if message.replyPrompt && !readOnly {
+                if let reply, message.replyPrompt, !readOnly {
                     Button {
                         reply(message)
                     } label: {
@@ -130,7 +131,7 @@ struct MessageRow: View, Equatable {
         }
         .contextMenu {
             // A note is between people: the agent never saw it, so nothing replies to it.
-            if message.note == nil {
+            if let reply, message.note == nil {
                 Button { reply(message) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             }
             // The menu is built with the row, so it must not derive the spoken text.
