@@ -284,6 +284,13 @@ test("a chat read again keeps the reader's place, and one too far behind goes to
   await within(main).findByText(moved);
   expect(shown()).toEqual(Array(50).fill("Much more"));
   expect(box.scrollTop).toBe(5000);
+  // So again while the last is still told.
+  box.scrollTop = 1000;
+  fireEvent.scroll(box);
+  await mock("/log/say?chat=c-long&text=And%20more&times=2001&anew=1");
+  await waitFor(() => expect(shown()).toEqual(Array(50).fill("And more")));
+  expect(box.scrollTop).toBe(5000);
+  within(main).getByText(moved);
   await user.click(within(main).getByRole("button", { name: "Show earlier messages" }));
   await waitFor(() => expect(shown()).toHaveLength(100));
   expect(within(main).queryByText(moved)).toBeNull();
@@ -293,11 +300,17 @@ test("a chat read again keeps the reader's place, and one too far behind goes to
 test("names a computer whose chats can't be read, until they can", async () => {
   const { user } = await openApp("#/", { before: () => mock("/log/fail?worker=w-desk&on=1") });
   await openList(user);
+  await waitFor(() => expect(rows()).toHaveLength(1));
   await screen.findByText(/The chats on desk can't be read right now/);
-  expect(rows()).toHaveLength(1);
   await mock("/log/fail?worker=w-desk&on=0");
   await waitFor(() => expect(rows()).toHaveLength(3), { timeout: 5000 });
   expect(screen.queryByText(/can't be read right now/)).toBeNull();
+  // It breaks while the list is on screen, and nothing says that computers came or went.
+  await mock("/log/fail?worker=w-desk&on=1");
+  await screen.findByText(/The chats on desk can't be read right now/);
+  expect(rows()).toHaveLength(3);
+  await mock("/log/fail?worker=w-desk&on=0");
+  await waitFor(() => expect(screen.queryByText(/can't be read right now/)).toBeNull(), { timeout: 5000 });
 });
 
 test("older messages move nothing the reader looks at, also under a line of calls that grows", async () => {

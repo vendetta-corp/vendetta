@@ -278,6 +278,12 @@ final class LogTests: XCTestCase {
         XCTAssertEqual(model.log.list?.chats.map(\.title), ["Boiler schedule"])
         log.fail(MockLog.desk, false)
         await wait("read again") { model.log.list?.above == nil && model.log.list?.chats.count == 3 }
+        // It breaks while the list is on screen, and nothing says that computers came or went.
+        log.fail(MockLog.desk, true)
+        await wait("named again") { model.log.list?.above?.title.hasPrefix("The chats on desk can't be read") == true }
+        XCTAssertEqual(model.log.list?.chats.count, 3)
+        log.fail(MockLog.desk, false)
+        await wait("read once more") { model.log.list?.above == nil }
     }
 
     /// Someone reading further up stays there while the chat is read again; too far behind, it goes to its newest messages.
@@ -294,15 +300,23 @@ final class LogTests: XCTestCase {
         await wait("read again") { self.shown(view).count { $0 == "More" } == 80 && chat.numberOfItems(inSection: 0) > 130 }
         chat.layoutIfNeeded()
         XCTAssertEqual(try XCTUnwrap(top(of: row, chat)), place, accuracy: 1)
-        XCTAssertEqual(view.drawn?.jumped, false)
+        XCTAssertEqual(view.drawn?.jumped, 0)
 
-        log.say("c-long", "Much more", times: 2001, anew: true)
+        let much = Array(repeating: "Much more", count: 40).joined(separator: " ")
+        log.say("c-long", much, times: 2001, anew: true)
         let moved = "So much is new here that the chat moved to its newest messages."
         await wait("moved") { view.drawn?.says.above.map(\.title) == [moved] && self.atEnd(chat) }
-        XCTAssertEqual(shown(view), Array(repeating: "Much more", count: 50))
+        XCTAssertEqual(shown(view), Array(repeating: much, count: 50))
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(view.drawn?.says.above.map(\.title), [moved], "it asked for no older ones by itself")
         XCTAssertTrue(atEnd(chat))
+        // So again while the last is still told.
+        chat.setContentOffset(CGPoint(x: 0, y: chat.contentSize.height * 0.5), animated: false)
+        chat.layoutIfNeeded()
+        XCTAssertFalse(atEnd(chat))
+        log.say("c-long", "And more", times: 2001, anew: true)
+        await wait("moved again") { self.shown(view).last == "And more" && self.atEnd(chat) }
+        XCTAssertEqual(view.drawn?.says.above.map(\.title), [moved])
         chat.setContentOffset(CGPoint(x: 0, y: -chat.adjustedContentInset.top), animated: false)
         await wait("older ones") { self.shown(view).count > 50 && view.drawn?.says.above.isEmpty == true }
     }

@@ -105,8 +105,8 @@ public struct LogDrawn: Sendable {
     public var lines: [String: [LogLine]]
     /// There are older messages.
     public var more: Bool
-    /// So much was new that what was shown is let go: these are its newest rows.
-    public var jumped: Bool
+    /// So much was new that what was shown is let go: these are its newest rows. Another number each time, 0 while it is not so.
+    public var jumped: UInt32
     /// When the oldest row here was said, drawn or not.
     public var oldest: Int64?
     public var says: LogSays

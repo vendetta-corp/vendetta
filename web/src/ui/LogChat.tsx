@@ -47,7 +47,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   // Loading until the chat stands otherwise, as it does once the older ones came or were refused.
   const [askedAt, setAskedAt] = useState<LogView>();
   const loadingOlder = !!view && askedAt === view && online;
-  const { scroller, column, onScroll } = useHeldScroll(drawn, !!view?.stand.jumped);
+  const { scroller, column, onScroll } = useHeldScroll(drawn, view?.stand.jumped ?? 0);
   const onJump = useCallback((id: string) => scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }), [scroller]);
 
   const stand = view?.stand;
@@ -175,7 +175,7 @@ function firstBelow(column: Element | null, top: number): { row: Element; end: n
 }
 
 /** Opens at the newest message and stays there; older ones above, or new ones below, move nothing the reader looks at. A chat that `jumped` goes to the newest. */
-function useHeldScroll(drawn: unknown, jumped: boolean) {
+function useHeldScroll(drawn: unknown, jumped: number) {
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const held = useRef<{ bottom: boolean; rows: { row: Element; end: number }[] }>({ bottom: true, rows: [] });

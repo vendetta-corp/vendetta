@@ -69,7 +69,7 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
-    pub jumped: bool,
+    pub jumped: u32,
 }
 
 /// What a chat draws of all its rows here, and the lines between those.
