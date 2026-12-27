@@ -514,7 +514,7 @@ fn every_chat_kept_is_listed_and_a_deleted_one_goes() {
     assert_eq!(app.kept(), ["old", "older", CHAT]);
     app.book.delete(HERE, "old");
     let ask = app.book.asks().remove(0);
-    app.book.failed(&ask.id);
+    app.book.failed(&ask.id, Some("No"));
     app.settle(&mut log);
     assert_eq!(app.kept(), ["old", "older", CHAT]);
 
@@ -658,7 +658,7 @@ fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
     let mut pauses = Vec::new();
     for _ in 0..3 {
         let ask = app.book.asks().remove(0);
-        let changed = app.book.failed(&ask.id);
+        let changed = app.book.failed(&ask.id, Some("No"));
         assert!(changed.chats.contains(&(HERE.into(), CHAT.into())));
         pauses.push(changed.again_ms.unwrap());
         assert!(app.book.asks().is_empty());
@@ -667,7 +667,7 @@ fn what_is_new_and_refused_is_asked_again_after_a_pause_or_when_opened() {
     }
     assert_eq!(pauses, [2_000, 4_000, 8_000]);
     let ask = app.book.asks().remove(0);
-    app.book.failed(&ask.id);
+    app.book.failed(&ask.id, Some("No"));
     app.book.open(HERE, CHAT);
     assert_eq!(app.settle(&mut log), ["changes"]);
     assert!(!app.book.stand(HERE, CHAT).failed);
@@ -746,7 +746,7 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
                 let (id, answer) = answers.swap_remove(next(answers.len()));
                 match answer {
                     Some(answer) => app.book.answered(&id, &answer),
-                    None => app.book.failed(&id),
+                    None => app.book.failed(&id, Some("No")),
                 };
             }
         }
@@ -758,7 +758,7 @@ fn whatever_happens_the_chat_is_the_logs_in_the_end() {
         for (id, answer) in answers {
             match answer {
                 Some(answer) => app.book.answered(&id, &answer),
-                None => app.book.failed(&id),
+                None => app.book.failed(&id, Some("No")),
             };
         }
         app.book.again();
@@ -790,7 +790,7 @@ fn a_refused_ask_waits_for_a_reason_to_go_again() {
     let mut app = App::default();
     app.book.open(HERE, CHAT);
     for ask in app.book.asks() {
-        app.book.failed(&ask.id);
+        app.book.failed(&ask.id, Some("No"));
     }
     assert!(app.book.stand(HERE, CHAT).failed);
     assert!(app.book.asks().is_empty());
@@ -812,7 +812,7 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     app.book.connected();
     app.book.open(HERE, "gone");
     let ask = app.book.asks().into_iter().find(|ask| ask.action == "page");
-    app.book.failed(&ask.unwrap().id);
+    app.book.failed(&ask.unwrap().id, Some("No"));
     // Which chats there are is not known yet.
     let stand = app.book.stand(HERE, "gone");
     assert!(stand.failed && !stand.gone, "{stand:?}");
@@ -820,7 +820,7 @@ fn an_address_whose_chat_is_nowhere_says_it_was_deleted_until_it_is_there() {
     for _ in 0..5 {
         for ask in app.book.asks() {
             match ask.action {
-                "page" => app.book.failed(&ask.id),
+                "page" => app.book.failed(&ask.id, Some("No")),
                 _ => app.answer(&mut log, &ask),
             };
         }

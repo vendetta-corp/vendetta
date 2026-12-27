@@ -1,26 +1,32 @@
 //! What an app draws of a chat read from the message log (`log.rs`): its messages in the log's
 //! own order, and a quiet line for what draws none, as its tool calls and what the log notes.
 
-use crate::{models::Message, rows::ChatRows};
+use crate::{
+    models::Message,
+    rows::{ChatRows, RowsOptions, chat_rows},
+    transcript::ViewMode,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use vendetta_app_wire::{self as wire, LogRow};
 
 /// A line between a chat's rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Line {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct LogLine {
     /// The first of its rows, as a message's ID names one.
     pub id: String,
     /// The drawn row it stands under; none above the first.
     pub after: Option<String>,
-    pub kind: LineKind,
+    pub kind: LogLineKind,
     pub lead: String,
     pub what: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum LineKind {
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum LogLineKind {
     Tools,
     Question,
     Approval,
@@ -69,14 +75,30 @@ pub fn messages(worker: &str, rows: &[&LogRow]) -> Vec<Message> {
             subtitles: Vec::new(),
         });
         message.blobs.extend(files);
+        // All of it is from the log: none says so of itself.
+        message.history = false;
         Some(Message::from_wire(message))
     });
     drawn.collect()
 }
 
+/// What a chat of `worker` draws of its `rows`: its messages, their rows as `options` show them, and
+/// the lines between those.
+pub fn draw(
+    worker: &str,
+    rows: &[&LogRow],
+    options: &RowsOptions,
+) -> (Vec<Message>, ChatRows, Vec<LogLine>) {
+    let list = messages(worker, rows);
+    let drawn = chat_rows(&list, options);
+    let tools = options.show_tool_calls && options.mode != ViewMode::Reply;
+    let lines = lines(rows, &drawn, tools);
+    (list, drawn, lines)
+}
+
 /// The lines between the rows `drawn` of the same `rows`; those of tool calls only with `tools`.
 /// Calls with no drawn row between them share one.
-pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
+pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<LogLine> {
     let mut row_of: HashMap<&str, &str> = HashMap::new();
     for row in &drawn.rows {
         for &at in &row.messages {
@@ -88,22 +110,22 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
             );
         }
     }
-    let mut lines: Vec<Line> = Vec::new();
+    let mut lines: Vec<LogLine> = Vec::new();
     let mut calls: Vec<&LogRow> = Vec::new();
     let mut after: Option<&str> = None;
     // Said once the agent does something: a command the owner ran starts the same way.
     let mut woken: Option<&LogRow> = None;
-    let line = |row: &LogRow, after: Option<&str>, kind, lead: &str, what: &str| Line {
+    let line = |row: &LogRow, after: Option<&str>, kind, lead: &str, what: &str| LogLine {
         id: id(row),
         after: after.map(str::to_owned),
         kind,
         lead: lead.to_owned(),
         what: what.to_owned(),
     };
-    let end = |calls: &mut Vec<&LogRow>, after: Option<&str>, lines: &mut Vec<Line>| {
+    let end = |calls: &mut Vec<&LogRow>, after: Option<&str>, lines: &mut Vec<LogLine>| {
         if let Some(first) = calls.first() {
             let (lead, what) = (count(calls.len()), named(calls));
-            lines.push(line(first, after, LineKind::Tools, &lead, &what));
+            lines.push(line(first, after, LogLineKind::Tools, &lead, &what));
         }
         calls.clear();
     };
@@ -113,7 +135,7 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
             "reply" | "thinking" | "tool" | "question" | "approval" => {
                 if let Some(row) = woken.take() {
                     end(&mut calls, after, &mut lines);
-                    lines.push(line(row, after, LineKind::Note, noted("woken"), ""));
+                    lines.push(line(row, after, LogLineKind::Note, noted("woken"), ""));
                 }
             }
             _ => {}
@@ -127,20 +149,20 @@ pub fn lines(rows: &[&LogRow], drawn: &ChatRows, tools: bool) -> Vec<Line> {
         }
         let name = row.name.as_deref().unwrap_or_default();
         let (kind, lead, what) = match row.kind.as_str() {
-            _ if row.erased => (LineKind::Note, "Deleted", ""),
+            _ if row.erased => (LogLineKind::Note, "Deleted", ""),
             "tool" => {
                 if tools {
                     calls.push(row);
                 }
                 continue;
             }
-            "question" => (LineKind::Question, "Question", name),
-            "approval" => (LineKind::Approval, "Approval", name),
+            "question" => (LogLineKind::Question, "Question", name),
+            "approval" => (LogLineKind::Approval, "Approval", name),
             "notice" if name == "woken" => {
                 woken = Some(row);
                 continue;
             }
-            "notice" => (LineKind::Note, noted(name), ""),
+            "notice" => (LogLineKind::Note, noted(name), ""),
             _ => continue,
         };
         end(&mut calls, after, &mut lines);
@@ -203,10 +225,6 @@ fn noted(what: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        rows::{RowsOptions, chat_rows},
-        transcript::ViewMode,
-    };
 
     fn row(key: u64, kind: &str, name: &str) -> LogRow {
         LogRow {

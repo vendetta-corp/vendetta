@@ -1,6 +1,11 @@
 //! UniFFI exports of the message log's book (`log.rs`); requests, answers, chats and rows go as
 //! the wire's JSON.
-use crate::log::{Changed, LogBook};
+use crate::{
+    ffi_chat::{KitChatRows, KitRowsOptions, kit_rows},
+    log::{Changed, LogBook},
+    log_says::LogNotice,
+    log_view::{self, LogLine},
+};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 fn json<T: serde::Serialize>(value: &T) -> String {
@@ -29,6 +34,8 @@ pub struct KitLogChanged {
     pub chats: Vec<KitLogName>,
     /// Something was refused: call `again` after so long.
     pub again_ms: Option<u32>,
+    /// What the reader is told in passing.
+    pub say: Option<String>,
 }
 
 impl From<Changed> for KitLogChanged {
@@ -37,6 +44,7 @@ impl From<Changed> for KitLogChanged {
         Self {
             list: changed.list,
             again_ms: changed.again_ms,
+            say: changed.say.map(str::to_owned),
             chats: chats
                 .map(|(worker, chat)| KitLogName { worker, chat })
                 .collect(),
@@ -53,6 +61,43 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
+}
+
+/// What stands above a chat's messages, and in their place (`log_says::Says`).
+#[derive(uniffi::Record)]
+pub struct KitLogSays {
+    pub title: String,
+    pub above: Vec<LogNotice>,
+    pub instead: Option<LogNotice>,
+}
+
+/// What a chat draws of all its rows here, and the lines between those.
+#[derive(uniffi::Record)]
+pub struct KitLogDrawn {
+    pub rows: KitChatRows,
+    pub lines: Vec<LogLine>,
+}
+
+/// When a chat's oldest and newest rows here were said.
+#[derive(uniffi::Record)]
+pub struct KitLogSpan {
+    pub oldest: i64,
+    pub newest: i64,
+}
+
+/// The computer, hash and type of a stored file.
+#[derive(uniffi::Record)]
+pub struct KitLogFile {
+    pub worker: String,
+    pub hash: String,
+    pub mime: String,
+}
+
+/// The stored file an attachment ID names; none for any other's.
+#[uniffi::export]
+pub fn log_file_of(blob: &str) -> Option<KitLogFile> {
+    let [worker, hash, mime] = log_view::file_of(blob)?.map(str::to_owned);
+    Some(KitLogFile { worker, hash, mime })
 }
 
 /// The chats read from the message log (`log::LogBook`).
@@ -130,19 +175,52 @@ impl KitLogBook {
         self.book().answered(id, value).into()
     }
 
-    /// A request was refused or lost.
-    pub fn failed(&self, id: &str) -> KitLogChanged {
-        self.book().failed(id).into()
+    /// A request was refused or lost: `why`, none where the connection ended.
+    pub fn failed(&self, id: &str, why: Option<String>) -> KitLogChanged {
+        self.book().failed(id, why.as_deref()).into()
     }
 
-    /// Every kept chat, the last active first, as JSON.
-    pub fn kept(&self) -> String {
-        json(&self.book().kept())
+    /// The chats `query` finds, all for an empty one, and what is said of them: a
+    /// `log_says::List` as JSON.
+    pub fn list(&self, query: &str, online: bool) -> String {
+        json(&self.book().list(query, online))
     }
 
-    /// A chat's rows in order, as JSON wire `LogRow`s.
-    pub fn rows(&self, worker: &str, chat: &str) -> String {
-        json(&self.book().rows(worker, chat))
+    /// When a chat's oldest and newest rows here were said; none without any.
+    pub fn span(&self, worker: &str, chat: &str) -> Option<KitLogSpan> {
+        let (oldest, newest) = self.book().span(worker, chat)?;
+        Some(KitLogSpan { oldest, newest })
+    }
+
+    /// What a chat draws, over all its rows here: `options.rows` and `running` say nothing.
+    pub fn draw(&self, worker: &str, chat: &str, mut options: KitRowsOptions) -> KitLogDrawn {
+        let starts = std::mem::take(&mut options.day_starts);
+        (options.rows, options.running) = (u32::MAX, false);
+        let book = self.book();
+        let (list, drawn, lines) =
+            log_view::draw(worker, &book.rows(worker, chat), &options.into());
+        KitLogDrawn {
+            rows: kit_rows(&list, &starts, drawn),
+            lines,
+        }
+    }
+
+    /// What a chat says beside its messages; `empty`: it draws none. `moment`: its `as_of`, as the
+    /// app writes a time.
+    pub fn says(
+        &self,
+        worker: &str,
+        chat: &str,
+        online: bool,
+        empty: bool,
+        moment: &str,
+    ) -> KitLogSays {
+        let says = self.book().says(worker, chat, online, empty, moment);
+        KitLogSays {
+            title: says.title,
+            above: says.above,
+            instead: says.instead,
+        }
     }
 
     pub fn stand(&self, worker: &str, chat: &str) -> KitLogStand {

@@ -2,7 +2,7 @@
 import { CircleHelp, Info, MessageSquareText, ShieldQuestion, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readerZone } from "../kit/chatState";
-import { type LogLine, logPlace, logTitle } from "../kit/log";
+import type { LogLine } from "../kit/log";
 import type { Message } from "../kit/models";
 import { formatMoment } from "../kit/time";
 import type { LogView } from "../model/log";
@@ -51,8 +51,10 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   const onJump = useCallback((id: string) => scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }), [scroller]);
 
   const stand = view?.stand;
-  const title = logTitle(about);
   const nothing = !drawn?.rows.length && !drawn?.lines.length;
+  const says = view && store.log.says(worker, chat, nothing, stand?.as_of === undefined ? "" : formatMoment(new Date(stand.as_of)));
+  const title = says?.title ?? "";
+  const instead = says?.instead;
   const again = (
     <Button size="sm" variant="secondary" onClick={() => store.log.retry(worker, chat)}>
       Try again
@@ -75,7 +77,7 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
             <div className="chat__name">
               <h1 dir="auto">{title}</h1>
             </div>
-            {about && <PlaceLine parts={logPlace(about)} provider={about.harness} className="chat__place" />}
+            {about && <PlaceLine parts={about.place} provider={about.harness} className="chat__place" />}
           </div>
         </div>
         <div className="chat__actions">
@@ -87,36 +89,23 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
         </div>
       </header>
       <ConnectionBanner />
-      {stand?.as_of !== undefined && (
-        <div className="banner" role="status">
-          {about?.computer ?? "Its computer"} can't be reached. This is the chat as of {formatMoment(new Date(stand.as_of))}.
-        </div>
-      )}
-      {stand?.failed && stand.read ? (
-        <button type="button" className="banner banner--button" onClick={() => store.log.retry(worker, chat)}>
-          The newest messages couldn't be read · tap to retry
-        </button>
-      ) : (
-        online &&
-        stand?.catching_up &&
-        !nothing && (
-          <div className="banner" role="status">
-            <Spinner size={14} label="Catching up" /> Catching up
+      {says?.above.map((notice) =>
+        notice.again ? (
+          <button key={notice.title} type="button" className="banner banner--button" onClick={() => store.log.retry(worker, chat)}>
+            {notice.title}
+          </button>
+        ) : (
+          <div key={notice.title} className="banner" role="status">
+            {notice.loading && <Spinner size={14} label={notice.title} />} {notice.title}
           </div>
-        )
+        ),
       )}
       <div className="chat__scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat__column" ref={column}>
-          {stand?.gone ? (
-            <Empty title="This chat was deleted">Pick another from the list.</Empty>
-          ) : stand?.failed && !stand.read ? (
-            <Empty title="This chat couldn't be read" action={again} />
-          ) : !stand || (!stand.read && online) ? (
-            <Empty icon={<Spinner size={22} label="Loading the chat" />} title="Loading the chat" />
-          ) : !stand.read ? (
-            <Empty title="This chat isn't on this device">It shows once you're connected.</Empty>
-          ) : (
-            nothing && !stand.more && <Empty title="No messages" />
+          {instead && (
+            <Empty icon={instead.loading && <Spinner size={22} label={instead.title} />} title={instead.title} action={instead.again && again}>
+              {instead.hint}
+            </Empty>
           )}
           {stand?.more && (
             <button

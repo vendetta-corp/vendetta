@@ -1,9 +1,8 @@
 // Chats read from the message log, as the kit holds and draws them (crates/kit/src/log.rs, log_view.rs).
 import { type ChatRows, chatRows, dayStarts } from "./chatState/rows";
-import { type PlacePart, placeLine } from "./lists";
+import type { PlacePart } from "./lists";
 import type { Message } from "./models";
 import * as kit from "./rust";
-import type * as Wire from "./wire";
 
 export type LogBook = kit.KitLogBook;
 
@@ -11,17 +10,45 @@ export type LogBook = kit.KitLogBook;
 export interface LogAsk {
   id: string;
   action: "computers" | "chats" | "changes" | "page";
-  /** As they go in the request; a `page` of older rows names the place `before`. */
-  args: { before?: number };
+  /** As they go in the request. */
+  args: object;
 }
 
-/** A chat of any computer, whatever its age. */
-export interface LoggedChat extends Wire.LogChat {
+/** A chat of any computer, whatever its age (`log_says::Listed`). */
+export interface LoggedChat {
   worker: string;
-  /** Its computer's name. */
-  computer?: string;
+  id: string;
+  title: string;
+  /** Where it ran. */
+  place: PlacePart[];
+  harness: string;
+  ts: number;
   /** Its computer can't be reached: the chat is as it was then. */
   as_of?: number;
+  /** The app chat of its conversation, when there is one. */
+  topic?: string;
+}
+
+/** Something said to the reader (`log_says::LogNotice`). */
+export interface LogNotice {
+  title: string;
+  hint?: string;
+  loading: boolean;
+  again: boolean;
+}
+
+/** The chats, or those a search finds, with what is said in their place and above them. */
+export interface LogList {
+  chats: LoggedChat[];
+  instead?: LogNotice;
+  above?: LogNotice;
+}
+
+/** What stands above a chat's messages, and in their place. */
+export interface LogSays {
+  title: string;
+  above: LogNotice[];
+  instead?: LogNotice;
 }
 
 /** How a chat stands here (`log::Stand`). */
@@ -56,8 +83,8 @@ export function drawLog(book: LogBook, worker: string, chat: string, options: { 
   const days = new Float64Array(dayStarts([...book.span(worker, chat)].map((ts) => ({ ts }))));
   const { drawn, lines } = JSON.parse(book.draw(worker, chat, options.showThinking, options.showToolCalls, options.mode, days)) as { drawn: Parameters<typeof chatRows>[0]; lines: LogLine[] };
   const rows = chatRows(drawn);
-  // Listen reads a chat the app follows, which this is not; and all of it is from the log, so no message says so.
-  const own = (message: Message): Message => ({ ...message, mayBeSpoken: false, history: false });
+  // Listen reads a chat the app follows, which this is not.
+  const own = (message: Message): Message => ({ ...message, mayBeSpoken: false });
   return { ...rows, shown: rows.shown.map(own), rows: rows.rows.map((row) => ({ ...row, message: own(row.message) })), lines };
 }
 
@@ -67,12 +94,8 @@ export function logFile(blob: string): { worker: string; hash: string; mime: str
   return hash ? { worker, hash, mime } : undefined;
 }
 
-export const logTitle = (chat: LoggedChat | undefined): string => chat?.title || "Untitled chat";
+export const logList = (book: LogBook, query: string, online: boolean): LogList => JSON.parse(book.list(query, online)) as LogList;
 
-/** Where it ran, in words. */
-export const logPlace = (chat: LoggedChat): PlacePart[] => placeLine({ host: chat.computer, away: chat.as_of !== undefined, project: chat.project });
-
-export function logMatches(chat: LoggedChat, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  return !q || [chat.title, chat.project, chat.computer].some((words) => words?.toLowerCase().includes(q));
-}
+/** `empty`: the chat draws no message; `moment`: its `as_of` in words. */
+export const logSays = (book: LogBook, worker: string, chat: string, online: boolean, empty: boolean, moment: string): LogSays =>
+  JSON.parse(book.says(worker, chat, online, empty, moment)) as LogSays;

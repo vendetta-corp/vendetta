@@ -72,30 +72,39 @@ impl KitLogBook {
         json(&self.0.answered(id, value))
     }
 
-    /// A request was refused or lost; what changed, as JSON.
-    pub fn failed(&mut self, id: &str) -> String {
-        json(&self.0.failed(id))
+    /// A request was refused or lost: `why`, none where the connection ended; what changed, as
+    /// JSON.
+    pub fn failed(&mut self, id: &str, why: Option<String>) -> String {
+        json(&self.0.failed(id, why.as_deref()))
     }
 
-    /// Every kept chat, the last active first, as JSON.
-    pub fn kept(&self) -> String {
-        json(&self.0.kept())
+    /// The chats `query` finds, all for an empty one, and what is said of them: a
+    /// `log_says::List` as JSON.
+    pub fn list(&self, query: &str, online: bool) -> String {
+        json(&self.0.list(query, online))
     }
 
-    /// A chat's rows in order, as JSON wire `LogRow`s.
-    pub fn rows(&self, worker: &str, chat: &str) -> String {
-        json(&self.0.rows(worker, chat))
+    /// What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+    /// `moment`: its `as_of`, as the app writes a time.
+    pub fn says(
+        &self,
+        worker: &str,
+        chat: &str,
+        online: bool,
+        empty: bool,
+        moment: &str,
+    ) -> String {
+        json(&self.0.says(worker, chat, online, empty, moment))
     }
 
     /// When a chat's oldest and newest rows here were said; empty without any.
     pub fn span(&self, worker: &str, chat: &str) -> Vec<f64> {
-        let times = self.0.rows(worker, chat).into_iter().map(|row| row.ts);
-        let ends = times.clone().min().zip(times.max());
-        ends.map_or_else(Vec::new, |(from, to)| vec![from as f64, to as f64])
+        let span = self.0.span(worker, chat);
+        span.map_or_else(Vec::new, |(from, to)| vec![from as f64, to as f64])
     }
 
     /// What a chat draws, as JSON: `{drawn, lines}`, `drawn` as `ChatEngine.rows` gives it, over
-    /// all its rows here, and the `log_view::Line`s between them.
+    /// all its rows here, and the `log_view::LogLine`s between them.
     pub fn draw(
         &self,
         worker: &str,
@@ -114,10 +123,8 @@ impl KitLogBook {
             mode: ViewMode::parse(mode),
         };
         let rows = self.0.rows(worker, chat);
-        let list = log_view::messages(worker, &rows);
-        let drawn = rows::chat_rows(&list, &options);
-        let tools = show_tool_calls && options.mode != ViewMode::Reply;
-        let lines = json(&log_view::lines(&rows, &drawn, tools));
+        let (list, drawn, lines) = log_view::draw(worker, &rows, &options);
+        let lines = json(&lines);
         let starts: Vec<i64> = day_starts.into_iter().map(|start| start as i64).collect();
         let drawn = rows_json(&list, &starts, &drawn);
         format!(r#"{{"drawn":{drawn},"lines":{lines}}}"#)

@@ -206,6 +206,9 @@ pub struct Changed {
     /// What the app follows was refused: call [`LogBook::again`] after so long.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub again_ms: Option<u32>,
+    /// What the app tells its reader in passing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub say: Option<&'static str>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -228,6 +231,12 @@ pub struct LogBook {
     refused: BTreeMap<About, u32>,
     #[serde(skip)]
     deleting: BTreeSet<(String, String)>,
+    /// Every computer's chats were listed since the app started.
+    #[serde(skip)]
+    pub(crate) whole: bool,
+    /// Why a part of the last listing failed.
+    #[serde(skip)]
+    pub(crate) unlisted: Option<String>,
 }
 
 impl LogBook {
@@ -299,6 +308,7 @@ impl LogBook {
 
     /// Computers came or went: their standing is asked for again.
     pub fn refresh(&mut self) {
+        self.unlisted = None;
         self.told(None);
     }
 
@@ -457,8 +467,9 @@ impl LogBook {
         self.under_way.contains_key(id)
     }
 
-    /// Ask `id` was refused, or nothing answered it.
-    pub fn failed(&mut self, id: &str) -> Changed {
+    /// Ask `id` was refused, or nothing answered it: `why`, in words; none where the connection
+    /// ended, which says so itself.
+    pub fn failed(&mut self, id: &str, why: Option<&str>) -> Changed {
         let mut changed = Changed::default();
         let Some((about, _)) = self.under_way.remove(id) else {
             return changed;
@@ -472,6 +483,7 @@ impl LogBook {
                     held.older = false;
                 }
                 changed.chats.insert((worker.clone(), chat.clone()));
+                changed.say = why.map(|_| "Earlier messages couldn't be read");
                 return changed;
             }
             About::Delete(worker, chat) => {
@@ -484,7 +496,12 @@ impl LogBook {
                 }
                 changed.chats = self.open_chats(worker);
             }
-            About::Computers | About::Chats(_) => {}
+            About::Computers | About::Chats(_) => {
+                if let Some(why) = why {
+                    self.unlisted = Some(why.to_owned());
+                    changed.list = true;
+                }
+            }
         }
         if about.is_followed() {
             let times = self.refused.entry(about.clone()).or_default();
@@ -533,10 +550,22 @@ impl LogBook {
                 {
                     changed.chats.append(&mut self.open_chats(worker));
                 }
+                if matches!(about, About::Computers | About::Chats(_)) && self.is_listed() {
+                    let was = std::mem::replace(&mut self.whole, true);
+                    changed.list |= self.unlisted.take().is_some() || !was;
+                }
                 changed
             }
-            None => self.failed(id),
+            None => self.failed(id, Some("The answer couldn't be read")),
         }
+    }
+
+    /// Every computer's chats are listed here.
+    fn is_listed(&self) -> bool {
+        let lists = |about: &About| matches!(about, About::Computers | About::Chats(_));
+        self.listed
+            && !self.failed.iter().any(lists)
+            && self.computers.values().all(|known| known.listing.is_none())
     }
 
     fn take_computers(&mut self, answer: LogComputers) -> Changed {
@@ -760,6 +789,16 @@ impl LogBook {
         kept
     }
 
+    /// A chat's title, where it has one.
+    pub fn title(&self, worker: &str, chat: &str) -> Option<String> {
+        self.computers.get(worker)?.chats.get(chat)?.title.clone()
+    }
+
+    /// A computer's name.
+    pub fn computer(&self, worker: &str) -> Option<&str> {
+        self.computers.get(worker)?.name.as_deref()
+    }
+
     /// A chat's rows, oldest first: by their place, then those still waiting for one.
     pub fn rows(&self, worker: &str, chat: &str) -> Vec<&LogRow> {
         let held = self.computers.get(worker);
@@ -770,6 +809,13 @@ impl LogBook {
             .collect();
         rows.sort_by_key(|row| (row.n.is_none(), row.n, row.key));
         rows
+    }
+
+    /// When a chat's oldest and newest rows here were said.
+    pub fn span(&self, worker: &str, chat: &str) -> Option<(i64, i64)> {
+        let held = self.computers.get(worker)?.held.get(chat)?;
+        let times = held.rows.values().map(|row| row.ts);
+        times.clone().min().zip(times.max())
     }
 
     pub fn stand(&self, worker: &str, chat: &str) -> Stand {
