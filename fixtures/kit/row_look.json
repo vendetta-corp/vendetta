@@ -589,6 +589,7 @@
       "open": true,
       "outcome": null,
       "path": null,
+      "plan": null,
       "reason": "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed. This requires explicit approval.",
       "title": "List all call/request sites and topics",
       "tool": "Bash"

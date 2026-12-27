@@ -225,6 +225,26 @@ fn an_approval_of_any_tool_says_what_it_acts_on() {
     );
 }
 
+#[test]
+fn a_plan_is_answered_only_in_its_chat() {
+    let mut line = open();
+    let plan = serde_json::json!({"tool": "ExitPlanMode", "title": "Plan",
+        "code": "# Move the shop", "plan": true});
+    let card = card_of(plan);
+    assert!(card.allow.is_none() && card.deny.is_none() && card.call.is_none());
+    assert!(card.announcement.ends_with("Open its chat to answer it."));
+    assert!(!format!("{card:?}").contains("Move the shop"));
+    let title = card.title.clone();
+    line.start(0, vec![card]);
+    for word in ["allow", "deny"] {
+        assert_eq!(
+            said(&say(&mut line, word, None, &[]).unwrap()),
+            vec![format!("Open {title}'s chat to answer its plan.")]
+        );
+        assert!(line.pending().is_none());
+    }
+}
+
 /// The cards of the feed's chats where only that of a-2 asks, once for each of these calls.
 fn cards_of(approvals: &[serde_json::Value]) -> Vec<PriorityCard> {
     let mut snapshot = common::kit("command")["feed"]["snapshot"].clone();

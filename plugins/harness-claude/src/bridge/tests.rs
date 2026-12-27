@@ -724,11 +724,11 @@ fn the_owner_answers_each_open_dialog_the_mod_named() {
                 "whole":true,"reason":null})
         })
         .collect();
-    host.control("/state", &state(8, json!(many))).unwrap();
+    host.control("/state", &state(9, json!(many))).unwrap();
     let held = &host.snapshot.as_ref().unwrap().approvals;
     assert!(held.len() > 1 && json!(held).to_string().len() <= MAX_APPROVALS_BYTES);
     assert_eq!(held[0].id, format!("{:032x}", 0));
-    let idle = br#"{"v":1,"seq":9,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
+    let idle = br#"{"v":1,"seq":10,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[],"approvals":[{"id":"cccccccccccccccccccccccccccccccc","tool":"Bash","input":{},"reason":null}]}"#;
     assert!(host.control("/state", idle).is_err());
 }
 #[test]
