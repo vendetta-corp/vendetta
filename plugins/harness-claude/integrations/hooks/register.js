@@ -101,7 +101,7 @@ export const register = on => {
   };
 
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
-  // (bridge.approve). A Mod that handles this event
+  // (bridge.approve); a plan's takes their answer here (bridge.planAnswered). A Mod that handles this event
   // turns Claude's own variable off, which runs its dangerous removals with no
   // prompt: set, the session's dialogs are read from its state instead.
   let dialogsHeard = false;
@@ -114,8 +114,11 @@ export const register = on => {
     if (bridge.dialogsByState) return;
     on('classic.PermissionRequest', async ($, e, next) => {
       const result = await next(e);
-      if (bridge.permissionShown(e, result)) bridge.dialogShown(nativeApi($), typeof e.agent_id === 'string' ? [e.agent_id] : []);
-      return result;
+      if (!bridge.permissionShown(e, result)) return result;
+      const api = nativeApi($);
+      bridge.dialogShown(api, typeof e.agent_id === 'string' ? [e.agent_id] : []);
+      const decision = await bridge.planAnswered(api, e);
+      return decision ? { ...result, decision } : result;
     });
   };
 

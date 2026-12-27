@@ -420,6 +420,7 @@ mod tests {
                 new: None,
                 args: None,
                 partial: false,
+                plan: false,
                 reason: None,
                 agent: None,
                 terminal: false,
@@ -543,6 +544,7 @@ mod tests {
                 new: None,
                 args: None,
                 partial: false,
+                plan: false,
                 reason: None,
                 agent: None,
                 terminal: false,
@@ -695,6 +697,7 @@ mod tests {
             new: None,
             args: None,
             partial: false,
+            plan: false,
             reason: None,
             agent: None,
             terminal: false,
@@ -736,6 +739,15 @@ mod tests {
                 "a call not all known",
                 wire::Approval {
                     partial: true,
+                    ..call.clone()
+                },
+                0,
+            ),
+            (
+                "a plan",
+                wire::Approval {
+                    code: text("Ship"),
+                    plan: true,
                     ..call.clone()
                 },
                 0,
@@ -872,6 +884,7 @@ mod tests {
                     new: None,
                     args: None,
                     partial: false,
+                    plan: false,
                     reason: None,
                     agent: None,
                     terminal: false,

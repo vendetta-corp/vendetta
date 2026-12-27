@@ -569,6 +569,8 @@ pub(super) enum Operation {
     Approve {
         approval_id: String,
         allow: bool,
+        #[serde(default)]
+        words: Option<String>,
     },
     Withdraw {
         prompt: String,

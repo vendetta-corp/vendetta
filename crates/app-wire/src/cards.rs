@@ -163,7 +163,7 @@ pub enum ApprovalDecision {
 /// A provider's permission dialog, on the message holding its Allow and
 /// Deny buttons: the call it asks about, and how it ended.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
     /// The tool, as the provider names it: `Bash`, `Edit`.
@@ -189,6 +189,10 @@ pub struct Approval {
     /// Some of the call is not here: too long, or its harness can't say all of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// `code` is the agent's plan, in Markdown: approved, it goes on with exactly that; its
+    /// rejection may carry the owner's words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
     /// Why the provider asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
