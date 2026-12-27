@@ -779,6 +779,15 @@ impl Prompts {
                     learned.delivery = learned.delivery.or(Some(Delivery::Dropped));
                 }
             }
+            // Whether it was read before is for its host to find out.
+            if learned.ended
+                && !prompt.kept
+                && vendetta_protocol::rpc::conversation::SendMessage::is_given(&prompt.id) {
+                prompt.delivery = None;
+                prompt.watch = None;
+                changed = true;
+                continue;
+            }
             if let Some(delivery) = learned.delivery {
                 let typed = matches!(prompt.watch, Some(Watch::Transcript { .. }));
                 let ended = learned.ended;

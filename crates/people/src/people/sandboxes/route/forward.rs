@@ -2,7 +2,7 @@
 //! routed read tracking, and prompt sender attribution.
 
 use super::lifecycle::resume;
-use super::{Handle, Target, WRAPPING, id_target, link, timeout, wrap};
+use super::{Handle, Target, WRAPPING, id_target, link, saved, timeout, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Lease, Links};
 use anyhow::{Result, bail, ensure};
@@ -81,6 +81,11 @@ pub(super) fn by_id(
     let Some(target) = id_target(control, args)? else {
         return Ok(None);
     };
+    if method == "send_message"
+        && let Some(sent) = saved::take(control, links, args)?
+    {
+        return Ok(Some(sent));
+    }
     // A history handle names a recorded conversation, which only these take.
     ensure!(
         !target.history || crate::people::remote::takes_history(method),
@@ -110,6 +115,10 @@ pub(super) fn by_id(
         let origin = control.origin_for_sandbox(None)?;
         args["text"] = json!(attributed(links, &target, &origin, text(&args, "text"))?);
         return forward(links, &target, method, args).map(Some);
+    }
+    if matches!(method, "close_agent" | "close_idle_agent") {
+        let close = |_: &mut dyn Handle| forward(links, &target, method, args.clone());
+        return saved::closing(control, links, &target, close).map(Some);
     }
     let result = forward(links, &target, method, args.clone())?;
     if matches!(method, "read_agent_messages" | "read_agent_history") {
@@ -225,7 +234,8 @@ fn declared_guard(
         )?)),
         "close_agent" => {
             let paused = vendetta_agents::agents::bindings::pause(&refs)?;
-            let result = forward(links, target, method, args.clone());
+            let close = |_: &mut dyn Handle| forward(links, target, method, args.clone());
+            let result = saved::closing(control, links, target, close);
             // Not stopped after all: not paused either. One still stopping
             // got the SIGTERM, and may be force stopped: it stays paused.
             if !result

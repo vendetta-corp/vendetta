@@ -7,6 +7,7 @@ use super::{
     attached,
     copier::{self, lock},
     given::{ATTEMPT, attempt_of, data_with, message_of},
+    sandboxes,
 };
 use crate::agents::prompts::{Origin, Target};
 use serde::{Deserialize, Serialize};
@@ -422,7 +423,12 @@ pub fn code(why: InputBlockReason) -> String {
 
 impl Message {
     pub fn conversation_key(&self) -> String {
-        vendetta_protocol::conversation_key("", &self.harness, 0, "", &self.session)
+        vendetta_protocol::logged_key(&self.harness, &self.session)
+    }
+
+    /// Whether its agent runs in a sandbox of this host's.
+    pub fn in_sandbox(&self) -> bool {
+        vendetta_protocol::sandbox_identity(&self.session).is_some()
     }
 
     /// Why it waits, as a client is told.
@@ -430,9 +436,9 @@ impl Message {
         serde_json::from_value(self.why.as_deref()?.into()).ok()
     }
 
-    /// The process it was last given to.
+    /// The process it was last given to; none in a sandbox, whose processes are not this host's.
     pub fn target(&self) -> Option<Target> {
-        let (pid, start) = self.kept.to.clone()?;
+        let (pid, start) = self.kept.to.clone().filter(|_| !self.in_sandbox())?;
         Some(Target {
             boot: vendetta_ui_common::process::boot_id().to_owned(),
             provider: self.harness.parse().ok()?,
@@ -454,7 +460,10 @@ impl Message {
     /// Whether the process it was last given to still runs.
     pub fn its_process_runs(&self) -> bool {
         let to = self.kept.to.as_ref();
-        to.is_some_and(|(pid, start)| !crate::agents::history::process_exited(*pid, start))
+        to.is_some_and(|(pid, start)| match self.in_sandbox() {
+            true => !sandboxes::has_ended(&self.session, *pid, start),
+            false => !crate::agents::history::process_exited(*pid, start),
+        })
     }
 
     /// Notes what came of it, unless its row went on since it was read; whether it was noted.
