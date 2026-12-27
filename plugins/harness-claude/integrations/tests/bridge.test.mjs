@@ -446,6 +446,31 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   };
 }
 
+test('a compaction is published until it settles, whatever comes of it, and a subagent\'s or one made ahead never', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    for (const [trigger, fails] of [['manual', false], ['auto', true]]) {
+      const held = deferred();
+      const before = harness.states.at(-1).state;
+      const said = harness.stateWhere(state => state.compacting === true);
+      const compaction = harness.invoke('session.compact', { trigger, messages: [] }, () => held.promise);
+      assert.equal((await said).state, before);
+      const ended = harness.stateWhere(state => state.compacting === undefined);
+      if (fails) held.reject(new Error('stopped')); else held.resolve({ kept: true });
+      if (fails) await assert.rejects(compaction, /stopped/); else assert.deepEqual(await compaction, { kept: true });
+      await ended;
+    }
+    const seen = harness.states.length;
+    const held = deferred();
+    const others = [{ trigger: 'auto', agentId: 'a1' }, { trigger: 'precompute' }].map(e => harness.invoke('session.compact', e, () => held.promise));
+    await harness.invoke('turn.start', { turnId: 't1', text: '' }, async () => ({ turnId: 't1' }));
+    await harness.stateWhere(state => state.state === 'running');
+    assert.ok(harness.states.slice(seen).every(state => state.compacting === undefined));
+    held.resolve({});
+    await Promise.all(others);
+  } finally { await harness.close(); }
+});
+
 test('root API-error completion restores idle and permits the next remote prompt', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
@@ -1293,6 +1318,20 @@ test('what Claude refuses after Escape, over a turn or a command, says so until 
     assert.equal(await send('hello', '8'), 'stopped');
     await harness.invoke('prompt.submit', { text: 'typed', origin: composer }, async e => ({ text: e.text }));
     assert.equal(await send('hello', '9'), 'rejected');
+    // What Claude takes from its own apps lifts it too; what nobody sent does not.
+    const enters = {
+      prompt: origin => harness.invoke('prompt.submit', { text: 'sent', origin }, async e => ({ text: e.text })),
+      command: origin => harness.invoke('command.run', { command: 'cost', args: '', origin }, async () => ({})),
+    };
+    let id = 10;
+    for (const [what, enter] of Object.entries(enters)) {
+      for (const [kind, status] of [['task-notification', 'stopped'], ['scheduled-trigger', 'stopped'], ['bridge', 'rejected']]) {
+        await escape();
+        await enter({ kind });
+        await harness.invoke('turn.complete', { turnId: 't', reason: 'aborted', isAborted: true }, async () => ({ text: '' }));
+        assert.equal(await send('hello', (id++).toString(16)), status, `${what} ${kind}`);
+      }
+    }
   } finally { await harness.close(); }
 });
 
@@ -1518,7 +1557,18 @@ const commanded = async (text, { busy = false, behind = false, model } = {}) => 
   $.prompt.fill = async () => screen.open ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: '' };
   $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
   $.held = heldStore();
-  $.command = { list: async () => ['model', 'compact', 'slow'].map(name => ({ name })), run: input => { const run = deferred(); runs.push({ ...run, ...input }); return run.promise; } };
+  $.command = { list: async () => ['model', 'compact', 'slow'].map(name => ({ name })), run: input => {
+    const run = deferred();
+    // As Claude does: the run returns no text, and the rows of the command and of what it printed follow it.
+    const resolve = (result, printed = 'Kept model as `Fable 5.2`') => {
+      run.resolve(result);
+      setImmediate(() => rows(`<command-name>/${input.command}</command-name>\n<command-args>${input.args}</command-args>`,
+        `<local-command-stdout>${printed}</local-command-stdout>`));
+    };
+    runs.push({ ...run, ...input, resolve });
+    return run.promise;
+  } };
+  const rows = (...texts) => texts.forEach(text => bridge.commandRow({ message: { type: 'user', role: 'user', content: [{ type: 'text', text }] }, door: 'command' }));
   const send = (sent, key = commandId) => bridge.dispatch($, { id: key, session_id: 'session', op: 'submit', text: sent, require_idle: false }, bridge.socket);
   const says = (status, waitingFor) => bridge.sessionState($, { status, waitingFor });
   const settled = () => calls.filter(c => c.url.endsWith('/settle')).map(c => c.body.status);
@@ -1532,7 +1582,7 @@ const commanded = async (text, { busy = false, behind = false, model } = {}) => 
   assert.equal(runs.length, 1);
   // Runs the switch's hooks as Claude does, past the Mod's own.
   const hooks = (result, model = 'haiku') => bridge.checkSwitch({ source: 'command', requested_model: model }, async () => result);
-  return { bridge, $, calls, screen, submitted, runs, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
+  return { bridge, $, calls, screen, submitted, runs, rows, send, sent, says, settled, held, beat, hooks, elapse: async () => { elapse(); await sent; } };
 };
 // #1142: what waits behind a command in the inbox goes on by its fate alone.
 test('a command sent now is told as read once it ends, one that opened its dialog too', { timeout: 4000 }, async () => {
@@ -1668,6 +1718,36 @@ for (const behind of [false, true]) {
       await next('f'.repeat(32));
       assert.equal(c.bridge.snapshot().switch.took, undefined);
     }
+    // Two names Claude runs on one model: its own line tells whether the switch took.
+    for (const [text, took] of [['Set model to `Opus in plan mode, else Sonnet` and saved as your default for new sessions', 'opusplan'],
+      ['Kept model as `Sonnet 5.6`', undefined],
+      ['Model switch to Opus in plan mode, else Sonnet was blocked by a PreModelSwitch hook: Set model to no', undefined]]) {
+      const c = await commanded('/model opusplan', { behind, model: 'Sonnet' });
+      if (!behind) await c.elapse();
+      for (const message of [undefined, { content: 'text' }]) c.bridge.commandRow({ message, door: 'command' });
+      // Another command's rows, and a switch typed to another name, are not this one's.
+      c.rows('<command-name>/model</command-name><command-args>fable</command-args>', '<local-command-stdout>Set model to `Fable 5.2`</local-command-stdout>');
+      c.rows('<command-name>/effort</command-name><command-args>opusplan</command-args>', '<local-command-stdout>Set model to `no`</local-command-stdout>');
+      c.runs[0].resolve({}, text);
+      while (c.bridge.command) await settle();
+      assert.deepEqual(c.bridge.snapshot().switch, { id, running: false, took }, text);
+      // One sent after it that took is told in its place.
+      const sent = c.send('/model Sonnet', 'e'.repeat(32));
+      while (!c.bridge.command) await settle();
+      c.runs.at(-1).resolve({}, 'Set model to `Sonnet 5.6`');
+      await sent;
+      assert.deepEqual(c.bridge.snapshot().switch, { id: 'e'.repeat(32), running: false, took: 'Sonnet' });
+    }
+    // With no row in time, it took nothing, and what was sent meanwhile goes.
+    const quiet = await commanded('/model opusplan', { behind, model: 'Sonnet' });
+    if (!behind) await quiet.elapse();
+    const late = deferred();
+    quiet.$.clock = { after: (ms, callback) => { late.resolve(callback); return { cancel() {} }; } };
+    quiet.bridge.commandRow = () => {};
+    quiet.runs[0].resolve({});
+    (await late.promise)();
+    while (quiet.bridge.command) await settle();
+    assert.deepEqual(quiet.bridge.snapshot().switch, { id, running: false, took: undefined });
     const other = await commanded('/compact', { behind, model: 'Opus' });
     assert.equal(other.bridge.snapshot().switch, undefined);
   });
@@ -1794,6 +1874,27 @@ test('a switch the owner chose passes Claude\'s own check while it runs; no othe
   c.runs[0].resolve({ text: '' });
   while (c.bridge.command) await settle();
   assert.deepEqual(await check('command', 'opus'), {});
+});
+
+test('a switch between two names of one model is told taken by the rows Claude keeps of it', { timeout: 4000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 't1', text: '' }, async () => ({ turnId: 't1' }));
+    await harness.invoke('turn.complete', { turnId: 't1', reason: 'answer', isAborted: false }, async () => ({ text: 'ok' }));
+    harness.$.session.model = async () => 'claude-sonnet-5-6';
+    harness.$.command = { list: async () => [{ name: 'model' }], run: async () => ({}) };
+    harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: '/model opusplan' });
+    // Its run is over, and waits for its rows.
+    for (let i = 0; i < 50; i++) await settle();
+    assert.deepEqual(harness.settles, []);
+    const row = text => ({ door: 'command', uuid: 'row', origin: { kind: 'plugin', name: 'vendetta' }, message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } });
+    for (const e of [row('<command-name>/model</command-name>\n<command-args>opusplan</command-args>'),
+      row('<local-command-stdout>Set model to `Opus in plan mode, else Sonnet`</local-command-stdout>')]) {
+      assert.equal(await harness.invoke('session.append', e, async kept => kept, { door: 'command' }), e);
+    }
+    assert.equal((await harness.stateWhere(state => state.switch?.running === false)).switch.took, 'opusplan');
+    assert.equal((await harness.settled.promise).status, 'accepted');
+  } finally { await harness.close(); }
 });
 
 test('a model switch Vendetta did not run is checked as Claude would', async () => {

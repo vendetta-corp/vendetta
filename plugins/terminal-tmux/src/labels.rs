@@ -232,6 +232,7 @@ mod tests {
             turn_started_ms: None,
             permission_mode: None,
             choice_ms: None,
+            compacting_ms: None,
         }
     }
 

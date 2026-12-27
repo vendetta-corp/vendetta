@@ -23,7 +23,7 @@ type Take = { slug: string; world: string; route: string; view: OpenOptions; alt
 
 const field = (page: Page) => page.getByRole("textbox", { name: /^(Message|Your answer|Queue a message)/ }).last();
 const menu = async (page: Page) => {
-  await page.getByRole("button", { name: "More", exact: true }).last().click();
+  await page.locator("button.chat__about").last().click();
   await sleep(400);
 };
 const item = async (page: Page, label: RegExp | string) => {
@@ -163,8 +163,8 @@ const takes: Take[] = [
   // What the agent is doing, more of it.
   { slug: "background-focus", world: "showcase", route: "#/topic/bg", view: MAIN, alt: "An agent whose turn ended but whose background jobs still run: the working line reads Background, 2 jobs, 12 minutes" },
   { slug: "startup-focus", world: "showcase", route: "#/topic/tax", view: MAIN, alt: "A new agent that didn't start: the line on the message box says why, with Retry" },
-  { slug: "stale-focus", world: "showcase", route: "#/topic/st", view: SIDE, alt: "An agent whose status went quiet, with what it is at open under its name: how long its status has been stale, instead of a guess that it is idle",
-    arrange: async (page) => { await page.locator("button.chat__about").click(); await sleep(800); } },
+  { slug: "stale-focus", world: "showcase", route: "#/topic/st", view: SIDE, alt: "An agent whose status went quiet, with its details open under its name: how long its status has been stale, instead of a guess that it is idle",
+    arrange: async (page) => { await menu(page); await item(page, "Details"); } },
   { slug: "collapse-focus", world: "showcase", route: "#/topic/r1", view: MAIN, alt: "A turn's steps folded: one row for each run of them, counting the thoughts, reads, edits, and commands in it" },
   { slug: "manager-relay-focus", world: "showcase", route: "#/topic/eng", view: MAIN, alt: "A manager's chat: its muted members' turn ends arrive as a team update, and the manager reads them before it reports" },
   { slug: "auto-delete-focus", world: "showcase", route: "#/topic/x1", view: SIDE, alt: "History with a stopped conversation open: auto-delete marks it Deletes soon in its row",

@@ -131,6 +131,7 @@ impl Reconciler {
             }) => {
                 run.started = Some(Instant::now());
                 run.missing_since = None;
+                run.waits = 0;
                 run.note = note;
                 record_found(
                     &(folder.clone(), id.clone(), claimed),
@@ -175,6 +176,8 @@ impl Reconciler {
                 bindings::closed_there(&folder, &id, claimed, &process)?;
             }
             Err(Failed::Away(error)) => {
+                // Not known to have exited: listed again, it runs on.
+                run.ended = None;
                 run.note = Some(format!("{error:#}").chars().take(300).collect());
                 run.waits += 1;
                 run.next = Some(Instant::now() + backoff(run.waits.min(3)));
@@ -531,6 +534,7 @@ impl Reconciler {
         if let Some(process) = closed_since(declared, &entry) {
             return Err(Failed::Closed(process.to_owned()));
         }
+        unlisted(&worker, &entry)?;
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         control
             .call("resume_agent", json!({"id": id}))
@@ -606,6 +610,7 @@ impl Reconciler {
         {
             return Err(Failed::Closed(process));
         }
+        unlisted(sandbox, &last)?;
         let control = self.routed().map_err(Failed::Certain)?;
         let history = control
             .call("list_history", json!({"conversation_key": conversation}))
@@ -666,6 +671,17 @@ fn unread(place: &str, error: &anyhow::Error) -> Failed {
     Failed::Away(anyhow::anyhow!(
         "waits for {place}, whose history can't be read now"
     ))
+}
+
+/// Refuses to resume a conversation whose `entry` in `place`'s history runs: it did not exit,
+/// `place` only does not list it, as while it starts anew.
+fn unlisted(place: &str, entry: &Value) -> std::result::Result<(), Failed> {
+    match entry["exited"] == false {
+        true => Err(Failed::Away(anyhow::anyhow!(
+            "runs on {place}, which does not list it yet"
+        ))),
+        false => Ok(()),
+    }
 }
 
 /// The last run of `declared`'s conversation, where `entry` of the history it

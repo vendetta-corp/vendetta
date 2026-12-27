@@ -3,7 +3,6 @@
 //! another. Until the newest is over, the launch a restore repeats takes
 //! whichever took, whatever was refused after it.
 //! Kept in memory: a worker that restarts meanwhile saves none.
-//! One between two names Claude reports as one model reads refused (#760).
 
 use crate::agents::{discovery::Agent, harnesses::Choice, interactive, launch};
 use std::sync::Mutex;

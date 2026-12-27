@@ -65,8 +65,8 @@ pin() {
   wait_for page_has topic-t-boss
   look before$theme
   to "openurl vendetta://topic/t-boss"
-  until_has chat-actions
-  to "tapid chat-actions"
+  until_has chat-title
+  to "tapid chat-title"
   wait_for grep -qF "id=menu-Pin"
   look menu$theme; to "shot $out/menu$theme.png; tapid menu-Pin"
   to "openurl vendetta://project/vendetta"

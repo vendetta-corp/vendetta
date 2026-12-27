@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
 // Usage kept current on the page's clock: e2e/chat-list.spec.ts.
 import { expect, test } from "vitest";
-import { type Opened, newAgent, all, go, mock, openApp, openRow, reloadApp, startNewChat, row, screen, sentFrames, waitFor, within, showHistory, startSelecting, doAction } from "../test/app";
+import { all, chatTitle, doAction, go, mock, newAgent, openApp, openRow, reloadApp, row, screen, sentFrames, showHistory, startNewChat, startSelecting, waitFor, within, type Opened } from "../test/app";
 
 const composer = () => screen.getByRole("textbox", { name: "Message" });
 
@@ -287,7 +287,7 @@ test("renames an agent from its menus, and an empty name restores its title", as
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => row("Shop checkout"));
   await openRow(user, "Shop checkout");
-  await user.click(within(await screen.findByRole("main", { name: "Shop checkout" })).getByRole("button", { name: "More" }));
+  await user.click(await waitFor(() => chatTitle("Shop checkout")));
   await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
   await waitFor(() => expect(field()).toHaveValue("Shop checkout"));
   await user.clear(field());
@@ -301,13 +301,14 @@ test("renames an agent from its menus, and an empty name restores its title", as
 
 test("reads a Claude agent's model, context, session, and limits from its chat menu", async () => {
   const { user } = await openApp("#/topic/t1", { delays: { "agents.info": 600 } });
-  await user.click(within(screen.getByRole("main", { name: "Web client parity" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Web client parity"));
   await user.click(await screen.findByRole("menuitem", { name: "Usage & context" }));
   const dialog = () => within(screen.getByRole("dialog", { name: "Web client parity" }));
   expect(await dialog().findByText("Reading the agent's records")).toBeInTheDocument();
   const model = () => dialog().getByRole("region", { name: "Model" });
   await waitFor(() => expect(model().querySelector(".model-picks__name")).toHaveTextContent("Opus 5.5"));
-  expect(model().querySelector(".model-picks__effort")).toHaveTextContent(/^xhigh$/);
+  // The pointer on the title had the choices fetched: the effort is a picker already.
+  await waitFor(() => expect(within(model()).getByRole("combobox", { name: "Switch effort" })).toHaveDisplayValue("xhigh"));
   expect(within(model()).getByText("Claude", { exact: true })).toBeInTheDocument();
   expect(within(model()).getByText("thinking summarized")).toBeInTheDocument();
   const context = dialog().getByRole("meter", { name: "Context used" });
@@ -349,7 +350,7 @@ test("reads a Claude agent's model, context, session, and limits from its chat m
   await user.keyboard("{Escape}");
   go("#/root");
   await waitFor(() => expect(screen.getByRole("main")).not.toHaveAccessibleName("Web client parity"));
-  await user.click(within(screen.getByRole("main")).getByRole("button", { name: "More" }));
+  await user.click(chatTitle());
   expect(await screen.findByRole("menuitem", { name: "Agents" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Usage & context" })).toBeNull();
 });
@@ -396,7 +397,7 @@ test("reads a Codex agent's limits from the chat list, and says when a provider 
 test("shows why usage could not be read, and reads it again", async () => {
   const { user } = await openApp("#/topic/t4");
   await mock(`/fail?request=agents.info&message=${encodeURIComponent("The agent's records are unreadable")}`);
-  await user.click(within(screen.getByRole("main", { name: "Checkout copy" })).getByRole("button", { name: "More" }));
+  await user.click(chatTitle("Checkout copy"));
   await user.click(await screen.findByRole("menuitem", { name: "Usage & context" }));
   const dialog = () => within(screen.getByRole("dialog", { name: "Checkout copy" }));
   await waitFor(() => expect(dialog().getByRole("alert")).toHaveTextContent("The agent's records are unreadable"));

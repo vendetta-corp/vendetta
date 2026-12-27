@@ -56,4 +56,4 @@ The owner's rules: change only when asked; add new ones here.
 ### Notes between people
 
 - A shared-chat message mentioning one of its people is a note: it never reaches the agent, its transcript, or its sandbox. A mention of oneself does nothing.
-- The only messages Vendetta keeps: the sharer's worker holds each chat's (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins and a link's person, named by its socket, read or write them.
+- The only messages Vendetta keeps: the sharer's worker holds each chat's (`person-notes/`, 0600, newest 200, never logged) and removes them with the chat. Only supervised plugins (of the owner's other workers those that speak for the owner, as its person; none of a made host) and a link's person, named by its socket, read or write them.

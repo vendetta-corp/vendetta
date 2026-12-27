@@ -295,7 +295,7 @@ pub fn run_time(method: &str, args: &Value) -> Duration {
     use vendetta_protocol::reach::{Reach, reach};
     match method {
         // Asked by a router between its chats' messages, as what an agent does now is.
-        "prompts" | "list_history" => Duration::from_secs(10),
+        "prompts" | "list_history" | "chat_people" | "person_notes" => Duration::from_secs(10),
         _ if reach(method) == Some(Reach::At) && read_time(method).is_none() => {
             vendetta_protocol::deadline("FLEET_HOST", FLEET.long)
         }
@@ -350,7 +350,8 @@ pub fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
 /// connection the next call goes on: handles are per connection. Only a
 /// listing is made, so a failure sent nothing the caller asked for. An entry
 /// is asked for by its key, so one of any age is found, not only those the
-/// newest journals of a whole listing hold.
+/// newest journals of a whole listing hold. An agent missing from the list of a
+/// worker that just started may be found yet: it is asked again.
 pub fn inner_handle(
     mut call: impl FnMut(&str, Value) -> anyhow::Result<Value>,
     key: &str,
@@ -368,17 +369,20 @@ pub fn inner_handle(
         ("list_agents", "agents", "process_key", json!({}))
     };
     let listing = call(method, params).map_err(|error| anyhow::anyhow!("{error:#}"))?;
-    listing[list]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let found = (listing[list].as_array().into_iter().flatten())
         .find(|entry| text(entry, field) == key)
-        .and_then(|entry| entry["id"].as_str().map(str::to_owned))
-        .context(if history {
-            "History entry no longer exists"
-        } else {
-            "Agent closed or restarted; refresh list_agents"
-        })
+        .and_then(|entry| entry["id"].as_str().map(str::to_owned));
+    anyhow::ensure!(
+        found.is_some() || listing["partial"] != true,
+        "{}: {}",
+        vendetta_protocol::WORKER_STARTING,
+        vendetta_agents::agents::owner::Refusal::Starting
+    );
+    found.context(if history {
+        "History entry no longer exists"
+    } else {
+        "Agent closed or restarted; refresh list_agents"
+    })
 }
 
 /// Whether `method` takes a history entry's handle, which names a recorded conversation, for a

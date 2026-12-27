@@ -51,6 +51,7 @@ pub(super) struct Cursor {
     pub(super) provider: String,
     pub(super) session_id: String,
     pub(super) path_hash: u64,
+    /// Never compared, as in [`read_final`].
     pub(super) device: u64,
     pub(super) inode: u64,
     pub(super) offset: u64,
@@ -83,7 +84,8 @@ pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-/// Reopen only this transcript and require one unchanged final record.
+/// Reopen only this transcript and require one unchanged final record. The
+/// device it was on is not asked: a filesystem may number it anew at each mount.
 /// OMP may relocate the record during an atomic rewrite, but never replace it.
 pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<String> {
     reference.validate()?;
@@ -99,7 +101,6 @@ pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<S
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file()
-            && metadata.dev() == reference.device
             && (provider.rewrites_transcripts() || metadata.ino() == reference.inode),
         "Final transcript identity changed"
     );
@@ -402,14 +403,12 @@ pub(crate) fn read(
             previous.anchor = anchor(&mut file, 0)?.context("Transcript changed while reading")?;
         }
         let mut positioned = previous.path_hash == identity.path_hash
-            && previous.device == identity.device
             && previous.inode == identity.inode
             && previous.offset <= current_len
             && !(previous.line_hash.is_some() && previous.offset == current_len)
             && anchor(&mut file, previous.offset)? == Some(previous.anchor);
         if !positioned
             && previous.path_hash == identity.path_hash
-            && previous.device == identity.device
             && previous.line_hash.is_none()
             && previous.text_offset == 0
             && let Some(offset) =
@@ -500,6 +499,16 @@ pub(super) fn stamp(value: &Value) -> Option<&str> {
 }
 
 pub(super) fn complete_end(file: &mut File, len: u64) -> Result<u64> {
+    let end = line_end(file, len)?;
+    ensure!(
+        end.is_some() || len <= MAX_LINE_BYTES as u64,
+        "Transcript record exceeds the 16 MiB safety limit"
+    );
+    Ok(end.unwrap_or(0))
+}
+
+/// Where the last line that ends before `len` does, looked for as far back as a record may reach.
+fn line_end(file: &mut File, len: u64) -> Result<Option<u64>> {
     let lower = len.saturating_sub(MAX_LINE_BYTES as u64);
     let mut end = len;
     let mut buffer = [0u8; 8192];
@@ -509,22 +518,20 @@ pub(super) fn complete_end(file: &mut File, len: u64) -> Result<u64> {
         file.seek(SeekFrom::Start(start))?;
         file.read_exact(slice)?;
         if let Some(position) = slice.iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + position as u64 + 1);
+            return Ok(Some(start + position as u64 + 1));
         }
         end = start;
     }
-    ensure!(
-        lower == 0,
-        "Transcript record exceeds the 16 MiB safety limit"
-    );
-    Ok(0)
+    Ok(None)
 }
 
 pub(super) fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     if offset == 0 {
         return Ok(Some(hash_bytes(&[])));
     }
-    let start = complete_end(file, offset - 1)?;
+    // A record past the bound was skipped whole: its end tells it.
+    let start = line_end(file, offset - 1)?
+        .unwrap_or_else(|| (offset - 1).saturating_sub(MAX_LINE_BYTES as u64));
     file.seek(SeekFrom::Start(start))?;
     let mut line = Vec::new();
     file.take(offset - start).read_to_end(&mut line)?;

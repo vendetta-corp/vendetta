@@ -1179,6 +1179,7 @@ fn a_held_handle_names_a_live_conversation_only_while_a_scan_shows_it() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     let pane = |session: &str| Pane {
         pid,
@@ -1451,6 +1452,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
@@ -2994,6 +2996,10 @@ fn a_whole_history_asked_again_unchanged_is_sent_as_it_was() {
             .expect("a history goes out as text")
     };
     let first = asked(&mut control, json!({"limit": 2000}));
+    // A chat's notes are read, which changes nothing.
+    for method in ["chat_people", "person_notes"] {
+        let _ = control.call(method, json!({"conversation_key": "conversation-a"}));
+    }
     let again = asked(&mut control, json!({"limit": 2000}));
     assert!(
         Arc::ptr_eq(&first, &again),

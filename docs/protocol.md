@@ -281,7 +281,9 @@ activity, the time its row shows, whatever its state, whether it is live, muted,
 another worker's or sandbox's (ties in no set order); with `conversation_key`, only that conversation,
 found in every record of any age, so one that newer agents pushed out of a listing, or
 older than the week, can still be resumed; past the week, only while its transcript
-exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+exists. One that runs where `list_agents` does not have it, as in another tmux server, is an entry
+with `exited: false`; asked with `conversation_key` while that list is `partial`, it is
+`worker_starting`: ask again. `conversation_keys` (at most 256) does the same for several in one read: one it
 leaves out can't resume. A key of a running sandbox's or another worker's conversation is
 asked of that sandbox or worker; one that cannot be asked fails the call
 (`sandbox_unreachable`, `worker_unreachable`), never reads as gone, nor does one whose worker left
@@ -388,7 +390,10 @@ worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
 worker's of this state directory as its own record names it.
 
 A `list_agents` answer has `partial: true` for the first seconds of a worker, while a terminal or
-harness plugin has not connected yet: an agent missing from it may be running.
+harness plugin has not connected yet: an agent missing from it may be running. Other
+workers are not sent such a list: until it is whole, the worker counts as one that does not answer.
+A call from another worker, or into a sandbox, that names an agent missing from it is
+`worker_starting`.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`, and `master: true` for the Master,
@@ -408,7 +413,9 @@ state; a harness that names its turns starts a new turn when the name changes, w
 between); `choice_ms`, when the model or effort its next prompt runs with last changed outside
 a turn (`/model`, `/effort`, `set_agent_choice`, its own picker): `agent_info` read once it moved
 answers with the new ones; only Claude and omp report it, Codex and Agy record a model at a turn
-alone; and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
+alone; `compacting_ms`, since when it compacts its conversation, beside whatever `state` it has,
+present only while its harness says it does (Claude for `/compact` and one that starts by
+itself, omp for the latter); and `permission_mode`, the harness's permission mode (`default`, `plan`, …), kept
 across records that omit it. Claude reports the turn and the mode, from its Mod (read at each turn's
 start and every beat). Codex's and Agy's hooks pass `turn_id` and `permission_mode` through
 when their payload carries those snake_case fields (Agy's camelCase ones are not read).
@@ -1459,12 +1466,15 @@ never the agent: no prompt, transcript, or sandbox carries it. The sharer's work
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
-socket names.
+socket names. For a chat another worker shares, the app, Telegram, and Discord of the owner's
+other workers call them too, any other plugin being refused `owner_only`: they run on that worker,
+as its person, and that worker's `list_agents`, `list_history`, and `overview` entries there carry
+their `shares`. The worker of a host another worker made is refused, and hears of no note.
 
 | Method | Result |
 |---|---|
-| `chat_people {conversation_key}` | `{people: [{name, display_name}]}`: the sharer, then each person the project is shared with. `not_shared` for a chat no one else sees. |
-| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name}, text, mentions: [{name, display_name}]}]}`, oldest first; `id` increases. |
+| `chat_people {conversation_key}` | `{people: [{name, display_name, me?}]}`: the sharer, then each person the project is shared with; `me` on the person who asks, as the worker that keeps the notes knows them. `not_shared` for a chat no one else sees. |
+| `person_notes {conversation_key}` | `{notes: [{id, at_ms, from: {name, display_name, me?}, text, mentions: [{name, display_name, me?}]}]}`, oldest first; `id` increases. |
 | `add_person_note {conversation_key, text, mentions: [name]}` | `{note}`, by this worker's person. Refuses, keeping nothing, without a mention, a mention not of the chat (`not_in_chat`), empty or too long text. |
 
 ### Services for people
@@ -2662,7 +2672,8 @@ owner's only. Every call about one agent is routed so: `send_message`, `send_ima
 run on each worker whose agents they name, their error saying what each did: unknown, refused,
 or changed. A call about what a worker gave an id itself goes to
 that worker: `prompts`, `cancel_prompt`, and `edit_prompt` for a prompt, `WORKER/<id>` here, `cancel_alert`, and
-`secret_decide` for an approval card, also `WORKER/<id>`.
+`secret_decide` for an approval card, also `WORKER/<id>`. [Notes between
+people](#notes-between-people) are read and written on the worker whose chat they are in.
 While this worker's link or that worker's is down they are refused `worker_unreachable`, prompts
 asked for by id being `unanswered` instead; one that reached the other worker, whose answer did
 not come, fails `worker_uncertain`: it may have run. One that changes something, but for

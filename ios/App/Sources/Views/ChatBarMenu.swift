@@ -1,7 +1,7 @@
 import SwiftUI
 import VendettaKit
 
-/// The open chat's ⋯ menu as the kit lists it (`ChatAction.items(.bar, …)`),
+/// The menu under the open chat's title as the kit lists it (`ChatAction.items(.bar, …)`),
 /// in sections with a rule between each: SwiftUI builds it with the chat's
 /// bar, and the kit is asked once per state (`ChatAction.items` keeps each).
 struct ChatBarMenuItems: View {
@@ -82,7 +82,7 @@ struct ChatBarMenuItems: View {
             }
         default:
             Button(role: item.destructive ? .destructive : nil) { perform(action) } label: {
-                // A menu item draws no badge: the update's Restart wears the ⋯ button's "1".
+                // A menu item draws no badge: the update's Restart wears the title's "1".
                 Label(item.title, systemImage: item.badge != nil ? "1.circle.fill" : action.symbol)
             }
             .disabled(!item.enabled)

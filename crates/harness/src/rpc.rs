@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{FinalReference, Profile, ProviderId};
-use vendetta_protocol_rt::bounded::Within;
+use vendetta_protocol_rt::{Uncertain, bounded::Within, uncertain};
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
@@ -342,10 +342,13 @@ fn connection(stream: UnixStream, harness: &dyn Harness) -> Result<()> {
         }
         match handle(harness, &line) {
             Ok(text) => writer.write_all(&text)?,
-            Err(error) => write_line(
-                &mut writer,
-                &serde_json::json!({ "error": format!("{error:#}") }),
-            )?,
+            Err(error) => {
+                let mut answer = serde_json::json!({ "error": format!("{error:#}") });
+                if uncertain(&error) {
+                    answer["uncertain"] = true.into();
+                }
+                write_line(&mut writer, &answer)?;
+            }
         }
     }
 }
@@ -564,18 +567,28 @@ impl Remote {
                 stream
             }
         };
+        // The harness has a prompt from here on: without its answer, so may the agent.
+        let lost = |error: anyhow::Error| match request {
+            Request::Prompt(_) => error.context(Uncertain("The agent may have it".into())),
+            _ => error,
+        };
         // A call that failed or timed out drops its connection: never kept out of step.
         let (answer, whole) = read_answer(Within::new(&stream, deadline), limits.answer)
-            .map_err(|why| self.unavailable(why))?;
+            .map_err(|why| lost(self.unavailable(why)))?;
         if whole {
             self.idle.give(stream);
         }
-        let mut answer: Value =
-            serde_json::from_slice(&answer).context("Invalid harness answer")?;
+        let mut answer: Value = serde_json::from_slice(&answer)
+            .context("Invalid harness answer")
+            .map_err(lost)?;
         if let Some(error) = answer.get("error").and_then(Value::as_str) {
-            return Err(anyhow!("{error}"));
+            return Err(if answer["uncertain"] == true {
+                Uncertain(error.to_owned()).into()
+            } else {
+                anyhow!("{error}")
+            });
         }
-        Ok(serde_json::from_value(answer["ok"].take())?)
+        serde_json::from_value(answer["ok"].take()).map_err(|error| lost(error.into()))
     }
 }
 
