@@ -664,9 +664,11 @@ fn close_idle_agent(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: CloseAgent = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(
-        control.close_agent(&args.id, args.guard_state)?,
-    )?)
+    Ok(serde_json::to_value(control.close_agent(
+        &args.id,
+        args.guard_state,
+        None,
+    )?)?)
 }
 
 fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -813,11 +815,6 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
     let args: WaitForAgent = serde_json::from_value(arguments)?;
     let seconds = args.timeout_seconds.unwrap_or(10);
     ensure!(seconds <= 30, "timeout_seconds must be between 0 and 30");
-    let expected = control
-        .agents
-        .get(&args.id)
-        .context("Unknown agent handle; call list_agents first")?
-        .clone();
     let (_, initial) = control.resolve(&args.id)?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -841,13 +838,12 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             || agent.session_id != initial.session_id;
         let reached = args.state.map_or(changed, |state| agent.state == state);
         if reached || Instant::now() >= deadline {
+            let identity = control
+                .agents
+                .get(&args.id)
+                .context("Agent identity unavailable")?;
             return Ok(serde_json::to_value(Waited {
-                agent: Some(Control::describe(
-                    &args.id,
-                    pane.as_ref(),
-                    &agent,
-                    &expected,
-                )),
+                agent: Some(Control::describe(&args.id, pane.as_ref(), &agent, identity)),
                 changed,
                 timed_out: !reached,
                 ..Waited::default()

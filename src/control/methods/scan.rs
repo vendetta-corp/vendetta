@@ -20,6 +20,16 @@ pub(super) struct Identity {
     pub(super) executable: std::path::PathBuf,
 }
 
+impl Identity {
+    /// The same process with no conversation.
+    fn unnamed(&self) -> Self {
+        Self {
+            session_id: String::new(),
+            ..self.clone()
+        }
+    }
+}
+
 /// A snapshot as it was taken.
 pub(super) struct Scan {
     pub(super) id: u64,
@@ -504,6 +514,9 @@ impl Control {
         if let Some(id) = self.agent_ids.get(&identity) {
             return id.clone();
         }
+        if let Some(id) = self.take_name(&identity) {
+            return id;
+        }
         self.next += 1;
         let id = format!("agent-{}-{}", self.namespace, self.next);
         self.agents.insert(id.clone(), identity.clone());
@@ -721,13 +734,8 @@ impl Control {
     /// exact process to read, so one this connection took in the last
     /// [`RECENT_SCAN`] serves.
     pub(super) fn resolve_recent(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
-        let expected = self
-            .agents
-            .get(id)
-            .context("Unknown agent handle; call list_agents first")?
-            .clone();
         if let Some(scan) = self.recent_scan(recent_read())
-            && let Some((pane, agent)) = Self::find(&expected, &scan.panes, &scan.unplaced)?
+            && let Some((pane, agent)) = self.find_held(id, &scan.panes, &scan.unplaced)?
         {
             return Ok((pane, agent));
         }
@@ -817,18 +825,68 @@ impl Control {
         Ok(None)
     }
 
+    /// [`Self::find`] for the handle `id`, in the conversation its agent named
+    /// since it was given.
+    pub(super) fn find_held(
+        &mut self,
+        id: &str,
+        panes: &[Pane],
+        unplaced: &[Discovered],
+    ) -> Result<Option<(Option<Pane>, Agent)>> {
+        let mut expected = self
+            .agents
+            .get(id)
+            .context("Unknown agent handle; call list_agents first")?
+            .clone();
+        if expected.session_id.is_empty() {
+            let named = panes
+                .iter()
+                .filter(|pane| !pane.dead)
+                .flat_map(|pane| pane.agents.iter().map(move |agent| (Some(pane), agent)))
+                .chain(unplaced.iter().map(|found| (None, &found.agent)))
+                .filter(|(_, agent)| agent.pid == expected.pid)
+                .map(|(pane, agent)| Self::identity(pane, agent))
+                .find(|named| named.unnamed() == expected);
+            if let Some(named) = named
+                && self.take_name(&named).is_some()
+            {
+                expected = named;
+            }
+        }
+        Self::find(&expected, panes, unplaced)
+    }
+
+    /// Gives the handle its agent got before it had a conversation the first
+    /// one it names. Not where this connection knew the process in a
+    /// conversation: without one again (Codex after `/new`), any may be next.
+    fn take_name(&mut self, named: &Identity) -> Option<String> {
+        if named.session_id.is_empty()
+            || self.agents.values().any(|held| {
+                held.pid == named.pid && held.start == named.start && !held.session_id.is_empty()
+            })
+        {
+            return None;
+        }
+        let id = self.agent_ids.remove(&named.unnamed())?;
+        self.agent_ids.insert(named.clone(), id.clone());
+        self.agents.insert(id.clone(), named.clone());
+        // Looked for while it had no transcript.
+        self.peeks.remove(&id);
+        Some(id)
+    }
+
     /// [`Self::resolve`], with the panes of the scan that found the agent.
     pub(super) fn resolve_scan(
         &mut self,
         id: &str,
     ) -> Result<(Option<Pane>, Agent, Arc<Vec<Pane>>)> {
-        let expected = self
-            .agents
-            .get(id)
-            .context("Unknown agent handle; call list_agents first")?
-            .clone();
+        ensure!(
+            self.agents.contains_key(id),
+            "Unknown agent handle; call list_agents first"
+        );
         let (_, panes) = self.snapshot()?;
-        match Self::find(&expected, &panes, &self.unplaced)? {
+        let unplaced = self.unplaced.clone();
+        match self.find_held(id, &panes, &unplaced)? {
             Some((pane, agent)) => Ok((pane, agent, panes)),
             None => Err(Stale.into()),
         }

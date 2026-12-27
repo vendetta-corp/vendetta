@@ -68,7 +68,6 @@ impl Router {
         let key = if let Some(expected) = initial {
             ensure!(
                 update.authorized
-                    && !self.notice_pending(&update.destination)
                     && self.state.topics.iter().any(|topic| self
                         .chat_of(topic, &update.destination)
                         && topic.conversation_key == expected.conversation_key

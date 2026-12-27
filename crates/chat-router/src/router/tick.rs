@@ -329,6 +329,7 @@ impl Router {
     }
 
     pub(crate) fn handle(&mut self, update: &Incoming) -> Result<()> {
+        self.let_through(&update.destination)?;
         // Stopped from elsewhere since the tick began: what waited goes first,
         // so this does not wait behind it and go with it.
         if let Some(key) = self.waiting_at(&update.destination) {
@@ -350,6 +351,7 @@ impl Router {
         update: &Incoming,
         initial: Option<&Agent>,
     ) -> Result<()> {
+        self.let_through(&update.destination)?;
         // Every way into a chat waits behind its marked send being transcribed.
         if self.hold_behind_spoken(update)? {
             return Ok(());
