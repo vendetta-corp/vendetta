@@ -62,18 +62,13 @@ export function failUnconfirmed(state: ChatState, uploading: string[] = []): [Ch
 }
 
 /** Notes the server a send is written to, the only one that knows its ID: the worker serving directly, or the paired one. */
-export function wentTo(state: ChatState, clientId: string, server?: string): ChatState {
-  return call(state, (e) => e.wentTo(clientId, server))[0];
+export function wentTo(state: ChatState, clientId: string): ChatState {
+  return call(state, (e) => e.wentTo(clientId))[0];
 }
 
 /** Fails a send that did not leave this browser; one that went before, unanswered, stays not confirmed. */
 export function failLocal(state: ChatState, clientId: string, why: string): ChatState {
   return call(state, (e) => e.failLocal(clientId, why))[0];
-}
-
-/** Whether Send again may run it twice: `server` serves now, not the one it went to, which never confirmed it. */
-export function mayRunTwice(state: ChatState, clientId: string, server?: string): boolean {
-  return engineOf(state).mayRunTwice(clientId, server);
 }
 
 /** The owner's message a send placed in the chat, until Vendetta confirms it. */

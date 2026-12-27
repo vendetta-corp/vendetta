@@ -44,6 +44,8 @@ fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Re
         )),
         "the coordinator's app is not connected"
     );
+    // One that runs again may not be listed yet.
+    crate::control::server::ensure_listed()?;
     let me = vendetta_base::enrollment::worker_id();
     let own = crate::worker::fleet::running(&control.call_local("list_agents", json!({}))?);
     let others = crate::worker::fleet::others_running();
@@ -250,6 +252,7 @@ fn deletions_recover_prepared(
 /// one's turn is left out.
 fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
+    crate::control::server::ensure_listed()?;
     let args: DeleteSelection<vendetta_agents::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
     let _turn = Deleting::all_of(&args.plan)?;

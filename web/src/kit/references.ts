@@ -1,7 +1,7 @@
 // Reference links: `vendetta://conversation/HASH` names an agent's chat, and
 // `…/reply/ANCHOR` one final reply in it, as the kit reads them
-// (crates/kit/src/references.rs). The web client's own form is
-// `?conversation=HASH&reply=ANCHOR`.
+// (crates/kit/src/references.rs). A server's own address names one with
+// `?conversation=HASH&reply=ANCHOR`, the web app's with `#/at/HOST/conversation/…`.
 import { referenceOfParts, referenceParse } from "./rust";
 import type * as Wire from "./wire";
 
@@ -23,7 +23,7 @@ export function isReference(link: string): boolean {
   return referenceParse(link) !== undefined;
 }
 
-/** The reference a web client address names with `?conversation=HASH&reply=ANCHOR`, if any. */
+/** The reference a server's own address names with `?conversation=HASH&reply=ANCHOR`, if any. */
 export function linkedReference(search: string): Reference | undefined {
   const params = new URLSearchParams(search);
   const hash = params.get("conversation");
@@ -31,24 +31,13 @@ export function linkedReference(search: string): Reference | undefined {
   return json ? (JSON.parse(json) as Reference) : undefined;
 }
 
-/** The address without its reference, once it is open. */
-export function withoutReferenceLink(href: string): string {
-  const url = new URL(href);
-  url.searchParams.delete("conversation");
-  url.searchParams.delete("reply");
-  return url.pathname + url.search + url.hash;
-}
-
 /**
- * This web client's address for a reference, from the page at `href`: what opening it in a new tab loads.
- * With `server`, a page of several servers names the one it is about (./serverLink.ts).
+ * The web app's address for a reference, from the page at `href`: what opening it in a new tab loads.
+ * It names the `server` it is about (./serverLink.ts).
  */
-export function webLink(reference: Reference, href: string, server?: string): string {
+export function webLink(reference: Reference, href: string, server: string): string {
   const url = new URL(href);
   url.search = "";
-  url.hash = server ? `#/at/${server}/conversation/${reference.hash}${reference.anchor ? `/reply/${reference.anchor}` : ""}` : "";
-  if (server) return url.toString();
-  url.searchParams.set("conversation", reference.hash);
-  if (reference.anchor) url.searchParams.set("reply", reference.anchor);
+  url.hash = `#/at/${server}/conversation/${reference.hash}${reference.anchor ? `/reply/${reference.anchor}` : ""}`;
   return url.toString();
 }

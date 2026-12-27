@@ -79,7 +79,7 @@ export function LoginMenu({ form, field, disabled, onPick }: { form: NewAgentFor
 export function HostPick({ project, form, runs, field, onOpen }: { project: LaunchProject; form: NewAgentForm; runs?: readonly Wire.RunKind[]; field?: boolean; onOpen: () => void }) {
   const { place, host } = form;
   const icon = useApp((s) => {
-    const worker = place?.host ? s.workerList.find((w) => w.name === place.host) : s.workerList.find((w) => w.id === (s.direct?.id ?? s.pairedWorker));
+    const worker = place?.host ? s.workerList.find((w) => w.name === place.host) : s.workerList.find((w) => w.id === s.pairedWorker);
     return worker ? workerIcon(worker) : place?.glyph === "laptop" ? workerIcon({ os: "macos" }) : "desktop";
   });
   // Its own kind, new or ended, or that of the run it starts on.
