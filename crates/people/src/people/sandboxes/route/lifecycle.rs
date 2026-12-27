@@ -206,6 +206,12 @@ pub(super) fn create(
     if let Some(fields) = forwarded.as_object_mut() {
         fields.remove("save_first");
     }
+    if args["chat"].is_string() && !control.goes_on_with_a_chat()? {
+        // It may be in use there: the sandbox makes one.
+        forwarded
+            .as_object_mut()
+            .map(|fields| fields.remove("chat"));
+    }
     write_words(control, &mut forwarded, "prompt")?;
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.

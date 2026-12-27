@@ -359,6 +359,21 @@ pub fn is_full() -> bool {
     )
 }
 
+/// Whether the log has messages of the conversation `chat` other than its own first.
+pub fn has_others(provider: &str, chat: &str) -> Result<bool, Error> {
+    if never_opens() {
+        return Ok(false);
+    }
+    let log = log()?;
+    let log = lock(&log);
+    let Some(kept) = log.chat_of(provider, chat)? else {
+        return Ok(false);
+    };
+    let page = log.page(&kept.id, None, 2)?;
+    let mut rows = page.rows.iter().chain(&page.waiting);
+    Ok(rows.any(|row| row.request.as_deref() != Some(chat)))
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;
