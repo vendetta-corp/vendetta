@@ -662,7 +662,7 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             State::Waiting => message.settle(State::Cancelled, None)?,
             State::Given => {
                 let (Some(target), Some(command)) = (message.target(), &message.attempt) else {
-                    return answer(Some("unknown"));
+                    return answer(Some("uncertain"));
                 };
                 if !unread(control, &message) {
                     return answer(Some("read"));
@@ -686,7 +686,7 @@ pub(super) fn cancel(control: &Control, prompt: &str) -> Result<Option<Cancelled
             }
             State::Read => return answer(Some("read")),
             State::Refused => return answer(Some("dropped")),
-            State::MayHaveArrived => return answer(Some("unknown")),
+            State::MayHaveArrived => return answer(Some("uncertain")),
         };
         if taken_back {
             if let Some(now) = inbox::find(prompt)? {

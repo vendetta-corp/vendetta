@@ -449,10 +449,10 @@ pub struct Router {
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
-    /// When the workers were last asked for what the process before left on its way.
-    owed_asked: Option<Instant>,
-    /// What the workers asked for those messages have, by conversation: none of one that is away.
-    owed_answers: Option<std::sync::mpsc::Receiver<(String, Option<Vec<Value>>)>>,
+    /// When each computer was last asked for what the process before left on its way.
+    owed_asked: HashMap<String, Instant>,
+    /// What each of them asked now is to answer.
+    owed_answers: HashMap<String, std::sync::mpsc::Receiver<owed::Answer>>,
     held_prompts: HashMap<String, idle_timeout::HeldPrompt>,
     observed: events::Observed,
     /// When each uncertain fence or notice intent was first seen.
@@ -559,8 +559,8 @@ impl Router {
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             sending: Vec::new(),
-            owed_asked: None,
-            owed_answers: None,
+            owed_asked: HashMap::new(),
+            owed_answers: HashMap::new(),
             #[cfg(any(test, feature = "testing"))]
             send_inline_wait: Duration::from_millis(500),
             #[cfg(not(any(test, feature = "testing")))]

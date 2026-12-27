@@ -30,6 +30,51 @@ const SEND_AGAIN: Duration = Duration::from_millis(500);
 const LISTED_AGAIN: Duration = Duration::from_millis(500);
 /// How long a worker has to say which messages of a conversation it has.
 const STANDING: Duration = Duration::from_secs(10);
+
+/// What a worker said of messages asked for by their requests, if it answered.
+#[derive(Default)]
+pub(crate) struct Standing(Option<Value>);
+
+impl Standing {
+    /// Whether it can tell of all of them.
+    pub(crate) fn is_answered(&self) -> bool {
+        let answer = self.0.as_ref();
+        let silent = |answer: &Value| {
+            answer["unanswered"]
+                .as_array()
+                .is_some_and(|it| !it.is_empty())
+        };
+        answer.is_some_and(|answer| !silent(answer))
+    }
+
+    /// Why a message waits while that can't be told.
+    pub(crate) fn why(&self) -> &'static str {
+        match &self.0 {
+            Some(answer) if answer["disk_full"] == true => crate::router::receipts::FULL,
+            _ => crate::router::receipts::AWAY,
+        }
+    }
+
+    /// The message `request` as its worker lists it: none while that can't be
+    /// told, an inner none when it has no such message.
+    pub(crate) fn of(&self, request: &str) -> Option<Option<Value>> {
+        let answer = self.0.as_ref()?;
+        let unanswered = answer["unanswered"].as_array();
+        // Another computer's go by its name too.
+        let is_it = |id: &Value| {
+            id.as_str().is_some_and(|id| {
+                id == request
+                    || (id.strip_suffix(request)).is_some_and(|name| name.ends_with(['/', ':']))
+            })
+        };
+        if unanswered.is_some_and(|silent| silent.iter().any(is_it)) {
+            return None;
+        }
+        let mut listed = answer["prompts"].as_array()?.iter();
+        Some(listed.find(|listed| is_it(&listed["prompt"])).cloned())
+    }
+}
+
 /// What starts or ends an agent, which takes as long as a sandbox does to start
 /// and its files to be copied.
 const LAUNCHES: &[&str] = &[
@@ -283,28 +328,54 @@ impl Backend {
         Some(asked.map_or_else(|error| !unanswered(&error), |_| true))
     }
 
-    /// The messages the worker of the conversation `key` has of it, asked on a
-    /// connection of its own: a slow one holds up no other call. None while it
-    /// does not answer.
-    pub(crate) fn prompts_of(&self, key: &str) -> Option<Vec<Value>> {
-        let args = json!({"conversation_key": key});
-        let mut listed = deadline::by(Instant::now() + STANDING, || match &self.worker {
+    /// The read or change `name`, on a connection of its own: a slow one holds
+    /// up no other call.
+    fn beside(&self, name: &str, args: Value) -> Result<Value> {
+        deadline::by(Instant::now() + STANDING, || match &self.worker {
             Worker::Client(line) => match line.beside()? {
-                Some(own) => line.on(&own, "prompts", args),
-                None => line.on(line.first(), "prompts", args),
+                Some(own) => line.on(&own, name, args),
+                None => line.on(line.first(), name, args),
             },
             #[cfg(any(test, feature = "testing"))]
-            Worker::Script(script) => play(script, "prompts", args),
+            Worker::Script(script) => play(script, name, args),
         })
-        .ok()?;
-        // It can't tell now which it has.
-        if listed["unanswered"]
-            .as_array()
-            .is_some_and(|silent| !silent.is_empty())
-        {
-            return None;
+    }
+
+    /// How the messages sent as `requests` stand, all of them with the worker
+    /// of the conversation `key`.
+    pub(crate) fn standing(&self, key: &str, requests: &[String]) -> Standing {
+        let mut args = json!({"prompts": requests});
+        // Its worker says that it is away; an unknown name's worker is left out.
+        if vendetta_protocol::worker_identity(key).is_some() {
+            args["conversation_key"] = json!(key);
         }
-        serde_json::from_value(listed["prompts"].take()).ok()
+        Standing(self.beside("prompts", args).ok())
+    }
+
+    /// Takes the message sent as `request` back from the worker of the
+    /// conversation `key`: whether it never goes, else why not. None while that
+    /// worker does not answer.
+    pub(crate) fn take_back(&self, key: &str, request: &str) -> Option<Result<(), String>> {
+        let prompt = match vendetta_protocol::worker_identity(key) {
+            Some((worker, _)) => vendetta_protocol::worker_prompt(worker, request),
+            None => request.to_owned(),
+        };
+        let ask = || {
+            let reply = self.beside("cancel_prompt", json!({"prompt": prompt}));
+            let reply = reply.ok()?;
+            Some(match reply["cancelled"] == true {
+                true => Ok(()),
+                false => Err(reply["reason"].as_str().unwrap_or_default().to_owned()),
+            })
+        };
+        match ask()? {
+            // It never came, unless it is just coming.
+            Err(why) if why == "unknown" => {
+                std::thread::sleep(SEND_AGAIN);
+                Some(ask()?.or_else(|why| if why == "unknown" { Ok(()) } else { Err(why) }))
+            }
+            taken => Some(taken),
+        }
     }
 
     pub(crate) fn send_image(

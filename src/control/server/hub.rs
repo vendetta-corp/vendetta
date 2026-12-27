@@ -624,7 +624,7 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
     use vendetta_people::people::sandboxes::route::{prompts_by_id, sandbox_prompts};
     let own = hub.lock().unwrap().prompts.clone();
     let conversation = args.conversation_key.as_deref();
-    let mut prompts = match conversation {
+    let mut prompts = match conversation.filter(|_| args.prompts.is_none()) {
         Some(key) => own.lock().unwrap().list_for(key),
         None => own.lock().unwrap().list(),
     };
@@ -648,7 +648,7 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
                     );
                 }
                 // It may be there: said once the log opens.
-                Err(inbox::Error::InUse | inbox::Error::DiskFull) => {
+                Err(inbox::Error::InUse | inbox::Error::DiskFull) if inbox::hidden() => {
                     unanswered.push(id.clone());
                 }
                 Err(_) => {}
@@ -659,9 +659,13 @@ pub(super) fn prompts(hub: &Mutex<Hub>, args: &rpc_plugins::ListPrompts) -> rpc_
         // Those of its log are missing.
         unanswered.extend(args.conversation_key.clone().filter(|_| inbox::hidden()));
     }
-    prompts.retain(|prompt| conversation.is_none_or(|key| prompt.conversation_key == key));
+    // Named by id, one is told of whatever became of its conversation.
+    if args.prompts.is_none() {
+        prompts.retain(|prompt| conversation.is_none_or(|key| prompt.conversation_key == key));
+    }
     rpc_plugins::Prompts {
         prompts,
+        disk_full: !unanswered.is_empty() && inbox::is_full(),
         unanswered,
     }
 }

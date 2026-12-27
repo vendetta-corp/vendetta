@@ -237,6 +237,11 @@ struct Computer {
     has: Vec<Value>,
     /// How often it was asked in vain what it has.
     asked: usize,
+    /// Its disk is full: it takes no message, and can't tell what it has.
+    full: bool,
+    /// What was taken back; and why nothing can be, where it is so.
+    cancelled: Vec<Value>,
+    keeps: Option<&'static str>,
 }
 
 type There = Arc<std::sync::Mutex<Computer>>;
@@ -260,6 +265,9 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
         "send_message" => {
             let request = params["request"].clone();
             computer.sent.push(request.clone());
+            if computer.full {
+                return Err("the disk is full".into());
+            }
             if computer.away || computer.saves {
                 if computer.away {
                     return gone();
@@ -277,8 +285,25 @@ fn answers(there: &There, number: usize, method: &str, params: &Value) -> Result
             )
         }
         "prompts" if computer.away => {
-            computer.asked += usize::from(params["conversation_key"].is_string());
+            computer.asked += usize::from(params["prompts"].is_array());
             gone()
+        }
+        "prompts" if computer.full => {
+            computer.asked += 1;
+            Ok(json!({"prompts": [], "unanswered": params["prompts"], "disk_full": true}))
+        }
+        "cancel_prompt" if computer.away => gone(),
+        "cancel_prompt" => {
+            let prompt = params["prompt"].clone();
+            let why = match computer.has.contains(&prompt) {
+                false => Some("unknown"),
+                true => computer.keeps,
+            };
+            if why.is_none() {
+                computer.has.retain(|has| *has != prompt);
+                computer.cancelled.push(prompt.clone());
+            }
+            Ok(json!({"prompt": prompt, "cancelled": why.is_none(), "reason": why}))
         }
         "prompts" => {
             let has = computer.has.iter();
@@ -470,4 +495,204 @@ fn a_message_left_by_a_restart_on_a_removed_computer_is_unconfirmed() {
         !said.iter().any(|said| said.contains("submitted")),
         "{said:?}"
     );
+}
+
+/// Cancel pressed on the owner's message `message`.
+fn press_cancel(harness: &Arc<Mutex<Harness>>, router: &Router, sequence: i64, message: &str) {
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut press = rich_update(sequence, destination);
+    (press.message_id, press.text) = (None, None);
+    press.callback = Some(crate::Callback {
+        id: format!("cancel-{sequence}"),
+        message_id: message.into(),
+        data: crate::CANCEL_WAITING.into(),
+    });
+    harness.lock().rich_updates.push(press);
+}
+
+fn is_back(there: &There) {
+    let mut computer = there.lock().unwrap();
+    (computer.away, computer.saves) = (false, false);
+}
+
+const CANCELS: &str = "Being cancelled, once the agent's computer answers";
+
+fn ends_cancelled(harness: &Harness) -> bool {
+    harness.input_deliveries.last()
+        == Some(&("1".into(), Some(crate::app_wire::Receipt::Cancelled)))
+}
+
+/// Cancelled while its computer is away, a message is taken back there once that answers, saved or
+/// not, also by a router that started since; it is never sent again, nor by its device.
+#[test]
+fn a_message_cancelled_while_its_computer_is_away_never_goes() {
+    for (saved, restart) in [(true, false), (false, false), (true, true), (false, true)] {
+        let (directory, there, harness) = desk();
+        let mut router = at_desk(&directory, &harness);
+        there.lock().unwrap().saves = true;
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |h| !h.waits.is_empty());
+        if !saved {
+            there.lock().unwrap().has.clear();
+        }
+        press_cancel(&harness, &router, 2, "1");
+        let cancels = |h: &Harness| h.waits.last() == Some(&("1".into(), CANCELS.into()));
+        until(&mut router, &harness, cancels);
+        if restart {
+            drop(router);
+            harness.lock().rich_updates.clear();
+            router = at_desk(&directory, &harness);
+            let asked = there.lock().unwrap().asked;
+            until(&mut router, &harness, |_| {
+                there.lock().unwrap().asked > asked
+            });
+        }
+        assert!(!ends_cancelled(&harness.lock()), "nobody knows yet");
+        let sent = there.lock().unwrap().sent.len();
+        is_back(&there);
+        until(&mut router, &harness, ends_cancelled);
+        let computer = there.lock().unwrap();
+        assert_eq!(computer.cancelled.len(), usize::from(saved));
+        assert!(computer.has.is_empty());
+        assert_eq!(computer.sent.len(), sent, "{saved} {restart}");
+        assert!(harness.lock().lost.is_empty(), "{saved} {restart}");
+        assert!(router.sending.is_empty() && router.state.owed.is_empty());
+    }
+}
+
+/// One the agent had already is never told as cancelled.
+#[test]
+fn a_message_that_ran_before_its_cancel_came_is_told_so() {
+    for (why, said) in [
+        ("read", "It already went to the agent."),
+        ("uncertain", "It may already have reached the agent."),
+    ] {
+        for restart in [false, true] {
+            let (directory, there, harness) = desk();
+            let mut router = at_desk(&directory, &harness);
+            there.lock().unwrap().saves = true;
+            there.lock().unwrap().keeps = Some(why);
+            say(&harness, &router, 1, "sentinel");
+            until(&mut router, &harness, |h| !h.waits.is_empty());
+            press_cancel(&harness, &router, 2, "1");
+            let cancels = |h: &Harness| h.waits.last() == Some(&("1".into(), CANCELS.into()));
+            until(&mut router, &harness, cancels);
+            if restart {
+                drop(router);
+                harness.lock().rich_updates.clear();
+                router = at_desk(&directory, &harness);
+            }
+            is_back(&there);
+            let end = Instant::now() + Duration::from_secs(20);
+            while !sent_text(&harness).iter().any(|text| text.contains(said)) {
+                assert!(
+                    Instant::now() < end,
+                    "{why} {restart}: {:?}",
+                    sent_text(&harness)
+                );
+                router.tick().unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let h = harness.lock();
+            assert!(!ends_cancelled(&h), "{why} {restart}");
+            assert!(h.lost.is_empty(), "{why} {restart}");
+            assert_eq!(there.lock().unwrap().has, ["request-1"]);
+        }
+    }
+}
+
+/// A full disk is told as such, and once there is room the message goes.
+#[test]
+fn a_full_disk_there_is_the_reason_a_message_waits() {
+    const FULL: &str = "Waiting: the disk of the agent's computer is full";
+    for marks in [true, false] {
+        let (directory, there, harness) = desk();
+        harness.lock().holds_behind_questions = marks;
+        let mut router = at_desk(&directory, &harness);
+        there.lock().unwrap().full = true;
+        say(&harness, &router, 1, "sentinel");
+        until(&mut router, &harness, |_| there.lock().unwrap().asked >= 3);
+        router.tick().unwrap();
+        let told = |text: &str| {
+            let sent = sent_text(&harness);
+            sent.iter().filter(|said| said.contains(text)).count()
+        };
+        if marks {
+            assert_eq!(harness.lock().waits, [("1".into(), FULL.into())]);
+        } else {
+            assert_eq!(told(FULL), 1, "{:?}", sent_text(&harness));
+        }
+        assert_eq!(told("couldn't confirm") + told("doesn't answer"), 0);
+        there.lock().unwrap().full = false;
+        until(&mut router, &harness, |h| !h.acknowledgments.is_empty());
+        assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Accepted);
+        assert_eq!(there.lock().unwrap().has, ["request-1"]);
+    }
+}
+
+/// A chat that marks no message says once that they wait for a computer, and once more when it goes
+/// away again.
+#[test]
+fn a_chat_without_marks_is_told_once_that_its_computer_is_away() {
+    let (directory, there, harness) = desk();
+    harness.lock().holds_behind_questions = false;
+    let mut router = at_desk(&directory, &harness);
+    let told = || {
+        let sent = sent_text(&harness);
+        sent.iter().filter(|said| said.contains(AWAY)).count()
+    };
+    for round in 1..=2 {
+        there.lock().unwrap().saves = true;
+        let asked = there.lock().unwrap().asked;
+        let first = round as i64 * 10;
+        say(&harness, &router, first, "sentinel");
+        say(&harness, &router, first + 1, "behind it");
+        until(&mut router, &harness, |_| {
+            there.lock().unwrap().asked >= asked + 3
+        });
+        router.tick().unwrap();
+        assert_eq!(told(), round, "{:?}", sent_text(&harness));
+        is_back(&there);
+        until(&mut router, &harness, |h| {
+            h.acknowledgments.len() == round * 2
+        });
+    }
+    assert_eq!(there.lock().unwrap().has.len(), 4);
+}
+
+/// After a restart a computer that answers slowly holds up nothing of another's.
+#[test]
+fn a_slow_computer_holds_up_no_other_after_a_restart() {
+    const FAR: &str = "0123456789abcdef";
+    let (directory, harness, mut router) = saving("running", waits(None));
+    router.send_timeout = Duration::from_millis(50);
+    harness.lock().fail_input = true;
+    say(&harness, &router, 1, "sentinel");
+    until(&mut router, &harness, |h| !h.sent_as.is_empty());
+    let mut owed = serde_json::to_value(&router.state.owed[0]).unwrap();
+    drop(router);
+    harness.lock().fail_input = false;
+    harness.lock().rich_updates.clear();
+    let mut router = reopen(&directory, &harness);
+    // One more, for a conversation of another computer.
+    let mut far: Topic = serde_json::from_value(json!(router.state.topics[0])).unwrap();
+    let theirs = vendetta_protocol::conversation_key("", "claude", 1, "", "theirs");
+    far.conversation_key = vendetta_protocol::worker_key(FAR, &theirs).unwrap();
+    let chat = far.destination.as_mut().unwrap();
+    chat.thread = Some("987".into());
+    let chat = json!(chat);
+    router.state.topics.push(far);
+    (owed["request"], owed["sequence"]) = (json!("request-9"), json!(9));
+    (owed["message"], owed["destination"]) = (json!("9"), chat);
+    router
+        .state
+        .owed
+        .push(serde_json::from_value(owed).unwrap());
+    let before = router.state.owed.len();
+    router.state.reclaim();
+    let (slow, answers) = std::sync::mpsc::channel();
+    router.owed_answers.insert(FAR.into(), answers);
+    until(&mut router, &harness, |h| h.lost == ["request-1"]);
+    assert_eq!(router.state.owed.len(), before - 1);
+    drop(slow);
 }

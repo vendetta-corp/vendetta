@@ -295,6 +295,14 @@ pub(super) fn was_read(log: &mut Log, request: &str) -> Result<bool, Error> {
     Ok(joined.is_some())
 }
 
+/// Whether a full disk is why.
+pub fn is_full() -> bool {
+    matches!(
+        &*OPEN.0.lock().unwrap_or_else(PoisonError::into_inner),
+        Open::Full
+    )
+}
+
 /// The messages whose fate is still open, in the order they were taken.
 pub fn unsettled() -> Result<Vec<Message>, Error> {
     let log = log()?;
