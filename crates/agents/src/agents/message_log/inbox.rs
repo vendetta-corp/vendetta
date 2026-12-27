@@ -188,7 +188,8 @@ pub fn accept(agent: &Agent, request: &str, text: &str, kept: &Kept) -> Result<M
     }
     let at_ms = chrono::Utc::now().timestamp_millis();
     let chat = chat_in(&mut log, &session_key(agent), at_ms)?;
-    let mut content = super::part::prompt(at_ms, text.to_owned());
+    let origin = Some(&kept.origin).filter(|origin| super::part::another(origin));
+    let mut content = super::part::prompt(at_ms, text.to_owned(), origin.cloned());
     let mut data = data_with(content.data.as_deref(), KEPT, json!(kept));
     if kept.command {
         data = data_with(Some(&data), "command", true.into());
@@ -402,8 +403,7 @@ pub(super) fn last_given(key: &super::Key, name: &str) -> Result<Option<String>,
 pub(super) fn note_given(
     key: &super::Key,
     id: &str,
-    at_ms: i64,
-    text: &str,
+    (at_ms, text, origin): (i64, &str, Option<Origin>),
 ) -> Result<Option<Row>, Error> {
     let Some(log) = log_to_note()? else {
         return Ok(None);
@@ -413,7 +413,7 @@ pub(super) fn note_given(
     let message = Sent {
         request: message_of(id),
         why: None,
-        content: super::part::prompt(at_ms, text.to_owned()),
+        content: super::part::prompt(at_ms, text.to_owned(), origin),
     };
     let row = match log.accept(&chat, &message) {
         Err(Error::DiskFull) => return Ok(None),

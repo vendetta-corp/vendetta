@@ -354,7 +354,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {} } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true, variables = {}, decisionHeld = null } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -366,6 +366,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
   const settles = [];
   const deliveries = [];
   const rows = [];
+  const decisions = [];
   const store = new Map();
   const clockNow = { value: 1_000_000 };
   let queued = null;
@@ -402,6 +403,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
       } else if (url.endsWith('/settle')) { settles.push(body); settled.resolve(body); }
       else if (url.endsWith('/delivery')) deliveries.push(body);
       else if (url.endsWith('/row')) rows.push(body);
+      else if (url.endsWith('/decision')) { decisions.push(body); await decisionHeld; }
       return { ok: true, text: JSON.stringify(response) };
     } },
     prompt: { submit: async ({ text }) => ({ text }) },
@@ -425,7 +427,7 @@ async function nativeHookHarness({ starting = async () => {}, sessionId = async 
     async () => { await starting(invoke); return { cwd: '/project' }; });
   if (wait) await ready.promise;
   return {
-    $, hooks, invoke, states, settled, settles, deliveries, rows, store, pauses, clockNow, timers, ready,
+    $, hooks, invoke, states, settled, settles, deliveries, rows, decisions, store, pauses, clockNow, timers, ready,
     // The helper ends the poll it held; the Mod's next request takes the command.
     poll(command) { queued = command; if (held) answerPoll({ command: null, again: true }); else timers.get(500)(); },
     // The helper answers the held poll without a command.
@@ -3969,6 +3971,40 @@ test('a call allowed in the terminal has no dialog left once it runs: a late ans
       await harness.close();
     }
   }
+});
+
+test('the helper is told of a dialog allowed in the terminal and of how a subagent\'s ended, never of its input', { timeout: 2000 }, async () => {
+  const ends = async (id, agent, runs, result, options) => {
+    const own = agent ? { agentId: agent } : {};
+    const harness = await nativeHookHarness(options);
+    try {
+      await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+      await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command: 'secret words', ...own }, async () => {
+        if (options?.variables) {
+          await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: {}, approver: 'person', ...own }, async () => ({ decision: 'ask' }));
+          await harness.invoke('session.state', { status: 'waiting', waitingFor: 'permission prompt' }, async () => ({ status: 'waiting' }));
+        } else await permission(harness, { id, agent, input: { command: 'secret words' } });
+        if (runs) await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: id, command: 'secret words', ...own }, async () => ({ text: '' }));
+        return result;
+      });
+      await settle();
+      assert.ok(!JSON.stringify(harness.decisions).includes('secret'));
+      return harness.decisions.map(({ call, tool, allowed, subagent, owner }) => ({ call, tool, allowed, subagent, owner }));
+    } finally { await harness.close(); }
+  };
+  const refused = { isError: true, result: 'The user refused' };
+  assert.deepEqual(await ends('a', undefined, true, { result: 'ok' }), [{ call: 'a', tool: 'Bash', allowed: true, subagent: false, owner: true }]);
+  assert.deepEqual(await ends('b', 'child', true, { result: 'ok' }), [{ call: 'b', tool: 'Bash', allowed: true, subagent: true, owner: true }]);
+  assert.deepEqual(await ends('c', 'child', false, refused), [{ call: 'c', tool: 'Bash', allowed: false, subagent: true, owner: true }]);
+  // Its transcript says this one.
+  assert.deepEqual(await ends('d', undefined, false, refused), []);
+  // By Claude's state alone, auto mode may have decided it beside another's dialog.
+  const byState = { variables: { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: '1' } };
+  assert.equal((await ends('e', undefined, true, { result: 'ok' }, byState))[0].owner, false);
+  assert.equal((await ends('f', 'child', false, refused, byState))[0].owner, false);
+  // A helper that never answers holds up no call.
+  const silent = { decisionHeld: new Promise(() => {}) };
+  for (const runs of [true, false]) assert.equal((await ends('g', 'child', runs, refused, silent)).length, 1);
 });
 
 // A turn whose owner answers its dialogs: `asks` opens a call's dialog and

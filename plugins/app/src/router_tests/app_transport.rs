@@ -1842,6 +1842,8 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     commentary(&harness, "turn-1", "");
     router.tick().unwrap();
     commentary(&harness, "turn-1", "First update");
+    harness.lock().commentary.back_mut().unwrap()["pieces"] =
+        json!([{"at": 2, "source": "record", "ts_ms": 5}]);
     router.tick().unwrap();
     let progress = |hub: &crate::app::Hub| -> Vec<Value> {
         app_messages(hub)
@@ -1860,10 +1862,12 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     let after = progress(&hub);
     assert_eq!(after.len(), 2, "{after:?}");
     assert_eq!(after[0]["id"], first[0]["id"]);
-    assert!(after[0]["text"].as_str().unwrap().contains("First update"));
+    assert!(after[0]["responses"].to_string().contains("First update"));
     let newer = &after[1];
-    assert!(newer["text"].as_str().unwrap().contains("Second update"));
-    assert!(!newer["text"].as_str().unwrap().contains("First update"));
+    assert!(newer["responses"].to_string().contains("Second update"));
+    assert!(!newer["responses"].to_string().contains("First update"));
+    // It says no time itself, as a tool line: that of what came before.
+    assert_eq!(newer["said"], json!([5]));
     let id = |value: &Value| value["id"].as_str().unwrap().parse::<u64>().unwrap();
     assert!(id(newer) > prompt.parse::<u64>().unwrap());
 }
