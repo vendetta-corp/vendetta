@@ -26,8 +26,9 @@ final class LogTests: XCTestCase {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: directory) }
 
-    /// The app, connected: the same phone again each time.
-    private func start() async -> AppModel {
+    /// The app, connected: the same phone again each time, or another computer's model by its folder.
+    private func start(_ computer: String? = nil) async -> AppModel {
+        let directory = computer.map { directory.appendingPathComponent($0) } ?? directory!
         let model = AppModel(
             factory: MockServer(),
             keychain: MemoryCredentialStore(
@@ -326,6 +327,48 @@ final class LogTests: XCTestCase {
     private func top(of id: String, _ list: ChatCollectionView) -> CGFloat? {
         let index = (list.collectionViewLayout as? ChatLayout)?.ids.firstIndex(of: id)
         return index.flatMap { list.layoutAttributesForItem(at: IndexPath(item: $0, section: 0)) }.map { $0.frame.minY - list.contentOffset.y }
+    }
+
+    /// As the app's root does when a notification leads to another computer.
+    struct Switching: View {
+        @Observable @MainActor final class Shown {
+            var model: AppModel
+            init(_ model: AppModel) { self.model = model }
+        }
+        let shown: Shown
+        let old: AppModel
+        let chat: LogName
+
+        var body: some View {
+            Group {
+                if shown.model === old {
+                    NavigationStack { LogListView(query: "") }.overlay { LogChatView(name: chat) }
+                } else {
+                    Color.clear
+                }
+            }
+            .id(ObjectIdentifier(shown.model))
+            .environment(shown.model)
+            .environment(AudioPlayback())
+        }
+    }
+
+    func testMovingToAnotherComputerClosesTheScreensOfTheOneLeft() async throws {
+        let (old, new) = (await start(), await start("other"))
+        let shown = Switching.Shown(old)
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first))
+        window.rootViewController = UIHostingController(rootView: Switching(shown: shown, old: old, chat: parity))
+        window.makeKeyAndVisible()
+        defer { (window.isHidden, window.rootViewController) = (true, nil) }
+        await wait("listed and read") { old.log.list?.chats.count == 3 && self.log.asks("page").count == 1 }
+        shown.model = new
+        await wait("left") {
+            // Closed there, it is read anew.
+            defer { old.log.hide(self.parity) }
+            return old.log.show(self.parity, self.options).drawn == nil
+        }
+        new.log.showList()
+        await wait("listed on the other") { new.log.list?.chats.count == 3 }
     }
 
     /// The screens themselves: the chat at its end, and older messages by themselves at its top, the place held.

@@ -7,6 +7,8 @@ struct LogListView: View {
     var query: String
     /// Rows in the list, more as the reader comes to the last.
     @State private var shown = LogListView.page
+    /// The one that lists them: `model` is another computer's already as this screen goes with a switch.
+    @State private var reader: LogReader?
     static let page = 100
 
     var body: some View {
@@ -43,8 +45,11 @@ struct LogListView: View {
             shown = Self.page
             model.log.query = query
         }
-        .onAppear { model.log.showList() }
-        .onDisappear { model.log.hideList() }
+        .onAppear {
+            reader = model.log
+            reader?.showList()
+        }
+        .onDisappear { reader?.hideList() }
     }
 }
 
@@ -138,6 +143,8 @@ struct LogChatView: View {
     @Environment(\.colorScheme) private var colorScheme
     let name: LogName
     @State private var view: LogView?
+    /// The one that reads it, as in `LogListView`.
+    @State private var reader: LogReader?
     @State private var scroll = ChatScroll()
     @State private var reading: Message?
     /// The routine runs opened here.
@@ -193,10 +200,12 @@ struct LogChatView: View {
         .tint(Quiet.ink)
         .onAppear {
             scroll.follow()
-            if view == nil { view = model.log.show(name, options) }
+            guard view == nil else { return }
+            reader = model.log
+            view = reader?.show(name, options)
         }
         .onDisappear {
-            model.log.hide(name)
+            reader?.hide(name)
             view = nil
         }
         .onChange(of: options) { _, options in if let view { model.log.show(view, options) } }
