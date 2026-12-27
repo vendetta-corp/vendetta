@@ -105,7 +105,7 @@ VENDETTA = """#!/bin/bash
 [ ! -e "$T/stuck" ] || exec sleep 60  # sleep-ok: a worker that answers nothing
 [ "$*" != "coordinator workers --json" ] || [ ! -e "$T/odd" ] || { cat "$T/odd"; exit; }
 case "$*" in
-    "coordinator status --json") printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
+    "coordinator status --json") [ ! -e "$T/alone" ] || { echo '{"state": "off"}'; exit; }; printf '{"state": "linked", "worker_id": "%s"}' "${HOME##*/}";;
     "coordinator workers --json")
         ! { [ -e "$T/mute" ] && grep -q "built from $(cat "$T/mute")" "$0"; } || exit 1
         printf '['; for h in desk lap air me; do
@@ -492,6 +492,26 @@ def main() -> None:
         said(calls=[NEW])
         out = deploy(ok=False)
         assert "computers call each other only through a coordinator as new, and asleep did not answer" in out, out
+        # So are the coordinator, and every computer it knows: else nothing is installed, not even downloaded.
+        shutil.rmtree(top / f"me/.cache/vendetta-deploy-downloads/{NEW}", ignore_errors=True)
+        out = deploy("--host", "lap", ok=False)
+        assert "the coordinator's machine is not in this run" in out, out
+        listed = [{"id": name, "state": "linked", "revision": OLD} for name in names if name != "edge"]
+        away = {"id": "x", "name": "old one", "state": "unreachable", "revision": OLD}
+        write(top / "odd", json.dumps([*listed, away]))
+        out = deploy(*awake, ok=False)
+        assert f"old one runs {OLD[:9]} and is not in this run: update it with the others, or remove it" in out, out
+        write(top / "odd", json.dumps([*listed, {**away, "revision": NEW}]))
+        assert f"{NEW[:9]}: me + desk + lap + air, then edge\n" in deploy(*awake, "--dry-run")
+        write(top / "odd", "7")
+        assert "does not say which computers it sees" in deploy(*awake, ok=False)
+        (top / "odd").unlink()
+        assert not (top / f"me/.cache/vendetta-deploy-downloads/{NEW}").exists()
+        # A computer that has no coordinator calls no other.
+        (top / "alone").touch()
+        assert f"{NEW[:9]}: lap\n" in deploy("--host", "lap", "--dry-run")
+        (top / "alone").unlink()
+        all_run(OLD)
         own.write_text(f"own {sources(OLD)} running\n")
         assert "1 agents in sandboxes are at work" in deploy(*awake, ok=False)
         all_run(OLD)

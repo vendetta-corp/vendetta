@@ -372,7 +372,8 @@ class Host:
         if None in busy:
             raise Failed("whether the agents in sandboxes rest is unknown: a sandbox does not say")
         if any(busy):
-            raise Failed(f"{sum(busy)} agents in {"" if everyone else "people's "}sandboxes are at work: deploy once they rest")
+            whose = "" if everyone else "people's "
+            raise Failed(f"{sum(busy)} agents in {whose}sandboxes are at work: deploy once they rest")
 
     def sandboxes(self, commit, installed, wait):
         """Brings people along after an install, and with WAIT stays until no sandbox runs an old image. Workers move
@@ -466,6 +467,13 @@ def together(hosts, work):
         return dict(zip([host.name for host in hosts], pool.map(one, hosts))), failed
 
 
+def old_ones(seen, commit, but=()):
+    """The computers in SEEN, a coordinator's list, that run neither COMMIT nor a later one, BUT for these ids."""
+    return [f"{worker.get('name') or worker['id']} runs {(worker.get('revision') or 'an unknown commit')[:9]}"
+            for worker in seen if worker.get("revision") != commit and worker["id"] not in but
+            and (not worker.get("revision") or older(worker["revision"], commit))]
+
+
 def behind(coordinator, computers, commit):
     """Why COORDINATOR has to stay as it is: a computer it knows runs neither COMMIT nor a later one, and would
     refuse the messages a newer coordinator sends. Nothing when none does."""
@@ -478,11 +486,8 @@ def behind(coordinator, computers, commit):
             left = ["the coordinator does not say which computers it sees"]
         else:
             coordinator.before["workers"] = now["workers"]
-            own = (now["link"] or {}).get("worker_id")  # the worker beside it, which is updated with it
             seen = {worker["id"] for worker in now["workers"]}
-            left = [f"{worker.get('name') or worker['id']} runs {(worker.get('revision') or 'an unknown commit')[:9]}"
-                    for worker in now["workers"] if worker.get("revision") != commit and worker["id"] != own
-                    and (not worker.get("revision") or older(worker["revision"], commit))]
+            left = old_ones(now["workers"], commit, {(now["link"] or {}).get("worker_id")})  # but the one beside it, updated with it
             left += [f"the coordinator does not list {host.name}" for host in computers
                      if (link := host.after["link"] or {}).get("state") == "linked" and link["worker_id"] not in seen]
         if not left or time.monotonic() > until:
@@ -497,6 +502,23 @@ def cut_off(commit, runs):
         return False  # it has no such limit
     spoken = [says(host.before["commit"], LINK) if host.before["commit"] else None for host in runs]
     return not calls or any(not one or int(one[0]) < int(calls[0]) for one in spoken)
+
+
+def left_apart(hosts, off, commit):
+    """Why COMMIT, which only calls through a coordinator as new, would leave a computer that no other can call:
+    all of them and the coordinator have to be in this run. Nothing when none would be."""
+    if off:
+        return f"{', '.join(off)} did not answer"
+    coordinators = [host for host in hosts if host.coordinator]
+    if not coordinators:
+        return "the coordinator's machine is not in this run: name it with --host too"
+    here = {(host.after["link"] or {}).get("worker_id") for host in hosts}
+    for host in coordinators:
+        if host.after["workers"] is None:
+            return "the coordinator does not say which computers it sees"
+        if left := old_ones(host.after["workers"], commit, here):
+            return f"{', '.join(left)} and is not in this run: update it with the others, or remove it from the coordinator"
+    return ""
 
 
 def back(hosts, commit, off):
@@ -555,9 +577,11 @@ def deploy(args):
             raise Failed(f"a deploy of {host.asked[:9]} did not end on {host.name}: deploy.py {host.asked[:9]}, or --back {host.asked[:9]}")
         if host.open:
             host.say("a deploy did not end here: it is done again, and checked")
-    computers = [host for host in hosts if not host.coordinator]
-    # Whether the computers cannot call each other from their install on until the coordinator's.
-    apart = cut_off(commit, [host for host in hosts if host.coordinator] or hosts)
+    everyone, computers = hosts, [host for host in hosts if not host.coordinator]
+    # Whether the computers, unless none has a coordinator, cannot call each other from their install on until its own.
+    coordinators = [host for host in hosts if host.coordinator]
+    linked = coordinators or any((host.after["link"] or {}).get("state") != "off" for host in hosts)
+    apart = bool(linked) and cut_off(commit, coordinators or hosts)
     hosts = [host for host in hosts if host.before["commit"] != commit or host.before["replaced"] or host.open]
     if not args.commit:
         for host in [host for host in hosts if host.before["commit"] and not host.open and older(commit, host.before["commit"])]:
@@ -570,8 +594,8 @@ def deploy(args):
     # The computers, their sandboxes, and the coordinator once none is old: an old worker refuses what a new
     # coordinator sends. A computer that speaks a newer link speaks an older one to an old coordinator.
     parts = [[host for host in hosts if not host.coordinator], [host for host in hosts if host.coordinator]]
-    if off and apart:
-        raise Failed(f"nothing changed anywhere: from {commit[:9]} on, computers call each other only through a coordinator as new, and {', '.join(off)} did not answer")
+    if apart and (why := left_apart(everyone, off, commit)):
+        raise Failed(f"nothing changed anywhere: from {commit[:9]} on, computers call each other only through a coordinator as new, and {why}")
     if off and parts[1]:
         off |= {host.name: f"the coordinator goes last, and {', '.join(off)} did not answer" for host in parts[1]}
         hosts = parts[0]
