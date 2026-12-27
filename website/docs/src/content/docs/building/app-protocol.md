@@ -1512,8 +1512,9 @@ each answer and the `log` event, and gives the rows, the list and how a chat sta
 - `chats {worker, after?, limit?}` → `{chats, more}`, the last active first; `after` is the last
   one's `[ts, id]`. `fleet_key` names a chat's conversation, as a live chat's does: of two with one, the
   later told is it, the other from a log that was lost.
-- `page {worker, chat, before?, limit?}` → `{rows, more, at}`: the newest rows, or those before the
-  place `before`.
+- `page {worker, chat, before?, limit?, missing?}` → `{rows, more, at}`: the newest rows, or those before the
+  place `before`. `missing`: so many were missing between those the app had, and it reads the chat
+  again, once for the same gap; the server's log says so.
 - `changes {worker, at, open}` → `{rows, chats, gone, at, more, earlier}`: what is new after the place `at`,
   with whole rows of the chats `open`. `behind`: keep what is there, the server has yet to come as
   far. `anew`: read that computer's chats again.
