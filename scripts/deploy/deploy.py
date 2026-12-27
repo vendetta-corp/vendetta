@@ -667,6 +667,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="say what would be installed where, or with --back whether going back is free; change nothing")
     parser.add_argument("--look", action="store_true", help="say what runs, what a deploy is at and what the services told of; change nothing")
     parser.add_argument("--back", metavar="COMMIT", help="put back what ran before COMMIT, the last deploy, was installed")
+    parser.add_argument("--download", action="store_true", help="only download the commit's build, check it and print its folder, as a GitHub run does")
     parser.add_argument("--archives", metavar="FOLDER", help="install COMMIT's archives from FOLDER, not GitHub's")
     parser.add_argument("--repair", metavar="PROGRAM", help="in place of repair.py, which makes what COMMIT saved readable for the "
                         "version before: run by a machine that goes back, its services stopped; with --try it changes nothing")
@@ -675,6 +676,14 @@ def main():
         parser.error("--look only looks: it goes with --host and --ssh")
     if args.repair and not Path(args.repair).is_file():
         parser.error(f"no file {args.repair}")
+    if args.download:
+        try:
+            folder = download(*choose(args.commit))
+        except Failed as error:
+            sys.exit(f"deploy: {error}")
+        if bad := damaged(folder):
+            sys.exit(f"deploy: {bad} does not match SHA256SUMS")
+        return print(folder)
     if sys.platform == "darwin":
         subprocess.Popen(["caffeinate", "-is", "-w", str(os.getpid())])
     try:

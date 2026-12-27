@@ -1382,7 +1382,7 @@ note = "Real Claudes under an organization's PreModelSwitch hook, its settings b
 [[test]]
 run = "python3 tests/claude_interrupt.py"
 tier = "nightly"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge/**", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_interrupt.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1915,8 +1915,8 @@ note = "install.sh's runtime programs on a stubbed PATH: installed through apt/d
 
 [[test]]
 run = "python3 tests/github_action.py"
-paths = ["integrations/github-action/**", "tests/github_action.py"]
-note = "integrations/github-action's script on this machine, with stand-ins for Vendetta and its installer: on a real runner, vendetta-corp/actions-sandbox."
+paths = ["integrations/github-action/**", "scripts/deploy/deploy.py", "tests/github_action.py"]
+note = "integrations/github-action's script on this machine, with stand-ins for Vendetta, its installer and gh: on a real runner, vendetta-corp/actions-sandbox."
 
 [[test]]
 run = "python3 tests/install_plugins.py"
@@ -2852,8 +2852,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "python3 tests/opencode_unblock.py" = "#1061"
 "python3 tests/team_relay.py" = "#1285"
 "python3 tests/tmux_chats_fleet.py" = "#1286"
-# A defect, not load: a tool can run on after the interrupt.
-"python3 tests/claude_interrupt.py" = "#1001"
 
 [[test]]
 run = "python3 tests/coordinator_shared_settings.py"

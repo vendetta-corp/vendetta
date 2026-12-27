@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as chat from "../../kit/chatState";
 import type { ChatRows } from "../../kit/chatState";
-import type { Message } from "../../kit/models";
 import { type ChatMode, store, useApp } from "../../model/store";
 import { answersIn, glideOurselves, scrollOurselves, scrolledItself } from "../answerGuard";
 import { GROWING_TEXT, filling } from "../opening";
+import type { Logged } from "./useLogged";
 
 export const PAGE = 60;
 
@@ -13,6 +13,8 @@ export function useChatScroll({
   topic,
   known,
   list,
+  logged,
+  unreadCount,
   drawn,
   shown,
   setShown,
@@ -29,7 +31,11 @@ export function useChatScroll({
 }: {
   topic?: string;
   known: boolean;
-  list: Message[];
+  /** What the chat draws from: another object once that changed. */
+  list: unknown;
+  /** How a chat drawn from the message log stands. */
+  logged?: Logged;
+  unreadCount: number;
   drawn: ChatRows;
   shown: number;
   setShown: React.Dispatch<React.SetStateAction<number>>;
@@ -63,19 +69,21 @@ export function useChatScroll({
 
   // The rest of the first page, a few screens at a time once the chat has shown.
   useEffect(() => {
-    if (shown >= PAGE || !list.length) return;
+    if (shown >= PAGE) return;
+    const sizes = chat.drawnSizes(store.state, topic);
+    if (!sizes.length) return;
     // All of it shows: a page, so what arrives next adds to it.
     if (start === 0) return setShown(PAGE);
     let timer = 0;
     // After the frame that shows what is laid out.
     const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => setShown((n) => (n >= PAGE ? n : Math.min(PAGE, n + filling(list, n, GROWING_TEXT)))));
+      timer = window.setTimeout(() => setShown((n) => (n >= PAGE ? n : Math.min(PAGE, n + filling(sizes, n, GROWING_TEXT)))));
     });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [shown, start, list, setShown]);
+  }, [topic, shown, start, list, setShown]);
 
   // Where following the end last put the scroller: its scroll event can
   // arrive after the content grew again, as when pages load, and must not
@@ -178,6 +186,8 @@ export function useChatScroll({
   // they load as the reader reaches the top, and laid out above, leave what shows in place.
   const older = store.hasOlder(topic);
   const loadingOlder = store.loadingOlder(topic);
+  /** They could not be read, and only the reader asks again. */
+  const olderRefused = store.olderRefused(topic);
   const loadOlder = useCallback(() => {
     if (!store.hasOlder(topic) || store.loadingOlder(topic)) return;
     const total = chat.rowCount(store.state, topic, 0, counting.current);
@@ -207,9 +217,10 @@ export function useChatScroll({
       scrollToBottom();
     } else if (bottom.current) follow();
   }, [lastId, lastText, lastSentHere, scrollToBottom, follow, topic]);
+  // A row of the message log can take a message's place, and what is unread comes apart from both.
   useEffect(() => {
     if (store.isViewing(topic)) store.markRead(topic);
-  }, [lastId, topic]);
+  }, [lastId, topic, logged?.drawn, logged && unreadCount]);
 
   // The bars beneath and late content (images, code, fonts) change heights; keep the bottom in view.
   // A row the reader opens or closes grows in place, below what shows. A chat
@@ -262,9 +273,11 @@ export function useChatScroll({
     return () => timers.forEach(clearTimeout);
   }, [topic, follow]);
 
+  /** Its messages are here to look for one in. */
+  const ready = !logged || !!logged.stand?.read;
   // A reference opens its reply where it is, rendering older messages as needed, or else the chat's end.
   useEffect(() => {
-    if (!focus || !topic || !known || focused.current === focus.token) return;
+    if (!focus || !topic || !known || !ready || focused.current === focus.token) return;
     focused.current = focus.token;
     store.consumeFocus(focus.token);
     void (async () => {
@@ -275,14 +288,13 @@ export function useChatScroll({
         scrollToBottom();
         return;
       }
-      const heldMessages = store.state.messages[topic] ?? [];
-      const index = heldMessages.findIndex((m) => m.id === id);
+      const index = chat.drawnAt(store.state, topic, id);
       bottom.current = false;
       clearSearch();
       setShown((n) => Math.max(n, chat.rowCount(store.state, topic, index, counting.current) + 1));
       setTarget(id);
     })();
-  }, [focus, topic, known, scrollToBottom, clearSearch, setShown, counting]);
+  }, [focus, topic, known, ready, scrollToBottom, clearSearch, setShown, counting]);
   useEffect(() => {
     if (!target) return;
     const el = scroller.current?.querySelector(`[data-message="${CSS.escape(target)}"]`);
@@ -374,6 +386,7 @@ export function useChatScroll({
     atBottom,
     older,
     loadingOlder,
+    olderRefused,
     flash,
     jumpTo,
     holdOnToggle,

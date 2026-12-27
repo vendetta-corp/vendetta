@@ -4,6 +4,7 @@ import { type AlertSound } from "../../kit/alerts";
 import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import { MAC, boundLetters } from "../../kit/keymap";
+import type * as Wire from "../../kit/wire";
 import { type Message, notifies, sourceLabel, unreachableWorker } from "../../kit/models";
 import * as webPush from "../push";
 import { here, pushPlace, pushesFor, pushesFromHere } from "../servers";
@@ -26,18 +27,35 @@ interface PushTold {
 const PUSH_TOLD_MS = 24 * 60 * 60 * 1000;
 
 export class PresenceSlice {
+  /** The chat in the message log an app's chat is drawn from; none for one drawn from its messages. */
+  logOf(this: AppStore, topic?: string): Wire.ChatInLog | undefined {
+    return topic ? this.state.topics[topic]?.log : undefined;
+  }
+
   /** Vendetta holds older messages of the chat than this browser does. */
   hasOlder(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    if (log) return this.log.hasOlder(log.worker, log.chat);
     return chat.hasOlder(this.state, topic);
   }
 
   /** The chat's older messages are on their way. */
   loadingOlder(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    if (log) return this.log.loadingOlder(log.worker, log.chat);
     return chat.loadingOlder(this.state, topic);
+  }
+
+  /** The chat's older messages could not be read, and are asked for again only by the reader. */
+  olderRefused(this: AppStore, topic?: string): boolean {
+    const log = this.logOf(topic);
+    return !!log && this.log.olderRefused(log.worker, log.chat);
   }
 
   /** Asks for the chat's messages before the oldest held, as the owner scrolls up to it; nothing while some are on their way. */
   loadOlder(this: AppStore, topic?: string) {
+    const log = this.logOf(topic);
+    if (log) return this.log.loadOlder(log.worker, log.chat);
     const [next, effects] = chat.loadOlder(this.state, topic);
     this.state = next;
     for (const effect of effects) if (effect.type === "older") this.askOlder(effect.topic, effect.before);
@@ -55,10 +73,10 @@ export class PresenceSlice {
   }
 
   markRead(this: AppStore, topic?: string) {
-    const [next, upto] = chat.markAllRead(this.state, topic);
-    if (upto === undefined) return;
+    const [next, mark] = chat.markAllRead(this.state, topic);
+    if (!mark) return;
     this.state = next;
-    this.sendFrame({ type: "read", topic: topic ?? null, upto: String(upto) });
+    this.sendFrame({ type: "read", topic: topic ?? null, ...mark });
     this.updateBadge();
     this.scheduleSave();
     this.changed();
@@ -99,13 +117,12 @@ export class PresenceSlice {
   }
 
   markReadCovering(this: AppStore, topics: string[]): number {
-    const reads: { topic: string; upto: string }[] = [];
+    const reads: ({ topic: string } & chat.ReadMark)[] = [];
     let state = this.state;
     for (const topic of topics) {
-      const [next, upto] = chat.markAllRead(state, topic);
-      if (upto === undefined) continue;
+      const [next, mark] = chat.markAllRead(state, topic, true);
       state = next;
-      reads.push({ topic, upto: String(upto) });
+      if (mark) reads.push({ topic, ...mark });
     }
     if (reads.length > 0) {
       this.state = state;

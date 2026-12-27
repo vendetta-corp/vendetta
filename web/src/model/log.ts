@@ -1,5 +1,6 @@
 // The chats read from the message log (docs/app-protocol.md, "The message log"): sends what the kit's book asks for
 // while a screen shows them, hands it each answer, and keeps it on this device, so they open at once and offline.
+import * as chat from "../kit/chatState";
 import { type LogAsk, type LogBook, type LogDrawn, type LogList, type LogSays, type LogStand, type LoggedChat, drawLog, logBlobs, logKey, logList, logSays, newBook } from "../kit/log";
 import type * as Wire from "../kit/wire";
 import { base64ToBlob, keptLog } from "./storage";
@@ -34,7 +35,9 @@ export class LogReader {
   private loading?: Promise<void>;
   /** How many screens show the list, and the chats that are open. */
   private lists = 0;
-  private open = new Map<string, { worker: string; chat: string }>();
+  private open = new Map<string, { worker: string; chat: string; shown: number }>();
+  /** Live chats whose older rows are on their way, and those they were refused for: only the reader asks again. */
+  private olderOf = new Map<string, "asked" | "refused">();
   private views = new Map<string, LogView>();
   private again?: { at: number; timer: ReturnType<typeof setTimeout> };
   private unsaved = false;
@@ -59,12 +62,15 @@ export class LogReader {
   /** Reads a chat, and follows it until the returned call. */
   show(worker: string, chat: string): () => void {
     const key = logKey(worker, chat);
-    this.open.set(key, { worker, chat });
-    this.book?.open(worker, chat);
-    this.look();
+    const open = this.open.get(key) ?? { worker, chat, shown: 0 };
+    this.open.set(key, open);
+    if (!open.shown++) this.book?.open(worker, chat);
+    if (this.look()) this.app.changed();
     this.begin();
     return () => {
+      if (--open.shown) return;
       this.open.delete(key);
+      this.olderOf.delete(key);
       this.views.delete(key);
       this.book?.close(worker, chat);
     };
@@ -87,6 +93,31 @@ export class LogReader {
 
   draw(worker: string, chat: string, options: { showThinking: boolean; showToolCalls: boolean; mode: string }): LogDrawn | undefined {
     return this.book && drawLog(this.book, worker, chat, options);
+  }
+
+  /** Draws a live chat anew (`chat.drawLogged`); none until what this device keeps is read. */
+  drawLive(topic: string): { againMs?: number } | undefined {
+    return this.book && { againMs: chat.drawLogged(this.app.state, topic, this.book) };
+  }
+
+  // MARK: A live chat's older rows, which load as the reader reaches its top
+
+  hasOlder(worker: string, chat: string): boolean {
+    return !!this.view(worker, chat)?.stand.more && !this.olderRefused(worker, chat);
+  }
+
+  loadingOlder(worker: string, chat: string): boolean {
+    return this.app.isOnline && this.olderOf.get(logKey(worker, chat)) === "asked";
+  }
+
+  olderRefused(worker: string, chat: string): boolean {
+    return this.olderOf.get(logKey(worker, chat)) === "refused";
+  }
+
+  loadOlder(worker: string, chat: string) {
+    this.olderOf.set(logKey(worker, chat), "asked");
+    this.ask();
+    this.app.changed();
   }
 
   /** The top of an open chat's rows was reached. */
@@ -147,13 +178,20 @@ export class LogReader {
   private ask() {
     const book = this.book;
     if (!book || !this.app.isOnline || !(this.lists || this.open.size)) return;
+    // Until they came: the book takes it only once the chat's newest rows are here.
+    for (const [key, { worker, chat }] of this.open) if (this.olderOf.get(key) === "asked") book.older(worker, chat);
     for (const ask of JSON.parse(book.asks()) as LogAsk[]) {
       void this.app.call("log", ask.action, ask.args).then((outcome) => {
         if (this.book !== book) return;
         // A connection that ended says so itself, and the next one asks again.
         const why = outcome.kind !== "done" && this.app.isOnline ? outcome.message : undefined;
         const changed = JSON.parse(outcome.kind === "done" ? book.answered(ask.id, JSON.stringify(outcome.value ?? null)) : book.failed(ask.id, why)) as Changed;
-        if (changed.say) this.app.showToast(changed.say, true);
+        const older = ask.action === "page" && ask.args.before !== undefined ? logKey(ask.args.worker ?? "", ask.args.chat ?? "") : "";
+        // A live chat says it above its messages: nobody pressed anything.
+        const live = this.olderOf.has(older);
+        if (live && why) this.olderOf.set(older, "refused");
+        else this.olderOf.delete(older);
+        if (changed.say && !live) this.app.showToast(changed.say, true);
         if (changed.gone.length) this.forgetFiles(changed.gone.map(([worker, chat]) => logBlobs(worker, chat)));
         if (changed.again_ms !== undefined) this.askAgain(changed.again_ms);
         if (changed.list) this.relist();
@@ -256,6 +294,7 @@ export class LogReader {
     this.book = undefined;
     this.chats = undefined;
     this.views.clear();
+    this.olderOf.clear();
     this.files.clear();
     this.unsaved = false;
     this.savePause = this.saveFrom = 0;

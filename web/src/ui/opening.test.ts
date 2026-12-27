@@ -1,9 +1,8 @@
 // A chat opens on its newest messages holding about two screens of text, and grows a few screens at a time.
 import { describe, expect, it } from "vitest";
-import type { Message } from "../kit/models";
 import { GROWING_TEXT, OPENING_TEXT, filling } from "./opening";
 
-const message = (text: string) => ({ text }) as Message;
+const message = (text: string) => text.length;
 
 describe("filling", () => {
   it("opens on about two screens of the newest text, at least two messages", () => {
