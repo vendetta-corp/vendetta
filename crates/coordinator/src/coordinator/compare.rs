@@ -20,6 +20,10 @@ use vendetta_protocol::rpc::coordinator::{Comparison, ListComparison, ListReads,
 const FIRST: Duration = Duration::from_secs(30);
 /// How long the worker has for one of today's answers.
 const ANSWER: Duration = Duration::from_secs(25);
+fn answer_time() -> Duration {
+    vendetta_protocol::deadline("COMPARE_ANSWER", ANSWER)
+}
+
 /// Today's answers may be some seconds old, so what differs is looked at again:
 /// so many times in all, this far apart.
 const ROUNDS: usize = 3;
@@ -50,8 +54,11 @@ pub(super) fn run(coordinator: &Arc<Coordinator>) -> Result<Comparison> {
             std::thread::sleep(vendetta_protocol::timer("COMPARE_APART", APART));
         }
         for list in lists.iter_mut().filter(|list| list.open) {
-            if let Some(why) = coordinator.joined.stopped() {
+            if let Some(why) = coordinator.joined.loaded() {
                 bail!("busy: {why}");
+            }
+            if channel.broken() {
+                channel = plugins::Channel::open(coordinator, &link, &relay, "app")?;
             }
             list.look(coordinator, &relay, &mut channel);
         }
@@ -101,7 +108,7 @@ impl Compared {
         let list = self.found.list.clone();
         let before = coordinator.joined.answer(coordinator, &list);
         let asked = Instant::now();
-        let today = channel.call(&list, joined::arguments(&list), ANSWER);
+        let today = channel.call(&list, joined::arguments(&list), answer_time());
         let slow = asked.elapsed() >= SLOW;
         let after = coordinator.joined.answer(coordinator, &list);
         let today = match today {
@@ -127,6 +134,11 @@ impl Compared {
         }
         let found = &mut self.found;
         (found.today, found.joined) = (today.rows.len(), after.rows.len());
+        let both = today.rows.iter().filter(|(key, row)| {
+            !row.is_of(&behind) && before.rows.contains_key(*key) && after.rows.contains_key(*key)
+        });
+        found.compared = both.count();
+        found.renumbered = today.renumbered.iter().cloned().collect();
         let of_behind = |rows: &Rows| rows.rows.values().filter(|row| row.is_of(&behind)).count();
         found.apart = of_behind(&today).max(of_behind(&after)) + today.people;
         if list == "agent_notes" {
@@ -211,6 +223,8 @@ struct Rows {
     /// Agents of people who share with the worker that answered: no worker
     /// tells the coordinator of them.
     people: usize,
+    /// Those whose number the app has today is another in the joined list.
+    renumbered: BTreeSet<String>,
     behind: Vec<ListReads>,
 }
 
@@ -222,6 +236,7 @@ impl Rows {
         let mut rows = Self {
             rows: BTreeMap::new(),
             people: 0,
+            renumbered: BTreeSet::new(),
             behind: (computers.into_iter())
                 .filter(|worker| worker.why.is_some())
                 .collect(),
@@ -240,20 +255,20 @@ impl Rows {
             }
             "project_files" => rows.files(&answer, "files", names),
             "alerts" => {
-                for alert in own_or(&answer, "alerts", |own| {
-                    joins::numbered(&names.relay, "alerts", own)
-                }) {
+                let own = |own: &Value| joins::numbered(&names.relay, "alerts", own);
+                for (alert, renumbered) in own_or(&answer, "alerts", own) {
                     let worker = text(&alert, "worker").to_owned();
                     let key = alert["id"].to_string();
+                    rows.renumbered.extend(renumbered.then(|| key.clone()));
                     rows.add(key, Some(worker), alert);
                 }
             }
             "live" => {
-                for activity in own_or(&answer, "activities", |own| {
-                    joins::activities(&names.relay, own)
-                }) {
+                let own = |own: &Value| joins::activities(&names.relay, own);
+                for (activity, renumbered) in own_or(&answer, "activities", own) {
                     let worker = text(&activity, "worker").to_owned();
                     let key = text(&activity, "id").to_owned();
+                    rows.renumbered.extend(renumbered.then(|| key.clone()));
                     rows.add(key, Some(worker), activity);
                 }
             }
@@ -388,12 +403,22 @@ impl Rows {
     }
 }
 
-/// `answer`'s rows that name a worker, and the others as `own` marks them.
-fn own_or(answer: &Value, list: &str, own: impl Fn(&Value) -> Vec<Value>) -> Vec<Value> {
-    let (mut marked, plain): (Vec<_>, Vec<_>) = joins::objects(answer, list)
-        .into_iter()
-        .partition(|row| row["worker"].is_string());
-    marked.extend(own(&json!({ list: plain })));
+/// `answer`'s rows that name a worker, and the others as `own` marks them; with
+/// each, whether that gave it another number.
+fn own_or(answer: &Value, list: &str, own: impl Fn(&Value) -> Vec<Value>) -> Vec<(Value, bool)> {
+    let mut marked = Vec::new();
+    for row in joins::objects(answer, list) {
+        if row["worker"].is_string() {
+            marked.push((row, false));
+            continue;
+        }
+        let number = row["id"].clone();
+        let named = own(&json!({ list: [row] })).into_iter();
+        marked.extend(named.map(|row| {
+            let another = row["id"] != number;
+            (row, another)
+        }));
+    }
     marked
 }
 
@@ -506,7 +531,14 @@ fn told(compared: &Comparison) -> String {
             continue;
         }
         let same = list.missing.is_empty() && list.extra.is_empty() && list.fields.is_empty();
-        let verdict = if same { "the same" } else { "differs" };
+        let verdict = match same {
+            false => "differs",
+            true if list.compared == 0 && (list.apart > 0 || !list.behind.is_empty()) => {
+                "nothing compared"
+            }
+            true if !list.renumbered.is_empty() => "the same but for numbers",
+            true => "the same",
+        };
         let _ = writeln!(
             said,
             "{verdict}; today {}, joined {}, left out {}",
@@ -519,6 +551,7 @@ fn told(compared: &Comparison) -> String {
         };
         differs("only today".into(), &list.missing);
         differs("only joined".into(), &list.extra);
+        differs("another number than today".into(), &list.renumbered);
         for (field, found) in &list.fields {
             differs(format!("field {field}"), found);
         }
@@ -589,6 +622,52 @@ mod tests {
         let activity = json!({"activities": [{"id": format!("timer:{A}"), "worker": A}]});
         let own = json!({"activities": [{"id": "timer"}]});
         assert_eq!(differs("live", activity, own), Differences::default());
+    }
+
+    #[test]
+    fn a_number_that_changes_is_told() {
+        let own = json!({"alerts": [{"id": 5}, {"id": joins::alert_id(B, 6), "worker": B}]});
+        let rows = Rows::of("alerts", own, &names());
+        assert_eq!(rows.renumbered, [joins::alert_id(A, 5).to_string()].into());
+        let own = json!({"activities": [{"id": "timer"},
+            {"id": "agent:c", "conversation_key": "c"}]});
+        let rows = Rows::of("live", own, &names());
+        assert_eq!(rows.renumbered, [format!("timer:{A}")].into());
+    }
+
+    #[test]
+    fn rows_left_out_are_not_said_to_be_the_same() {
+        let said = |list: ListComparison| {
+            told(&Comparison {
+                lists: vec![ListComparison {
+                    list: "alerts".into(),
+                    ..list
+                }],
+                ..Comparison::default()
+            })
+        };
+        let left_out = said(ListComparison {
+            today: 4,
+            joined: 4,
+            apart: 4,
+            ..ListComparison::default()
+        });
+        assert!(
+            left_out.starts_with("alerts: nothing compared;"),
+            "{left_out}"
+        );
+        let some = ListComparison {
+            compared: 1,
+            apart: 3,
+            ..ListComparison::default()
+        };
+        assert!(said(some.clone()).starts_with("alerts: the same;"));
+        let renumbered = said(ListComparison {
+            renumbered: vec!["7".into()],
+            ..some
+        });
+        assert!(renumbered.starts_with("alerts: the same but for numbers;"));
+        assert!(renumbered.contains("another number than today: 1"));
     }
 
     #[test]

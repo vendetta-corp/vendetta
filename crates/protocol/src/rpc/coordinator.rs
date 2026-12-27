@@ -776,6 +776,8 @@ pub struct ListComparison {
     pub list: String,
     pub today: usize,
     pub joined: usize,
+    /// Rows both have, looked at field by field.
+    pub compared: usize,
     /// Rows left out of the comparison: of a worker whose rows are not its
     /// present ones, of people who share with the worker that answered, and
     /// today's notes from before the reading began.
@@ -786,6 +788,9 @@ pub struct ListComparison {
     pub extra: Vec<String>,
     /// The keys whose rows differ, by field.
     pub fields: BTreeMap<String, Vec<String>>,
+    /// Alerts and Live Activities whose number the app has today is another in
+    /// the joined list, by that one.
+    pub renumbered: Vec<String>,
     /// The workers whose rows are not their present ones.
     pub behind: Vec<ListReads>,
     /// Why there is nothing to compare with.

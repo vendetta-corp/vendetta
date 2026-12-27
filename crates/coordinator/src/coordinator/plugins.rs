@@ -494,6 +494,8 @@ pub(super) struct Channel {
     stream: UnixStream,
     answers: BufReader<UnixStream>,
     asked: u64,
+    /// An answer did not come, and may still: the next would be taken for it.
+    broken: bool,
 }
 
 impl Channel {
@@ -504,6 +506,7 @@ impl Channel {
             answers: BufReader::new(stream.try_clone()?),
             stream,
             asked: 0,
+            broken: false,
         })
     }
 
@@ -530,7 +533,19 @@ impl Channel {
         Ok(answer)
     }
 
+    /// Whether it can be asked nothing more.
+    pub(super) fn broken(&self) -> bool {
+        self.broken
+    }
+
     fn ask(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
+        ensure!(
+            !self.broken,
+            "coordinator_unreachable: an earlier answer of worker {} did not come",
+            self.worker
+        );
+        // Until this one's answer is here.
+        self.broken = true;
         let id = self.asked;
         self.asked += 1;
         self.stream.set_read_timeout(Some(within))?;
@@ -544,13 +559,16 @@ impl Channel {
         )?;
         match vendetta_protocol::read_frame(&mut self.answers)? {
             Some(Frame::Response {
-                error: None,
+                id: of,
                 result,
-                ..
-            }) => Ok(result.unwrap_or(Value::Null)),
-            Some(Frame::Response {
-                error: Some(error), ..
-            }) => bail!("{error}"),
+                error,
+            }) if of == id => {
+                self.broken = false;
+                match error {
+                    None => Ok(result.unwrap_or(Value::Null)),
+                    Some(error) => bail!("{error}"),
+                }
+            }
             other => bail!(
                 "coordinator_unreachable: worker {} answered {other:?}",
                 self.worker

@@ -6,7 +6,7 @@
 //! one reader a worker.
 //!
 //! Only `vendetta coordinator compare` reads them so far (`compare.rs`): it
-//! starts the readers, which stop [`READS_FOR`] after its last run, and at once
+//! starts the readers, which end [`READS_FOR`] after its last run, and rest
 //! when a worker or the coordinator is loaded.
 
 use super::{joins, link::Link, now_ms, route, serve::Coordinator};
@@ -17,7 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_people::people::remote::{SECTIONS, sort_history, sort_overview, text};
-use vendetta_protocol::{Event, rpc::coordinator::ListReads, worker_identity};
+use vendetta_protocol::{
+    Event,
+    rpc::{coordinator::ListReads, overview::Dashboard},
+    worker_identity,
+};
 use vendetta_protocol_rt::deadline;
 
 /// How long the readers go on after the lists were last wanted.
@@ -28,9 +32,11 @@ fn reads_for() -> Duration {
 }
 
 const ANSWER: Duration = Duration::from_secs(10);
-/// One that took this long is loaded: it is asked nothing more until the
-/// lists are wanted anew.
+/// One that took this long is loaded: it is asked nothing for [`RELIEF`].
 const SLOW: Duration = Duration::from_secs(3);
+/// How long a loaded worker, or every one when the coordinator is, is asked
+/// nothing.
+const RELIEF: Duration = Duration::from_secs(60);
 /// A list is asked for again after so many times what its last answer took, so
 /// a reader has its worker busy a tenth of the time at most.
 const REST: u32 = 9;
@@ -64,6 +70,23 @@ fn every() -> Duration {
 
 fn slow() -> Duration {
     vendetta_protocol::deadline("JOINED_SLOW", SLOW)
+}
+
+fn relief() -> Duration {
+    vendetta_protocol::timer("JOINED_RELIEF", RELIEF)
+}
+
+/// Until when nothing is asked, and why.
+#[derive(Clone, Copy)]
+struct Resting {
+    until: Instant,
+    why: &'static str,
+}
+
+impl Resting {
+    fn over(resting: Option<Self>, now: Instant) -> bool {
+        resting.is_some_and(|resting| now >= resting.until)
+    }
 }
 
 /// One list asked for: by which method, after which events, and how long after
@@ -153,8 +176,7 @@ struct Kept {
 struct Worker {
     /// Its reader runs.
     reads: bool,
-    /// Why nothing more is asked of it.
-    stopped: Option<&'static str>,
+    resting: Option<Resting>,
     lists: BTreeMap<&'static str, Kept>,
     /// The number of its newest note filed.
     newest_note: Option<u64>,
@@ -164,9 +186,10 @@ struct Worker {
 
 #[derive(Default)]
 struct State {
+    /// Until when the lists are wanted.
     until: Option<Instant>,
-    /// Why nothing more is asked of any.
-    stopped: Option<&'static str>,
+    /// Nothing is asked of any.
+    resting: Option<Resting>,
     workers: HashMap<String, Worker>,
     /// The workers' new notes in one numbering, the newest last.
     notes: Vec<Value>,
@@ -213,11 +236,33 @@ impl Joined {
     pub(super) fn want(&self, coordinator: &Arc<Coordinator>) {
         let mut state = self.lock();
         state.until = Some(Instant::now() + reads_for());
-        state.stopped = None;
+        state.resting = None;
         state.load = Load::default();
+        for worker in state.workers.values_mut() {
+            worker.resting = None;
+        }
+        self.start(&mut state, coordinator);
+    }
+
+    /// The coordinator's regular pass: while the lists are wanted, a worker
+    /// that joined since is read too; after that no copy stays, whatever its
+    /// reader does.
+    pub(super) fn tick(&self, coordinator: &Arc<Coordinator>) {
+        let mut state = self.lock();
+        match state.until {
+            Some(until) if Instant::now() < until => self.start(&mut state, coordinator),
+            Some(_) => {
+                state.clear();
+                self.woken.notify_all();
+            }
+            None => {}
+        }
+    }
+
+    /// A reader for every enrolled worker that has none.
+    fn start(&self, state: &mut State, coordinator: &Arc<Coordinator>) {
         for record in coordinator.registry.records() {
             let worker = state.workers.entry(record.id.clone()).or_default();
-            worker.stopped = None;
             if std::mem::replace(&mut worker.reads, true) {
                 continue;
             }
@@ -248,10 +293,10 @@ impl Joined {
         }
         self.woken.notify_all();
         loop {
-            let waits = state.stopped.is_none()
+            let waits = state.resting.is_none()
                 && state.workers.values().any(|worker| {
                     worker.reads
-                        && worker.stopped.is_none()
+                        && worker.resting.is_none()
                         && worker.lists.values().any(|kept| kept.asked.is_none())
                 });
             let left = within.saturating_sub(began.elapsed());
@@ -314,22 +359,34 @@ impl Joined {
         let mut state = self.lock();
         loop {
             let now = Instant::now();
-            if state.stopped.is_none() {
-                state.stopped = state.load.look(now);
+            if Resting::over(state.resting, now) {
+                state.resting = None;
+            }
+            if state.resting.is_none()
+                && let Some(why) = state.load.look(now)
+            {
+                let until = now + relief();
+                state.resting = Some(Resting { until, why });
+                self.woken.notify_all();
             }
             let over = state.until.is_none_or(|until| now >= until);
-            let loaded = state.stopped.is_some();
+            let loaded = state.resting;
             let Some(worker) = state.workers.get_mut(id) else {
                 return Turn::End;
             };
             if over {
-                // Nobody reads them any more: their memory goes back.
+                // Kept while this one asked, after the others went.
                 worker.lists.clear();
-            }
-            if over || loaded || worker.stopped.is_some() {
                 worker.reads = false;
                 self.woken.notify_all();
                 return Turn::End;
+            }
+            if Resting::over(worker.resting, now) {
+                worker.resting = None;
+            }
+            if let Some(resting) = loaded.or(worker.resting) {
+                state = self.wait(state, (resting.until - now).min(LOOK));
+                continue;
             }
             let due = SOURCES.iter().map(|source| {
                 let kept = worker.lists.entry(source.method).or_default();
@@ -360,7 +417,10 @@ impl Joined {
         worker.asked += 1;
         worker.took += took;
         if took >= slow() {
-            worker.stopped = Some("It answered slowly, so it is asked no more for now");
+            worker.resting = Some(Resting {
+                until: Instant::now() + relief().max(took * REST),
+                why: "It answered slowly, so it is asked nothing for a while",
+            });
         }
         if let ("agent_notes", Ok(answer)) = (method, &answer) {
             let newest = file_notes(id, worker.newest_note, answer, |mut note| {
@@ -381,9 +441,9 @@ impl Joined {
         self.woken.notify_all();
     }
 
-    /// Why nothing more is read of any worker.
-    pub(super) fn stopped(&self) -> Option<&'static str> {
-        self.lock().stopped
+    /// Why nothing is read of any worker now.
+    pub(super) fn loaded(&self) -> Option<&'static str> {
+        self.lock().resting.map(|resting| resting.why)
     }
 
     /// What the reading cost each worker.
@@ -410,8 +470,10 @@ impl Joined {
                 (None, None) => Some("Not read yet"),
                 (None, Some(kept)) => kept
                     .why
-                    .or(worker.and_then(|worker| worker.stopped))
-                    .or(state.stopped)
+                    .or(worker
+                        .and_then(|worker| worker.resting)
+                        .map(|rest| rest.why))
+                    .or(state.resting.map(|resting| resting.why))
                     .or(ended)
                     .or(kept.answer.is_none().then_some("Not read yet")),
             };
@@ -471,7 +533,7 @@ impl Joined {
         let board = answered(copies).find(|(copy, _)| Some(&copy.id) == master.as_ref());
         // Its schedules and tasks are the Master's worker's.
         let board = board.filter(|(_, answer)| answer.is_object());
-        let mut board = board.map_or_else(|| json!({}), |(_, answer)| answer.clone());
+        let mut board = board.map_or_else(unknown_board, |(_, answer)| answer.clone());
         for section in SECTIONS {
             board[section] = json!(entries(coordinator, copies, section));
         }
@@ -479,6 +541,26 @@ impl Joined {
         board["project_files"] = json!(vendetta_projects::projects::file::waiting(files));
         sort_overview(&mut board);
         board
+    }
+}
+
+/// The overview while the Master's worker never answered: what it alone says
+/// is unknown, not none.
+fn unknown_board() -> Value {
+    let mut board = Dashboard::default();
+    board.tasks.message = Some("The Master's computer has not answered yet".into());
+    json!(board)
+}
+
+impl State {
+    /// Nobody reads the lists any more: their memory goes back.
+    fn clear(&mut self) {
+        self.until = None;
+        self.notes = Vec::new();
+        for worker in self.workers.values_mut() {
+            worker.lists.clear();
+            worker.newest_note = None;
+        }
     }
 }
 
@@ -535,7 +617,7 @@ pub(super) fn used() -> Duration {
     };
     let time = |time: libc::timeval| {
         Duration::from_secs(time.tv_sec.unsigned_abs())
-            + Duration::from_micros(i64::from(time.tv_usec).unsigned_abs())
+            + Duration::from_micros(u64::try_from(time.tv_usec).unwrap_or(0))
     };
     time(usage.ru_utime) + time(usage.ru_stime)
 }
@@ -704,6 +786,30 @@ mod tests {
         assert_eq!(due(kept(1_000, true)), Duration::from_secs(9));
         assert_eq!(due(kept(10, false)), Duration::from_secs(30));
         assert!(Kept::default().due(SOON, now) <= now, "at once at first");
+    }
+
+    #[test]
+    fn no_copy_stays_once_the_lists_are_not_wanted() {
+        let mut state = State {
+            until: Some(Instant::now()),
+            notes: vec![json!({"id": 1})],
+            ..State::default()
+        };
+        // Its reader rests: it is not there to clear them.
+        let worker = state.workers.entry("one".into()).or_default();
+        worker.newest_note = Some(1);
+        worker.lists.insert("list_history", Kept::default());
+        state.clear();
+        assert!(state.until.is_none() && state.notes.is_empty());
+        let worker = &state.workers["one"];
+        assert!(worker.lists.is_empty() && worker.newest_note.is_none());
+    }
+
+    #[test]
+    fn an_overview_without_the_masters_answer_says_what_is_unknown() {
+        let board: Dashboard = serde_json::from_value(unknown_board()).unwrap();
+        assert!(!board.schedules.available && !board.tasks.available);
+        assert!(board.tasks.message.is_some());
     }
 
     #[test]

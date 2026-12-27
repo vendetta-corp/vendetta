@@ -168,12 +168,16 @@ fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
     let (answer, _) = counting("one", |_| {});
     let _one = one.link(&coordinator, answer);
     let silent = StandIn::join(&coordinator, "silent");
-    let (answer, asked) = counting("silent", |method| {
+    // It answers once this ends.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let (answer, asked) = counting("silent", move |method| {
         if method != "list_agents" {
-            thread::sleep(Duration::from_secs(2));
+            let _ = held.lock().unwrap().recv();
         }
     });
     let _silent = silent.link(&coordinator, answer);
+    let _release = release;
 
     let compared = compare(&coordinator).unwrap();
     let history = list(&compared, "list_history");
@@ -187,8 +191,69 @@ fn a_silent_worker_holds_up_no_others_rows_and_is_asked_no_more() {
     let questions = compared.reads[&silent.id].asked;
     assert_eq!(questions, 1, "{compared:#?}");
     assert!(compared.reads[&one.id].asked >= 7);
+    // sleep-ok: its lists are due every 200 ms, and none may be asked for.
     thread::sleep(Duration::from_secs(1));
     assert!(asked.load(Ordering::SeqCst) <= 1);
+}
+
+/// Nobody compares again: the readers go on by themselves.
+#[test]
+fn a_slow_worker_is_read_again_later_and_one_that_joins_is_read_too() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("JOINED_SLOW", "500"),
+        ("JOINED_RELIEF", "300"),
+        ("JOINED_EVERY", "200"),
+        ("COMPARE_APART", "300"),
+    ]);
+    let coordinator = Coordinator::start_with("", CALM);
+    let one = StandIn::join(&coordinator, "one");
+    let first = AtomicBool::new(true);
+    let (answer, asked) = counting("one", move |method| {
+        if method != "list_agents" && first.swap(false, Ordering::SeqCst) {
+            // sleep-ok: a worker that takes longer than JOINED_SLOW.
+            thread::sleep(Duration::from_millis(700));
+        }
+    });
+    let _one = one.link(&coordinator, answer);
+    compare(&coordinator).unwrap();
+    let before = asked.load(Ordering::SeqCst);
+    wait(
+        || "the slow one is not read again".into(),
+        || (asked.load(Ordering::SeqCst) > before + 1).then_some(()),
+    );
+    let late = StandIn::join(&coordinator, "late");
+    let (answer, asked) = counting("late", |_| {});
+    let _late = late.link(&coordinator, answer);
+    wait(
+        || "the one that joined is not read".into(),
+        || (asked.load(Ordering::SeqCst) > 0).then_some(()),
+    );
+}
+
+/// An answer that comes after `compare` gave up on it is not taken for the
+/// next list's.
+#[test]
+fn a_late_answer_is_not_the_next_lists() {
+    timers(&[("COMPARE_ANSWER", "1000"), ("COMPARE_APART", "300")]);
+    let coordinator = Coordinator::start_with("", CALM);
+    let one = StandIn::join(&coordinator, "one");
+    // The reader's question is the first, `compare`'s the second.
+    let nth = AtomicUsize::new(0);
+    let (answer, _) = counting("one", move |method| {
+        if method == "list_history" && nth.fetch_add(1, Ordering::SeqCst) == 1 {
+            // sleep-ok: an answer later than COMPARE_ANSWER.
+            thread::sleep(Duration::from_millis(1_500));
+        }
+    });
+    let _one = one.link(&coordinator, answer);
+    let compared = compare(&coordinator).unwrap();
+    assert!(list(&compared, "list_history").refused.is_some());
+    for (name, rows) in [("overview", 3), ("alerts", 1), ("live", 1)] {
+        let list = list(&compared, name);
+        assert!(same(list), "{list:?}");
+        assert_eq!(list.today, rows, "{list:?}");
+    }
 }
 
 /// One that slept through an update is asked nothing, and named for that: not
@@ -280,6 +345,7 @@ fn a_loaded_coordinator_reads_nothing() {
         refused.contains("busy: The coordinator is loaded"),
         "{refused}"
     );
+    // sleep-ok: its lists are due every 100 ms, and none may be asked for.
     thread::sleep(Duration::from_millis(500));
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
@@ -300,6 +366,7 @@ fn reading_ends_once_nobody_compares() {
         || "it is still read".into(),
         || {
             let before = asked.load(Ordering::SeqCst);
+            // sleep-ok: read every 50 ms until it ends, so this long without is the end.
             thread::sleep(Duration::from_millis(500));
             (asked.load(Ordering::SeqCst) == before).then_some(())
         },

@@ -82,12 +82,16 @@ Live Activities in the coordinator. Only `vendetta coordinator compare` (`compar
   off had before the coordinator restarted is in its message log, which follows deletions.
 - One reader a worker asks one list at a time: after the worker's event for it, else every 30 s, and
   resting nine times what the last answer took. Live agents are never asked for.
-- Readers run for 10 minutes after the last `compare`, then their copies go. One stops when its worker takes 3 s for an answer, all
-  when the coordinator uses half a core or its host's load reaches its cores; the next `compare` starts them.
+- Readers run for 10 minutes after the last `compare`, then the coordinator's regular pass (`tick`)
+  drops every copy. Until then a worker that joins later is read too. One that takes 3 s for an
+  answer is asked nothing for a minute, or nine times what it took; so is every worker for a minute
+  when the coordinator uses half a core or its host's load reaches its cores: `compare` is refused then.
 - `compare` puts each joined list beside what the plugins' worker answers for the fleet, up to three
   times, and tells what differed each time: counts, keys, and field names, never a value. Rows of a
   worker that is behind, and of people who share with the plugins' worker, are counted apart: no
   worker tells the coordinator of a person's agents. The order of rows is not compared.
+- The plugins' worker's own alerts and Live Activities have plain numbers today, and others in the
+  joined list; `compare` names them. An app that changes over must still take the old ones.
 - How rows are marked and places named is `joins.rs`, for a worker's own listing of the fleet too.
 
 ## Stopping
