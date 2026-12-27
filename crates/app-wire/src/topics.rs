@@ -86,6 +86,11 @@ pub struct Topic {
     /// never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<Millis>,
+    /// While its agent compacts its conversation, as its harness says: when that
+    /// began. Clients say "Compacting…" where they show it at work, whatever its
+    /// `state`; its messages stay as they are. Live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<Millis>,
     /// When the owner's Stop reached its agent, while it has not exited: clients
     /// show it stopping, and Force stop (`agents force_stop`) once
     /// `FORCE_STOP_AFTER_MS` passed; live state, never history.

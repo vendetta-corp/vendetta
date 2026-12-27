@@ -48,7 +48,13 @@ pub struct Listener {
     pub thread: Option<thread::JoinHandle<Option<UnixListener>>>,
     /// Its socket's path.
     pub path: PathBuf,
+    /// The file it bound there.
+    pub inode: Inode,
 }
+
+/// A socket's file, as [`vendetta_handover::socket_inode`] has it: its listener
+/// removes that one alone, as another proxy may have bound the path since.
+pub type Inode = Option<(u64, u64)>;
 
 impl Listener {
     /// Whether its socket is still there: a target's folder removed and made
@@ -224,7 +230,7 @@ pub fn serve_again(dir: &Path) -> bool {
     dir.parent().is_none_or(Path::exists)
 }
 
-pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
+pub fn bind(spot: &Spot, socket: &str) -> Result<(UnixListener, Inode)> {
     make_folder(&spot.dir)?;
     let path = spot.dir.join(socket);
     match std::fs::symlink_metadata(&path) {
@@ -236,19 +242,28 @@ pub fn bind(spot: &Spot, socket: &str) -> Result<UnixListener> {
     }
     let listener =
         UnixListener::bind(&path).with_context(|| format!("Listen on {}", path.display()))?;
+    let inode = vendetta_handover::socket_inode(&path);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    Ok(listener)
+    Ok((listener, inode))
 }
 
 /// Removes `name` in a target's folder if it is a socket or a file there:
-/// one this plugin left for a login the target no longer gets.
+/// one this plugin left for a login the target no longer gets. A socket
+/// someone listens on is another proxy's, and stays.
 pub fn remove_stale(dir: &Path, name: &str) {
-    if let Ok(meta) = std::fs::symlink_metadata(dir.join(name))
-        && (meta.file_type().is_file()
-            || std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()))
+    let path = dir.join(name);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return;
+    };
+    let unused = || {
+        vendetta_protocol_rt::bounded::try_connect(&path)
+            .is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused)
+    };
+    if meta.file_type().is_file()
+        || (std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()) && unused())
     {
-        let _ = std::fs::remove_file(dir.join(name));
+        let _ = std::fs::remove_file(&path);
     }
 }
 
@@ -263,14 +278,14 @@ pub fn listen(
     busy: Option<&'static str>,
     handler: Handler,
 ) -> Result<Listener> {
-    let listener = bind(spot, socket)?;
-    listen_existing(listener, spot, socket, slots, busy, handler)
+    let bound = bind(spot, socket)?;
+    listen_existing(bound, spot, socket, slots, busy, handler)
 }
 
 /// Serves an already-bound `listener` (such as one handed over across a proxy
 /// restart) in the target's folder.
 pub fn listen_existing(
-    listener: UnixListener,
+    (listener, inode): (UnixListener, Inode),
     spot: &Spot,
     socket: &str,
     slots: &Arc<Slots>,
@@ -294,12 +309,14 @@ pub fn listen_existing(
         refused_ms: Arc::new(AtomicU64::new(0)),
         thread: None,
         path: path.clone(),
+        inode,
     };
     let accepting = Accepting {
         id: spot.id.clone(),
         uid: spot.uid,
         owner: spot.owner.clone(),
         path,
+        inode,
         handed: spot.handed,
         slots: slots.clone(),
         signals: state.signals.clone(),
@@ -333,6 +350,7 @@ pub struct Accepting {
     pub uid: u32,
     pub owner: String,
     pub path: PathBuf,
+    pub inode: Inode,
     /// As [`Spot::handed`].
     pub handed: bool,
     pub slots: Arc<Slots>,
@@ -355,6 +373,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
         uid,
         owner,
         path,
+        inode,
         handed,
         slots,
         signals,
@@ -450,7 +469,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) -> Option<UnixListen
     if signals.handover.load(Ordering::Acquire) {
         return Some(listener);
     }
-    let _ = std::fs::remove_file(path);
+    vendetta_handover::remove_socket_if_inode(&path, inode);
     None
 }
 
@@ -684,17 +703,49 @@ mod tests {
             in_all: 8,
         });
         let listener = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        let inode = listener.inode;
         let (unix, _, open) = returns(move || stop_listener_handover(listener));
         let unix = unix.expect("handover returns the listener");
         assert_eq!(open.load(Ordering::Acquire), 0);
         let path = spot.dir.join("test.sock");
         let mut queued = UnixStream::connect(&path).unwrap();
         queued.write_all(b"echo\n").unwrap();
-        let next = listen_existing(unix, &spot, "test.sock", &slots, None, echo()).unwrap();
+        let next =
+            listen_existing((unix, inode), &spot, "test.sock", &slots, None, echo()).unwrap();
         let mut answer = String::new();
         queued.read_to_string(&mut answer).unwrap();
         assert_eq!(answer, "ok\n");
         returns(move || stop_listener(next));
+    }
+
+    /// A stopping listener removes its own socket, never one another proxy
+    /// bound at the path since.
+    #[test]
+    fn stopping_keeps_a_socket_another_proxy_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let spot = spot(dir.path());
+        let slots = Slots::new(Limits {
+            per_target: 8,
+            per_person: 8,
+            in_all: 8,
+        });
+        let listener = listen(&spot, "test.sock", &slots, None, echo()).unwrap();
+        let _other = bind(&spot, "test.sock").unwrap();
+        returns(move || stop_listener(listener));
+        UnixStream::connect(spot.dir.join("test.sock")).unwrap();
+    }
+
+    #[test]
+    fn a_socket_in_use_is_not_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let spot = spot(dir.path());
+        let path = spot.dir.join("test.sock");
+        let other = bind(&spot, "test.sock").unwrap();
+        remove_stale(&spot.dir, "test.sock");
+        UnixStream::connect(&path).unwrap();
+        drop(other);
+        remove_stale(&spot.dir, "test.sock");
+        assert!(!path.exists());
     }
 
     /// A burst of connections queued at once is served whole: the listener
@@ -766,6 +817,7 @@ mod tests {
         let mut active = UnixStream::connect(&path).unwrap();
         entered_rx.recv().unwrap();
 
+        let inode = listener.inode;
         let (unix_listener, _conns, open) = stop_listener_handover(listener);
         let unix_listener = unix_listener.expect("handover returns listener");
         assert!(path.exists());
@@ -776,8 +828,15 @@ mod tests {
         let handler2: Handler = Arc::new(|mut stream: UnixStream| {
             let _ = stream.write_all(b"new\n");
         });
-        let listener2 =
-            listen_existing(unix_listener, &spot, "test.sock", &slots, None, handler2).unwrap();
+        let listener2 = listen_existing(
+            (unix_listener, inode),
+            &spot,
+            "test.sock",
+            &slots,
+            None,
+            handler2,
+        )
+        .unwrap();
         let mut got_new = String::new();
         queued.read_to_string(&mut got_new).unwrap();
         assert_eq!(got_new, "new\n");

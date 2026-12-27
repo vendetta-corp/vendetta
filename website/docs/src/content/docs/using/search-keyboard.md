@@ -9,7 +9,7 @@ How to find things in the apps, and how to use the web client without the mouse,
 
 ## Search in a chat
 
-Pick **Search in chat** from the chat's menu. In the web client there is also a button in the chat's header.
+Tap the chat's title and pick **Search in chat**. In the web client there is also a button in the chat's header.
 
 - Type at least two characters. Case and accents are ignored.
 - The count reads "2 of 7", and the newest match is selected first.
@@ -70,7 +70,7 @@ A plugin's screen takes the letter its plugin asks for when it is free (Resource
 | :kbd[Alt+↓] / :kbd[Alt+↑] | Next chat / previous chat |
 | :kbd[Alt+Shift+↓] / :kbd[Alt+Shift+↑] | Next / previous chat needing you: a question, an approval or a usage limit, then unread replies |
 | :kbd[Alt+R] | Mark the chat as read |
-| :kbd[Alt+.] | The chat's actions, as its ⋯ menu; arrows move, <kbd>Enter</kbd> picks |
+| :kbd[Alt+.] | The chat's menu, as its title opens it; arrows move, <kbd>Enter</kbd> picks |
 | :kbd[Shift+Enter] | Send the message, from anywhere but a text box |
 | <kbd>Esc</kbd> | Close the chat |
 | <kbd>?</kbd> | Keyboard shortcuts |

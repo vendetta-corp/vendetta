@@ -137,6 +137,10 @@ pub struct Agent {
     /// harness says: `agent_info` names them, read again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
+    /// While it compacts its conversation, as its harness says: when that began,
+    /// whatever its state reads meanwhile. What was said stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<i64>,
 }
 
 /// A turn that ended on the provider refusing the login, as its harness
@@ -344,6 +348,10 @@ pub struct AgentInfo {
     /// harness says: `agent_info` names them, read again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_ms: Option<i64>,
+    /// While it compacts its conversation, as its harness says: when that began,
+    /// whatever its state reads meanwhile. What was said stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacting_ms: Option<i64>,
     /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,

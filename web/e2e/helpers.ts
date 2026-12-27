@@ -157,6 +157,9 @@ export async function watchAlerts(page: Page) {
   };
 }
 
+/** The title of the open chat, `name`'s where several are: the button that opens the chat's menu. */
+export const chatTitle = (page: Page, name?: string) => page.getByRole("main", name === undefined ? {} : { name }).locator(".chat__about");
+
 /** Reloads the full state from the open chat's menu, as a snapshot. */
 export async function refresh(page: Page) {
   // Its "Up to date" shows for a moment once the snapshot is in: watched for from before
@@ -169,7 +172,7 @@ export async function refresh(page: Page) {
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await chatTitle(page).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { pills: string[] }).pills), { timeout: 20_000 }).toContain("Up to date");
 }

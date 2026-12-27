@@ -78,6 +78,9 @@ impl State {
                 .live_states
                 .get(&topic.id)
                 .and_then(|live| live.choice_ms),
+            compacting_ms: (state != TopicState::Exited)
+                .then(|| self.live_states.get(&topic.id)?.compacting_ms)
+                .flatten(),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
                 .stale_builds
@@ -1532,6 +1535,7 @@ impl State {
                 topic.turn_started_ms,
                 topic.permission_mode,
                 topic.choice_ms,
+                topic.compacting_ms,
             )
         };
         let before: Vec<_> = changed

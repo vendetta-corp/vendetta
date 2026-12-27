@@ -5116,6 +5116,18 @@ extension AppModelTests {
         XCTAssertEqual(Double(started) / 1000, Date().timeIntervalSince1970 - 15 * 60, accuracy: 60)
     }
 
+    /// A chat whose agent compacts its conversation says so in its strip, from when it began.
+    func testACompactionIsSaidInTheStrip() async throws {
+        setenv("MUX_COMPACTING", "t-running", 1)
+        addTeardownBlock { unsetenv("MUX_COMPACTING") }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let since = try XCTUnwrap(model.state.topics["t-running"]?.compactingMs)
+        _ = await wait { model.feed("t-running").strip?.text == "Compacting…" }
+        XCTAssertEqual(model.feed("t-running").strip, StripLine(state: .running, text: "Compacting…", sinceMs: since))
+    }
+
     /// A chat whose history failed while its newest message was kept shows that one alone, and a
     /// Retry that fails again says so again.
     func testAFailedHistoryKeepsItsNewestMessageAndFailsAgainOnRetry() async throws {

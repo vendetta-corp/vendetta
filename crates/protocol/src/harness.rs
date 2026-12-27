@@ -155,6 +155,8 @@ pub enum Capability {
     NativeReports,
     /// Takes a conversation's display name as a launch argument.
     NamesAtLaunch,
+    /// Takes the id of its new conversation, a UUID, as a launch argument.
+    SessionAtLaunch,
     /// Resumes an exact conversation from its transcript file.
     ResumesFromFile,
     /// `/new` from a chat resets its idle conversation in the same process.

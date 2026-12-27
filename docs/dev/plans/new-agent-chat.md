@@ -15,10 +15,10 @@ is when the owner most needs to see the terminal.
 ## Files
 
 - `plugins/app/src/app/starting.rs`: each start's saved phase and choices (never the first
-  message), the launch the router binds by, and `opened_for`.
+  message; its row, on the agent's computer, is found by the chat's id), the launch the router binds by, and `opened_for`.
 - `plugins/app/src/app_server/starting.rs`: create, the start's thread (`create_agent
   {check_only}`, then `{defer_prompt}`, then bounded `deliver_first` calls), retry, and
-  deleting a starting chat.
+  deleting a starting chat; `resume` goes on after a restart with a start whose first message is saved.
 - `crates/chat-router/src/topics.rs` (`adopt`) and `transport.rs` (`Transport::opened_for`,
   `Opened`).
 - `src/control/methods/launch.rs` and `src/control/methods.rs` (`deliver_first`).

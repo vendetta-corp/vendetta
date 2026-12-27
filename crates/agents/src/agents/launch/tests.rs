@@ -337,6 +337,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         turn_started_ms: None,
         permission_mode: None,
         choice_ms: None,
+        compacting_ms: None,
     });
     let processes = [
         (100, (1, "fish".into())),
@@ -706,4 +707,31 @@ fn a_launch_readies_the_harness_its_command_runs() {
     );
     assert_eq!(launches(&["env", "A=1"]), None);
     assert_eq!(launches(&["/bin/bash", "-l"]), None);
+}
+
+#[test]
+fn only_the_very_process_a_start_began_is_its() {
+    let desk = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("last-start");
+    instance.set_var("XDG_STATE_HOME", desk.path());
+    let _entered = instance.enter();
+    assert!(last_start("claude", "thread").is_none());
+    let own = std::process::id();
+    let boot = vendetta_protocol_rt::process::boot_id();
+    let receipt = crate::agents::master_start::Receipt {
+        target: "$1:@1.%1".into(),
+        server: format!("/tmp/test,1,1,{}", boot.trim()),
+        pane_pid: own,
+        pane_start: crate::agents::discovery::process_start(own),
+    };
+    let key = launch_key(&["claude", "thread"]);
+    let path = resume_store().unwrap().join(format!("{key}.json"));
+    let intent = ResumeIntent {
+        receipt: Some(receipt),
+    };
+    save_launch_value(&path, &intent).unwrap();
+    let last = last_start("claude", "thread").unwrap();
+    assert!(last.is_process(own) && !last.exited());
+    // One started by hand beside it.
+    assert!(!last.is_process(own + 1));
 }

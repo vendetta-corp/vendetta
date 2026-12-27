@@ -8,7 +8,8 @@
 It takes out four things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
 their way to their computer, the open cards that stand for several computers (a change to `agents_may` then waits for
 `vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
-the owner took from the coordinator. A chat that has no other trace of such a message is marked, so that the version
+the owner took from the coordinator. In the message log, which is too large to copy, a new chat's first message that
+its agent never got is marked as not sent: the version before would keep it waiting for ever. A chat that has no other trace of such a message is marked, so that the version
 before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
 goes alone or with what holds it. What fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
 written. macOS's Python 3.9 runs it."""
@@ -189,6 +190,26 @@ def repair_chats(path, stamp):
     replace(path, new, path)
 
 
+def end_first(log):
+    """Marks the first messages of new chats that wait in LOG as not sent, as the worker does; says how many."""
+    if not log.exists():
+        return
+    db = sqlite3.connect(log, timeout=5, isolation_level=None)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("SELECT id, chat, data FROM row WHERE state = 'waiting' AND request IS NOT NULL").fetchall()
+        first = [(row, chat) for row, chat, data in rows if '"starts_by"' in (data or "") and (json.loads(data).get("kept") or {}).get("starts_by")]
+        for row, chat in first:
+            db.execute("UPDATE log SET rev = rev + 1")
+            db.execute("UPDATE row SET state = 'refused', why = 'not_started', rev = (SELECT rev FROM log), "
+                       "n = (SELECT coalesce(max(n), 0) + 1 FROM row WHERE chat = ?) WHERE id = ?", (chat, row))
+        db.execute("COMMIT")
+    finally:
+        db.close()
+    if first:
+        print(f"{len(first)} first messages of new chats{f' of {person(log)}' if person(log) else ''} whose agent did not get them are marked as not sent")
+
+
 def repair():
     """Each file by itself, the coordinator's list first, without which it does not start; whether all went well."""
     stamp, well = time.strftime("%Y%m%d-%H%M%S"), True
@@ -197,6 +218,12 @@ def repair():
             one(path, stamp)
         except Exception as error:
             print(f"NOT REPAIRED: {short(path)}: {why(error)}")
+            well = False
+    for worker in workers():
+        try:
+            end_first(worker / "log" / "log.db")
+        except Exception as error:
+            print(f"NOT REPAIRED: new chats' first messages: {short(worker)}: {why(error)}")
             well = False
     all_read()  # said, for a machine that went back with nobody watching: the words stay in the log
     no_updates()

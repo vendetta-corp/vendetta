@@ -2,104 +2,108 @@ import SwiftUI
 import UIKit
 import VendettaKit
 
-/// The chat's actions, in its bar: apart from the chat, as they read what changes
-/// with any chat (the listing, unread chats), so those never redraw its messages.
-struct ChatMenu: View {
-    @Environment(AppModel.self) private var model
-    let topic: String?
-    let running: Bool
-    let stopNow: Date
-    @Binding var photos: Bool
-    @Binding var refreshes: Int
-    /// How many times Search in chat was chosen.
-    @Binding var finds: Int
-    @Binding var inspecting: AgentInfoPage?
-    /// How much of the chat shows (`ChatViewMode`).
-    @Binding var mode: String
-    @Binding var changes: Bool
-    @Binding var renaming: Bool
-    @Binding var choosingManagers: Bool
-    @Binding var choosingTeam: Bool
-    @Binding var addingToTeam: Bool
-    @Binding var picturing: Bool
-    @Binding var confirmStop: Bool
-    @Binding var confirmForceStop: Bool
-    @Binding var confirmDelete: Bool
-    @Binding var restartAsking: String?
-    private var info: Topic? { model.feed(topic).topic }
-
-    var body: some View {
-        Menu {
-            ChatBarMenuItems(
-                topic: topic, stopNow: stopNow, photos: $photos, refreshes: $refreshes, finds: $finds,
-                inspecting: $inspecting, mode: $mode, changes: $changes, renaming: $renaming, choosingManagers: $choosingManagers,
-                choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing,
-                confirmStop: $confirmStop, confirmForceStop: $confirmForceStop, restartAsking: $restartAsking,
-                confirmDelete: $confirmDelete)
-        } label: {
-            let updateBadge = info.map { restartable($0) && model.updateLine($0) != nil } ?? false
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "ellipsis").foregroundStyle(Quiet.ink)
-                if updateBadge {
-                    Text("1")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Quiet.onTone)
-                        .padding(.horizontal, 4)
-                        .frame(minWidth: 15, minHeight: 15)
-                        .background(Quiet.ready, in: Capsule())
-                        .offset(x: 9, y: -9)
-                        .accessibilityLabel("1 update available")
-                }
-            }
-        }
-        .tint(Quiet.ink)
-        .accessibilityIdentifier("chat-actions")
-    }
-}
-
-extension ChatMenu {
-    /// Whether this chat's agent can restart from its menu: live, not starting, managed, in reach.
-    private func restartable(_ info: Topic) -> Bool {
-        info.state != .exited && !info.starting && info.access.manages && model.outOfReach(info) == nil
-    }
-}
-
 /// The chat's name and, below it, where its agent runs, in its bar: apart from the chat, as they
 /// read what changes with any chat, so those never redraw its messages. As wide as the room
-/// between the bar's buttons, so it stays centred and a long name truncates in every state.
-/// A tap opens everything about the agent.
-struct ChatTitle: View {
+/// beside the bar's buttons, so a long name truncates in every state. A tap opens the chat's menu.
+struct ChatTitle<Items: View>: View {
+    let topic: String?
+    let title: String
+    /// The room beside the bar's buttons; nil until the chat's width is known.
+    let width: CGFloat?
+    /// Where the screen's middle is in that room; its own middle unless given.
+    var middle: CGFloat?
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            // Like system bars, the title stops growing before accessibility sizes.
+            AroundMiddle(middle: middle) { ChatTitleWords(topic: topic, title: title).dynamicTypeSize(...DynamicTypeSize.xLarge) }
+                .frame(width: width)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+        }
+        .menuOrder(.fixed)
+        // As the button it is, it keeps its label's height: a bar's own menu button is lower than a finger needs.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .tint(Quiet.ink)
+        .accessibilityHint("Opens its menu")
+        .accessibilityIdentifier("chat-title")
+    }
+}
+
+/// How wide a chat's title is in its bar.
+enum ChatTitleWidth {
+    /// What the bar's buttons take on a side of the title: the margin, a button, and a gap.
+    static let button: CGFloat = 72
+
+    /// Between a button on each side, in a chat `chat` points wide; nil before that is known.
+    static func between(_ chat: CGFloat) -> CGFloat? {
+        chat > 0 ? max(120, chat - 2 * button) : nil
+    }
+
+    /// What is left free at the bar's end, with no button there.
+    private static let margin: CGFloat = 16
+
+    /// After the back button alone, on a phone held upright, with where the screen's middle is in it;
+    /// a wider chat has room enough between.
+    static func afterBack(_ chat: CGFloat) -> (width: CGFloat?, middle: CGFloat?) {
+        guard chat > 0, chat < 500 else { return (between(chat), nil) }
+        return (max(120, chat - button - margin), chat / 2 - button)
+    }
+}
+
+/// Places what fits around `middle`, and moves it no further than its room allows: a short title is
+/// centred on the screen, a long one takes all the room beside the back button.
+private struct AroundMiddle: Layout {
+    let middle: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: max(size.width, proposal.width.map { $0.isFinite ? $0 : 0 } ?? 0), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let words = subviews.first else { return }
+        let room = ProposedViewSize(width: bounds.width, height: bounds.height)
+        let width = words.sizeThatFits(room).width
+        let start = min(max(0, (middle ?? bounds.width / 2) - width / 2), max(0, bounds.width - width))
+        words.place(at: CGPoint(x: bounds.minX + start, y: bounds.midY), anchor: .leading, proposal: room)
+    }
+}
+
+/// What the menu under a chat's title begins with: the whole title, however long, and what is known
+/// of what its agent is for, its project and whom it works for. Then everything about the agent.
+struct ChatMenuHead: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     let title: String
-    /// The room between the bar's buttons; nil until the chat's width is known.
-    let width: CGFloat?
-    let open: () -> Void
-
-    /// What the bar's buttons take on each side of the title: the margin, a button, and a gap.
-    static let buttons: CGFloat = 72
-
-    /// The title's width in a chat `chat` points wide; nil before that is known.
-    static func width(in chat: CGFloat) -> CGFloat? {
-        chat > 0 ? max(120, chat - 2 * buttons) : nil
-    }
+    let details: () -> Void
 
     var body: some View {
-        Button {
-            Haptics.select()
-            open()
-        } label: {
-            // Like system bars, the title stops growing before accessibility sizes.
-            ChatTitleWords(topic: topic, title: title).dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .frame(width: width)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        let feed = model.feed(topic)
+        Section {
+            if feed.topic != nil {
+                Button(action: details) { Label("Details", systemImage: "info.circle") }
+            }
+            Button { UIPasteboard.general.string = title } label: { Label("Copy title", systemImage: "doc.on.doc") }
+        } header: {
+            Text(([title] + [Self.line(feed, model)].compactMap { $0 }).joined(separator: "\n"))
         }
-        .buttonStyle(.plain)
-        .disabled(topic == nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Shows where it runs, its model and its usage")
-        .accessibilityIdentifier("chat-title")
+    }
+
+    static func line(_ feed: ChatFeed, _ model: AppModel) -> String? {
+        let project = feed.topic.flatMap { $0.group == nil ? nil : model.listing.projectName($0) }
+        let words = [project, feed.place.first { $0.kind == .manager }?.text].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+}
+
+extension AppModel {
+    /// Whether a restart from this chat's menu moves its agent to a waiting build of its harness.
+    func updateWaits(_ info: Topic) -> Bool {
+        info.state != .exited && !info.starting && info.access.manages && outOfReach(info) == nil && updateLine(info) != nil
     }
 }
 
@@ -126,9 +130,16 @@ private struct ChatTitleWords: View {
                     .lineLimit(1).truncationMode(.tail)
                 if let info = feed.topic { ChatMarks(topic: info, only: phone ? .muted : nil) }
                 LookMark(mark: feed.headMark)
-                if topic != nil {
-                    Image(systemName: "chevron.down").symbolSize(9, .bold).foregroundStyle(Quiet.muted)
-                        .accessibilityHidden(true)
+                Image(systemName: "chevron.down").symbolSize(9, .bold).foregroundStyle(Quiet.muted)
+                    .accessibilityHidden(true)
+                if let info = feed.topic, model.updateWaits(info) {
+                    Text("1")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Quiet.onTone)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(Quiet.ready, in: Capsule())
+                        .accessibilityLabel("1 update available")
                 }
             }
             let placed = feed.place.contains { $0.kind != .manager }

@@ -142,6 +142,35 @@ fn a_pending_question_refuses_ordinary_input() {
     assert!(agent.received().is_empty());
 }
 
+/// Its bridge had the text and went without an answer: sent again, it would come twice.
+#[test]
+fn a_text_the_bridge_had_when_it_went_is_uncertain() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "silent");
+    let id = id_of(&world, &agent);
+    std::fs::write(world.dir.path().join("silent"), "").unwrap();
+    let error = world
+        .call("send_message", json!({"id": id, "text": "once"}))
+        .unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert_eq!(agent.received(), ["once"]);
+}
+
+#[test]
+fn a_picture_the_bridge_had_when_it_went_is_uncertain() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "silent");
+    id_of(&world, &agent);
+    std::fs::write(world.dir.path().join("silent"), "").unwrap();
+    let mut owner = Control::new(world.terminals.clone()).owner(Owner::Always);
+    let listed = owner.call("list_agents", json!({})).unwrap();
+    let id = listed["agents"][0]["id"].as_str().unwrap();
+    let image = crate::control::methods::decode_image("image/png", create_photos::PNG).unwrap();
+    let error = owner.send_image(id, &[image], "once", None).unwrap_err();
+    assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
+    assert_eq!((agent.received().len(), agent.photos().len()), (1, 1));
+}
+
 #[test]
 #[cfg_attr(
     target_os = "macos",
@@ -361,4 +390,102 @@ fn shared_listing_caches_reflect_writes_immediately() {
             .any(|p| p["id"] == alpha_id && p["name"] == "alpha-renamed"),
         "{projects_after}"
     );
+}
+
+#[test]
+fn a_handle_outlasts_its_agents_first_conversation_name_and_no_other() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    let listed_in = |session: &str| {
+        world.status(&agent, json!({"session_id": session}));
+        let mut listed = Value::Null;
+        wait("the listing has its conversation", || {
+            listed = world.listed(&agent).unwrap_or_default();
+            listed["session_id"] == session
+        });
+        listed
+    };
+    let looked = |id: &Value| {
+        world
+            .call("wait_for_agent", json!({"id": id, "timeout_seconds": 0}))
+            .ok()
+            .filter(|waited| waited["unavailable"] != true)
+    };
+    let id = listed_in("")["id"].clone();
+    // Named between the listing and the call: the process is the one listed.
+    world.status(&agent, json!({"session_id": "first"}));
+    let waited = looked(&id).unwrap();
+    let first = listed_in("first");
+    assert_eq!(first["id"], id, "one agent, one handle");
+    assert_eq!(
+        waited["agent"]["conversation_key"],
+        first["conversation_key"]
+    );
+
+    // With none again, as Codex after /new, it may get any: another handle,
+    // which the next name leaves behind.
+    let between = listed_in("")["id"].clone();
+    assert_ne!(between, id);
+    assert!(looked(&id).is_none());
+    world.status(&agent, json!({"session_id": "second"}));
+    assert!(looked(&between).is_none());
+    let second = listed_in("second")["id"].clone();
+    assert!(second != id && second != between);
+    for (handle, terminated) in [(&id, false), (&between, false), (&second, true)] {
+        let closed = world.call("close_agent", json!({"id": handle})).unwrap();
+        assert_eq!(closed["terminated"], terminated, "{closed}");
+    }
+}
+
+/// The listing the handle came from is the only one before the stop.
+#[test]
+fn an_agent_that_names_its_conversation_after_the_listing_is_still_stopped() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    world.status(&agent, json!({"session_id": ""}));
+    let mut listed = Value::Null;
+    wait("listed with no conversation", || {
+        listed = world.listed(&agent).unwrap_or_default();
+        listed["session_id"] == ""
+    });
+    world.status(&agent, json!({"session_id": "first"}));
+    let closed = world
+        .call("close_agent", json!({"id": listed["id"]}))
+        .unwrap();
+    assert_eq!(closed["terminated"], true, "{closed}");
+}
+
+/// Its first prompt came after Delete was asked: that conversation is not the
+/// one to delete, so the agent runs on.
+#[test]
+fn a_delete_leaves_an_agent_that_began_its_first_conversation() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unlisted");
+    world.status(&agent, json!({"session_id": "", "state": "idle"}));
+    let mut process = String::new();
+    wait("listed", || {
+        let listed = world.listed(&agent).unwrap_or_default();
+        process = listed["process_key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        !process.is_empty()
+    });
+    let mut worker = world.worker();
+    let mut listed = Value::Null;
+    wait("listed with no conversation", || {
+        let listing = worker.call("list_agents", json!({})).unwrap();
+        listed = (listing["agents"].as_array().unwrap().iter())
+            .find(|listed| listed["process_key"] == process.as_str())
+            .cloned()
+            .unwrap_or_default();
+        listed["session_id"] == "" && listed["state"] == "idle"
+    });
+    world.status(&agent, json!({"session_id": "first", "state": "running"}));
+    let deleted = worker.stop_and_delete(&process, &[listed], true).unwrap();
+    assert!(
+        deleted.is_err_and(|why| why.contains("changed while being stopped")),
+        "deleted with its first conversation"
+    );
+    assert!(world.listed(&agent).is_some(), "stopped");
 }

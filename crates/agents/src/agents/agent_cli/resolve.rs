@@ -173,7 +173,14 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
     let mut found = exited(&client.call("list_history", json!({"limit": 2000}))?);
     // Past the week the history lists, a conversation is still found by its key.
     if found.is_empty() {
-        found = exited(&conversation_history(client, reference)?);
+        let history = conversation_history(client, reference)?;
+        found = exited(&history);
+        let runs = |entry: &Value| entry["exited"] == false;
+        if found.is_empty()
+            && (history["entries"].as_array()).is_some_and(|entries| entries.iter().any(runs))
+        {
+            return listed_soon(client, reference).map(Target::Live);
+        }
     }
     match found.len() {
         0 => bail!(
@@ -181,6 +188,22 @@ pub(super) fn live_or_exited(client: &Client, reference: &str) -> Result<Target>
         ),
         1 => Ok(Target::Exited(found.remove(0))),
         count => bail!("{count} conversations have that key; name one by its process_key"),
+    }
+}
+
+/// How long an agent that runs may take to be listed: its worker may have just started.
+const LISTED_SOON: Duration = Duration::from_secs(5);
+
+/// The handle of the live agent `reference` names, which runs, once it is listed.
+fn listed_soon(client: &Client, reference: &str) -> Result<Value> {
+    let until = Instant::now() + vendetta_protocol::scaled(LISTED_SOON);
+    loop {
+        match resolve(client, reference, Scope::Live) {
+            Ok(id) => return Ok(id),
+            Err(error) if vendetta_protocol_rt::uncertain(&error) => return Err(error),
+            Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(250)),
+            Err(_) => bail!("That agent runs where Vendetta can't see it, so nothing was sent"),
+        }
     }
 }
 
