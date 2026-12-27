@@ -10,6 +10,7 @@ import { type ViewerItem, openMedia } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
 import { questionCard, showsButtons } from "../kit/question";
+import { serverLink } from "../kit/serverLink";
 import { outOfReach } from "../kit/rowLook";
 import { formatTime } from "../kit/time";
 import { REQUESTS, UNCONFIRMED, store, useApp } from "../model/store";
@@ -744,16 +745,27 @@ export const MessageRow = memo(function MessageRow({
       void store.openReferenced(linked);
       return true;
     }
+    // A link of the web app says which server it is about: this page's own opens here, too.
+    const at = web ? serverLink(web.hash) : undefined;
+    const route = at && store.ownRoute(at);
+    const named = route ? /^#\/conversation\/([0-9a-f]{32})(?:\/reply\/([0-9a-f]{16}))?$/.exec(route) : undefined;
+    if (named) {
+      void store.openReferenced({ hash: named[1], anchor: named[2] });
+      return true;
+    }
     // A page link, `file://` or `?page=`, opens the page the reply carries;
     // a web link to Vendetta opens the page it names. Other local paths go nowhere.
     const target = pageLinkTarget(href);
-    if (!target) return href.startsWith("file:");
+    if (!target) {
+      if (route) location.hash = route;
+      return !!route || href.startsWith("file:");
+    }
     const page = message.blobs.find((b) => isPage(b) && (pageName(b) === target.name || (!target.web && !b.fileName)));
     if (page) {
       window.dispatchEvent(new CustomEvent("vendetta-open-page", { detail: page.id }));
       return true;
     }
-    if (target.web && target.origin && store.isOwnOrigin(target.origin)) {
+    if (target.web && (at ? route : target.origin && store.isOwnOrigin(target.origin))) {
       void store.openPageLink(target.name);
       return true;
     }

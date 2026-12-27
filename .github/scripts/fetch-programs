@@ -1,0 +1,40 @@
+#!/bin/bash
+# fetch-programs DIR: the tests' programs, which nightly.yml's `programs` jobs build meanwhile, into DIR; then
+# DIR/done, or DIR/failed when there are none to come. Run beside a job's set-up: tests/fixtures/itest_build.py
+# waits for either. Both parts or none. Needs GH_TOKEN.
+set -uo pipefail
+dir=$1 run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID began=$SECONDS asked=0 gone=0
+# In all, downloads too: a job that then builds them itself stays within its limit.
+most=${FETCH_MOST:-720}
+trap '[ -e "$dir/done" ] || touch "$dir/failed"' EXIT
+left() { echo $((most - (SECONDS - began))); }
+mkdir -p "$dir"
+# They take some five minutes, and the repository has 1000 questions an hour for all its jobs.
+sleep "${FETCH_FIRST:-210}"
+while [ "$(left)" -gt 0 ]; do
+  # Those of an earlier day are listed after they are gone.
+  ready=$(timeout 30 gh api "$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name] | contains(["programs-1", "programs-2"])')
+  if [ "$ready" = true ]; then
+    for try in 1 2 3; do
+      [ "$(left)" -gt 0 ] || break
+      rm -rf "$dir/new"
+      if timeout "$(($(left) < 180 ? $(left) : 180))" gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n programs-1 -n programs-2 -D "$dir/new" &&
+        mv "$dir/new/programs-1/programs-1.tar.zst" "$dir/new/programs-2/programs-2.tar.zst" "$dir/"; then
+        touch "$dir/done"
+        exit 0
+      fi
+      echo "try $try failed"
+    done
+    exit 1
+  fi
+  asked=$((asked + 1))
+  if [ $((asked % 4)) = 1 ]; then
+    over=$(timeout 30 gh api "$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | test("programs [12]/2$")) and .status == "completed") | .conclusion] | if any(. != "success") then "failed" elif length == 2 then "built" else "" end')
+    [ "$over" != failed ] || { echo 'a programs job did not end well'; exit 1; }
+    # Built, and yet not there, twice: this run is an old one, begun again without them.
+    [ "$over" != built ] || gone=$((gone + 1))
+    [ "$gone" -lt 2 ] || { echo 'the programs are gone'; exit 1; }
+  fi
+  sleep "${FETCH_EVERY:-12}"
+done
+echo "none in $most s"

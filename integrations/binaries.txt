@@ -19,6 +19,7 @@ bin vendetta-harness-claude install
 bin vendetta
 bin vendetta-tui
 bin vendetta-app
+bin vendetta-web
 bin vendetta-telegram
 bin vendetta-telegram-group
 bin vendetta-discord

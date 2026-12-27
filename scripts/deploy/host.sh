@@ -67,13 +67,13 @@ mine() { [[ "$asked" == "$commit" && ("$by" == "$run" || "$run" == any) ]] || { 
 services() {
     local name pid
     if [[ -n "$mac" ]]; then
-        for name in notify schedule coordinator; do
+        for name in notify schedule coordinator web; do
             pid="$(launchctl print "gui/$(id -u)/dev.vendetta.$name" 2>/dev/null | sed -n 's/^[[:space:]]*pid = //p' | sed -n 1p || true)"
             [[ -z "$pid" ]] || echo "$name=$pid"
         done
     else
         for name in $(systemctl --user list-units --type=service --state=running --plain --no-legend vendetta-notify.service \
-            vendetta-schedule.service vendetta-coordinator.service 'vendetta-person-notify@*.service' \
+            vendetta-schedule.service vendetta-coordinator.service vendetta-web.service 'vendetta-person-notify@*.service' \
             'vendetta-person-schedule@*.service' 2>/dev/null | awk '{ print $1 }'); do
             echo "$name=$(systemctl --user show "$name" -p MainPID --value)"
         done
@@ -100,7 +100,10 @@ bring_up() {
         [[ "$good" != *" $name "* ]] || continue
         # One that kept ending is started again only once that is forgotten.
         [[ -n "$mac" ]] || systemctl --user reset-failed "$name" 2>/dev/null || true
-        if [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
+        if [[ -n "$mac" && "$name" == web ]]; then  # a program and plist of its own; stopping unloaded it
+            launchctl bootstrap "gui/$(id -u)" "$agents/dev.vendetta.web.plist" 2>/dev/null || true
+            launchctl kickstart -k "gui/$(id -u)/dev.vendetta.web"
+        elif [[ -n "$mac" ]]; then (. "$here/kit/install.sh"; install_launch_agent "$name"); else systemctl --user restart "$name"; fi \
             && echo "restarted $name" || echo "$name did not start"
     done
 }
@@ -206,6 +209,7 @@ keep_logs() {
     local file name
     [[ -n "$(logs)" ]] || return 0
     for name in $ran; do
+        case "$name" in web|vendetta-web.service) continue ;; esac  # it holds no log
         if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.$name"; else systemctl --user stop "$name"; fi
     done
     logs | while read -r file; do
@@ -247,7 +251,7 @@ install_here() {
         VENDETTA_RELEASE_URL="file://$here" bash ./install.sh --release "main-${commit:0:9}"
         # GitHub has no such release: plugins are built from the checkout, which must be at the commit.
         [[ -e "$source/.git" ]] || source="$here/kit"
-        checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
+        [[ ! -e "$source/.git" ]] || checkout_at "$source" "$commit" || echo "vendetta plugin install needs a clean checkout at ${commit:0:9}, which $source is not"
         (. ./install.sh; save_record "$config/install.toml" "$(record plugins)" "$source" "$commit")
         bring_up needed
     fi
@@ -265,6 +269,12 @@ stop_services() {
     echo "still running: $(services | tr '\n' ' ')"
 }
 
+# Ends the web app and has it start no more: its program goes.
+no_web() {
+    if [[ -n "$mac" ]]; then launchctl bootout "gui/$(id -u)/dev.vendetta.web"; launchctl disable "gui/$(id -u)/dev.vendetta.web"
+    else systemctl --user disable --now vendetta-web.service; fi 2>/dev/null || true
+}
+
 # Can be run again after it was cut short: nothing leaves before/ until it is in its place.
 back() {
     local file name unrepaired=""
@@ -278,6 +288,7 @@ back() {
             mv -f "$bin/.$name.back" "$bin/$name"
         done
         [[ -e bin/.vendetta-commit ]] || rm -f "$bin/.vendetta-commit"
+        [[ -e bin/vendetta-web || ! -e "$bin/vendetta-web" ]] || no_web
         for file in "$bin"/vendetta*; do [[ -e "bin/${file##*/}" ]] || rm -f "$file"; done
         for file in web marketplace/vendetta; do
             [[ -d "share/$file" ]] || continue

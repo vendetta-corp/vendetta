@@ -44,7 +44,7 @@ struct PageLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Named {
     page: String,
-    /// The web client a web link opens it in; none for a file.
+    /// The own web client of the server a web link names; none for a file.
     web: Option<String>,
     /// A file in a folder that is where a worker's pages folder is, under its
     /// state root (`vendetta_protocol_rt::state_directory`).
@@ -52,14 +52,18 @@ struct Named {
 }
 
 /// The page a link target names: a `.html` file (`file://` or a path), or a
-/// web client link `…/?page=NAME`.
+/// web link's ([`vendetta_protocol::web::linked_page`]).
 fn linked_page(target: &str) -> Option<Named> {
     let lower = target.to_ascii_lowercase();
     let (mut web, mut kept) = (None, false);
     let page = if lower.starts_with("http://") || lower.starts_with("https://") {
-        let (client, query) = target.split_once("/?page=")?;
-        web = vendetta_protocol::web_base(client);
-        vendetta_protocol::percent_decode(query.split(['&', '#']).next()?)?
+        let link = match target.split_once("/?page=") {
+            Some(_) => target.split(['&', '#']).next()?,
+            None => target,
+        };
+        let (server, page) = vendetta_protocol::web::linked_page(link)?;
+        web = Some(server);
+        page
     } else {
         let path = target.strip_prefix("file://").unwrap_or(target);
         let path = vendetta_protocol::percent_decode(path)?;
@@ -498,7 +502,8 @@ mod tests {
     #[test]
     fn page_links_are_found_in_link_targets_and_bare_web_links_never_in_code() {
         let text = "See [the plan](file:///home/a/.local/state/vendetta/pages/plan.html), \
-                    [web](https://host:8743/?page=my%20board) and https://x.ts.net/?page=list.\n\n\
+                    [web](https://host:8743/?page=my%20board) and https://x.ts.net/?page=list. \
+                    In [the web app](https://web.ts.net/#/at/y.ts.net:8743/view/my%20plan).\n\n\
                     `file:///p/skip.html` [site](https://example.com/page)\n\n\
                     ```\n[code](file:///p/code.html)\n```\n";
         let found = page_links(text);
@@ -511,7 +516,8 @@ mod tests {
             [
                 ("plan", None),
                 ("my board", Some("https://host:8743/")),
-                ("list", Some("https://x.ts.net/"))
+                ("list", Some("https://x.ts.net/")),
+                ("my plan", Some("https://y.ts.net:8743/"))
             ]
         );
         assert_eq!(

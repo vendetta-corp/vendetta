@@ -90,7 +90,7 @@ pub fn start(
         token: settings.token.clone(),
     };
     // References that open nowhere else link to the web client the worker serves.
-    let public_url = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN);
+    let web = vendetta_chat_router::service::web_client(&serving.control, PLUGIN);
     Runtime::start(
         serving,
         vendetta_chat_router::run::Platform {
@@ -108,7 +108,7 @@ pub fn start(
         master,
         settings.idle_timeout,
         settings.voice,
-        public_url,
+        web,
     )
 }
 

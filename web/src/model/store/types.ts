@@ -2,6 +2,7 @@
 import * as kit from "../../kit/rust";
 import { type AlertSound } from "../../kit/alerts";
 import { type Message } from "../../kit/models";
+import { readable } from "../../kit/serverLink";
 import { pageLink } from "../../kit/ui";
 import type * as Wire from "../../kit/wire";
 import { type NetworkPath } from "../session";
@@ -89,6 +90,7 @@ export function appLink(href: string): string | undefined {
 }
 
 export function parseRoute(hash: string): Route {
+  if (!readable(hash)) return { kind: "home" };
   const [head, ...rest] = hash.replace(/^#\/?/, "").split("/");
   const tail = decodeURIComponent(rest.join("/"));
   switch (head) {

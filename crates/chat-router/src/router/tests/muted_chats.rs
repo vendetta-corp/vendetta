@@ -201,16 +201,32 @@ fn references_use_the_web_client_where_the_transport_has_no_message_links() {
     );
     router.tick().unwrap();
     assert!(sent_texts(&harness).contains(&"See the fix.".to_owned()));
-    router.configure_web_links(Some("wss://host.ts.net:8743/v1".into()));
+    let host = "wss://host.ts.net:8743/v1";
+    router.configure_web_links(vendetta_protocol::WebClient::new(host, None));
     harness.lock().batches.insert(
         Some("first".into()),
         batch("second", &[("reply-2", &text)], false),
     );
     router.tick().unwrap();
+    let chat = vendetta_protocol::reference::conversation_hash("conversation-a");
+    let reply = vendetta_protocol::reference::reply_anchor("Done.");
+    let web =
+        format!("See [the fix](https://host.ts.net:8743/?conversation={chat}&reply={reply}).");
+    assert!(
+        sent_texts(&harness).contains(&web),
+        "{:?}",
+        sent_texts(&harness)
+    );
+    // In the web app at an address of its own, which names the server.
+    let app = Some("https://web.ts.net");
+    router.configure_web_links(vendetta_protocol::WebClient::new(host, app));
+    harness.lock().batches.insert(
+        Some("second".into()),
+        batch("third", &[("reply-3", &text)], false),
+    );
+    router.tick().unwrap();
     let web = format!(
-        "See [the fix](https://host.ts.net:8743/?conversation={}&reply={}).",
-        vendetta_protocol::reference::conversation_hash("conversation-a"),
-        vendetta_protocol::reference::reply_anchor("Done."),
+        "See [the fix](https://web.ts.net/#/at/host.ts.net:8743/conversation/{chat}/reply/{reply})."
     );
     assert!(
         sent_texts(&harness).contains(&web),
