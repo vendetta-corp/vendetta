@@ -283,6 +283,16 @@ fn what_a_client_reads_is_a_row_at_once_here_and_at_the_coordinator() {
         ("MESSAGE_LOG_LOOK", "300000"),
         ("MESSAGE_LOG_UNLISTED", "100"),
     ]);
+    reads_at_once();
+}
+
+#[test]
+fn what_a_client_reads_is_a_row_at_once_also_just_after_the_worker_started() {
+    timers(&[("MESSAGE_LOG_FIRST", "300000")]);
+    reads_at_once();
+}
+
+fn reads_at_once() {
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let a = Worker::start("a", "");

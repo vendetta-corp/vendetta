@@ -41,7 +41,8 @@ use vendetta_message_log::{
 };
 use vendetta_protocol::{conversation_identity, logged_identity, sandbox_identity};
 
-/// After the worker started, whose own start comes first.
+/// After the worker started, whose own start comes first: until then only what a client just read
+/// from is read.
 const FIRST: Duration = Duration::from_secs(30);
 /// How often running conversations' transcripts are looked at, one `stat` each.
 const LOOK: Duration = Duration::from_secs(5);
@@ -198,7 +199,6 @@ pub fn start() -> std::io::Result<()> {
             unsafe {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
-            // Messages are taken at once; only the transcripts wait.
             let first = Instant::now() + vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST);
             let mut earlier = true;
             let mut told = String::new();
@@ -219,20 +219,15 @@ pub fn start() -> std::io::Result<()> {
                     if vendetta_instance::ended() {
                         return;
                     }
-                    let wait = first.saturating_duration_since(Instant::now());
+                    keeper.early = Some(first).filter(|first| *first > Instant::now());
                     // Before the first deletion is carried out.
-                    if wait.is_zero()
+                    if keeper.early.is_none()
                         && std::mem::take(&mut earlier)
                         && let Err(error) = history::void_earlier_receipts()
                     {
                         eprintln!("Which deleted conversations ran again can't be told: {error:#}");
                     }
-                    let done = if wait.is_zero() {
-                        keeper.step()
-                    } else {
-                        keeper.take_given().map(|()| wait)
-                    };
-                    match done {
+                    match keeper.step() {
                         Ok(time) => rest(time, keeper.idle),
                         Err(error) => break error,
                     }
@@ -329,6 +324,35 @@ struct Target {
     later: bool,
 }
 
+impl Target {
+    /// Of a conversation the history does not have yet.
+    fn unlisted(updated_ms: i64, live: bool) -> Self {
+        Self {
+            path: None,
+            project: String::new(),
+            title: String::new(),
+            updated_ms,
+            live,
+            process: None,
+            created_ms: None,
+            later: false,
+        }
+    }
+
+    fn of(entry: history::Entry, path: Option<PathBuf>, live: bool) -> Self {
+        Self {
+            path,
+            live,
+            process: Some((entry.pid, entry.process_start)),
+            updated_ms: entry.updated_ms,
+            project: entry.project,
+            title: entry.title,
+            created_ms: None,
+            later: false,
+        }
+    }
+}
+
 /// A transcript's length and time.
 type Stamp = (u64, Option<SystemTime>);
 
@@ -347,6 +371,10 @@ struct Again {
 }
 
 struct Keeper {
+    /// The worker just started: until then nothing is listed, compared or deleted.
+    early: Option<Instant>,
+    /// Deletions may be noted that were not carried out yet.
+    deletions: bool,
     /// Its copier reads it too, a batch at a time, and the [`inbox`] writes to it.
     log: Arc<Mutex<Log>>,
     /// The newest change the copier was told of.
@@ -400,6 +428,8 @@ impl Keeper {
         let log = Arc::new(Mutex::new(log));
         copier::opened(&log);
         let mut keeper = Self {
+            early: None,
+            deletions: true,
             chats: named.collect(),
             log,
             told: 0,
@@ -442,7 +472,7 @@ impl Keeper {
         let rest = self.work()?;
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
-            copier::changed(!self.reading);
+            copier::changed(!self.reading || self.early.is_some());
             publish(&vendetta_protocol::Event::ChatLog {
                 worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
             });
@@ -453,11 +483,18 @@ impl Keeper {
     fn work(&mut self) -> Result<Duration, Error> {
         let now = Instant::now();
         self.idle = false;
-        self.delete_noted()?;
+        self.deletions |= std::mem::take(&mut noted().given);
+        if self.early.is_none() {
+            self.delete_noted()?;
+        }
         self.take_given()?;
-        self.take_listed(now)?;
+        if self.early.is_none() {
+            self.take_listed(now)?;
+        }
         self.look_at_said(now)?;
-        if now >= self.next_list {
+        if self.early.is_some() {
+            // What was said alone.
+        } else if now >= self.next_list {
             self.list(now)?;
         } else if now >= self.next_look {
             self.next_look = now + vendetta_protocol::timer("MESSAGE_LOG_LOOK", LOOK);
@@ -481,6 +518,9 @@ impl Keeper {
             if !more {
                 self.leave_first();
             }
+        } else if let Some(first) = self.early {
+            self.idle = true;
+            return Ok(first.saturating_duration_since(now));
         } else if let Some(key) = self.due_check(now) {
             match harness_link::link(&key.0) {
                 Ok(harness) => self.check(harness.get(), &key)?,
@@ -562,17 +602,7 @@ impl Keeper {
                 .filter(|path| path.is_file() || known.is_none())
                 .filter(|path| !path.as_os_str().is_empty());
             let path = named.or(known);
-            let target = Target {
-                path,
-                live,
-                process: Some((entry.pid, entry.process_start)),
-                updated_ms: entry.updated_ms,
-                project: entry.project,
-                title: entry.title,
-                created_ms: None,
-                later: false,
-            };
-            self.targets.insert(key, target);
+            self.targets.insert(key, Target::of(entry, path, live));
         }
         for kept in sandboxes::kept(None)? {
             let known = before
@@ -635,6 +665,10 @@ impl Keeper {
                 }
                 continue;
             }
+            if self.early.is_some() {
+                self.find(key);
+                continue;
+            }
             if self.targets.contains_key(key) || self.without.contains(&key.0) {
                 self.unlisted.remove(key);
                 continue;
@@ -648,6 +682,30 @@ impl Keeper {
         }
         self.look(|key, _| said.contains(key));
         Ok(())
+    }
+
+    /// Finds one conversation before any is listed. One the history does not have yet is looked for
+    /// by its harness.
+    fn find(&mut self, key: &Key) {
+        let known = self.targets.get(key);
+        if known.is_some_and(|known| known.path.is_some()) || self.without.contains(&key.0) {
+            return;
+        }
+        let conversation = vendetta_protocol::logged_key(&key.0, &key.1);
+        let target = match history::recorded(&conversation).into_iter().next() {
+            Some(entry) if entry.elsewhere() => return,
+            Some(entry) => {
+                let path = Some(PathBuf::from(&entry.session_file)).filter(|path| path.is_file());
+                let live = !entry.process_exited();
+                Target::of(entry, path, live)
+            }
+            None => known.cloned().unwrap_or_else(|| {
+                let now = chrono::Utc::now().timestamp_millis();
+                Target::unlisted(now, listed::named(key).is_some())
+            }),
+        };
+        self.targets.insert(key.clone(), target);
+        self.read.remove(key);
     }
 
     /// Has a sandbox's chat read from its first copy that was not read to its end.
@@ -1009,14 +1067,11 @@ impl Keeper {
 
     /// Deletes the rows of the conversations deleted since.
     fn delete_noted(&mut self) -> Result<(), Error> {
-        if !std::mem::take(&mut noted().given) {
-            return Ok(());
+        if self.deletions {
+            self.delete_notes()?;
+            self.deletions = false;
         }
-        let done = self.delete_notes();
-        if done.is_err() {
-            noted().given = true;
-        }
-        done
+        Ok(())
     }
 
     fn delete_notes(&mut self) -> Result<(), Error> {
