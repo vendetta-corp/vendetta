@@ -6,8 +6,8 @@
     repair.py --look    whether going back is free, while all runs; changes nothing
 
 It takes out four things, each file copied beside itself first: of the chats' files `owed`, the ids of messages on
-their way to their computer, the open cards that stand for several computers, whose change waits until the owner runs
-`vendetta owner confirm` on each, and `kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
+their way to their computer, the open cards that stand for several computers (a change to `agents_may` then waits for
+`vendetta owner confirm` on each, and shared launch settings are not known there), and `kept` of a stop or deletion under way, which the version before ends as asked without it; and `removed` of computers
 the owner took from the coordinator. A chat that has no other trace of such a message is marked, so that the version
 before says there that it may not have arrived. A new field gets its rule here: only what it means tells whether it
 goes alone or with what holds it. What fails is named and the rest is done. It says which of the owner's chats, of a person's only how many, never what was
@@ -101,7 +101,7 @@ def taken_out(path, value):
     whose = f" of {person(path)}'s" if person(path) else ""
     owed, found = value.get("owed"), []
     for count, what, all_of in ((len(owed) if isinstance(owed, list) else "unreadable", "messages on their way", objects(owed) if "owed" in value else None),
-                                (len(open_cards(value)), "open cards for several computers, whose change waits for `vendetta owner confirm` on each", open_cards(value) or None),
+                                (len(open_cards(value)), "open cards for several computers (a change to `agents_may` then waits for `vendetta owner confirm` on each, and shared launch settings are not known there)", open_cards(value) or None),
                                 (len(kept_ends(value)), "`kept` marks of stops or deletions under way", kept_ends(value) or None)):
         if all_of is not None:
             named = counted(str(titles.get(written(one.get("destination"))) or "a chat without a name") for one in all_of)
@@ -234,8 +234,8 @@ def saved(log):
     names, odd = {"waiting": [], "given": [], "may_have_arrived": []}, 0
     for state, title, data in rows:
         try:
-            kept = json.loads(data or "{}").get("kept")
-            if kept is not None and (state != "may_have_arrived" or not kept.get("to")):
+            data = json.loads(data or "{}")
+            if "kept" in data and (state != "may_have_arrived" or not (data["kept"] or {}).get("to")):
                 names[state].append(str(title or "a chat without a name"))
         except (AttributeError, TypeError, ValueError):
             odd += 1

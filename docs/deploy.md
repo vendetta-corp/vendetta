@@ -40,11 +40,12 @@ ssh = "me@coordinator.example"
   updates that wait for a manager on another computer: once the coordinator is new they go out by themselves.
 - **What the version before cannot read** is taken out on going back, with the services stopped, by `scripts/deploy/repair.py`,
   which every deploy copies along: messages on their way to their computer, the mark that a stop or deletion under way
-  was of a kept agent, open cards that stand for several computers, whose change then waits for `vendetta owner
-  confirm` on each, and the note that a computer was removed for good, whose chats show again. It says which chats (of
-  a person's, how many), and leaves each file as it was beside it, `NAME.before-back-DATE`. The version before says in
-  each chat that a message may not have arrived. A repair that fails or takes over 2 minutes keeps nothing stopped:
-  `deploy.py --look` says what failed, and `--back COMMIT` does it again.
+  was of a kept agent, open cards that stand for several computers (a change to `agents_may` then waits for `vendetta
+  owner confirm` on each, and shared launch settings are not known there), and the note that a computer was removed
+  for good, whose chats show again. It says which chats (of a person's, how many), and leaves each file as it was
+  beside it, `NAME.before-back-DATE`. The version before says in each chat that a message may not have arrived. A
+  repair that fails or takes over 2 minutes keeps nothing stopped: `deploy.py --look` says what failed, and `--back
+  COMMIT` does it again.
   `--repair PROGRAM` takes its place; `PROGRAM --try`, run before the install, must change nothing.
 - **A deploy cut short** is finished or undone before another commit: run it again, which checks everything
   against what ran before it, or `--back`.

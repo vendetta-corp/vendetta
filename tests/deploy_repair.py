@@ -135,8 +135,8 @@ def main() -> None:
         write(own, carded(False, True))
         write(ann, carded(False, True).replace(b'{"request":"c0","destination":{"channel":"app","thread":"t1","group":"g1"},"message":"m0"},', b""))
         said = run("--look")
-        assert "going back is free" in said and "1 open cards for several computers, whose change waits for `vendetta owner confirm` on each: Boat (1)" in said, said
-        assert "1 open cards for several computers, whose change waits for `vendetta owner confirm` on each of ann's, from" in said, said
+        assert "going back is free" in said and "1 open cards for several computers (a change to `agents_may` then waits for `vendetta owner confirm` on each, and shared launch settings are not known there): Boat (1)" in said, said
+        assert "1 open cards for several computers (a change to `agents_may` then waits for `vendetta owner confirm` on each, and shared launch settings are not known there) of ann's, from" in said, said
         run()
         assert own.read_bytes() == carded(False) and ann.read_bytes() == chats()
         # A stop or deletion under way goes on without the mark that its agent was kept.
@@ -171,6 +171,10 @@ def main() -> None:
             (1, "read", "r1", WORDS, kept), (1, "given", "r2", WORDS, json.dumps({"attempt": "a"})), (1, "given", None, WORDS, None)])
         log.commit()
         assert "going back is free" in run("--look")
+        log.execute("INSERT INTO row VALUES (2, 'given', 'r0', ?, '{\"kept\":null}')", (WORDS,))
+        log.commit()
+        assert "1 saved messages are with their agents" in run("--look", ok=False)
+        log.execute("DELETE FROM row WHERE request = 'r0'")
         log.executemany("INSERT INTO row VALUES (?, ?, ?, ?, ?)", [
             (1, "waiting", "r3", WORDS, kept), (1, "waiting", "r4", WORDS, kept), (2, "waiting", "r5", WORDS, kept), (2, "given", "r6", WORDS, kept)])
         log.commit()
