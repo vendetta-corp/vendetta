@@ -154,6 +154,13 @@ paths = ["plugins/app/src/app/**", "crates/chat-router/src/histories.rs", "crate
 note = "More random orders of lost links, restarts, turns, opens and retries than the gate's three; a failure prints its seed."
 
 [[test]]
+run = "cargo nextest run -p vendetta-agents a_line_of_very_many_blocks_never_keeps_the_log_from_others_for_long"
+paths = ["crates/agents/src/agents/message_log.rs", "crates/agents/src/agents/message_log/{part,sandboxes}.rs", "crates/agents/src/agents/message_log/tests/sandboxes.rs"]
+tier = "nightly"
+within = "tests/rust-tests"
+note = "One very long line of a sandbox's transcript, about 31 s; the gate's profile leaves it out (.config/nextest.toml)."
+
+[[test]]
 run = "cargo test --workspace --locked --doc"
 tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]

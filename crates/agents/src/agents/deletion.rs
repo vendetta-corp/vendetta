@@ -330,8 +330,19 @@ pub fn carry_out(
     unless_kept: bool,
 ) -> Result<Option<String>> {
     let (continues, gone) = carry_out_told(confirmed, terminals, chooser, unless_kept)?;
+    for gone in &gone {
+        forget_log(&gone.conversation);
+    }
     tell(&gone);
     Ok(continues)
+}
+
+/// [`carry_out`] of a removed sandbox's: what was said in it stays in the message log, until its
+/// owner deletes the chat.
+pub fn carry_out_removed(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> Result<()> {
+    let (_, gone) = carry_out_told(confirmed, terminals, chooser, false)?;
+    tell(&gone);
+    Ok(())
 }
 
 /// A conversation deleted that left no entry to plan with, only what Vendetta
@@ -343,6 +354,7 @@ pub fn forgotten(conversation: &str, processes: Vec<String>, unless_kept: bool) 
         Ok(())
     })?;
     let [conversation] = gone;
+    forget_log(&conversation);
     tell(&[DeletedConversation {
         conversation,
         processes,
@@ -357,7 +369,8 @@ fn tell(gone: &[DeletedConversation]) {
 }
 
 /// [`carry_out`] of what the coordinator told of itself: the conversations
-/// deleted come back instead of being told again.
+/// deleted come back instead of being told again. The log stays as it is: the deletion told of
+/// took its rows, or, of a removed sandbox, left them.
 pub fn carry_out_told(
     confirmed: &Deletion,
     terminals: &Terminals,
@@ -479,12 +492,15 @@ fn forget(gone: &[String], processes: &[String]) {
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
-    // Their rows in the message log; the harness's own files stay.
-    let _ = crate::agents::message_log::forget(gone);
     // Their drawn pictures.
     crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
+}
+
+/// Its rows in the message log; the harness's own files stay.
+fn forget_log(conversation: &str) {
+    let _ = crate::agents::message_log::forget(&[conversation.to_owned()]);
 }
 
 #[cfg(test)]

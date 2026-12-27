@@ -495,11 +495,17 @@ pub(super) fn plan_deletion(
     // The sandbox's plan goes back to it as it came; the rest is wrapped.
     let mut asked = args.clone();
     unless_kept(control, &mut asked);
-    let mut inner = forward_raw(links, &target, "plan_history_deletion", asked)?;
+    let mut inner =
+        forward_raw(links, &target, "plan_history_deletion", asked).map_err(super::teams::stays)?;
     let inner_plan = inner["plan"].take();
     wrap(&target.sandbox, &mut inner);
     inner["plan"] = inner_plan;
     let entry = sandbox_entry(&target.sandbox, &inner["plan"]["entries"][0][0])?;
+    ensure!(
+        sandbox_key(&target.sandbox, &target.key).as_deref()
+            == Some(&*vendetta_agents::agents::lifecycle::conversation(&entry)),
+        "The sandbox planned another conversation's deletion"
+    );
     let host = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<_> = host.entries[0]
         .1
@@ -565,7 +571,8 @@ pub(super) fn delete_history(
             unless_kept: args.unless_kept || !control.decides_for_owner(),
         })?,
         Duration::from_secs(60),
-    )?;
+    );
+    let result = result.map_err(super::teams::stays)?;
     let deleted: HistoryDeleted = serde_json::from_value(result)?;
     control.carry_out_deletion(&fresh)?;
     // Its history shows the deletion at once, not at the next refresh.
