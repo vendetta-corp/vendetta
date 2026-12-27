@@ -1463,6 +1463,11 @@ pub trait Transport: Send {
     fn opened_histories(&mut self) -> Vec<Destination> {
         Vec::new()
     }
+    /// Whether the chat has a reply the owner has not read, or a message of
+    /// theirs that waits to be sent, where that is known.
+    fn owner_not_done(&self, _destination: &Destination) -> bool {
+        false
+    }
     /// The chats without their history, the last active first, and how many of them are to be
     /// read soon: those with something the owner may have missed.
     fn unread_histories(&self) -> (Vec<Destination>, usize) {

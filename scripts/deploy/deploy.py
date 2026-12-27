@@ -327,7 +327,7 @@ class Host:
         if off := sorted({plugin.split("=")[0] for plugin in self.before["plugins"]} - listed):
             self.say("plugins this version does not run here: " + ", ".join(off))
         if ended:
-            self.say("agents that ended meanwhile: " + ", ".join(a.get("title") or a["provider"] for a in ended))
+            self.say("agents that ended meanwhile: " + ", ".join(a.get("title") or a.get("provider") or "one" for a in ended))
 
     def people(self, commit):
         """Brings people's workers and sandboxes to the install, once the commit's sandbox image is built."""
@@ -344,8 +344,21 @@ class Host:
 
 
 def nameless(error):
-    """What ssh said, without the address it said it of."""
-    return re.sub(r"\S*@\S+|\bhost(name)? \S+|\S*\b\d+(\.\d+){3}\b\S*|\S*(:[0-9a-f]*){3,}\S*|\S+\.ts\.net\S*", "…", error)
+    """The end of what ssh said, without the addresses and home folders it named. A name of dots is a machine's,
+    but for a file's or a service's."""
+    if len(error) > 1500:
+        error = re.sub(r"^\S+", "…", error[-1500:])
+    error = re.sub(r"/(Users|home)/[^/\s]+", "~", error)
+    return re.sub(r"\S*@\S+|\bhost(name)? \S+|\S*\b\d+(\.\d+){3}\b\S*|\S*(:[0-9a-f]*){3,}\S*"
+                  r"|(?<![\w./-])(?!dev\.vendetta\.)(\w[\w-]*\.)+(?!(sh|py|toml|json|gz|db|log|service|plist|conf)\b)[a-z][a-z0-9-]+\b(?!\.\w)",
+                  "…", error, flags=re.I)
+
+
+def each(answers, name, *more):
+    """Whether ANSWERS lists objects that each have a word for NAME, and for MORE a word or nothing."""
+    return isinstance(answers, list) and all(
+        isinstance(one, dict) and isinstance(one.get(name), str)
+        and all(isinstance(one.get(key), str | None) for key in more) for one in answers)
 
 
 def parsed(text):
@@ -359,10 +372,10 @@ def parsed(text):
         except ValueError:
             facts[key] = None
     listed = facts["workers"].get("workers") if isinstance(facts["workers"], dict) else facts["workers"]
-    whole = isinstance(listed, list) and all(isinstance(worker, dict) and "id" in worker for worker in listed)
-    facts["workers"] = listed if whole else None
-    for key in ("link", "agents"):
-        facts[key] = facts[key] if isinstance(facts[key], dict) else None
+    facts["workers"] = listed if each(listed, "id", "revision") else None
+    facts["link"] = facts["link"] if each([facts["link"]], "state", "worker_id") else None
+    agents = facts["agents"].get("agents") if isinstance(facts["agents"], dict) else None
+    facts["agents"] = facts["agents"] if each(agents, "process_key", "title", "provider") else None
     for key in ("plugins", "pids", "replaced", "differs", "services"):
         facts[key] = facts.get(key, "").split()
     return facts
@@ -410,23 +423,22 @@ def together(hosts, work):
 
 
 def others(coordinator, workers, commit):
-    """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name."""
+    """Why each of WORKERS the coordinator does not see on COMMIT is wrong, by name; and what the coordinator
+    does not say."""
     until = time.monotonic() + SETTLE
     while True:
         listed = coordinator.facts()["workers"]
-        if listed is None:
-            if time.monotonic() > until:
-                raise Failed("the coordinator does not say what its workers run")
-            time.sleep(min(3, SETTLE / 5))
-            continue
-        seen = {worker["id"]: worker for worker in listed}
-        wrong = {}
+        seen = {worker["id"]: worker for worker in listed or []}
+        wrong, unsaid = {}, "the coordinator does not say what its workers run" if listed is None else ""
         for host in workers:
-            worker = seen.get((host.after["link"] or {}).get("worker_id"))
+            link = host.after["link"] or {}
+            worker = seen.get(link.get("worker_id"))
             if worker and (worker.get("state") != "linked" or worker.get("revision") != commit):
                 wrong[host.name] = f"the coordinator sees it {worker.get('state')} on {(worker.get('revision') or '?')[:9]}"
-        if not wrong or time.monotonic() > until:
-            return wrong
+            elif not worker and link.get("state") == "linked":
+                unsaid = unsaid or f"the coordinator does not say what {host.name} runs"
+        if not (wrong or unsaid) or time.monotonic() > until:
+            return wrong, unsaid
         time.sleep(min(3, SETTLE / 5))
 
 
@@ -508,10 +520,12 @@ def deploy(args):
     for host in done:
         if host.coordinator:
             try:
-                unlike = others(host, [other for other in done if not other.coordinator], commit)
-            except Failed as error:  # its deploy stays open: the next one checks it again
-                failed[host.name] = str(error)
-                host.say(f"FAILED: {error}; it goes back by itself unless it is deployed again")
+                unlike, unsaid = others(host, [other for other in done if not other.coordinator], commit)
+            except Failed as error:
+                unsaid = str(error)
+            if unsaid:  # its deploy stays open: the next one checks it again
+                failed[host.name] = unsaid
+                host.say(f"FAILED: {unsaid}; it goes back by itself unless it is deployed again")
     _, late = together([host for host in done if host.name in unlike], lambda host: host.go_back(commit, unlike[host.name]))
     failed |= late
     good = [host for host in done if host.name not in failed]

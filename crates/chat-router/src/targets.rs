@@ -138,6 +138,15 @@ impl Router {
         (matches.next().is_none() && unique(agents, first)).then_some(first)
     }
 
+    /// Whether what is written in `chat` goes to the agent of `topic`: its own
+    /// chat, or the main one for the Master.
+    pub(super) fn chat_of(&self, topic: &Topic, chat: &Destination) -> bool {
+        topic.destination.as_ref() == Some(chat)
+            || (chat.thread.is_none()
+                && self.has_master
+                && self.last_master.as_ref() == Some(&topic.conversation_key))
+    }
+
     /// The Master that ran last, where another one starts.
     pub(super) fn last_master_ran(&self) -> Option<Whom> {
         let topic = self.state.topics.iter().find(|topic| {
