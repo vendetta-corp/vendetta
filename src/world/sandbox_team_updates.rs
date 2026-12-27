@@ -392,12 +392,11 @@ fn a_sandbox_managers_quiet_reply_stays_silent_on_the_host_through_the_activity_
     let before = pair.typed(pair.manager_pid).len();
     pair.turn(&pair.member_agents[0], "MEMBER_ONE");
     wait("the manager told", || told(before));
-    wait("its turn is quiet", || {
-        pair.host
-            .agents(NAME)
-            .iter()
-            .any(|agent| agent["conversation_key"] == pair.manager && agent["quiet"] == true)
-    });
+    let quiet = |quiet: bool| {
+        let mut agents = pair.host.agents(NAME).into_iter();
+        agents.any(|agent| agent["conversation_key"] == pair.manager && agent["quiet"] == quiet)
+    };
+    wait("its turn is quiet", || quiet(true));
     journal_turn(&pair, &pair.manager_agent, "QUIET_MANAGER");
     pair.turn(&pair.manager_agent, "MANAGER_ONE");
 
@@ -411,6 +410,8 @@ fn a_sandbox_managers_quiet_reply_stays_silent_on_the_host_through_the_activity_
     let before = pair.typed(pair.manager_pid).len();
     pair.turn(&pair.member_agents[1], "MEMBER_TWO");
     wait("the manager told again", || told(before));
+    // The last turn's mark goes once the send returns, after its text is typed.
+    wait("its turn is not quiet", || quiet(false));
     journal_turn(&pair, &pair.manager_agent, "LOUD_MANAGER");
     wait("the loud reply alerts", || {
         alerts().iter().any(|agent| agent == "LOUD_MANAGER")

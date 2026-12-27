@@ -1,7 +1,7 @@
 //! Whether a conversation is proved unused since a time. Only then does one deleted while its
 //! computer was off go; whatever is missing or not known leaves it.
 
-use super::{Key, copier, session};
+use super::{Key, copier, is_sandboxes, sandboxes, session};
 use crate::agents::{harness_link, history, lifecycle};
 use anyhow::{Context, Result};
 use std::{
@@ -11,14 +11,13 @@ use std::{
 };
 use vendetta_harness::{Harness, wire::SaidSince};
 use vendetta_message_log::Kind;
-use vendetta_protocol::conversation_identity;
+use vendetta_protocol::logged_identity;
 
 /// Whether anything was said to `conversation` after `at_ms`, whoever said it: false only when each
 /// transcript the history or the log names of it is there, and all it says since is known to be
 /// nobody's words. An error is that it can't be told.
 pub fn told_since(conversation: &str, at_ms: i64) -> Result<bool> {
-    let (harness, session) =
-        conversation_identity(conversation).context("It names no conversation")?;
+    let (harness, session) = logged_identity(conversation).context("It names no conversation")?;
     // The worker links before its plugins run.
     let link = harness_link::held(harness)?;
     told(link.get(), &(harness.into(), session.into()), at_ms)
@@ -36,8 +35,14 @@ pub(super) fn ran_again(key: &Key) -> Result<bool> {
 }
 
 pub(super) fn told(harness: &dyn Harness, key: &Key, at_ms: i64) -> Result<bool> {
-    let named = history::session_files_of(&key.0, &key.1)?;
-    let mut files: BTreeSet<PathBuf> = named.into_iter().map(PathBuf::from).collect();
+    let mut files: BTreeSet<PathBuf> = if is_sandboxes(key) {
+        let kept = sandboxes::kept(Some(key))?.pop().filter(|kept| kept.whole);
+        let kept = kept.context("Its transcript is not all here")?;
+        kept.files.into_iter().map(|(path, _)| path).collect()
+    } else {
+        let named = history::session_files_of(&key.0, &key.1)?;
+        named.into_iter().map(PathBuf::from).collect()
+    };
     if let Some(log) = copier::await_log()? {
         let log = copier::lock(&log);
         let rows = log.rows_after(&key.0, &key.1, at_ms)?;
@@ -71,7 +76,7 @@ fn said(harness: &dyn Harness, key: &Key, file: &Path, at_ms: i64) -> Result<boo
         return Ok(false);
     }
     harness.said_since(&SaidSince {
-        session_id: key.1.clone(),
+        session_id: session(key, None).session_id,
         path: file.to_owned(),
         at_ms,
     })

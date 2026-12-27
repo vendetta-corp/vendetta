@@ -1,0 +1,151 @@
+//! The message log's rows as chat messages, drawn as history's are; and what a chat shows, to
+//! compare with them.
+
+use super::{Hub, State, transport::entry_message};
+use crate::{app_wire as wire, media_store::Carried};
+use serde_json::json;
+use vendetta_protocol::rpc::chat_log::LogRow;
+
+/// Whether `row` says `name` in its data.
+fn says(row: &LogRow, name: &str) -> bool {
+    row.data.as_ref().is_some_and(|data| data[name] == true)
+}
+
+/// A final reply's anchor, which links name it by.
+pub(crate) fn log_anchor(row: &LogRow) -> Option<String> {
+    let last = row.kind == "reply" && !says(row, "interim") && !says(row, "error");
+    (last && !row.text.trim().is_empty())
+        .then(|| vendetta_protocol::reference::reply_anchor(&row.text))
+}
+
+/// Gives the owner's `message` what it carried. Pictures its harness `stored` are the row's files.
+fn carry(message: &mut wire::Message, carried: Carried, stored: bool) {
+    let blobs = carried.blobs.into_iter();
+    message.blobs = blobs
+        .filter(|blob| !(stored && blob.mime.starts_with("image/")))
+        .collect();
+    for (mark, blob) in carried.spoken {
+        let spoken = message.spoken.iter_mut().find(|spoken| spoken.mark == mark);
+        if let Some(spoken) = spoken {
+            spoken.blob = Some(blob);
+        }
+    }
+    if !message.blobs.is_empty() {
+        message.kind = carried.kind;
+    }
+    if message.kind == wire::Kind::Voice {
+        let text = std::mem::take(&mut message.text);
+        message.transcript = Some(text).filter(|text| !text.is_empty());
+        message.links.clear();
+    }
+}
+
+impl Hub {
+    /// Notes what the owner's message `id` carried, once it names the row it became: the row then
+    /// shows it.
+    pub(crate) fn note_sent(&self, state: &State, topic: &Option<String>, id: &str) {
+        let messages = state.messages.get(topic).into_iter().flatten();
+        let Some(message) = messages.rev().find(|message| message.id == id) else {
+            return;
+        };
+        let carries = !message.blobs.is_empty() || !message.spoken.is_empty();
+        if let [source] = message.sources.as_slice()
+            && message.from == wire::Sender::Owner
+            && carries
+            && let Err(error) = self.media().record_sent(source, message)
+        {
+            eprintln!("What a message carried was not noted for its row: {error:#}");
+        }
+    }
+
+    /// What `row` draws; none where it draws no message. `topic` is the app's own chat of the same
+    /// conversation, which has the files its messages carried.
+    pub(crate) fn log_message(
+        &self,
+        state: &State,
+        topic: &Option<String>,
+        row: &LogRow,
+    ) -> Option<wire::Message> {
+        // What it asks; the call's own row says the rest.
+        let asked = matches!(row.kind.as_str(), "question" | "approval")
+            .then(|| row.data.as_ref()?["asked"].as_str())
+            .flatten();
+        let owner = matches!(row.kind.as_str(), "message" | "answer");
+        let thinking = row.kind == "thinking";
+        let drawn = owner || thinking || row.kind == "reply" || asked.is_some();
+        // Unshown: it may not be the owner's words, though it stands where those do.
+        if !drawn || row.erased || says(row, "command") || says(row, "unshown") {
+            return None;
+        }
+        let origin = row.data.as_ref().map(|data| data["origin"].clone());
+        let entry: crate::HistoryEntry = serde_json::from_value(json!({
+            "owner": owner, "text": asked.unwrap_or(&row.text), "ts_ms": row.at_ms, "key": row.key,
+            "response": thinking || says(row, "interim"), "thinking": thinking,
+            "anchor": log_anchor(row), "origin": origin,
+        }))
+        .ok()?;
+        // With no chat here none is known: no topic would be the root chat.
+        let files = (entry.anchor.as_ref().zip(topic.as_deref()))
+            .map(|(anchor, topic)| self.media().reply_files(Some(topic), anchor))
+            .unwrap_or_default();
+        let carried = (row.request.as_ref().filter(|_| owner))
+            .and_then(|request| self.media().carried(request));
+        let said = !row.text.trim().is_empty();
+        let message = said.then(|| entry_message(self, state, topic, &entry, files));
+        // Files alone.
+        let bare = || {
+            let from = match owner {
+                true => wire::Sender::Owner,
+                false => wire::Sender::Agent,
+            };
+            let text = String::new();
+            let kind = wire::Kind::Text;
+            wire::Message::new(String::new(), None, from, row.at_ms, kind, text)
+        };
+        let some = !row.files.is_empty() || carried.is_some();
+        let mut message = message.flatten().or_else(|| some.then(bare))?;
+        if let Some(carried) = carried {
+            carry(&mut message, carried, !row.files.is_empty());
+        }
+        // Its views know the chat a message is in by the row's.
+        message.topic = Some(row.chat.clone());
+        message.id = format!("{}.{}", row.chat, row.key);
+        message.history = true;
+        message.reply_to = row.about.map(|key| format!("{}.{key}", row.chat));
+        message.client_id = row.request.clone();
+        message.receipt = match row.state.as_deref() {
+            Some("waiting" | "given") => Some(wire::Receipt::Waiting),
+            Some("read") => Some(wire::Receipt::Read),
+            Some("refused") => Some(wire::Receipt::Dropped),
+            Some("cancelled") => Some(wire::Receipt::Cancelled),
+            _ => None,
+        };
+        Some(message)
+    }
+}
+
+impl State {
+    /// The chat of a conversation of `worker`, as that worker names it.
+    pub(crate) fn log_topic(&self, worker: &str, conversation: &str) -> Option<String> {
+        let own = worker.is_empty() || self.own_id() == Some(worker);
+        let key = match own {
+            true => Some(conversation.to_owned()),
+            false => vendetta_protocol::worker_key(worker, conversation),
+        };
+        self.chats.get(&key?).cloned()
+    }
+
+    /// The worker whose log this app reads its own chats in.
+    pub(crate) fn log_worker(&self) -> String {
+        self.own_id().unwrap_or_default().to_owned()
+    }
+
+    /// The final replies a chat shows: when each was given, and its anchor.
+    pub(crate) fn shown_replies(&self, topic: &str) -> Vec<(i64, String)> {
+        let messages = self.messages.get(&Some(topic.to_owned()));
+        let messages = messages.into_iter().flatten();
+        messages
+            .filter_map(|message| Some((message.ts, message.anchor.clone()?)))
+            .collect()
+    }
+}

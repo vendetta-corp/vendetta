@@ -197,8 +197,13 @@ struct DayHeader: View {
     /// "Thursday, Dec 17"; `ChatBubble` draws its days in the same words.
     static let format = Date.FormatStyle.dateTime.weekday(.wide).day().month()
 
+    /// One of another year says which.
+    static func words(_ date: Date) -> String {
+        date.formatted(Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? format : format.year())
+    }
+
     var body: some View {
-        Text(date, format: Self.format)
+        Text(Self.words(date))
             .font(Quiet.Fonts.meta.weight(.medium))
             .foregroundStyle(Quiet.ink2)
             .padding(.top, 16)

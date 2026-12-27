@@ -170,7 +170,7 @@ fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
     assert_eq!(checkpoint.session_profile_id, saved.session_profile_id);
     let mut exited = saved.clone();
     exited.exited = true;
-    delete_from(dir.path(), &exited, Some(&Spared::default())).unwrap();
+    delete_from(dir.path(), &exited).unwrap();
     assert!(save_before_idle_stop_at(dir.path(), &saved).is_err());
     assert!(load(dir.path(), chrono::Utc::now().timestamp_millis()).is_empty());
 }
@@ -306,7 +306,7 @@ fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
     );
     assert_eq!(entries[0].title, "First title");
     assert_eq!(entries[1].title, second.title);
-    delete_from(dir.path(), &entries[0], Some(&Spared::default())).unwrap();
+    delete_from(dir.path(), &entries[0]).unwrap();
     let remaining = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
     assert_eq!(
         remaining
@@ -974,6 +974,26 @@ fn a_conversation_its_process_left_is_still_recorded() {
 }
 
 #[test]
+fn a_process_is_a_conversation_only_until_it_names_one() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = vendetta_instance::Instance::new("early");
+    instance.set_var("XDG_STATE_HOME", dir.path());
+    let _entered = instance.enter();
+    fs::create_dir_all(directory()).unwrap();
+    let mut early = entry();
+    early.session_id.clear();
+    early.session_file.clear();
+    let mut named = entry();
+    named.updated_ms += 1;
+    let (process, conversation) = (early.process(), named.conversation());
+    assert!(!is_recorded(&process));
+    assert!(append(&directory(), "early", &early).unwrap());
+    assert!(is_recorded(&process), "one that never named any");
+    assert!(append(&directory(), "hook", &named).unwrap());
+    assert!(!is_recorded(&process) && is_recorded(&conversation));
+}
+
+#[test]
 fn journals_bound_retention_and_ignore_damaged_files() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut e = entry();
@@ -1024,7 +1044,7 @@ fn restart_and_reboot_archives_keep_identity_despite_reused_process_ticks() {
     assert_eq!(entries[0].server, archived.server);
     assert_eq!(entries[0].project, archived.project);
     assert_eq!(entries[0].tab, archived.tab);
-    delete_from(dir.path(), &entries[0], Some(&Spared::default())).unwrap();
+    delete_from(dir.path(), &entries[0]).unwrap();
     assert!(refresh_from(dir.path(), &[], &[], 10, archived.updated_ms).is_empty());
 
     let mut legacy = current.clone();
@@ -1194,7 +1214,7 @@ fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
     assert!(entries[0].exited);
     assert_eq!(entries[0].session_id, previous.session_id);
     current.exited = true;
-    assert!(delete_from(dir.path(), &current, Some(&Spared::default())).is_err());
+    assert!(delete_from(dir.path(), &current).is_err());
     assert!(!current.process_exited());
 }
 
@@ -1214,7 +1234,7 @@ fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
     latest.updated_ms += 1;
     append(dir.path(), "hook", &latest).unwrap();
     let archived = refresh_from(dir.path(), &[], &[], 10, latest.updated_ms);
-    delete_from(dir.path(), &archived[0], Some(&Spared::default())).unwrap();
+    delete_from(dir.path(), &archived[0]).unwrap();
     assert!(!append(dir.path(), "observed", &latest).unwrap());
     assert!(!append(dir.path(), "hook", &previous).unwrap());
     // A harness's extension can finish its atomic rename after Rust deletion.
@@ -1239,84 +1259,24 @@ fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
     assert!(deleted(dir.path()).unwrap().is_empty());
 }
 
-/// `/clear` starts another conversation in the same process: the history forgets both together, so
-/// the deletion names both, but not one that another process has.
+/// `/clear` starts another conversation in the same process: only the one picked counts as deleted.
 #[test]
-fn a_deletion_names_the_conversations_its_process_left_behind() {
+fn a_deletion_is_of_no_other_conversation_its_process_ran() {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut last = entry();
-    let mut names = Vec::new();
-    for (n, session) in ["cleared", "resumed-elsewhere", "last"].iter().enumerate() {
-        last.session_id = (*session).into();
+    let mut journal = Vec::new();
+    for session in ["cleared", "last"] {
+        last.session_id = session.into();
         last.updated_ms += 1;
-        let mut journal = vec![last.clone()];
-        if n == 1 {
-            let mut other = last.clone();
-            other.pid -= 1;
-            other.process_start = "100".into();
-            journal.push(other);
-        }
-        fs::write(
-            dir.path().join(format!("{n}.json")),
-            serde_json::to_vec(&journal).unwrap(),
-        )
-        .unwrap();
-        names.push(vendetta_protocol::conversation_key(
-            "",
-            &last.provider,
-            last.pid,
-            &last.process_start,
-            session,
-        ));
+        journal.push(last.clone());
     }
+    let journal = serde_json::to_vec(&journal).unwrap();
+    fs::write(dir.path().join("one.json"), journal).unwrap();
     last.exited = true;
-    let gone = delete_from(dir.path(), &last, Some(&Spared::default())).unwrap();
-    assert_eq!(gone.len(), 2);
-    assert!(gone.contains(&names[0]) && gone.contains(&names[2]));
+    delete_from(dir.path(), &last).unwrap();
     let deleted =
         |session: &str| conversation_deleted_in(dir.path(), &last.provider, session).unwrap();
-    assert!(deleted("cleared") && deleted("last") && !deleted("resumed-elsewhere"));
-}
-
-/// One left behind that the owner keeps or a schedule names stays, and each does when neither can be
-/// told; the deleted one goes all the same.
-#[test]
-fn a_deletion_leaves_what_is_kept_or_scheduled_of_its_process() {
-    let named = |entry: &Entry, session: &str| {
-        let (boot, provider, pid, start) = entry.agent_key();
-        vendetta_protocol::conversation_key(&boot, &provider, pid, &start, session)
-    };
-    let deleted_with = |spared: Option<&Spared>| {
-        let dir = vendetta_layers_testing::tempdir().unwrap();
-        let mut last = entry();
-        let mut journal = Vec::new();
-        for session in ["kept", "scheduled", "cleared", "last"] {
-            last.session_id = session.into();
-            last.updated_ms += 1;
-            journal.push(last.clone());
-        }
-        let journal = serde_json::to_vec(&journal).unwrap();
-        fs::write(dir.path().join("one.json"), journal).unwrap();
-        last.exited = true;
-        let mut gone = delete_from(dir.path(), &last, spared).unwrap();
-        gone.sort();
-        for session in ["kept", "scheduled", "cleared", "last"] {
-            assert_eq!(
-                conversation_deleted_in(dir.path(), &last.provider, session).unwrap(),
-                gone.contains(&named(&last, session)),
-                "{session}"
-            );
-        }
-        gone
-    };
-    let one = entry();
-    let spared = Spared {
-        kept: std::sync::Arc::new([named(&one, "kept"), named(&one, "last")].into()),
-        scheduled: vec![(one.provider.clone(), "scheduled".into())],
-    };
-    let both = [named(&one, "last"), named(&one, "cleared")];
-    assert_eq!(deleted_with(Some(&spared)), both);
-    assert_eq!(deleted_with(None), both[..1]);
+    assert!(deleted("last") && !deleted("cleared"));
 }
 
 /// A receipt stands for exactly its conversation, and only until another process
@@ -1381,6 +1341,16 @@ fn a_receipt_is_void_for_good_once_its_conversation_runs_again() {
         assert!(!kept.exists());
         assert_eq!(deleted("second"), stands);
     }
+    // A worker's start marks what a later record shows, and nothing by an older one.
+    delete(10, "second");
+    for (later, stands) in [(-hour, true), (hour, false)] {
+        let mut record = ran(7, "second");
+        record.updated_ms = chrono::Utc::now().timestamp_millis() + later;
+        fs::write(&kept, serde_json::to_vec(&[record]).unwrap()).unwrap();
+        void_earlier_receipts().unwrap();
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(deleted("second"), stands);
+    }
     // What can't be read proves nothing.
     delete(8, "third");
     assert!(deleted("third"));
@@ -1406,6 +1376,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     vendetta_layers_testing::serve();
     let (dir, receipts) = (directory(), lifecycle::directory());
     let pid = std::process::id();
+    let at = chrono::Utc::now().timestamp_millis();
     let start = crate::agents::discovery::process_start(pid);
     let ran = |running: bool, session: &str| {
         let mut entry = entry();
@@ -1429,7 +1400,7 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     let status = |session: &str| -> HookRecord {
         serde_json::from_value(serde_json::json!({
             "provider": "codex", "pid": pid, "process_start": start, "session_id": session,
-            "state": "idle", "detail": "", "updated_ms": ran(true, session).updated_ms,
+            "state": "idle", "detail": "", "updated_ms": at,
             "cwd": "", "heartbeat_ms": 0,
         }))
         .unwrap()
@@ -1454,6 +1425,12 @@ fn a_running_process_that_left_a_deleted_conversation_did_not_run_it_again() {
     assert!(!hook_journaled(&old));
     record_hook(&old).unwrap();
     assert!(gone() && conversation_deleted("codex", "left").unwrap());
+    // It went back just before a deletion, which its journal does not have yet.
+    let mut back = status("left");
+    back.updated_ms += 1000;
+    back.write(&state).unwrap();
+    crate::agents::hooks::forget(&state, &ran(true, "left"));
+    assert!(back.file(&state).exists());
     // It goes back: used from here on, also once its journal dropped the record.
     let mut back = ran(true, "left");
     back.updated_ms += 1000;
@@ -1477,23 +1454,16 @@ fn deleted_conversations_are_known_by_provider_and_session() {
     let deleted = |provider: &str, session: &str| {
         conversation_deleted_in(dir.path(), provider, session).unwrap()
     };
-    let process = exited.agent_key();
     assert!(!deleted(&exited.provider, &exited.session_id));
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
     let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
-    delete_from(dir.path(), &archived[0], Some(&Spared::default())).unwrap();
+    delete_from(dir.path(), &archived[0]).unwrap();
     assert!(deleted(&exited.provider, &exited.session_id));
-    assert!(process_deleted_in(dir.path(), &process).unwrap());
-    let mut other = process.clone();
-    other.3.push('1');
-    assert!(!process_deleted_in(dir.path(), &other).unwrap());
     // A week later the deletion is still on disk, and forgotten.
     let path = dir.path().join("deleted.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let long_ago = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS - 1;
     saved[0]["deleted_ms"] = long_ago.into();
     fs::write(&path, saved.to_string()).unwrap();
-    assert!(!process_deleted_in(dir.path(), &process).unwrap());
     assert!(!deleted(&exited.provider, &exited.session_id));
     assert!(!deleted("other-provider", &exited.session_id));
     assert!(!deleted(&exited.provider, "another-session"));

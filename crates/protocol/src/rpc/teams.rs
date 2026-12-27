@@ -392,9 +392,19 @@ pub struct DeleteAgent {
     /// When that was, by the clock of whoever noted it. The earlier of the two counts: either clock may be wrong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_at_ms: Option<i64>,
+    /// Refused if the owner keeps it, `exited` too: asked for one who does not speak for them. The
+    /// worker or sandbox that has it decides, by what is kept there now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unless_kept: bool,
+    /// Asked for its manager, on another worker or outside its sandbox: refused what a manager is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_manager: bool,
 }
 
 request!(DeleteAgent = "delete_agent" => AgentDeleted);
+
+/// Why a manager is refused a declared agent.
+pub const DECLARED: &str = "Its project's vendetta.toml declares it; only the owner deletes it";
 
 /// What `delete_agent` did: deleted, or left alone and why.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

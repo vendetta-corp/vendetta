@@ -472,6 +472,14 @@ pub(super) fn resume(
 
 /// A sandbox conversation's deletion plan: the sandbox's own, and the host's
 /// topics and chats bound to its wrapped keys.
+/// Has the sandbox, which hears the host's owner ask whoever asked here, refuse
+/// what is kept there to one who does not speak for them.
+pub(super) fn unless_kept(control: &dyn Handle, args: &mut Value) {
+    if !control.decides_for_owner() {
+        args["unless_kept"] = json!(true);
+    }
+}
+
 pub(super) fn plan_deletion(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -485,11 +493,19 @@ pub(super) fn plan_deletion(
         "Unknown history handle; call list_history first"
     );
     // The sandbox's plan goes back to it as it came; the rest is wrapped.
-    let mut inner = forward_raw(links, &target, "plan_history_deletion", args.clone())?;
+    let mut asked = args.clone();
+    unless_kept(control, &mut asked);
+    let mut inner =
+        forward_raw(links, &target, "plan_history_deletion", asked).map_err(super::teams::stays)?;
     let inner_plan = inner["plan"].take();
     wrap(&target.sandbox, &mut inner);
     inner["plan"] = inner_plan;
     let entry = sandbox_entry(&target.sandbox, &inner["plan"]["entries"][0][0])?;
+    ensure!(
+        sandbox_key(&target.sandbox, &target.key).as_deref()
+            == Some(&*vendetta_agents::agents::lifecycle::conversation(&entry)),
+        "The sandbox planned another conversation's deletion"
+    );
     let host = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<_> = host.entries[0]
         .1
@@ -530,7 +546,7 @@ pub(super) fn delete_history(
         return Ok(None);
     };
     control.require_owner("delete_history")?;
-    let host: vendetta_agents::agents::deletion::Deletion =
+    let mut host: vendetta_agents::agents::deletion::Deletion =
         serde_json::from_value(args.plan["host"].clone()).context("Invalid deletion plan")?;
     ensure!(
         host.only_one_conversation(),
@@ -541,9 +557,16 @@ pub(super) fn delete_history(
         serde_json::to_value(&host.entries[0].0)? == serde_json::to_value(&entry)?,
         "The deletion plan does not match its sandbox's entry"
     );
+    let conversation = vendetta_agents::agents::lifecycle::conversation(&entry);
+    let _turn = vendetta_agents::agents::deletion::Deleting::begin(&conversation)?;
+    // Read before what is bound, as a plugin deletes chats in between.
+    let going = vendetta_agents::agents::lifecycle::on_their_way(Some(&conversation))?;
     // The host's part must still be what the owner confirmed before the
-    // sandbox deletes anything.
+    // sandbox deletes anything, but for chats another Delete took.
     let fresh = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
+    let chats = &fresh.entries[0].1;
+    host.entries[0].1.retain(|chat| chats.contains(chat));
+    let taken = !chats.is_empty() && chats.iter().all(|chat| going.contains(chat));
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
@@ -552,11 +575,15 @@ pub(super) fn delete_history(
         "delete_history",
         serde_json::to_value(DeleteHistory {
             plan: args.plan["inner"].clone(),
+            unless_kept: args.unless_kept || !control.decides_for_owner(),
         })?,
         Duration::from_secs(60),
-    )?;
+    );
+    let result = result.map_err(super::teams::stays)?;
     let deleted: HistoryDeleted = serde_json::from_value(result)?;
-    control.carry_out_deletion(&fresh)?;
+    if !taken {
+        control.carry_out_deletion(&fresh)?;
+    }
     // Its history shows the deletion at once, not at the next refresh.
     if let Ok(sandbox) = link(links, name) {
         sandbox.refresh_now(links);

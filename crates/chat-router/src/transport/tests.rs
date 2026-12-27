@@ -53,6 +53,25 @@ fn progress_tails_keep_a_cut_thinking_response_marked() {
     let text = format!("{}\n\u{FDD0}Thinking\u{2029}", "x".repeat(50));
     let tail = utf16_tail(&text, 20);
     assert_eq!(tail, "\u{2029}\u{FDD0}…\nThinking\u{2029}");
+    // Cut between its two marks, wherever that is: both are kept.
+    let piece = vendetta_protocol::Piece {
+        source: "record".into(),
+        ts_ms: 5,
+        ..Default::default()
+    };
+    let words = "w".repeat(50);
+    let text = format!(
+        "\u{2029}Before\u{2029}\n\n\u{2029}\u{FDD0}{}{words}",
+        piece.mark()
+    );
+    for limit in 40..text.encode_utf16().count() {
+        let tail = utf16_tail(&text, limit);
+        assert!(tail.encode_utf16().count() <= limit, "{limit}: {tail:?}");
+        let split = app_wire::responses(&tail);
+        let last = split.responses.len() as u32 - 1;
+        assert!(split.thinking.contains(&last), "{limit}: {tail:?}");
+        assert!(tail.contains(&piece.mark()), "{limit}: {tail:?}");
+    }
     // Past the thinking response, the cut is ordinary.
     let text = format!(
         "\u{2029}\u{FDD0}Old\u{2029}\n\n\u{2029}{}",

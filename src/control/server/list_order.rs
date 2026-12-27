@@ -89,13 +89,17 @@ impl ListState {
         self.latest = Some(now);
     }
 
-    /// What changed, once the changes paused for [`QUIET`] or began
-    /// [`MOST`] ago, or `None`; clears it.
+    /// What changed, once the changes paused for [`QUIET`] (another worker's
+    /// agents, which come gathered, for as much longer) or began [`MOST`] ago, or `None`; clears it.
     fn take(&mut self, now: Instant) -> Option<Changed> {
         if !self.changed.any() {
             return None;
         }
-        let settled = self.latest.is_none_or(|at| now.duration_since(at) >= QUIET);
+        let gathered = match self.changed.fleet_agents {
+            true => vendetta_base::link::agents::gather(),
+            false => Duration::ZERO,
+        };
+        let settled = (self.latest).is_none_or(|at| now.duration_since(at) >= QUIET + gathered);
         let overdue = self.first.is_some_and(|at| now.duration_since(at) >= MOST);
         if !(settled || overdue) {
             return None;
@@ -339,5 +343,17 @@ mod tests {
             .map(|entry| entry["updated_ms"].as_i64().unwrap())
             .collect();
         assert_eq!(order, [5, 3, 1]);
+    }
+
+    #[test]
+    fn another_workers_agents_are_a_burst_as_far_apart_as_they_are_gathered() {
+        let mut state = ListState::default();
+        read_all(&mut state, Instant::now());
+        state.heard(&Event::Agents, true);
+        let first = state.latest.unwrap();
+        // The next that worker tells comes this much later.
+        let next = first + vendetta_base::link::agents::gather();
+        assert_eq!(state.take(next + QUIET / 2), None);
+        assert!(state.take(next + QUIET).unwrap().fleet_agents);
     }
 }

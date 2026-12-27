@@ -337,6 +337,9 @@ pub struct AgentInfo {
     /// for the composer; absent where the harness reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// Its worker saves a message sent with a `request` before it gives it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_messages: bool,
     /// When the model or effort its next prompt runs with last changed, as its
     /// harness says: `agent_info` names them, read again when this moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,6 +365,9 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub annotations:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Its worker's message log's name of its chat; absent while the log has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_chat: Option<String>,
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,
@@ -526,6 +532,16 @@ impl AgentInfo {
         self.annotations
             .values()
             .any(|keys| keys.get(RELOAD_PENDING) == Some(&serde_json::Value::Bool(true)))
+    }
+
+    /// Its pane where it runs, `session:window.pane`, as a launch or resume
+    /// receipt's `target` names it: another worker's agent has its own there.
+    pub fn target(&self) -> String {
+        let (session, window, pane) = match &self.worker {
+            Some(worker) => (&worker.session, &worker.window, &worker.pane),
+            None => (&self.tmux_session_id, &self.window, &self.pane),
+        };
+        format!("{session}:{window}.{pane}")
     }
 
     /// The placements to rank: each linked session, or the entry's own.

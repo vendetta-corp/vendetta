@@ -228,15 +228,10 @@ fn app(words: &[&str]) -> Result<()> {
 
 /// The linked worker a plugin's connection goes to: the Master's, as the
 /// coordinator resolves it (`master.rs`), when linked; then the others in the
-/// order they enrolled. One that hangs comes last.
+/// order they enrolled. One that needs its update comes after those, as it
+/// reaches none of the others for the plugin, and one that hangs comes last.
 fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
-    let linked = |id: &str| {
-        coordinator
-            .router
-            .link(id)
-            .ok()
-            .filter(|link| !link.closed())
-    };
+    let linked = |id: &str| coordinator.router.linked(id).filter(|link| !link.closed());
     let master = coordinator.master.resolve(&coordinator.registry);
     let mut records = coordinator.registry.records();
     records.sort_by_key(|record| record.enrolled_ms);
@@ -253,11 +248,11 @@ fn linked(coordinator: &Coordinator) -> Vec<(String, Arc<super::link::Link>)> {
             workers.push((id, link));
         }
     }
-    workers.sort_by_key(|(_, link)| link.hangs());
+    workers.sort_by_key(|(id, link)| (link.hangs(), coordinator.registry.current(id).is_err()));
     workers
 }
 
-fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
+pub(super) fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
     linked(coordinator).into_iter().next()
 }
 
@@ -487,35 +482,105 @@ pub fn worker_call(
 ) -> Result<Value> {
     let (worker, link) =
         pick(coordinator).context("coordinator_unreachable: no worker is linked; try again")?;
-    let channel = link.open_stream()?;
-    channel.set_read_timeout(Some(within))?;
-    let mut to_worker = channel.try_clone()?;
-    let mut from_worker = BufReader::new(channel.try_clone()?);
-    let mut call = |id: u64, method: &str, params: Value| -> Result<Value> {
+    let mut channel = Channel::new(&link, &worker)?;
+    channel.ask("hello", relay_hello(coordinator, plugin, true), within)?;
+    channel.ask(method, params, within)
+}
+
+/// A channel of the coordinator's own to a worker, asked as a plugin relayed
+/// there would, one question at a time.
+pub(super) struct Channel {
+    worker: String,
+    stream: UnixStream,
+    answers: BufReader<UnixStream>,
+    asked: u64,
+    /// An answer did not come, and may still: the next would be taken for it.
+    broken: bool,
+}
+
+impl Channel {
+    fn new(link: &Arc<super::link::Link>, worker: &str) -> Result<Self> {
+        let stream = link.open_stream()?;
+        Ok(Self {
+            worker: worker.to_owned(),
+            answers: BufReader::new(stream.try_clone()?),
+            stream,
+            asked: 0,
+            broken: false,
+        })
+    }
+
+    /// One that reads what `plugin` does.
+    pub(super) fn open(
+        coordinator: &Coordinator,
+        link: &Arc<super::link::Link>,
+        worker: &str,
+        plugin: &str,
+    ) -> Result<Self> {
+        let mut channel = Self::new(link, worker)?;
+        let hello = json!({"plugin": plugin, "protocol": vendetta_protocol::PROTOCOL});
+        for hello in [relay_hello(coordinator, plugin, false), hello] {
+            channel.ask("hello", hello, relay_hello_time())?;
+        }
+        Ok(channel)
+    }
+
+    /// Its answer to `method`, every key named as the relayed plugin has it.
+    pub(super) fn call(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
+        let mut answer = self.ask(method, params, within)?;
+        super::route::WRAPPING.wrap_prompts(&self.worker, method, &mut answer);
+        vendetta_protocol::computers::name(&self.worker, &mut answer);
+        Ok(answer)
+    }
+
+    /// Whether it can be asked nothing more.
+    pub(super) fn broken(&self) -> bool {
+        self.broken
+    }
+
+    fn ask(&mut self, method: &str, params: Value, within: Duration) -> Result<Value> {
+        ensure!(
+            !self.broken,
+            "coordinator_unreachable: an earlier answer of worker {} did not come",
+            self.worker
+        );
+        // Until this one's answer is here.
+        self.broken = true;
+        let id = self.asked;
+        self.asked += 1;
+        self.stream.set_read_timeout(Some(within))?;
         vendetta_protocol::write_frame(
-            &mut to_worker,
+            &mut self.stream,
             &Frame::Request {
                 id,
                 method: method.into(),
                 params,
             },
         )?;
-        match vendetta_protocol::read_frame(&mut from_worker)? {
+        match vendetta_protocol::read_frame(&mut self.answers)? {
             Some(Frame::Response {
-                error: None,
+                id: of,
                 result,
-                ..
-            }) => Ok(result.unwrap_or(Value::Null)),
-            Some(Frame::Response {
-                error: Some(error), ..
-            }) => bail!("{error}"),
-            other => bail!("coordinator_unreachable: worker {worker} answered {other:?}"),
+                error,
+            }) if of == id => {
+                self.broken = false;
+                match error {
+                    None => Ok(result.unwrap_or(Value::Null)),
+                    Some(error) => bail!("{error}"),
+                }
+            }
+            other => bail!(
+                "coordinator_unreachable: worker {} answered {other:?}",
+                self.worker
+            ),
         }
-    };
-    call(0, "hello", relay_hello(coordinator, plugin, true))?;
-    let answer = call(1, method, params);
-    let _ = channel.shutdown(std::net::Shutdown::Both);
-    answer
+    }
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 /// Worker `caller` deleted conversations of its own (`{deleted}`): kept until
@@ -695,6 +760,9 @@ impl Names {
     }
 }
 
+/// A plugin's connection: what it sends, and what it is sent.
+pub(super) type Taken = (BufReader<UnixStream>, Arc<Mutex<UnixStream>>);
+
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
 pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -710,6 +778,11 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     if method != "hello" {
         refuse("hello must come first".into());
         return Ok(());
+    }
+    // The copies of the message logs are read here, with no worker.
+    let reads = params["plugin"] == super::message_logs::reading::READER;
+    if reads && speaks_for_devices(plugin) {
+        return super::message_logs::reading::serve(coordinator, id, (reader, writer));
     }
     let relays = coordinator
         .relays

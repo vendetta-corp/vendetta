@@ -25,6 +25,7 @@ pub(crate) mod presence;
 mod queue;
 pub(crate) mod reader;
 mod reading;
+mod saved;
 pub(crate) mod session;
 mod snooze;
 pub(crate) mod transcript;
@@ -256,8 +257,8 @@ pub(crate) struct ChatView {
     /// Why it can't be reached, to say with the others; once each choice.
     offer: Option<String>,
     offered: bool,
-    /// When the owner left it for another computer; none once it links again.
-    left: Option<i64>,
+    /// The owner left it for another computer, and it has not linked again.
+    left: bool,
     /// The picker's computers, read off the loop.
     hosts_read: Option<mpsc::Receiver<Result<Vec<hosts::Host>, String>>>,
     pub model: Model,
@@ -318,6 +319,8 @@ pub(crate) struct ChatView {
     answer_guard: std::time::Duration,
     /// The transcript's height when last drawn.
     height: usize,
+    /// Lines above the transcript that take its own, as drawn last.
+    notes: usize,
     /// Where the transcript and the list were last drawn, for the wheel.
     transcript_area: Rect,
     list_area: Rect,
@@ -406,7 +409,7 @@ impl ChatView {
             reached: false,
             offer: None,
             offered: false,
-            left: None,
+            left: false,
             hosts_read: None,
             model,
             keys: config.keys.chat.clone(),
@@ -444,6 +447,7 @@ impl ChatView {
             moved: false,
             answer_guard: answer_guard(),
             height: 0,
+            notes: 0,
             transcript_area: Rect::default(),
             list_area: Rect::default(),
             here: false,
@@ -492,17 +496,16 @@ impl ChatView {
             Some(Plan::Ready(mut settings)) => {
                 settings.live_diffs = self.show_live_diffs;
                 self.host = settings.host.clone();
-                // As a new device it would run them again: long gone, then.
-                let new = matches!(settings.credentials, session::Credentials::Pair { .. });
-                let left = self.left.take().map(|left| if new { 0 } else { left });
-                if self.chosen.is_some() && settings.keep && left.is_none() {
+                let left = std::mem::take(&mut self.left);
+                if self.chosen.is_some() && settings.keep && !left {
                     let id = self.host.as_ref().map(|host| host.id.as_str());
                     self.drafts = drafts::Drafts::of_state(id);
                 }
                 let own_worker = settings.own_worker.clone().or(self.model.own_worker.take());
-                let session = Session::start(settings, self.wake.clone());
-                if let Some(left) = left {
-                    self.model.back_on(session.resume.clone(), now_ms() - left);
+                let device = settings.device.clone();
+                let session = Session::start(*settings, self.wake.clone());
+                if left {
+                    self.model.back_on(session.resume.clone());
                 } else {
                     // A chat asked for while the link was being planned.
                     let wanted = self.model.wanted.take();
@@ -510,6 +513,7 @@ impl ChatView {
                     self.model.wanted = wanted;
                 }
                 self.model.own_worker = own_worker;
+                self.model.device = device;
                 self.start = Start::Live(session);
                 changed.link = true;
             }
@@ -540,23 +544,32 @@ impl ChatView {
             }
         }
         self.model.ask_busy_tool_details_again();
+        self.model.log_again();
         let delivered = self.deliver();
         self.settle(changed) || delivered
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
         let applied = self.model.apply(incoming);
-        if applied.open {
+        // Only what the chat on screen shows is built again.
+        if if self.model.log.shown {
+            applied.log_open
+        } else {
+            applied.open
+        } {
             self.generation += 1;
         }
         changed.list |= applied.list;
         changed.open |= applied.open;
         changed.link |= applied.link;
+        changed.log |= applied.log;
+        changed.log_open |= applied.log_open;
     }
 
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, mut changed: Changed) -> bool {
+        self.model.log_ask();
         self.flush();
         if changed.any() {
             self.refresh_menu();

@@ -10,8 +10,11 @@ import { canShare, shareText } from "../share";
 let dayFormat: Intl.DateTimeFormat | undefined;
 
 export function dayLabel(ts: number): string {
+  const day = new Date(ts);
+  // Another year's says which.
+  if (day.getFullYear() !== new Date().getFullYear()) return day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   dayFormat ??= new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-  return dayFormat.format(new Date(ts));
+  return dayFormat.format(day);
 }
 
 /** A whole message, selectable, for text too long for its bubble. */

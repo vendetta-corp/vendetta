@@ -46,7 +46,8 @@ pub use state::{
     state_directory, state_directory_of, write_atomic, write_private, write_state,
 };
 pub use supervised::{
-    HANDOVER_ACK_ENV, control_socket, handover_ack, idle, reset_termination, run_main, supervise,
+    HANDOVER_ACK_ENV, LAST_ERROR_ENV, control_socket, error_line, handover_ack, idle,
+    last_error_file, leave_error, reset_termination, run_main, supervise, take_last_error,
     terminating, terminating_flag, terminating_standby, watch_termination,
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};

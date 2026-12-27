@@ -146,8 +146,10 @@ It may name `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_
 Approvals stay yours whatever it says: permission prompts, secret requests and grants, the
 secrets policy, vault settings.
 
-A name applies only once you confirm it, at your terminal or on the card in an agent's chat
-in the Vendetta app or the chooser, so an agent that edits the file grants itself nothing.
+A name applies only once you confirm it: the worker puts a card under **Needs you** in the
+Vendetta app and among the chooser's secret requests, with a line per name saying what it lets
+agents do, the new ones marked. You can confirm at your terminal too. An agent that
+edits the file grants itself nothing.
 Removing a name applies at once; put back later, it waits for your confirm again.
 
 ```sh
@@ -155,8 +157,11 @@ vendetta owner status    # what each name lets agents do, what is in force, what
 vendetta owner confirm   # review agents_may as it stands, and confirm it
 ```
 
-An agent that changed it at your request runs `vendetta owner confirm` too: that puts the
-card in its chat, with a line per name saying what it lets agents do, the new ones marked.
+An agent that changed it at your request can run `vendetta owner confirm` to wait for your
+answer on that card.
+
+The same two commands show and confirm a harness's changed
+[launch settings](coordinator.md#shared-launch-arguments) from the coordinator.
 
 Calls `agents_may` does not name are still the owner's, but an agent can ask for one:
 `vendetta owner run METHOD '{"arg": 1}'` puts a card in its chat with the method and every
@@ -171,8 +176,9 @@ chat. The config file is yours: agents run as you and can write it, which is why
 
 ### Harnesses
 
-`[harnesses]` and one `[harnesses.ID]` table per harness. Each worker reads its own, so two
-hosts may run the same harness through different programs.
+`[harnesses]` and one `[harnesses.ID]` table per harness. `command` is each worker's own, so two
+hosts may run the same harness through different programs; the rest can come from the
+coordinator ([Shared settings](coordinator.md#shared-settings)).
 
 <!-- generated: config-keys config.toml [harnesses] -->
 | Key | Type | Default | What it sets |

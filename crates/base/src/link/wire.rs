@@ -156,10 +156,10 @@ pub enum Own {
         version: u64,
         records: Vec<vendetta_schedule::Record>,
     },
-    /// `coordinator.toml`'s `[[shared]]` entries and `[[placement]]` rules,
-    /// whole, at link and whenever they change; `name` is the worker's own at
-    /// the coordinator, which `on.worker` selects. The worker resolves them
-    /// into `shared.toml`.
+    /// `coordinator.toml`'s `[[shared]]` entries that select this worker, and
+    /// every `[[placement]]` rule, at link and whenever they or its tags
+    /// change; `name` is the worker's own at the coordinator, which
+    /// `on.worker` selects. The worker resolves them into `shared.toml`.
     SharedSettings {
         version: u64,
         name: String,
@@ -172,6 +172,11 @@ pub enum Own {
     /// Coordinator to worker: `installs.json`, whole, at link and whenever it
     /// changes: what each worker installs without asking again.
     Installs(FleetInstalls),
+    /// Worker to coordinator: its live agents, only those that changed
+    /// ([`super::agents`]).
+    Agents(super::agents::Told),
+    /// Coordinator to worker: its next `agents` line is to be the whole list.
+    AgentsAgain {},
 }
 
 pub type Line = vendetta_link::Line<Own>;

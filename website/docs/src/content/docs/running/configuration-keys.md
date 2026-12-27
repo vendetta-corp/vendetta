@@ -33,11 +33,11 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[harnesses] restart_stale_when_idle` | boolean | `false` | yes | Restart an agent idle for 10 minutes on an older build of its harness on the one installed now, resuming its conversation. |
 | `[harnesses] resume_after_limit` | boolean | `false` | yes | Prompt an agent whose turn ended on its usage limit to continue a minute after the limit resets, once, if it still waits there. |
 | `[harnesses.NAME]` | table |  | some | One harness, by id: the program, arguments, environment, models, and logins this host launches it with. |
-| `[harnesses.NAME] args` | list of string |  |  | Launch arguments, after the harness's own ([Launch arguments](/using/agents/#launch-arguments)). |
+| `[harnesses.NAME] args` | list of string |  | yes | Launch arguments, after the harness's own ([Launch arguments](/using/agents/#launch-arguments)). |
 | `[harnesses.NAME] command` | list of string |  |  | The argv that starts the harness, in place of its own. |
 | `[harnesses.NAME] login` | string |  | yes | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
 | `[harnesses.NAME] models` | list of string |  | yes | Models the pickers offer; any other may be typed. |
-| `[harnesses.NAME.env.NAME]` | string |  |  | Environment for the launched process only. |
+| `[harnesses.NAME.env.NAME]` | string |  | yes | Environment for the launched process only. |
 | `[harnesses.NAME.logins.NAME]` | string |  | yes | Where its agents take each provider's login: `own` or `coordinator`, by provider (`claude`, `codex`, `google`); one left out follows the host's Claude login. |
 | `[hosts.NAME]` | table |  |  | SSH hosts that run sandboxes. |
 | `[hosts.NAME] runtime` | string | `"podman"` |  | `docker` or `podman` there. |

@@ -50,7 +50,7 @@ Worth backing up:
 | --- | --- |
 | `schedules/` | Your schedules and their state (`state.json`) |
 | `history/` | Seven days of activity journals: states and metadata, never prompts, messages, or tool arguments. Delete the folder to clear history. |
-| `log/` | The message log: Claude's conversations, with their pictures, until each is deleted. 200 MB of it is room set aside for deleting on a full disk. |
+| `log/` | The message log: Claude's conversations, with their pictures, until each is deleted, and copies of the transcripts in your sandboxes. 200 MB of it is room set aside for deleting on a full disk. |
 | `names.json`, `teams.json`, `mutes.json`, `ephemeral.json` | Names you gave conversations, teams and their managers, muted agents, ephemeral chats |
 | `project-trust.json`, `project-agents.json` | Which project files you trusted and what they declared |
 | `notifications/` | Messaging: paired devices as digests of their tokens (`app-devices.json`), the Web Push key (`web-push.json`), Telegram and Discord checkpoints of IDs, cursors, and receipts, and the kept copies of photos, videos, and audio agents sent (`media/`) |

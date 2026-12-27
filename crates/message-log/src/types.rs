@@ -240,6 +240,41 @@ pub struct Position {
     /// The newest change when this was read. A follower on its way to that has passed over what
     /// changed again meanwhile, so only a log that came as far still holds all it lacks.
     pub seen: i64,
+    /// The openings before that one, the latest first, each with the newest change before the next
+    /// began: how a copy that is only behind is told from one of another log.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<(String, i64)>,
+}
+
+/// A chat in the list, with its newest row's place and time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub chat: Chat,
+    pub n: i64,
+    /// When its newest row was said, or it was made.
+    pub at_ms: i64,
+}
+
+/// What a reader who stood at a position is told.
+#[derive(Clone, Debug)]
+pub enum News {
+    After(After),
+    /// This copy has not come as far: keep what is there, and ask again when it has more.
+    Behind,
+    /// The position is not one of this log, or too long ago: read anew.
+    Anew,
+}
+
+/// What changed after a position, of the chats a reader has open whole and of the others in short.
+#[derive(Clone, Debug)]
+pub struct After {
+    pub rows: Vec<Row>,
+    /// Every chat described anew or with new rows.
+    pub chats: Vec<Kept>,
+    /// The ids of deleted chats.
+    pub gone: Vec<String>,
+    pub at: Position,
+    pub more: bool,
 }
 
 /// Rows of a chat, oldest first.
@@ -391,4 +426,14 @@ impl From<std::io::Error> for Error {
             _ => Self::Io(error),
         }
     }
+}
+
+/// How the row a given message was read as is known ([`Log::join`](crate::Log::join)).
+#[derive(Clone, Copy, Debug)]
+pub enum Read<'a> {
+    /// The harness names it.
+    As(&'a Source),
+    /// By its words alone, among what was said from this time on: the same words may have been typed
+    /// before it was given.
+    Since(i64),
 }

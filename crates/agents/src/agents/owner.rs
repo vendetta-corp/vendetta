@@ -53,6 +53,8 @@ pub enum Refusal {
     Starting,
     /// An in-process control: the worker acting for itself.
     Worker,
+    /// Another worker asks for one who is not its owner.
+    Elsewhere,
 }
 
 impl Refusal {
@@ -144,6 +146,10 @@ impl fmt::Display for Refusal {
                 "the worker does not know its agents yet; call again in a moment"
             ),
             Self::Worker => write!(f, "Vendetta acts here for itself, not for the owner"),
+            Self::Elsewhere => write!(
+                f,
+                "someone other than the owner asks from another computer; ask the owner to do it from {ELSEWHERE}"
+            ),
         }
     }
 }

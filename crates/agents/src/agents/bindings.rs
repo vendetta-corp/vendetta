@@ -309,7 +309,7 @@ pub fn is_declared(conversation: &str, process: &str) -> bool {
     })
 }
 
-/// The owner stopped it: it is not started again until they start it.
+/// Someone stopped it: it is not started again until someone starts it.
 /// Returns the bindings this paused, which `unpause` takes back.
 pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
     update(|store| {
@@ -376,7 +376,7 @@ pub fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
 }
 
 /// Something needs an idle-stopped agent: a prompt resumes its
-/// conversation. As the owner's resume, the start fence is set for it, but
+/// conversation. As [`claim_resume`], the start fence is set for it, but
 /// nothing the owner decided clears: only an idle stop that is all that
 /// keeps it from running. Returns the binding it claimed, or none when no
 /// idle-stopped binding names `keys`.
@@ -530,11 +530,11 @@ pub fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> 
     })
 }
 
-/// The owner resumes a declared agent's conversation by hand: its pause and
+/// Someone resumes a declared agent's conversation by hand: its pause and
 /// failure clear, and the start fence is set for that resume, so the
 /// reconciler waits for it rather than starting its own. Returns the binding
 /// it claimed, or none when no managed binding names `keys`.
-pub fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
+pub fn claim_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
     update(|store| {
         let Some(agent) = store.agents.iter_mut().find(|agent| {
             agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
@@ -554,16 +554,16 @@ pub fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>
         Ok(Some((agent.folder.clone(), agent.id.clone(), now)))
     })
     .inspect(|claim| {
-        // As start_declared, the owner's start resets its backoff.
+        // As start_declared, it resets its backoff.
         if let Some((folder, id, _)) = claim {
             RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
         }
     })
 }
 
-/// Settles an owner's resume: a failed one may have launched, so it is not
+/// Settles such a resume: a failed one may have launched, so it is not
 /// repeated on its own.
-pub fn settle_owner_resume(claim: &(String, String, i64), failed: Option<String>) -> Result<()> {
+pub fn settle_resume(claim: &(String, String, i64), failed: Option<String>) -> Result<()> {
     let Some(detail) = failed else {
         return Ok(());
     };

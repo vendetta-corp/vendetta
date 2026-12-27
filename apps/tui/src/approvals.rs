@@ -4,6 +4,7 @@
 
 use crate::chat::markdown::{code, dim, wrap};
 use crate::dialog::{self, GREEN, RED};
+use crate::keys::Action;
 use ratatui::Frame;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -99,6 +100,9 @@ pub(crate) fn rows(call: &ApprovalCard, opened: bool, width: usize) -> Vec<Line<
     if let Some(path) = call.path.as_ref().filter(|path| **path != call.title) {
         out.extend(plain(path, dim(), width));
     }
+    if let Some(plan) = &call.plan {
+        out.extend(code(None, plan, width));
+    }
     if let Some(code) = &call.code {
         out.extend(boxed(code, call.code_folded.as_deref()));
     }
@@ -140,6 +144,7 @@ pub(crate) fn text(call: &ApprovalCard) -> String {
         maker.as_ref(),
         Some(&call.title),
         call.path.as_ref(),
+        call.plan.as_ref(),
         call.code.as_ref(),
         Some(&changed).filter(|changed| !changed.is_empty()),
         call.args.as_ref(),
@@ -149,11 +154,19 @@ pub(crate) fn text(call: &ApprovalCard) -> String {
     parts.join("\n\n")
 }
 
-/// The question over an Allow, all of its call beneath: it scrolls, and counts
-/// as read once its end was on screen.
+/// What the owner reads whole before a yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Said {
+    Call(Box<ApprovalCard>),
+    /// A question, and what a yes applies: titles, each over its detail.
+    Lines(String, Vec<(String, String)>),
+}
+
+/// The question over an Allow, all of its call beneath, or over a Confirm, all
+/// it applies: it scrolls, and counts as read once its end was on screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reading {
-    call: ApprovalCard,
+    said: Said,
     scroll: u16,
     /// How far it scrolls and the rows it shows, as last drawn; none until then.
     drawn: Cell<Option<(u16, u16)>>,
@@ -161,17 +174,40 @@ pub(crate) struct Reading {
 
 impl Reading {
     pub fn new(call: &ApprovalCard) -> Reading {
+        Reading::of(Said::Call(Box::new(call.clone())))
+    }
+
+    pub fn lines(question: String, lines: Vec<(String, String)>) -> Reading {
+        Reading::of(Said::Lines(question, lines))
+    }
+
+    fn of(said: Said) -> Reading {
         Reading {
-            call: call.clone(),
+            said,
             scroll: 0,
             drawn: Cell::new(None),
         }
     }
 
     fn question(&self) -> String {
-        match &self.call.partial {
-            Some(partial) => partial.confirm.clone(),
-            None => format!("Allow {} once?", self.call.tool),
+        match &self.said {
+            Said::Lines(question, _) => dialog::one_line(question).into_owned(),
+            Said::Call(call) => match &call.partial {
+                _ if call.plan.is_some() => "Approve this plan?".into(),
+                Some(partial) => partial.confirm.clone(),
+                None => format!("Allow {} once?", call.tool),
+            },
+        }
+    }
+
+    /// Takes a key that scrolls it.
+    pub fn key(&mut self, action: Option<Action>) {
+        match action {
+            Some(Action::Down) => self.scroll(1),
+            Some(Action::Up) => self.scroll(-1),
+            Some(Action::PageDown) => self.page(true),
+            Some(Action::PageUp) => self.page(false),
+            _ => {}
         }
     }
 
@@ -179,11 +215,21 @@ impl Reading {
     pub fn draw(&self, frame: &mut Frame, keys: impl FnOnce(bool) -> Line<'static>) {
         let all = |width: usize| {
             let mut all = Vec::new();
-            if let Some(partial) = &self.call.partial {
-                all.extend(plain(&partial.note, Style::default(), width));
-                all.push(Line::default());
+            match &self.said {
+                Said::Lines(_, lines) => {
+                    for (title, detail) in lines {
+                        all.extend(plain(title, dim(), width));
+                        all.extend(plain(detail, Style::default(), width));
+                    }
+                }
+                Said::Call(call) => {
+                    if let Some(partial) = &call.partial {
+                        all.extend(plain(&partial.note, Style::default(), width));
+                        all.push(Line::default());
+                    }
+                    all.extend(rows(call, true, width));
+                }
             }
-            all.extend(rows(&self.call, true, width));
             all.into()
         };
         let drawn = dialog::reading(frame, &self.question(), all, self.scroll, keys);
@@ -276,6 +322,19 @@ mod tests {
         let cut = request("Bash", json!({"command": "ls…"}), false);
         assert_eq!(cut.line, None);
         assert!(cut.call.partial.is_some());
+    }
+
+    #[test]
+    fn a_plan_is_read_whole_and_no_line_says_it() {
+        let steps: Vec<String> = (1..=40).map(|n| format!("- step {n}")).collect();
+        let open = json!({"id": "a".repeat(32), "tool": "ExitPlanMode", "input": {},
+            "plan": steps.join("\n"), "reason": null});
+        let plan = Request::of(&serde_json::from_value(open).unwrap());
+        assert_eq!((plan.line, plan.call.partial.clone()), (None, None));
+        // Folded nowhere: it is approved for all it says.
+        let shown = said(&rows(&plan.call, false, 40)).join("\n");
+        assert!(steps.iter().all(|step| shown.contains(step.as_str())));
+        assert_eq!(Reading::new(&plan.call).question(), "Approve this plan?");
     }
 
     #[test]

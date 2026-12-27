@@ -1,7 +1,5 @@
 # Machine setup
 
-What a new Linux or macOS machine needs to build Rust and run the [gate](gate.md) quickly.
-
 ## Toolchain
 
 - Rust stable through rustup: `rustup component add clippy rustfmt`; for the web kit,

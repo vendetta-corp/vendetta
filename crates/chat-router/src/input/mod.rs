@@ -26,6 +26,15 @@ pub(super) struct Command<'u> {
     photo_path: Option<&'u str>,
 }
 
+/// What came of a send off the router's thread.
+pub(super) struct Sent {
+    pub(super) result: Result<Value>,
+    /// How one that failed stands with its worker.
+    pub(super) standing: crate::backend::Standing,
+    /// What came of taking it back instead, as [`crate::backend::Backend::take_back`] says.
+    pub(super) back: Option<std::result::Result<(), String>>,
+}
+
 /// A `send_message` call running off the router thread (e.g. an agy send
 /// waiting on its pane typing lock, `clear_prompt`, or screen confirmation)
 /// and any later input to that same chat held in order behind it.
@@ -33,11 +42,21 @@ pub(super) struct InFlightSend {
     pub(super) update: Incoming,
     pub(super) key: String,
     pub(super) agent: Agent,
-    images_empty: bool,
-    voice_transcript: Option<String>,
-    cut: Vec<(&'static str, Option<u32>, u32)>,
-    pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
+    pub(super) images_empty: bool,
+    pub(super) voice_transcript: Option<String>,
+    pub(super) cut: Vec<(&'static str, Option<u32>, u32)>,
+    pub(super) receiver: Option<std::sync::mpsc::Receiver<Sent>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
+    /// Its text, where the worker saves it under a request: sent again until that answers.
+    pub(super) again: Option<String>,
+    /// How often the worker answered that it has no such message.
+    pub(super) missed: u8,
+    /// Why it waits, while its worker can't say how it stands.
+    pub(super) why: &'static str,
+    /// The owner cancelled it: it is taken back where its worker may have it.
+    pub(super) cancel: bool,
+    /// A stop took back what waits: it is not sent again.
+    pub(super) dropped: bool,
 }
 
 /// The conversation an input goes to.
@@ -85,6 +104,14 @@ impl Router {
             .is_some_and(|callback| callback.data == crate::CANCEL_WAITING)
         {
             return done(self.cancel_waiting(update));
+        }
+        // The app itself stops the agent.
+        if update
+            .callback
+            .as_ref()
+            .is_some_and(|callback| callback.data == crate::STOP_WAITING)
+        {
+            return done(self.drop_waiting_at(&update.destination));
         }
         if update
             .callback

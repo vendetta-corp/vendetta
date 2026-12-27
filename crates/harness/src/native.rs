@@ -73,6 +73,22 @@ pub struct StoredRow {
     pub part: u32,
 }
 
+/// A permission dialog as its bridge saw it end by the owner's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DialogEnd {
+    /// The call that asked, by the harness's own id.
+    pub call: String,
+    pub tool: String,
+    pub allowed: bool,
+    pub at_ms: i64,
+    /// A subagent's call, which the session's transcript does not have.
+    #[serde(default)]
+    pub subagent: bool,
+    /// Whether it is known that the owner answered, not a rule beside another dialog.
+    #[serde(default)]
+    pub owner: bool,
+}
+
 /// The newest model switch a bridge ran for Vendetta, by the command id it was
 /// sent under.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -223,6 +239,14 @@ impl Running {
 }
 /// The most subagents a session's state lists.
 pub const MAX_SUBAGENTS: usize = 16;
+
+/// Text without the sign a Mod puts before a message whose slash is no command, for a harness that
+/// takes no slash from it.
+pub fn unmarked(text: &str) -> &str {
+    text.strip_prefix('\u{2060}')
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(text)
+}
 /// How a prompt names its session: not at all (a manager's brief or team
 /// update), or from this text, the owner's request, rather than the prompt.
 /// Left out, the Mod names a fresh session from its first prompt.
@@ -603,14 +627,24 @@ mod tests {
             input: [("command".to_owned(), "ls".to_owned())].into(),
             full: [("command".to_owned(), "ls\n-la".to_owned())].into(),
             whole: true,
+            plan: Some("# Plan\n\n- Go".into()),
             reason: None,
             agent: Some("Review the diff".into()),
             terminal: true,
+            call: None,
         };
         assert!(approval().validate().is_ok());
         for agent in ["", "two\nlines"] {
             let mut bad = approval();
             bad.agent = Some(agent.into());
+            assert!(bad.validate().is_err());
+        }
+        for plan in [
+            " \n".to_owned(),
+            "x".repeat(vendetta_protocol::relayed::MAX_PLAN_BYTES + 1),
+        ] {
+            let mut bad = approval();
+            bad.plan = Some(plan);
             assert!(bad.validate().is_err());
         }
         let mut bad = approval();

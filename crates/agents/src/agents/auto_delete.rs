@@ -6,6 +6,7 @@
 //! files stay. Kept conversations, other live ones, those a schedule
 //! remembers, the Master, and a manager with members never go; nor does
 //! anything while any of that cannot be read.
+use crate::agents::deletion::Deleting;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -226,19 +227,6 @@ fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Acti
     (if idle { Activity::Idle } else { Activity::Busy }, since)
 }
 
-/// Each schedule's id, provider, and the session it reuses or targets.
-pub(super) fn schedules() -> Result<Vec<(String, String, String)>> {
-    let records = vendetta_scheduler::records()?;
-    let named = records.iter().filter_map(|record| {
-        Some((
-            record.schedule.id.clone(),
-            record.schedule.provider.clone(),
-            record.target()?.to_owned(),
-        ))
-    });
-    Ok(named.collect())
-}
-
 /// The conversations with a deletion request, but for those that ran again
 /// after their deletion: they are like any other.
 pub(super) fn requested() -> anyhow::Result<HashSet<String>> {
@@ -259,6 +247,7 @@ pub(super) struct Judge {
     ephemeral: Arc<crate::agents::kept::Kept>,
     declared: Result<crate::agents::bindings::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
+    /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
     /// The conversations with a deletion request in the lifecycle journal.
     requested: Result<HashSet<String>, String>,
@@ -283,6 +272,20 @@ impl Judge {
         master: Option<&str>,
         live: HashSet<String>,
     ) -> Self {
+        let schedules = vendetta_scheduler::records()
+            .map(|records| {
+                records
+                    .iter()
+                    .filter_map(|record| {
+                        Some((
+                            record.schedule.id.clone(),
+                            record.schedule.provider.clone(),
+                            record.target()?.to_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+            .map_err(|error| format!("Schedules: {error:#}"));
         Self {
             policy,
             enabled,
@@ -292,7 +295,7 @@ impl Judge {
             declared: crate::agents::bindings::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
-            schedules: schedules().map_err(|error| format!("Schedules: {error:#}")),
+            schedules,
             requested: requested().map_err(|error| format!("Deletion requests: {error:#}")),
             master: master.map(str::to_owned),
             live,
@@ -643,8 +646,11 @@ pub(super) fn pass(
             break;
         };
         let conversation = crate::agents::lifecycle::conversation(&entry);
-        let result = crate::agents::deletion::exited(&server, entry).and_then(|plan| {
-            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id())
+        // Another Delete of it going on, or done since the history was read, is enough.
+        let result = Deleting::now(&conversation).and_then(|_turn| {
+            anyhow::ensure!(!crate::agents::deletion::gone(&conversation)?, "It is gone");
+            let plan = crate::agents::deletion::exited(&server, entry)?;
+            crate::agents::deletion::carry_out(&plan, control.terminals(), std::process::id(), true)
         });
         match result {
             Ok(_) => {

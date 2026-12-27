@@ -35,27 +35,6 @@ impl Log {
         Ok(writing.commit()?)
     }
 
-    /// Has every follower get the chats of this conversation again, whole: for one that dropped its
-    /// copy of them.
-    pub fn resend(&mut self, harness: &str, conversation: &str) -> Result<()> {
-        let chats = self.chats_of(harness, conversation)?;
-        let writing = self.begin()?;
-        for chat in chats {
-            let no = chat_no(&writing, &chat)?;
-            // Keys tell a chat's rows apart, so past the newest number they do as change numbers.
-            let (past, last): (i64, i64) = writing.query_row(
-                "SELECT rev, (SELECT coalesce(max(key), 0) FROM row WHERE chat = ?1) FROM log",
-                [no],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            let chat_rev = past + last + 1;
-            writing.execute("UPDATE row SET rev = ?2 + key WHERE chat = ?1", (no, past))?;
-            writing.execute("UPDATE chat SET rev = ?2 WHERE no = ?1", (no, chat_rev))?;
-            writing.execute("UPDATE log SET rev = ?1", [chat_rev])?;
-        }
-        Ok(writing.commit()?)
-    }
-
     /// Accepts a message for the agent: it waits, and once this returns it is on the disk. One
     /// already accepted is answered as it is now. With too little room it is turned away.
     pub fn accept(&mut self, chat: &str, message: &Message) -> Result<Row> {
@@ -126,6 +105,88 @@ impl Log {
                 "UPDATE row SET state = ?3, why = ?4, n = ?5, rev = ?6 WHERE chat = ?1 AND key = ?2",
             )?
             .execute(params![no, key, to.as_str(), why, n, rev])?;
+        let row = by_key(&writing, no, key)?;
+        writing.commit()?;
+        Ok(row)
+    }
+
+    /// Makes one of two rows, when a reader that knew no requests wrote the given message `key` as
+    /// a row of its own: that row stays, with the message's request and data, and the other is left
+    /// empty. None when there is no such row.
+    pub fn join(&mut self, chat: &str, key: i64, read: Read) -> Result<Option<Row>> {
+        let no = chat_no(&self.db, chat)?;
+        let sent = by_key(&self.db, no, key)?;
+        if sent.state != Some(State::Given) || sent.request.is_none() {
+            return Ok(None);
+        }
+        let since_ms = match read {
+            Read::As(_) => i64::MIN,
+            Read::Since(ms) => ms,
+        };
+        let since = rows(
+            &self.db,
+            "WHERE row.chat = ?1 AND row.at_ms >= ?2 AND row.kind = 'message'
+                 AND row.state = 'read' AND row.source IS NOT NULL AND row.request IS NULL
+                 AND NOT row.erased ORDER BY row.n",
+            (no, since_ms),
+        )?;
+        let is_it = |row: &Row| match read {
+            Read::As(source) => row.source.as_ref() == Some(source),
+            Read::Since(_) => row.text.trim() == sent.text.trim(),
+        };
+        let Some(read) = since.into_iter().find(is_it) else {
+            return Ok(None);
+        };
+        let writing = self.begin()?;
+        let n = place(&writing, no, sent.n, State::Cancelled)?;
+        // First: a copy, which takes the rows in this order, has a request once too.
+        writing
+            .prepare_cached(
+                "UPDATE row SET state = ?3, why = NULL, n = ?4, rev = ?5, request = NULL,
+                     erased = 1, text = '', data = NULL
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![
+                no,
+                key,
+                State::Cancelled.as_str(),
+                n,
+                next_rev(&writing)?
+            ])?;
+        writing
+            .prepare_cached(
+                "UPDATE row SET sender = ?3, at_ms = ?4, request = ?5, text = ?6, data = ?7,
+                     rev = ?8
+                 WHERE chat = ?1 AND key = ?2",
+            )?
+            .execute(params![
+                no,
+                read.key,
+                sent.sender,
+                sent.at_ms,
+                sent.request,
+                sent.text,
+                sent.data,
+                next_rev(&writing)?,
+            ])?;
+        let row = by_key(&writing, no, read.key)?;
+        writing.commit()?;
+        Ok(Some(row))
+    }
+
+    /// Changes the words of a message that still waits.
+    pub fn edit(&mut self, chat: &str, key: i64, text: &str) -> Result<Row> {
+        self.disk.accepts()?;
+        let no = chat_no(&self.db, chat)?;
+        let now = by_key(&self.db, no, key)?.state.ok_or(Error::NoRow)?;
+        if now != State::Waiting {
+            return Err(Error::Settled(now));
+        }
+        let writing = self.begin()?;
+        let rev = next_rev(&writing)?;
+        writing
+            .prepare_cached("UPDATE row SET text = ?3, rev = ?4 WHERE chat = ?1 AND key = ?2")?
+            .execute(params![no, key, text, rev])?;
         let row = by_key(&writing, no, key)?;
         writing.commit()?;
         Ok(row)

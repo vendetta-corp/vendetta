@@ -23,6 +23,9 @@ pub struct Snapshot {
     /// The Progress of each chat that has one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress: Vec<AgentProgress>,
+    /// What the list says of each chat with a `log`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<ChatLine>,
     /// The chats whose older messages the server holds past the snapshot's
     /// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
     /// request reads them.
@@ -266,7 +269,11 @@ pub struct LinkedChat {
     /// The app chat of the conversation the link names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    /// Without one, why, in words to show.
+    /// The conversation in the message log, also where no app chat has it. The reply a link names
+    /// is the row whose message has its `anchor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<ChatInLog>,
+    /// Without either, why, in words to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

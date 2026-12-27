@@ -252,6 +252,9 @@ impl Control {
         &self,
         args: &vendetta_protocol::rpc::conversation::SendMessage,
     ) -> Option<String> {
+        if self.saved_owners.is_some() {
+            return self.saved_schedule.clone();
+        }
         let origin = args.origin.as_ref()?;
         let trusted = self.scheduler_caller()
             || self.sandbox_link
@@ -326,6 +329,11 @@ impl Control {
         let Some((target, origin)) = sent else {
             return;
         };
+        // One of the inbox is followed there, under its request.
+        if self.saved_owners.is_some() {
+            receipt.delivery = Some(delivery);
+            return;
+        }
         let Some(prompts) = &self.prompts else {
             if origin.kind != vendetta_agents::agents::prompts::OriginKind::Owner {
                 vendetta_agents::agents::prompts::record_elsewhere(
@@ -401,6 +409,7 @@ impl Control {
     /// what reads every vault needs (docs/protocol.md, "Secrets").
     pub(crate) fn terminal_owner_check(&self) -> Result<(), Refusal> {
         match &self.owner {
+            _ if self.for_agent => Err(Refusal::Elsewhere),
             Some(Owner::Always) => Ok(()),
             Some(Owner::Gate(gate)) => {
                 // Asked first: a terminal found after it is known to the check.
@@ -434,6 +443,7 @@ impl Control {
             return Ok(());
         }
         match &self.owner {
+            _ if self.for_agent => Err(Refusal::Elsewhere),
             Some(Owner::Always) => Ok(()),
             Some(Owner::Gate(gate)) => gate.not_agent(),
             None => Err(Refusal::Worker),
@@ -519,6 +529,13 @@ impl Control {
         if !crate::control::delegated::allows(name) {
             return Ok(false);
         }
+        // The worker it comes from lets its agent too, and tells its chat.
+        if self.for_agent {
+            eprintln!(
+                "Owner: an agent of another worker called {name} in the owner's place, as [owner] agents_may lets it"
+            );
+            return Ok(true);
+        }
         let CalledBy::Agent(key) = self.called_by()? else {
             return Ok(false);
         };
@@ -544,24 +561,29 @@ impl Control {
 
     /// Whether an owner's call is theirs to the letter: not one a supervised
     /// plugin makes that does not relay their decisions.
-    pub(super) fn decides_for_owner(&self) -> bool {
+    pub(crate) fn decides_for_owner(&self) -> bool {
         !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check())
     }
 
     /// A kept conversation is deleted only by the owner: at their terminal,
     /// or through a plugin that relays their decisions (the app, Telegram,
-    /// Discord). Any other supervised plugin is refused.
+    /// Discord). Any other supervised plugin is refused, and `unless_kept` what a
+    /// sandbox's host asks for one.
     pub(super) fn require_kept_deletion(
         &self,
         name: &str,
         plan: &vendetta_agents::agents::deletion::Deletion,
+        unless_kept: bool,
     ) -> Result<()> {
-        ensure!(
-            self.decides_for_owner() || !vendetta_agents::agents::deletion::holds_kept(plan)?,
+        let owner = self.decides_for_owner();
+        if owner && !unless_kept || !vendetta_agents::agents::deletion::holds_kept(plan)? {
+            return Ok(());
+        }
+        ensure!(!owner, vendetta_agents::agents::deletion::NowKept);
+        bail!(
             "owner_only: {name}: the owner keeps this conversation; only they delete it, \
              from the chooser or the Vendetta app, Telegram, or Discord"
         );
-        Ok(())
     }
 
     pub(super) fn require_supervised(&self, name: &str) -> Result<()> {
@@ -575,7 +597,7 @@ impl Control {
     /// The conversation of the agent calling, as the nearest agent among
     /// the caller's ancestors: the agent whose command asks.
     /// `None` only when no agent does; one not listed is refused.
-    pub(super) fn launcher(&mut self) -> Result<Option<String>> {
+    pub(crate) fn launcher(&mut self) -> Result<Option<String>> {
         match self.called_by()? {
             CalledBy::Agent(key) => Ok(Some(key)),
             CalledBy::Unlisted(why) => bail!("Vendetta does not list the agent that calls: {why}"),

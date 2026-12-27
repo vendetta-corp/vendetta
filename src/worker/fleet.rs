@@ -11,6 +11,7 @@
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
 use super::cards::{clean, plain};
+use super::one_call::{self, send};
 use crate::control::methods::Control;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -21,13 +22,14 @@ use std::{
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
-use vendetta_people::people::handle::write_words;
+use vendetta_coordinator::coordinator::joins;
+pub(crate) use vendetta_coordinator::coordinator::joins::Unanswered;
 use vendetta_people::people::remote::{
-    FLEET, SECTIONS, Sides, add_recorded, extend, keys_in, restore_id, sort_history, sort_overview,
-    text,
+    SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
-use vendetta_protocol::project_file::{FileStatus, Listing};
+use vendetta_protocol::project_file::FileStatus;
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
+use vendetta_protocol::rpc::coordinator::FleetCall;
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
@@ -64,18 +66,8 @@ impl vendetta_people::people::remote::Target for Target {
 pub type Handles = vendetta_people::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
+/// How long the coordinator has for its own calls.
 const CALL_TIME: Duration = Duration::from_secs(660);
-/// How long a call on a worker named by `at` may take: past what the
-/// coordinator gives it, as a sandbox takes minutes to start or stop.
-const AT_TIME: Duration = Duration::from_secs(190);
-
-/// How long `name`, one of those calls, may take.
-fn at_time(name: &str) -> Duration {
-    match name {
-        "page_state" | "read_page" | "save_page_state" => FLEET.wait(name, &Value::Null),
-        _ => AT_TIME,
-    }
-}
 
 /// Why a call about another worker's agent is refused while this one is not linked.
 pub(super) const UNLINKED: &str = "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it";
@@ -112,7 +104,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         // can start, each unreachable.
         if name == "list_projects" && vendetta_projects::projects::registry::coordinated() {
             let mut listing = control.call_inner(name, args.clone())?;
-            missing_places(
+            joins::missing_places(
                 &mut listing,
                 &unlinked(),
                 &vendetta_projects::projects::registry::fleet_places(),
@@ -174,16 +166,6 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
-        "deliver_first" => {
-            let mut args = args.clone();
-            if args["agent"]
-                .as_str()
-                .is_some_and(|key| worker_identity(key).is_some())
-            {
-                write_words(control, &mut args, "prompt")?;
-            }
-            by_keys(control, &link, name, &args, &["agent"])
-        }
         "agent_instructions" if names_elsewhere(control, args) => {
             may_ask(control, name, Asker::Owner)?;
             let mut result = by_keys(control, &link, name, args, &["key"])?;
@@ -205,7 +187,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             Some(Reach::Given(asker)) => match giver(args) {
                 Some(worker) => {
                     may_ask(control, name, asker)?;
-                    ask_giver(&link, worker, name, args.clone()).map(Some)
+                    send(&link, on_worker(worker, name, args.clone())).map(Some)
                 }
                 None => Ok(None),
             },
@@ -220,10 +202,11 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     }
 }
 
-/// `name` on the worker `at` names, for the owner only, or `None` for this
+/// `name` on the worker `at` names, for the owner only, or an agent in their
+/// place where both workers' `[owner] agents_may` lets it; `None` for this
 /// worker, which it may name too. Of its jobs this worker's agents read those
 /// a launch starts there, to follow their own; the rest are the owner's.
-fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value>> {
+fn at_worker(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     let at = args["at"].as_str().unwrap_or_default();
     if at.is_empty() {
         return Ok(None);
@@ -235,8 +218,12 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
     if at == vendetta_projects::projects::registry::me() {
         return Ok(None);
     }
-    if name != "jobs" {
-        may_ask(control, name, Asker::Owner)?;
+    let mut for_agent = false;
+    if name != "jobs"
+        && let Err(refused) = may_ask(control, name, Asker::Owner)
+    {
+        ensure!(control.delegated(name)?, refused);
+        for_agent = true;
     }
     let link = link().with_context(|| {
         format!(
@@ -260,12 +247,11 @@ fn at_worker(control: &Control, name: &str, args: &Value) -> Result<Option<Value
             })?;
         params["agent"] = json!(there.1);
     }
-    let mut answer = ask(
-        &link,
-        "fleet_host",
-        json!({"worker": at, "method": name, "params": params}),
-        at_time(name),
-    )?;
+    let call = on_worker(at, name, params);
+    let mut answer = match for_agent {
+        true => one_call::send_for_agent(&link, call)?,
+        false => send(&link, call)?,
+    };
     if may_ask(control, name, Asker::Owner).is_err()
         && let Some(jobs) = answer["jobs"].as_array_mut()
     {
@@ -349,49 +335,7 @@ fn files_elsewhere(answered: Vec<(String, String, Value)>) -> Vec<FileStatus> {
     let known = super::coordinator::workers().workers;
     let names: Vec<String> = known.into_iter().map(|worker| worker.name).collect();
     let own_name = vendetta_projects::projects::registry::me();
-    let mut files = Vec::new();
-    for (_, worker, result) in answered {
-        let Ok(listed) = serde_json::from_value::<Listing>(result) else {
-            continue;
-        };
-        for mut file in listed.files {
-            let pending = file.pending.iter_mut();
-            let pending = pending.filter_map(|item| item.agent.as_mut());
-            for agent in file.agents.iter_mut().chain(pending) {
-                if let Some(key) = &mut agent.conversation_key
-                    && let Some((id, own)) = worker_identity(key)
-                    && Some(id) == me.as_deref()
-                {
-                    *key = own.to_owned();
-                }
-                if let Some(place) = &mut agent.place {
-                    *place = placed(place, &worker, &own_name, &names);
-                }
-            }
-            file.worker = Some(worker.clone());
-            files.push(file);
-        }
-    }
-    files
-}
-
-/// `place` as `by` names it, as the worker `me` does: `by`'s own host and
-/// sandboxes are on `by`, another worker's as they are, and `me`'s its own.
-fn placed(place: &str, by: &str, me: &str, workers: &[String]) -> String {
-    use vendetta_protocol::rpc::projects::HOST;
-    let (first, inside) = match place.split_once('/') {
-        Some((first, inside)) => (first, Some(inside)),
-        None => (place, None),
-    };
-    if place == HOST {
-        by.to_owned()
-    } else if first == me {
-        inside.unwrap_or(HOST).to_owned()
-    } else if workers.iter().any(|worker| worker == first) {
-        place.to_owned()
-    } else {
-        format!("{by}/{place}")
-    }
+    joins::files(answered, me.as_deref(), &own_name, &names)
 }
 
 /// The worker that gave the id of the prompt `args` name, when not this one.
@@ -399,17 +343,36 @@ fn giver(args: &Value) -> Option<&str> {
     Some(prompt_worker(args["prompt"].as_str()?)?.0)
 }
 
-/// `method` on `worker`, about what that worker itself gave an id.
-fn ask_giver(link: &Arc<Link>, worker: &str, method: &str, args: Value) -> Result<Value> {
-    ask(
-        link,
-        "fleet_call",
-        json!({"worker": worker, "method": method, "params": args}),
-        match method {
-            "prompts" => LISTING_TIME,
-            _ => CALL_TIME,
-        },
-    )
+/// `method` on `worker`, named by its id or name: about what that worker itself
+/// has, or gave an id.
+fn on_worker(worker: &str, method: &str, params: Value) -> FleetCall {
+    FleetCall {
+        method: method.to_owned(),
+        params,
+        worker: Some(worker.to_owned()),
+        ..Default::default()
+    }
+}
+
+/// `method` on the worker that runs the agent `key` names.
+fn on_agent(key: &str, method: &str, params: Value) -> FleetCall {
+    FleetCall {
+        method: method.to_owned(),
+        params,
+        key: Some(key.to_owned()),
+        ..Default::default()
+    }
+}
+
+/// Who speaks in `call`, for one with words for an agent: this worker's to say,
+/// as for its sandboxes' agents, and `claimed` only as it lets a caller claim.
+fn signed(control: &mut Control, claimed: Option<Value>, mut call: FleetCall) -> Result<FleetCall> {
+    if one_call::speaks(&call.method) {
+        call.origin = Some(serde_json::from_value(
+            control.origin_for_sandbox(claimed)?,
+        )?);
+    }
+    Ok(call)
 }
 
 /// Whether another worker's answer says this one's caller may never ask it.
@@ -433,7 +396,10 @@ pub fn prompts(
 ) -> Result<Prompts> {
     if let Some((worker, _)) = args.conversation_key.as_deref().and_then(worker_identity) {
         let link = link().context(UNLINKED)?;
-        let answer = ask_giver(&link, worker, "prompts", serde_json::to_value(&args)?)?;
+        let answer = send(
+            &link,
+            on_worker(worker, "prompts", serde_json::to_value(&args)?),
+        )?;
         return Ok(serde_json::from_value(answer)?);
     }
     let mut elsewhere: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -456,7 +422,8 @@ pub fn prompts(
                 let link = link.clone();
                 vendetta_instance::scoped(scope, move || {
                     let answer = link.context(UNLINKED).and_then(|link| {
-                        let answer = ask_giver(&link, &worker, "prompts", json!({"prompts": ids}))?;
+                        let asked = json!({"prompts": ids});
+                        let answer = send(&link, on_worker(&worker, "prompts", asked))?;
                         Ok(serde_json::from_value(answer)?)
                     });
                     (worker, ids, answer)
@@ -484,27 +451,46 @@ pub fn prompts(
     Ok(listed)
 }
 
+/// `key` as this worker has it, where it names one of its own as others do.
+fn own_key(key: &str) -> Option<&str> {
+    let (worker, own) = worker_identity(key)?;
+    (vendetta_base::enrollment::worker_id().as_deref() == Some(worker)).then_some(own)
+}
+
 /// Cancels the alert `args` name on the worker that set it, or `None` for
 /// this worker's own: another's has the number this worker's listing gave it,
-/// so the one that listed it says which of its own that is.
-pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
-    let Some(id) = args["id"].as_u64().filter(|id| id & ELSEWHERE != 0) else {
+/// so the one that listed it says which of its own that is. An agent cancels
+/// only its own.
+pub fn cancel_alert(control: &mut Control, args: &Value) -> Result<Option<Value>> {
+    let Some(id) = args["id"].as_u64().filter(|id| id & joins::ELSEWHERE != 0) else {
         return Ok(None);
     };
-    may_ask(control, "cancel_alert", Asker::OwnerOrWorker)?;
+    let refused = may_ask(control, "cancel_alert", Asker::OwnerOrWorker).err();
+    let agent = match &refused {
+        Some(_) => control.launcher()?,
+        None => None,
+    };
     let link = link().context(UNLINKED)?;
     let asked = asked(&link, "alerts", &json!({}));
     let found = asked.answered.iter().find_map(|(worker, _, listed)| {
-        let alerts = listed["alerts"].as_array()?;
-        let mut own = alerts.iter().filter_map(|alert| alert["id"].as_u64());
-        Some((worker, own.find(|own| alert_id(worker, *own) == id)?))
+        let mut alerts = listed["alerts"].as_array()?.iter();
+        let number = |alert: &Value| alert["id"].as_u64();
+        let alert = alerts
+            .find(|alert| number(alert).is_some_and(|own| joins::alert_id(worker, own) == id))?;
+        Some((worker, number(alert)?, alert["conversation_key"].as_str()))
     });
-    let Some((worker, own)) = found else {
+    if let Some(refused) = refused {
+        let its = found
+            .and_then(|(.., key)| key)
+            .map(|key| own_key(key).unwrap_or(key));
+        ensure!(agent.is_some() && its == agent.as_deref(), refused);
+    }
+    let Some((worker, own, _)) = found else {
         let answered = |id: &str| asked.answered.iter().any(|(worker, ..)| worker == id);
         let known = super::coordinator::workers().workers;
         let mut silent = known
             .iter()
-            .filter(|worker| alert_id(&worker.id, id) == id && !answered(&worker.id));
+            .filter(|worker| joins::alert_id(&worker.id, id) == id && !answered(&worker.id));
         let Some(worker) = silent.next() else {
             bail!("No alert {id} is waiting");
         };
@@ -515,7 +501,7 @@ pub fn cancel_alert(control: &Control, args: &Value) -> Result<Option<Value>> {
         let why = why.map_or("Not linked to the coordinator now", |silent| &silent.why);
         bail!("worker_unreachable: {}: {why}", worker.name);
     };
-    let mut cancelled = ask_giver(&link, worker, "cancel_alert", json!({"id": own}))?;
+    let mut cancelled = send(&link, on_worker(worker, "cancel_alert", json!({"id": own})))?;
     cancelled["id"] = json!(id);
     Ok(Some(cancelled))
 }
@@ -602,24 +588,16 @@ fn numbered(mut local: Value, method: &str, list: &str) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, method, &json!({})) {
-        for mut entry in result[list].as_array().cloned().unwrap_or_default() {
-            let Some(own) = entry["id"].as_u64() else {
-                continue;
-            };
-            entry["id"] = json!(alert_id(&id, own));
-            entry["worker"] = json!(id);
+        for mut entry in joins::numbered(&id, list, &result) {
+            // Set there for an agent of this worker's.
+            if let Some(own) = entry["conversation_key"].as_str().and_then(own_key) {
+                entry["conversation_key"] = json!(own);
+            }
             added.push(entry);
         }
     }
     extend(&mut local, list, added);
     local
-}
-
-/// The entries of `value`'s `list` that are objects: another worker writes them
-/// as it likes, and a field set on anything else panics.
-fn objects(value: &Value, list: &str) -> Vec<Value> {
-    let entries = value[list].as_array().cloned().unwrap_or_default();
-    entries.into_iter().filter(Value::is_object).collect()
 }
 
 /// This worker's Live Activities with every other linked worker's: an
@@ -630,35 +608,10 @@ pub fn live(mut local: Value) -> Value {
     };
     let mut added = Vec::new();
     for (id, _, result) in fleet(&link, "live", &json!({})) {
-        for mut activity in objects(&result, "activities") {
-            let own = text(&activity, "id").to_owned();
-            activity["id"] = json!(match activity["conversation_key"].as_str() {
-                Some(key) if own.starts_with("agent:") => format!("agent:{key}"),
-                _ => format!("{own}:{id}"),
-            });
-            activity["worker"] = json!(id);
-            added.push(activity);
-        }
+        added.extend(joins::activities(&id, &result));
     }
     extend(&mut local, "activities", added);
     local
-}
-
-/// Set in another worker's alert's number here, and in none of a worker's own,
-/// a clock's milliseconds times a thousand (`alerts.rs`), until 2112.
-const ELSEWHERE: u64 = 1 << 52;
-/// The low bits of its own number that one keeps: twelve days of them.
-const OWN_BITS: u32 = 40;
-
-/// Another worker's alert `id` in this worker's listing, below 2^53 as apps
-/// read ids as numbers: marked, its worker's range, and the end of its own
-/// number. That is not all of it, so the worker's listing gives it back.
-fn alert_id(worker: &str, id: u64) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in worker.bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    ELSEWHERE | (hash % 0x1000) << OWN_BITS | (id & ((1 << OWN_BITS) - 1))
 }
 
 /// The full text of another worker's reply, as the coordinator marked its
@@ -670,13 +623,7 @@ fn final_text(link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
     else {
         return Ok(None);
     };
-    ask(
-        link,
-        "fleet_final",
-        json!({"worker": worker, "params": args}),
-        Duration::from_secs(70),
-    )
-    .map(Some)
+    send(link, on_worker(&worker, "read_final", args)).map(Some)
 }
 
 vendetta_instance::instance_local! {
@@ -703,6 +650,9 @@ const KEPT: &[(&str, &[Event])] = &[
 ];
 /// How long a kept answer serves at most: past an event lost on the way.
 const KEPT_FOR: Duration = Duration::from_secs(10);
+/// As long for the agents, whose changes come in order over the link that ends
+/// when one is lost.
+const AGENTS_KEPT_FOR: Duration = Duration::from_secs(60);
 /// How many answers are kept, by method and arguments.
 const KEPT_MAX: usize = 32;
 
@@ -738,11 +688,15 @@ pub(crate) fn forget_kept(event: Option<&Event>) {
 /// asked now is kept under; `None` for a listing never kept.
 fn kept(method: &str, args: &Value) -> Option<(String, Result<Listed, u64>)> {
     let (method, _) = KEPT.iter().find(|(kept, _)| *kept == method)?;
+    let within = match *method {
+        "list_agents" => AGENTS_KEPT_FOR,
+        _ => KEPT_FOR,
+    };
     let key = format!("{method}\0{args}");
     let kept = KEPT_ANSWERS.lock().unwrap();
     let generation = kept.generations.get(method).copied().unwrap_or_default();
     let answer = match kept.answers.get(&key) {
-        Some((at, asked, answer)) if *at == generation && asked.elapsed() < KEPT_FOR => {
+        Some((at, asked, answer)) if *at == generation && asked.elapsed() < within => {
             Ok(answer.clone())
         }
         _ => Err(generation),
@@ -782,17 +736,6 @@ pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String
 pub(crate) struct Asked {
     pub answered: Vec<(String, String, Value)>,
     pub unanswered: Vec<Unanswered>,
-}
-
-/// An enrolled worker that gave no answer, and why, in the owner's words
-/// (a place row shows its name beside it).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Unanswered {
-    pub id: String,
-    pub name: String,
-    pub why: String,
-    /// Linked, though its listing failed: a call to it may still go through.
-    pub linked: bool,
 }
 
 /// Asks the fleet `method` as [`fleet`] does, keeping who did not answer:
@@ -998,8 +941,10 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     } else {
         "process_key"
     };
-    theirs(&mut entry, id, name);
-    managed(&mut entry);
+    // The coordinator says which worker runs the Master, never its own listing.
+    let master = vendetta_base::enrollment::told_master().is_some_and(|master| master.id == id);
+    joins::entry(&mut entry, id, name, master);
+    joins::managed(&mut entry, &vendetta_agents::agents::teams::current());
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -1009,77 +954,6 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         };
     }
     entry
-}
-
-/// Adds the managers this worker's own copy of the teams gives `entry`,
-/// another worker's: its listing names only those on that worker, since the
-/// coordinator passes no worker's word on another's agents.
-fn managed(entry: &mut Value) {
-    let keys = vendetta_agents::agents::joining::keys(
-        text(entry, "conversation_key"),
-        text(entry, "process_key"),
-    );
-    let teams = vendetta_agents::agents::teams::current();
-    let mut managers = teams.managers_of_any(&keys);
-    if managers.is_empty() {
-        return;
-    }
-    let named = entry["managers"].as_array().cloned().unwrap_or_default();
-    managers.extend(named.iter().filter_map(Value::as_str));
-    let mut seen = HashSet::new();
-    managers.retain(|manager| seen.insert(*manager));
-    entry["managers"] = json!(managers);
-}
-
-/// Another worker's entry as this worker lists it: nothing in it reads as
-/// this worker's own process or pane (docs/protocol.md, "Routing"). The
-/// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
-/// with its id and name, the top-level fields zeroed as a sandbox's and a
-/// person's are, and a sandbox's attach pane on that worker is none here.
-/// Its `picture` goes: that file is the other worker's, and this one draws
-/// its own, the same bytes, which its apps fetch from it.
-fn theirs(entry: &mut Value, id: &str, name: &str) {
-    let Some(map) = entry.as_object_mut() else {
-        return;
-    };
-    // A history entry has no window, and names its session `tmux_session`.
-    let theirs = |fields: &[&str], none: Value| {
-        fields
-            .iter()
-            .find_map(|field| map.get(*field).filter(|value| !value.is_null()).cloned())
-            .unwrap_or(none)
-    };
-    let worker = json!({"id": id, "name": name, "pid": theirs(&["pid"], json!(0)),
-        "pane": theirs(&["pane"], json!("")), "window": theirs(&["window"], json!("")),
-        "session": theirs(&["tmux_session_id", "tmux_session"], json!(""))});
-    for field in ["pid", "pane_index", "window_index"] {
-        if map.contains_key(field) {
-            map.insert(field.into(), json!(0));
-        }
-    }
-    for field in [
-        "pane",
-        "window",
-        "window_name",
-        "tmux_session_id",
-        "tmux_session",
-    ] {
-        if map.contains_key(field) {
-            map.insert(field.into(), json!(""));
-        }
-    }
-    if map.contains_key("sessions") {
-        map.insert("sessions".into(), json!([]));
-    }
-    if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
-        sandbox.insert("host_pane".into(), Value::Null);
-    }
-    map.remove("picture");
-    // The coordinator says which worker runs the Master, never its own listing.
-    if vendetta_base::enrollment::told_master().is_none_or(|master| master.id != id) {
-        map.remove("master");
-    }
-    map.insert("worker".into(), worker);
 }
 
 /// Other workers' conversations `list_history`'s `args` name by key.
@@ -1115,7 +989,8 @@ fn unheard(name: &str, error: anyhow::Error) -> anyhow::Error {
 /// worker, which finds one of any age while its transcript is kept, where the
 /// fleet's listings hold only each worker's newest journals of the week. A
 /// worker that cannot be asked fails the call: its conversation is unknown,
-/// never gone. For one that left the fleet the coordinator answers: none.
+/// never gone. For one the owner removed, and for a run that ended, the
+/// coordinator answers: none.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
     let names: HashMap<String, String> = enrolled().into_iter().collect();
@@ -1133,15 +1008,12 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 .iter()
                 .filter_map(|key| worker_identity(key).map(|(_, inner)| inner))
                 .collect();
-            let answer = ask(
-                link,
-                "fleet_call",
-                json!({"key": keys[0], "history": true, "method": "list_history",
-                       "params": {"conversation_keys": inner}}),
-                LISTING_TIME,
-            )
-            .map_err(|error| unheard(&name, error))?;
-            add_recorded(&mut listing, answer["recorded"].clone());
+            let asked = json!({"conversation_keys": inner});
+            let answer = send(link, on_agent(&keys[0], "list_history", asked))
+                .map_err(|error| unheard(&name, error))?;
+            for field in ["recorded", "deleted"] {
+                add_named(&mut listing, field, answer[field].clone());
+            }
             if answer["incomplete"] == true {
                 listing["incomplete"] = json!(true);
             }
@@ -1180,7 +1052,7 @@ pub(crate) fn held(control: &mut Control, live: &Live, keys: &[String]) -> Optio
     let args = json!({"conversation_keys": keys});
     let listing = match (worker, link()) {
         (None, _) => control.call_inner("list_history", args),
-        // One that left the fleet has none: the coordinator says so.
+        // One removed from the fleet has none: the coordinator says so.
         (Some(_), Some(link)) => named_history(control, &link, &args),
         (Some(_), None) if vendetta_projects::projects::registry::coordinated() => return None,
         // This worker left it.
@@ -1504,161 +1376,19 @@ fn past_runs(control: &mut Control, link: Option<&Arc<Link>>, args: &Value) -> R
 fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_projects", args.clone())?;
     let asked = asked(link, "list_projects", args);
-    // A worker that answered but lacks a project (its copy of the records
-    // behind) is still a place of it, as one linked.
-    let mut missing: Vec<Unanswered> = asked
-        .answered
-        .iter()
-        .map(|(id, name, _)| Unanswered {
-            id: id.clone(),
-            name: name.clone(),
-            why: String::new(),
-            linked: true,
-        })
-        .collect();
-    missing.extend(asked.unanswered);
-    for (id, name, result) in asked.answered {
-        // A place as that worker names it, as this one does.
-        let theirs = |own: &str| {
-            if own == vendetta_protocol::rpc::projects::HOST {
-                name.clone()
-            } else {
-                format!("{name}/{own}")
-            }
-        };
-        for run in objects(&result, "runs") {
-            let listed = listing["runs"].as_array();
-            if !listed.is_some_and(|runs| runs.iter().any(|known| known["kind"] == run["kind"])) {
-                extend(&mut listing, "runs", vec![run]);
-            }
-        }
-        for mut project in objects(&result, "projects") {
-            let places: Vec<Value> = objects(&project, "places")
-                .into_iter()
-                .map(|mut place| {
-                    let own = text(&place, "place").to_owned();
-                    // Its sandboxes, and the runs it makes, are on it; its own host is a host.
-                    if own == vendetta_protocol::rpc::projects::HOST {
-                        place["kind"] = json!("host");
-                    } else if place["kind"] == "run" {
-                        place["on"] = json!(name);
-                    } else {
-                        place["kind"] = json!("sandbox");
-                        place["on"] = json!(name);
-                    }
-                    place["place"] = json!(theirs(&own));
-                    place["worker"] = json!(id);
-                    place
-                })
-                .collect();
-            let record = text(&project, "id").to_owned();
-            let known = listing["projects"]
-                .as_array_mut()
-                .and_then(|projects| projects.iter_mut().find(|p| text(p, "id") == record));
-            match known {
-                Some(known) => extend(known, "places", places),
-                None => {
-                    // A project only that worker has, before the coordinator's records
-                    // bring it here: its default place and checkouts named as this
-                    // worker names them, so a launch by it goes there.
-                    project["places"] = json!(places);
-                    project["default_place"] = json!(theirs(text(&project, "default_place")));
-                    project["checkouts"] = json!(objects(&project, "checkouts"));
-                    for checkout in project["checkouts"].as_array_mut().into_iter().flatten() {
-                        checkout["place"] = json!(theirs(text(checkout, "place")));
-                        checkout["worker"] = json!(id);
-                    }
-                    extend(&mut listing, "projects", vec![project]);
-                }
-            }
-        }
-    }
-    missing_places(
-        &mut listing,
-        &missing,
-        &vendetta_projects::projects::registry::fleet_places(),
-    );
     let workers = crate::worker::coordinator::workers().workers.into_iter();
     let runs: Vec<String> = workers
         .filter_map(|worker| worker.run.map(|_| worker.id))
         .collect();
-    leave_out_runs(&mut listing, &runs);
+    let known = vendetta_projects::projects::registry::fleet_places();
+    joins::projects(
+        &mut listing,
+        asked.answered,
+        asked.unanswered,
+        &known,
+        &runs,
+    );
     Ok(listing)
-}
-
-/// A run is of one project: `runs`, workers by id, are places of those they
-/// have a checkout of alone.
-fn leave_out_runs(listing: &mut Value, runs: &[String]) {
-    for project in listing["projects"].as_array_mut().into_iter().flatten() {
-        if let Some(places) = project["places"].as_array_mut() {
-            places.retain(|place| {
-                place["checkout"].is_string()
-                    || !runs.iter().any(|run| run == text(place, "worker"))
-            });
-        }
-    }
-}
-
-/// Each enrolled worker given, as a place of every project that lacks it,
-/// with its system and tags as the coordinator last said and its checkout
-/// there when the record knows one. One linked (its listing failed, or
-/// lacked the project) is offered as its own would be: a launch there asks
-/// it directly, and it refuses what it cannot start. One not linked is
-/// refused `worker_unreachable` with why.
-fn missing_places(
-    listing: &mut Value,
-    unanswered: &[Unanswered],
-    known: &[vendetta_protocol::rpc::coordinator::WorkerPlace],
-) {
-    use vendetta_protocol::rpc::projects::refusals::WORKER_UNREACHABLE;
-    for project in listing["projects"].as_array_mut().into_iter().flatten() {
-        let mut added = Vec::new();
-        for worker in unanswered {
-            let listed = project["places"].as_array().is_some_and(|places| {
-                places
-                    .iter()
-                    .any(|place| text(place, "place") == worker.name)
-            });
-            if listed {
-                continue;
-            }
-            let place = known
-                .iter()
-                .find(|place| place.worker == worker.id && place.place == worker.name);
-            let checkout = project["checkouts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|checkout| {
-                    text(checkout, "worker") == worker.id
-                        && text(checkout, "place") == worker.name
-                        && checkout["state"]
-                            .as_str()
-                            .is_none_or(|state| state == "present")
-                })
-                .filter_map(|checkout| checkout["path"].as_str())
-                .min_by_key(|path| path.len());
-            let chats = project["chats"] == true;
-            let mut choice = json!({
-                "place": worker.name,
-                "kind": "host",
-                "worker": worker.id,
-                "os": place.map(|place| place.os.as_str()).unwrap_or_default(),
-                "tags": place.map(|place| place.tags.clone()).unwrap_or_default(),
-                // Only a repository with a remote clones elsewhere.
-                "clonable": worker.linked && !chats && checkout.is_none()
-                    && (text(project, "id").starts_with("git:") || project["origin"].is_string()),
-            });
-            if !worker.linked {
-                choice["reason"] = json!(format!("{WORKER_UNREACHABLE}: {}", worker.why));
-            }
-            if let Some(path) = checkout {
-                choice["checkout"] = json!(path);
-            }
-            added.push(choice);
-        }
-        extend(project, "places", added);
-    }
 }
 
 /// What a launch takes, with every place it can name: this worker's own
@@ -1805,7 +1535,6 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["effort"] = json!(choice.effort);
     }
     forwarded["place"] = json!(rest);
-    write_words(control, &mut forwarded, "prompt")?;
     // That worker puts it in the team as it starts it, so no listing there
     // shows it without its manager: the coordinator holds the one copy.
     if let Some(manager) = &manager {
@@ -1813,13 +1542,8 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
-    let mut result = ask(
-        link,
-        "fleet_create",
-        json!({"worker": worker, "params": forwarded}),
-        CALL_TIME,
-    )
-    .map_err(|error| {
+    let call = signed(control, None, on_worker(worker, "create_agent", forwarded))?;
+    let mut result = send(link, call).map_err(|error| {
         match vendetta_protocol::rpc::launch::refuses_chat(&format!("{error:#}")) {
             true => anyhow::anyhow!(vendetta_protocol::rpc::launch::runs_older(&format!(
                 "computer {worker}"
@@ -1867,8 +1591,7 @@ fn up(link: &Arc<Link>, maker: &str, run: &str) -> bool {
     let jobs = if maker == me {
         Value::Null
     } else {
-        let params = json!({"worker": maker, "method": "jobs", "params": {}});
-        ask(link, "fleet_host", params, AT_TIME).unwrap_or_default()
+        send(link, on_worker(maker, "jobs", json!({}))).unwrap_or_default()
     };
     !jobs["jobs"].as_array().into_iter().flatten().any(|job| {
         job["kind"] == "host_create" && job["state"] == "running" && job["target"] == run
@@ -1897,21 +1620,13 @@ fn by_id(
             None => return Ok(None),
         },
     };
-    let mut forwarded = args.clone();
-    if name == "send_message" {
-        // Who sends it is this worker's to say, as for its sandboxes' agents.
-        forwarded["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
-    }
-    if name == "send_image" {
-        write_words(control, &mut forwarded, "text")?;
-    }
     let host_id = args["id"].clone();
-    let mut result = ask(
-        link,
-        "fleet_call",
-        json!({"key": target.key, "history": target.history, "method": name, "params": forwarded}),
-        FLEET.wait(name, args),
-    )?;
+    let call = FleetCall {
+        history: target.history,
+        ..on_agent(&target.key, name, args.clone())
+    };
+    let claimed = args.get("origin").cloned();
+    let mut result = send(link, signed(control, claimed, call)?)?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
 }
@@ -1928,14 +1643,6 @@ fn by_keys(
     names: &[&str],
 ) -> Result<Option<Value>> {
     let on = |key: &str| worker_identity(key).map(|(worker, _)| worker.to_owned());
-    let forward = |key: &str, params: &Value| {
-        ask(
-            link,
-            "fleet_call",
-            json!({"key": key, "history": false, "method": name, "params": params}),
-            FLEET.wait(name, params),
-        )
-    };
     let mut workers: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
     for key in keys_in(args, names) {
         workers.entry(on(key)).or_default().push(key);
@@ -1945,7 +1652,9 @@ fn by_keys(
     }
     if workers.len() == 1 {
         let key = workers.values().next().and_then(|keys| keys.first());
-        return forward(key.context("A call names an agent")?, args).map(Some);
+        let key = key.context("A call names an agent")?;
+        let call = signed(control, None, on_agent(key, name, args.clone()))?;
+        return send(link, call).map(Some);
     }
     let [list] = names else {
         bail!("worker_unsupported: a call naming agents of two workers");
@@ -1970,7 +1679,7 @@ fn by_keys(
         part[*list] = json!(keys);
         let answer = match worker {
             None => control.call_inner(name, part),
-            Some(_) => forward(keys[0], &part),
+            Some(_) => send(link, on_agent(keys[0], name, part)),
         };
         sides.add(on, list, answer);
     }
@@ -1987,12 +1696,13 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
             "master_unreachable: the Master runs on another worker, and this one has no link to the coordinator"
         )
     })?;
-    ask(
-        &link,
-        "fleet_master",
-        json!({"method": method, "params": params}),
-        CALL_TIME,
-    )
+    let call = FleetCall {
+        method: method.to_owned(),
+        params,
+        master: true,
+        ..Default::default()
+    };
+    send(&link, call)
 }
 
 /// A call about another worker's agent named by its wrapped `key`, on that
@@ -2004,28 +1714,48 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
             "worker_unreachable: this agent runs on another worker, and this one has no link to the coordinator"
         )
     })?;
-    let within = FLEET.wait(method, &params);
-    ask(
-        &link,
-        "fleet_call",
-        json!({"key": key, "history": false, "method": method, "params": params}),
-        within,
-    )
+    send(&link, on_agent(key, method, params))
 }
 
-/// Leaves the owner's deletion of `key`, whose worker is not linked, with the
-/// coordinator; whether it took it.
-pub fn delete_later(key: &str, exited: bool) -> bool {
+/// How long another worker has to tell its manager an update before it is asked
+/// again, under the same request ID: the relay's other notices wait meanwhile.
+const TELL_TIME: Duration = Duration::from_secs(5);
+
+// Asked again for as long as an update is kept, that worker still knows its ID.
+const _: () = assert!(
+    vendetta_agents::agents::relay::KEEP.as_millis()
+        < crate::control::requests::KEPT_MS.unsigned_abs() as u128
+);
+
+/// Asks `manager`'s worker once to tell it the team update `text`, under `id`.
+pub fn tell_manager(manager: &str, text: &str, id: &str) -> vendetta_agents::agents::relay::Told {
+    use vendetta_agents::agents::relay::Told;
     let Some(link) = link() else {
-        return false;
+        // One that left its coordinator reaches no other worker's manager again.
+        return match vendetta_base::enrollment::worker_id() {
+            Some(_) => Told::Away {
+                why: UNLINKED.into(),
+                may_have_run: false,
+            },
+            None => Told::Refused(UNLINKED.into()),
+        };
     };
-    let asked = json!({"agent": key, "exited": exited});
-    match ask(&link, "fleet_delete_later", asked, CALL_TIME) {
-        Ok(_) => true,
-        Err(error) => {
-            eprintln!("Fleet: a deletion for a worker that is off: {error:#}");
-            false
-        }
+    let params = json!({"manager": manager, "text": text, "update": true,
+        "name": vendetta_protocol::prompt_lines::Own::TeamUpdate.name()});
+    let call = FleetCall {
+        request_id: Some(id.to_owned()),
+        ..on_agent(manager, "team_update", params)
+    };
+    match one_call::send_once(&link, &call, TELL_TIME) {
+        Ok(answer) => match answer["refused"].as_str() {
+            Some(why) => Told::Refused(why.to_owned()),
+            None => Told::Taken,
+        },
+        Err(error) if one_call::settles(&error) => Told::Refused(format!("{error:#}")),
+        Err(error) => Told::Away {
+            may_have_run: one_call::cut_off(&error) || one_call::still_runs(&error),
+            why: format!("{error:#}"),
+        },
     }
 }
 
@@ -2198,12 +1928,7 @@ pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value>
             vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
         )
     })?;
-    ask(
-        &link,
-        "fleet_schedule",
-        json!({"worker": worker, "method": method, "params": params}),
-        CALL_TIME,
-    )
+    send(&link, on_worker(worker, method, params))
 }
 
 /// The fleet's change, told to this worker's subscribers.
@@ -2218,10 +1943,6 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     // The coordinator's workers changed: their list is asked again.
     if event == Event::Workers {
         super::coordinator::want_workers();
-    }
-    // This worker did what was asked of it while it was off: it may have a chat to copy again.
-    if event == Event::Deletions {
-        vendetta_agents::agents::message_log::changed();
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);
@@ -2266,33 +1987,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_and_its_state_are_waited_for_only_as_long_as_the_coordinator_gives_them() {
-        for method in ["page_state", "read_page", "save_page_state"] {
-            assert_eq!(
-                at_time(method),
-                FLEET.wait(method, &Value::Null),
-                "{method}"
-            );
-        }
-        assert_eq!(at_time("sandbox_stop"), AT_TIME);
-    }
-
-    #[test]
-    fn another_workers_alert_number_is_never_one_of_this_workers_own() {
-        // Alerts set now, and as this century ends.
-        let own = [1_798_189_819_152_000_u64, 4_102_444_800_000_000];
-        for own in own {
-            assert_eq!(own & ELSEWHERE, 0);
-            let there = alert_id("8ce1217ea890d002", own);
-            assert_ne!(there & ELSEWHERE, 0);
-            assert!(there < 1 << 53, "apps read numbers exactly below 2^53");
-            // Another's of one worker, or one of another worker, has another number.
-            assert_ne!(there, alert_id("8ce1217ea890d002", own + 1));
-            assert_ne!(there, alert_id("9810591106d197ad", own));
-        }
-    }
-
-    #[test]
     fn a_fleet_answer_is_kept_until_another_workers_event_changes_it() {
         let args = json!({"limit": 5});
         let answer: Listed = (
@@ -2322,18 +2016,6 @@ mod tests {
         forget_kept(None);
         assert!(kept("read_agent", &args).is_none());
     }
-    #[test]
-    fn a_declared_agents_place_is_named_as_this_worker_names_it() {
-        let workers = ["b".to_owned(), "c".to_owned()];
-        let at = |place| placed(place, "b", "a", &workers);
-        assert_eq!(at("host"), "b");
-        assert_eq!(at("shop"), "b/shop");
-        assert_eq!(at("a"), "host");
-        assert_eq!(at("a/shop"), "shop");
-        assert_eq!(at("c"), "c");
-        assert_eq!(at("c/shop"), "c/shop");
-    }
-    use vendetta_protocol::rpc::coordinator::WorkerPlace;
 
     fn worker(id: &str, name: &str, linked: bool) -> Unanswered {
         Unanswered {
@@ -2394,91 +2076,5 @@ mod tests {
         let pending = untold(|pending| pending.clone());
         assert_eq!(pending.len(), UNTOLD_MAX);
         assert_eq!(pending.front(), Some(&deleted("claude:5".into())));
-    }
-
-    #[test]
-    fn another_workers_entry_keeps_no_process_pane_or_picture_of_its() {
-        let mut entry = json!({"conversation_key": "claude:a", "pid": 7, "pane": "%1",
-            "window": "@2", "tmux_session_id": "$3", "picture": format!("gen-{}", "a".repeat(64))});
-        theirs(&mut entry, "w2", "studio");
-        assert_eq!(
-            entry,
-            json!({"conversation_key": "claude:a", "pid": 0, "pane": "", "window": "",
-                "tmux_session_id": "", "worker": {"id": "w2", "name": "studio", "pid": 7,
-                "pane": "%1", "window": "@2", "session": "$3"}})
-        );
-    }
-
-    #[test]
-    fn another_workers_history_entry_names_its_session_and_no_null() {
-        let mut entry = json!({"conversation_key": "claude:a", "pid": 7, "pane": "%1",
-            "tmux_session": "$3"});
-        theirs(&mut entry, "w2", "studio");
-        assert_eq!(
-            entry,
-            json!({"conversation_key": "claude:a", "pid": 0, "pane": "", "tmux_session": "",
-                "worker": {"id": "w2", "name": "studio", "pid": 7, "pane": "%1", "window": "",
-                "session": "$3"}})
-        );
-        // `vendetta agent find` decodes it as the protocol types it.
-        serde_json::from_value::<vendetta_protocol::AgentWorker>(entry["worker"].clone()).unwrap();
-    }
-
-    #[test]
-    fn a_worker_that_did_not_answer_is_still_a_place_of_every_project() {
-        let mut listing = json!({"projects": [
-            {"id": "git:example.dev/o/shop", "places": [{"place": "host"}], "checkouts": [
-                {"worker": "w2", "place": "studio", "path": "/home/u/shop/wt", "state": "present"},
-                {"worker": "w2", "place": "studio", "path": "/home/u/shop", "state": "present"}]},
-            {"id": "local:host:ab", "places": [{"place": "host"}], "checkouts": []},
-            {"id": "chats", "chats": true, "places": [{"place": "host"}], "checkouts": []},
-            {"id": "git:example.dev/o/app", "places": [{"place": "host"}, {"place": "mac"}], "checkouts": []},
-        ]});
-        let known = [
-            WorkerPlace {
-                place: "mac".into(),
-                worker: "w1".into(),
-                os: "macos".into(),
-                tags: vec!["m4".into()],
-            },
-            WorkerPlace {
-                place: "mac/box".into(),
-                worker: "w1".into(),
-                os: "linux".into(),
-                tags: Vec::new(),
-            },
-        ];
-        missing_places(
-            &mut listing,
-            &[worker("w1", "mac", true), worker("w2", "studio", false)],
-            &known,
-        );
-        let places = |index: usize| listing["projects"][index]["places"].clone();
-        // Linked though its listing failed: a clone there, as its own would say.
-        assert_eq!(
-            places(0)[1],
-            json!({"place": "mac", "kind": "host", "worker": "w1", "os": "macos", "tags": ["m4"], "clonable": true})
-        );
-        // Not linked: refused, its main checkout named.
-        assert_eq!(
-            places(0)[2],
-            json!({"place": "studio", "kind": "host", "worker": "w2", "os": "", "tags": [], "clonable": false,
-                   "checkout": "/home/u/shop",
-                   "reason": "worker_unreachable: Not linked to the coordinator now"})
-        );
-        // A repository with no remote never clones elsewhere; Chats never clones.
-        assert_eq!(places(1)[1]["clonable"], false);
-        assert_eq!(places(2)[1]["clonable"], false);
-        assert!(places(2)[1].get("reason").is_none());
-        // A worker already listed is not listed again.
-        assert_eq!(
-            places(3)
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|place| place["place"] == "mac")
-                .count(),
-            1
-        );
     }
 }

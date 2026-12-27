@@ -26,6 +26,8 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | Code | Meaning |
 | --- | --- |
 | `received` | — |
+| `waits` | The agents could not be listed: it waits, and goes once they can be. |
+| `taken_back` | A Stop came before it was sent: it is not sent. |
 | `dispatching` | — |
 | `handled` | — |
 | `accepted` | — |
@@ -116,6 +118,8 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_after_turn` | Send now found the message still waiting, but the running turn already took an earlier one: it goes when that turn ends; nothing was interrupted. |
 | `worker_busy` | Another key sequence is already being typed into the agent's pane. |
 | `worker_conversation_unknown` | The agent's terminal may show another conversation than the one listed. |
+| `worker_disk_full` | The disk of the agent's computer has no room to save the message. |
+| `worker_ended` | The agent isn't running; what waits for it goes once it runs again. |
 
 ## Causes
 
@@ -134,4 +138,9 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `invalid` | — |
 | `changed` | — |
 | `unknown_agent` | — |
-| `unclassified` | — |
+| `connection_closed` | The router's connection to its worker had ended: each call fails at once until the router connects again. |
+| `no_connection` | The worker took no new connection beside one a call holds up. |
+| `no_time` | The time for it was up before it was asked. |
+| `unanswered` | The worker answered that the place it asked was not reached or did not answer. |
+| `worker_error` | The worker answered with an error that has no code here. |
+| `router` | The router could not use the answer, or refused by itself. |

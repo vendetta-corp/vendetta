@@ -358,8 +358,11 @@ enum MovieBoxes {
 /// again names the same uploads, and they are cancelled once it is accepted.
 struct UploadSend: Codable, Equatable {
     var topic: String?
+    /// None once a cancelled one was discarded.
     var uploads: [String]
     var at: Date
+    /// The owner stopped it: it goes only if they send it again, though Vendetta lists it as lost.
+    var cancelled: Bool?
 }
 
 /// A command handed to the connection and not yet answered: sent once more,
@@ -431,13 +434,26 @@ extension AppModel {
         state.sent(clientId: client, in: topic).flatMap { [.sending, .failed].contains($0.delivery) ? nil : $0 }
     }
 
-    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor fails.
+    /// Whether the chat shows Vendetta took the message as its files went up again: it is answered, and neither goes nor
+    /// fails. Not one a restart lost meanwhile. Asked once, as the upload ends.
     private func takenMeanwhile(_ client: String, in topic: String?) -> Bool {
-        guard let taken = shownTaken(client, in: topic) else { return false }
+        guard lostUploading.remove(client) == nil, let taken = shownTaken(client, in: topic) else { return false }
+        unanswered[client] = nil
         forgetAttempt(client)
         letSleep(client)
         settleSend(client, .accepted(taken.id))
         return true
+    }
+
+    /// The copy a restart lost no longer stands for a message Vendetta has: it shows as on its way, as it goes again.
+    private func showSendingAgain(_ client: String, in topic: String?) {
+        guard let lost = shownTaken(client, in: topic) else { return }
+        forget(client)
+        change {
+            $0.addOutgoing(
+                clientId: client, topic: topic, text: lost.text, kind: lost.kind, blobs: lost.blobs, replyTo: lost.replyTo,
+                progressItem: lost.progressItem, page: lost.page)
+        }
     }
 
     /// Forgets those the chat itself shows Vendetta has, once none is on its way.
@@ -450,7 +466,13 @@ extension AppModel {
     /// Whether Vendetta would know the message for the one it may have: the same device, within the day it keeps its ID.
     func knownAgain(_ client: String) -> Bool {
         guard let first = attempts[client] else { return true }
-        return first.device == device && Date().timeIntervalSince(first.at) < 23 * 3600
+        // Further ahead, it was timed by a clock since set right: how long ago it was is not known.
+        return first.device == device && (-60..<23 * 3600).contains(Date().timeIntervalSince(first.at))
+    }
+
+    /// `knownAgain`, by the server that serves now: the message went to no other.
+    private func knownHere(_ client: String) -> Bool {
+        knownAgain(client) && !state.wentElsewhere(clientId: client, server: directId)
     }
 
     /// Paired anew, this iPhone is another device: what went before and was not answered would run again. Its messages
@@ -537,23 +559,27 @@ extension AppModel {
         uploadSends[clientId] = UploadSend(topic: topic, uploads: ids, at: Date())
         saveUploadSends()
         uploadProgress[clientId] = 0
-        let known = knownAgain(clientId)
+        let known = knownHere(clientId)
+        uploadTasks[clientId]?.cancel()
         uploadTasks[clientId] = Task { [weak self] in
             guard let self else { return }
             let failure = await self.upload(files) { [weak self] fraction in
-                guard self?.uploadTasks[clientId] != nil else { return }
+                guard !Task.isCancelled else { return }
                 self?.uploadProgress[clientId] = fraction
             }
-            // Cancelled by the owner: already failed.
-            guard self.uploadTasks.removeValue(forKey: clientId) != nil else { return }
+            // Stopped: already failed, and the entry may be a later upload's, as the owner sent it again at once.
+            guard !Task.isCancelled else { return }
+            self.uploadTasks[clientId] = nil
             self.uploadProgress[clientId] = nil
+            let lost = self.lostUploading.contains(clientId)
             if self.takenMeanwhile(clientId, in: topic) { return }
             if let failure {
                 self.toast = Toast(text: failure, isError: true)
                 self.failLocal(clientId: clientId, message: failure)
-            } else if known, !self.knownAgain(clientId) {
+            } else if known, !self.knownHere(clientId) {
                 self.failLocal(clientId: clientId, message: ChatState.unconfirmed)
             } else {
+                if lost { self.showSendingAgain(clientId, in: topic) }
                 self.sendOwned(frame, clientId: clientId, files: files)
             }
         }
@@ -669,6 +695,8 @@ extension AppModel {
     /// again (going on from where it stopped) or discard.
     func cancelUpload(_ message: Message) {
         guard let client = message.clientId, stopUploading(client), !takenMeanwhile(client, in: message.topic) else { return }
+        uploadSends[client]?.cancelled = true
+        saveUploadSends()
         failLocal(clientId: client, message: Self.uploadCancelled)
     }
 
@@ -687,12 +715,12 @@ extension AppModel {
     }
 
     /// Lets go of uploads whose message was accepted, and of sends kept past
-    /// the day Vendetta keeps an upload.
+    /// the day Vendetta keeps an upload; a cancelled one is known for longer than Vendetta may list it as lost.
     func settleAcceptedUploads(now: Date = Date()) {
         var changed = false
         for (client, send) in uploadSends where uploadSends[client] != nil && uploadTasks[client] == nil {
             let accepted = state.sent(clientId: client, in: send.topic)?.delivery == .accepted
-            guard accepted || now.timeIntervalSince(send.at) > 86_400 else { continue }
+            guard accepted || now.timeIntervalSince(send.at) > (send.cancelled == true ? 7 : 1) * 86_400 else { continue }
             if accepted { cancelUploads(send.uploads) }
             // Others naming the same uploads, as a message sent again, go with it.
             for (other, kept) in uploadSends where !Set(kept.uploads).isDisjoint(with: send.uploads) || other == client {
