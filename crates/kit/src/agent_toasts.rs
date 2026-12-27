@@ -98,16 +98,26 @@ pub fn refusal_words(message: &str) -> String {
 /// What an answer starts with when its worker's link ended before it came.
 const CUT: &str = "worker_uncertain: ";
 
-/// A message without the code that a cut link's says, and those it wraps: that it may
-/// have happened is in its words, and in the reply's `uncertain`.
+/// The codes of a link that ended, which such an answer may wrap.
+const LINK_CODES: [&str; 5] = [
+    "worker_uncertain",
+    "worker_unreachable",
+    "coordinator_unreachable",
+    "peer_unreachable",
+    "sandbox_unreachable",
+];
+
+/// A message without the code that a cut link's says, at its start or after ": ", and those it
+/// wraps: that it may have happened is in its words, and in the reply's `uncertain`.
 pub fn without_cut_code(message: &str) -> String {
-    let Some((before, mut rest)) = message.split_once(CUT) else {
+    let mut found = message.match_indices(CUT).map(|(at, _)| at);
+    let Some(at) = found.find(|&at| at == 0 || message[..at].ends_with(": ")) else {
         return message.to_owned();
     };
-    let code = |word: &str| {
-        word.contains('_') && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-    };
-    while let Some((_, inner)) = rest.split_once(": ").filter(|(word, _)| code(word)) {
+    let (before, mut rest) = (&message[..at], &message[at + CUT.len()..]);
+    while let Some((_, inner)) =
+        (rest.split_once(": ")).filter(|(code, _)| LINK_CODES.contains(code))
+    {
         rest = inner;
     }
     if rest.trim().is_empty() {

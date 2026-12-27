@@ -567,6 +567,14 @@
    "desk: no answer"
   ],
   [
+   "worker_uncertain: my_mac: no answer",
+   "my_mac: no answer"
+  ],
+  [
+   "It said worker_uncertain: no answer",
+   "It said worker_uncertain: no answer"
+  ],
+  [
    "worker_unreachable: desk is off",
    "worker_unreachable: desk is off"
   ],

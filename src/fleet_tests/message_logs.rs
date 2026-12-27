@@ -182,6 +182,11 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
 /// Each reads its own folders, though one process runs both here.
 #[test]
 fn two_workers_each_keep_and_copy_their_own_agents_words() {
+    timers(&[
+        ("MESSAGE_LOG_LIST", "100"),
+        ("MESSAGE_LOG_LOOK", "100"),
+        ("MESSAGE_LOG_COPY", "20"),
+    ]);
     let coordinator = Coordinator::start("");
     let copies = Copies(&coordinator);
     let workers = ["a", "b"].map(|name| {
