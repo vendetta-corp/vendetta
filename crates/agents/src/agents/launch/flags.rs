@@ -32,8 +32,13 @@ impl ChoiceFlags {
         let effort = harness
             .as_ref()
             .and_then(|harness| harness.declaration.efforts.first().cloned());
+        // One that takes no model at launch has no flag for it.
+        let model = harness
+            .as_ref()
+            .is_none_or(|harness| harness.declaration.refusals.model.is_none())
+            .then_some("model");
         // Apart: a harness may write both as one model.
-        let written = [choice(Some("model"), None)?, choice(None, effort)?].concat();
+        let written = [choice(model, None)?, choice(None, effort)?].concat();
         let shorts = harness
             .map(|harness| harness.declaration.short_flags.clone())
             .unwrap_or_default();

@@ -1213,7 +1213,7 @@ tier = "nightly"
 paths = ["plugins/harness-opencode/src/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/discovery/shared.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/mod.rs", "src/control/methods/conversation/prompts.rs", "tests/opencode_terminals.py"]
 before = ["itest"]
 needs = "OpenCode 2: `opencode` on PATH, or named by VENDETTA_TEST_OPENCODE"
-note = "Real OpenCode 2 in owned folders on its own server port, with a synthetic model and no other network: an install loads into an open terminal; two terminals of one server are two agents with their own session, state, question, and interrupt; a start screen takes a first message and create_agent's prompt, never over a draft; a message goes past an open model picker, which a chat dismisses before a command is typed; what a session runs ends with the last terminal that shows it, and the server stays; a launch on a model is refused in words."
+note = "Real OpenCode 2 in owned folders on its own server port, with a synthetic model and no other network: an install loads into an open terminal; two terminals of one server are two agents with their own session, state, question, and interrupt; a start screen takes a first message and create_agent's prompt, never over a draft; a message goes past an open model picker, which a chat dismisses before a command is typed; what a session runs ends with the last terminal that shows it, and the server stays; a closed agent is resumed with its conversation; a launch on a model is refused in words."
 
 [[test]]
 run = "python3 tests/omp_unblock.py"

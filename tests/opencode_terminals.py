@@ -13,7 +13,7 @@ there:
 - A message goes past an open model picker; a slash command, which is typed, is refused until the
   picker is dismissed from the chat.
 - What a session runs ends with the last terminal that shows it; the server and the others stay.
-- A launch on a model is refused in words.
+- A closed agent is resumed with its conversation. A launch on a model is refused in words.
 
 After cargo build --profile itest --locked, with OpenCode 2 as `opencode` on PATH or named by
 VENDETTA_TEST_OPENCODE:
@@ -251,10 +251,25 @@ def main():
                                           and each['state'] == 'input'), None), lambda: f'Its turn did not end: {agents()}')
             call('close_agent', {'id': made['id']})
             wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            entry = wait_for(lambda: next((each for each in call('list_history')['entries']
+                                           if each['exited'] and each['conversation_key'] == made['conversation_key']), None),
+                             'It is not in the history')
+            call('resume_agent', {'id': entry['id']})
+            again = wait_for(lambda: next((each for each in agents() if each['session_id'] == made['session_id']
+                                           and each['state'] in ('idle', 'input')), None),
+                             lambda: f'It was not resumed: {agents()}')
+            receipt = call('send_message', {'id': again['id'], 'text': 'AFTER the resume'})
+            assert receipt.get('submitted') is True, receipt
+            told = wait_for(lambda: next((text for prompt, text in model.requests if prompt == 'AFTER the resume'), None),
+                            lambda: f'It did not arrive: {agents()}')
+            assert 'CREATED with this' in told, told
+            call('close_agent', {'id': again['id']})
+            wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            print('PASS a created agent takes its first prompt, and goes on with its conversation once resumed')
             refused = call('create_agent', {'provider': 'opencode', 'cwd': str(project), 'model': 'fixture/m'}, error=True)
             assert 'OpenCode takes no model at launch' in str(refused), refused
             assert len(agents()) == 2, agents()
-            print('PASS a created agent takes its first prompt; one on a model is refused in words')
+            print('PASS a launch on a model is refused in words')
 
             for name, file in held.items():
                 file.unlink(missing_ok=True)
