@@ -1,7 +1,7 @@
 // The owner's marks in this browser: a draft per reply, and each marked send
 // with its pictures and recordings, kept in their own IndexedDB stores until
 // the agent accepts it, so a rejected or failed send goes again whole.
-import { createStore, del, get, set, clear } from "idb-keyval";
+import { type UseStore, del, get, set, clear, update } from "idb-keyval";
 import type { ChatState } from "../kit/chatState";
 import * as chat from "../kit/chatState";
 import {
@@ -16,15 +16,16 @@ import {
 } from "../kit/marks";
 import type { Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
+import { keeping, unneeded } from "./local";
+import { openStore } from "./servers";
 import { blobToBase64 } from "./storage";
 import { refreshViewer } from "./viewer";
 
-type Store = ReturnType<typeof createStore>;
-let opened: { kv: Store; files: Store } | undefined;
+let opened: { kv: UseStore; files: UseStore } | undefined;
 /** Opened on first use, and never where there is no IndexedDB. */
-function stores(): { kv: Store; files: Store } {
+function stores(): { kv: UseStore; files: UseStore } {
   if (typeof indexedDB === "undefined") throw new Error("No IndexedDB");
-  opened ??= { kv: createStore("vendetta-marks", "kv"), files: createStore("vendetta-mark-files", "files") };
+  opened ??= { kv: openStore("vendetta-marks", "kv"), files: openStore("vendetta-mark-files", "files") };
   return opened;
 }
 
@@ -64,12 +65,14 @@ export class MarkStore {
   /** Sends not yet accepted, by client ID. */
   sends: Record<string, MarkSend> = {};
   ready = false;
+  /** What this browser kept of them is read. */
+  readonly loaded: Promise<void>;
   private urls = new Map<string, string>();
   private resending = new Set<string>();
 
   constructor(private readonly host: MarkHost) {
     // After the app around it is made.
-    queueMicrotask(() => void this.load());
+    this.loaded = Promise.resolve().then(() => this.load());
   }
 
   private async load() {
@@ -86,10 +89,15 @@ export class MarkStore {
     this.host.changed();
   }
 
-  private save(what: "drafts" | "sends") {
-    const value = what === "drafts" ? this.drafts : this.sends;
+  /** Keeps what `ids` are now, and leaves what other tabs keep beside them. */
+  private save(what: "drafts" | "sends", ids: string[]) {
+    const own: Record<string, unknown> = what === "drafts" ? this.drafts : this.sends;
+    const now = Object.fromEntries(ids.map((id) => [id, own[id]]));
     try {
-      (Object.keys(value).length ? set(what, value, stores().kv) : del(what, stores().kv)).catch(() => {});
+      void keeping(
+        `marks ${what}`,
+        update<Record<string, unknown>>(what, (kept) => Object.fromEntries(Object.entries({ ...kept, ...now }).filter(([, value]) => value !== undefined)), stores().kv),
+      );
     } catch {
       // Kept for this page only.
     }
@@ -121,7 +129,7 @@ export class MarkStore {
       const { [group]: _, ...rest } = this.drafts;
       this.drafts = rest;
     }
-    this.save("drafts");
+    this.save("drafts", [group]);
     // The viewer's filmstrip shows the draft's marks.
     refreshViewer();
     this.host.changed();
@@ -137,16 +145,16 @@ export class MarkStore {
 
   /** Drafts whose chat is gone, once Vendetta has said which chats there are. */
   prune() {
-    let changed = false;
+    const gone: string[] = [];
     for (const [group, draft] of Object.entries(this.drafts)) {
       if (draft.topic && !this.host.state.topics[draft.topic] && this.host.state.epoch) {
         const { [group]: _, ...rest } = this.drafts;
         this.drafts = rest;
         this.releaseClips(draftClips(draft));
-        changed = true;
+        gone.push(group);
       }
     }
-    if (changed) this.save("drafts");
+    if (gone.length) this.save("drafts", gone);
   }
 
   // MARK: Recordings and pictures
@@ -161,7 +169,7 @@ export class MarkStore {
   private async put(id: string, data: Blob) {
     this.urls.set(id, URL.createObjectURL(data));
     try {
-      await set(id, data, stores().files);
+      await keeping(id, set(id, data, stores().files));
     } catch {
       // Kept for this page only.
     }
@@ -190,6 +198,7 @@ export class MarkStore {
     const url = this.urls.get(id);
     if (url) URL.revokeObjectURL(url);
     this.urls.delete(id);
+    unneeded(id);
     try {
       del(id, stores().files).catch(() => {});
     } catch {
@@ -224,7 +233,6 @@ export class MarkStore {
       if (!data) return false;
       clips.push(data);
     }
-    replacing?.();
     const kept: MarkSend["pictures"] = [];
     for (const [index, picture] of pictures.entries()) {
       const id = `local-${clientId}-m${index}`;
@@ -233,10 +241,12 @@ export class MarkStore {
     }
     const full: MarkSend = { ...send, pictures: kept };
     this.sends = { ...this.sends, [clientId]: full };
-    this.save("sends");
+    this.save("sends", [clientId]);
     const text = sentText(send);
     const marks = send.marks.map(wireMark);
     const spoken: Wire.Spoken[] = voices.map((v) => ({ ...(v.mark !== undefined ? { mark: v.mark } : {}), blob: { id: v.clip.id, mime: v.clip.mime, size: v.clip.size, ...(v.clip.duration !== undefined ? { duration: v.clip.duration } : {}) } }));
+    // In one step: a page left between the two would have neither copy.
+    replacing?.();
     this.host.stageMarked(clientId, { topic: send.topic, text, replyTo: send.replyTo, marks, marked: send.marked, ...(spoken.length ? { spoken } : {}) });
     const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: send.topic ?? null, reply_to: send.replyTo, marks };
     if (text) frame.text = text;
@@ -294,7 +304,7 @@ export class MarkStore {
       // The new send keeps the recordings; the old one's pictures go.
       const { [client]: old, ...others } = this.sends;
       this.sends = others;
-      this.save("sends");
+      this.save("sends", [client]);
       if (old) this.releasePictures(old);
       this.host.changed();
       return undefined;
@@ -309,7 +319,7 @@ export class MarkStore {
     if (!send) return;
     const { [clientId]: _, ...rest } = this.sends;
     this.sends = rest;
-    this.save("sends");
+    this.save("sends", [clientId]);
     this.releasePictures(send);
     this.releaseClips(sendVoices(send).map((v) => v.clip));
   }
@@ -327,7 +337,7 @@ export class MarkStore {
       if (send.draft) this.settleDraft(send.draft);
       this.releaseClips(sendVoices(send).map((v) => v.clip));
     }
-    this.save("sends");
+    this.save("sends", accepted);
   }
 
   /** Unpairing forgets every draft, send, picture, and recording. */

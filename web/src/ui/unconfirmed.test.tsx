@@ -45,6 +45,9 @@ test("Send again says a send may run twice once another server serves, from its 
   await send(user, "Deploy it");
   const mark = () => mine("Deploy it")[0].querySelector<HTMLElement>(".failed-mark")!;
   await waitFor(() => expect(mark()).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  // Up again, which says who serves: from here the test does.
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
+  await online();
   const before = (await heard()).length;
   const menu = async () => {
     await user.pointer({ keys: "[MouseRight]", target: mine("Deploy it")[0].querySelector(".bubble")! });

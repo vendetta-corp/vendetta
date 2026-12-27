@@ -110,6 +110,29 @@ function inFront(client) {
   return client.focused && client.visibilityState === "visible";
 }
 
+/** How long a page may take to say whether it shows a push. */
+const ASK = 400;
+
+/**
+ * Whether the page in `client` shows the push itself. Only a page at an address of its own can be on
+ * another server than the push came from; one that does not answer shows nothing.
+ */
+function shows(client, topic, fleetKey) {
+  if (!KEEP) return true;
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = (event) => resolve(event.data === true);
+    setTimeout(resolve, ASK, false);
+    client.postMessage({ type: "vendetta-shows", topic, fleetKey }, [port2]);
+  });
+}
+
+/** The clients whose page shows the push itself. */
+async function showing(clients, topic, fleetKey) {
+  const answers = await Promise.all(clients.map((client) => shows(client, topic, fleetKey)));
+  return clients.filter((_, index) => answers[index]);
+}
+
 /** Shows the unread count on the app's icon, or none. */
 function badge(count) {
   if (typeof count !== "number") return;
@@ -130,7 +153,7 @@ self.addEventListener("push", (event) => {
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       badge(notice.badge);
-      if (windows.some(inFront)) return;
+      if ((await showing(windows.filter(inFront), topic, fleetKey)).length) return;
       await self.registration.showNotification(notice.title || "Vendetta", {
         body: notice.body || "New message",
         // A chat's newer message replaces its older one, as the page's own notifications do.
@@ -151,7 +174,10 @@ self.addEventListener("notificationclick", (event) => {
   const fleetKey = event.notification.data?.fleetKey ?? null;
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // A tab on the server it came from, before one that would leave its own for it.
+      const own = await showing(all, topic, fleetKey);
+      const windows = own.length ? own : all;
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {
         client.postMessage({ type: "vendetta-open", topic, fleetKey });

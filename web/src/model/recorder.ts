@@ -3,7 +3,8 @@
 // with live input levels from an audio worklet tap for waveforms and voice activity.
 import { timeLeft, voiceLimit } from "../kit/voice";
 import { addTap, openMicrophone, problemText } from "./mic";
-import { readLocal } from "./storage";
+import { readHere, readLocal } from "./storage";
+import { unfinished } from "./unfinished";
 
 export interface VoiceNote {
   kind: "voice";
@@ -40,7 +41,7 @@ export function compressesVoice(): boolean {
 
 /** The longest voice note Vendetta last said it takes, or the default until it has. */
 export function voiceMaxSeconds(): number {
-  return voiceLimit(readLocal<unknown>("voiceMaxSeconds", undefined));
+  return voiceLimit(readHere<unknown>("voiceMaxSeconds", undefined));
 }
 
 /** The WAV a recording keeps: 16 kHz, 16-bit mono. */
@@ -153,6 +154,7 @@ export class Recorder {
   private starting?: Promise<boolean>;
   /** A finish arrived while starting; the start stops instead of recording. */
   private abandoned = false;
+  private done?: () => void;
 
   /** Whole seconds left once a minute or less remains; otherwise none. */
   get timeLeft(): number | undefined {
@@ -227,6 +229,7 @@ export class Recorder {
     });
     this.active = true;
     recording++;
+    this.done = unfinished("Finish the recording first.");
     this.limitReached = false;
     this.elapsed = 0;
     this.levels = Array(Recorder.levelCount).fill(0);
@@ -274,6 +277,7 @@ export class Recorder {
     this.parts = [];
     this.active = false;
     recording--;
+    this.done?.();
     this.locked = false;
     this.level = 0;
     this.elapsed = 0;

@@ -339,7 +339,17 @@ above. Then open it and pair each browser with your coordinator or a computer.
 - The browser's **Install**, or **Add to Home Screen**, makes it an app. On an iPhone, pair inside
   that app: it shares nothing with Safari.
 - The browser keeps a copy of it, so it opens while that host is off. Files for voice are kept once used.
-- Once paired, the page reaches only its server and that server's workers.
+- Over the chats it says which server it is on; tap that to choose another, the coordinator first. A
+  coordinator's computers take its pairing. **Pair another** adds one of its own.
+- Each keeps its own chats, drafts, and unsent files in the browser. A message still on its way, an
+  upload, or a failed message with its **Send again** waits there, and goes on when you choose that
+  server again. A day after it first went, or once you paired with that server anew, a message on its
+  way waits for **Send again** too.
+- It never moves by itself: when a server can't be reached it says so and offers the others.
+- Push notifications come from one server at a time: from your coordinator, whichever of its computers
+  the page is on. A click may open a chat on another server than yours; it says so, and only in that tab.
+- Once paired, the page reaches only the servers it is paired with, their computers, and one more while
+  you pair with it.
 - After an update it restarts by itself, and the next load is the new version.
 
 ### Home
