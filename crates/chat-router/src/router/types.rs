@@ -199,7 +199,7 @@ pub enum Pending {
         delete: bool,
         /// The owner kept it already when they asked: a mark set since stops
         /// the deletion.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         kept: bool,
     },
     DeleteTopic {
