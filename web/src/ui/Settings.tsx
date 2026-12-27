@@ -3,7 +3,8 @@ import { Check, Pipette, Volume2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
-import { apart } from "../model/apart";
+import { apart, inPolicy } from "../model/apart";
+import { choose, lastPlace, nextPairing, pairNext, placeHere, pushPlace, pushesFor } from "../model/servers";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { AllowPage } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
@@ -36,13 +37,20 @@ export function Pairing() {
       store.changed();
       return;
     }
-    setBusy(true);
-    store.pair(target.url, target.code, deviceName());
+    // The page's policy names the servers it holds tokens of: it loads again with this one too, and pairs.
+    if (apart && !inPolicy(target.url) && pairNext(target)) return setBusy(true);
+    setBusy(store.pair(target.url, target.code, deviceName()));
   };
   useEffect(() => {
     // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS, on the
     // page of the server itself. At an address of its own any server can be named: Pair is pressed.
     // The address drops it first, so a second render or a reload never spends the code again.
+    const next = apart ? nextPairing(true) : undefined;
+    if (next) {
+      setCode(next.code);
+      setServer(next.url);
+      return pair(next);
+    }
     const params = new URLSearchParams(location.search);
     const fromUrl = params.get("pair");
     if (!fromUrl) return;
@@ -59,6 +67,8 @@ export function Pairing() {
   const entered = enteredPairing(code, otherServer ? server : "", servedHere ? here : undefined);
   // What Pair would do, wherever the code came from.
   const named = apart && entered ? new URL(entered.url).host : undefined;
+  // Pairing with one more: the way back to the server left for it.
+  const [last] = useState(() => (apart ? lastPlace() : undefined));
   const hostHere = servedHere ? location.host : undefined;
   return (
     <main className="pairing">
@@ -111,6 +121,11 @@ export function Pairing() {
               {hostHere ? `Another server… (now ${hostHere})` : "Another server…"}
             </Button>
           )}
+          {last && (
+            <Button size="sm" variant="ghost" onClick={() => choose(last)}>
+              Back to {last.name}
+            </Button>
+          )}
         </form>
         <div className="pairing__more">
           {/* The command is for whoever runs Vendetta themselves, not the person they pair. */}
@@ -148,6 +163,15 @@ function SettingGroup({ title, note, children }: { title: string; note?: string;
       <div className="rows">{children}</div>
     </section>
   );
+}
+
+/** Whose pushes this browser takes, or would once turned on here. */
+function PushesFrom({ on }: { on: boolean }) {
+  const from = pushPlace();
+  const ours = pushesFor();
+  const whichever = ours?.coordinator ? ", whichever of its computers this page is on" : "";
+  if (from && !on) return `They come from ${from.name}. Turned on here, they come from ${ours?.name} instead${whichever}.`;
+  return `Messages, questions, and alerts reach this browser with no tab open. ${ours ? `They come from ${ours.name}${whichever}. ` : ""}A click opens the chat.`;
 }
 
 const HERE = "Only this browser.";
@@ -221,6 +245,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
   const alertSounds = useApp((s) => s.alertSounds);
   const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
+  const place = placeHere();
   const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
     if (link.kind === "online") void store.loadManagerUpdates();
@@ -237,6 +262,18 @@ export function Settings({ section }: { section?: "shortcuts" }) {
       <div className="screen__body">
         <div className="screen__col settings">
           <SettingGroup title="Connection">
+            {place && (
+              <SettingRow
+                title={place.name}
+                control={
+                  <Button size="sm" onClick={() => store.showServers(true)}>
+                    Choose…
+                  </Button>
+                }
+              >
+                What this page is on, until you choose another.
+              </SettingRow>
+            )}
             <SettingRow
               title={host}
               control={
@@ -356,7 +393,7 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                 />
               }
             >
-              {pushProblem ? <span className="push-problem">{pushProblem}</span> : "Messages, questions, and alerts reach this browser with no tab open. A click opens the chat."}
+              {pushProblem ? <span className="push-problem">{pushProblem}</span> : <PushesFrom on={push} />}
             </SettingRow>
             <SettingRow title="Manager updates" control={<Switch checked={!!managerUpdates} label="Manager updates" disabled={managerUpdates === undefined} onChange={(on) => void store.setManagerUpdates(on)} />}>
               A manager's replies to its team's updates alert you too. While off, they fold in its chat. Each manager's menu can override this.
@@ -408,14 +445,14 @@ export function Settings({ section }: { section?: "shortcuts" }) {
                   variant="danger"
                   size="sm"
                   onClick={() =>
-                    setConfirm({ title: "Unpair this browser?", message: "Its token, history, and cached media are removed from this browser.", confirm: "Unpair", danger: true, onConfirm: () => store.unpair() })
+                    setConfirm({ title: "Unpair this browser?", message: "Its token, history, unsent messages and cached media are removed from this browser.", confirm: "Unpair", danger: true, onConfirm: () => store.unpair() })
                   }
                 >
                   Unpair
                 </Button>
               }
             >
-              Removes the token and local history. Revoke it on the server with <code>{store.coordinator ? "vendetta coordinator revoke" : "vendetta app revoke"}</code>.
+              {place && place.key !== place.pairing.key ? `${place.name} shares the coordinator's pairing, so this ends both. ` : ""}Removes the token and local history. Revoke it on the server with <code>{store.coordinator || (place && place.key !== place.pairing.key) ? "vendetta coordinator revoke" : "vendetta app revoke"}</code>.
             </SettingRow>
           </SettingGroup>
           <section>
