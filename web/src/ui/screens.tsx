@@ -7,6 +7,7 @@ import { scheduleOn } from "../kit/schedules";
 import type { UiStatus } from "../kit/ui";
 import { store, useApp } from "../model/store";
 import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
+import { useWaitingCards } from "./SecretCard";
 import { useSections } from "./sections";
 import { navId, useShortcut } from "./shortcuts";
 
@@ -27,9 +28,10 @@ export interface Screen {
   run: () => void;
 }
 
-/** How many chats need the owner: the list's Needs you, the same number wherever it shows. */
+/** How much needs the owner: the list's Needs you and the computers' own cards, the same number wherever it shows. */
 export function useNeeds(): number {
-  return useSections("state").sections.find((section) => section.kind === "needs_you")?.count ?? 0;
+  const chats = useSections("state").sections.find((section) => section.kind === "needs_you")?.count ?? 0;
+  return chats + useWaitingCards().length;
 }
 
 export function openTasks() {

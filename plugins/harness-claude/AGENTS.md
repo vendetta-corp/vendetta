@@ -103,7 +103,7 @@ plan or other dialog, or close a panel.
   its picks; an answer it cannot take settles `invalid`, the question open. Cancelling needs a
   confirmed abort and tool settlement.
 - Every open permission dialog, a subagent's too, is told as one of `approvals` and answered by
-  its id (`answer_agent_approval`, supervised plugins and the chooser): the call ends refused, or
+  its id (`answer_agent_approval`, the owner's apps and the chooser): the call ends refused, or
   unrun, its identical repeat approved once in the same loop, where Claude would ask, within
   2 minutes of its next whole response (an hour in all), in that turn or its continuation
   (`approvals.js`). A second one moves the record (`approval_ms`), so it is read and alerts.

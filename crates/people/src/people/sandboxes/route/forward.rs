@@ -258,9 +258,13 @@ fn declared_guard(
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            control.require_owner(method).context(
-                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)",
-            )?;
+            use vendetta_agents::agents::bindings::OWNER_RESUMES;
+            control.require_owner(method).context(OWNER_RESUMES)?;
+            // Another worker's link has the owner's rights, whoever asks there.
+            ensure!(
+                args["for_agent"] != true,
+                "{OWNER_RESUMES}: asked for one who is not the owner"
+            );
             let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {

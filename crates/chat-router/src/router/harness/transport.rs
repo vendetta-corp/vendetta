@@ -461,6 +461,9 @@ impl Transport for FakeTransport {
         harness.tracked.push((destination.clone(), id.clone()));
         Ok(id)
     }
+    fn root_chat(&self) -> Option<Destination> {
+        self.0.lock().root.clone()
+    }
     fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
         Some(self.0.lock().shown.as_ref()?.contains(id))
     }

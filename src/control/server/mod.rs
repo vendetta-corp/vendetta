@@ -498,26 +498,37 @@ impl Server {
     /// Tells the owner something from the worker itself: an alert, as
     /// `vendetta alert` sounds, and a HUD notification.
     pub(crate) fn owner_alert(&self) -> vendetta_projects::projects::reconcile::Alerter {
+        let told = self.owner_told(false);
+        Arc::new(told)
+    }
+
+    /// [`Self::owner_alert`], posted in every chat platform's root chat too.
+    pub(crate) fn owner_notice(&self) -> vendetta_secrets::Tell {
+        let told = self.owner_told(true);
+        Box::new(move |text: &str| told("Vendetta", text))
+    }
+
+    fn owner_told(&self, posted: bool) -> impl Fn(&str, &str) + Send + Sync + use<> {
         let hub = self.hub.clone();
-        Arc::new(move |title: &str, text: &str| {
+        move |title: &str, text: &str| {
             let now = chrono::Utc::now().timestamp_millis();
             if let Ok(text) = crate::worker::alerts::text(text) {
                 let mut locked = hub.lock().unwrap();
-                if locked
-                    .alerts
-                    .add(
-                        text.clone(),
-                        vendetta_protocol::rpc::alerts::Sound::default(),
-                        now,
-                        vendetta_protocol::rpc::alerts::Origin {
-                            kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
-                            name: "vendetta".into(),
-                            conversation_key: None,
-                        },
-                        now,
-                    )
-                    .is_ok()
-                {
+                let added = locked.alerts.add(
+                    text.clone(),
+                    vendetta_protocol::rpc::alerts::Sound::default(),
+                    now,
+                    vendetta_protocol::rpc::alerts::Origin {
+                        kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
+                        name: "vendetta".into(),
+                        conversation_key: None,
+                    },
+                    now,
+                );
+                if let Ok(alert) = added {
+                    if posted {
+                        locked.alerts.post(alert.id);
+                    }
                     locked.alerts.fire(now);
                     locked.publish(&Event::Alerts);
                 }
@@ -528,7 +539,7 @@ impl Server {
                     ..rpc_plugins::Notification::default()
                 });
             }
-        })
+        }
     }
 
     /// Starts `watch_agents` on demand: the reconciler watches only while

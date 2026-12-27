@@ -44,7 +44,11 @@ pub fn worker() -> &'static Secrets {
 
 /// Runs the worker's upkeep, its decision notices sent from a thread of
 /// their own through `send_message`'s guards, never holding up a decision.
-pub fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Result<()> {
+pub fn start(
+    alert: vendetta_secrets::Alert,
+    tell: vendetta_secrets::Tell,
+    tmux_socket: PathBuf,
+) -> Result<()> {
     let (notices, queue) = std::sync::mpsc::sync_channel::<(String, String)>(64);
     vendetta_instance::Builder::new()
         .name("vendetta-secrets-notices".into())
@@ -73,6 +77,7 @@ pub fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Result<()>
         })?;
     worker().start(
         alert,
+        tell,
         Box::new(move |key: &str, text: &str| {
             let _ = notices.try_send((key.to_owned(), text.to_owned()));
         }),

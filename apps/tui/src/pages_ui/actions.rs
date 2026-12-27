@@ -178,14 +178,13 @@ impl Screen {
 
     /// A key while a confirmation is read: its yes counts once its end showed.
     pub(super) fn confirming_key(&mut self, action: Option<Action>) {
-        let Some((id, reading)) = &mut self.confirming else {
+        let Some((_, reading)) = &mut self.confirming else {
             return;
         };
         match action {
             Some(Action::Confirm) if reading.read() => {
-                let request = self.secrets.iter().find(|r| r.id == *id).cloned();
-                self.confirming = None;
-                if let Some(request) = request
+                // As it was read: a worker that came to the card since is not confirmed.
+                if let Some((request, _)) = self.confirming.take()
                     && self.deciding.is_none()
                 {
                     let yes =
