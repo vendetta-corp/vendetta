@@ -86,6 +86,7 @@ Live Activities in the coordinator. Only `vendetta coordinator compare` (`compar
   drops every copy. Until then a worker that joins later is read too. One that takes 3 s for an
   answer is asked nothing for a minute, or nine times what it took; so is every worker for a minute
   when the coordinator uses half a core or its host's load reaches its cores: `compare` is refused then.
+  After a rest a list counts as old until it is read again.
 - `compare` puts each joined list beside what the plugins' worker answers for the fleet, up to three
   times, and tells what differed each time: counts, keys, and field names, never a value. Rows of a
   worker that is behind, and of people who share with the plugins' worker, are counted apart: no

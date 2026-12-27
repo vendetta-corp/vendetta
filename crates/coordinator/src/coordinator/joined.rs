@@ -365,8 +365,7 @@ impl Joined {
             if state.resting.is_none()
                 && let Some(why) = state.load.look(now)
             {
-                let until = now + relief();
-                state.resting = Some(Resting { until, why });
+                state.rest(now + relief(), why);
                 self.woken.notify_all();
             }
             let over = state.until.is_none_or(|until| now >= until);
@@ -416,12 +415,6 @@ impl Joined {
         };
         worker.asked += 1;
         worker.took += took;
-        if took >= slow() {
-            worker.resting = Some(Resting {
-                until: Instant::now() + relief().max(took * REST),
-                why: "It answered slowly, so it is asked nothing for a while",
-            });
-        }
         if let ("agent_notes", Ok(answer)) = (method, &answer) {
             let newest = file_notes(id, worker.newest_note, answer, |mut note| {
                 state.last_note = (state.last_note + 1).max(now_ms().unsigned_abs());
@@ -437,6 +430,12 @@ impl Joined {
         kept.why = answer.as_ref().err().copied();
         if let Ok(answer) = answer {
             (kept.answer, kept.at_ms) = (Some(Arc::new(answer)), now_ms());
+        }
+        if took >= slow() {
+            let until = Instant::now() + relief().max(took * REST);
+            let why = "It answers slowly, so it is asked seldom";
+            worker.resting = Some(Resting { until, why });
+            worker.outdate(why);
         }
         self.woken.notify_all();
     }
@@ -552,7 +551,25 @@ fn unknown_board() -> Value {
     json!(board)
 }
 
+impl Worker {
+    /// It rests: each list is its present one again once it is next read, not
+    /// once the rest is over.
+    fn outdate(&mut self, why: &'static str) {
+        for kept in self.lists.values_mut() {
+            kept.why.get_or_insert(why);
+        }
+    }
+}
+
 impl State {
+    /// Nothing is asked of any worker for now.
+    fn rest(&mut self, until: Instant, why: &'static str) {
+        self.resting = Some(Resting { until, why });
+        for worker in self.workers.values_mut() {
+            worker.outdate(why);
+        }
+    }
+
     /// Nobody reads the lists any more: their memory goes back.
     fn clear(&mut self) {
         self.until = None;
@@ -605,7 +622,7 @@ impl Load {
     }
 }
 
-const LOADED: &str = "The coordinator is loaded, so nothing is read for now";
+const LOADED: &str = "The coordinator is loaded, so its lists are not read";
 
 /// The CPU time this process has used.
 pub(super) fn used() -> Duration {
@@ -803,6 +820,35 @@ mod tests {
         assert!(state.until.is_none() && state.notes.is_empty());
         let worker = &state.workers["one"];
         assert!(worker.lists.is_empty() && worker.newest_note.is_none());
+    }
+
+    #[test]
+    fn a_list_read_before_a_rest_is_old_until_it_is_read_again() {
+        let joined = Joined::default();
+        for id in ["slow", "other"] {
+            joined.lock().workers.insert(id.into(), Worker::default());
+        }
+        let quick = Duration::from_millis(1);
+        let read = |id: &str, method, took| joined.keep(id, method, Ok(json!({})), took);
+        let old = |id: &str, method: &str| joined.lock().workers[id].lists[method].why.is_some();
+        for id in ["slow", "other"] {
+            read(id, "alerts", quick);
+            read(id, "live", quick);
+            assert!(!old(id, "alerts") && !old(id, "live"));
+        }
+        // Slow for one list: all of its own are old, the other worker's not.
+        read("slow", "live", SLOW);
+        joined.lock().workers.get_mut("slow").unwrap().resting = None;
+        assert!(old("slow", "alerts") && old("slow", "live"));
+        assert!(!old("other", "alerts"));
+        read("slow", "live", quick);
+        assert!(old("slow", "alerts") && !old("slow", "live"));
+
+        joined.lock().rest(Instant::now(), LOADED);
+        joined.lock().resting = None;
+        assert!(old("other", "alerts") && old("other", "live") && old("slow", "live"));
+        read("other", "alerts", quick);
+        assert!(!old("other", "alerts") && old("other", "live"));
     }
 
     #[test]
