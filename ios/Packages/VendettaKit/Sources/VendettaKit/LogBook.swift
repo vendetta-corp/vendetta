@@ -22,12 +22,12 @@ public struct LoggedChat: Decodable, Equatable, Sendable, Identifiable {
     public var active: Date
     /// Its computer can't be reached: the chat is as it was then.
     public var asOf: Date?
-    /// The app chat of its conversation, when there is one.
-    public var topic: String?
+    /// Its conversation's name, which its live chat has too while there is one (`Topic.fleetKey`).
+    public var fleetKey: String?
 
     public var id: LogName { name }
 
-    private enum Key: String, CodingKey { case worker, id, title, place, harness, ts, asOf = "as_of", topic }
+    private enum Key: String, CodingKey { case worker, id, title, place, harness, ts, asOf = "as_of", fleetKey = "fleet_key" }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -37,7 +37,7 @@ public struct LoggedChat: Decodable, Equatable, Sendable, Identifiable {
         harness = try values.decode(String.self, forKey: .harness)
         active = Date(logMs: try values.decode(Int64.self, forKey: .ts))
         asOf = try values.decodeIfPresent(Int64.self, forKey: .asOf).map(Date.init(logMs:))
-        topic = try values.decodeIfPresent(String.self, forKey: .topic)
+        fleetKey = try values.decodeIfPresent(String.self, forKey: .fleetKey)
     }
 }
 
