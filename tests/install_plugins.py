@@ -221,7 +221,8 @@ def release():
 
 
 def kit():
-    # The kit `vendetta plugin install` uses is the installed programs': an install that stops puts it back.
+    # The kit `vendetta plugin install` uses is the installed programs': an install that stops before
+    # it replaces them puts it back.
     with tempfile.TemporaryDirectory(prefix='vendetta-kit-') as temporary:
         root = Path(temporary)
         folder = root / "it's data/vendetta"
@@ -245,6 +246,10 @@ def kit():
         assert get('v2', 'exit 3') == (3, 'v1', ['kit'])
         assert get('v2', 'kill -TERM $PPID; exit 1')[1:] == ('v1', ['kit'])
         assert get('v2', runs) == (0, 'v2', ['kit'])
+        places = 'mkdir -p "$HOME/.local/bin"; echo > "$HOME/new"; mv "$HOME/new" "$HOME/.local/bin/vendetta"'
+        assert get('v3', f'{places}; exit 3') == (3, 'v3', ['kit'])
+        assert get('v4', 'exit 3') == (3, 'v3', ['kit'])
+        assert get('v2', f'{places}; {runs}') == (0, 'v2', ['kit'])
         # An uninstall takes the kit, a purge the whole folder.
         assert get('v2', 'rm -rf "$XDG_DATA_HOME/vendetta/kit"') == (0, None, [])
         assert get('v2', runs) == (0, 'v2', ['kit'])

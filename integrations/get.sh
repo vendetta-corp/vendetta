@@ -9,6 +9,20 @@
 # another copy of one.
 set -euo pipefail
 
+# The kit stays with the programs it came with: the new one once install.sh replaced `vendetta`, else the old.
+end() {
+    trap '' INT HUP TERM
+    if [[ -e "$kit.old" ]]; then
+        if [[ "$(ls -i -- "$program" 2>/dev/null)" == "$placed" ]]; then
+            [[ ! -e "$kit" ]] || mv -- "$kit" "$staging/new"
+            mv -- "$kit.old" "$kit"
+        else
+            mv -- "$kit.old" "$staging/old"
+        fi
+    fi
+    rm -rf -- "$staging"
+}
+
 main() {
     local repository=https://github.com/vendetta-corp/vendetta tag="${VENDETTA_VERSION:-}" url
     for tool in curl tar; do
@@ -24,7 +38,7 @@ main() {
         fi
     fi
     url="${VENDETTA_RELEASE_URL:-$repository/releases/download/$tag}"
-    local data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta" staging kit want have
+    local data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta" want have
     mkdir -p -- "$data"
     staging="$(mktemp -d "$data/kit.tmp.XXXXXXXX")"
     # Expanded now: at exit, main's locals are gone.
@@ -47,9 +61,9 @@ main() {
     # The kit `vendetta plugin install` downloads more plugins with: this release's.
     kit="$data/kit"
     rm -rf -- "$kit.old"
-    # An install that stops, as at its questions or a download, leaves the old programs, and so their kit.
-    trap "$(printf '[[ ! -e %q ]] || { rm -rf -- %q; mv -- %q %q; }; rm -rf -- %q' \
-        "$kit.old" "$kit" "$kit.old" "$kit" "$staging")" EXIT
+    program="$HOME/.local/bin/vendetta"
+    placed="$(ls -i -- "$program" 2>/dev/null || true)"
+    trap end EXIT
     [[ ! -e "$kit" ]] || mv -- "$kit" "$kit.old"
     mv -- "$staging/kit" "$kit"
     # At a terminal, install.sh asks which plugins to install: its input is the terminal's,
@@ -59,8 +73,8 @@ main() {
     else
         bash "$kit/install.sh" --release "$tag" "$@"
     fi
-    # Installed: the old kit goes with the staging folder. A purge took both.
-    [[ ! -e "$kit.old" ]] || mv -- "$kit.old" "$staging/old"
+    # Installed, whether or not the programs changed.
+    placed=done
 }
 
 main "$@"
