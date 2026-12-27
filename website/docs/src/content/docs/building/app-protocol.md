@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 lead: false
 ---
 
@@ -1557,10 +1557,11 @@ than the topic's now is not drawn, but an open card.
   A tool call's row has the whole line in `line`, as a running turn shows it but for the key;
   `tool_detail` takes the `source`.
 - **The owner's message** names its row before the agent gets it where the harness's bridge tells the
-  log, as Claude Code's does: the two never both show, and the row stands with `state` `waiting` until
-  it is read. Elsewhere its row comes from the transcript, and an `edit` names it then: the `log` event of
-  that row waits up to 250 ms for it. Later than that, while the message waits, or when other news came
-  just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
+  log, as Claude Code's does: the row stands with `state` `waiting` until it is read. A row's `request`
+  is the `client_id` of what an app sent: the live message with it is that row's, whatever its `sources`
+  say or lack, so the two never both show. The row of any other comes from the transcript, and an `edit`
+  names it then: the `log` event of that row waits up to 250 ms for it. Later than that, while the
+  message waits, or when other news came just before, both show until the `edit`. Several messages the harness took as one prompt name one row, whose
   `message` has the files of all. While a row has no `n`, the live message, if
   held, is drawn in its place, with Cancel and Send now: last until its `receipt` is `read`, and from then on
   above every piece without a row that came after that. A slash command that
