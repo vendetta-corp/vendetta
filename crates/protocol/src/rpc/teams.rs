@@ -412,6 +412,9 @@ pub struct AgentDeleted {
     /// As [`super::agents::Closed::continues`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
+    /// Its worker is off: the deletion waits for it, and nothing is deleted yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<super::deletions::DeletionAsked>,
 }
 
 /// Keeps conversations from auto-delete, or stops keeping them.

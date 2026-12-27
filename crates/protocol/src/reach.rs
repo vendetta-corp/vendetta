@@ -214,9 +214,11 @@ const TABLE: &[(Reach, &[&str])] = &[
             "set_pin",
             "set_team_choice",
             "set_team_updates",
+            "take_back_deletion",
             "team",
             "teams",
             "update_schedule",
+            "waiting_deletions",
         ],
     ),
     // The coordinator's own, asked over the link.
@@ -644,6 +646,7 @@ mod tests {
             "set_pin",
             "set_team_choice",
             "set_team_updates",
+            "take_back_deletion",
             "team",
         ],
         // The argument names something else, such as a schedule or a share.

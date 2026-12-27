@@ -27,6 +27,10 @@ pub const CALLS_PROTOCOL: u32 = 8;
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A call that reached another worker, whose answer did not come: it may have run.
 pub const WORKER_UNCERTAIN: &str = "worker_uncertain";
+/// Said of a call asked again under its request id while its first ask runs.
+pub const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
+/// Said of a call for a worker that was removed: it never comes back under its id.
+pub const WORKER_REMOVED: &str = "worker_unreachable: its worker is not one of the coordinator's";
 /// A coordinator's method called on a worker.
 pub const NOT_COORDINATOR: &str = "not_coordinator";
 /// A write under a lease whose epoch is no longer the job's.

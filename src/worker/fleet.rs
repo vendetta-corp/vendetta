@@ -21,14 +21,14 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
-use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link, settled};
 use vendetta_people::people::remote::{
     SECTIONS, Sides, add_named, extend, keys_in, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::project_file::{FileStatus, Listing};
 use vendetta_protocol::reach::{Asker, NAMES, Reach, reach};
 use vendetta_protocol::rpc::coordinator::FleetCall;
-use vendetta_protocol::rpc::deletions::DeletedConversation;
+use vendetta_protocol::rpc::deletions::{DeletedConversation, DeletionAsked, DeletionTakenBack};
 use vendetta_protocol::rpc::people::JobKind;
 use vendetta_protocol::rpc::plugins::{ListPrompts, Prompts};
 use vendetta_protocol::secrets::{Changed, SilentWorker};
@@ -992,6 +992,7 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
     };
     theirs(&mut entry, id, name);
     managed(&mut entry);
+    vendetta_agents::agents::waiting_deletions::mark([&mut entry]);
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -1975,6 +1976,28 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
         )
     })?;
     send(&link, on_agent(key, method, params))
+}
+
+/// Leaves the owner's deletion of `key`, whose worker is off, with the
+/// coordinator, which has that worker delete it once it is back.
+pub fn delete_later(key: &str, exited: bool) -> Result<DeletionAsked> {
+    let link = link().context(UNLINKED)?;
+    let asked = json!({"agent": key, "exited": exited});
+    let kept = ask(&link, "fleet_delete_later", asked, LISTING_TIME)?;
+    Ok(serde_json::from_value(kept)?)
+}
+
+/// The owner takes the deletion of `key` back.
+pub fn take_back_deletion(key: &str) -> Result<DeletionTakenBack> {
+    use vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE;
+    let id = vendetta_base::enrollment::worker_id()
+        .context("This host has joined no coordinator, so no deletion waits")?;
+    let link = link().with_context(|| {
+        format!("{COORDINATOR_UNREACHABLE}: take it back once the coordinator is reached again")
+    })?;
+    let back = json!({"agent": vendetta_agents::agents::shared::up(&id, key)});
+    let answer = ask(&link, "fleet_take_back_deletion", back, LISTING_TIME)?;
+    Ok(serde_json::from_value(answer)?)
 }
 
 /// Another worker deleted one of its agents at this worker's call: the

@@ -94,6 +94,8 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::deletions::DeletionsList>(),
         typed::<rpc::deletions::DeletionsRecoverPrepared>(),
         typed::<rpc::deletions::DeletionsTransition>(),
+        typed::<rpc::deletions::ListWaitingDeletions>(),
+        typed::<rpc::deletions::TakeBackDeletion>(),
         typed::<rpc::launch::DeliverFirst>(),
         typed::<rpc::schedules::DisableSchedule>(),
         typed::<rpc::schedules::EnableSchedule>(),

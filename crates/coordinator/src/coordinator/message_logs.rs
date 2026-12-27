@@ -127,6 +127,15 @@ impl MessageLogs {
         Ok(serde_json::to_value(stands)?)
     }
 
+    /// Deletes `worker`'s chats of a conversation it has no more, or that went with it.
+    pub(super) fn forget(&self, worker: &str, harness: &str, conversation: &str) -> Result<()> {
+        // One without a copy is not to be given one.
+        if self.folder.join(worker).is_dir() {
+            self.with(worker, |copied| copied.forget(harness, conversation))?;
+        }
+        Ok(())
+    }
+
     /// Whether the disk is to be looked at now.
     fn look(&self) -> bool {
         let mut looked = lock(&self.looked);

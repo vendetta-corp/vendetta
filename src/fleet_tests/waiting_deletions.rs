@@ -1,0 +1,377 @@
+//! The owner deletes a chat whose computer is off: it waits for that computer,
+//! every app sees it wait and can take it back, and it goes, with both copies
+//! of its history, once the computer confirmed it. One it keeps stays, with why.
+
+use super::message_logs::{Copies, agent, gone, holds};
+use super::*;
+use std::sync::mpsc;
+use vendetta_protocol::worker_key;
+
+/// The deletions `worker` shows, each `(conversation, state, reason)`.
+fn waiting(worker: &Worker) -> Vec<(String, String, Option<String>)> {
+    let listed = worker.call("waiting_deletions", json!({}));
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let mut waiting: Vec<_> = listed["deletions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            let key = text(&one["conversation_key"]).unwrap();
+            (key, text(&one["state"]).unwrap(), text(&one["reason"]))
+        })
+        .collect();
+    waiting.sort();
+    waiting
+}
+
+/// Waits until `worker` shows `expected`: conversations, each with its state.
+fn shows(worker: &Worker, expected: &[(&str, &str)]) {
+    let mut expected: Vec<_> = expected.to_vec();
+    expected.sort_unstable();
+    wait(
+        || format!("{expected:?} wait, not {:?}", waiting(worker)),
+        || {
+            let now = waiting(worker);
+            let now: Vec<_> = now.iter().map(|one| (&*one.0, &*one.1)).collect();
+            (now == expected).then_some(())
+        },
+    );
+}
+
+fn off(coordinator: &Coordinator, name: &str) {
+    use vendetta_protocol::rpc::coordinator::WorkerState;
+    wait(
+        || format!("{name} is off"),
+        || {
+            let workers = coordinator.world.workers().unwrap();
+            let worker = workers.iter().find(|worker| worker.name == name)?;
+            (worker.state != WorkerState::Linked).then_some(())
+        },
+    );
+}
+
+/// Joins `worker` past the relay, so that its link stays when others' are cut.
+fn join_directly(worker: &Worker, coordinator: &Coordinator, name: &str) {
+    let code = coordinator.invite(name);
+    (worker.0)
+        .enroll(&coordinator.direct, &code, Some(name), &[])
+        .unwrap();
+    worker.0.linked_to(&coordinator.world, name);
+}
+
+/// How `listing` of `worker` shows conversation `key`'s deletion, once it lists it.
+fn row(worker: &Worker, key: &str) -> Option<Value> {
+    let listed = worker.call("list_agents", json!({}));
+    let mut agents = listed["agents"].as_array()?.iter();
+    let own = agents.find(|one| one["conversation_key"] == key)?;
+    Some(own["deletion"].clone())
+}
+
+/// Workers A, whose apps the owner uses, and B, whose link alone can be cut.
+struct Pair {
+    coordinator: Coordinator,
+    a: Worker,
+    b: Worker,
+    b_id: String,
+}
+
+impl Pair {
+    fn start() -> Self {
+        // What is deleted and still has its transcript is not read again.
+        timers(&[("MESSAGE_LOG_LIST", "300"), ("DELETION_AGAIN", "200")]);
+        let coordinator = Coordinator::start("");
+        let a = Worker::start("a", "");
+        join_directly(&a, &coordinator, "a");
+        let b = Worker::start("b", "");
+        let b_id = b.join(&coordinator, "b");
+        Self {
+            coordinator,
+            a,
+            b,
+            b_id,
+        }
+    }
+
+    /// B's `conversation` as A names it.
+    fn there(&self, conversation: &str) -> String {
+        worker_key(&self.b_id, conversation).unwrap()
+    }
+
+    /// Waits until the coordinator has these words of B's too.
+    fn copied(&self, words: &[&str]) {
+        Copies(&self.coordinator).same(&self.b, &self.b_id, words);
+    }
+
+    fn cut(&self) {
+        self.coordinator.cut();
+        off(&self.coordinator, "b");
+    }
+
+    /// The owner deletes `key` on A while B is off: it waits.
+    fn delete(&self, key: &str) -> Value {
+        let answer = self.a.owner("delete_agent", json!({"agent": key}));
+        assert_eq!(answer["deleted"], false, "{answer}");
+        assert!(answer["rejected"].is_null(), "{answer}");
+        assert_eq!(answer["deletion"]["state"], "waits", "{answer}");
+        answer["deletion"].clone()
+    }
+
+    /// B is back and keeps `key`, its own `conversation`, for `reason`: the chat
+    /// stays with all its words, and the owner is alerted once.
+    fn kept(&self, key: &str, conversation: &str, reason: &str, words: &[&str]) {
+        let Self { a, b, .. } = self;
+        shows(a, &[(key, "refused")]);
+        let why = waiting(a)[0].2.clone().unwrap();
+        assert!(why.contains(reason), "{why}");
+        for (worker, key) in [(a, key), (b, conversation)] {
+            wait(
+                || "its row says that it is not deleted".into(),
+                || (row(worker, key)?["state"] == "refused").then_some(()),
+            );
+        }
+        self.copied(words);
+        let alert = wait(|| "the owner is alerted".into(), || alerts(b).pop());
+        let said = alert["text"].as_str().unwrap();
+        assert!(said.starts_with("Not deleted: it "), "{said}");
+        assert!(said.contains(&reason[3..]), "{said}");
+        assert_eq!(alert["conversation_key"], conversation, "{alert}");
+        // Linked again, it is asked for nothing, and nobody hears of it again.
+        self.cut();
+        self.coordinator.restore();
+        b.0.linked_to(&self.coordinator.world, "b");
+        let other = agent(b, "other", "words-of-another").1;
+        self.copied(&["words-of-another"]);
+        assert!(row(a, &self.there(&other)).is_some_and(|row| row.is_null()));
+        shows(a, &[(key, "refused")]);
+        assert_eq!(alerts(b).len(), 1);
+    }
+}
+
+/// The alerts of `worker` that say a chat was not deleted.
+fn alerts(worker: &Worker) -> Vec<Value> {
+    let listed = worker.call("alerts", json!({}));
+    let mut alerts = listed["alerts"].as_array().cloned().unwrap_or_default();
+    alerts.retain(|alert| {
+        let text = alert["text"].as_str().unwrap_or_default();
+        text.starts_with("Not deleted: ")
+    });
+    alerts
+}
+
+#[test]
+fn a_chat_at_rest_goes_once_its_computer_is_back() {
+    let pair = Pair::start();
+    let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
+    let (_back, back) = agent(&pair.b, "back", "words-taken-back");
+    let said = ["words-that-go", "words-taken-back"];
+    pair.copied(&said);
+    let [there, back] = [&goes, &back].map(|key| pair.there(key));
+    pair.cut();
+
+    // An agent's word does not wait: only the owner's.
+    let a = &pair.a;
+    let caller = a.0.start_agent(&a.0.dir, "a-caller");
+    let by_agent = (a.0).as_agent(&caller, "delete_agent", json!({"agent": there}));
+    let by_agent = by_agent.map_or_else(|error| format!("{error:#}"), |answer| answer.to_string());
+    assert!(!by_agent.contains("asked_ms"), "{by_agent}");
+    assert_eq!(waiting(a), []);
+
+    // From another app too, it is the same one.
+    let first = pair.delete(&there);
+    assert_eq!(pair.delete(&there), first);
+    pair.delete(&back);
+    let both = [(there.as_str(), "waits"), (back.as_str(), "waits")];
+    shows(a, &both);
+    // It shows after a restart, and nothing is deleted anywhere.
+    let Pair {
+        coordinator,
+        a,
+        b,
+        b_id,
+    } = pair;
+    let a = a.restart();
+    shows(&a, &both);
+    a.0.linked_to(&coordinator.world, "a");
+    let copies = Copies(&coordinator);
+    for words in said {
+        assert!(copies.holds(words), "{words}");
+    }
+    let taken = wait(
+        || "one is taken back".into(),
+        || (a.try_owner("take_back_deletion", json!({"agent": back}))).ok(),
+    );
+    assert_eq!(taken, json!({"taken_back": true}));
+    shows(&a, &both[..1]);
+
+    coordinator.restore();
+    let log = b.state().join("log");
+    gone("the chat, on both", || {
+        holds(&log, "words-that-go") || copies.holds("words-that-go")
+    });
+    shows(&a, &[]);
+    assert!(row(&b, &goes).is_none());
+    // The other is as before.
+    wait(
+        || "the one taken back stays".into(),
+        || row(&a, &back).filter(Value::is_null),
+    );
+    copies.same(&b, &b_id, &["words-taken-back"]);
+    assert_eq!(alerts(&b).len(), 0);
+}
+
+/// It was at work as its computer went off, and goes on there as the same process.
+#[test]
+fn an_agent_at_work_when_its_computer_is_back_keeps_its_chat() {
+    let pair = Pair::start();
+    let (works, conversation) = agent(&pair.b, "works", "words-at-work");
+    pair.copied(&["words-at-work"]);
+    pair.b.0.status(&works, json!({"state": "running"}));
+    let there = pair.there(&conversation);
+    pair.cut();
+    pair.delete(&there);
+    pair.coordinator.restore();
+    pair.kept(&there, &conversation, "It is working", &["words-at-work"]);
+    assert!(works.alive());
+
+    // Deleted again once it is done.
+    pair.b.0.answer_record(&works, "done");
+    pair.b.0.status(&works, json!({"state": "idle"}));
+    let deleted = wait(
+        || "it is deleted now".into(),
+        || {
+            let answer = pair.a.try_owner("delete_agent", json!({"agent": there}));
+            answer.ok().filter(|answer| answer["deleted"] == true)
+        },
+    );
+    assert!(deleted["deletion"].is_null(), "{deleted}");
+    shows(&pair.a, &[]);
+    shows(&pair.b, &[]);
+}
+
+/// Somebody wrote to it there after the owner deleted it, and it rests again.
+#[test]
+fn a_chat_used_again_before_its_computer_is_back_stays() {
+    let pair = Pair::start();
+    let (used, conversation) = agent(&pair.b, "used", "words-of-the-used");
+    pair.copied(&["words-of-the-used"]);
+    let there = pair.there(&conversation);
+    pair.cut();
+    pair.delete(&there);
+    pair.b.0.prompt_record(&used, "used-on-another-way");
+    pair.b.0.answer_record(&used, "answered-there");
+    pair.coordinator.restore();
+    let said = ["words-of-the-used", "used-on-another-way"];
+    pair.kept(&there, &conversation, "It was used after that", &said);
+    assert!(used.alive());
+
+    // The owner puts that away: it is a chat as any other.
+    pair.a.owner("take_back_deletion", json!({"agent": there}));
+    shows(&pair.a, &[]);
+    shows(&pair.b, &[]);
+    assert!(Copies(&pair.coordinator).holds("words-of-the-used"));
+}
+
+/// Removing the computer confirms what waited for it: the copy goes. What is on
+/// the computer itself stays there.
+#[test]
+fn a_chat_goes_as_its_computer_is_removed_for_good() {
+    let pair = Pair::start();
+    let (_goes, goes) = agent(&pair.b, "goes", "words-that-go");
+    let (_stays, _) = agent(&pair.b, "stays", "words-that-stay");
+    pair.copied(&["words-that-go", "words-that-stay"]);
+    let goes = pair.there(&goes);
+    pair.cut();
+    pair.delete(&goes);
+    shows(&pair.a, &[(&goes, "waits")]);
+    (pair.coordinator).call("coordinator_remove", json!({"id": pair.b_id}));
+    shows(&pair.a, &[]);
+    let copies = Copies(&pair.coordinator);
+    gone("its copy", || copies.holds("words-that-go"));
+    assert!(copies.holds("words-that-stay"));
+    assert!(holds(&pair.b.state().join("log"), "words-that-go"));
+    // Every app hears that it was deleted, and its row is gone.
+    let listed = (pair.a).owner("list_history", json!({"conversation_keys": [goes]}));
+    assert_eq!(listed["deleted"][0]["conversation_key"], goes.as_str());
+    assert!(row(&pair.a, &goes).is_none());
+    // No deletion waits for a computer that is not the owner's any more.
+    let refused = (pair.a).try_owner("delete_agent", json!({"agent": goes}));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(waiting(&pair.a), []);
+}
+
+/// Cut off while it deletes one, a worker is asked for it again under the same
+/// ID; one whose restart left it unknown is asked anew, and says it is gone.
+#[test]
+fn a_deletion_cut_off_is_asked_again_until_it_is_known() {
+    timers(&[("DELETION_AGAIN", "100")]);
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let conversation = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let there = worker_key(&b.id, &conversation).unwrap();
+    let request = || {
+        let state = vendetta_coordinator::coordinator::state_directory;
+        let kept = coordinator.world.run(state).join("waiting-deletions.json");
+        let kept: Value = serde_json::from_slice(&std::fs::read(kept).unwrap()).unwrap();
+        kept["value"][0]["id"].as_str().unwrap().to_owned()
+    };
+    a.owner("delete_agent", json!({"agent": there}));
+    shows(&a, &[(&there, "waits")]);
+    let id = request();
+
+    // The link ends under the call.
+    let (asked, heard) = mpsc::channel();
+    let (end, ended) = mpsc::channel::<()>();
+    let ended = Mutex::new(ended);
+    let asked = Mutex::new(asked);
+    let link = b.link(
+        &coordinator,
+        Arc::new(move |method, params| match method {
+            "delete_agent" => {
+                asked.lock().unwrap().send(params).unwrap();
+                let _ = ended.lock().unwrap().recv();
+                bail!("nobody hears this")
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        }),
+    );
+    let params = heard.recv_timeout(WAIT).unwrap();
+    assert_eq!(params["agent"], conversation);
+    assert!(params["asked_at_ms"].is_i64() && params["asked_ms_ago"].is_i64());
+    shows(&a, &[(&there, "sent")]);
+    let late = a.owner("take_back_deletion", json!({"agent": there}));
+    assert_eq!(late["taken_back"], false, "{late}");
+    assert!(late["reason"].as_str().unwrap().contains("deleting it now"));
+    drop(link);
+    drop(end);
+    off(&coordinator, "b");
+    shows(&a, &[(&there, "sent")]);
+    assert_eq!(request(), id);
+
+    // It restarted while it deleted it: asked anew, it has none.
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let state = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory);
+    let _link = b.link(&coordinator, {
+        let ids = ids.clone();
+        Arc::new(move |method, _| match method {
+            "delete_agent" => {
+                let kept = std::fs::read(state.join("waiting-deletions.json"))?;
+                let kept: Value = serde_json::from_slice(&kept)?;
+                let mut ids = ids.lock().unwrap();
+                ids.push(kept["value"][0]["id"].as_str().unwrap().to_owned());
+                match ids.len() {
+                    1 => bail!("delete_agent is uncertain: it ran at most once"),
+                    _ => bail!("unknown_agent: Unknown agent"),
+                }
+            }
+            _ => bail!("The stand-in serves no {method}"),
+        })
+    });
+    shows(&a, &[]);
+    let ids = ids.lock().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert!(ids[0] == id && ids[1] != id, "{ids:?}");
+}

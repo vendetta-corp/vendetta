@@ -490,6 +490,7 @@ mod tests {
             team_updates: None,
             ephemeral: false,
             deletes_ms: None,
+            deletion: None,
             created_ms: None,
             declared: if idle_stopped {
                 Some(Declared {

@@ -365,6 +365,9 @@ pub struct AgentInfo {
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,
+    /// The owner deleted it while its worker was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion: Option<crate::rpc::deletions::DeletionAsked>,
     /// The picture the `draws_pictures` plugin drew for its conversation, a
     /// `gen-` ID; none while no enabled plugin draws them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

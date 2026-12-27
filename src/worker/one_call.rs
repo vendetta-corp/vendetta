@@ -8,14 +8,14 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_base::link::{Link, Unsent, ask, link};
-use vendetta_people::people::remote::{inner_handle, wait_time};
-use vendetta_protocol::WORKER_STARTING;
-use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
-use vendetta_protocol::rpc::coordinator::{
-    CALLS_PROTOCOL, COORDINATOR_UNREACHABLE, FleetCall, WORKER_UNCERTAIN,
+use vendetta_base::link::{
+    Link, ask, link,
+    settled::{cut_off, settles, still_runs},
 };
-use vendetta_protocol_rt::{deadline, uncertain};
+use vendetta_people::people::remote::{inner_handle, wait_time};
+use vendetta_protocol::rpc::conversation::{Origin, OriginKind};
+use vendetta_protocol::rpc::coordinator::{CALLS_PROTOCOL, COORDINATOR_UNREACHABLE, FleetCall};
+use vendetta_protocol_rt::deadline;
 
 /// How long a call that was cut off is asked again for while nothing answers,
 /// within the time it has: a worker that restarts links again by then.
@@ -67,33 +67,6 @@ pub(crate) fn send(first: &Arc<Link>, mut call: FleetCall) -> Result<Value> {
             answer => return answer,
         }
     }
-}
-
-/// Whether a call that ended with `error` may have run: this worker's link was
-/// cut, or the other worker's, as the coordinator says.
-fn cut_off(error: &anyhow::Error) -> bool {
-    uncertain(error) || format!("{error:#}").starts_with(WORKER_UNCERTAIN)
-}
-
-/// Whether `error`, of a call asked again, is the answer of the worker that
-/// runs it: not one from the way there, nor that the first ask still runs.
-fn settles(error: &anyhow::Error) -> bool {
-    let said = format!("{error:#}");
-    let on_the_way = [
-        COORDINATOR_UNREACHABLE,
-        "coordinator_busy",
-        "worker_unreachable",
-        WORKER_STARTING,
-    ];
-    !cut_off(error)
-        && !error.is::<Unsent>()
-        && !on_the_way.iter().any(|code| said.starts_with(code))
-        && !still_runs(error)
-}
-
-/// Whether the worker asked again says that the first ask runs there.
-fn still_runs(error: &anyhow::Error) -> bool {
-    format!("{error:#}").contains(crate::control::requests::STILL_RUNS)
 }
 
 /// The argument of `method` that holds words for an agent, which are written
@@ -184,25 +157,6 @@ mod tests {
             "{refused}"
         );
         assert!(!link.has_queued());
-    }
-
-    #[test]
-    fn only_the_answer_of_the_worker_that_ran_it_settles_a_call_asked_again() {
-        let said = |text: &str| anyhow::anyhow!("{text}");
-        for on_the_way in [
-            "worker_uncertain: the link ended; it may have run",
-            "worker_unreachable: b is not linked to the coordinator now",
-            "coordinator_unreachable: the link is down",
-            "close_agent under request_id 1 is still running; ask again under the same ID for its result",
-        ] {
-            assert!(!settles(&said(on_the_way)), "{on_the_way}");
-        }
-        assert!(settles(&said(
-            "Agent closed or restarted; refresh list_agents"
-        )));
-        assert!(settles(&said(
-            "close_agent is uncertain: it ran at most once"
-        )));
     }
 
     #[test]

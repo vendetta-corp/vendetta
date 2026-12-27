@@ -953,6 +953,11 @@ impl Router {
                     Conversation::Refused(why.to_owned())
                 })
             }
+            // Its computer went off meanwhile: nothing is deleted yet.
+            Ok(reply) if reply["deletion"].is_object() => {
+                let why = reply["reason"].as_str().unwrap_or("It waits");
+                Ok(Conversation::Refused(why.to_owned()))
+            }
             Ok(_) => Err(anyhow::anyhow!(UNCERTAIN)),
             Err(_) if matches!(self.resumed_meanwhile(&key, &process_key), Ok(true)) => {
                 Ok(Conversation::Runs)

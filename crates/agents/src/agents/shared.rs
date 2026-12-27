@@ -33,6 +33,9 @@ pub const TEAMS: &str = "teams";
 pub const MUTES: &str = "mutes";
 pub const ORDER: &str = "order";
 pub const PINS: &str = "pins";
+/// The deletions that wait for a worker that is off, which only the coordinator changes
+/// (`waiting_deletions.rs`).
+pub const DELETIONS: &str = "deletions";
 
 /// How often a change made from a stale copy is made again.
 const TRIES: usize = 5;
@@ -551,6 +554,8 @@ pub fn received(name: &str, version: u64, value: &Value) {
             .map(|order| received_as(crate::agents::order::store(), ORDER, &id, version, &order)),
         PINS => serde_json::from_value::<Pins>(value.clone())
             .map(|pins| received_as(crate::agents::pins::store(), PINS, &id, version, &pins)),
+        DELETIONS => serde_json::from_value(value.clone())
+            .map(|told| crate::agents::waiting_deletions::received(&id, told)),
         _ => return,
     };
     if let Err(error) = parsed {

@@ -266,6 +266,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         kept: false,
         ephemeral: false,
         deletes_ms: None,
+        deletion: None,
         picture: None,
         sandbox: None,
         worker: None,

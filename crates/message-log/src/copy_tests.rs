@@ -80,6 +80,27 @@ fn whole(log: &Log) -> Vec<(Chat, Vec<Row>, Vec<Row>)> {
 }
 
 #[test]
+fn a_conversation_whose_home_is_gone_goes_from_every_copy() {
+    let mut pair = pair();
+    say(&mut pair.home, "a", "words of one");
+    pair.home.put_chat(&named("b", "two")).unwrap();
+    say(&mut pair.home, "b", "words of two");
+    pair.copy(100, usize::MAX);
+    // An earlier copy has it too.
+    pair.copy.begin_anew().unwrap();
+    pair.copy(100, usize::MAX);
+    pair.copy.forget("echo", "one").unwrap();
+    pair.copy.forget("echo", "never-here").unwrap();
+    pair.reopen();
+    let copy = pair.folder.path().join("copy");
+    assert_eq!(
+        holding(&copy, "words of one"),
+        [] as [std::path::PathBuf; 0]
+    );
+    assert!(!holding(&copy, "words of two").is_empty());
+}
+
+#[test]
 fn a_copy_goes_on_from_where_it_stands() {
     let mut pair = pair();
     pair.home.put_chat(&named("b", "two")).unwrap();

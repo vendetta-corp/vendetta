@@ -181,6 +181,9 @@ tells you to run `remove` on the coordinator, unless the worker joins again.
 an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
 its chats in the apps.
 
+`remove` also confirms the chats you deleted while that worker was off: the coordinator's copies of
+them go too.
+
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
 agents are its own again, never doubled. While it is gone, its agents are not listed.
@@ -692,8 +695,11 @@ coordinator's `local://`.
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
 with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
-delete the chat. While its computer is off a chat can't be deleted: delete it once the computer is
-back. Claude's own files are never touched. You are alerted once when a
+delete the chat. A chat you delete while its computer is off stays until the computer is back and
+confirms it; then the computer's own history and the copy both go. If the computer keeps it, as its
+agent is at work or the chat was used since you deleted it, nothing is deleted, and an alert tells
+you why. Anything said to it is use (by you, a schedule, another agent, or Vendetta going on after a
+usage limit); approving a tool without words is not. Claude's own files are never touched. You are alerted once when a
 computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
 coordinator copies no more until there is room; the computers keep everything and catch up then.
 Other people's chats and those of hosts your workers made are not copied.

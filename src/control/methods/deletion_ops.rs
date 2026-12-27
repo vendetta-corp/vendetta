@@ -68,6 +68,7 @@ pub(super) enum Told {
 }
 
 const KEPT: &str = "It is kept; stop keeping it first";
+const LEADS: &str = "It manages a team that still has members; delete or release them first";
 
 /// Whether anything was said to `conversation` after `asked_ms`, or waits to be; an error is that
 /// it can't be told.
@@ -147,16 +148,37 @@ impl Control {
                     ..asked.clone()
                 })?,
             );
-            // Off, it may have the agent at work: only that worker can say, so all stays.
-            let answer = answer.map_err(|error| {
-                match error.to_string().starts_with("worker_unreachable") {
-                    true => anyhow::anyhow!(
+            // Off, it may have the agent at work: only that worker can say, so all stays until
+            // it is back. An agent's word is not kept that long.
+            let answer = match answer {
+                Err(error) if error.to_string().starts_with("worker_unreachable") => {
+                    if caller.is_none() && !exited && !teams.members(key).is_empty() {
+                        return Ok(rejected(LEADS));
+                    }
+                    let later = caller.is_none().then(|| {
+                        crate::worker::fleet::delete_later(key, exited).inspect_err(|error| {
+                            eprintln!("Fleet: a deletion for a worker that is off: {error:#}");
+                        })
+                    });
+                    if let Some(Ok(deletion)) = later {
+                        return Ok(vendetta_protocol::rpc::teams::AgentDeleted {
+                            agent: key.to_owned(),
+                            reason: Some(
+                                "Its computer is off or can't be reached; it is deleted once \
+                                 that is back"
+                                    .into(),
+                            ),
+                            deletion: Some(deletion),
+                            ..Default::default()
+                        });
+                    }
+                    bail!(
                         "worker_unreachable: Its computer is off or can't be reached, so its chat \
                          stays; delete it once the computer is back"
-                    ),
-                    false => error,
+                    )
                 }
-            });
+                answer => answer,
+            };
             let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted =
                 serde_json::from_value(answer?)?;
             if deleted.deleted {
@@ -227,7 +249,7 @@ impl Control {
             return Ok(rejected(if caller.is_some() {
                 "It manages a team that still has members; it deletes or releases them first"
             } else {
-                "It manages a team that still has members; delete or release them first"
+                LEADS
             }));
         }
         let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
@@ -438,6 +460,15 @@ impl Control {
         Ok(Some(entries.any(|entry| {
             entry["conversation_key"] == conversation.as_str() && entry["kept"] == true
         })))
+    }
+
+    /// Takes back the owner's deletion of a conversation whose worker is off, or
+    /// puts away one that worker refused. The owner's alone.
+    pub(super) fn take_back_deletion(&self, key: &str) -> Result<Value> {
+        self.require_owner_or_worker("take_back_deletion")?;
+        Ok(serde_json::to_value(
+            crate::worker::fleet::take_back_deletion(key)?,
+        )?)
     }
 
     /// Keeps or stops keeping conversations named by conversation or process

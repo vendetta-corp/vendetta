@@ -38,6 +38,7 @@ mod receipts;
 mod runs;
 mod schedules;
 mod tool_detail;
+mod waiting_deletions;
 mod workers;
 
 use anyhow::{Result, bail};

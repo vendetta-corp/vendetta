@@ -11,7 +11,7 @@ const ROOM: Room = Room {
 };
 
 /// An idle agent of `worker` that said `text`, and its conversation.
-fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
+pub(super) fn agent(worker: &Worker, name: &str, text: &str) -> (crate::world::Agent, String) {
     let folder = worker.0.dir.join(name);
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let agent = worker.0.start_agent(&folder, name);
@@ -78,7 +78,7 @@ fn said(log: &Log) -> Option<Vec<(Option<String>, Vec<Row>)>> {
     all.collect()
 }
 
-struct Copies<'a>(&'a Coordinator);
+pub(super) struct Copies<'a>(pub(super) &'a Coordinator);
 
 impl Copies<'_> {
     fn folder(&self) -> PathBuf {
@@ -88,7 +88,7 @@ impl Copies<'_> {
 
     /// Waits until the copy of `worker`, `id` there, says what its log does, with `texts` rows
     /// each once.
-    fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
+    pub(super) fn same(&self, worker: &Worker, id: &str, texts: &[&str]) {
         wait(
             || format!("the copy has {texts:?}"),
             || {
@@ -106,12 +106,12 @@ impl Copies<'_> {
     }
 
     /// Whether any file of the copies holds `text`.
-    fn holds(&self, text: &str) -> bool {
+    pub(super) fn holds(&self, text: &str) -> bool {
         holds(&self.folder(), text)
     }
 }
 
-fn holds(folder: &Path, text: &str) -> bool {
+pub(super) fn holds(folder: &Path, text: &str) -> bool {
     let mut folders = vec![folder.to_owned()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -130,7 +130,7 @@ fn holds(folder: &Path, text: &str) -> bool {
     false
 }
 
-fn gone(what: &str, holds: impl Fn() -> bool) {
+pub(super) fn gone(what: &str, holds: impl Fn() -> bool) {
     wait(|| format!("{what} is gone"), || (!holds()).then_some(()));
 }
 
@@ -177,77 +177,6 @@ fn a_worker_s_log_is_copied_on_after_a_cut_and_a_deletion_follows() {
     let odd = json!({"changes": {"to": "words-in-a-batch"}});
     let refused = link.call("log_copy", odd).unwrap_err();
     assert!(!format!("{refused:#}").contains("words-in-a-batch"));
-}
-
-/// It may be at work there, which only it can say: whoever asks, and however, the chat stays whole
-/// until the computer is back. Then both copies go.
-#[test]
-fn a_chat_of_a_computer_that_is_off_stays_until_it_is_back() {
-    // What is deleted and still has its transcript is not read again.
-    timers(&[("MESSAGE_LOG_LIST", "300")]);
-    let coordinator = Coordinator::start("");
-    let copies = Copies(&coordinator);
-    let a = Worker::start("a", "");
-    // A's link is not cut with B's.
-    let code = coordinator.invite("a");
-    a.0.enroll(&coordinator.direct, &code, Some("a"), &[])
-        .unwrap();
-    a.0.linked_to(&coordinator.world, "a");
-    let b = Worker::start("b", "");
-    let id = b.join(&coordinator, "b");
-    let (one, conversation) = agent(&b, "one", "before-the-delete");
-    let there = vendetta_protocol::worker_key(&id, &conversation).unwrap();
-    let listed = |state: &str| {
-        wait(
-            || format!("A lists it {state}"),
-            || {
-                let listed = a.call("list_agents", json!({}));
-                let mut agents = listed["agents"].as_array()?.iter();
-                let own = agents.find(|one| one["conversation_key"] == there.as_str())?;
-                (own["state"] == state).then(|| own["process_key"].clone())
-            },
-        )
-    };
-    b.0.prompt_record(&one, "a-long-task");
-    b.0.status(&one, json!({"state": "running"}));
-    let process = listed("running");
-    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
-    coordinator.cut();
-    wait(
-        || "B is off".into(),
-        || {
-            let workers = coordinator.world.workers().unwrap();
-            let b = workers.iter().find(|worker| worker.name == "b")?;
-            (b.state != vendetta_protocol::rpc::coordinator::WorkerState::Linked).then_some(())
-        },
-    );
-    for asked in [
-        json!({"agent": there}),
-        json!({"agent": there, "exited": true}),
-    ] {
-        let refused = format!("{:#}", a.try_owner("delete_agent", asked).unwrap_err());
-        assert!(
-            refused.contains("worker_unreachable: Its computer is off")
-                && refused.contains("its chat stays"),
-            "{refused}"
-        );
-    }
-    assert!(copies.holds("before-the-delete"));
-
-    coordinator.restore();
-    assert_eq!(listed("running"), process);
-    copies.same(&b, &id, &["before-the-delete", "a-long-task"]);
-    let working = a.owner("delete_agent", json!({ "agent": there }));
-    assert_eq!(working["rejected"], true, "{working}");
-    b.0.answer_record(&one, "done");
-    b.0.status(&one, json!({"state": "idle"}));
-    listed("idle");
-    let deleted = a.owner("delete_agent", json!({ "agent": there }));
-    assert_eq!(deleted["deleted"], true, "{deleted}");
-    let log = b.state().join("log");
-    gone("the chat, on both", || {
-        holds(&log, "before-the-delete") || copies.holds("before-the-delete")
-    });
 }
 
 /// After `/clear` one process has run two conversations. Auto-delete takes the second once that

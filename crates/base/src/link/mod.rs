@@ -9,6 +9,7 @@
 mod calls;
 mod driver;
 mod forward;
+pub mod settled;
 #[cfg(test)]
 mod tests;
 pub mod wire;

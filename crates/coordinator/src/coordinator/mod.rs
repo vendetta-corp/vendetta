@@ -32,6 +32,7 @@ pub mod setup;
 pub mod shared;
 pub mod status;
 pub mod tools;
+pub mod waiting_deletions;
 
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};

@@ -79,6 +79,70 @@ pub struct BoundChatsDeleted {
     pub left: Vec<String>,
 }
 
+/// How far a deletion is that the owner asked for while the agent's worker was
+/// off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingState {
+    /// Its worker is off: it can be taken back.
+    Waits,
+    /// Its worker was asked, and is deleting it.
+    Sent,
+    /// Its worker kept the conversation, and nothing of it was deleted.
+    Refused,
+}
+
+/// The deletion of a conversation whose worker was off when the owner asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeletionAsked {
+    /// When the owner asked.
+    pub asked_ms: i64,
+    pub state: WaitingState,
+    /// Why its worker kept it, once `refused`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One of [`WaitingDeletions`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WaitingDeletion {
+    pub conversation_key: String,
+    #[serde(flatten)]
+    pub deletion: DeletionAsked,
+}
+
+/// The deletions the owner asked for while the agents' workers were off, until
+/// each worker confirmed its own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListWaitingDeletions {}
+
+request!(ListWaitingDeletions = "waiting_deletions" => WaitingDeletions);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WaitingDeletions {
+    pub deletions: Vec<WaitingDeletion>,
+}
+
+/// The owner takes back a deletion that waits, or puts away one that was
+/// refused.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TakeBackDeletion {
+    /// The conversation's key.
+    pub agent: String,
+}
+
+request!(TakeBackDeletion = "take_back_deletion" => DeletionTakenBack);
+
+/// What `take_back_deletion` did: none waits any more, or why it goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeletionTakenBack {
+    pub taken_back: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// What the next auto-delete pass would delete, and why the rest stay;
 /// deletes nothing.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

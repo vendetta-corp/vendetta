@@ -204,6 +204,12 @@ impl Copied {
         drop_all(&mut self.now, gone, false)
     }
 
+    /// Drops every chat of a conversation by this side's own word: its home is gone, or has it no
+    /// more.
+    pub fn forget(&mut self, harness: &str, conversation: &str) -> Result<()> {
+        self.delete(&[never_had(-1, harness, conversation)])
+    }
+
     /// Begins a copy of another log of the same home. The ones before stay, and what was deleted
     /// stays so.
     pub fn begin_anew(&mut self) -> Result<()> {

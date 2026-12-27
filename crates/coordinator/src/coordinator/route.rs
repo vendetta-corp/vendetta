@@ -24,7 +24,9 @@ use std::{
 };
 use vendetta_people::people::remote::{Wrapping, run_time};
 use vendetta_protocol::reach::{Reach, reach};
-use vendetta_protocol::rpc::coordinator::{FleetCall, WORKER_UNCERTAIN, valid_worker_id};
+use vendetta_protocol::rpc::coordinator::{
+    FleetCall, WORKER_REMOVED, WORKER_UNCERTAIN, valid_worker_id,
+};
 use vendetta_protocol::secrets::{Changed, SECRET_REQUESTS};
 use vendetta_protocol::{
     Event, prompt_lines::Own, prompt_worker, rpc::control::TeamUpdate, worker_identity, worker_key,
@@ -172,7 +174,7 @@ impl Router {
             Some(name) => {
                 format!("worker_unreachable: {name} is not linked to the coordinator now")
             }
-            None => "worker_unreachable: its worker is not one of the coordinator's".into(),
+            None => WORKER_REMOVED.into(),
         })
     }
 

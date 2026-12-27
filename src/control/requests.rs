@@ -25,8 +25,9 @@ const KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// A connection's thread, watched by no heartbeat; within the protocol
 /// client's re-ask timeout.
 const WAIT: Duration = Duration::from_secs(30);
-/// Said of a command asked again while its first ask runs.
-pub(crate) const STILL_RUNS: &str = "is still running; ask again under the same ID for its result";
+/// Its answer is saved too, as it is only what became of the deletion: the
+/// coordinator that keeps one for an agent here may ask again after a restart.
+const DELETE_AGENT: &str = "delete_agent";
 /// The longest error text kept.
 const MAX_ERROR: usize = 1024;
 
@@ -59,12 +60,13 @@ enum Outcome {
 
 impl Request {
     /// As the file has it: the answer of a method not in
-    /// [`vendetta_protocol_rt::RETRIED`] may hold what is never saved, and so
-    /// may any error, so after a restart that command is one whose outcome is
-    /// unknown.
+    /// [`vendetta_protocol_rt::RETRIED`], [`DELETE_AGENT`] aside, may hold what
+    /// is never saved, and so may any error, so after a restart that command is
+    /// one whose outcome is unknown.
     fn saved(&self) -> Self {
         let mut saved = self.clone();
-        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str());
+        let retried = vendetta_protocol_rt::RETRIED.contains(&self.method.as_str())
+            || self.method == DELETE_AGENT;
         match self.outcome {
             Outcome::Done { .. } if !retried => saved.outcome = Outcome::Running,
             Outcome::Failed { .. } => saved.outcome = Outcome::Running,
@@ -156,7 +158,7 @@ pub(crate) fn begin(
     Ok(Some(begun))
 }
 
-use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms};
+use vendetta_protocol::{WORKER_STARTING, now_ms_i64 as now_ms, rpc::coordinator::STILL_RUNS};
 
 /// An error that leaves the outcome unknown: a lost link's, or one that says so.
 fn uncertain(error: &anyhow::Error) -> bool {
@@ -388,6 +390,23 @@ mod tests {
         };
         let after = after.unwrap_err().to_string();
         assert!(after.contains("uncertain"), "{after}");
+    }
+
+    /// The coordinator may ask again after a restart: no conversation used since
+    /// is deleted by one deletion twice.
+    #[test]
+    fn a_deletions_answer_is_known_after_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = ledger(&directory);
+        let Begin::Run(ticket) = first.begin(DELETE_AGENT, "a").unwrap() else {
+            panic!("asked before");
+        };
+        let answer = json!({"agent": "a", "deleted": true});
+        ticket.finish(&Ok(answer.clone()));
+        let Begin::Answer(again) = ledger(&directory).begin(DELETE_AGENT, "a").unwrap() else {
+            panic!("it ran twice");
+        };
+        assert_eq!(again.unwrap(), answer);
     }
 
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {

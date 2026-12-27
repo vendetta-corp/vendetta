@@ -173,6 +173,7 @@ pub(super) fn is_read_method(name: &str) -> bool {
                 | "page_state"
                 | "picture_targets"
                 | "pins"
+                | "waiting_deletions"
                 | "preview_schedule"
                 | "read_page"
                 | "process_gone"
