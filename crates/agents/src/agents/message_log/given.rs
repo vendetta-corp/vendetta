@@ -7,7 +7,12 @@
 //! arrived.
 
 use super::{HashMap, Instant, Keeper, Key, Target, copier, session_key, stamp};
-use crate::agents::{discovery::Agent, history, interactive::Told, prompts::Delivery};
+use crate::agents::{
+    discovery::Agent,
+    history,
+    interactive::Told,
+    prompts::{Delivery, Origin, session_agent},
+};
 use serde_json::{Map, Value};
 use std::{
     collections::VecDeque,
@@ -15,7 +20,7 @@ use std::{
     time::Duration,
 };
 use vendetta_harness::{
-    native::StoredRow,
+    native::{DialogEnd, StoredRow},
     wire::{LogPart, LogRecord, LogSaid},
 };
 use vendetta_message_log::{Content, Error, Message, Source, State};
@@ -35,6 +40,7 @@ enum Word {
         start: String,
         id: String,
         text: String,
+        origin: Option<Origin>,
         at_ms: i64,
         send: Weak<()>,
         written: mpsc::SyncSender<i64>,
@@ -141,6 +147,8 @@ pub struct Sending {
     refused: bool,
     /// Its sender's own id of it, the same with every try.
     request: Option<String>,
+    /// Who sent it, when not the owner.
+    origin: Option<Origin>,
     /// Its sender tries again.
     waits: bool,
     /// Its row, where the log took it.
@@ -155,6 +163,11 @@ impl Sending {
         let mut sending = Self::default();
         sending.request = request;
         sending
+    }
+
+    /// Who sends it.
+    pub fn from(&mut self, origin: &Origin) {
+        self.origin = super::part::another(origin).then(|| origin.clone());
     }
 
     /// Refused for now: its sender tries it again.
@@ -175,7 +188,9 @@ impl Sending {
         }
         let key = session_key(agent);
         if self.given.as_ref().is_some_and(|(chat, _)| *chat != key) {
+            let origin = self.origin.take();
             *self = Self::of(self.request.take());
+            self.origin = origin;
         }
         let last = self.given.as_ref().map(|(_, last)| last.clone());
         let id = match (last.or_else(|| self.tried(&key)), &self.request) {
@@ -191,6 +206,7 @@ impl Sending {
             start: start.to_owned(),
             id: id.clone(),
             text: text.to_owned(),
+            origin: self.origin.clone(),
             at_ms: chrono::Utc::now().timestamp_millis(),
             send: Arc::downgrade(&self.going),
             written,
@@ -330,6 +346,7 @@ impl Keeper {
                     start,
                     id,
                     text,
+                    origin,
                     at_ms,
                     send,
                     written,
@@ -352,7 +369,7 @@ impl Keeper {
                     let message = Message {
                         request: message_of(&id),
                         why: None,
-                        content: super::part::prompt(at_ms, text),
+                        content: super::part::prompt(at_ms, text, origin),
                     };
                     let accepted = self.log().accept(&chat, &message);
                     let row = match accepted {
@@ -466,13 +483,10 @@ impl Keeper {
         let agent = messages.open.iter().rev().find_map(|open| open.to.clone());
         let agent = agent.or_else(|| {
             let (pid, start) = running?;
-            Some((
-                crate::agents::prompts::session_agent(&key.0, pid, &key.1)?,
-                start,
-            ))
+            Some((session_agent(&key.0, pid, &key.1)?, start))
         });
-        let Some(Told { fates, rows }) =
-            agent.and_then(|(agent, start)| (self.asks)(&agent, &start))
+        let Some(Told { fates, rows, .. }) =
+            agent.and_then(|(agent, start)| self.tells(key, &agent, &start))
         else {
             return Ok(());
         };
@@ -500,6 +514,31 @@ impl Keeper {
             })?;
         }
         Ok(())
+    }
+
+    /// The permission dialogs the owner answered in the conversation, as its bridge remembers them.
+    /// The transcript says nothing of most.
+    pub(super) fn dialog_ends(&mut self, key: &Key) -> Vec<DialogEnd> {
+        let target = self.targets.get(key).filter(|target| target.live);
+        let running = target.and_then(|target| target.process.clone());
+        let told = running.and_then(|(pid, start)| {
+            let agent = session_agent(&key.0, pid, &key.1)?;
+            self.tells(key, &agent, &start)
+        });
+        told.map(|told| told.dialog_ends).unwrap_or_default()
+    }
+
+    /// What the bridge of the conversation's agent tells. One that hangs is waited for once in a
+    /// transcript's reading, not at each of its parts: every chat waits with it.
+    fn tells(&mut self, key: &Key, agent: &Agent, start: &str) -> Option<Told> {
+        if self.silent.contains(key) {
+            return None;
+        }
+        let told = (self.asks)(agent, start);
+        if told.is_none() && self.queue.contains(key) {
+            self.silent.insert(key.clone());
+        }
+        told
     }
 
     /// Follows the messages no row was read for yet.
