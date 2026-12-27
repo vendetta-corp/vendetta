@@ -186,6 +186,28 @@ pub struct LogRead {
     pub mark: u64,
 }
 
+/// The files a conversation needs to go on elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFiles {
+    pub files: Vec<SessionFile>,
+    /// How many are not among them, as they cannot be read or are too many; a folder that cannot be
+    /// read is one.
+    pub left_out: u64,
+}
+
+/// A file of a conversation's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFile {
+    /// Its path within the harness's folder.
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it was written last, in nanoseconds.
+    pub modified: i64,
+}
+
 /// The transcript at exactly `path`, and a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -229,7 +251,7 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
-        /// History leaves it out, for the form it is stored in.
+        /// History leaves it out: a command, or words that may be the harness's own.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unshown: bool,
         /// Vendetta's Mod gave it, by the record's mark.

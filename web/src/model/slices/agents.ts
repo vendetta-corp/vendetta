@@ -684,7 +684,7 @@ export class AgentsSlice {
     this.deleting = new Set([...this.deleting, ...targets.map(keyOf)]);
     this.changed();
     const deleted: { title: string; continues?: string }[] = [];
-    let firstError: string | undefined;
+    const stayed: { title: string; why: string; uncertain: boolean }[] = [];
     for (const target of targets) {
       const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, RUN_WAIT);
       const rest = new Set(this.deleting);
@@ -696,10 +696,10 @@ export class AgentsSlice {
         const key = str(obj(outcome.value).conversation_key) ?? target.conversationKey;
         // Its entry goes now; its app chat goes with the server's topic_deleted.
         this.history = this.history?.filter((e) => !(key && e.conversationKey === key) && !(target.topic && e.topic === target.topic));
-      } else firstError ??= agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message;
+      } else stayed.push({ title: target.title, why: agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message, uncertain: outcome.kind === "uncertain" });
       this.changed();
     }
-    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), targets.length, firstError)) as AgentToast;
+    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), JSON.stringify(stayed))) as AgentToast;
     this.showSaid(said);
     this.refreshHistory();
   }

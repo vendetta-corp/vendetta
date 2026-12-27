@@ -434,7 +434,7 @@ extension AppModel {
 
     /// Takes a message out of its chat before it goes again under its client
     /// ID: a failed one is discarded, a sent one first failed here.
-    private func forget(_ client: String) {
+    func forget(_ client: String) {
         change { state in
             var changes = Changes()
             if let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,

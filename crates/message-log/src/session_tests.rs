@@ -1,0 +1,263 @@
+//! Session files in a copy: grown, written anew, cut short, and gone with their chat.
+
+use crate::{sessions::*, tests::*, *};
+use std::{fs, path::Path};
+
+const NAME: &str = "projects/p/one.jsonl";
+
+struct Desk {
+    folder: tempfile::TempDir,
+    copy: Copied,
+}
+
+fn desk() -> Desk {
+    let folder = tempfile::tempdir().unwrap();
+    let mut home = Log::open(&folder.path().join("home"), SMALL).unwrap();
+    for (id, conversation) in [("a", "one"), ("b", "two")] {
+        let conversation = Some(conversation.into());
+        home.put_chat(&Chat {
+            conversation,
+            ..chat(id)
+        })
+        .unwrap();
+    }
+    let mut copy = Copied::open(&folder.path().join("copy"), SMALL).unwrap();
+    copy.take(&home.changes(None, 9, usize::MAX).unwrap())
+        .unwrap();
+    Desk { folder, copy }
+}
+
+impl Desk {
+    fn put(&mut self, chat: &str, from: u64, bytes: &[u8], modified: Option<i64>) -> Result<()> {
+        let packed = pack(bytes).unwrap();
+        let piece = NewPiece {
+            hash: &hash(bytes),
+            packed: &packed,
+        };
+        let copy = &mut self.copy;
+        copy.put_session(chat, NAME, from, Some(&piece), modified)
+    }
+
+    fn read(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.copy.read_session("a", NAME, &mut bytes).unwrap();
+        bytes
+    }
+
+    fn reopen(&mut self, room: Room) {
+        self.copy = Copied::open(&self.folder.path().join("aside"), SMALL).unwrap();
+        self.copy = Copied::open(&self.folder.path().join("copy"), room).unwrap();
+    }
+
+    fn stored(&self, copy: &str) -> Vec<Vec<u8>> {
+        let folder = self.folder.path().join("copy").join(copy).join("sessions");
+        read_all(&folder)
+    }
+}
+
+fn read_all(folder: &Path) -> Vec<Vec<u8>> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    files.map(|file| fs::read(file.path()).unwrap()).collect()
+}
+
+#[test]
+fn a_file_grows_is_cut_and_written_anew_at_its_pieces() {
+    let mut desk = desk();
+    desk.put("a", 0, b"first ", None).unwrap();
+    // The same again is not next, nor is one past the end, nor one within a piece.
+    for from in [3, 7] {
+        let put = desk.put("a", from, b"x", None);
+        assert!(matches!(put, Err(Error::NotNext)));
+    }
+    desk.put("a", 6, b"second ", None).unwrap();
+    assert_eq!(
+        desk.copy.session_files("a").unwrap(),
+        [SessionCopy {
+            name: NAME.into(),
+            size: 13,
+            modified: None
+        }]
+    );
+    desk.reopen(SMALL);
+    desk.put("a", 13, b"third", Some(7)).unwrap();
+    assert_eq!(desk.read(), b"first second third");
+    // What is stored unpacks as it is, with nothing of Vendetta's.
+    let stored = desk.stored("1");
+    let mut whole = Vec::new();
+    let mut unpacked = flate2::read::MultiGzDecoder::new(&stored[0][..]);
+    std::io::Read::read_to_end(&mut unpacked, &mut whole).unwrap();
+    assert_eq!(whole, b"first second third");
+
+    // Anew from the second piece on; then only shorter.
+    desk.put("a", 6, b"other", Some(8)).unwrap();
+    assert_eq!(desk.read(), b"first other");
+    desk.reopen(SMALL);
+    assert_eq!(desk.read(), b"first other");
+    desk.copy.put_session("a", NAME, 6, None, Some(9)).unwrap();
+    assert_eq!(desk.read(), b"first ");
+    let pieces = desk.copy.session_pieces("a", NAME).unwrap();
+    assert_eq!(
+        pieces,
+        [Piece {
+            size: 6,
+            hash: hash(b"first ")
+        }]
+    );
+    assert_eq!(desk.copy.session_files("a").unwrap()[0].modified, Some(9));
+}
+
+#[test]
+fn a_piece_that_is_not_what_it_says_is_not_taken() {
+    let mut desk = desk();
+    let zeros = vec![0; PIECE * 40];
+    for (packed, of) in [
+        (pack(b"other").unwrap(), hash(b"words")),
+        (b"no gzip".to_vec(), hash(b"no gzip")),
+        // Small packed, and more than a piece.
+        (pack(&zeros).unwrap(), hash(&zeros)),
+    ] {
+        let piece = NewPiece {
+            hash: &of,
+            packed: &packed,
+        };
+        let put = desk.copy.put_session("a", NAME, 0, Some(&piece), None);
+        assert!(matches!(put, Err(Error::NotNext)));
+    }
+    assert_eq!(desk.copy.session_files("a").unwrap(), []);
+    let unknown = desk.put("nobody's", 0, b"x", None);
+    assert!(matches!(unknown, Err(Error::NoChat)));
+}
+
+#[test]
+fn a_chat_s_files_go_with_it_from_every_copy_and_on_a_full_disk() {
+    let mut desk = desk();
+    desk.put("a", 0, b"goes", Some(1)).unwrap();
+    desk.put("b", 0, b"stays", Some(1)).unwrap();
+    // Under a new id, once its home lost its log.
+    desk.copy.begin_anew().unwrap();
+    assert_eq!(desk.stored("1").len(), 2);
+    let mut home = Log::open(&desk.folder.path().join("new"), SMALL).unwrap();
+    home.put_chat(&Chat {
+        conversation: Some("one".into()),
+        ..chat("a2")
+    })
+    .unwrap();
+    let all = home.changes(None, 9, usize::MAX).unwrap();
+    desk.copy.take(&all).unwrap();
+    desk.put("a2", 0, b"goes too", Some(1)).unwrap();
+
+    desk.reopen(Room {
+        accept: u64::MAX,
+        delete: 0,
+    });
+    let full = desk.put("a2", 8, b"more", None);
+    assert!(matches!(full, Err(Error::DiskFull)));
+    home.delete_chat("a2").unwrap();
+    desk.copy.delete(&home.gone(0, 9).unwrap()).unwrap();
+    assert_eq!(desk.stored("2"), [] as [Vec<u8>; 0]);
+    assert_eq!(desk.stored("1").len(), 1);
+    let gone = desk.put("a2", 0, b"late", None);
+    assert!(matches!(gone, Err(Error::Gone)));
+
+    // What a power cut left behind goes at the next opening.
+    let left = desk.folder.path().join("copy/2/sessions/77");
+    fs::write(&left, b"left").unwrap();
+    desk.reopen(SMALL);
+    assert!(!left.exists());
+}
+
+#[test]
+fn what_is_missing_of_a_stored_file_is_asked_for_again() {
+    let mut desk = desk();
+    let put_all = |desk: &mut Desk| {
+        desk.put("a", 0, b"first ", None).unwrap();
+        desk.put("a", 6, b"second ", None).unwrap();
+        desk.put("a", 13, b"third", Some(7)).unwrap();
+        desk.put("b", 0, b"whole", Some(1)).unwrap();
+    };
+    put_all(&mut desk);
+    let folder = desk.folder.path().join("copy/1/sessions");
+    let cut_short = |by: u64| {
+        let one = (fs::read_dir(&folder).unwrap().flatten())
+            .find(|file| file.file_name() == "1")
+            .unwrap();
+        let file = fs::File::options().write(true).open(one.path()).unwrap();
+        file.set_len(file.metadata().unwrap().len() - by).unwrap();
+    };
+    // A byte too short: open, it takes nothing after it; opened again, the last piece is missing.
+    cut_short(1);
+    for from in [6, 18] {
+        let put = desk.put("a", from, b"more", None);
+        assert!(matches!(put, Err(Error::Damaged)));
+    }
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.short, 1);
+    let file = &desk.copy.session_files("a").unwrap()[0];
+    assert_eq!((file.size, file.modified), (13, None));
+    assert_eq!(desk.read(), b"first second ");
+    let whole = &desk.copy.session_files("b").unwrap()[0];
+    assert_eq!((whole.size, whole.modified), (5, Some(1)));
+    desk.put("a", 13, b"third", Some(7)).unwrap();
+    assert_eq!(desk.read(), b"first second third");
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.short, 0);
+
+    // One is gone, then the whole folder.
+    fs::remove_file(folder.join("1")).unwrap();
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.session_files("a").unwrap(), []);
+    assert_eq!(desk.copy.session_files("b").unwrap().len(), 1);
+    fs::remove_dir_all(&folder).unwrap();
+    let put = desk.put("b", 5, b"more", None);
+    assert!(matches!(put, Err(Error::Damaged)));
+    desk.reopen(SMALL);
+    assert_eq!(desk.copy.session_files("b").unwrap(), []);
+    let put = desk.put("b", 5, b"more", None);
+    assert!(matches!(put, Err(Error::NotNext)));
+    put_all(&mut desk);
+    assert_eq!(desk.read(), b"first second third");
+}
+
+/// An older packed file under a newer database: its bytes are not what the rows say.
+#[test]
+fn an_older_file_put_back_keeps_only_what_is_still_right() {
+    for (same, left) in [(true, &b"first "[..]), (false, b"")] {
+        let mut desk = desk();
+        let file = desk.folder.path().join("copy/1/sessions/1");
+        let first: &[u8] = if same { b"first " } else { b"FIRST " };
+        desk.put("a", 0, first, None).unwrap();
+        desk.put("a", 6, b"older ", Some(1)).unwrap();
+        let older = fs::read(&file).unwrap();
+        // Written anew since, and longer.
+        let from = if same { 6 } else { 0 };
+        for (start, bytes) in [(0, &b"first "[..]), (6, b"newer "), (12, b"last")] {
+            if start >= from {
+                desk.put("a", start, bytes, None).unwrap();
+            }
+        }
+        fs::write(&file, older).unwrap();
+        desk.reopen(SMALL);
+        assert_eq!(desk.copy.short, 1);
+        let files = desk.copy.session_files("a").unwrap();
+        assert_eq!(files.len(), usize::from(same));
+        if same {
+            assert_eq!(desk.read(), left);
+        }
+        desk.put("a", left.len() as u64, b"again", Some(2)).unwrap();
+        assert_eq!(desk.read(), [left, b"again"].concat());
+    }
+}
+
+#[test]
+fn files_leave_the_last_room_to_the_messages() {
+    let mut desk = desk();
+    let disk = rustix::fs::statvfs(desk.folder.path()).unwrap();
+    let free = disk.f_bavail * disk.f_frsize;
+    desk.reopen(Room {
+        accept: free / 4 * 3,
+        delete: 0,
+    });
+    let put = desk.put("a", 0, b"x", None);
+    assert!(matches!(put, Err(Error::DiskFull)));
+    assert!(!desk.copy.answer().unwrap().full);
+}

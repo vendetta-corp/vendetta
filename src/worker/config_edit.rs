@@ -376,16 +376,11 @@ pub(crate) fn holds_credential(parts: &[String], node: Option<Node>) -> bool {
             .is_some_and(|last| vendetta_base::settings::shared::secret(&[&last.to_lowercase()]))
 }
 
-/// Whether `text` at `parts` is how many tokens a model may use: `max_tokens = 4096`.
-fn counts_tokens(parts: &[String], text: &str) -> bool {
-    let named = parts
+/// Whether `text` at `parts` is how many tokens a model may use.
+fn counted(parts: &[String], text: &str) -> bool {
+    parts
         .last()
-        .is_some_and(|last| last.to_lowercase().ends_with("tokens"));
-    named
-        && !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'_')
+        .is_some_and(|name| vendetta_protocol::shared_keys::counts_tokens(name, text))
 }
 
 /// Whether `value` for the key at `parts` is or holds a credential, not a reference to one.
@@ -410,8 +405,7 @@ pub(crate) fn credential(parts: &[String], node: Option<Node>, value: &toml::Val
         // A token where the table that says where one is belongs.
         _ if source => true,
         value => {
-            holds_credential(parts, node)
-                && !counts_tokens(parts, value.to_string().trim_matches('"'))
+            holds_credential(parts, node) && !counted(parts, value.to_string().trim_matches('"'))
         }
     }
 }
@@ -444,7 +438,7 @@ pub(crate) fn read(parts: &[String], node: Option<Node>, words: &[String]) -> Re
     let value = match words {
         [word]
             if holds_credential(parts, node)
-                && !counts_tokens(parts, word)
+                && !counted(parts, word)
                 && !matches!(word.as_str(), "true" | "false") =>
         {
             word.as_str().into()

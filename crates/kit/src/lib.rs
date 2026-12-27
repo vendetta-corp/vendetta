@@ -39,6 +39,8 @@ pub mod list_state;
 pub mod list_view;
 pub mod live;
 pub mod live_edits;
+pub mod log;
+pub mod log_view;
 pub mod logins;
 pub mod mark_draft;
 pub mod markdown;
@@ -111,6 +113,8 @@ mod ffi_link;
 #[cfg(feature = "ffi")]
 mod ffi_lists;
 #[cfg(feature = "ffi")]
+mod ffi_log;
+#[cfg(feature = "ffi")]
 mod ffi_mark_draft;
 #[cfg(feature = "ffi")]
 mod ffi_media;
@@ -134,6 +138,8 @@ mod wasm_command;
 mod wasm_link;
 #[cfg(feature = "wasm")]
 mod wasm_lists;
+#[cfg(feature = "wasm")]
+mod wasm_log;
 #[cfg(feature = "wasm")]
 mod wasm_mark_draft;
 #[cfg(feature = "wasm")]

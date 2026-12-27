@@ -261,12 +261,6 @@ impl Bounds {
             read_time(method).map_or(self.short, |most| most.min(self.short))
         }
     }
-
-    /// How long the side that asks for a forwarded method waits: past
-    /// [`Self::timeout`], to hear why the other gave up.
-    pub fn wait(&self, method: &str, args: &Value) -> Duration {
-        self.timeout(method, args) + Duration::from_secs(5)
-    }
 }
 
 /// What the coordinator gives a worker for another's call.
@@ -281,10 +275,33 @@ pub const FLEET: Bounds = Bounds {
         "kill_agent",
         "restart_agent",
         "close_idle_agent",
+        "run_schedule",
+        "trigger_schedule",
     ],
     long: Duration::from_secs(180),
     short: Duration::from_secs(60),
 };
+
+/// How long the worker a whole call (`fleet_call`) is for has to run it, its
+/// channel's hello and finding the agent included. What a worker has itself,
+/// as a sandbox's start, is bounded by `VENDETTA_TEST_FLEET_HOST_MS` in a test.
+pub fn run_time(method: &str, args: &Value) -> Duration {
+    use vendetta_protocol::reach::{Reach, reach};
+    match method {
+        // Asked by a router between its chats' messages, as what an agent does now is.
+        "prompts" | "list_history" => Duration::from_secs(10),
+        _ if reach(method) == Some(Reach::At) && read_time(method).is_none() => {
+            vendetta_protocol::deadline("FLEET_HOST", FLEET.long)
+        }
+        _ => FLEET.timeout(method, args),
+    }
+}
+
+/// How long the worker that sends one waits: past [`run_time`], to hear why the
+/// other gave up.
+pub fn wait_time(method: &str, args: &Value) -> Duration {
+    run_time(method, args) + Duration::from_secs(5)
+}
 
 /// The longest a read takes, over every place on its way, where that is less
 /// than any other call. A chat router asks what each agent does on the one
@@ -450,15 +467,20 @@ fn may_have_run(error: &anyhow::Error) -> bool {
 /// Adds `recorded`, conversations a remote still records, to a history
 /// listing's, which has the list only when it holds one.
 pub fn add_recorded(listing: &mut Value, recorded: Value) {
-    let Value::Array(recorded) = recorded else {
+    add_named(listing, "recorded", recorded);
+}
+
+/// [`add_recorded`], of any `field` of a history listing that names conversations.
+pub fn add_named(listing: &mut Value, field: &str, named: Value) {
+    let Value::Array(named) = named else {
         return;
     };
-    if recorded.is_empty() {
+    if named.is_empty() {
         return;
     }
-    match listing["recorded"].as_array_mut() {
-        Some(all) => all.extend(recorded),
-        None => listing["recorded"] = json!(recorded),
+    match listing[field].as_array_mut() {
+        Some(all) => all.extend(named),
+        None => listing[field] = json!(named),
     }
 }
 
@@ -500,6 +522,19 @@ pub fn sort_overview(board: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_whole_call_has_the_time_its_method_takes() {
+        let time = |method| run_time(method, &Value::Null);
+        for page in ["page_state", "read_page", "save_page_state"] {
+            assert_eq!(time(page), PAGE, "{page}");
+        }
+        assert_eq!(time("prompts"), Duration::from_secs(10));
+        for slow in ["sandbox_stop", "run_schedule", "create_agent"] {
+            assert_eq!(time(slow), FLEET.long, "{slow}");
+        }
+        assert!(wait_time("jobs", &Value::Null) > time("jobs"));
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     struct Key(&'static str, bool);

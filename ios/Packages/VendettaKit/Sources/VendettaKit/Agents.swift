@@ -144,10 +144,14 @@ public struct AgentDeletion: Equatable, Sendable, Identifiable {
         DeletedChat(title: title, continues: continues)
     }
 
-    /// The toast once done: those `deleted` of `total`, the first refusal
-    /// when any was refused, and whose work goes on.
-    public static func outcome(deleted: [DeletedChat], of total: Int, error: String?) -> AgentToast {
-        launchDeletionOutcome(deleted: deleted, total: UInt32(total), error: error)
+    /// This one not deleted, and why; `uncertain` when it may have been.
+    public func stayed(_ why: String, uncertain: Bool = false) -> StayedChat {
+        StayedChat(title: title, why: why, uncertain: uncertain)
+    }
+
+    /// The toast once done: how many went, which stayed and why, and whose work goes on.
+    public static func outcome(deleted: [DeletedChat], stayed: [StayedChat] = []) -> AgentToast {
+        launchDeletionOutcome(deleted: deleted, stayed: stayed)
     }
 }
 

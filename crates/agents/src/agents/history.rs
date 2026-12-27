@@ -537,6 +537,22 @@ pub fn deleted_for_good(keys: &[&str]) -> Result<Vec<String>> {
     Ok(deleted.into_keys().map(str::to_owned).collect())
 }
 
+/// Voids the receipts of the conversations that ran again without that being
+/// marked, as before there was a mark: their records say so.
+pub(super) fn void_earlier_receipts() -> Result<()> {
+    let requests = lifecycle::list(&lifecycle::directory())?;
+    let standing = requests.iter().filter(|request| !request.ran_again);
+    let standing: std::collections::HashSet<_> = standing
+        .map(|request| request.conversation_key.as_str())
+        .collect();
+    let (dir, now) = (directory(), chrono::Utc::now().timestamp_millis());
+    let ran = load_newest_where(&dir, now, usize::MAX, Window::Any, |entry| {
+        standing.contains(entry.conversation().as_str())
+    });
+    ran.iter().for_each(|entry| void_receipts(&dir, entry));
+    Ok(())
+}
+
 /// Voids the receipts of a deletion of the conversation `entry` that another
 /// process ran again since ([`lifecycle::ran_again`]).
 fn void_receipts(dir: &Path, entry: &Entry) {
@@ -546,12 +562,6 @@ fn void_receipts(dir: &Path, entry: &Entry) {
     if let Err(error) = lifecycle::ran_again(&state.join("notifications"), entry) {
         eprintln!("A deleted conversation runs again, and its receipt can't say so: {error:#}");
     }
-}
-
-/// Whether the conversation this exact process ran was deleted in the last week.
-pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Result<bool> {
-    let agent = (boot.to_owned(), provider.to_owned(), pid, start.to_owned());
-    process_deleted_in(&directory(), &agent)
 }
 
 /// The transcript the history last recorded for this conversation, if any.
@@ -655,19 +665,6 @@ fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Resu
     Ok(later.is_empty())
 }
 
-fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
-    deleted_lately(dir, |removed| removed.agent == *agent)
-}
-
-/// Whether a deletion of the last week matches; older ones may still be on disk.
-fn deleted_lately(dir: &Path, matches: impl Fn(&Deleted) -> bool) -> Result<bool> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
-    let deleted = deleted(dir)?;
-    Ok(deleted
-        .iter()
-        .any(|removed| removed.deleted_ms >= cutoff && matches(removed)))
-}
-
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
     let raw = match fs::read(dir.join("deleted.json")) {
         Ok(raw) => raw,
@@ -706,52 +703,13 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-/// What names a conversation its process left behind by `/clear` or `/resume`, so that it stays when
-/// the one after it is deleted.
-#[derive(Default)]
-pub(crate) struct Spared {
-    kept: std::sync::Arc<crate::agents::kept::Kept>,
-    /// The provider and session each schedule reuses or targets.
-    scheduled: Vec<(String, String)>,
-}
-
-impl Spared {
-    /// None when any of it cannot be read: every one left behind stays then.
-    pub(crate) fn now() -> Option<Self> {
-        let kept = crate::agents::kept::checked().ok()?;
-        let schedules = crate::agents::auto_delete::schedules().ok()?.into_iter();
-        Some(Self {
-            kept,
-            scheduled: schedules
-                .map(|(_, provider, session)| (provider, session))
-                .collect(),
-        })
-    }
-
-    fn names(&self, agent: &(String, String, u32, String), session: &str) -> bool {
-        let (boot, provider, pid, start) = agent;
-        let key = vendetta_protocol::conversation_key(boot, provider, *pid, start, session);
-        let process = vendetta_protocol::process_key(boot, provider, *pid, start);
-        crate::agents::kept::is_kept(&self.kept, &key, &process)
-            || (self.scheduled.iter()).any(|(of, target)| of == provider && target == session)
-    }
-}
-
-/// Deletes `entry`'s conversation from the history, and with it those its process ran before, which
-/// `/clear` or `/resume` left behind: nothing names them any more, so their rows in the message log
-/// go now. One that something does name ([`Spared`]) keeps its rows.
 pub fn delete(entry: &Entry) -> Result<()> {
-    let gone = delete_from(&directory(), entry, Spared::now().as_ref())?;
-    let _ = crate::agents::message_log::forget(&gone);
-    Ok(())
+    delete_from(&directory(), entry)
 }
 
-/// The conversations no entry is left of, but for those `spared` names, or all left behind without it.
-pub(crate) fn delete_from(
-    dir: &Path,
-    entry: &Entry,
-    spared: Option<&Spared>,
-) -> Result<Vec<String>> {
+/// Its process goes from the history whole. One that `/clear` or `/resume` left there before is not
+/// deleted by that: it stays in the message log, a chat of its own.
+pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
@@ -777,9 +735,6 @@ pub(crate) fn delete_from(
     }
     let mut journals = Vec::new();
     let mut left_by = Vec::new();
-    let mut ran = vec![(entry.agent_key(), entry.session_id.clone())];
-    let mut listed = std::collections::HashSet::new();
-    let mut unread = false;
     for file in fs::read_dir(dir)?.flatten() {
         let path = file.path();
         if path.extension().is_none_or(|extension| extension != "json")
@@ -788,7 +743,6 @@ pub(crate) fn delete_from(
             continue;
         }
         let Some(mut entries) = read_journal(&path) else {
-            unread = true;
             continue;
         };
         let before = entries.len();
@@ -813,38 +767,13 @@ pub(crate) fn delete_from(
                         deleted_ms: now,
                     });
                 }
-                ran.push((saved.agent_key(), saved.session_id.clone()));
                 false
             } else {
-                listed.insert((saved.provider.clone(), saved.session_id.clone()));
                 true
             }
         });
         if entries.len() != before {
             journals.push((path, entries));
-        }
-    }
-    // One of another process stays, as may one of a journal not read.
-    ran.retain(|(agent, session)| {
-        !session.is_empty()
-            && (*session == entry.session_id
-                || !unread
-                    && !listed.contains(&(agent.1.clone(), session.clone()))
-                    && spared.is_some_and(|spared| !spared.names(agent, session)))
-    });
-    let mut gone = Vec::new();
-    for (agent, session) in ran {
-        let known = |item: &Deleted| item.agent.1 == agent.1 && item.session_id == session;
-        if !removed.iter().any(known) {
-            removed.push(Deleted {
-                agent: agent.clone(),
-                session_id: session.clone(),
-                deleted_ms: now,
-            });
-        }
-        let key = vendetta_protocol::conversation_key("", &agent.1, agent.2, &agent.3, &session);
-        if !gone.contains(&key) {
-            gone.push(key);
         }
     }
     save(dir, "deleted", &removed)?;
@@ -863,7 +792,7 @@ pub(crate) fn delete_from(
         }
     }
     lock.0.sync_all()?;
-    Ok(gone)
+    Ok(())
 }
 
 // Each writer has a bounded journal. Atomic replacement keeps readers away from

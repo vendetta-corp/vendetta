@@ -416,8 +416,9 @@ pub struct Incoming {
     pub expected_agent: Option<(String, String, String)>,
     #[cfg(not(feature = "testing"))]
     pub expected_agent: Option<(String, String, String)>,
-    /// What the owner typed for a secret ask, with its choice's press: goes
-    /// to `secret_decide` alone. Set by the app only.
+    /// What the owner typed for a secret ask, with its choice's press, which
+    /// goes to `secret_decide` alone, or for a plan they reject, which its
+    /// agent reads. Set by the app only.
     pub secret_value: Option<vendetta_protocol::secrets::SecretValue>,
 }
 
@@ -1461,6 +1462,11 @@ pub trait Transport: Send {
     /// The chats still without their history that an app opened, the latest first.
     fn opened_histories(&mut self) -> Vec<Destination> {
         Vec::new()
+    }
+    /// Whether the chat has a reply the owner has not read, or a message of
+    /// theirs that waits to be sent, where that is known.
+    fn owner_not_done(&self, _destination: &Destination) -> bool {
+        false
     }
     /// The chats without their history, the last active first, and how many of them are to be
     /// read soon: those with something the owner may have missed.

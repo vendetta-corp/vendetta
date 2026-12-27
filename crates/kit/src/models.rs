@@ -1025,12 +1025,17 @@ impl Message {
     /// worker serving directly now, none for the paired one) has it and never
     /// confirmed it. Only a server it went to runs its ID once.
     pub fn may_run_twice(&self, server: Option<&str>) -> bool {
-        let server = server.unwrap_or(PAIRED);
         let elsewhere = match self.went_to.as_slice() {
-            [] => self.error.as_deref() == Some(UNCONFIRMED) && server != PAIRED,
-            went => went.iter().any(|to| to != server),
+            [] => self.error.as_deref() == Some(UNCONFIRMED) && server.is_some(),
+            _ => self.went_elsewhere(server),
         };
         self.delivery == Some(Delivery::Failed) && elsewhere
+    }
+
+    /// Whether another server than `server` was sent it, and may have it.
+    pub fn went_elsewhere(&self, server: Option<&str>) -> bool {
+        let server = server.unwrap_or(PAIRED);
+        self.went_to.iter().any(|to| to != server)
     }
 
     /// What sending a dropped prompt again sends: its text, or a voice note's

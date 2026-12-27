@@ -245,7 +245,11 @@ pub(super) fn handle_press(
     Ok(None)
 }
 
-pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value>> {
+pub(super) fn handle_read(
+    shared: &Arc<Shared>,
+    connection: u64,
+    value: &Value,
+) -> Result<Option<Value>> {
     let read: wire::ReadRequest = read_frame(value, "Invalid read marker")?;
     let marker = |topic: &Option<String>, upto: &Option<String>| {
         let upto = upto
@@ -269,6 +273,11 @@ pub(super) fn handle_read(shared: &Shared, value: &Value) -> Result<Option<Value
     };
     shared.hub.lock().mark_reads(&reads)?;
     shared.hub.changed.notify_all();
+    log::compare(
+        shared,
+        connection,
+        reads.into_iter().filter_map(|(topic, _)| topic),
+    );
     Ok(None)
 }
 

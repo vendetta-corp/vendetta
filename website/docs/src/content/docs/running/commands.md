@@ -889,7 +889,7 @@ vendetta owner [OPTIONS] <COMMAND>
 
 ### `vendetta owner status`
 
-[owner] agents\_may: what each name lets agents do, what is in force, and what waits for you
+[owner] agents\_may: what each name lets agents do, what is in force, and what waits for you, changed shared launch settings included
 
 ```text
 vendetta owner status [OPTIONS]
@@ -902,7 +902,7 @@ Options:
 
 ### `vendetta owner confirm`
 
-Review and confirm [owner] agents\_may as it stands. From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
+Review and confirm [owner] agents\_may as it stands, and changed launch settings the coordinator shares (a harness's args and env). From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]
@@ -1137,7 +1137,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
+{deleted: [{conversation_key}], entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, created_ms, cwd, declared: {failed, folder, id, idle_stopped, paused, worker}, deletes_ms, detail, early_keys, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_key_spent, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_updates, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}], incomplete, recorded: [{conversation_key}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 

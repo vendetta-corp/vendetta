@@ -165,8 +165,8 @@ other the Linux one.
 ## See and remove workers
 
 ```sh
-vendetta coordinator workers           # name, id, linked or unreachable, version, build
-vendetta coordinator remove desk       # on the coordinator: its token is refused from now on
+vendetta coordinator workers           # name, id, linked, needs update or unreachable, version, build
+vendetta coordinator remove desk       # on the coordinator: refuse its token and drop its chats
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 
@@ -175,11 +175,15 @@ changes has no commit, so its build is compared instead, and that differs on eve
 
 `leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
-tells you to run `remove` on the coordinator.
+tells you to run `remove` on the coordinator, unless the worker joins again.
+
+`remove` is for a computer you no longer use here: its chats go from every other app, a chat with
+an unread reply once you read it, one with messages in its queue once you remove them. Its agents and conversations stay on it. A worker that left keeps
+its chats in the apps.
 
 A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
-agents are its own again, never doubled. While it is gone, its chats are not listed.
+agents are its own again, never doubled. While it is gone, its agents are not listed.
 
 A worker a [host](hosts.md) runs is marked as made by its parent worker: that worker
 alone can invite it and remove it, and `vendetta host destroy` does both.
@@ -498,6 +502,10 @@ settings.harnesses.claude.models = ["opus", "sonnet"]
 [[shared]]
 on = { os = "macos" }                         # worker, os, or tag, as placement's
 settings.launch.terminal = "kitty"
+
+[[shared]]
+settings.harnesses.claude.args = ["--dangerously-skip-permissions"]
+settings.harnesses.claude.env.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"
 ```
 
 Entries apply in order; a later matching entry wins per key. Each worker gets them when it
@@ -530,6 +538,30 @@ its own ([Write a plugin](plugin-authoring.md)).
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
+
+### Shared launch arguments
+
+A harness's shared `args` and `env` are what your agents of it launch with on each selected
+worker ([Launch arguments](agents.md#launch-arguments)); its `command` stays each worker's own. A
+worker's own `args` replace the shared list whole, so `args = []` there drops it; `env` merges
+by variable: a worker can give a shared variable another value, but not remove it. An agent
+already running takes a change at its next restart.
+
+Changed `args` and `env` wait for you on each worker, a removal too; until then it goes on with
+the last ones you confirmed there. Have an agent on that worker run `vendetta owner confirm`: a
+card in its chat, in the Vendetta app on any device or the chooser on any of your workers, shows
+every argument and variable that changes, values included, and takes your confirm for that
+worker. In a terminal there, the same command asks you directly.
+
+Both are passed as written, so one named as a credential, such as `ANTHROPIC_API_KEY` or
+`--api-key`, is refused, a `pass://` reference too: set it in that worker's own `config.toml`.
+
+| Whose agents | Take them |
+|---|---|
+| Your joined workers', the Master included | once you confirm them there |
+| A [host a worker made](hosts.md)'s, a VM or a run | once you confirm them there: they are your agents. A later entry whose `on` names the host or its tag, with `args = []`, keeps them asking |
+| Your sandboxes' | no: they [run without asking](sandboxes.md) as it is |
+| [People](people.md)'s on your computer | no: their workers and sandboxes take no shared settings |
 
 ## Installing plugins on every worker
 
@@ -616,8 +648,9 @@ A rollout needs every worker of yours linked. The [hosts](hosts.md) workers made
 part in it, linked or not, and never hold it up: `vendetta coordinator rollout` lists them
 under `Left out`, and once it is done, the `vendetta host update` for each. A run is not
 updated: it ends with its agents. If the release changes the link protocol, the list says
-which of them stop linking until updated; this shows once the coordinator runs the
-release. The coordinator installs the release on itself
+which of them cannot be reached until updated; this shows once the coordinator runs the
+release. `vendetta coordinator workers` lists a computer that missed an update as
+`needs update`: its agents are reached again once it is updated. The coordinator installs the release on itself
 first and restarts on it. Then every worker of yours fetches it, installs it, and restarts its
 scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
@@ -686,12 +719,16 @@ coordinator's `local://`.
 <!-- /generated -->
 
 Each of your computers copies its message log here, so your chats outlive it: conversations
-with Claude, with their pictures, readable by the coordinator's user alone. A copy stays until you
+with Claude, with their pictures, readable by the coordinator's user alone. Claude's session files are
+copied too, whole: the transcript, its subagents, large tool outputs, the task list, uploaded files, and the
+versions `/rewind` goes back to. They hold everything tools gave back. They stay when Claude has cleaned up
+its own. What hooks saved of the environment, plans, and a project's memory are not copied. A copy stays until you
 delete the chat. While its computer is off a chat can't be deleted: delete it once the computer is
 back. Claude's own files are never touched. You are alerted once when a
-computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 2 GB the
-coordinator copies no more until there is room; the computers keep everything and catch up then.
-Other people's chats and those of hosts your workers made are not copied.
+computer or the coordinator has less than 20 GB of disk left, or a tenth of a smaller disk. Below 4 GB the
+coordinator takes no more session files, and below 2 GB no messages either, until there is room; the
+computers keep everything and catch up then.
+Only your own app reads the messages, and nothing reads the session files yet. Other people's chats and those of hosts your workers made are not copied.
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

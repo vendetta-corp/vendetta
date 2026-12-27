@@ -456,6 +456,54 @@ fn a_library_change_is_the_owners_decision() {
     }
 }
 
+/// A permission dialog, a plan among them, is the owner's to answer: no agent's
+/// (a manager is one), no schedule's, and no ask of theirs puts it on a card.
+#[test]
+fn nobody_but_the_owner_answers_an_approval() {
+    use vendetta_agents::agents::owner::{Gate, Owner};
+    vendetta_layers_testing::serve();
+    let approve = json!({"id": "none", "approval_id": "a".repeat(32), "allow": true});
+    let reject =
+        json!({"id": "none", "approval_id": "a".repeat(32), "allow": false, "words": "No"});
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let control = || plugin_control(false).1;
+    let gate = |gate: Gate| control().peer(pid).owner(Owner::Gate(gate.into()));
+    let mut manager = gate(Gate::new(pid));
+    manager.speak_for(Some(vendetta_agents::agents::prompts::Origin::of(
+        vendetta_agents::agents::prompts::OriginKind::Agent,
+        Some("Lead".into()),
+    )));
+    for (who, mut caller) in [
+        ("an agent", control().peer(pid)),
+        ("a process of an agent's", gate(Gate::new(pid))),
+        ("a manager", manager),
+        ("a schedule's turn", control()),
+    ] {
+        for answer in [&approve, &reject] {
+            let refused = caller.call("answer_agent_approval", answer.clone());
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.starts_with("owner_only:"), "{who}: {refused}");
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(crate::control::delegated::never_asked(
+        "answer_agent_approval"
+    ));
+    // The owner gets past the check; words go only with a plan's rejection.
+    let mut owner = control().owner(Owner::Always);
+    let gone = owner.call("answer_agent_approval", reject).unwrap();
+    assert_eq!(gone["rejected"], true, "{gone}");
+    let mut both = approve;
+    both["words"] = json!("Yes, but");
+    assert!(owner.call("answer_agent_approval", both).is_err());
+}
+
 /// A harness whose plugin is not installed waits for an install, not a declaration.
 #[test]
 fn an_undeclared_harness_is_one_whose_plugin_is_installed() {
@@ -1334,7 +1382,7 @@ fn each_method_has_one_handler() {
     for (name, _) in METHODS.iter().flat_map(|methods| methods.iter()) {
         assert!(seen.insert(*name), "{name} is served twice");
     }
-    assert_eq!(seen.len(), 174);
+    assert_eq!(seen.len(), 179);
 }
 
 #[test]

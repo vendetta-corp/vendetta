@@ -57,7 +57,7 @@ pub(in crate::control::methods) use scan::{
 };
 #[cfg(test)]
 pub(in crate::control::methods) use scan::{RELAYED_READ, Scans, launch_generation};
-pub(crate) use scan::{agents_launched, invalidate_scans, reads_recent_scan};
+pub(crate) use scan::{agents_launched, changes_nothing, invalidate_scans, reads_recent_scan};
 pub(in crate::control::methods) use team_ops::{MAX_TEAM_CALL, conversation_of, pins_view, place};
 #[cfg(test)]
 pub(in crate::control::methods) use team_ops::{known, pinned_conversation, unlisted};
@@ -460,6 +460,7 @@ pub(super) fn empty(value: &Value) -> Result<()> {
 }
 
 pub(crate) mod agents;
+mod chat_log;
 mod conversation;
 mod coordinator;
 mod credentials;
@@ -498,6 +499,7 @@ pub(crate) fn dispatches(name: &str) -> bool {
 
 const METHODS: &[&[Method]] = &[
     agents::METHODS,
+    chat_log::METHODS,
     conversation::METHODS,
     coordinator::METHODS,
     credentials::METHODS,

@@ -1,6 +1,6 @@
 //! Keeps the message log (`vendetta-message-log`) of this computer's conversations: reads each
 //! transcript on from where it got to, through its harness, and deletes a conversation's rows when
-//! it is deleted. Nothing shows the log yet; [`check`] compares it with what the apps get, and
+//! it is deleted. The app reads it ([`reading`]), beside the current way; [`check`] compares it with what the apps get, and
 //! [`copier`] copies it to the coordinator.
 //!
 //! One thread does all of it, a part of one transcript at a time, resting nine times as long as it
@@ -9,8 +9,10 @@
 
 mod check;
 mod copier;
+mod files;
 mod given;
 mod part;
+pub mod reading;
 #[cfg(test)]
 mod tests;
 mod used;
@@ -101,6 +103,17 @@ fn wake() {
     NOTED.1.notify_all();
 }
 
+type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+}
+
+/// Tells the worker's clients through its events when the log has something new.
+pub fn publish_with(publisher: Publisher) {
+    let _ = PUBLISH.set(publisher);
+}
+
 /// Whether the log has a chat of `conversation`.
 pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     let Some((harness, session)) = conversation_identity(conversation) else {
@@ -109,10 +122,8 @@ pub fn keeps(conversation: &str) -> anyhow::Result<bool> {
     let Some(log) = copier::await_log()? else {
         return Ok(false);
     };
-    let chats = copier::lock(&log).chats()?;
-    Ok(chats
-        .iter()
-        .any(|chat| chat.harness == harness && chat.conversation.as_deref() == Some(session)))
+    let kept = copier::lock(&log).has_conversation(harness, session)?;
+    Ok(kept)
 }
 
 /// Rests, or until a deletion is noted or a message given.
@@ -137,6 +148,9 @@ pub fn start() -> std::io::Result<()> {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
             std::thread::sleep(vendetta_protocol::timer("MESSAGE_LOG_FIRST", FIRST));
+            if let Err(error) = history::void_earlier_receipts() {
+                eprintln!("Which deleted conversations ran again can't be told: {error:#}");
+            }
             let mut told = String::new();
             while !vendetta_instance::ended() {
                 let keeper = Log::open(&directory(), room()).and_then(Keeper::new);
@@ -337,6 +351,11 @@ impl Keeper {
         let newest = self.log().position()?.rev;
         if newest != std::mem::replace(&mut self.told, newest) {
             copier::changed();
+            if let Some(publish) = PUBLISH.get() {
+                publish(&vendetta_protocol::Event::ChatLog {
+                    worker: vendetta_base::enrollment::worker_id().unwrap_or_default(),
+                });
+            }
         }
         Ok(rest)
     }
@@ -423,6 +442,7 @@ impl Keeper {
         }
         // Newest first: one its process left by `/clear` or `/resume` comes after what it runs.
         let mut run = HashSet::new();
+        let mut ended = HashSet::new();
         for entry in entries {
             let runs = run.insert(entry.agent_key());
             if entry.elsewhere() || self.without.contains(&entry.provider) {
@@ -430,6 +450,10 @@ impl Keeper {
             }
             let key = (entry.provider.clone(), entry.session_id.clone());
             let known = before.get(&key).or_else(|| self.targets.get(&key));
+            let live = runs && !entry.process_exited();
+            if !live && known.is_some_and(|known| known.live) {
+                ended.insert(key.clone());
+            }
             let known = known.and_then(|target: &Target| target.path.clone());
             // Where it was found, once the one named is gone.
             let named = Some(PathBuf::from(&entry.session_file))
@@ -438,7 +462,7 @@ impl Keeper {
             let path = named.or(known);
             let target = Target {
                 path,
-                live: runs && !entry.process_exited(),
+                live,
                 process: Some((entry.pid, entry.process_start)),
                 updated_ms: entry.updated_ms,
                 project: entry.project,
@@ -451,7 +475,22 @@ impl Keeper {
             self.delete_missed()?;
         }
         self.look(|_| true);
+        // Beside a transcript other files grow, as its subagents' do; and what one wrote last
+        // before it ended waited for this listing.
+        let changed = (self.targets.iter())
+            .filter(|(key, target)| whole || target.live || ended.contains(*key));
+        files::look(changed.filter_map(|(key, target)| self.files_of(key, target)));
         Ok(())
+    }
+
+    fn files_of(&self, key: &Key, target: &Target) -> Option<(Key, files::Look)> {
+        let look = files::Look {
+            chat: self.chats.get(key)?.id.clone(),
+            transcript: target.path.clone(),
+            live: target.live,
+            updated_ms: target.updated_ms,
+        };
+        Some((key.clone(), look))
     }
 
     /// Queues those of the conversations `which` takes whose transcript changed, running ones
@@ -611,6 +650,13 @@ impl Keeper {
             let due = last.map_or_else(Instant::now, |last| *last + CHECK);
             self.checks.entry(key.clone()).or_insert(due);
         }
+        // A running one's go with the next listing, so that they are not sent line by line.
+        if !more
+            && let Some(target) = self.targets.get(key)
+            && !target.live
+        {
+            files::look(self.files_of(key, target));
+        }
         Ok(more)
     }
 
@@ -731,6 +777,7 @@ impl Keeper {
         self.checked.remove(key);
         self.read.remove(key);
         self.differing.remove(key);
+        files::forget(key);
         self.wordless.remove(key);
         self.again.remove(key);
         self.given.remove(key);

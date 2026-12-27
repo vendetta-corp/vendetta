@@ -79,7 +79,7 @@ check has command secret-deny
 check not says command "Config"
 check says commandallowed "Allowed"
 check not says commandallowed "Confirmed"
-check says owner "what agents may do in your place"
+check says owner "what agents may do"
 check says owner "trust_project (new)"
 check says owner "lets it start agents and schedules"
 check says owner "agents never approve"

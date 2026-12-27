@@ -78,7 +78,7 @@ extension MockSocket {
         ]),
         MockSecretRequest(id: "r-owner", number: 99, minutes: 9, card: [
             "access": "confirm",
-            "confirm": ["title": "what agents may do in your place", "changes": [
+            "confirm": ["title": "what agents may do", "changes": [
                 ["title": "workflow_install", "detail": "agents can install a workflow, whose instructions then reach your agents and teams"],
                 ["title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml, which lets it start agents and schedules"],
                 ["title": "Never", "detail": "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list"],
