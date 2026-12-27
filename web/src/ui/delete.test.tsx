@@ -26,7 +26,7 @@ for (const size of [
     await waitFor(rowGone("Checkout copy"));
     await waitFor(() => expect(toast()).toHaveTextContent(/^Deleted Checkout copy$/));
     expect(location.hash).toMatch(/^(#\/)?$/);
-    expect(await deletes()).toEqual([{ topic: "t4" }]);
+    expect(await deletes()).toEqual([{ topic: "t4", waits: true }]);
     expect(texts()).not.toContain("/delete");
   });
 
@@ -41,7 +41,7 @@ for (const size of [
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(toast()).toHaveTextContent(/^Deleted Product photos$/));
     expect(screen.queryByRole("main", { name: "Product photos" })).toBeNull();
-    expect(await deletes()).toEqual([{ topic: "t5" }]);
+    expect(await deletes()).toEqual([{ topic: "t5", waits: true }]);
     expect(texts()).not.toContain("/delete");
   });
 }

@@ -402,21 +402,6 @@ test("a deleted chat takes its failed messages' records with it, deleted while t
   await waitFor(async () => expect(await texts()).toEqual([]));
 }, 60_000);
 
-test("a worker that stands in and lacks the chat takes no failed message's record", async () => {
-  const { user, store } = await open();
-  await go("t5");
-  await mock("/fail?request=send&message=No%20such%20agent");
-  await user.type(screen.getByRole("textbox", { name: "Message" }), "Not lost{Enter}");
-  await waitFor(() => expect(mine("Not lost")[0]?.querySelector(".failed-mark")).toBeTruthy());
-  await waitFor(async () => expect(Object.keys(await kept())).toHaveLength(1));
-  const snapshot = { type: "snapshot", epoch: store.state.epoch, seq: store.state.seq, topics: [], messages: {} };
-  store.direct = { id: "w1", name: "desk", url: "ws://desk", state: "linked" };
-  store.handle(snapshot);
-  expect(store.state.topics.t5).toBeUndefined();
-  expect(store.firstSent.size).toBe(1);
-  expect(Object.values(await kept()).map((held) => held.message?.text)).toEqual(["Not lost"]);
-}, 60_000);
-
 test("a message discarded in one tab goes from another that still shows it", async () => {
   const { user, store } = await open();
   await mock("/fail?request=send&message=No%20such%20agent");

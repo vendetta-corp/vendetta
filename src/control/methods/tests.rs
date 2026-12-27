@@ -907,6 +907,29 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
     );
 }
 
+/// An agent missing from its list would pass for an ended one.
+#[test]
+fn a_worker_that_does_not_know_all_its_agents_decides_no_deletion() {
+    vendetta_layers_testing::serve();
+    let (_dir, control) = plugin_control(true);
+    let mut control = control.relays_owner(|| true);
+    let agent = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let plan = json!({"targets": [], "panes": [], "entries": [], "server": ""});
+    let asks = [
+        ("delete_agent", json!({"agent": agent})),
+        ("delete_agent", json!({"agent": agent, "exited": true})),
+        ("delete_selection", json!({"plan": plan})),
+        ("auto_delete_plan", json!({})),
+    ];
+    crate::control::server::begin_listing();
+    for (name, arguments) in &asks {
+        let error = control.call(name, arguments.clone()).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.starts_with("worker_starting: "), "{name}: {error}");
+    }
+    assert!(control.auto_delete_view().is_err());
+}
+
 #[test]
 fn deletion_transitions_validate_before_touching_the_journal() {
     vendetta_layers_testing::serve();

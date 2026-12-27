@@ -1,6 +1,6 @@
 //! Unit tests for the project-file reconciler.
 
-use super::agents::listed;
+use super::agents::{listed, listed_run};
 use super::files::fetch_change;
 use super::fleet::{shared_binding, taken_binding};
 use super::launch::{Failed, await_listed, brief_note, closed_since, never_showed};
@@ -253,6 +253,25 @@ fn a_closed_run_counts_unless_a_later_one_of_the_same_boot_was_seen() {
     assert!(!closed(Some(run("second", 9)), &last));
     // The owner started it since.
     assert!(!closed(None, &last));
+}
+
+#[test]
+fn a_listing_from_before_a_start_does_not_show_the_closed_run_as_the_started_one() {
+    let mut declared = bound("/a/shop", Some("s"));
+    declared.conversation_key = Some("talk".into());
+    let run = |process: &str| json!({"conversation_key": "talk", "process_key": process});
+    let shown = |over: Option<&str>, live: &[Value]| {
+        let (found, ending) = listed_run(&declared, over, live);
+        let found = found.map(|agent| agent["process_key"].as_str().unwrap().to_owned());
+        (found, ending)
+    };
+    let (first, second) = (Some("first".to_owned()), Some("second".to_owned()));
+    assert_eq!(shown(None, &[run("first")]), (first, false));
+    // Closed, then started: still listed, it is waited for.
+    assert_eq!(shown(Some("first"), &[run("first")]), (None, true));
+    assert_eq!(shown(Some("first"), &[]), (None, false));
+    let both = [run("first"), run("second")];
+    assert_eq!(shown(Some("first"), &both), (second, false));
 }
 
 #[test]

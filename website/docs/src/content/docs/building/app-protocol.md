@@ -623,8 +623,9 @@ drops off or its icon changes.
 Clients name each chat's worker in words, first in the line that says where it runs, wherever the chat
 is listed and in its header; its icon goes with the name where a worker is picked.
 
-A device paired with the coordinator is paired with each worker too: while the coordinator
-does not answer, a client connects to a worker's `url` (never to one without) with the same
+A device paired with the coordinator is paired with each worker too. The web app stays on the
+server the owner chose; in the iPhone app, while the coordinator
+does not answer, the client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
 the client spent suspended, hidden, or without a network is no silence: back, it tries the
 coordinator first, or, while a worker serves it, at once beside that worker. Workers last heard

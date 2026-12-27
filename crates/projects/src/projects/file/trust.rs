@@ -18,7 +18,7 @@ use std::{
     sync::Mutex,
 };
 use vendetta_agents::agents::bindings::{
-    Declared, MAX_DECLARED, RESTARTS, bump, directory, load, update, update_in,
+    Declared, MAX_DECLARED, RESTARTS, bump, directory, load, set_over, update, update_in,
 };
 use vendetta_protocol::rpc::agents::{Approved, DeclaredStarted, Trust as TrustAnswer};
 use vendetta_protocol::rpc::control::Adopted;
@@ -485,16 +485,17 @@ pub fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
             .with_context(|| format!("{folder} declares no agent {id} Vendetta has seen"))?;
         // Clearing a start in flight would lose the agent it starts.
         ensure!(agent.starting.is_none(), "{id} is starting already");
+        // Closed where it runs, away from here: this start is later than that.
+        if let Some(process) = agent.process_key.take_if(|key| {
+            vendetta_protocol::worker_identity(key).is_some()
+                || vendetta_protocol::sandbox_identity(key).is_some()
+        }) && agent.paused
+        {
+            set_over(agent, &process);
+        }
         agent.paused = false;
         agent.idle_stopped = false;
         agent.failed = None;
-        // Closed where it runs, away from here: this start is later than that.
-        if agent.process_key.as_deref().is_some_and(|key| {
-            vendetta_protocol::worker_identity(key).is_some()
-                || vendetta_protocol::sandbox_identity(key).is_some()
-        }) {
-            agent.process_key = None;
-        }
         // One that never named its conversation starts a fresh one.
         if agent.session_id.is_none() {
             agent.process_key = None;

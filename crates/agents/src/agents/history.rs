@@ -1149,6 +1149,19 @@ pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
+/// The processes that run and were last recorded with `conversation`, each by a record of it,
+/// whether a listing has them or not. One that left it by `/clear` or `/resume` runs another.
+pub fn running(conversation: &str) -> Vec<Entry> {
+    let mut seen = std::collections::HashSet::new();
+    let mut runs = recorded(conversation);
+    runs.retain(|entry| {
+        seen.insert(entry.agent_key())
+            && !entry.process_exited()
+            && last_conversation(&entry.process()).is_none_or(|last| last == conversation)
+    });
+    runs
+}
+
 /// The newest record of each conversation a journal holds: those the history
 /// lists, or with `all` those of any age. A deleted one has none.
 pub fn conversations(all: bool) -> Vec<Entry> {

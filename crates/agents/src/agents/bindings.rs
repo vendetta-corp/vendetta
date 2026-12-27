@@ -567,7 +567,8 @@ pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
 }
 
 /// Takes back `pause`'s pause of those bindings among `paused` that `keys`
-/// name: their stop failed, and they still run.
+/// name: their stop failed, and they still run. A start since the pause came
+/// after no closed run then.
 pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
     if paused.is_empty() {
         return Ok(());
@@ -580,6 +581,8 @@ pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
                 && keys.iter().any(|key| !key.is_empty() && agent.names(key))
             {
                 agent.paused = false;
+                let key = (agent.folder.clone(), agent.id.clone());
+                OVER.lock().unwrap().remove(&key);
             }
         }
         Ok(())
@@ -682,6 +685,26 @@ vendetta_instance::instance_local! {
     /// Starts the owner asked for since the reconciler last looked: they reset
     /// an agent's backoff.
     pub static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+}
+
+vendetta_instance::instance_local! {
+    /// The closed run each agent's last start came after, by folder and id. In
+    /// memory: a worker that starts anew has no listing from before it.
+    static OVER: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+}
+
+/// Someone starts `agent`, whose last run was closed: a listing that still
+/// shows that run is not this start's. Noted before the start is saved, so
+/// whoever reads the start knows it.
+pub fn set_over(agent: &Declared, process: &str) {
+    let key = (agent.folder.clone(), agent.id.clone());
+    OVER.lock().unwrap().insert(key, process.to_owned());
+}
+
+/// The closed run `agent`'s last start came after.
+pub fn over(agent: &Declared) -> Option<String> {
+    let key = (agent.folder.clone(), agent.id.clone());
+    OVER.lock().unwrap().get(&key).cloned()
 }
 
 vendetta_instance::instance_local! {
@@ -806,6 +829,47 @@ mod tests {
         store.agents[1].idle_stopped = true;
         store.agents[1].paused = true;
         assert!(wake_in(&mut store, &["conversation-idle"], 9).is_none());
+    }
+
+    #[test]
+    fn a_stop_that_failed_leaves_no_run_over_though_it_was_started_meanwhile() {
+        vendetta_layers_testing::serve();
+        let agent = Declared {
+            folder: "/p".into(),
+            id: "helper".into(),
+            provider: "claude".into(),
+            cwd: "/p".into(),
+            process_key: Some("run".into()),
+            conversation_key: Some("talk".into()),
+            session_id: Some("s".into()),
+            paused: false,
+            idle_stopped: false,
+            failed: None,
+            superseded: false,
+            untrusted: false,
+            starting: None,
+            place: None,
+            spec: Spec::default(),
+        };
+        update(|store| {
+            store.agents.push(agent.clone());
+            Ok(())
+        })
+        .unwrap();
+        let paused = pause(&["talk", "run"]).unwrap();
+        assert_eq!(paused.len(), 1);
+        // The owner's Start, as `file::start` makes it.
+        update(|store| {
+            let agent = &mut store.agents[0];
+            let run = agent.process_key.take().unwrap();
+            set_over(agent, &run);
+            agent.paused = false;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(over(&agent).as_deref(), Some("run"));
+        unpause(&paused, &["talk".into(), "run".into()]).unwrap();
+        assert_eq!(over(&agent), None);
     }
 
     #[test]

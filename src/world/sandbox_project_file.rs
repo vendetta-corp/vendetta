@@ -378,6 +378,21 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
         shop.state("helper") == "running" && shop.declared("helper").is_some()
     });
 
+    // Stopped and started at once, while listings still show the stopped run.
+    let before = shop.declared("helper").unwrap();
+    let closed = shop.owner("close_agent", json!({"id": before["conversation_key"]}));
+    assert_eq!(closed["terminated"], true, "{closed}");
+    shop.owner(
+        "start_declared",
+        json!({"folder": shop.folder, "id": "helper"}),
+    );
+    wait("the helper stopped and started at once runs again", || {
+        shop.state("helper") == "running"
+            && shop
+                .declared("helper")
+                .is_some_and(|now| now["process_key"] != before["process_key"])
+    });
+
     // A reusing schedule prompts the conversation its first run started.
     let reused = || -> Vec<Value> {
         shop.agents()
