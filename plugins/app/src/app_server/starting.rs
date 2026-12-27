@@ -210,9 +210,8 @@ fn saves(arguments: &Value, manager: bool, first: &Prepared) -> bool {
 /// Takes the first message of `chat` back, which its computer at `place` may have saved for a chat
 /// that is not made, or is deleted: asked until that answers.
 fn take_back(shared: &Arc<Shared>, place: &str, chat: String) {
-    let shared = shared.clone();
     let at = place.split('/').next().unwrap_or_default().to_owned();
-    let named = move |shared: &Shared| -> Result<Value> {
+    cancel_saved(shared, move |shared| {
         let mut name = chat.clone();
         if !["", vendetta_protocol::rpc::projects::HOST].contains(&at.as_str()) {
             let listed = worker_call(shared, "list_workers", json!({}), CALL_TIMEOUT)?;
@@ -224,30 +223,38 @@ fn take_back(shared: &Arc<Shared>, place: &str, chat: String) {
                 name = vendetta_protocol::worker_prompt(id, &chat);
             }
         }
-        worker_call(
-            shared,
-            "cancel_prompt",
-            json!({"prompt": name}),
-            CALL_TIMEOUT,
-        )
-    };
+        Ok(name)
+    });
+}
+
+/// [`until_cancelled`], aside.
+fn cancel_saved(shared: &Arc<Shared>, named: impl Fn(&Shared) -> Result<String> + Send + 'static) {
+    let shared = shared.clone();
     let taken = std::thread::Builder::new()
         .name("app-take-back".into())
-        .spawn(move || {
-            let since = Instant::now();
-            while let Err(error) = named(&shared) {
-                if since.elapsed() >= WAITING_LIMIT || shared.stop.load(Ordering::Relaxed) {
-                    eprintln!(
-                        "app: the message of a chat that is no more was not cancelled: {error:#}"
-                    );
-                    return;
-                }
-                std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
-            }
-        });
+        .spawn(move || until_cancelled(&shared, named));
     if let Err(error) = taken {
         eprintln!("app: the message of a chat that is no more was not cancelled: {error:#}");
     }
+}
+
+/// Cancels the first message `named` of a chat that is no more: asked until its computer answers.
+fn until_cancelled(shared: &Shared, named: impl Fn(&Shared) -> Result<String>) {
+    let since = Instant::now();
+    while let Err(error) = named(shared).and_then(|name| cancel(shared, &name)) {
+        if since.elapsed() >= WAITING_LIMIT || shared.stop.load(Ordering::Relaxed) {
+            eprintln!("app: the message of a chat that is no more was not cancelled: {error:#}");
+            return;
+        }
+        std::thread::sleep(vendetta_protocol::scaled(Duration::from_secs(1)));
+    }
+}
+
+/// Whether the saved message `name` was taken back.
+fn cancel(shared: &Shared, name: &str) -> Result<bool> {
+    let args = json!({"prompt": name});
+    let answer = worker_call(shared, "cancel_prompt", args, CALL_TIMEOUT)?;
+    Ok(answer["cancelled"] == true)
 }
 
 /// Says which row of the message log a saved first message is.
@@ -623,6 +630,26 @@ fn run_start(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     if !still_runs(shared, topic, &mut launch)? {
         phase(shared, topic, StartPhase::Launching, None);
         launch = self::launch(shared, topic, &record, launch)?;
+    } else if !record.manager
+        && shared
+            .hub
+            .lock()
+            .run(topic)
+            .and_then(Run::unsaved)
+            .is_some()
+    {
+        // The launch nobody answered may have saved it.
+        match stands(shared, topic)? {
+            Stands::Saved => shared.hub.lock().run_mut(topic).saved = true,
+            Stands::Read => {
+                name_row(shared, topic);
+                let mut state = shared.hub.lock();
+                state.first_outcome(topic, true, None);
+                let _ = state.end_start(topic);
+                return Ok(());
+            }
+            Stands::Not => {}
+        }
     }
     deliver(shared, topic, &launch, record.manager)
 }
@@ -1021,7 +1048,9 @@ fn deliver(
                 return Ok(());
             }
             FirstOutcome::Ready if elsewhere => {
-                stage_files(shared, &agent, &mut first)
+                // A launch's process may be a script that began the agent as another.
+                let there = delivered.conversation_key.as_deref().unwrap_or(&agent);
+                stage_files(shared, there, &mut first)
                     .map_err(|error| failed(format!("Its files were not sent: {error:#}")))?;
             }
             FirstOutcome::Ready => {
@@ -1226,7 +1255,9 @@ pub(super) fn delete_starting(shared: &Arc<Shared>, topic: &str) -> Result<Value
     match running {
         // Its thread does the rest once it stopped.
         true => {
-            withdraw(shared, topic);
+            if let Some(name) = may_be_saved(shared, topic) {
+                cancel_saved(shared, move |_| Ok(name.clone()));
+            }
         }
         false => {
             let (shared, topic) = (shared.clone(), topic.to_owned());
@@ -1239,36 +1270,32 @@ pub(super) fn delete_starting(shared: &Arc<Shared>, topic: &str) -> Result<Value
     Ok(json!({"topic": topic}))
 }
 
+/// The name of a start's first message, where its computer may have it.
+fn may_be_saved(shared: &Shared, topic: &str) -> Option<String> {
+    let mut state = shared.hub.lock();
+    let run = state.run(topic).is_some_and(|run| run.saved);
+    let launch = state.launch_of(topic);
+    let saved = run || launch.is_some_and(|launch| launch.conversation_key.is_some());
+    saved.then(|| saved_name(&mut state, topic).ok()).flatten()
+}
+
 /// The first message of a chat goes no more, where its computer has it: whether that took it back.
 fn withdraw(shared: &Shared, topic: &str) -> bool {
-    let name = {
-        let mut state = shared.hub.lock();
-        let run = state.run(topic).is_some_and(|run| run.saved);
-        let launch = state.launch_of(topic);
-        let saved = run || launch.is_some_and(|launch| launch.conversation_key.is_some());
-        saved.then(|| saved_name(&mut state, topic))
-    };
-    let Some(Ok(name)) = name else {
-        return false;
-    };
-    match worker_call(
-        shared,
-        "cancel_prompt",
-        json!({"prompt": name}),
-        CALL_TIMEOUT,
-    ) {
-        Ok(answer) => answer["cancelled"] == true,
-        Err(error) => {
+    let name = may_be_saved(shared, topic);
+    name.is_some_and(|name| {
+        cancel(shared, &name).unwrap_or_else(|error| {
             eprintln!("app: a starting chat's message was not cancelled: {error:#}");
             false
-        }
-    }
+        })
+    })
 }
 
 /// After a starting chat was deleted: its first message's files and any
 /// process the start began.
 fn cancel_started(shared: &Shared, topic: &str) {
-    withdraw(shared, topic);
+    if let Some(name) = may_be_saved(shared, topic) {
+        until_cancelled(shared, |_| Ok(name.clone()));
+    }
     let mut launch = shared.hub.lock().launch_of(topic).cloned();
     // Of a launch whose answer was lost, only the chat's id says which agent it began.
     if let Some(launch) = &mut launch
@@ -1294,8 +1321,23 @@ fn cancel_started(shared: &Shared, topic: &str) {
     let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
         return;
     };
-    let deleted = target(shared, &key)
-        .and_then(|key| worker_call(shared, "delete_agent", json!({"agent": key}), run_time()));
+    let delete = |key: &str| -> Result<std::result::Result<(), String>> {
+        let answer = worker_call(shared, "delete_agent", json!({"agent": key}), run_time())?;
+        Ok(match answer["rejected"] == true {
+            true => Err(answer["reason"].as_str().unwrap_or_default().to_owned()),
+            false => Ok(()),
+        })
+    };
+    // One at work already is not deleted before it is stopped.
+    let deleted = target(shared, &key).and_then(|key| {
+        if delete(&key)?.is_err() {
+            stop_agent(shared, &key)?;
+            if let Err(why) = delete(&key)? {
+                bail!("{why}");
+            }
+        }
+        Ok(())
+    });
     if let Err(error) = deleted {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }

@@ -360,6 +360,14 @@ pub(in crate::control::methods) fn refuse_used(
     let begun = harness::capabilities(provider).transcripts
         && harness::sessions::locate(provider, chat, None)?.is_some();
     ensure!(!begun && !inbox::has_others(provider, chat)?, IN_USE);
+    // It starts in the folder and on the model its first message was saved with.
+    let first = match inbox::never_opens() {
+        true => None,
+        false => inbox::find(chat)?,
+    };
+    let saved_by = first.map(|first| first.kept.origin.conversation_key);
+    let own = control.prompt_origin(None)?.conversation_key;
+    ensure!(saved_by.is_none_or(|by| by.is_some() && by == own), IN_USE);
     Ok(())
 }
 
@@ -1162,8 +1170,13 @@ mod tests {
             vendetta_agents::agents::prompts::OriginKind::Agent,
             Some("Other".into()),
         ));
-        refuse_used(&mut agent, BRIDGED, CHAT).unwrap();
+        assert!(refuse_used(&mut agent, BRIDGED, CHAT).is_err());
         assert!(refuse_used(&mut agent, BRIDGED, used).is_err());
+        refuse_used(&mut owner, BRIDGED, CHAT).unwrap();
+        agent.sending_as.as_mut().unwrap().conversation_key = Some("agent-1".into());
+        let own = "9b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c44";
+        assert!(save_first(&mut agent, BRIDGED, own, ("its own", &[], &[]), true).unwrap());
+        refuse_used(&mut agent, BRIDGED, own).unwrap();
         refuse_used(&mut owner, BRIDGED, used).unwrap();
         // Nor is another message's name a chat's id.
         let name = "8b9c3f0e-6c1d-4a55-9f0e-2f4f5a1d7c33";
