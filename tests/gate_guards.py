@@ -807,8 +807,8 @@ def cache_cases():
     check('one that cannot be dropped does not stop the rest', code == 1 and len(tried) == 2 and 'Dropped: 1 caches' in said.getvalue(),
           said.getvalue())
     check('what stays for now is told', goes([old, new], run('09:00'), stays=True) == [old['key']])
-    debs = [cache('apt-vm ' + digit * 64, made) for digit, made in (('a', '01:00'), ('b', '02:00'))]
-    check('an older list of packages goes too', goes([*debs[:1], {**debs[1], 'last_accessed_at': at('11:00')}]) == [debs[0]['key']])
+    debs = [cache('apt-vm ' + digit * 64 + run, made) for digit, run, made in (('a', '-7-1', '01:00'), ('a', '-8-1', '02:00'))]
+    check('an older copy of the packages goes too', goes([*debs[:1], {**debs[1], 'last_accessed_at': at('11:00')}]) == [debs[0]['key']])
     others = [cache('v0-rust-gate-Linux-x64-11111111-aaaaaaaa', '01:00'), cache(name + 'cccccccc', '01:00', version='w'),
               cache('v0-rust-web-Linux-x64-e55c3c94-aaaaaaaa', '01:00'), cache('bun-1', '01:00'), cache('bun-2', '02:00')]
     check('another cache, environment or version is not a copy', goes([new, *others]) == [])
@@ -950,16 +950,19 @@ def packages_cases():
         def install(whole):
             """What apt was asked, and what the cache's text had become when it was."""
             (root / 'asked').write_text('')
+            (root / 'output').write_text('')
             for path in [*debs.iterdir(), *lists.iterdir()]:
                 path.unlink()
             done = subprocess.run([ROOT / '.github/scripts/packages', kept, 'tool'], capture_output=True, text=True, timeout=60, env={
-                **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0'})
+                **os.environ, 'PATH': f'{root}/bin:{os.environ["PATH"]}', 'PACKAGES_VAR': f'{root}/var', 'WHOLE': whole, 'RETRY_PAUSE': '0',
+                'GITHUB_OUTPUT': f'{root}/output'})
             return done.returncode, [line.split()[0] + ' --no-download' * ('--no-download' in line) for line in (root / 'asked').read_text().splitlines()]
         fresh = ['update', 'install', 'autoclean']
         holds = lambda: {str(path.relative_to(kept)): path.read_text() for path in kept.rglob('*') if path.is_file()}
+        saves = lambda: (root / 'output').read_text() == 'kept=true\n'
         whole = {f'debs/{deb}': 'tool', f'lists/{start}InRelease': release('noble', 'ubuntu'), f'lists/{start}main_binary-amd64_Packages': index}
-        check("with no cache packages come from the mirror, and are kept with Ubuntu's lists", install('') == (0, fresh) and holds() == whole, str(sorted(holds())))
-        check("with this list's cache no mirror is asked", install('true') == (0, ['install --no-download']))
+        check("with no cache packages come from the mirror, and are kept with Ubuntu's lists", install('') == (0, fresh) and holds() == whole and saves(), str(sorted(holds())))
+        check("with this list's cache no mirror is asked, and it is not saved again", install('true') == (0, ['install --no-download']) and not saves())
         check('an older cache is brought up to date', install('false') == (0, fresh) and holds() == whole)
 
         def spoilt(what, name, text):
@@ -969,12 +972,15 @@ def packages_cases():
             for exact in ('true', 'false'):
                 there = holds()
                 got = install(exact)
-                check(f'a cache with {what} is thrown away' + (', whole or not' if exact == 'false' else ''),
-                      got == (0, fresh) and holds() == whole, f'{got} {sorted(there)}')
+                check(f'a cache with {what} is replaced' + (', whole or not' if exact == 'false' else ''),
+                      got == (0, fresh) and holds() == whole and saves(), f'{got} {sorted(there)}')
                 path.unlink(missing_ok=True)
                 path.symlink_to(text) if isinstance(text, Path) else path.write_text(text)
             path.unlink()
             install('')
+        (root / 'bin/apt-get').write_text((root / 'bin/apt-get').read_text().replace('*--no-download*)', '*--no-download*) false && '))
+        got = install('true')
+        check('a cache that apt does not take is replaced too', got == (0, ['install --no-download', *fresh]) and holds() == whole and saves(), str(got))
         packages = f'lists/{start}main_binary-amd64_Packages'
         spoilt('another package of the same size', f'debs/{deb}', 'took')
         spoilt("another of Ubuntu's under this name", f'debs/{deb}', 'other')
