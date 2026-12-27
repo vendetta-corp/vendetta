@@ -925,7 +925,7 @@ mod tests {
         let agent = prompts::session_agent("claude", pid, "session").unwrap();
         let host =
             vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
-        let control = Control::new(host);
+        let mut control = Control::new(host);
         let kept = json!({"origin": prompts::Origin::owner(), "owners": true, "command": false});
         let kept: Kept = serde_json::from_value(kept).unwrap();
         let lost = || anyhow::anyhow!("The agent's helper was replaced before it answered");
@@ -940,7 +940,7 @@ mod tests {
                 let noted = came_of(&control, &given, Err(error()), (sending.went(), tries > 1));
                 assert!(noted.is_none(), "{request}");
                 let now = inbox::find(request).unwrap().unwrap();
-                let told = super::stands(&control, "agent", &now);
+                let told = super::stands(&mut control, "agent", &now);
                 assert!(told.submitted && !told.rejected, "{request}");
                 assert_eq!(told.delivery, Some(Delivery::Waiting), "{request}");
                 assert!(told.reason.is_none(), "{request}");
