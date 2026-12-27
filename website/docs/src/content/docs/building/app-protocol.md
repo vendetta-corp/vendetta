@@ -153,7 +153,7 @@ Events (`type`):
   for Pin or Unpin and for moving a pinned project, never to sort: the `list` is in order.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,deletion?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?,provider?,snoozed_until_ms?,settled?,git?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -252,6 +252,10 @@ Events (`type`):
   `stale_build` `{running?, installed?}`, live state, is present while the chat's agent runs
   an older build of its harness than a launch starts now: clients show "Claude 2.1.330 ·
   update available" (the kit's `update_label`) with Restart: see `restart`.
+  `deletion` `{state, computer?, reason?}` is present once the owner deleted the chat while its
+  computer was off: `waits` for that computer, `sent` while it deletes the chat, `refused` when
+  it kept it, `reason` saying why. The chat stays meanwhile; clients say what it waits for, by
+  the computer's name `computer`, and offer to take it back: see `take_back_deletion`.
   `history`, live state, is `failed` while the chat's history could not be read from its
   transcript, and `retrying` while it is not read yet, as after a restart, until it is read
   (absent) or fails; `missing` or `unconnected` when there is none to read: see
@@ -2045,7 +2049,7 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/usage` (`/cost`, `/stats`, `/context` too), `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
-`/unmute`, `/keep`, `/unkeep`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
+`/unmute`, `/keep`, `/unkeep`, `/undelete`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
 when it has `resets_from_chat`. Nothing is kept;
 fetch it again after reconnecting. A `/read` and its answer, which starts `Terminal snapshot
 (untrusted; read-only`, arrive as `message` events only: no snapshot or history holds them, and
@@ -2107,8 +2111,15 @@ replies `{conversation_key, continues?}`, `continues` as `stop`'s; the entry lea
 follow once their routers run. It is refused, changing nothing, for the Master, a kept
 conversation, a manager whose team still has members, an agent working, asking, or
 awaiting an approval, and another person's agent; show the `message` where Delete was
-chosen. Typing `/delete` in a chat still asks there; apps never send it. Auto-delete
+chosen. When the chat's computer is off, an app that sent `waits: true` in the `args`, as it shows
+a chat's `deletion`, gets `{conversation_key, waits: true, computer?}`: the chat stays, with its
+`deletion`, until that computer is back; any other gets that as an error's `message`. Typing `/delete` in a chat still
+asks there; apps never send it. Auto-delete
 removes a conversation the same way, with the same `topic_deleted` event.
+
+`take_back_deletion {topic}` or `{conversation_key}` takes back a deletion that waits for a computer,
+or puts away one that was refused; the chat's `topic` event comes without its `deletion`. It is
+refused once that computer was asked to delete the chat, and when no deletion of it waits any more.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first

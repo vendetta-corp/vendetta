@@ -86,6 +86,7 @@ impl State {
                     running: stale.running.clone(),
                     installed: stale.installed.clone(),
                 }),
+            deletion: self.waiting_deletions.get(&topic.id).cloned(),
             history: self.topic_history(topic),
             ended: (state == TopicState::Exited)
                 .then(|| self.ended.get(&topic.id).cloned())
@@ -724,6 +725,7 @@ impl State {
         let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
+        let mut waiting_deletions = HashMap::new();
         let mut providers = HashMap::new();
         let mut pictures = HashMap::new();
         let mut ended = HashMap::new();
@@ -817,6 +819,9 @@ impl State {
             }
             if let Some(at) = chat.stopping_ms {
                 stopping.insert(chat.topic.clone(), at);
+            }
+            if let Some(deletion) = chat.deletion {
+                waiting_deletions.insert(chat.topic.clone(), deletion);
             }
             if let Some(stale) = chat.stale_build {
                 stale_builds.insert(chat.topic.clone(), stale);
@@ -971,6 +976,14 @@ impl State {
                 .cloned(),
         );
         self.stale_builds = stale_builds;
+        changed.extend(
+            self.waiting_deletions
+                .keys()
+                .chain(waiting_deletions.keys())
+                .filter(|topic| self.waiting_deletions.get(*topic) != waiting_deletions.get(*topic))
+                .cloned(),
+        );
+        self.waiting_deletions = waiting_deletions;
         changed.extend(
             self.providers
                 .keys()

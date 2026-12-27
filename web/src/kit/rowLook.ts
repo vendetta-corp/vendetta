@@ -1,5 +1,5 @@
 // What a chat's row shows, as the kit decides it (crates/kit/src/chat_row.rs).
-import { type AgentState, type Topic, sandboxDown, unreachableWorker } from "./models";
+import { type AgentState, type DeletionNote, type Topic, sandboxDown, unreachableWorker } from "./models";
 import * as kit from "./rust";
 
 /** What a row is drawn from. */
@@ -13,6 +13,8 @@ export interface RowFacts {
   unread?: number;
   starting?: boolean;
   failed?: string;
+  /** What it says of its deletion that waits. */
+  deletion?: DeletionNote;
   busy?: { deleting?: boolean; stopping?: boolean; force_stopping?: boolean; restarting?: boolean; interrupting?: boolean; renaming?: boolean; muting?: boolean; keeping?: boolean; team_updating?: boolean };
   /** Drawn in a chat's header: a force stop and an interrupt show; a row reads a force stop as stopping. */
   header?: boolean;
@@ -30,7 +32,7 @@ export interface RowLook {
   unread: boolean;
   /** The count at the end, from two. */
   count: string | null;
-  mark: { kind: "start" } | { kind: "failed"; label: string } | { kind: "busy"; label: string } | null;
+  mark: { kind: "start" } | { kind: "failed"; label: string } | { kind: "busy"; label: string } | { kind: "deletes"; label: string } | null;
   spoken: string;
 }
 

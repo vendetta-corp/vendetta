@@ -625,6 +625,28 @@ fn agents_of_other_workers_that_are_not_deleted_are_all_named_and_the_others_go(
     );
 }
 
+/// One whose computer is off is not said to be deleted, nor to have failed.
+#[test]
+fn a_delete_that_waits_says_so_in_the_tree() {
+    let flow = Flow::new();
+    let mut app = history_app();
+    flow.worker
+        .answer("delete_agent", move |args| match args["agent"].as_str() {
+            Some("k-a") => Ok(json!({"deleted": false, "reason": "Its computer is off",
+                "deletion": {"asked_ms": 1, "state": "waits", "computer": "mini"}})),
+            _ => Ok(json!({"deleted": true})),
+        });
+    let agents = [("k-a", "Alpha"), ("k-b", "Beta")];
+    let agents = agents.map(|(key, name)| on_another_worker(key, name));
+    app.mode = Mode::DeleteElsewhere(agents.into());
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(app.error, "");
+    let said = "Deleted 1 agent. Alpha will be deleted when mini is back. Its chat takes it back.";
+    let screen = rendered(&mut app, 400, 40);
+    assert!(screen.contains(said), "{screen}");
+}
+
 /// A sandbox's refusal shows without its reason code, and takes the place of
 /// nothing else in the message.
 #[test]

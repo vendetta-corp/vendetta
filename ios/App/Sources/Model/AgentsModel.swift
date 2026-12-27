@@ -966,10 +966,17 @@ extension AppModel {
         for deletion in deletions { deletingAgents.insert(deletion.id) }
         defer { for deletion in deletions { deletingAgents.remove(deletion.id) } }
         var deleted: [DeletedChat] = []
+        var waiting: [WaitingChat] = []
         var stayed: [StayedChat] = []
         for deletion in deletions {
             // A live agent is stopped first, which takes the server a while.
-            switch await request("agents", "delete", .object(deletion.args), timeout: Self.runTimeout) {
+            // `waits`: this app shows a deletion that waits for its computer.
+            let args = deletion.args.merging(["waits": .bool(true)]) { $1 }
+            switch await request("agents", "delete", .object(args), timeout: Self.runTimeout) {
+            case .done(let value) where value["waits"].bool == true:
+                // Its computer is off: the chat stays, and says so itself.
+                let kept = deletion.args["topic"]?.string.flatMap { state.topics[$0]?.kept } ?? false
+                waiting.append(deletion.waits(for: value["computer"].string, kept: kept))
             case .done(let value):
                 // Why what it was doing goes on without it.
                 deleted.append(deletion.deleted(continues: value["continues"].string))
@@ -986,11 +993,22 @@ extension AppModel {
                 stayed.append(deletion.stayed(why ?? message, uncertain: true))
             }
         }
-        let said = AgentDeletion.outcome(deleted: deleted, stayed: stayed)
+        let said = AgentDeletion.outcome(deleted: deleted, waiting: waiting, stayed: stayed)
         if stayed.isEmpty { Haptics.success() } else { Haptics.error() }
         toast = Toast(said)
         await refreshHistory()
         return stayed.isEmpty
+    }
+
+    /// Takes back a chat's deletion that waits for its computer; or, once that computer refused
+    /// it, puts its note away. Never resent.
+    func takeBackDeletion(topic: String) async {
+        guard takingBack.insert(topic).inserted else { return }
+        let refused = state.topics[topic]?.deletion?.state == "refused"
+        let outcome = await request("agents", "take_back_deletion", ["topic": .string(topic)], timeout: 20)
+        takingBack.remove(topic)
+        if case .done = outcome { Haptics.success() } else { Haptics.error() }
+        say("take_back_deletion", outcome, subject: .about(state.displayName(topic), on: refused))
     }
 
     func resumed(_ entry: HistoryEntry) {

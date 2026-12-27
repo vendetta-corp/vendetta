@@ -6,6 +6,7 @@
 use crate::models::AgentState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use vendetta_app_wire::DeletionState;
 
 /// How a state is coloured: each app maps a tone to its own colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -65,6 +66,8 @@ pub struct RowFacts {
     pub starting: bool,
     /// Its declared agent failed to start, and why.
     pub failed: Option<String>,
+    /// What it says of its deletion that waits ([`crate::models::Topic::deletion_note`]).
+    pub deletion: Option<crate::deletion::Note>,
     pub busy: Busy,
     /// Drawn in a chat's header rather than its row.
     pub header: bool,
@@ -76,10 +79,12 @@ pub struct RowFacts {
 pub enum Mark {
     /// The start mark (`start::view`).
     Start,
-    /// A warning in alarm: its start failed.
+    /// A warning in alarm: its start failed, or its computer didn't delete it.
     Failed { label: String },
     /// A small spinner, named.
     Busy { label: String },
+    /// A small bin: it goes once its computer is back.
+    Deletes { label: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -142,9 +147,19 @@ pub fn look(facts: &RowFacts) -> RowLook {
         } else {
             None
         };
-        label.map(|label| Mark::Busy {
-            label: label.into(),
-        })
+        // The chat's own note says it beneath its header.
+        let deletion = facts.deletion.clone().filter(|_| !facts.header);
+        match (label, deletion) {
+            (Some(label), _) => Some(Mark::Busy {
+                label: label.into(),
+            }),
+            (None, Some(note)) => Some(match note.state {
+                DeletionState::Waits => Mark::Deletes { label: note.text },
+                DeletionState::Sent => Mark::Busy { label: note.text },
+                DeletionState::Refused => Mark::Failed { label: note.text },
+            }),
+            (None, None) => None,
+        }
     };
     let mut spoken = state.label().to_string();
     if facts.muted {

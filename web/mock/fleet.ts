@@ -25,6 +25,7 @@
 //                      offers a new one, but peak-coach, whose reason `reason` gives (mock/projects.ts)
 // A worker names every chat's worker, its own and another's, as a worker with a coordinator does.
 import { readFileSync } from "node:fs";
+import { type J } from "./base";
 import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
@@ -126,6 +127,8 @@ const workers = (own = false) =>
     ...fleet.runs.map((run) => ({ ...run, state: "linked", run: RUN_KIND })),
   ] as { id: string; name: string; url?: string; state: string }[]).map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id] ?? "linux", ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}), ...(own && fleet.down ? { state: "unreachable" } : {}) }));
 
+/** The computer chat `topic` runs on, while it is off. */
+export const offWorker = (topic?: J): string | undefined => (topic?.worker?.id === VM.id && fleet.vm === "unreachable" ? VM.name : undefined);
 /** Whether the endpoint socket `ws` is on is worker desk's own app. */
 const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;
 

@@ -499,7 +499,7 @@ impl Told {
         if self.deletions != Some(coordinator.deletions.version())
             && coordinator.registry.is_owner_worker(id)
         {
-            let (version, value) = coordinator.deletions.shown();
+            let (version, value) = super::waiting_deletions::told(coordinator);
             link.send(&Line::Other(Own::Shared {
                 store: vendetta_agents::agents::shared::DELETIONS.to_owned(),
                 version,

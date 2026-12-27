@@ -285,8 +285,13 @@ pub(super) fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
 /// worker's `delete_agent` stops the agent, if live and idle, and deletes its
 /// conversation with every chat and topic, as `/delete` does; its files stay.
 /// A refusal changed nothing and comes back as the error. On a connection of
-/// its own, since waiting for the exit takes a while.
-pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+/// its own, since waiting for the exit takes a while. `shows_waiting`: the app shows a deletion
+/// that waits; one that does not would take any success as deleted.
+pub(super) fn delete_agent(
+    shared: &Shared,
+    conversation: &str,
+    shows_waiting: bool,
+) -> Result<Value> {
     // Another person's agent: only they delete it.
     ensure!(
         !shared_by_another(conversation),
@@ -301,9 +306,13 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         let reason = reply["reason"].as_str().unwrap_or("It was refused");
         bail!("{reason}. Nothing was deleted.");
     }
-    // Its computer is off: nothing is deleted yet.
+    // Its computer is off: nothing is deleted yet, and the chat says so itself.
     if reply["deletion"].is_object() {
-        bail!("{}.", reply["reason"].as_str().unwrap_or("It waits"));
+        if !shows_waiting {
+            bail!("{}.", reply["reason"].as_str().unwrap_or("It waits"));
+        }
+        return Ok(json!({"conversation_key": reply["agent"], "waits": true,
+            "computer": reply["deletion"]["computer"]}));
     }
     ensure!(reply["deleted"] == true, "Invalid deletion receipt");
     let mut deleted = json!({"conversation_key": reply["agent"]});
@@ -312,6 +321,17 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
         deleted["continues"] = reply["continues"].clone();
     }
     Ok(deleted)
+}
+
+/// The owner takes back a deletion that waits, or puts away one that was refused.
+pub(super) fn take_back_deletion(shared: &Shared, conversation: &str) -> Result<Value> {
+    let asked = json!({"agent": conversation});
+    let answer = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?
+        .call("take_back_deletion", asked)?;
+    if answer["taken_back"] != true {
+        bail!("{}.", answer["reason"].as_str().unwrap_or("It was refused"));
+    }
+    Ok(json!({"conversation_key": conversation}))
 }
 
 /// A new agent's first message, checked: its caption, its photos (also in

@@ -548,6 +548,8 @@ final class AppModel {
     /// Chats, or history entries without one by conversation key, being kept
     /// or no longer, until the server answers.
     var keeping: Set<String> = [] { didSet { busyChanged(oldValue, keeping) } }
+    /// Chats whose waiting deletion is being taken back, until the server answers.
+    var takingBack: Set<String> = [] { didSet { busyChanged(oldValue, takingBack) } }
     /// A reply a reference link opened, for its chat to scroll to and
     /// highlight once.
     var referenceTarget: ReferenceTarget?

@@ -1131,6 +1131,18 @@ export interface StaleBuild {
 	installed?: string;
 }
 
+/** How far the deletion of a chat is that waits for its computer. */
+export type DeletionState = "waits" | "sent" | "refused";
+
+/** The owner's deletion of a chat whose computer was off. */
+export interface TopicDeletion {
+	state: DeletionState;
+	/** Its computer's name. */
+	computer?: string;
+	/** Why its computer kept it, once `refused`: a sentence without its full stop. */
+	reason?: string;
+}
+
 /** A chat's place in the log. */
 export interface ChatInLog {
 	/** Its computer, as `computers` names it; empty for one with no coordinator. */
@@ -1336,6 +1348,12 @@ export interface Topic {
 	 * state, never history.
 	 */
 	stale_build?: StaleBuild;
+	/**
+	 * The owner deleted it while its computer was off, and it stays until that computer is back:
+	 * clients say so (`TopicDeletion::says`) and take it back (`agents take_back_deletion`);
+	 * live state, never history.
+	 */
+	deletion?: TopicDeletion;
 	/**
 	 * The chat is kept in the message log: an app draws it from there, and of what comes live only
 	 * what is not a row yet. Absent, it is drawn from `messages` and `history` as ever: its harness

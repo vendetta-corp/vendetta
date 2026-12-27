@@ -108,6 +108,9 @@ pub struct DeletionAsked {
     /// When the owner asked.
     pub asked_ms: i64,
     pub state: WaitingState,
+    /// Its worker's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
     /// Why its worker kept it, once `refused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -145,7 +148,7 @@ pub struct TakeBackDeletion {
 
 request!(TakeBackDeletion = "take_back_deletion" => DeletionTakenBack);
 
-/// What `take_back_deletion` did: none waits any more, or why it goes on.
+/// What `take_back_deletion` did, or why there was nothing to take back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DeletionTakenBack {
     pub taken_back: bool,

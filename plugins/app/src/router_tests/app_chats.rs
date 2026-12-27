@@ -570,6 +570,32 @@ fn app_chats_show_an_agent_on_an_older_build() {
     assert!(app_topic(&hub).get("stale_build").is_none());
 }
 
+/// A chat deleted while its computer is off says so on every device until that is settled.
+#[test]
+fn app_chats_show_a_deletion_that_waits() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("deletion").is_none());
+    let one = |state: &str| {
+        json!({"conversation_key": "conversation-a", "asked_ms": 1, "state": state,
+            "computer": "mini", "reason": (state == "refused").then_some("It is working")})
+    };
+    for (state, expected) in [
+        ("waits", json!({"state": "waits", "computer": "mini"})),
+        (
+            "refused",
+            json!({"state": "refused", "computer": "mini", "reason": "It is working"}),
+        ),
+    ] {
+        harness.lock().waiting_deletions = vec![one(state)];
+        router.tick().unwrap();
+        assert_eq!(app_topic(&hub)["deletion"], expected);
+    }
+    harness.lock().waiting_deletions.clear();
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("deletion").is_none());
+}
+
 #[test]
 fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_pushes() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");

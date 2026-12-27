@@ -299,6 +299,25 @@ pub fn open_with(
                 Ok(json!({}))
             }
             "secret_grants" => Ok(json!({"grants": harness.secret_grants})),
+            "waiting_deletions" => Ok(json!({"deletions": harness.waiting_deletions})),
+            "take_back_deletion" => {
+                let sent = |one: &Value| one["state"] == "sent";
+                let its = |one: &Value| one["conversation_key"] == args["agent"];
+                if !harness.waiting_deletions.iter().any(its) {
+                    let why = "No deletion of it waits any more";
+                    return Ok(json!({"taken_back": false, "reason": why}));
+                }
+                harness
+                    .waiting_deletions
+                    .retain(|one| !its(one) || sent(one));
+                let kept = harness.waiting_deletions.iter().any(its);
+                Ok(match kept {
+                    true => {
+                        json!({"taken_back": false, "reason": "Its computer is deleting it now"})
+                    }
+                    false => json!({"taken_back": true}),
+                })
+            }
             "deletions_list" => Ok(json!({"requests":harness.deletions})),
             "deletions_transition" => {
                 let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;
@@ -491,6 +510,14 @@ pub fn open_with(
             }
             // Another worker's conversation, deleted there.
             "delete_agent" => {
+                // The owner's of a chat whose computer lists none of it names no more.
+                if harness.away {
+                    let one = json!({"conversation_key": args["agent"], "asked_ms": 1,
+                        "state": "waits", "computer": "beta"});
+                    harness.waiting_deletions.push(one);
+                    return Ok(json!({"agent": args["agent"], "deleted": false,
+                        "deletion": {"asked_ms": 1, "state": "waits", "computer": "beta"}}));
+                }
                 assert_eq!(args["exited"], true, "one that runs again is left running");
                 if let Some(reply) = harness.delete_agent_reply.clone() {
                     return reply.map_err(anyhow::Error::msg);

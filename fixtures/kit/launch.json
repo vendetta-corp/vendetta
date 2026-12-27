@@ -1412,6 +1412,10 @@
     "error"
    ],
    "stays": true
-  }
+  },
+  {"deleted": [], "waiting": [{"title": "Release", "computer": "mini"}], "stayed": [], "toast": ["Release will be deleted when mini is back", "done"], "stays": true},
+  {"deleted": [], "waiting": [{"title": "Release", "computer": "mini", "kept": true}], "stayed": [], "toast": ["Release will be deleted when mini is back, unless it is still kept", "done"], "stays": true},
+  {"deleted": [], "waiting": [{"title": "a"}, {"title": "b"}], "stayed": [], "toast": ["a and b will be deleted when their computer is back", "done"], "stays": true},
+  {"deleted": [{"title": "a"}], "waiting": [{"title": "b", "computer": "mini"}, {"title": "c", "computer": "mini"}, {"title": "d", "computer": "attic"}], "stayed": [{"title": "e", "why": "Not yours"}], "toast": ["Deleted 1 of 5. b and c will be deleted when mini is back. d will be deleted when attic is back. e was not deleted: Not yours.", "error"], "stays": true}
  ]
 }

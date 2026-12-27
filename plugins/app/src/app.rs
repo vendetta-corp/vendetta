@@ -348,6 +348,8 @@ pub(crate) struct State {
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
+    /// The chats the owner deleted while their computers were off.
+    waiting_deletions: HashMap<String, wire::TopicDeletion>,
     /// Each chat's harness provider ID (`claude`, `codex`, `omp`, …).
     providers: HashMap<String, String>,
     /// The owner's manual agent order, as canonical conversation keys.
@@ -498,6 +500,8 @@ pub(crate) struct BoundChat {
     pub turn_started_ms: Option<i64>,
     pub stopping_ms: Option<i64>,
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
+    /// The owner deleted it while its computer was off.
+    pub deletion: Option<wire::TopicDeletion>,
     /// The worker marks its agent the Master.
     pub master: bool,
     /// Its managers' conversations, oldest first, as the worker lists them.
@@ -642,6 +646,7 @@ impl Hub {
                 turns: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
+                waiting_deletions: HashMap::new(),
                 providers: HashMap::new(),
                 order_keys: Vec::new(),
                 shown_order: Vec::new(),

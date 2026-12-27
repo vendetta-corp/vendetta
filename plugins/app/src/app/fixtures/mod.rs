@@ -49,6 +49,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         stale_ms: None,
         stopping_ms: None,
         stale_build: None,
+        deletion: None,
         history: None,
         ended: None,
         deletes_ms: None,

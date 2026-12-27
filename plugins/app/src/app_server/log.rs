@@ -191,7 +191,7 @@ fn delete(shared: &Shared, worker: &str, chat: &str) -> Result<Value> {
     }
     // Its computer is off: nothing is deleted yet.
     if deleted["deletion"].is_object() {
-        bail!("{}.", deleted["reason"].as_str().unwrap_or("It waits"));
+        return Ok(json!({"deleted": false, "waits": true}));
     }
     Ok(json!({"deleted": deleted["deleted"], "message": deleted["continues"]}))
 }

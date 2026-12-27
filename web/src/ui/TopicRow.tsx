@@ -1,5 +1,5 @@
 // An agent's row in the chat lists, with its team's fold button, and a starting agent's row.
-import { Check, ChevronDown, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, Trash2, TriangleAlert } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type Topic, unreachableWorker } from "../kit/models";
@@ -137,6 +137,7 @@ export const TopicRow = memo(function TopicRow({
     unread: unreadCount,
     starting: !!topic.start,
     ...(topic.declared?.failed ? { failed: topic.declared.failed } : {}),
+    ...(topic.deletion ? { deletion: topic.deletion } : {}),
     busy: { deleting, stopping, force_stopping, restarting, interrupting, renaming, muting, keeping, team_updating },
   });
   const selecting = useApp((s) => !!s.selection) && !!onPick && !topic.master;
@@ -183,6 +184,10 @@ export const TopicRow = memo(function TopicRow({
             <StartIcon start={topic.start} className="row__busy" />
           ) : look.mark?.kind === "failed" ? (
             <TriangleAlert size={14} className="row__busy tone-alarm-text" aria-label={look.mark.label} />
+          ) : look.mark?.kind === "deletes" ? (
+            <span className="row__busy tone-quiet-text" role="img" aria-label={look.mark.label} title={look.mark.label}>
+              <Trash2 size={13} aria-hidden />
+            </span>
           ) : (
             look.mark?.kind === "busy" && <Spinner size={13} label={look.mark.label} className="row__busy" />
           )}

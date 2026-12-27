@@ -399,6 +399,7 @@ pub struct KitRowFacts {
     pub unread: u32,
     pub starting: bool,
     pub failed: Option<String>,
+    pub deletion: Option<crate::ffi_chat_view::KitDeletionNote>,
     pub deleting: bool,
     pub stopping: bool,
     pub force_stopping: bool,
@@ -412,7 +413,7 @@ pub struct KitRowFacts {
     pub header: bool,
 }
 
-/// `chat_row::RowLook`; `mark` is "start", "failed" or "busy", with its label.
+/// `chat_row::RowLook`; `mark` is "start", "failed", "busy" or "deletes", with its label.
 #[derive(uniffi::Record)]
 pub struct KitRowLook {
     pub state: String,
@@ -441,6 +442,7 @@ pub fn row_looks(rows: Vec<KitRowFacts>) -> Vec<KitRowLook> {
                 unread: f.unread,
                 starting: f.starting,
                 failed: f.failed,
+                deletion: f.deletion.and_then(Into::into),
                 busy: chat_row::Busy {
                     deleting: f.deleting,
                     stopping: f.stopping,
@@ -460,6 +462,7 @@ pub fn row_looks(rows: Vec<KitRowFacts>) -> Vec<KitRowLook> {
                 Some(chat_row::Mark::Start) => (Some("start".into()), None),
                 Some(chat_row::Mark::Failed { label }) => (Some("failed".into()), Some(label)),
                 Some(chat_row::Mark::Busy { label }) => (Some("busy".into()), Some(label)),
+                Some(chat_row::Mark::Deletes { label }) => (Some("deletes".into()), Some(label)),
             };
             KitRowLook {
                 state: look.state.name().into(),
