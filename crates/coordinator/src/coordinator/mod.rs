@@ -12,6 +12,7 @@ pub mod credentials;
 pub mod deleted_chats;
 pub mod enroll;
 pub mod installs;
+pub mod joins;
 pub mod leases;
 pub mod message_logs;
 use vendetta_base::link;
