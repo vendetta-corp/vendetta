@@ -96,6 +96,18 @@ jobs:
             | tar -czf "out/$TARGET-${PART%/*}.tar.gz" -C target/release -T -
           tar -tzf "out/$TARGET-${PART%/*}.tar.gz"
           echo "NAME=$TARGET-${PART%/*}" >> "$GITHUB_ENV"
+      # On the kind of machine they are for. The others are started by the worker alone, and take no --version.
+      - name: The programs start
+        timeout-minutes: 2
+        run: |
+          cd target/release
+          for program in vendetta vendetta-tui vendetta-web; do
+            [ ! -e "$program" ] || "./$program" --version
+          done
+          [ -e vendetta-web ] || exit 0
+          ./vendetta-web --listen 127.0.0.1:8742 &
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8742/ | grep -F '<html data-apart ' > /dev/null
+          kill $!
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: part-${{ env.NAME }}
