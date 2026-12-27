@@ -135,6 +135,47 @@ fn an_empty_chat_whose_conversation_is_nowhere_says_so() {
     assert_eq!(shown(&hub, &id).0, None);
 }
 
+/// As a router starts, which looks for every chat's history it does not know.
+#[test]
+fn a_starting_router_leaves_deleted_chats_and_what_a_lost_one_says() {
+    let (_directory, hub, mut app) = hub();
+    let ids = [(); 3].map(|()| topic(&mut app).thread.unwrap());
+    let [deleted, gone, other] = ids.each_ref().map(String::as_str);
+    let mut state = hub.lock();
+    state.set_chats(vec![bound(gone, "a"), bound(other, "b")]);
+    state.persisted.topics.get_mut(deleted).unwrap().deleted = true;
+    state.set_history_missing(gone);
+    state.set_histories_waiting(&HashSet::from([deleted, gone, other]));
+    assert_eq!(state.histories.state(deleted), None);
+    // It is looked for all the same.
+    let (waiting, _) = state.unread_histories(0);
+    let waiting = waiting.iter().filter_map(|chat| chat.thread.as_deref());
+    assert_eq!(
+        waiting.collect::<HashSet<_>>(),
+        HashSet::from([gone, other])
+    );
+    assert!(!state.set_history_reading(gone));
+    drop(state);
+    assert_eq!(shown(&hub, gone).0, Some(wire::TopicHistory::Missing));
+    assert_eq!(shown(&hub, other).0, Some(wire::TopicHistory::Retrying));
+    assert!(hub.lock().set_history_read(gone), "found, it says so");
+    assert_eq!(shown(&hub, gone).0, None);
+    // An app that opens it has it looked for, once by each router.
+    hub.lock().set_history_missing(gone);
+    assert!(!hub.lock().open_history(gone));
+    for _ in 0..2 {
+        let mut state = hub.lock();
+        state.set_histories_waiting(&HashSet::from([gone, other]));
+        assert!(state.open_history(gone));
+        assert_eq!(state.opened_histories()[0].thread.as_deref(), Some(gone));
+        drop(state);
+        assert_eq!(shown(&hub, gone).0, Some(wire::TopicHistory::Retrying));
+        hub.lock().set_history_missing(gone);
+        assert!(!hub.lock().open_history(gone));
+        assert_eq!(shown(&hub, gone).0, Some(wire::TopicHistory::Missing));
+    }
+}
+
 #[test]
 fn the_daily_check_names_what_differs_once_it_stays_so() {
     let (_directory, hub, mut app) = hub();
