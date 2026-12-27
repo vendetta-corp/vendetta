@@ -997,12 +997,14 @@ impl Router {
         let (method, mut args) = if elsewhere {
             ("delete_agent", json!({"agent": key, "exited": true}))
         } else {
-            let Ok(planned) = self.call("plan_history_deletion", json!({"id": id})) else {
-                return Ok(if self.resumed_meanwhile(&key, &process_key)? {
-                    Conversation::Runs
-                } else {
-                    Conversation::Unrecorded
-                });
+            let planned = match self.call("plan_history_deletion", json!({"id": id})) {
+                Ok(planned) => planned,
+                Err(_) if self.resumed_meanwhile(&key, &process_key)? => {
+                    return Ok(Conversation::Runs);
+                }
+                // Whether it is kept by now is looked at only as it is deleted.
+                Err(error) if unless_kept => return Ok(Conversation::Refused(error.to_string())),
+                Err(_) => return Ok(Conversation::Unrecorded),
             };
             ("delete_history", json!({"plan": planned["plan"]}))
         };

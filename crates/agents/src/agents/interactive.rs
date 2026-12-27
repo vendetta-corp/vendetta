@@ -17,8 +17,8 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_harness::native::StoredRow;
 pub use vendetta_harness::native::directory;
+use vendetta_harness::native::{DialogEnd, StoredRow};
 use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
@@ -146,6 +146,9 @@ struct Response {
     /// The rows it saw them stored as.
     #[serde(default)]
     rows: Vec<StoredRow>,
+    /// The permission dialogs it saw the owner answer.
+    #[serde(default)]
+    dialog_ends: Vec<DialogEnd>,
 }
 
 #[derive(Deserialize)]
@@ -279,6 +282,16 @@ impl std::fmt::Display for TerminalOnly {
 }
 
 impl std::error::Error for TerminalOnly {}
+
+/// A command that ran, and opened the dialog that now waits in the terminal.
+#[derive(Debug)]
+pub struct OpenedDialog;
+
+impl std::fmt::Display for OpenedDialog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The command ran, and its dialog waits in the terminal")
+    }
+}
 
 /// What a submission did: the prompt's id and delivery, when its fate is
 /// followed, and what a command its bridge answered itself says.
@@ -506,9 +519,12 @@ pub fn send_text(
     // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
     let has_mod = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-    let request = has_mod
-        .then(|| message.give(agent, process_start, text))
-        .flatten();
+    let request = match has_mod {
+        true => message
+            .give(agent, process_start, text)
+            .map_err(|_| rejection("The message could not be noted as given"))?,
+        false => None,
+    };
     let operation = if has_mod {
         Operation::Submit {
             text,
@@ -520,7 +536,9 @@ pub fn send_text(
         Operation::Text { text }
     };
     let response = client.exchange(operation).inspect_err(|error| {
-        if never_went(error) {
+        if error.is::<OpenedDialog>() {
+            message.opened();
+        } else if never_went(error) {
             message.refused();
         }
     })?;
@@ -559,7 +577,7 @@ pub(super) fn type_text(
         "Only a harness with a Mod is typed into through it"
     );
     let client = Client::new(agent, start, directory()?)?;
-    let request = message.give(agent, start, text);
+    let request = message.give(agent, start, text)?;
     let response = client
         .exchange(Operation::Type {
             text,
@@ -599,6 +617,7 @@ pub(super) fn typed_alone(agent: &Agent, start: &str, command: &str) -> Result<b
 pub(super) struct Told {
     pub(super) fates: Vec<(String, Delivery)>,
     pub(super) rows: Vec<StoredRow>,
+    pub(super) dialog_ends: Vec<DialogEnd>,
 }
 
 pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
@@ -614,6 +633,7 @@ pub(super) fn told(agent: &Agent, start: &str) -> Result<Told> {
     Ok(Told {
         fates: fates.map(|fate| (fate.id, fate.state)).collect(),
         rows: response.rows,
+        dialog_ends: response.dialog_ends,
     })
 }
 
@@ -1006,8 +1026,9 @@ impl Client {
             "Native response identity does not match"
         );
         if !response.ok {
+            let opened = response.error.as_deref() == Some("terminal_prompt");
             ensure!(
-                response.submitted != Some(true) && response.question.is_none(),
+                (opened || response.submitted != Some(true)) && response.question.is_none(),
                 "Contradictory native submission receipt"
             );
             let why = match response.error.as_deref() {
@@ -1049,9 +1070,13 @@ impl Client {
             if response.rejected == Some(true) && response.error.as_deref() == Some("typing") {
                 return Err(InputBlockReason::Busy.into());
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
-                return Err(InputBlockReason::TerminalPrompt.into());
+            // A dialog waits in the terminal, before it or of its own.
+            if opened {
+                let error = anyhow::Error::from(InputBlockReason::TerminalPrompt);
+                return Err(match response.submitted {
+                    Some(true) => error.context(OpenedDialog),
+                    _ => error,
+                });
             }
             bail!("Native interaction outcome is unknown");
         }

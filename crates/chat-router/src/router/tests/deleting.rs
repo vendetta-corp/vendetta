@@ -755,8 +755,10 @@ fn delete_says_the_agent_stopped_when_its_worker_then_goes() {
 #[test]
 fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
     let (directory, harness, mut router) = fixture("running");
-    // The worker cannot plan its conversation's deletion: its topic goes alone.
+    // The worker cannot plan its conversation's deletion: its topic goes alone,
+    // as no mark set since could keep it.
     harness.lock().refuse_history_plan = true;
+    harness.lock().agents[0]["kept"] = json!(true);
     router.tick().unwrap();
     let destination = router.state.topics[0].destination.clone().unwrap();
     update(&mut router, &harness, 1, "/delete", false);
@@ -809,6 +811,7 @@ fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
 fn deletion_does_not_replay_uncertain_termination_or_topic_removal() {
     for fail_close in [true, false] {
         let (directory, harness, mut router) = fixture("running");
+        harness.lock().agents[0]["kept"] = json!(true);
         router.tick().unwrap();
         harness.lock().fail_close = fail_close;
         harness.lock().fail_delete = !fail_close;

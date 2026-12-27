@@ -128,9 +128,8 @@ fn may_ask(agent: &vendetta_agents::agents::discovery::Agent, start: &str) -> bo
     }
 }
 
-/// The owner's answer to that dialog, from an app device through the
-/// supervised plugin serving it or the chooser: never an agent's, the
-/// Master's, or a schedule's. `answered` once its Mod saw it closed;
+/// The owner's answer to that dialog, from the chooser or one of their own
+/// apps ([`Control::require_owner_decision`]). `answered` once its Mod saw it closed;
 /// `rejected`, with a `reason`, when nothing was typed; neither when it was
 /// typed and the dialog was not seen closing (`not_closed`), the terminal's
 /// from then.
@@ -139,7 +138,7 @@ pub(super) fn answer_agent_dialog(
     name: &str,
     arguments: Value,
 ) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_owner_decision(name)?;
     let args: AnswerAgentDialog = serde_json::from_value(arguments)?;
     let answered = |answered: bool, rejected: bool, reason: Option<&str>| {
         Ok(serde_json::to_value(DialogAnswered {
@@ -188,51 +187,14 @@ pub(super) fn answer_agent_dialog(
     }
 }
 
-impl Control {
-    /// A plan is the owner's to decide ([`Control::require_owner_decision`]),
-    /// wherever its agent runs: asked of a caller's own call before it is
-    /// routed, as the agent's worker takes it as the owner's.
-    pub(in crate::control::methods) fn plan_for_owner(
-        &mut self,
-        name: &str,
-        arguments: &Value,
-    ) -> Result<Option<Value>> {
-        let Err(refused) = self.require_owner_decision(name) else {
-            return Ok(None);
-        };
-        // Refused as ever, without a look at the agent.
-        self.require_owner(name)?;
-        let args: AnswerAgentApproval = serde_json::from_value(arguments.clone())?;
-        let closed = |reason: &str| {
-            Ok(Some(serde_json::to_value(ApprovalAnswered {
-                id: args.id.clone(),
-                rejected: true,
-                reason: Some(reason.to_owned()),
-                ..ApprovalAnswered::default()
-            })?))
-        };
-        let Ok(read) = self.call("read_agent_approval", json!({"id": args.id})) else {
-            return closed("unreachable");
-        };
-        let AgentApproval { approvals, .. } = serde_json::from_value(read)?;
-        match approvals.iter().find(|open| open.id == args.approval_id) {
-            // Claude's plan is told a moment after its dialog.
-            Some(open) if open.plan.is_some() || open.tool == "ExitPlanMode" => Err(refused),
-            Some(_) => Ok(None),
-            None => closed("closed"),
-        }
-    }
-}
-
-/// The owner's answer to one of those dialogs, from the chooser or an app device
-/// through the supervised plugin serving it: never an agent's, the Master's,
-/// or a schedule's.
+/// The owner's answer to one of those dialogs, from the chooser or one of their
+/// own apps ([`Control::require_owner_decision`]).
 pub(super) fn answer_agent_approval(
     control: &mut Control,
     name: &str,
     arguments: Value,
 ) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_owner_decision(name)?;
     let args: AnswerAgentApproval = serde_json::from_value(arguments)?;
     if let Some(words) = &args.words {
         ensure!(!args.allow, "Words go only with a plan's rejection");

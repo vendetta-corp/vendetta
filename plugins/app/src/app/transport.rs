@@ -687,6 +687,17 @@ impl Transport for App {
         }
     }
 
+    fn input_lost(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        request: &str,
+    ) -> Result<bool> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?;
+        Ok(state.send_lost(request, message_id, &topic))
+    }
+
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
         self.hub.set_router(inbox.clone());
         // What a router before this one left untaken: this one says anew what waits.
@@ -1239,6 +1250,7 @@ impl Transport for App {
         let mut state = self.hub.lock();
         let topic = Self::check(&state, destination)?;
         state.input_row(&topic, message_id, row);
+        self.hub.note_sent(&state, &topic, message_id);
         drop(state);
         self.hub.changed.notify_all();
         Ok(())

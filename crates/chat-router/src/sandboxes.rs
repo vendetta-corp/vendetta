@@ -13,7 +13,7 @@ use vendetta_media::Image;
 /// The worker refused a request about a sandbox before it reached it: never
 /// uncertain, and its sentence is for the owner.
 #[derive(Debug)]
-pub(super) struct SandboxRefused {
+pub(crate) struct SandboxRefused {
     sentence: String,
     /// The worker's code; none for a refusal the router itself makes.
     reason: Option<Refusal>,
@@ -40,7 +40,7 @@ impl SandboxRefused {
     }
 
     /// The refusal a worker error is, from its text.
-    pub(super) fn from_error(error: &anyhow::Error) -> Option<Self> {
+    pub(crate) fn from_error(error: &anyhow::Error) -> Option<Self> {
         let text = error.to_string();
         let (reason, sentence) = Refusal::parse(&text)?;
         Some(Self {

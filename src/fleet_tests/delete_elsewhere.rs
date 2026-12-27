@@ -473,7 +473,7 @@ fn a_chat_kept_while_its_agent_stops_stays() {
                             || "it stopped".into(),
                             || (!alive(run.pid as i32)).then_some(()),
                         );
-                        // Long enough for its exit to reach the history.
+                        // sleep-ok: nothing shows that the deletion waits for the marks.
                         thread::sleep(Duration::from_secs(1));
                         kept::set(kept, std::slice::from_ref(&conversation), true)
                     })
@@ -513,7 +513,7 @@ fn a_mark_that_comes_after_the_deletion_is_refused() {
                     let worker = &worker;
                     late =
                         Some(scope.spawn(move || worker.0.as_agent(&caller, "keep_agents", keep)));
-                    // It has read the listing, and waits for the marks.
+                    // sleep-ok: nothing shows that it read the listing and waits for the marks.
                     thread::sleep(Duration::from_secs(2));
                     let entry = vendetta_agents::agents::history::recorded(&conversation);
                     let mut entry = entry.into_iter().next().unwrap();

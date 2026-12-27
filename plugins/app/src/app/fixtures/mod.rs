@@ -303,6 +303,7 @@ fn receipts_restart() -> Value {
         id: id.into(),
         receipt: Some(wire::Receipt::Waiting),
         cancellable: true,
+        reason: Some("Waiting: the agent's computer doesn't answer".into()),
     };
     let mut restarted = snapshot("b", 1, vec![chat.clone()], Vec::new());
     restarted["waiting"] = json!([waiting("401")]);
@@ -327,6 +328,7 @@ fn receipts_restart() -> Value {
                 &wire::MessageReceipt {
                     receipt: Some(wire::Receipt::Read),
                     cancellable: false,
+                    reason: None,
                     ..waiting("404")
                 },
             ),

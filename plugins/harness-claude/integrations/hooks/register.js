@@ -43,6 +43,10 @@ function nativeApi($) {
       get: () => $.state.get({ plugin: 'vendetta', key: 'held' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'held' }, value, { ifVersion: version }),
     },
+    taken: {
+      get: () => $.state.get({ plugin: 'vendetta', key: 'taken' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'taken' }, value, { ifVersion: version }),
+    },
     rows: {
       get: () => $.state.get({ plugin: 'vendetta', key: 'rows' }),
       set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'rows' }, value, { ifVersion: version }),
@@ -428,10 +432,12 @@ export const register = on => {
       const { entry, ended } = bridge.callStarted(e);
       void bridge.publish(api);
       let failed = true;
+      let result;
       // The owner's answer returns while next is pending, which closes the
       // dialog beneath as Escape does.
-      try { const result = await Promise.race([next(e), ended]); failed = false; return result; }
+      try { result = await Promise.race([next(e), ended]); failed = false; return result; }
       finally {
+        void bridge.askEnds(api, e.tool_use_id, entry, result);
         const changed = bridge.callEnded(e.tool_use_id);
         await bridge.answered(api, entry, failed);
         if (changed) void bridge.publish(api);
@@ -536,7 +542,7 @@ export const register = on => {
   // A call runs: its check, and the dialog or auto mode's review of an ask,
   // are behind it, and the main loop's turn runs (#225).
   on('tool.run', async ($, e, next) => {
-    const closed = bridge.askRuns(e.tool_use_id);
+    const closed = bridge.askRuns(nativeApi($), e.tool_use_id);
     const runs = e.agentId === undefined && bridge.toolRuns(e.tool_use_id);
     if (closed || runs) void bridge.publish(nativeApi($));
     return next(e);

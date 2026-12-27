@@ -96,6 +96,7 @@ impl Router {
             self.state.update = None;
             self.save()?;
         }
+        self.settle_owed()?;
         self.recover_spoken()?;
         self.recover_held_inputs()?;
         if let Ok(agents) = &discovery
@@ -180,8 +181,11 @@ impl Router {
                     destination: update.destination.clone(),
                 });
             }
-            if owned_update && !self.was_left(update) {
-                delivery_event(DeliveryEvent::Received, update, None);
+            if owned_update {
+                if !self.was_left(update) {
+                    delivery_event(DeliveryEvent::Received, update, None);
+                }
+                self.owe(update);
             }
             // Album identity/deferred receipts and the consumed offset must
             // enter the same checkpoint; a crash must not expose partial siblings.

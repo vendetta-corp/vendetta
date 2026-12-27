@@ -292,6 +292,9 @@ pub(crate) fn sandbox_declares(keys: &[&str]) -> bool {
         })
 }
 
+/// Why a declared agent's `resume_agent` is refused to anyone but the owner.
+pub const OWNER_RESUMES: &str = "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)";
+
 /// Whether either key of an agent is a managed declared agent's: inside a
 /// sandbox, one its host declares.
 pub fn is_declared(conversation: &str, process: &str) -> bool {

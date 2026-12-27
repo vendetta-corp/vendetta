@@ -544,6 +544,71 @@ fn a_deletion_stays_until_the_copy_is_gone_too() {
     gone("the copy", || copies.holds("words-of-two"));
 }
 
+/// The chat runs again there, and is copied here, before "deleted" is heard: that deletion is
+/// over, and the owner's next one is another.
+#[test]
+fn a_deletion_ends_though_its_chat_runs_again_before_the_answer() {
+    use vendetta_message_log::{Chat, Log};
+    let coordinator = Coordinator::start("");
+    let a = Worker::start("a", "");
+    a.join(&coordinator, "a");
+    let b = StandIn::join(&coordinator, "b");
+    let folder = tempfile::tempdir().unwrap();
+    let mut log = Log::open(folder.path(), super::message_logs::ROOM).unwrap();
+    let chat = |id: &str| Chat {
+        id: id.into(),
+        home: b.id.clone(),
+        term: 1,
+        harness: "fixture".into(),
+        conversation: Some("one".into()),
+        project: None,
+        title: None,
+        created_ms: 1,
+        read_n: 0,
+        muted: false,
+        moved_from: None,
+    };
+    log.put_chat(&chat("old")).unwrap();
+    let first = log.changes(None, 99, usize::MAX).unwrap();
+    let at = first.to.clone();
+    let quiet: Answer = Arc::new(|method, _| bail!("The stand-in serves no {method}"));
+    let link = b.link(&coordinator, quiet.clone());
+    link.call("log_copy", json!({"changes": first})).unwrap();
+    drop(link);
+    off(&coordinator, "b");
+    let key = vendetta_protocol::conversation_key("", "fixture", 0, "", "one");
+    let there = worker_key(&b.id, &key).unwrap();
+    a.owner("delete_agent", json!({"agent": there}));
+
+    let (go, answers) = mpsc::channel::<()>();
+    let answers = Mutex::new(answers);
+    let held: Answer = Arc::new(move |method, params| match method {
+        "delete_agent" => {
+            let _ = answers.lock().unwrap().recv();
+            Ok(json!({"agent": params["agent"], "deleted": true}))
+        }
+        _ => bail!("The stand-in serves no {method}"),
+    });
+    let link = b.link(&coordinator, held);
+    shows(&a, &[(&there, "sent")]);
+    log.delete_chat("old").unwrap();
+    log.put_chat(&chat("new")).unwrap();
+    let gone_there = log.gone(0, 99).unwrap();
+    link.call("log_delete", json!({"gone": gone_there}))
+        .unwrap();
+    let next = log.changes(Some(&at), 99, usize::MAX).unwrap();
+    link.call("log_copy", json!({"changes": next})).unwrap();
+    shows(&a, &[(&there, "sent")]);
+    go.send(()).unwrap();
+    shows(&a, &[]);
+
+    drop(link);
+    off(&coordinator, "b");
+    let again = a.owner("delete_agent", json!({"agent": there}));
+    assert_eq!(again["deletion"]["state"], "waits", "{again}");
+    shows(&a, &[(&there, "waits")]);
+}
+
 /// Cut off while it deletes one, a worker is asked for it again under the same
 /// ID; one whose restart left it unknown is asked anew, and says it is gone.
 #[test]

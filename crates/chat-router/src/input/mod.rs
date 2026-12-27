@@ -26,6 +26,14 @@ pub(super) struct Command<'u> {
     photo_path: Option<&'u str>,
 }
 
+/// What came of a send off the router's thread.
+pub(super) struct Sent {
+    pub(super) result: Result<Value>,
+    /// How one that failed stands with its worker: none while that does not
+    /// answer, an inner none when it has no such message.
+    pub(super) standing: Option<Option<Value>>,
+}
+
 /// A `send_message` call running off the router thread (e.g. an agy send
 /// waiting on its pane typing lock, `clear_prompt`, or screen confirmation)
 /// and any later input to that same chat held in order behind it.
@@ -36,8 +44,14 @@ pub(super) struct InFlightSend {
     pub(super) images_empty: bool,
     pub(super) voice_transcript: Option<String>,
     pub(super) cut: Vec<(&'static str, Option<u32>, u32)>,
-    pub(super) receiver: Option<std::sync::mpsc::Receiver<Result<Value>>>,
+    pub(super) receiver: Option<std::sync::mpsc::Receiver<Sent>>,
     pub(super) held: std::collections::VecDeque<Incoming>,
+    /// Its text, where the worker saves it under a request: sent again until that answers.
+    pub(super) again: Option<String>,
+    /// How often the worker answered that it has no such message.
+    pub(super) missed: u8,
+    /// A stop took back what waits: it is not sent again.
+    pub(super) dropped: bool,
 }
 
 /// The conversation an input goes to.

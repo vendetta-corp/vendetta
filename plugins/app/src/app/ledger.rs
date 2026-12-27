@@ -9,7 +9,8 @@
 //! sequence. The router's offset settles it, after a restart too: below it,
 //! taken (`Sent`); not below it and gone from memory, lost in a restart
 //! (`Lost`): the device that sent it hears so (`lost`), and the same send
-//! again runs.
+//! again runs. One the router took and its agent's worker never got is lost
+//! the same way, as the router says.
 use super::*;
 
 /// The most commands kept, newest last, and how long one is.
@@ -153,6 +154,25 @@ impl State {
         if changed && let Err(error) = self.save() {
             eprintln!("app: sends the router took were not saved: {error:#}");
         }
+    }
+
+    /// The router took the send `id`, and a restart cut it short before its
+    /// agent's worker had it: whether a device is told to send it again.
+    pub(crate) fn send_lost(&mut self, id: &str, message: &str, topic: &Option<String>) -> bool {
+        let mut commands = self.persisted.commands.iter_mut().rev();
+        let Some(command) = commands.find(|command| command.id == id) else {
+            return false;
+        };
+        command.outcome = Outcome::Lost {
+            message: message.to_owned(),
+            topic: topic.clone(),
+        };
+        self.lost_sends += 1;
+        self.wakers.wake();
+        if let Err(error) = self.save() {
+            eprintln!("app: a send cut short by a restart was not saved: {error:#}");
+        }
+        true
     }
 
     /// `device`'s sends lost in a restart, for it to send again: the
