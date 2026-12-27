@@ -249,6 +249,9 @@ pub struct CoordinatorStatusReply {
     /// `off` or while it runs none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The web app's address, where links to that app open; absent when it has none of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_address: Option<String>,
 }
 
 /// The proxies a coordinator runs for its workers (docs/dev/coordinator-proxies.md):
@@ -912,6 +915,7 @@ mod tests {
                 tools: true,
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
+            web_address: Some("https://web.example".into()),
         });
     }
 

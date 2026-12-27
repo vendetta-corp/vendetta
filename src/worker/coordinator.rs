@@ -61,20 +61,27 @@ fn remember_master(
 
 const APP_FILE: &str = "app.json";
 
+/// The coordinator's own app and the web app's address, as `coordinator_app` answers.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct ToldApp {
+    app_url: Option<String>,
+    #[serde(default)]
+    web_address: Option<String>,
+}
+
 /// What the coordinator last said of its own app, kept in `directory`.
-fn told_app(directory: &Path) -> Option<String> {
-    std::fs::read(directory.join(APP_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
-        .flatten()
+fn told_app(directory: &Path) -> ToldApp {
+    let kept = std::fs::read(directory.join(APP_FILE)).ok();
+    kept.and_then(|kept| serde_json::from_slice(&kept).ok())
+        .unwrap_or_default()
 }
 
 /// Keeps what the coordinator said of its own app in `directory`: whether it changed.
-fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
-    if told_app(directory).as_deref() == app_url {
+fn remember_app(directory: &Path, app: &ToldApp) -> Result<bool> {
+    if told_app(directory) == *app {
         return Ok(false);
     }
-    write_private(&directory.join(APP_FILE), &serde_json::to_vec(&app_url)?)?;
+    write_private(&directory.join(APP_FILE), &serde_json::to_vec(app)?)?;
     Ok(true)
 }
 
@@ -82,7 +89,7 @@ fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
 /// changed. No answer, as from one that is stopping, changes nothing: its app's
 /// page needs this worker then.
 fn answered_app(directory: &Path, answer: Result<serde_json::Value>) -> Result<bool> {
-    remember_app(directory, answer?["app_url"].as_str())
+    remember_app(directory, &serde_json::from_value(answer?)?)
 }
 
 /// Asks the coordinator for its own app's address, on a thread and channel
@@ -432,7 +439,10 @@ pub fn status() -> CoordinatorStatusReply {
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
     status.proxies = vendetta_base::proxies::told().filter(|proxies| proxies.any());
-    status.app_url = enrollment().and_then(|_| told_app(&directory()));
+    let app = enrollment()
+        .map(|_| told_app(&directory()))
+        .unwrap_or_default();
+    (status.app_url, status.web_address) = (app.app_url, app.web_address);
     status.worker_name = enrollment()
         .map(|_| vendetta_projects::projects::registry::me())
         .filter(|name| !name.is_empty());
@@ -460,6 +470,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 master: None,
                 proxies: None,
                 app_url: None,
+                web_address: None,
             });
             true
         }
@@ -718,6 +729,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     crate::worker::fleet::changed(hooks);
     // Deletions made while unlinked, or that it did not answer.
     crate::worker::fleet::retell_deleted();
+    vendetta_agents::agents::message_log::linked();
     vendetta_projects::projects::registry::want_sync();
     *WANT_APP.lock().unwrap() = None;
     ask_app(&link, hooks);
@@ -1478,20 +1490,22 @@ mod tests {
     fn the_coordinators_app_is_kept_until_it_changes() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
-        assert_eq!(told_app(directory), None);
-        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
-        assert!(!remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
-        assert_eq!(
-            told_app(directory).as_deref(),
-            Some("wss://fleet-app.example/v1")
+        assert_eq!(told_app(directory), ToldApp::default());
+        let answer = |web: Option<&str>| serde_json::json!({"app_url": "wss://fleet-app.example/v1", "web_address": web});
+        assert!(answered_app(directory, Ok(answer(None))).unwrap());
+        assert!(!answered_app(directory, Ok(answer(None))).unwrap());
+        let web = Some("https://web.example");
+        assert!(
+            answered_app(directory, Ok(answer(web))).unwrap(),
+            "its web app moved"
         );
+        let told = told_app(directory);
+        assert_eq!(told.app_url.as_deref(), Some("wss://fleet-app.example/v1"));
+        assert_eq!(told.web_address.as_deref(), web);
         assert!(answered_app(directory, Err(anyhow::anyhow!("the link ended"))).is_err());
-        assert_eq!(
-            told_app(directory).as_deref(),
-            Some("wss://fleet-app.example/v1")
-        );
+        assert_eq!(told_app(directory), told);
         assert!(answered_app(directory, Ok(serde_json::json!({ "app_url": null }))).unwrap());
-        assert_eq!(told_app(directory), None);
+        assert_eq!(told_app(directory), ToldApp::default());
     }
 
     #[test]
@@ -1507,13 +1521,17 @@ mod tests {
     fn leaving_forgets_what_the_coordinator_told() {
         let directory = tempfile::tempdir().unwrap();
         let directory = directory.path();
-        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        let app = ToldApp {
+            app_url: Some("wss://fleet-app.example/v1".into()),
+            web_address: None,
+        };
+        assert!(remember_app(directory, &app).unwrap());
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
-        assert_eq!(told_app(directory), None);
+        assert_eq!(told_app(directory), ToldApp::default());
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());

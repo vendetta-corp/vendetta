@@ -204,6 +204,15 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("credential_get", json!({"name": "fixture"})),
         ("credential_put", json!({"credential": {}})),
         ("credential_forget", json!({"name": "fixture"})),
+        (
+            "fleet_delete_later",
+            json!({"agent": key(&a.id, "fixture:session")}),
+        ),
+        ("log_anew", json!({})),
+        ("log_at", json!({})),
+        ("log_copy", json!({"changes": {}})),
+        ("log_delete", json!({"gone": []})),
+        ("log_file", json!({"hash": "0", "offset": 0, "data": null})),
     ];
     // Every call a link can make is one of these, or serves a contained
     // worker what is its own: a new one is to be classified here too.

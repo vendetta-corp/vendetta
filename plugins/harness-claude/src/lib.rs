@@ -6,6 +6,7 @@ mod blocker;
 mod commands;
 mod composer;
 mod models;
+mod quiet;
 pub mod reload;
 mod titles;
 mod tools;
@@ -26,9 +27,9 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::{
-    Command, HiddenInput, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message,
-    ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent,
-    Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
+    Background, Command, HiddenInput, LogOnly, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES,
+    Message, ParseContext, Plugin, ProgressBlocks, Reported, ResumeTarget, SessionLayout,
+    TurnEvent, Unattended, UsageRecords, complete_line, header_identity, owned, resume_from_file,
     session_metadata,
     wire::{AccountLimits, Asks},
 };
@@ -449,11 +450,7 @@ impl Plugin for Claude {
     }
 
     fn is_given(&self, value: &Value) -> bool {
-        let origin = &value["origin"];
-        user(value)
-            && origin["kind"] == "plugin"
-            && origin["name"] == "vendetta"
-            && origin["asUser"] == true
+        given(value)
     }
 
     fn checks_links(&self) -> bool {
@@ -521,6 +518,14 @@ impl Plugin for Claude {
                         .is_some_and(|text| !text.trim_start().starts_with(['<', '['])))
     }
 
+    fn ended_work<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        ended_task(value)
+    }
+
+    fn background<'v>(&self, value: &'v Value) -> Vec<Background<'v>> {
+        background(value)
+    }
+
     fn is_final_record(&self, value: &Value) -> bool {
         is_final(value)
     }
@@ -571,14 +576,14 @@ impl Plugin for Claude {
         true
     }
 
+    fn quiet(&self, value: &Value) -> bool {
+        quiet::quiet(value)
+    }
+
     fn prompt_images(&self, value: &Value) -> Vec<MessageImage> {
         reminder_content(value)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|block| block["type"] == "image")
-            .filter_map(|block| read_image(block).ok())
-            .collect()
+            .map(content_images)
+            .unwrap_or_default()
     }
 
     fn asks(&self, name: &str) -> Option<Asks> {
@@ -599,6 +604,14 @@ impl Plugin for Claude {
 
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
         call_inputs(value)
+    }
+
+    fn log_only(&self, value: &Value) -> Option<LogOnly> {
+        log_only(value)
+    }
+
+    fn holds_words(&self, value: &Value) -> bool {
+        holds_words(value)
     }
 
     fn steered_prompts(&self, value: &Value) -> Vec<(String, bool)> {
@@ -834,6 +847,20 @@ fn transient_error(value: &Value) -> bool {
     api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
 }
 
+/// Whether a record is what the owner sent through Vendetta: the mod marks that, and its name
+/// alone is on its own prompts too.
+fn given(value: &Value) -> bool {
+    let queued = &value["attachment"];
+    match root(value) && queued_prompt(queued) {
+        true => sent_for_owner(&queued["origin"]),
+        false => user(value) && sent_for_owner(&value["origin"]),
+    }
+}
+
+fn sent_for_owner(origin: &Value) -> bool {
+    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] == true
+}
+
 /// The mod's own prompt that continues such a turn; not the user's input, as the commands it
 /// passes on are.
 fn continuation(value: &Value) -> bool {
@@ -868,17 +895,19 @@ fn steered(value: &Value) -> Vec<(String, bool)> {
     if !tool_result(value) {
         return Vec::new();
     }
-    value["message"]["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
-        .map(|text| (text.trim(), text.ends_with('\n')))
-        // Tagged input, such as another session's message, is not a prompt.
+    // Tagged input, such as another session's message, is not a prompt.
+    steered_texts(value)
         .filter(|(text, given)| !text.is_empty() && (*given || !text.starts_with('<')))
         .map(|(text, given)| (text.to_owned(), given))
         .collect()
+}
+
+fn steered_texts(value: &Value) -> impl Iterator<Item = (&str, bool)> {
+    let blocks = value["message"]["content"].as_array().into_iter().flatten();
+    blocks
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str()?.strip_prefix(STEERED))
+        .map(|text| (text.trim(), text.ends_with('\n')))
 }
 
 fn tool_block(block: &Value) -> bool {
@@ -1048,6 +1077,194 @@ fn own_command(value: &Value) -> bool {
         .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
 }
 
+/// Tags of what Claude Code writes in a user's place, and nobody said.
+const UNSAID: &[&str] = &[
+    "<bash-stderr>",
+    "<bash-stdout>",
+    "<command-",
+    "<local-command-",
+    "<system-reminder>",
+    "<task-notification>",
+];
+
+/// Whether anybody said `text`.
+fn is_said(text: &str) -> bool {
+    let text = text.trim_start();
+    !text.is_empty() && !UNSAID.iter().any(|tag| text.starts_with(tag))
+}
+
+/// Tags of what others send the session: another session or teammate, or a channel.
+const OTHERS: &[&str] = &[
+    "<agent-message",
+    "<channel",
+    "<cross-session-message",
+    "<teammate-message",
+];
+
+/// Whose words an `origin` says a message has.
+#[derive(PartialEq, Eq)]
+enum By {
+    /// The owner's, also through Vendetta.
+    Owner,
+    Other,
+    /// A finished task's notice, which a subagent's report handed back is too.
+    Nobody,
+}
+
+fn by(origin: &Value) -> By {
+    match origin["kind"].as_str() {
+        _ if origin["handback"] == true => By::Nobody,
+        Some("task-notification") => By::Nobody,
+        None | Some("human") => By::Owner,
+        Some("plugin") if sent_for_owner(origin) => By::Owner,
+        Some(_) => By::Other,
+    }
+}
+
+/// What Claude keeps in forms history passes over: a shell line (`!ls`), a command that needs no
+/// agent, a prompt that begins with a tag or came while it worked, and another session's message;
+/// and the command Vendetta has it load its mod with.
+fn log_only(value: &Value) -> Option<LogOnly> {
+    if !root(value) {
+        return None;
+    }
+    if value["type"] == "attachment" {
+        let queued = &value["attachment"];
+        if !queued_prompt(queued) {
+            return None;
+        }
+        let text = content_text(&queued["prompt"]);
+        let images = content_images(&queued["prompt"]);
+        let meta = queued["isMeta"] == true || value["isMeta"] == true;
+        let said = is_said(&text) || text.is_empty() && !images.is_empty();
+        return match by(&queued["origin"]) {
+            By::Owner if said && !meta => Some(LogOnly::Prompt { text, images }),
+            By::Other if is_said(&text) => Some(LogOnly::Told(text)),
+            _ => None,
+        };
+    }
+    if value["type"] == "system" {
+        let text = value["content"].as_str()?;
+        let command = value["subtype"] == "local_command" && text.starts_with("<command-name>");
+        return command.then(|| LogOnly::Command(text.to_owned()));
+    }
+    let origin = &value["origin"];
+    if value["type"] == "user" && origin["kind"] == "peer" {
+        let text = content_text(&value["message"]["content"]);
+        return (by(origin) == By::Other).then_some(LogOnly::Told(text));
+    }
+    if tool_result(value) {
+        let tagged = steered_texts(value)
+            .filter(|(text, given)| !given && text.starts_with('<') && is_said(text));
+        let tagged: Vec<_> = tagged.map(|(text, _)| without_reminder(text)).collect();
+        let others = |text: &&str| OTHERS.iter().any(|tag| text.starts_with(tag));
+        let text = tagged.join("\n");
+        return if tagged.is_empty() {
+            None
+        } else if tagged.iter().all(others) {
+            Some(LogOnly::Told(text))
+        } else {
+            Some(LogOnly::Prompt {
+                text,
+                images: Vec::new(),
+            })
+        };
+    }
+    let content = reminder_content(value)?;
+    let text = content_text(content);
+    if origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && text.starts_with("<command-name>/reload-plugins</command-name>")
+    {
+        return Some(LogOnly::Reload);
+    }
+    // History shows that whatever it begins with.
+    if given(value) {
+        return None;
+    }
+    if text.starts_with("<bash-input>") {
+        return Some(LogOnly::Command(text));
+    }
+    if text.starts_with('<') && is_said(&text) {
+        return match by(origin) {
+            By::Owner => Some(LogOnly::Prompt {
+                text,
+                images: content_images(content),
+            }),
+            By::Other => Some(LogOnly::Told(text)),
+            By::Nobody => None,
+        };
+    }
+    None
+}
+
+/// A prompt that came while Claude worked.
+fn queued_prompt(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
+}
+
+/// `text` without the reminder Claude put behind it.
+fn without_reminder(text: &str) -> &str {
+    let reminder = (text.trim_end().ends_with("</system-reminder>"))
+        .then(|| text.rfind("\n<system-reminder>"))
+        .flatten();
+    text[..reminder.unwrap_or(text.len())].trim()
+}
+
+/// The words of a message's content, but for Claude's reminders.
+fn content_text(content: &Value) -> String {
+    let text = match content {
+        Value::String(text) => without_reminder(text).to_owned(),
+        content => (content.as_array().into_iter().flatten())
+            .filter_map(|block| block["text"].as_str())
+            .filter(|text| !text.trim_start().starts_with("<system-reminder>"))
+            .map(without_reminder)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    text.trim().to_owned()
+}
+
+fn content_images(content: &Value) -> Vec<MessageImage> {
+    (content.as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "image")
+        .filter_map(|block| read_image(block).ok())
+        .collect()
+}
+
+/// Whether a record nothing was taken from looks like somebody's words: a user's text, or what
+/// has a sender.
+fn holds_words(value: &Value) -> bool {
+    if !root(value)
+        || value["isMeta"] == true
+        || value["isCompactSummary"] == true
+        || by(&value["origin"]) == By::Nobody
+        || queued_prompt(&value["attachment"])
+    {
+        return false;
+    }
+    let sent = |of: &Value| {
+        let origin = &of["origin"];
+        let mode = of["commandMode"].as_str();
+        by(origin) != By::Nobody
+            && (of["humanTurn"] == true
+                || mode.is_some_and(|mode| mode != "task-notification")
+                || matches!(origin["kind"].as_str(), Some("human" | "peer")))
+    };
+    let content = &value["message"]["content"];
+    // Also in blocks of a kind that is not known.
+    let user = value["type"] == "user"
+        && match content {
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                let text = block["text"].as_str();
+                let text = text.map(|text| text.strip_prefix(STEERED).unwrap_or(text));
+                !tool_block(block) && text.is_none_or(is_said)
+            }),
+            content => content.as_str().is_some_and(is_said),
+        };
+    user || value["type"] != "assistant" && (sent(value) || sent(&value["attachment"]))
+}
+
 /// The line Claude writes where its turn was interrupted: a block, as typed text is not.
 fn interrupted(value: &Value) -> bool {
     reminder_content(value)
@@ -1070,6 +1287,135 @@ fn task_notification(value: &Value) -> Option<Option<String>> {
             .map(|(id, _)| id.trim().to_owned())
             .filter(|id| !id.is_empty()),
     )
+}
+
+/// The background work a call asks for, or its result says was started.
+fn background(value: &Value) -> Vec<Background<'_>> {
+    if !root(value) {
+        return Vec::new();
+    }
+    if value["type"] != "user" || result_ids(value).is_empty() {
+        return calls(value)
+            .into_iter()
+            .filter(|(_, _, input)| input["run_in_background"] == true)
+            .filter_map(|(id, _, _)| id.map(Background::Asked))
+            .collect();
+    }
+    let result = &value["toolUseResult"];
+    let status = result["status"].as_str().unwrap_or_default();
+    let launched = status.ends_with("_launched") || result["isAsync"] == true;
+    let id = [
+        &result["backgroundTaskId"],
+        &result["resumedAgentId"],
+        &result["revivedAgentId"],
+        &result["subscription"]["taskId"],
+    ]
+    .into_iter()
+    // Claude's todo list calls its entries tasks too.
+    .chain(
+        (launched || !result["persistent"].is_null() || !result["timeoutMs"].is_null())
+            .then_some(&result["taskId"]),
+    )
+    .chain(launched.then_some(&result["agentId"]))
+    .find_map(Value::as_str);
+    if id.is_none()
+        && let Some(moved) = moved_call(value)
+    {
+        return vec![moved];
+    }
+    let failed = || {
+        let blocks = value["message"]["content"].as_array();
+        blocks.is_some_and(|blocks| blocks.iter().any(|block| block["is_error"] == true))
+    };
+    match id {
+        Some(id) => vec![Background::Started(id)],
+        // A teammate among them, whose end is told otherwise.
+        None if launched || status.ends_with("_spawned") => vec![Background::Unknown],
+        None if status == "completed" || failed() => vec![Background::Nothing],
+        None => Vec::new(),
+    }
+}
+
+/// What a result says in words alone: a long call to an MCP server that Claude moved to the
+/// background, or refused to make again while it runs there, or those its script tool left there.
+/// Claude's own words begin the result, or in a script's a line: elsewhere they are quoted. What a
+/// command printed, a file has or a subagent reports may be the same, and doesn't count.
+fn moved_call(value: &Value) -> Option<Background<'_>> {
+    const SAID: [(&str, &str); 2] = [
+        ("MCP tool \"", "to the background as task"),
+        (
+            "This call did not run.",
+            "running in the background as task",
+        ),
+    ];
+    const SCRIPT: &str = "MCP calls that moved to the background and keep running:";
+    let result = &value["toolUseResult"];
+    // Every command's has `isImage`.
+    if ["isImage", "file", "filenames", "agentId"]
+        .iter()
+        .any(|field| !result[*field].is_null())
+    {
+        return None;
+    }
+    let blocks = value["message"]["content"].as_array()?;
+    let results = blocks.iter().filter(|block| block["type"] == "tool_result");
+    let mut texts = results.flat_map(|block| {
+        let inner = block["content"].as_array().into_iter().flatten();
+        inner
+            .map(|inner| &inner["text"])
+            .chain([&block["content"]])
+            .filter_map(Value::as_str)
+    });
+    texts.find_map(|text| {
+        let after = SAID.iter().find_map(|(begins, said)| {
+            let (_, after) = text.strip_prefix(begins)?.split_once(said)?;
+            Some(after)
+        });
+        if let Some(after) = after {
+            let id = after.trim_start_matches([' ', '"', '\'', '`']);
+            let end = id.find(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)));
+            return Some(match &id[..end.unwrap_or(id.len())] {
+                "" => Background::Unknown,
+                id => Background::Started(id),
+            });
+        }
+        let left = text.lines().any(|line| {
+            let line = line.strip_prefix("<log>").unwrap_or(line);
+            let line = line.strip_prefix("[stderr] ").unwrap_or(line);
+            line.starts_with(SCRIPT)
+        });
+        left.then_some(Background::Unknown)
+    })
+}
+
+/// The background task whose end Claude is told of, between turns or, as an
+/// attachment, within one, or that it stopped. A monitor's events have no
+/// status, nor has its time running out.
+fn ended_task(value: &Value) -> Option<&str> {
+    let stopped = &value["toolUseResult"];
+    if root(value) && value["type"] == "user" && stopped["task_type"].is_string() {
+        return stopped["task_id"].as_str();
+    }
+    let text = if root(value) && value["type"] == "attachment" {
+        &value["attachment"]["prompt"]
+    } else {
+        reminder_content(value)?
+    };
+    let body = text
+        .as_str()?
+        .trim_start()
+        .strip_prefix("<task-notification>")?;
+    let within = |tag: &str| {
+        let (_, rest) = body.split_once(&format!("<{tag}>"))?;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    let ended = match within("status") {
+        Some(status) => matches!(status, "completed" | "failed" | "killed" | "stopped"),
+        None => within("event").is_some_and(|event| {
+            event.starts_with("[Monitor expired after") || event.starts_with("[Monitor timed out")
+        }),
+    };
+    ended.then(|| within("task-id"))?
 }
 
 fn reminder_content(value: &Value) -> Option<&Value> {

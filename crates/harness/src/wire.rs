@@ -149,6 +149,19 @@ pub struct HistoryRead {
     pub before_ms: Option<i64>,
 }
 
+/// Whether the newest turn is over, and all of the background `work` named by
+/// its ids, and what the transcript shows was started, ended before that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnOverRead {
+    pub session: SessionRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<String>,
+    /// When the agent's process started: what one before it ran is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
+}
+
 /// What history includes besides prompts and final replies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +184,15 @@ pub struct LogRead {
     pub offset: u64,
     /// The `mark` of the part that ended there.
     pub mark: u64,
+}
+
+/// The transcript at exactly `path`, and a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaidSince {
+    pub session_id: String,
+    pub path: PathBuf,
+    pub at_ms: i64,
 }
 
 /// What one part of a transcript says.
@@ -207,6 +229,9 @@ pub enum LogSaid {
         images: Vec<MessageImage>,
         /// A slash command, as the harness logs it.
         command: bool,
+        /// History leaves it out, for the form it is stored in.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unshown: bool,
         /// Vendetta's Mod gave it, by the record's mark.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         given: bool,
@@ -241,6 +266,9 @@ pub enum LogSaid {
     },
     Notice {
         what: Noted,
+        /// Its words, where it has any.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
     },
 }
 
@@ -252,15 +280,38 @@ pub enum Asks {
     Approval,
 }
 
-/// What the log notes without words.
+impl LogSaid {
+    /// Whether somebody said it to the agent, whoever: a prompt, any command, an answer. Not what
+    /// comes by itself, as a finished task's notice or a compaction's summary does.
+    pub fn told(&self) -> bool {
+        matches!(
+            self,
+            Self::Prompt { .. }
+                | Self::Result {
+                    answer: Some(_),
+                    ..
+                }
+                | Self::Notice {
+                    what: Noted::Told,
+                    ..
+                }
+        )
+    }
+}
+
+/// What the log notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Noted {
     Interrupted,
     /// A background job of its own ended.
     FollowUp,
-    /// Input no person typed, as another agent's message or a compaction's summary.
+    /// Input nobody gave, as a compaction's summary.
     Woken,
+    /// Something said to the agent that the chat does not show, as another session's message.
+    Told,
+    /// Vendetta had the harness load its plugins again.
+    Reloaded,
     /// The reply before was sent back to the agent, and is not shown.
     SentBack,
     /// The error before was passed over, and is not shown.
@@ -268,6 +319,8 @@ pub enum Noted {
     /// A record longer than any reader takes.
     TooLong,
     Unreadable,
+    /// Something seems to be said in it, in a form not known here.
+    UnknownForm,
 }
 
 /// A conversation's newest few messages, as of its transcript's size and time.

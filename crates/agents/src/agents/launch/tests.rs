@@ -51,6 +51,9 @@ fn a_restore_requires_matching_persisted_metadata() {
     let original = entry.clone();
     entry.cwd = "/".into();
     assert!(restored.validate(&entry).is_err());
+    // A live agent that went elsewhere since resumes where its transcript began.
+    crate::agents::harness::at_home(&mut entry).unwrap();
+    restored.validate(&entry).unwrap();
     entry = original;
     // A conversation whose transcript is gone resumes nothing.
     fs::remove_file(&path).unwrap();

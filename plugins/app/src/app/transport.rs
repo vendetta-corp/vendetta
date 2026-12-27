@@ -24,7 +24,7 @@ impl App {
             }
         };
         let mut app = Self::with_hub(service.hub.clone(), stop);
-        app.public_url = Some(settings.public_url.clone());
+        app.web = settings.web_client();
         Ok(app)
     }
 
@@ -34,7 +34,7 @@ impl App {
             stop,
             inbox: None,
             pages: pages_directory(),
-            public_url: None,
+            web: None,
             quiet: false,
             routine: false,
             flagged: false,
@@ -48,8 +48,8 @@ impl App {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_public_url(mut self, url: &str) -> Self {
-        self.public_url = Some(url.into());
+    pub(crate) fn with_web(mut self, url: &str, web_address: Option<&str>) -> Self {
+        self.web = vendetta_protocol::WebClient::new(url, web_address);
         self
     }
 
@@ -795,7 +795,7 @@ impl Transport for App {
         // Pages the reply links travel with its last part; only their paths
         // enter the rendered payload, so delivery receipts stay small.
         let linked = if markdown {
-            page_links(text, &self.pages, self.public_url.as_deref(), |page| {
+            page_links(text, &self.pages, self.web.as_ref(), |page| {
                 self.hub.lock().page_elsewhere(page)
             })
         } else {
@@ -813,7 +813,7 @@ impl Transport for App {
     }
 
     fn page_link(&self, page: &str) -> Option<String> {
-        vendetta_protocol::page_link(self.public_url.as_deref()?, page)
+        Some(self.web.as_ref()?.page(page))
     }
 
     /// The anchor goes on the reply's first part.

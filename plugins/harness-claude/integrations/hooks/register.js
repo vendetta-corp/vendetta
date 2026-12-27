@@ -205,6 +205,12 @@ export const register = on => {
       void bridge.publish(api);
     }
   });
+  // Observed: the owner types in the box, which a message of ours then leaves alone.
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e);
+    void bridge.edited(nativeApi($), e, box.text);
+    return box;
+  });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
     // the session waits on it.

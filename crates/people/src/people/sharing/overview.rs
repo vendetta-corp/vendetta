@@ -792,13 +792,12 @@ pub fn connect(name: &str) -> Result<wire::Connect> {
             target,
             true,
         );
-        let code = &answer.code;
-        answer.qr = format!("{}#pair={code}", address.url);
-        answer.invite = format!("Open {} and enter {code}.", address.url);
+        answer.qr = format!("{}#pair={}", address.url, answer.code);
+        answer.invite = format!("Open {} and enter {}.", address.url, answer.code);
         answer.url = address.url;
         answer.fallback_url = address.fallback;
     }
-    Ok(answer)
+    Ok(in_web_app(answer, paired["web_address"].as_str()))
 }
 
 /// Their worker's pairing code as the apps hand it over.
@@ -815,9 +814,39 @@ pub(crate) fn connect_answer(paired: &Value) -> wire::Connect {
     }
 }
 
+/// With a web app at an address of its own, one link there holds their address and the code.
+fn in_web_app(mut answer: wire::Connect, web_address: Option<&str>) -> wire::Connect {
+    let link = |url: &str| vendetta_protocol::WebClient::new(url, web_address)?.pair(&answer.code);
+    if let Some(pair) = link(&answer.url) {
+        answer.fallback_url = answer.fallback_url.as_deref().and_then(link);
+        answer.invite = format!("Open {pair} and press Pair.");
+        answer.qr = pair;
+    }
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_invite_is_one_link_in_the_web_app_and_else_an_address_and_a_code() {
+        let paired = json!({"code": "CODE", "qr": "vendetta://pair?url=x&code=CODE",
+            "web_url": "https://ana.ts.net/", "expires_ms": 7});
+        let mut answer = connect_answer(&paired);
+        answer.fallback_url = Some("https://host.ts.net:8744/".into());
+        assert_eq!(answer.invite, "Open https://ana.ts.net/ and enter CODE.");
+        assert_eq!(in_web_app(answer.clone(), None), answer);
+        let web = in_web_app(answer, Some("https://web.ts.net"));
+        let link = "https://web.ts.net/#/at/ana.ts.net/pair/CODE";
+        assert_eq!(web.qr, link);
+        assert_eq!(web.invite, format!("Open {link} and press Pair."));
+        assert_eq!(web.url, "https://ana.ts.net/");
+        assert_eq!(
+            web.fallback_url.as_deref(),
+            Some("https://web.ts.net/#/at/host.ts.net:8744/pair/CODE")
+        );
+    }
 
     fn titled(titles: &[&str]) -> Vec<wire::SharingItem> {
         titles

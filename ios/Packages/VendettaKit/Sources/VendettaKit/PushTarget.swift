@@ -6,14 +6,22 @@ public struct PushTarget: Equatable, Sendable {
     public var topic: String?
     public var fleetKey: String?
 
-    public init(topic: String?, fleetKey: String?) {
+    /// The computer that sent it, whose id `topic` is: the one the app is connected to, the
+    /// paired server, or a worker pushing for itself (`worker` in the payload).
+    public enum Sender: Equatable, Sendable { case here, paired, worker(String) }
+    public var sender: Sender
+
+    public init(topic: String?, fleetKey: String?, sender: Sender = .here) {
         self.topic = topic
         self.fleetKey = fleetKey
+        self.sender = sender
     }
 
     /// From a push's payload, as `plugins/app/src/apns.rs` sends it.
     public init(_ info: [AnyHashable: Any]) {
-        self.init(topic: info["topic"] as? String, fleetKey: info["fleet_key"] as? String)
+        self.init(
+            topic: info["topic"] as? String, fleetKey: info["fleet_key"] as? String,
+            sender: (info["worker"] as? String).map(Sender.worker) ?? .paired)
     }
 
     public enum Resolution: Equatable, Sendable {
