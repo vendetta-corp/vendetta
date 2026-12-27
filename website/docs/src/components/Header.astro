@@ -1,19 +1,22 @@
 ---
-// The site's nav bar, slimmer: logo, "Docs" with the version, search in the middle, GitHub, Install.
+// The site's nav bar, slimmer: logo, "Docs" with the version, search in the middle, light or dark, Install.
 import Search from "virtual:starlight/components/Search";
-import logo from "../../../shared/logo.svg?url";
 import { DOCS_VERSION, INSTALL_URL, SITE_URL } from "../consts";
+import ModeSigns from "./ModeSigns.astro";
 ---
 
 <div class="vt-nav">
   <a class="vt-logo" href={SITE_URL} aria-label="Vendetta">
-    <img src={logo} alt="" width="37" height="24" />
+    <svg viewBox="0 0 98 64" aria-hidden="true"><path class="logo-v" d="M4 14h10.5L22 39.5 29.5 14H40L28 50H16Z"/><path class="logo-v" d="M42 14h33v9H63v27H54V23H42Z"/><rect class="logo-cursor" x="78" y="45" width="18" height="5"/></svg>
   </a>
   <span class="vt-title">
     <a class="vt-docs" href="/">Docs</a>
     <span class="vt-version" aria-label={`Version ${DOCS_VERSION}`}>{DOCS_VERSION}</span>
   </span>
-  <div class="vt-search print:hidden"><Search /></div>
+  <div class="vt-search"><Search /></div>
+  <button type="button" class="vt-mode" data-mode-toggle aria-label="Switch between light and dark" title="Switch between light and dark">
+    <ModeSigns />
+  </button>
   <a class="vt-install" href={INSTALL_URL}>Install</a>
 </div>
 
