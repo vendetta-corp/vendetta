@@ -170,7 +170,12 @@ async function setup(context: ServerContext) {
 
 /** What OpenCode 1 runs of this file, in its terminal: only the word that it is too old. */
 async function server() {
-  createReporter().publish("", { state: "unknown", activity: "started", detail: "Needs OpenCode 2: this is OpenCode 1" });
+  const reporter = createReporter();
+  const tell = () => {
+    if (!reporter.known()) setTimeout(tell, 5000).unref?.();
+    else reporter.publish("", { state: "unknown", activity: "started", detail: "Needs OpenCode 2: this is OpenCode 1" });
+  };
+  tell();
   return {};
 }
 

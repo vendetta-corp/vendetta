@@ -29,13 +29,13 @@ const records = (dir: string): Record<string, Signal> => Object.fromEntries(
     .map(name => [name, JSON.parse(readFileSync(join(dir, "vendetta", name), "utf8"))]));
 
 /** A terminal, a process of its own, whose service has `state`. */
-async function terminal(dir: string, state: State) {
+async function terminal(dir: string, state: State, names: string[] = []) {
   const waiting: (() => void)[] = [];
   const calls: Call[] = [], reads: Call[] = [];
   const child: Subprocess = Bun.spawn([process.execPath, "--preload", join(root, "tests/interactive-helper.ts"),
-    join(root, "tests/fixtures/opencode_terminal.ts"), JSON.stringify(state)], {
+    join(root, "tests/fixtures/opencode_terminal.ts"), JSON.stringify(state), ...names], {
     cwd: dir, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, XDG_STATE_HOME: dir, TMUX: "", TMUX_PANE: "" },
+    env: { ...process.env, XDG_STATE_HOME: dir, TMUX: "", TMUX_PANE: "", VENDETTA_TEST_OPENCODE_NAME_MS: "20" },
     ipc: (message: any) => { if (message.call) calls.push({ method: message.call, input: message.input });
       else if (message.read) reads.push({ method: message.read, input: message.input }); else waiting.shift()?.(); },
   });
@@ -439,6 +439,22 @@ test("the running subagents of its own session are listed", async () => {
   const listed = (await at.ask("tools")).subagents!;
   expect(listed.map(each => [each.id, each.status])).toEqual([["ses_run", "running"], ["ses_ask", "waiting"]]);
   expect(listed[0]).toMatchObject({ description: "Find it", kind: "explore", model: "m", started_ms: 1 });
+});
+
+test("a terminal whose process cannot be named at first is told of once it can", async () => {
+  const dir = folder("unnamed"), names = join(dir, "names");
+  writeFileSync(names, `#!/bin/sh\n[ -e "${dir}/ready" ] || { echo >> "${dir}/asked"; exit 1; }\nprintf '{"boot":"b","starts":{"%s":"7"}}' "$1"\n`);
+  chmodSync(names, 0o755);
+  const at = await terminal(dir, showing("ses_a", { ses_a: {} }), [names]);
+  expect(records(dir)).toEqual({});
+  await at.show(showing("ses_a", { ses_a: { running: true } }));
+  writeFileSync(join(dir, "ready"), "");
+  for (const end = Date.now() + 5000; !Object.keys(records(dir)).length && Date.now() < end;) await Bun.sleep(5);
+  expect(at.signal()).toMatchObject({ session_id: "ses_a", state: "running", process_start: "7" });
+  // What it shows is followed from then on, and it takes messages.
+  await at.show(showing("ses_b", { ses_b: {} }));
+  expect(at.signal()).toMatchObject({ session_id: "ses_b" });
+  expect(await at.ask("text", { text: "hello" })).toMatchObject({ ok: true });
 });
 
 test("a state folder that cannot be written leaves the terminal running", async () => {

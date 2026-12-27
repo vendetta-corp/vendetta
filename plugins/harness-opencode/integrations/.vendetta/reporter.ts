@@ -23,7 +23,7 @@ export type Status = {
 /** This process's record, one at a time: of the session it shows, `""` for none. */
 export function createReporter() {
   const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
-  const processStart = processIdentity([process.pid]).starts.get(String(process.pid)) ?? "";
+  let processStart = "";
   let session: string | undefined;
   /** The last record, and the last with its background left out: work that ends or begins there
    * leaves the time its turn ended. */
@@ -38,6 +38,13 @@ export function createReporter() {
   }
 
   return {
+    /** Whether the process can be named, which a record needs: a Mac asks `vendetta`, which may be too busy
+     * to answer in time, so one that cannot yet is asked again. */
+    known(): boolean {
+      processStart ||= processIdentity([process.pid]).starts.get(String(process.pid)) ?? "";
+      return /^\d+$/.test(processStart);
+    },
+
     /** The agent as its record names it. */
     identity(): Identity | null {
       return session === undefined ? null
@@ -45,7 +52,7 @@ export function createReporter() {
     },
 
     publish(id: string, status: Status) {
-      if (!/^\d+$/.test(processStart)) return;
+      if (!this.known()) return;
       const { background, ...rest } = status;
       const state = JSON.stringify([id, rest]), signature = state + JSON.stringify(background ?? []);
       if (signature === last) return;

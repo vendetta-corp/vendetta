@@ -2,6 +2,7 @@
 // it, over a context shaped as `@opencode/plugin/tui` 2.6's. The test sends the state its
 // service would (`State`) and hears each call the plugin makes to the service.
 import terminal from "../../plugins/harness-opencode/integrations/vendetta/tui";
+import { kernel } from "../../crates/harness/integrations/interactive";
 import { changed } from "./solid";
 
 export type Session = {
@@ -21,6 +22,8 @@ export type State = {
 export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string }; fail?: string; stop?: true };
 
 let state: State = JSON.parse(process.argv[2]);
+// As on a Mac, where this program names processes.
+if (process.argv[3]) Object.assign(kernel, { proc: "/nowhere", argv: [process.argv[3]] });
 let fail = "";
 const heard: Record<string, Set<(event: object) => void>> = Object.fromEntries(
   ["session.execution.started", "session.created", "session.deleted"].map(type => [type, new Set()]));

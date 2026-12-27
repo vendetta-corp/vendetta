@@ -113,6 +113,9 @@ function setup(context: Plugin.Context) {
   let arrived: ((session: string | undefined) => void) | undefined;
   let pending: { form: FormInfo; fingerprint: string; question: Question } | undefined;
   const reporter = createReporter();
+  /** Set until the process is asked for again, as it could not be named. */
+  let unnamed: NodeJS.Timeout | undefined;
+  let wait = Number(process.env.VENDETTA_TEST_OPENCODE_NAME_MS) || 1000;
 
   /** The root session on screen: `""` for none, as on the start screen, and undefined for one not
    * known for certain yet. A plugin's page (its stats) covers the session it was opened from. */
@@ -211,6 +214,13 @@ function setup(context: Plugin.Context) {
     const session = shown();
     // Started to show a session that is still loading: nothing is known yet.
     if (session === undefined && left === undefined) return;
+    if (unnamed) return;
+    if (!reporter.known()) {
+      unnamed = setTimeout(() => { unnamed = undefined; bear(count => count + 1); }, wait);
+      unnamed.unref?.();
+      wait = Math.min(wait * 2, 60000);
+      return;
+    }
     if (session !== left) { pending = undefined; retired.clear(); }
     left = session;
     reporter.publish(session ?? "", status(session));
@@ -432,6 +442,7 @@ function setup(context: Plugin.Context) {
   });
   return () => {
     stop();
+    clearTimeout(unnamed);
     for (const end of unlisten) end();
     disposed = true;
     bridge?.close();
