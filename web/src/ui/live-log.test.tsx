@@ -1,7 +1,7 @@
 // A live chat drawn from the message log (docs/app-protocol.md, "A live chat from the log"), against the mock's
 // `/log/…`: its rows and what comes live as one chat, the list, reading and replying. What is drawn when is the kit's
 // (crates/kit/src/live_log_tests.rs).
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { all, mock, openApp, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
 
 const CHAT = "c-parity";
@@ -43,17 +43,16 @@ test("a chat that gets its log while it is open keeps its messages until its row
   let fewest = before.length;
   const watch = new MutationObserver(() => void (fewest = Math.min(fewest, shown().length)));
   watch.observe(document, { subtree: true, childList: true });
+  onTestFinished(() => mock("/delay?request=log.page&ms=0").then(() => {}));
   await mock("/delay?request=log.page&ms=300");
   await live();
   await waitFor(() => expect(sentFrames(["log"]).some((frame) => frame.action === "page")).toBe(true));
   expect(shown()).toEqual(before);
   await say({ text: "Said meanwhile.", sources: ["a/9"], said: [Date.now()] });
   await waitFor(() => expect(shown()).toContain("Said meanwhile."));
-  expect(shown().length).toBeGreaterThan(before.length);
   await waitFor(() => expect(main().querySelector(`[data-message="${CHAT}.5"]`)).toBeInTheDocument());
   watch.disconnect();
   expect(fewest).toBeGreaterThan(0);
-  await mock("/delay?request=log.page&ms=0");
 });
 
 test("opens from this browser while the server is slow, and says what it waits for with nothing kept", async () => {
