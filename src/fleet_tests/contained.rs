@@ -210,6 +210,7 @@ fn a_contained_workers_link_reaches_no_other_worker_and_changes_nothing_shared()
         ("log_copy", json!({"changes": {}})),
         ("log_delete", json!({"gone": []})),
         ("log_file", json!({"hash": "0", "offset": 0, "data": null})),
+        ("log_sums", json!({"chats": []})),
     ];
     // Every call a link can make is one of these, or serves a contained
     // worker what is its own: a new one is to be classified here too.

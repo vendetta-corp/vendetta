@@ -1,5 +1,6 @@
 //! Tests for reading Claude's transcripts into the message log, deleting, and the comparison.
 
+mod found;
 mod given;
 
 use super::*;

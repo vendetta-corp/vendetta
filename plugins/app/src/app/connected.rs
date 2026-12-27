@@ -2,6 +2,7 @@
 //! says so instead of reading as empty, and once a day the agents and the chats are compared.
 use super::*;
 use std::time::{Duration, Instant};
+use vendetta_protocol::services::AppChat;
 
 /// How long a chat's agent is missing before the chat says so.
 const GRACE: Duration = Duration::from_secs(10);
@@ -134,6 +135,21 @@ impl State {
                 eprintln!("app: a chat without its agent was not saved: {error:#}");
             }
         }
+    }
+
+    /// Every chat with a conversation, for the worker's check of what the apps have.
+    pub(crate) fn app_chats(&self) -> Result<Vec<AppChat>> {
+        ensure!(self.connections.reported, "The chats are not known yet");
+        let bound = self.conversation_keys.iter();
+        let chats = bound.filter_map(|(topic, key)| {
+            let meta = self.persisted.topics.get(topic)?;
+            (!meta.deleted).then(|| AppChat {
+                topic: topic.clone(),
+                conversation_key: key.clone(),
+                loading: self.history_unread(topic),
+            })
+        });
+        Ok(chats.collect())
     }
 
     /// Compares the `agents` listed with the chats, once a day: what differs, for the log.

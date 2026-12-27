@@ -5,7 +5,7 @@
 //! Deletions are told ahead of the rest, so they wait neither for a long first copy nor for room on
 //! a full disk.
 
-use super::forget;
+use super::{constant::found, findings::Kind, forget};
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_base::link::{Link, ask, link};
-use vendetta_message_log::{Error, Gone, Log, Stands, Want};
+use vendetta_message_log::{Error, Gone, Log, Position, Stands, Sums, Want};
 
 /// What comes shortly after a change goes with it.
 const GATHER: Duration = Duration::from_secs(2);
@@ -28,6 +28,8 @@ const BYTES: usize = 512 * 1024;
 const CALL: Duration = Duration::from_secs(60);
 /// How long a deletion waits for the log to open.
 const OPENS: Duration = Duration::from_secs(60);
+/// The chats compared with the copy in one call.
+const SUMS: usize = 25;
 /// The coordinator is a small computer: it rests as long as it worked.
 const LONGEST_REST: Duration = Duration::from_secs(5);
 
@@ -35,6 +37,7 @@ const LONGEST_REST: Duration = Duration::from_secs(5);
 struct Wake {
     changed: bool,
     linked: bool,
+    compare: bool,
 }
 
 vendetta_instance::instance_local! {
@@ -58,6 +61,14 @@ pub fn linked() {
 /// There is something to copy, or to hear from the coordinator.
 pub fn changed() {
     wake(|wake| wake.changed = true);
+}
+
+/// The copy is to be compared, once it has caught up.
+pub(super) fn compare() {
+    wake(|wake| {
+        wake.changed = true;
+        wake.compare = true;
+    });
 }
 
 /// `log` is the one to copy from.
@@ -107,17 +118,27 @@ fn run() {
     let mut pause: Option<Duration> = None;
     let mut told = String::new();
     let mut told_gone = 0;
+    let mut compare = false;
     while !vendetta_instance::ended() {
-        if rest(pause).linked {
+        let woke = rest(pause);
+        if woke.linked {
             told_gone = 0;
         }
+        compare |= woke.compare;
         std::thread::sleep(gather);
         // The next link wakes it.
         let Some(link) = link() else {
             pause = None;
             continue;
         };
-        let (next, said) = match copy(&link, &mut told_gone) {
+        let done = copy(&link, &mut told_gone).and_then(|at| {
+            if let Some(at) = at.filter(|_| compare) {
+                compare_copy(&link, &at)?;
+                compare = false;
+            }
+            Ok(())
+        });
+        let (next, said) = match done {
             Ok(()) => (None, String::new()),
             Err(Stop::Refused) => (Some(Duration::MAX), String::new()),
             Err(Stop::Full) => (
@@ -157,9 +178,57 @@ fn rest(pause: Option<Duration>) -> Wake {
     std::mem::take(&mut *wake)
 }
 
-/// Copies until nothing is left to copy. `told_gone` is the newest deletion told ahead on this link,
-/// so that a copy with no room for the rest is not told them all at every pass.
-fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<(), Stop> {
+/// Compares the copy with the log, both as they were at `at`, where the copy stands: the chats
+/// changed since the last time, and those found to differ then.
+fn compare_copy(link: &Arc<Link>, at: &Position) -> std::result::Result<(), Stop> {
+    let (from, mut chats) = found(|found| (found.copied().cloned(), found.of(Kind::Copy)));
+    let log = open()?;
+    chats.extend(lock(&log).changed_after(from.as_ref()).map_err(failed)?);
+    let chats: Vec<String> = chats.into_iter().collect();
+    for part in chats.chunks(SUMS) {
+        let there: Sums = match ask_rested(link, "log_sums", json!({ "chats": part })) {
+            // A coordinator that cannot say it yet.
+            Err(Stop::Refused) => return Ok(()),
+            there => serde_json::from_value(there?).map_err(failed)?,
+        };
+        if there.at.as_ref() != Some(at) {
+            return Ok(());
+        }
+        same(&lock(&log), at, part, &there).map_err(failed)?;
+    }
+    found(|found| found.copied_to(at.clone()));
+    Ok(())
+}
+
+/// Whether each of `chats` has the rows in the log that it has `there`, in a copy that stands at
+/// `at`.
+pub(super) fn same(
+    log: &Log,
+    at: &Position,
+    chats: &[String],
+    there: &Sums,
+) -> vendetta_message_log::Result<()> {
+    for chat in chats {
+        let here = match log.sum(chat) {
+            Err(Error::NoChat | Error::Gone) => {
+                found(|found| found.forget(chat));
+                continue;
+            }
+            // What changed since is still to be copied: the next time compares it.
+            Ok(here) if here.newest > at.rev => continue,
+            here => here?,
+        };
+        // One deleted there is told by the copy itself.
+        let wrong = there.chats.get(chat).is_some_and(|there| *there != here);
+        found(|found| found.looked(Kind::Copy, chat, wrong, Instant::now()));
+    }
+    Ok(())
+}
+
+/// Copies until nothing is left to copy, and answers where the copy stands. `told_gone` is the
+/// newest deletion told ahead on this link, so that a copy with no room for the rest is not told
+/// them all at every pass.
+fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<Option<Position>, Stop> {
     let mut pass = Pass {
         link,
         told_gone,
@@ -196,7 +265,7 @@ fn copy(link: &Arc<Link>, told_gone: &mut i64) -> std::result::Result<(), Stop> 
                 }
                 pass.call("log_at", json!({}))?
             }
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(stands.at),
         };
     }
 }
@@ -244,21 +313,26 @@ struct Pass<'a> {
     whole: HashSet<String>,
 }
 
+/// Asks the coordinator, and rests.
+fn ask_rested(link: &Arc<Link>, method: &str, params: Value) -> std::result::Result<Value, Stop> {
+    let began = Instant::now();
+    let answer = ask(link, method, params, CALL).map_err(|error| {
+        let said = error.to_string();
+        let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
+            || said.starts_with("Unknown method");
+        if refused {
+            Stop::Refused
+        } else {
+            Stop::Failed(error)
+        }
+    })?;
+    std::thread::sleep(began.elapsed().min(LONGEST_REST));
+    Ok(answer)
+}
+
 impl Pass<'_> {
     fn ask(&self, method: &str, params: Value) -> std::result::Result<Value, Stop> {
-        let began = Instant::now();
-        let answer = ask(self.link, method, params, CALL).map_err(|error| {
-            let said = error.to_string();
-            let refused = said.starts_with(vendetta_protocol::rpc::hosts::PROVISIONED_HOST)
-                || said.starts_with("Unknown method");
-            if refused {
-                Stop::Refused
-            } else {
-                Stop::Failed(error)
-            }
-        })?;
-        std::thread::sleep(began.elapsed().min(LONGEST_REST));
-        Ok(answer)
+        ask_rested(self.link, method, params)
     }
 
     fn call(&self, method: &str, params: Value) -> std::result::Result<Stands, Stop> {

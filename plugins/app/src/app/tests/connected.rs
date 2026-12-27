@@ -206,3 +206,26 @@ fn the_daily_check_names_what_differs_once_it_stays_so() {
     assert_eq!(state.daily_check(agree, day), None);
     assert_eq!(state.daily_check(agree, day + minute), None);
 }
+
+#[test]
+fn the_worker_is_told_every_chat_with_a_conversation_and_which_waits_for_its_history() {
+    let (_directory, hub, mut app) = hub();
+    let ids = [(); 4].map(|()| topic(&mut app).thread.unwrap());
+    let [read, waits, deleted, _unbound] = ids.each_ref().map(String::as_str);
+    // Before the router said which are bound, none is known to have no conversation.
+    assert!(hub.lock().app_chats().is_err());
+    let mut state = hub.lock();
+    state.set_chats(vec![
+        bound(read, "a"),
+        bound(waits, "b"),
+        bound(deleted, "c"),
+    ]);
+    state.persisted.topics.get_mut(deleted).unwrap().deleted = true;
+    state.set_histories_waiting(&HashSet::from([read, waits]));
+    state.set_history_read(read);
+    let mut chats = state.app_chats().unwrap();
+    chats.sort_by(|one, other| one.conversation_key.cmp(&other.conversation_key));
+    let told = |chat: &vendetta_protocol::services::AppChat| (chat.topic.clone(), chat.loading);
+    let told: Vec<_> = chats.iter().map(told).collect();
+    assert_eq!(told, [(read.to_owned(), false), (waits.to_owned(), true)]);
+}

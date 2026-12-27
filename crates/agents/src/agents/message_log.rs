@@ -8,7 +8,9 @@
 //! Transcripts are only ever read. What it prints names chats by the log's own ids, never words.
 
 mod check;
+mod constant;
 mod copier;
+mod findings;
 mod given;
 mod part;
 #[cfg(test)]
@@ -196,19 +198,24 @@ fn watch_disk() {
             _ => "Chats are kept there until you delete them.",
         };
         let free = free as f64 / 1e9;
-        let socket = vendetta_protocol_rt::socket_path()?;
-        let client = vendetta_protocol_rt::Client::connect(&socket, "message-log")?;
-        client.call_timeout(
-            "alert",
-            serde_json::json!({"text": format!("{name} has {free:.1} GB of disk left. {what}")}),
-            Duration::from_secs(10),
-        )?;
-        client.close();
+        alert(&format!("{name} has {free:.1} GB of disk left. {what}"))?;
         Ok(watch.told(fill)?)
     });
     if let Err(error) = told {
         eprintln!("Message log: a low disk could not be told: {error:#}");
     }
+}
+
+fn alert(text: &str) -> Result<()> {
+    let socket = vendetta_protocol_rt::socket_path()?;
+    let client = vendetta_protocol_rt::Client::connect(&socket, "message-log")?;
+    client.call_timeout(
+        "alert",
+        serde_json::json!({ "text": text }),
+        Duration::from_secs(10),
+    )?;
+    client.close();
+    Ok(())
 }
 
 /// A failure that lasts is told once.
@@ -267,8 +274,8 @@ struct Keeper {
     /// When those read on are to be compared, and when each last was.
     checks: BTreeMap<Key, Instant>,
     checked: HashMap<Key, Instant>,
-    /// Those told to differ, until they agree again.
-    differing: HashSet<Key>,
+    /// Those told to differ, and where, until that is mended.
+    differing: HashMap<Key, check::Difference>,
     /// How many records without their words were told of.
     wordless: HashMap<Key, i64>,
     /// Those being read again from their start.
@@ -287,6 +294,7 @@ struct Keeper {
     next_list: Instant,
     next_list_all: Instant,
     next_whole: Instant,
+    next_constant: Instant,
 }
 
 impl Keeper {
@@ -308,7 +316,7 @@ impl Keeper {
             queue: VecDeque::new(),
             checks: BTreeMap::new(),
             checked: HashMap::new(),
-            differing: HashSet::new(),
+            differing: HashMap::new(),
             wordless: HashMap::new(),
             again: HashMap::new(),
             without: HashSet::new(),
@@ -322,6 +330,7 @@ impl Keeper {
             next_list: now,
             next_list_all: now,
             next_whole: now + CHECK_WHOLE,
+            next_constant: constant::first(now),
         };
         keeper.find_given()?;
         Ok(keeper)
@@ -379,6 +388,8 @@ impl Keeper {
             }
         } else if self.reading && self.queue.is_empty() {
             self.read_in()?;
+        } else if now >= self.next_constant {
+            self.next_constant = constant::look(self, now);
         } else if now >= self.next_whole {
             self.next_whole = now + CHECK_WHOLE;
             self.log().check()?;
@@ -736,7 +747,9 @@ impl Keeper {
         self.given.remove(key);
         // Also one the log has no chat of: a copy of an earlier log may.
         self.log().delete_conversation(&key.0, &key.1)?;
-        self.chats.remove(key);
+        if let Some(chat) = self.chats.remove(key) {
+            constant::found(|found| found.forget(&chat.id));
+        }
         Ok(())
     }
 
@@ -761,6 +774,10 @@ impl Keeper {
                 chat.id
             );
         }
+        let looked = |kind, wrong| {
+            constant::found(|found| found.looked(kind, &chat.id, wrong, Instant::now()));
+        };
+        looked(findings::Kind::Words, wordless > 0);
         // Only while both have read the same: it is compared after the next change otherwise.
         let same = |keeper: &Self| {
             let now = stamp(path);
@@ -777,14 +794,29 @@ impl Keeper {
         }
         self.checked.insert(key.clone(), Instant::now());
         let difference = check::compare(&self.log(), &chat.id, &apps)?;
+        if let Some(before) = self.differing.get(key) {
+            if difference.as_ref().is_some_and(|now| now.same(before)) {
+                looked(findings::Kind::History, true);
+                return Ok(());
+            }
+            let Ok(Some(apps)) = harness.history(&before.read(session(key, Some(path)))) else {
+                return Ok(());
+            };
+            if before.stays(&self.log(), &chat.id, &apps)? {
+                looked(findings::Kind::History, true);
+                return Ok(());
+            }
+            // Another one is another finding.
+            looked(findings::Kind::History, false);
+        }
+        looked(findings::Kind::History, difference.is_some());
         match difference {
             None => {
                 self.differing.remove(key);
             }
             Some(difference) => {
-                if self.differing.insert(key.clone()) {
-                    eprintln!("Message log: chat {} differs: {difference}", chat.id);
-                }
+                eprintln!("Message log: chat {} differs: {difference}", chat.id);
+                self.differing.insert(key.clone(), difference);
             }
         }
         Ok(())

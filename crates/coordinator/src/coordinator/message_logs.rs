@@ -1,8 +1,9 @@
 //! The copies of the workers' message logs, one database a worker, and the deletions that wait for
 //! a worker that is off (docs/dev/coordinator.md).
 //!
-//! A worker writes its own copy, on its link, and nobody else's; no call reads one. Each batch
-//! comes with the place it follows on, so what is lost or comes twice shows at once. Errors and
+//! A worker writes its own copy, on its link, and nobody else's; no call reads one, but its worker
+//! may compare how many rows it has and which. Each batch comes with the place it follows on, so
+//! what is lost or comes twice shows at once. Errors and
 //! printed lines name workers and counts, never what a chat says: a batch that cannot be read is
 //! refused without the parser's words, which quote it.
 
@@ -36,6 +37,8 @@ const ROOM: Room = Room {
 const LOOK: Duration = Duration::from_secs(60);
 /// The most deletions that wait.
 const WAITING: usize = 8192;
+/// The most chats summed in one call.
+const SUMS: usize = 100;
 /// How long a worker has to delete one: it may have to stop the agent first.
 const DELETE: Duration = Duration::from_secs(120);
 /// How often it is asked on one link, and how long after it did not answer.
@@ -192,6 +195,12 @@ impl MessageLogs {
                 }
                 return Ok(json!({}));
             }
+            "log_sums" => {
+                let params: Asked = read(params, method)?;
+                ensure!(params.chats.len() <= SUMS, "log_sums: too many chats");
+                let sums = self.with(id, |copied| copied.sums(&params.chats))?;
+                return Ok(serde_json::to_value(sums)?);
+            }
             "log_anew" => {
                 eprintln!(
                     "Coordinator: worker {id}'s message log is another than before; a new copy begins"
@@ -236,6 +245,11 @@ struct At {
 #[derive(Deserialize)]
 struct Copy {
     changes: Changes,
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    chats: Vec<String>,
 }
 
 #[derive(Deserialize)]
