@@ -2060,7 +2060,8 @@ With `[plugins.app] web_address`, web links open in the web app there:
 `<web address>/#/at/HOST/ROUTE`, `HOST` the base's host and port, `ROUTE`
 `view/<name>` for a page, `conversation/…` for a chat, `p/diff/<change>` for a
 change, `pair/<code>` to pair, and empty for the server itself. The base is then
-what `HOST` names. A server at plain `ws://` keeps its own links.
+what `HOST` names. A server at plain `ws://` keeps its own links, unless it and the web app
+are both on `127.0.0.1` or `localhost`: such a `HOST` is read as `ws://`.
 
 In a final reply, a web link with exactly that base, or the base of the agent's own
 worker, written as a Markdown link or bare, attaches its page as a `file://` link

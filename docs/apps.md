@@ -376,7 +376,8 @@ web app at `web_address`, or says how to run one.
 With `web_address` set, every web link opens there and says which server it is about: those agents and
 Vendetta write to pages, chats, and changes, those Telegram and Discord get, and those that pair a
 browser, other people's included. Without it, a link opens in the iPhone app and in the web app's chats;
-a browser shows how to run the web app instead. With it, a link made before goes on to the web app too.
+a browser shows how to run the web app instead, so the terminal app opens a page's file, and
+`vendetta page link` prints that address too. With it, a link made before goes on to the web app too.
 
 ```
 https://vendetta.example.ts.net/#/at/HOST:8743/view/PAGE

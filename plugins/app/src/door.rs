@@ -201,8 +201,17 @@ mod tests {
 
     #[test]
     fn a_server_whose_links_name_none_leads_to_the_web_app_alone() {
+        let door = Door::new("ws://127.0.0.1:8743/v1", Some("https://web.example.ts.net"));
+        assert!(
+            door.page
+                .contains(r#" data-app="https://web.example.ts.net/">"#)
+        );
+        // One on the server's own computer is named there.
         let door = Door::new("ws://127.0.0.1:8743/v1", Some("http://127.0.0.1:8742"));
-        assert!(door.page.contains(r#" data-app="http://127.0.0.1:8742/">"#));
+        assert!(
+            door.page
+                .contains(r#" data-at="http://127.0.0.1:8742/#/at/127.0.0.1:8743/">"#)
+        );
     }
 
     #[test]

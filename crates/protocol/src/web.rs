@@ -21,11 +21,10 @@ impl WebClient {
     /// `[plugins.app] web_address`. None when the server's is no address.
     pub fn new(public_url: &str, web_address: Option<&str>) -> Option<Self> {
         let own = web_base(public_url)?;
-        // The web app reaches no server over plain `ws://`.
-        let app = web_address
-            .filter(|_| own.starts_with("https://"))
-            .and_then(web_base)
-            .filter(|app| *app != own);
+        // The web app reaches a server over plain `ws://` on its own computer alone.
+        let app = web_address.and_then(web_base).filter(|app| {
+            *app != own && (own.starts_with("https://") || local(&own) && local(app))
+        });
         Some(Self { own, app })
     }
 
@@ -85,9 +84,20 @@ impl WebClient {
     }
 
     fn at(&self, app: &str, route: &str) -> String {
-        let host = self.own.trim_start_matches("https://");
+        let (_, host) = self.own.split_once("://").unwrap_or_default();
         format!("{app}{AT}{host}{route}")
     }
+}
+
+/// Whether an address is plain `http://` on the computer that opens it.
+fn local(base: &str) -> bool {
+    base.strip_prefix("http://").is_some_and(on_loopback)
+}
+
+/// Whether `HOST[:PORT]/…` is the computer that opens it: a link's server there is at `ws://`.
+fn on_loopback(host: &str) -> bool {
+    let host = host.split([':', '/']).next().unwrap_or_default();
+    matches!(host, "127.0.0.1" | "localhost")
 }
 
 /// A page a web link names, and the address of the server that has it (`https://HOST/`): of
@@ -98,8 +108,9 @@ pub fn linked_page(link: &str) -> Option<(String, String)> {
     let (server, name) = match rest.strip_prefix(AT) {
         Some(at) => {
             let (host, route) = at.split_once('/')?;
+            let scheme = if on_loopback(host) { "http" } else { "https" };
             (
-                web_base(&format!("https://{host}"))?,
+                web_base(&format!("{scheme}://{host}"))?,
                 route.strip_prefix("view/")?,
             )
         }
@@ -153,6 +164,20 @@ mod tests {
         let plain = WebClient::new("ws://127.0.0.1:8743/v1?x#y", Some(APP)).unwrap();
         assert_eq!(plain.page("a"), "http://127.0.0.1:8743/?page=a");
         assert_eq!(WebClient::new("not a url", Some(APP)), None);
+    }
+
+    #[test]
+    fn a_server_and_a_web_app_on_one_computer_link_to_each_other() {
+        let server = "ws://127.0.0.1:8743/v1";
+        for app in ["http://127.0.0.1:8742", "http://localhost:8742/"] {
+            let link = WebClient::new(server, Some(app)).unwrap().page("plan b");
+            let app = app.trim_end_matches('/');
+            assert_eq!(link, format!("{app}/#/at/127.0.0.1:8743/view/plan%20b"));
+            let named = ("http://127.0.0.1:8743/".into(), "plan b".into());
+            assert_eq!(linked_page(&link), Some(named));
+        }
+        let elsewhere = WebClient::new("ws://desk.lan:8743/v1", Some("http://127.0.0.1:8742"));
+        assert!(!elsewhere.unwrap().has_app());
     }
 
     #[test]

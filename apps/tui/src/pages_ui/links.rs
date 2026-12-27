@@ -3,30 +3,32 @@
 //! node names by its `chat_key` opens as its agent's pane.
 use super::{Entry, Worker, agent_pid, list};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::process::{Command, Stdio};
+use vendetta_protocol::WebClient;
 
-/// A page's link: its web link when the app endpoint's address is known, else
-/// its file's own, which opens on this host only. The bool says it is the web's.
+/// A page's link: its web link when that opens in the web app, else its file's own, which opens
+/// on this host only, else the web link the apps open. The bool says it is the web's.
 pub(super) fn page_link(worker: &Worker, page: &str) -> Result<(String, bool), String> {
     let address = worker.call("app_address", json!({})).ok();
     let web = address.as_ref().and_then(|address| {
-        vendetta_protocol::WebClient::new(address["url"].as_str()?, address["web_address"].as_str())
+        WebClient::new(address["url"].as_str()?, address["web_address"].as_str())
     });
-    if let Some(web) = web {
-        return Ok((web.page(page), true));
-    }
-    let file = vendetta_protocol_rt::state_directory()
-        .join("pages")
-        .join(format!("{page}.html"));
-    if !file.is_file() {
-        return Err(format!(
+    let pages = vendetta_protocol_rt::state_directory().join("pages");
+    choose(web, page, &pages.join(format!("{page}.html")))
+}
+
+fn choose(web: Option<WebClient>, page: &str, file: &Path) -> Result<(String, bool), String> {
+    match web {
+        Some(web) if web.has_app() || !file.is_file() => Ok((web.page(page), true)),
+        None if !file.is_file() => Err(format!(
             "No app endpoint address is known, and {page} is not in this host's pages folder."
-        ));
+        )),
+        _ => Ok((
+            format!("file://{}", file.display()).replace(' ', "%20"),
+            false,
+        )),
     }
-    Ok((
-        format!("file://{}", file.display()).replace(' ', "%20"),
-        false,
-    ))
 }
 
 /// Opens a link with the system's opener, when the chooser runs on a desktop
@@ -82,4 +84,28 @@ pub(super) fn conversation_agent(worker: &Worker, key: &str) -> Result<Entry, St
             exited: false,
         })
         .ok_or_else(|| "That chat's agent isn't running here.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_gets_the_file_where_no_web_app_would_show_the_page() {
+        let folder = tempfile::tempdir().unwrap();
+        let here = folder.path().join("a plan.html");
+        std::fs::write(&here, "<title>Plan</title>").unwrap();
+        let away = folder.path().join("other.html");
+        let web = |address| WebClient::new("wss://desk.example:8743/v1", address);
+        let link = |address, file: &Path| choose(web(address), "a plan", file).unwrap();
+        let app = Some("https://web.example");
+        let there = "https://web.example/#/at/desk.example:8743/view/a%20plan";
+        assert_eq!(link(app, &here), (there.into(), true));
+        let file = format!("file://{}", here.display()).replace(' ', "%20");
+        assert_eq!(link(None, &here), (file.clone(), false));
+        let own = "https://desk.example:8743/?page=a%20plan";
+        assert_eq!(link(None, &away), (own.into(), true));
+        assert_eq!(choose(None, "a plan", &here), Ok((file, false)));
+        assert!(choose(None, "a plan", &away).is_err());
+    }
 }
