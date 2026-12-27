@@ -2317,11 +2317,13 @@ fn a_check_without_an_answer_takes_its_message_back() {
     assert!(cancelled.iter().all(|cancel| cancel["prompt"] == *chat));
 }
 
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
 /// A saved first message whose agent is asked for by `deliver`, given how often and by which key.
 fn saved_start(
     directory: &tempfile::TempDir,
     deliver: impl Fn(usize, &str, &Value) -> Value + Send + Sync + 'static,
-) -> (Arc<Mutex<Vec<(String, Value)>>>, Fixture) {
+) -> (Calls, Fixture) {
     let socket_path = directory.path().join("control.sock");
     let asked = AtomicUsize::new(0);
     let saved = Mutex::new(Value::Null);
