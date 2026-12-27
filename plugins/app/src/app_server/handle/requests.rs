@@ -141,6 +141,14 @@ pub(super) fn handle_send(
             .and_then(|target| target.rsplit_once('.'))
             .map(|(chat, key)| live_log::replied_to(shared, topic.as_deref(), chat, key))
             .transpose()?;
+        // One that names no row names a message.
+        let reply_to = match row {
+            Some(_) => send.reply_to,
+            None => send.reply_to.map(|id| {
+                let state = shared.hub.lock();
+                state.reply_target(&topic, id, send.reply_entry.as_deref())
+            }),
+        };
         let input = OwnerInput {
             client_id: client_id.clone(),
             device: Some(device.to_owned()),

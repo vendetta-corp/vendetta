@@ -802,7 +802,7 @@ refused `owner_only`.
 | `chat_log_chats {worker, after?, limit?}` | `{chats: [{id, harness, conversation?, project?, title?, created_ms, n, at_ms, read_n, said?}], more}`, the last active first, 500 at most; `after` is the last one's `[at_ms, id]`. `said` is the row of its newest message or reply outside routine team updates, else the newest of those, 2,000 characters at most. |
 | `chat_log_page {worker, chat, before?, limit?}` | `{rows, more, at}`: rows before the place `before`, or the newest, oldest first; 50, 200 at most, and fewer long ones. On the newest page the messages still waiting come last. |
 | `chat_log_row {worker, chat, key?, until_ms?}` | `{row?}`: the row `key`, or the last with a place that was said by `until_ms`; none in a chat that is gone. |
-| `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
+| `chat_log_changes {worker, after, open}` | `{rows, chats, gone, at, more, earlier}` after the place `after`: whole rows of the chats `open` (32 at most), every changed chat in short, and the deleted ones' ids. `behind`: this log has not come as far; keep what is there. `anew`: the place is none of this log's; read its chats anew. |
 | `chat_log_file {worker, hash, offset?}` | `{data?}`: up to 512 KB of a stored file, base64; none when it is not here. |
 
 A row has `key`, its name in the chat, which never changes; `n`, its place, from 1 on without
