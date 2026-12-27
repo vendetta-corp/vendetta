@@ -2,7 +2,7 @@
 //! request, and giving each conversation's, one at a time and in their order, until its agent
 //! has it. What the log says is where it goes on after any crash.
 
-use super::prompts::{close_shown, declared_quit, deliver, owners_own};
+use super::prompts::{close_shown, deliver, owners_own};
 use super::*;
 use std::sync::Mutex;
 use vendetta_agents::agents::{
@@ -242,9 +242,6 @@ pub(super) fn take(control: &mut Control, name: &str, args: &SendMessage) -> Res
     } else {
         vendetta_protocol::prompt_lines::written(&origin, &args.text)
     };
-    if let Some(quit) = declared_quit(control, &args.id, &text)? {
-        return Ok(Some(quit));
-    }
     if never_taken(&text) {
         return Ok(Some(refused(&args.id, InputBlockReason::NativeInspection)));
     }

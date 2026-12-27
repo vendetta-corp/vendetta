@@ -2,7 +2,7 @@
 
 The owner's rules, as `agents.md`'s are (`src/control/methods/restart.rs`, `agents::restarts`).
 
-- Restart is the owner's and the worker's: the exact process stops and its conversation resumes where it began, wherever the process went; a declared one is paused meanwhile.
+- Restart is anyone's, agents included, and the worker's own: the exact process stops and its conversation resumes where it began, wherever the process went; a declared one is paused meanwhile.
 - When anything is uncertain, don't restart. Refused mid-turn or with a question or approval open unless forced; of unknown state, unless its transcript shows its turn over, and the background work last named or started since (`turn_over`), and its prompt is empty.
 - Prompts the bridge held are withdrawn first and sent again exactly once, never on failure; their text stays in memory only. Saved ones wait in the log again.
 - The worker restarts on its own only:

@@ -805,7 +805,6 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.provider,
         &vendetta_agents::agents::launch::resumed_logins(&current),
     )?;
-    // A declared conversation is the owner's to start, as start_declared.
     let conversation = conversation_key(
         &current.boot,
         &current.provider,
@@ -819,31 +818,20 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         current.pid,
         &current.process_start,
     );
-    // One stopped while idle starts again for anyone who prompts it.
-    let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
-        let keys = [conversation.as_str(), process.as_str()];
-        let refused = match control.owner_check() {
-            // Another worker's link has the owner's rights, whoever asks there.
-            Ok(()) => args
-                .for_agent
-                .then(|| "asked for one who is not the owner".to_owned()),
-            Err(why @ Refusal::Starting) => bail!("{why}"),
-            Err(why) => Some(why.to_string()),
-        };
-        match refused {
-            None => vendetta_agents::agents::bindings::claim_owner_resume(&keys)?,
-            Some(why) => {
-                let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
-                ensure!(
-                    claim.is_some(),
-                    "{}: {why}",
-                    vendetta_agents::agents::bindings::OWNER_RESUMES
-                );
-                claim
-            }
-        }
-    } else {
+    // Whoever resumes a declared one ends its pause; the worker on its own only
+    // wakes one stopped while idle.
+    let keys = [conversation.as_str(), process.as_str()];
+    let declared = if !vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
         None
+    } else if control.worker_caller() {
+        let claim = vendetta_agents::agents::bindings::claim_wake(&keys)?;
+        ensure!(
+            claim.is_some(),
+            "declared: its project's vendetta.toml runs it, and it is paused, failed, or starting"
+        );
+        claim
+    } else {
+        vendetta_agents::agents::bindings::claim_resume(&keys)?
     };
     // Claim before dispatch, including errors whose launch outcome is unknown.
     control.resumed.insert(args.id);
@@ -852,8 +840,8 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let failed = receipt
             .as_ref()
             .err()
-            .map(|error| format!("the owner's resume may have started it ({error:#})"));
-        let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            .map(|error| format!("the resume may have started it ({error:#})"));
+        let _ = vendetta_agents::agents::bindings::settle_resume(claim, failed);
     }
     let receipt = receipt?;
     Ok(serde_json::to_value(Resumed {
