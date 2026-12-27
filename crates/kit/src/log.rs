@@ -99,6 +99,15 @@ impl Computer {
         }
     }
 
+    fn kept(&self, worker: &str, chat: &LogChat) -> Kept {
+        Kept {
+            worker: worker.to_owned(),
+            computer: self.name.clone(),
+            as_of: self.as_of,
+            chat: chat.clone(),
+        }
+    }
+
     /// A chat was deleted: whether it was listed here, and whether its rows were held.
     fn remove(&mut self, chat: &str) -> (bool, bool) {
         if let Some(listing) = &mut self.listing {
@@ -774,12 +783,8 @@ impl LogBook {
     /// Every kept chat of every computer, the last active first.
     pub fn kept(&self) -> Vec<Kept> {
         let kept = self.computers.iter().flat_map(|(worker, computer)| {
-            computer.chats.values().map(|chat| Kept {
-                worker: worker.clone(),
-                computer: computer.name.clone(),
-                as_of: computer.as_of,
-                chat: chat.clone(),
-            })
+            let chats = computer.chats.values();
+            chats.map(|chat| computer.kept(worker, chat))
         });
         let mut kept: Vec<_> = kept.collect();
         kept.sort_by(|one, other| {
@@ -789,9 +794,10 @@ impl LogBook {
         kept
     }
 
-    /// A chat's title, where it has one.
-    pub fn title(&self, worker: &str, chat: &str) -> Option<String> {
-        self.computers.get(worker)?.chats.get(chat)?.title.clone()
+    /// A chat of the list.
+    pub fn chat(&self, worker: &str, chat: &str) -> Option<Kept> {
+        let computer = self.computers.get(worker)?;
+        Some(computer.kept(worker, computer.chats.get(chat)?))
     }
 
     /// A computer's name.

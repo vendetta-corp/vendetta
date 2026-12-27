@@ -2952,10 +2952,10 @@ public protocol KitLogBookProtocol: AnyObject, Sendable {
     func saved()  -> String
     
     /**
-     * What a chat says beside its messages; `empty`: it draws none. `moment`: its `as_of`, as the
-     * app writes a time.
+     * What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+     * `moment`: its `as_of`, as the app writes a time.
      */
-    func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String)  -> KitLogSays
+    func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String)  -> String
     
     /**
      * When a chat's oldest and newest rows here were said; none without any.
@@ -3166,11 +3166,11 @@ open func saved() -> String  {
 }
     
     /**
-     * What a chat says beside its messages; `empty`: it draws none. `moment`: its `as_of`, as the
-     * app writes a time.
+     * What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+     * `moment`: its `as_of`, as the app writes a time.
      */
-open func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String) -> KitLogSays  {
-    return try!  FfiConverterTypeKitLogSays_lift(try! rustCall() {
+open func says(worker: String, chat: String, online: Bool, empty: Bool, moment: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitlogbook_says(self.uniffiClonePointer(),
         FfiConverterString.lower(worker),
         FfiConverterString.lower(chat),
@@ -10809,87 +10809,6 @@ public func FfiConverterTypeKitLogName_lift(_ buf: RustBuffer) throws -> KitLogN
 #endif
 public func FfiConverterTypeKitLogName_lower(_ value: KitLogName) -> RustBuffer {
     return FfiConverterTypeKitLogName.lower(value)
-}
-
-
-/**
- * What stands above a chat's messages, and in their place (`log_says::Says`).
- */
-public struct KitLogSays {
-    public var title: String
-    public var above: [LogNotice]
-    public var instead: LogNotice?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(title: String, above: [LogNotice], instead: LogNotice?) {
-        self.title = title
-        self.above = above
-        self.instead = instead
-    }
-}
-
-#if compiler(>=6)
-extension KitLogSays: Sendable {}
-#endif
-
-
-extension KitLogSays: Equatable, Hashable {
-    public static func ==(lhs: KitLogSays, rhs: KitLogSays) -> Bool {
-        if lhs.title != rhs.title {
-            return false
-        }
-        if lhs.above != rhs.above {
-            return false
-        }
-        if lhs.instead != rhs.instead {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(title)
-        hasher.combine(above)
-        hasher.combine(instead)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitLogSays: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLogSays {
-        return
-            try KitLogSays(
-                title: FfiConverterString.read(from: &buf), 
-                above: FfiConverterSequenceTypeLogNotice.read(from: &buf), 
-                instead: FfiConverterOptionTypeLogNotice.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitLogSays, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.title, into: &buf)
-        FfiConverterSequenceTypeLogNotice.write(value.above, into: &buf)
-        FfiConverterOptionTypeLogNotice.write(value.instead, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitLogSays_lift(_ buf: RustBuffer) throws -> KitLogSays {
-    return try FfiConverterTypeKitLogSays.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitLogSays_lower(_ value: KitLogSays) -> RustBuffer {
-    return FfiConverterTypeKitLogSays.lower(value)
 }
 
 
@@ -19667,107 +19586,6 @@ public func FfiConverterTypeLogLine_lower(_ value: LogLine) -> RustBuffer {
 
 
 /**
- * Something said to the reader.
- */
-public struct LogNotice {
-    public var title: String
-    public var hint: String?
-    /**
-     * It is under way.
-     */
-    public var loading: Bool
-    /**
-     * The reader can have it tried again.
-     */
-    public var again: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(title: String, hint: String?, 
-        /**
-         * It is under way.
-         */loading: Bool, 
-        /**
-         * The reader can have it tried again.
-         */again: Bool) {
-        self.title = title
-        self.hint = hint
-        self.loading = loading
-        self.again = again
-    }
-}
-
-#if compiler(>=6)
-extension LogNotice: Sendable {}
-#endif
-
-
-extension LogNotice: Equatable, Hashable {
-    public static func ==(lhs: LogNotice, rhs: LogNotice) -> Bool {
-        if lhs.title != rhs.title {
-            return false
-        }
-        if lhs.hint != rhs.hint {
-            return false
-        }
-        if lhs.loading != rhs.loading {
-            return false
-        }
-        if lhs.again != rhs.again {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(title)
-        hasher.combine(hint)
-        hasher.combine(loading)
-        hasher.combine(again)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLogNotice: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LogNotice {
-        return
-            try LogNotice(
-                title: FfiConverterString.read(from: &buf), 
-                hint: FfiConverterOptionString.read(from: &buf), 
-                loading: FfiConverterBool.read(from: &buf), 
-                again: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: LogNotice, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.title, into: &buf)
-        FfiConverterOptionString.write(value.hint, into: &buf)
-        FfiConverterBool.write(value.loading, into: &buf)
-        FfiConverterBool.write(value.again, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLogNotice_lift(_ buf: RustBuffer) throws -> LogNotice {
-    return try FfiConverterTypeLogNotice.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLogNotice_lower(_ value: LogNotice) -> RustBuffer {
-    return FfiConverterTypeLogNotice.lower(value)
-}
-
-
-/**
  * One shown message's row.
  */
 public struct MessageLook {
@@ -27229,30 +27047,6 @@ fileprivate struct FfiConverterOptionTypeKitWorker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeLogNotice: FfiConverterRustBuffer {
-    typealias SwiftType = LogNotice?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeLogNotice.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeLogNotice.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypePairing: FfiConverterRustBuffer {
     typealias SwiftType = Pairing?
 
@@ -29696,31 +29490,6 @@ fileprivate struct FfiConverterSequenceTypeLogLine: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeLogLine.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeLogNotice: FfiConverterRustBuffer {
-    typealias SwiftType = [LogNotice]
-
-    public static func write(_ value: [LogNotice], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeLogNotice.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LogNotice] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [LogNotice]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeLogNotice.read(from: &buf))
         }
         return seq
     }
@@ -34468,7 +34237,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_saved() != 16295) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitlogbook_says() != 57101) {
+    if (uniffi_vendetta_kit_checksum_method_kitlogbook_says() != 36850) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitlogbook_span() != 57444) {

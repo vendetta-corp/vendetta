@@ -3,7 +3,6 @@
 use crate::{
     ffi_chat::{KitChatRows, KitRowsOptions, kit_rows},
     log::{Changed, LogBook},
-    log_says::LogNotice,
     log_view::{self, LogLine},
 };
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -61,14 +60,6 @@ pub struct KitLogStand {
     pub as_of: Option<i64>,
     pub failed: bool,
     pub gone: bool,
-}
-
-/// What stands above a chat's messages, and in their place (`log_says::Says`).
-#[derive(uniffi::Record)]
-pub struct KitLogSays {
-    pub title: String,
-    pub above: Vec<LogNotice>,
-    pub instead: Option<LogNotice>,
 }
 
 /// What a chat draws of all its rows here, and the lines between those.
@@ -205,8 +196,8 @@ impl KitLogBook {
         }
     }
 
-    /// What a chat says beside its messages; `empty`: it draws none. `moment`: its `as_of`, as the
-    /// app writes a time.
+    /// What a chat says beside its messages, as JSON (`log_says::Says`); `empty`: it draws none.
+    /// `moment`: its `as_of`, as the app writes a time.
     pub fn says(
         &self,
         worker: &str,
@@ -214,13 +205,8 @@ impl KitLogBook {
         online: bool,
         empty: bool,
         moment: &str,
-    ) -> KitLogSays {
-        let says = self.book().says(worker, chat, online, empty, moment);
-        KitLogSays {
-            title: says.title,
-            above: says.above,
-            instead: says.instead,
-        }
+    ) -> String {
+        json(&self.book().says(worker, chat, online, empty, moment))
     }
 
     pub fn stand(&self, worker: &str, chat: &str) -> KitLogStand {

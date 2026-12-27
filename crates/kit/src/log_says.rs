@@ -2,7 +2,10 @@
 //! chat's name and place, and what stands above or in place of its messages. The words are here
 //! once; each app writes the times itself.
 
-use crate::{log::LogBook, place};
+use crate::{
+    log::{Kept, LogBook},
+    place,
+};
 use serde::Serialize;
 
 /// A chat of the list.
@@ -24,9 +27,28 @@ pub struct Listed {
     pub topic: Option<String>,
 }
 
+impl From<Kept> for Listed {
+    fn from(kept: Kept) -> Self {
+        Self {
+            place: place::line(&place::Facts {
+                host: kept.computer,
+                away: kept.as_of.is_some(),
+                project: kept.chat.project,
+                ..Default::default()
+            }),
+            title: titled(kept.chat.title),
+            worker: kept.worker,
+            id: kept.chat.id,
+            harness: kept.chat.harness,
+            ts: kept.chat.ts,
+            as_of: kept.as_of,
+            topic: kept.chat.topic,
+        }
+    }
+}
+
 /// Something said to the reader.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct LogNotice {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,6 +100,9 @@ pub struct List {
 pub struct Says {
     /// Its name.
     pub title: String,
+    /// The chat as the list has it, once it is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Listed>,
     pub above: Vec<LogNotice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instead: Option<LogNotice>,
@@ -95,21 +120,7 @@ impl LogBook {
                 let mut said = said.into_iter().flatten();
                 words.is_empty() || said.any(|said| said.to_lowercase().contains(&words))
             })
-            .map(|kept| Listed {
-                place: place::line(&place::Facts {
-                    host: kept.computer,
-                    away: kept.as_of.is_some(),
-                    project: kept.chat.project,
-                    ..Default::default()
-                }),
-                title: titled(kept.chat.title),
-                worker: kept.worker,
-                id: kept.chat.id,
-                harness: kept.chat.harness,
-                ts: kept.chat.ts,
-                as_of: kept.as_of,
-                topic: kept.chat.topic,
-            })
+            .map(Listed::from)
             .collect();
         let instead = match &self.unlisted {
             _ if !chats.is_empty() => None,
@@ -166,8 +177,12 @@ impl LogBook {
             let hint = "It shows once you're connected.";
             Some(LogNotice::new("This chat isn't on this device").hint(hint))
         };
+        let chat = self.chat(worker, chat).map(Listed::from);
         Says {
-            title: titled(self.title(worker, chat)),
+            title: chat
+                .as_ref()
+                .map_or_else(|| titled(None), |chat| chat.title.clone()),
+            chat,
             above,
             instead,
         }

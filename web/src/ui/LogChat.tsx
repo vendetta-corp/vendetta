@@ -21,10 +21,10 @@ const LINE_ICON: Record<LogLine["kind"], ReactNode> = {
 };
 
 export function LogChat({ worker, chat }: { worker: string; chat: string }) {
-  const about = useApp((s) => s.log.chats?.find((c) => c.worker === worker && c.id === chat));
   const view = useApp((s) => s.log.view(worker, chat));
   const online = useApp((s) => s.isOnline);
-  const live = useApp((s) => (about?.topic && s.state.topics[about.topic] ? about.topic : undefined));
+  // Its name and place come with the list.
+  useApp((s) => s.log.chats);
   const showThinking = useApp((s) => s.thinkingShown);
   const showToolCalls = useApp((s) => s.toolCallsShown);
   const mode = useApp((s) => s.chatMode);
@@ -54,6 +54,8 @@ export function LogChat({ worker, chat }: { worker: string; chat: string }) {
   const nothing = !drawn?.rows.length && !drawn?.lines.length;
   const says = view && store.log.says(worker, chat, nothing, stand?.as_of === undefined ? "" : formatMoment(new Date(stand.as_of)));
   const title = says?.title ?? "";
+  const about = says?.chat;
+  const live = useApp((s) => (about?.topic && s.state.topics[about.topic] ? about.topic : undefined));
   const instead = says?.instead;
   const again = (
     <Button size="sm" variant="secondary" onClick={() => store.log.retry(worker, chat)}>

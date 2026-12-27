@@ -47,6 +47,8 @@ export interface LogList {
 /** What stands above a chat's messages, and in their place. */
 export interface LogSays {
   title: string;
+  /** The chat as the list has it, once it is there. */
+  chat?: LoggedChat;
   above: LogNotice[];
   instead?: LogNotice;
 }
