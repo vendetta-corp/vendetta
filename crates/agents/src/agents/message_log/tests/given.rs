@@ -19,6 +19,7 @@ fn told(_: &Agent, _: &str) -> Option<Told> {
             .map(|id| (id, crate::agents::prompts::Delivery::Dropped))
             .collect(),
         rows,
+        dialog_ends: Vec::new(),
     })
 }
 
@@ -469,4 +470,31 @@ fn a_new_conversation_is_looked_for_and_its_rows_stay_known_until_it_is_read() {
         desk.read(&mut keeper);
         assert_eq!(messages(&keeper), [read("row", 0, &id)], "{runs}");
     }
+}
+
+#[test]
+fn a_message_given_for_somebody_else_names_them_and_the_owner_s_nobody() {
+    use crate::agents::prompts::{Origin, OriginKind};
+    let desk = Desk::new("log-given-senders");
+    let _entered = desk.instance.enter();
+    let mut keeper = desk.giving();
+    let agent = agent(true);
+    for origin in [
+        Origin::owner(),
+        Origin::of(OriginKind::Schedule, Some("daily".into())),
+    ] {
+        let mut send = Sending::default();
+        send.from(&origin);
+        give_in(&mut send, &mut keeper, &agent, "words");
+    }
+    let page = keeper
+        .log()
+        .page(&keeper.chats[&key()].id, None, 0)
+        .unwrap();
+    let senders: Vec<_> = page
+        .waiting
+        .iter()
+        .map(|row| row.sender.as_deref())
+        .collect();
+    assert_eq!(senders, [None, Some("schedule")]);
 }
